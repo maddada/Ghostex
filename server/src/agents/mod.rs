@@ -32,6 +32,7 @@ mod no_conversation;
 pub(crate) mod opencode_session_id;
 pub(crate) mod pi_session_id;
 pub mod resume_plan;
+pub(crate) mod retired;
 mod session_command;
 pub mod session_state_ingest;
 pub mod settings;

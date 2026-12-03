@@ -131,12 +131,12 @@
   {
     "agentId": "grok",
     "binary": "grok",
-    "docsUrl": "https://docs.x.ai/build/overview",
+    "docsUrl": "https://docs.grok.com/build/overview",
     "versionArgs": ["version"],
     "native": {
-      "install": "curl -fsSL https://x.ai/cli/install.sh | bash",
-      "update": "grok update",
-      "windowsInstall": "irm https://x.ai/cli/install.ps1 | iex"
+      "install": "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+      "update": "grok update --channel unified",
+      "windowsInstall": "irm https://x.ai/cli/unified/install.ps1 | iex"
     },
     "miseTool": "grok",
     "npmPackage": "@xai-official/grok",
@@ -145,7 +145,7 @@
       "unix": ["~/.grok/bin", "~/.local/bin"]
     },
     "latestVersion": {
-      "url": "https://x.ai/cli/stable"
+      "url": "https://x.ai/cli/unified/latest"
     },
     "installNote": "Grok and Cursor both install a command named agent; the one installed last is the one that runs."
   },
