@@ -48,7 +48,9 @@ function looksLikeUi(text) {
   if (text.includes('{') || text.includes('\\')) return false;
   if (!/^[A-Z0-9(•+−…]/u.test(text)) return false;
   if (/^[A-Z0-9_]+$/.test(text) && /_/.test(text)) return false;
-  if (/\/|\.svg$|\.png$|::|^https?:|\.rs\b|\.json$|\.md$/.test(text)) return false;
+  if (/\.svg$|\.png$|::|^https?:|\.rs\b|\.json$|\.md$/.test(text)) return false;
+  // A slash in a sentence ("+/− counts", "on/off") is words; one in a single token is a path.
+  if (text.includes('/') && !text.includes(' ')) return false;
   if (/^[A-Z][a-z]+[A-Z][A-Za-z]*$/.test(text)) return false;
   if (/^[A-Za-z0-9_.:-]+$/.test(text) && /[_.:]/.test(text)) return false;
   if (NATIVE_NAMES.has(text)) return false;

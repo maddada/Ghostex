@@ -74,7 +74,7 @@ impl GpuiSettingsModalWindow {
         let initial_query = store.read(cx).search_query().to_string();
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Search settings")
+                .placeholder(ghostex_i18n::tr("Search settings"))
                 .default_value(initial_query.clone())
         });
         let search_subscription = cx.subscribe_in(
