@@ -249,6 +249,13 @@ else
 		--output "$APP_DIR/resources/on-demand-resources.json"; then
 		echo "warning: no published code-server component matches .dependencies/code-server; the Code view will be unavailable in this build" >&2
 	fi
+	# A release downloads the code-grammars component the first time it is needed; a local build
+	# has no sealed record for it, so it carries the library (CDXC:Highlighting 2026-12-03 in
+	# apps/desktop/src/app/native_docs/code_grammars.rs). GHOSTEX_LOCAL_CODE_GRAMMARS=0 leaves it out.
+	if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]]; then
+		"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "linux-$CEF_COMPONENT_ARCH" \
+			--stage-only "$APP_DIR/resources/code-grammars" >/dev/null
+	fi
 fi
 mkdir -p "$APP_DIR/dist"
 cp -R "$GPUI_DIR/dist/sidebar" "$APP_DIR/dist/sidebar"

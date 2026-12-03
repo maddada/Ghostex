@@ -920,6 +920,21 @@ stage_local_language_files() {
 	fi
 }
 
+# CDXC:Highlighting 2026-12-03 WHY: a release downloads the code-grammars component (the ten heaviest
+# languages' code colouring) the first time it is needed. A local build has no sealed record to
+# download from, so it carries the library in Web/code-grammars, where codesign-gpui-app.sh signs it
+# with the app; the desktop reads it only when there is no sealed record
+# (apps/desktop/src/app/native_docs/code_grammars.rs). `GHOSTEX_LOCAL_CODE_GRAMMARS=0` leaves it out.
+stage_local_code_grammars() {
+	rm -rf "$WEB_DIR/code-grammars"
+	if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]]; then
+		local platform="darwin-arm64"
+		[[ "$GHOSTEX_MACOS_ARCH" == "x86_64" ]] && platform="darwin-x64"
+		"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "$platform" \
+			--stage-only "$WEB_DIR/code-grammars" >/dev/null
+	fi
+}
+
 resolve_gpui_marketing_version() {
 	if [[ -n "$GHOSTEX_GPUI_MARKETING_VERSION" ]]; then
 		printf '%s\n' "$GHOSTEX_GPUI_MARKETING_VERSION"
@@ -1480,12 +1495,13 @@ fi
 if [[ "$GHOSTEX_ON_DEMAND_ASSETS" == "1" ]]; then
 	stage_on_demand_remote_gxserver_manifest
 	rm -f "$WEB_DIR/released-components.json"
-	rm -rf "$WEB_DIR/languages"
+	rm -rf "$WEB_DIR/languages" "$WEB_DIR/code-grammars"
 else
 	rm -f "$WEB_DIR/on-demand-resources.json"
 	stage_remote_gxserver_linux_packages_if_available
 	stage_released_collab_component
 	stage_local_language_files
+	stage_local_code_grammars
 fi
 
 # CDXC:Onboarding 2026-11-11 DECISION: User, on the first-run page (step 4), picked "On by default, never ask": SUEnableAutomaticChecks makes Sparkle check for updates on its own from the first launch, so it never asks "Check for updates automatically?" on the second one (tooling/release-gpui/macos.sh checks the key is there).

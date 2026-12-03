@@ -14,10 +14,20 @@
 //! The library's table is plain C data (`tooling/code-grammars/src/lib.rs`, same layout as here):
 //! each grammar's parser entry point and its queries. macOS loads it only when it carries
 //! Ghostex's Developer ID (library validation), which the release workflow signs it with.
+//!
+//! CDXC:Highlighting 2026-12-03 DECISION:
+//! The user's own computers run local `cargo xtask start` builds, which have no sealed record to
+//! download from, so the coordinator asked that local builds carry the library themselves, the way
+//! they carry the language files (`stage_local_language_files` in build-macos-app.sh). The local
+//! branch of every platform's build script stages it in `code-grammars/` (macOS:
+//! Contents/Resources/Web/code-grammars, signed with the app by codesign-gpui-app.sh; Linux and
+//! Windows: resources/code-grammars beside the executable). It is read only when the app has no
+//! sealed record for the component, so a release always downloads; `GHOSTEX_LOCAL_CODE_GRAMMARS=0`
+//! leaves it out of a local build (to see the download path).
 
 use std::{
     ffi::c_void,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU8, AtomicU64, Ordering},
@@ -106,12 +116,12 @@ pub(crate) fn install(cx: &mut App) {
             .name("code-grammars".into())
             .spawn(move || {
                 match load() {
-                    Ok(count) => {
+                    Ok((source, count)) => {
                         STATE.store(READY, Ordering::Release);
                         LOADED.fetch_add(1, Ordering::AcqRel);
                         log_event(
                             "codeGrammars.loaded",
-                            serde_json::json!({ "languages": count }),
+                            serde_json::json!({ "source": source, "languages": count }),
                         );
                         let _ = sender.send(());
                     }
@@ -149,18 +159,27 @@ pub(crate) fn install(cx: &mut App) {
     .detach();
 }
 
-/// Installs the component when it is missing, loads its library and registers every language.
-/// Runs on its own thread: the download blocks. An error names the stage it failed at.
-fn load() -> Result<usize, (&'static str, String)> {
+/// Installs the component when it is missing (or, with no sealed record, takes a local build's
+/// bundled copy), loads its library and registers every language.
+/// Runs on its own thread: the download blocks. An error names the stage it failed at. Returns
+/// where the languages came from (`download` or `bundled`) and how many registered.
+fn load() -> Result<(&'static str, usize), (&'static str, String)> {
     let manifest = |error| ("manifest", error);
     let store = crate::app::helpers::source_server::on_demand_component_store()
         .map_err(manifest)?
-        .ok_or_else(|| manifest("this build has no on-demand manifest".to_string()))?;
-    if store.component(COMPONENT).is_none() {
-        return Err(manifest(format!(
-            "this build's on-demand manifest has no {COMPONENT}"
-        )));
-    }
+        .filter(|store| store.component(COMPONENT).is_some());
+    let Some(store) = store else {
+        // No sealed record: a local build, which carries its own copy (module docs).
+        let dir = bundled_dir().ok_or_else(|| {
+            manifest(format!(
+                "this build has no sealed {COMPONENT} record and no bundled copy"
+            ))
+        })?;
+        let library = library_name(&dir).map_err(|error| ("library", error))?;
+        return register_pack(&dir.join(library))
+            .map(|count| ("bundled", count))
+            .map_err(|error| ("register", error));
+    };
     let install = |error| ("install", error);
     let installed = store.query_current(COMPONENT).map_err(install)?;
     let installed = if installed.installed {
@@ -169,7 +188,22 @@ fn load() -> Result<usize, (&'static str, String)> {
         store.install(COMPONENT, &mut |_| {}).map_err(install)?
     };
     let library = library_name(&installed.path).map_err(|error| ("library", error))?;
-    register_pack(&installed.path.join(library)).map_err(|error| ("register", error))
+    register_pack(&installed.path.join(library))
+        .map(|count| ("download", count))
+        .map_err(|error| ("register", error))
+}
+
+/// The copy a local build carries (module docs), when this build has one.
+fn bundled_dir() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let executable_dir = executable.parent()?;
+    // macOS: Ghostex.app/Contents/MacOS/<exe> -> Contents/Resources/Web/code-grammars.
+    #[cfg(target_os = "macos")]
+    let dir = executable_dir.parent()?.join("Resources/Web/code-grammars");
+    // Linux and Windows: resources/ beside the executable, as on-demand-resources.json.
+    #[cfg(not(target_os = "macos"))]
+    let dir = executable_dir.join("resources").join("code-grammars");
+    dir.join("code-grammars.json").is_file().then_some(dir)
 }
 
 /// The library's file name from the component's `code-grammars.json`.

@@ -16,6 +16,13 @@
 # Usage: tooling/code-grammars/build-component.sh --platform <darwin-arm64|darwin-x64|linux-x64|linux-arm64|windows-x64|windows-arm64>
 #        --out <dir> [--sign-identity <identity>] [--certum]
 # Prints the archive path. Writes <archive>.sha256 beside it.
+#
+# Local builds: `--stage-only <dir>` builds the library and puts the component's files straight
+# into <dir> (replacing it), with no check and no archive. Each platform's build script does this in
+# its local branch, so a `cargo xtask start` build colours these languages with nothing to download
+# (CDXC:Highlighting 2026-12-03 in apps/desktop/src/app/native_docs/code_grammars.rs).
+# `--library <file>` takes a library built elsewhere instead of running cargo (the WSL Windows
+# build compiles it with the Windows toolchain in its own batch).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -23,16 +30,21 @@ platform=""
 out=""
 sign_identity=""
 certum=0
+stage_only=""
+prebuilt=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --platform) platform="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
+    --stage-only) stage_only="$2"; shift 2 ;;
+    --library) prebuilt="$2"; shift 2 ;;
     --sign-identity) sign_identity="$2"; shift 2 ;;
     --certum) certum=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$platform" ] && [ -n "$out" ] || { echo "--platform and --out are required" >&2; exit 2; }
+[ -n "$platform" ] && { [ -n "$out" ] || [ -n "$stage_only" ]; } ||
+  { echo "--platform and --out (or --stage-only) are required" >&2; exit 2; }
 
 tar_mode=()
 check=code-grammars-check
@@ -55,13 +67,17 @@ pack_abi="$(sed -n 's/^pub const GRAMMAR_PACK_ABI: u32 = \([0-9]*\);/\1/p' "$roo
 
 # The C compilers `cc` picks per target; MSVC's on Windows, the system's elsewhere.
 target_dir="${CARGO_TARGET_DIR:-$root/build/code-grammars/target}"
-(
-  cd "$root/tooling/code-grammars"
-  rustup target list --installed | grep -Fxq "$target" || rustup target add "$target"
-  CARGO_TARGET_DIR="$target_dir" cargo build --release --locked --target "$target" --lib
-)
-built="$target_dir/$target/release/$library"
-[ -f "$built" ] || { echo "cargo built no $built" >&2; exit 1; }
+if [ -n "$prebuilt" ]; then
+  built="$prebuilt"
+else
+  (
+    cd "$root/tooling/code-grammars"
+    rustup target list --installed | grep -Fxq "$target" || rustup target add "$target"
+    CARGO_TARGET_DIR="$target_dir" cargo build --release --locked --target "$target" --lib
+  )
+  built="$target_dir/$target/release/$library"
+fi
+[ -f "$built" ] || { echo "no library at $built" >&2; exit 1; }
 
 work="$root/build/code-grammars/component/$platform"
 stage="$work/stage"
@@ -75,6 +91,17 @@ const fs = require("fs");
 const [file, componentVersion, platform, library, packAbi] = process.argv.slice(1);
 fs.writeFileSync(file, JSON.stringify({ componentVersion, platform, library, packAbi: Number(packAbi) }, null, 2) + "\n");
 ' "$stage/code-grammars.json" "$component_version" "$platform" "$library" "$pack_abi"
+
+if [ -n "$stage_only" ]; then
+  # A local build signs what it bundles with the app (macOS: codesign-gpui-app.sh signs every
+  # dylib under Contents/Resources/Web), so the library goes in as built.
+  rm -rf "$stage_only"
+  mkdir -p "$(dirname "$stage_only")"
+  cp -R "$stage" "$stage_only"
+  rm -rf "$work"
+  echo "$stage_only"
+  exit 0
+fi
 
 if [[ "$platform" == darwin-* && -n "$sign_identity" ]]; then
   codesign --force --options runtime --timestamp --sign "$sign_identity" "$stage/$library"

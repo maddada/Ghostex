@@ -527,4 +527,22 @@ if (-not $NativeCodeOnDemand) {
     $StagedPackage | Add-Member -NotePropertyName commit -NotePropertyValue ((& git -C $RepoRoot rev-parse "HEAD:.dependencies/code-server").Trim()) -Force
     [IO.File]::WriteAllText($StagedPackagePath, ($StagedPackage | ConvertTo-Json -Depth 100), [Text.UTF8Encoding]::new($false))
 }
+# A local build (`cargo xtask start`) bundles the grammar library of the ten heaviest languages in
+# resources/code-grammars, so they colour with nothing to download; a release seals the downloadable
+# component instead (CDXC:Highlighting 2026-12-03 in apps/desktop/src/app/native_docs/code_grammars.rs).
+# Built from its own folder so its .cargo/config.toml links the C runtime statically.
+if (-not $OnDemandComponents -and $env:GHOSTEX_LOCAL_CODE_GRAMMARS -ne "0") {
+    $CodeGrammarsTarget = Join-Path $RepoRoot "build/code-grammars/target"
+    Push-Location (Join-Path $RepoRoot "tooling/code-grammars")
+    try {
+        cargo build --release --locked --lib --target-dir $CodeGrammarsTarget
+        if ($LASTEXITCODE -ne 0) { throw "The code-grammars library build failed" }
+    }
+    finally { Pop-Location }
+    $CodeGrammarsLibrary = (Join-Path $CodeGrammarsTarget "release/ghostex_code_grammars.dll").Replace('\', '/')
+    $CodeGrammarsDir = (Join-Path $AppDir "resources/code-grammars").Replace('\', '/')
+    & $GitBash (Join-Path $RepoRoot "tooling/code-grammars/build-component.sh") --platform "windows-$ReleaseArch" `
+        --library $CodeGrammarsLibrary --stage-only $CodeGrammarsDir | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not stage the code-grammars library" }
+}
 Write-Host "Staged $AppDir"
