@@ -438,6 +438,17 @@ impl SessionLink {
         self.state.as_deref() == Some("draft")
     }
 
+    /// An open PR that is ready to go in shows a Merge button on its row (Q5911): checks pass or
+    /// there are none, it does not conflict, and no reviewer asked for changes. Merge stays in the
+    /// row's menu otherwise, where GitHub says why when it refuses.
+    pub fn offers_merge_button(&self) -> bool {
+        self.open_pull_request()
+            && !self.is_draft()
+            && !self.conflicts
+            && !matches!(self.checks.as_deref(), Some("failing" | "pending"))
+            && self.review.as_deref() != Some("changesRequested")
+    }
+
     /// Whether the row offers PR actions at all: Merge or Ready, Close, and Watch.
     pub fn offers_pull_request_actions(&self) -> bool {
         self.open_pull_request()

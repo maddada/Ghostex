@@ -320,17 +320,31 @@ impl GhostexGpuiApp {
         if text.trim().is_empty() {
             return;
         }
-        match self.session_popup_shell_session(session) {
-            Some(shell) => self.append_to_session_chat_composer(shell, text, cx),
-            None => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
-                self.dispatch_gpui_workspace_action_toast(
-                    "info",
-                    "Task copied",
-                    "Open the chat and paste it there.",
-                    cx,
-                );
+        // The browser build keeps one chat view per session it shows.
+        #[cfg(ghostex_web)]
+        let put = match self.native_chats.get(session).map(|(_, view)| view.clone()) {
+            Some(view) => {
+                view.update(cx, |view, cx| view.append_prompt(text, cx));
+                true
             }
+            None => false,
+        };
+        #[cfg(not(ghostex_web))]
+        let put = match self.session_popup_shell_session(session) {
+            Some(shell) => {
+                self.append_to_session_chat_composer(shell, text, cx);
+                true
+            }
+            None => false,
+        };
+        if !put {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+            self.dispatch_gpui_workspace_action_toast(
+                "info",
+                "Task copied",
+                "Open the chat and paste it there.",
+                cx,
+            );
         }
     }
 
