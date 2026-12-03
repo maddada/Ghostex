@@ -26,7 +26,7 @@ const NEW_USER_CHATS: usize = 3;
 
 #[derive(Default)]
 struct CardState {
-    /// gxserver's count with the import screen's defaults but every date (`scanImportableChats`).
+    /// gxserver's count with the import screen's defaults (`scanImportableChats`).
     scan: Option<Value>,
     asking: bool,
     /// When the last ask failed (gxserver still starting), so the next one waits a little.
@@ -168,7 +168,10 @@ impl GhostexGpuiApp {
 
     #[cfg(not(ghostex_web))]
     fn ask_for_import_card(&self, cx: &mut gpui::Context<Self>) {
-        let params = serde_json::json!({ "range": "all" });
+        // CDXC:ChatImport 2026-12-03 WHY: the card's counts are what Import Chats brings in with
+        // its defaults (last 30 days, active folders, new chats only); counting every date showed
+        // "5 chats" on the card where the window then listed 4.
+        let params = serde_json::json!({});
         cx.spawn(async move |this, cx| {
             let result =
                 crate::app::gx_store::gx_rpc(None, "/api/scanImportableChats", params).await;
