@@ -11291,6 +11291,28 @@
       "agentWritable": true
     },
     {
+      "key": "claudeMemory",
+      "title": "Claude memory",
+      "subtitle": "Claude Code saves notes about you and your projects and reads them back at the start of every new chat. In Claude Code's row, for the computer picked at the top: Ghostex sets autoMemoryEnabled in every Claude account's settings there, so it applies to Claude run outside Ghostex too. While memory is on for any account, or a project's own .claude/settings.json turns it back on, Claude Code's row says Memory is on with a yellow triangle; Dismiss hides it on that computer.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "codexMemory",
+      "title": "Codex memories",
+      "subtitle": "Codex saves notes about you and your projects and reads them back in new chats. In Codex's row, for the computer picked at the top: Ghostex sets [features] memories in every Codex config there, so it applies to Codex run outside Ghostex too. While memories are on for any account, or a project's own .codex/config.toml turns them back on, Codex's row says Memory is on with a yellow triangle; Dismiss hides it on that computer.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "antigravityIdleCompaction",
       "title": "Compact idle Antigravity chats",
       "subtitle": "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it. In Antigravity's row.",

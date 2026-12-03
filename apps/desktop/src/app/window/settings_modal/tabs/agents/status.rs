@@ -76,6 +76,11 @@ fn problem_label(p: &SettingsPalette, text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
+/// "Memory is on" with the triangle, for Claude Code's and Codex's rows (memory.rs).
+pub(super) fn memory_on_label(p: &SettingsPalette) -> AnyElement {
+    problem_label(p, "Memory is on")
+}
+
 impl AgentsTab {
     /// This computer's hook status, with agents whose Session mode is Native marked as not
     /// needing their hook (CDXC:AgentHooks 2026-11-30 in server/src/agent_hooks/native_mode.rs).
@@ -197,6 +202,19 @@ impl AgentsTab {
                         },
                         cx,
                     ));
+                }
+            }
+            None if agent.is_default
+                && super::memory::memory_agent(&agent.agent_id).is_some_and(|memory_agent| {
+                    self.ensure_memory_status(cx);
+                    self.memory_warning(memory_agent)
+                }) =>
+            {
+                items.push(problem_label(p, "Memory is on"));
+                if show_cli_action
+                    && let Some(action) = self.render_cli_row_action(p, &cli_agent, false, cx)
+                {
+                    items.push(action);
                 }
             }
             None if show_cli_action => {

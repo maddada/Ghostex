@@ -257,6 +257,17 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 ..
             } => {
                 eprintln!("gxserver rpc: {path} {params}");
+                if settings_machines::forwards_memory(&host_state, &path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { settings_machines::forward_memory(false, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
                 if settings_themes::forwards(&path) {
                     let background = cx.background_executor().clone();
                     let changes_look = settings_themes::changes_look(&params);
@@ -379,6 +390,17 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 ..
             } => {
                 eprintln!("remote gxserver rpc ({machine_id}): {path} {params}");
+                if settings_machines::forwards_memory(&host_state, &path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { settings_machines::forward_memory(true, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
                 if settings_machines::forwards_extensions(&host_state, &path) {
                     let background = cx.background_executor().clone();
                     cx.spawn(async move |cx| {

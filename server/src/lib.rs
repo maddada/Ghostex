@@ -4,6 +4,7 @@ pub(crate) mod agent_cli;
 pub(crate) mod agent_data_access;
 pub mod agent_folder_trust;
 pub mod agent_hooks;
+pub(crate) mod agent_memory;
 pub mod agent_message_deliveries;
 pub mod agent_model_catalog;
 pub(crate) mod agent_model_lineups;

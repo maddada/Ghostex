@@ -157,6 +157,14 @@ impl AgentsTab {
         let expanded = self.expanded.contains(&agent_id);
         let installed = agent.state.executable_path.is_some();
         let action = self.render_cli_row_action(p, &agent_id, !installed, cx);
+        // "Memory is on" with the triangle, as on this computer's rows (memory.rs).
+        let memory_label = super::memory::memory_agent(&agent_id)
+            .filter(|_| installed)
+            .filter(|memory_agent| {
+                self.ensure_memory_status(cx);
+                self.memory_warning(memory_agent)
+            })
+            .map(|_| super::status::memory_on_label(p));
         let toggle = agent_id.clone();
         let main = h_flex()
             .id(SharedString::from(format!(
@@ -231,14 +239,38 @@ impl AgentsTab {
             .items_center()
             .hover(move |this| this.bg(hsla(hover)))
             .child(main)
+            .children(memory_label)
             .children(action)
             .child(chevron);
         let mut row = v_flex().w_full().child(header);
+        // Claude Code's and Codex's memory on that machine (memory.rs).
+        let memory_agent = super::memory::memory_agent(&agent_id).filter(|_| installed);
+        if expanded && let Some(memory_agent) = memory_agent {
+            let rows = self.memory_rows(p, memory_agent, cx);
+            row = row.child(
+                v_flex()
+                    .w_full()
+                    .child(memory_group_title(p))
+                    .children(rows.into_iter().map(|row| div().mx(px(-20.0)).child(row))),
+            );
+        }
         if expanded && let Some(controls) = self.render_cli_controls(p, &agent_id, window, cx) {
             row = row.child(div().w_full().pb(px(12.0)).child(controls));
         }
         row.into_any_element()
     }
+}
+
+/// The Memory group's heading in a remote row, like `group_title` in panel.rs.
+fn memory_group_title(p: &SettingsPalette) -> AnyElement {
+    div()
+        .pt(px(6.0))
+        .pb(px(2.0))
+        .text_size(px(11.5))
+        .line_height(px(16.0))
+        .text_color(hsla(css_fade(p.muted, 0.85)))
+        .child("MEMORY")
+        .into_any_element()
 }
 
 #[cfg(test)]
