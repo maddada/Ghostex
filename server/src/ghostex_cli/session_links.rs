@@ -8,9 +8,22 @@
 use serde_json::{json, Map, Value};
 
 use super::actions::with_resolved_gxserver_session_params;
-use super::args::{parse_args, Flags};
+use super::args::{parse_args, FlagValue, Flags};
 use super::output::print_json;
 use super::rpc::{self, CliError, CliResult};
+
+/// A merge, or a Fix task that reads failing logs, runs `gh` a few times (the server allows each
+/// call 45 s), so these wait up to three minutes rather than the usual 15 s unless `--timeout`
+/// says otherwise.
+fn with_long_timeout(flags: &Flags) -> Flags {
+    let mut flags = flags.clone();
+    if !flags.contains("timeout") && !flags.contains("timeoutMs") {
+        flags
+            .0
+            .insert("timeout".to_string(), FlagValue::Text("180000".to_string()));
+    }
+    flags
+}
 
 pub(super) fn link_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
@@ -107,7 +120,7 @@ pub(super) fn link_command(args: &[String]) -> CliResult<()> {
             let result = rpc::call_gxserver_rpc(
                 "/api/sessionPullRequestAction",
                 &Value::Object(params),
-                flags,
+                &with_long_timeout(flags),
             )?;
             print_json(&result);
             Ok(())
@@ -126,7 +139,7 @@ pub(super) fn link_command(args: &[String]) -> CliResult<()> {
             let result = rpc::call_gxserver_rpc(
                 "/api/sessionPullRequestTask",
                 &Value::Object(params),
-                flags,
+                &with_long_timeout(flags),
             )?;
             if flags.truthy("json") {
                 print_json(&result);
