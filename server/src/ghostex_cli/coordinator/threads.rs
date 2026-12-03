@@ -696,7 +696,7 @@ pub(crate) fn created_or_late(
     });
     match handed_over {
         Ok(_) => Ok(Err(format!(
-            "Still starting on {computer}. {message} Ghostex keeps waiting here: when {computer} answers it finishes the start ({rest}) and tells you if a step fails. Check with `ghostex coordinator status` or `ghostex sessions --computer {computer}`; do not start another."
+            "Still starting on {computer}. {message} Ghostex keeps waiting here: when {computer} answers it finishes the start ({rest}) and sends you a message with the new session's ref, or what failed. Until then, check with `ghostex coordinator status` or `ghostex sessions --computer {computer}`; do not start another."
         ))),
         Err(error) => Err(CliError::Other(format!(
             "{message} Ghostex could not keep watching this start ({error}), so a session it still creates on {computer} has no brief and no link to you. Check `ghostex sessions --computer {computer}` before starting another."
