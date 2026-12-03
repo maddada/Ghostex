@@ -159,7 +159,9 @@ pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<Sign
     let name = display_name("", &email);
     let mut credential = Credential::default();
     if let Some(plan) = map(&status).plan {
-        credential.extra.insert(PLAN_KEY.into(), Value::String(plan));
+        credential
+            .extra
+            .insert(PLAN_KEY.into(), Value::String(plan));
     }
     Ok(SignedIn {
         identity: IDENTITY.into(),
@@ -195,8 +197,7 @@ pub(crate) fn read(
     // The status line is read for who is signed in only while the entry knows no email and has
     // no reading yet (after Switch Google account or Sign in, which clear both), so an entry whose
     // status line never names an email reads through it once per gxserver run, not every time.
-    let need_identity =
-        account.email.trim().is_empty() && super::reading(&account.id).is_none();
+    let need_identity = account.email.trim().is_empty() && super::reading(&account.id).is_none();
     let status = read_status(paths, need_identity)?;
     // The entry names whoever agy is signed in as now (Switch account signs in someone else),
     // unless the user gave it a custom name.
@@ -457,12 +458,11 @@ fn usage_command(program: &str, folder: &Folder, home: &Path) -> Result<Value, S
         .current_dir(&folder.work)
         .env_clear()
         .envs(folder.environment(home));
-    let finished = output_within(command, USAGE_COMMAND_TIMEOUT).map_err(|unfinished| {
-        match unfinished {
+    let finished =
+        output_within(command, USAGE_COMMAND_TIMEOUT).map_err(|unfinished| match unfinished {
             Unfinished::Start => "it did not start".to_string(),
             Unfinished::TimedOut(after) => format!("no answer within {} s", after.as_secs()),
-        }
-    })?;
+        })?;
     if !finished.status.success() {
         let said = first_error_line(&finished.stderr)
             .or_else(|| first_error_line(&finished.stdout))
@@ -485,7 +485,9 @@ fn usage_command_status(stdout: &str) -> Option<Value> {
             .filter(|line| line.starts_with('{'))
             .find_map(|line| serde_json::from_str(line).ok())
     })?;
-    if answer["status"].as_str().is_some_and(|status| status != "SUCCESS")
+    if answer["status"]
+        .as_str()
+        .is_some_and(|status| status != "SUCCESS")
         || answer["command"]["name"].as_str() != Some("usage")
     {
         return None;
@@ -667,7 +669,10 @@ impl Folder {
     fn windows_environment(&self) -> Vec<(OsString, OsString)> {
         vec![
             ("USERPROFILE".into(), self.home.clone().into_os_string()),
-            ("APPDATA".into(), own_config_dir(&self.home).into_os_string()),
+            (
+                "APPDATA".into(),
+                own_config_dir(&self.home).into_os_string(),
+            ),
             (
                 "LOCALAPPDATA".into(),
                 self.home.join("AppData").join("Local").into_os_string(),

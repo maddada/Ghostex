@@ -88,7 +88,10 @@ pub(crate) fn add_for_thread(
         params.insert("command".into(), json!(new.command));
     }
     if !new.answers.is_empty() {
-        params.insert("answers".into(), json!(mark_answer_list(&new.answers, &new.recommended)));
+        params.insert(
+            "answers".into(),
+            json!(mark_answer_list(&new.answers, &new.recommended)),
+        );
     }
     params.insert(
         "fromThread".into(),

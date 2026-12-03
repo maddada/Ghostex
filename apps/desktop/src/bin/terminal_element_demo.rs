@@ -42,10 +42,10 @@ mod crash_report {
     pub(crate) fn record_uncaught_exception(_name: &str, _reason: &str, _call_stack: &[String]) {}
     pub(crate) fn note_event(_event: &str) {}
 }
-#[path = "../terminal_element.rs"]
-mod terminal_element;
 #[path = "../spawn_without_fork.rs"]
 mod spawn_without_fork;
+#[path = "../terminal_element.rs"]
+mod terminal_element;
 #[path = "../terminal_environment.rs"]
 mod terminal_environment;
 #[path = "../terminal_model.rs"]
