@@ -132,7 +132,7 @@ pub(crate) fn start(cx: &mut gpui::App) {
         return;
     }
     cx.spawn(async move |cx| {
-        // The language last asked for (`ensure`), so a new pick asks again.
+        // The language last asked for, so a new pick asks again.
         let mut asked: Option<Language> = None;
         loop {
             let language = ghostex_i18n::language();
@@ -153,7 +153,8 @@ pub(crate) fn start(cx: &mut gpui::App) {
             let op = if try_again {
                 "retry"
             } else if asked != Some(language) {
-                "ensure"
+                // A new pick (or the app's start) tries a failed download again.
+                "retry"
             } else if under_way {
                 "status"
             } else {
