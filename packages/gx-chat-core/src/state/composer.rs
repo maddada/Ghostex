@@ -150,6 +150,21 @@ pub struct ComposerState {
     /// The user chose "Don't ask again -> This chat" for compact-before-sending in this session
     /// (`composer/compact_prompt.rs`).
     pub compact_prompt_dismissed_session: bool,
+    /// A typed `/clear` waits for the next message (`composer/clear_arm.rs`).
+    pub clear_armed: bool,
+    /// The message that goes once the waiting `/clear` it set off is taken.
+    pub clear_then: Option<ClearThen>,
+}
+
+/// A message held until the `/clear` sent ahead of it is taken (`composer/clear_arm.rs`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClearThen {
+    /// The `/clear` send's call.
+    pub request_id: u64,
+    pub text: String,
+    pub image_paths: Vec<String>,
+    pub version: Option<DraftVersion>,
+    pub interrupt: bool,
 }
 
 /// How many taken send ids a core remembers. A host waits on a handful at most.

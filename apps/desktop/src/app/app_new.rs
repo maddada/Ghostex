@@ -660,6 +660,7 @@ impl GhostexGpuiApp {
             this.refresh_titlebar_actions_in_background(cx);
             this.refresh_extensions_in_background(cx);
             this.start_titlebar_account_polling(cx);
+            this.start_computer_load_polling(cx);
             this.refresh_gpui_command_close_after_done_timers(cx);
             let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);

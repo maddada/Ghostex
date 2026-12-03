@@ -203,6 +203,10 @@ pub struct Document {
     /// the chat is long and its prompt cache has expired. Family d.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_before_send: Option<super::panels::CompactBeforeSendOffer>,
+    /// The line on top of the chat box while a typed `/clear` waits (`composer::clear_arm`).
+    /// Family d.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_armed: Option<super::panels::ClearArmedLine>,
     /// The "Switch to Native" strip chip and `•••` menu offer (`extras::native_switch`), absent
     /// for Native chats, unsupported agents, guests, and older remote servers. Family f.
     #[serde(default, skip_serializing_if = "Option::is_none")]

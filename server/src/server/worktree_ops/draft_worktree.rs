@@ -454,7 +454,16 @@ pub(crate) async fn draft_worktree(
 fn move_value(project_id: &str, session_id: &str) -> Value {
     read_move(project_id, session_id)
         .map(|status| {
-            super::draft_cloud_box::decorate_move(project_id, session_id, status.to_value())
+            let mut value =
+                super::draft_cloud_box::decorate_move(project_id, session_id, status.to_value());
+            // The setup card's steps (draft_move_steps.rs); a Cloud Box start has none.
+            if let (Some(steps), Some(object)) = (
+                super::draft_move_steps::steps_value(project_id, session_id),
+                value.as_object_mut(),
+            ) {
+                object.insert("steps".to_string(), steps);
+            }
+            value
         })
         .unwrap_or(Value::Null)
 }
@@ -758,17 +767,30 @@ async fn run_draft_move(
     let context =
         resolve_project_worktree_operation_context(state, &context_params).map_err(user_message)?;
     let mut made = MadeForMove::default();
+    let (project_id, session_id) = (request.project_id.as_str(), request.session_id.as_str());
+    super::draft_move_steps::plan(&context, request, draft);
     let result = async {
         let worktree_project =
             prepare_worktree_for_move(state, &context, request, &mut made).await?;
+        super::draft_move_steps::advance(
+            project_id,
+            session_id,
+            super::draft_move_steps::STEP_AGENT,
+            None,
+        );
         start_moved_session(state, &worktree_project, request, draft, from_user).await
     }
     .await;
     match result {
-        Ok(created) => Ok(created),
+        Ok(created) => {
+            super::draft_move_steps::finish(project_id, session_id);
+            Ok(created)
+        }
         Err(error) => {
+            let message = user_message(error);
+            super::draft_move_steps::fail(project_id, session_id, &message);
             rollback_draft_move(state, &context, made).await;
-            Err(user_message(error))
+            Err(message)
         }
     }
 }
@@ -863,6 +885,15 @@ async fn create_new_for_move(
         "projectAdded",
     )?;
     made.registered_project_id = Some(value_text(&project, "projectId")?);
+    super::draft_move_steps::advance(
+        &request.project_id,
+        &request.session_id,
+        super::draft_move_steps::STEP_SETUP,
+        project
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    );
     prepare_registered_worktree_project(state, &project, Some(&context.source_project_id)).await?;
     Ok(project)
 }

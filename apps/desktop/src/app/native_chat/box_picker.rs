@@ -50,10 +50,20 @@ impl NativeChatView {
                 "failed" => ("titlebar/alert-triangle.svg", Some(rgb(FAILED_COLOR))),
                 _ => ("titlebar/circle.svg", None),
             };
-            let seconds = step["seconds"]
-                .as_f64()
-                .filter(|_| state == "done")
-                .map(|seconds| format!("{seconds:.1} s"));
+            // A running worktree setup step counts up in whole seconds, so a long setup command
+            // shows it is moving (CDXC:Worktrees 2026-12-03 in gx-chat-core menus/draft_worktree.rs).
+            let seconds = step["seconds"].as_f64().and_then(|seconds| match state {
+                "done" => Some(format!("{seconds:.1} s")),
+                "running" => Some(format!("{seconds:.0} s")),
+                _ => None,
+            });
+            let tail: Vec<String> = step["tail"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
             let label = match step["detail"].as_str().filter(|_| state == "failed") {
                 Some(detail) => format!("{} · {detail}", step["label"].as_str().unwrap_or("")),
                 None => step["label"].as_str().unwrap_or("").to_owned(),
@@ -89,6 +99,28 @@ impl NativeChatView {
                         line.child(div().flex_shrink_0().text_color(p.muted).child(seconds))
                     }),
             );
+            // The setup command's last lines, under its step, lined up with the step's words.
+            if !tail.is_empty() {
+                lines = lines.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .pl(px(19.0 * s))
+                        .pb(px(2.0 * s))
+                        .font_family(super::fonts::CHAT_MONO)
+                        .text_size(px(11.5 * s))
+                        .text_color(p.muted)
+                        .children(tail.into_iter().map(|line| {
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(line)
+                        })),
+                );
+            }
         }
         lines.into_any_element()
     }

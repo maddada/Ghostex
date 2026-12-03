@@ -982,6 +982,11 @@ fn is_inherited_variable(key: &str) -> bool {
     if key.starts_with("GHOSTEX_MEMORY_GUARD_TEST_") {
         return false;
     }
+    // The slow computer warning's test free disk, read only by a debug gxserver
+    // (server/src/computer_load.rs).
+    if key.starts_with("GHOSTEX_COMPUTER_LOAD_TEST_") {
+        return false;
+    }
     INHERITED_PREFIXES.iter().any(|prefix| {
         if prefix.ends_with('_') {
             key.starts_with(prefix)
