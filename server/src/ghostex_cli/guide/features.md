@@ -4044,11 +4044,11 @@ settings to defaults. Settings: `agentSignIns`,
 `readChatsOutsideGhostex` (only you can change them, not an agent).
 
 Settings > Accounts saves Claude and Codex logins, and shows the usage of
-Cursor, Copilot and Antigravity accounts. The left side lists each provider's
+Grok Build, Cursor, Copilot and Antigravity accounts. The left side lists each provider's
 accounts, each with a usage bar (or "Sign in needed" when a login stopped
 working: its Reconnect is on the right), and the Claude and Codex rules. At its
-foot sit a row of logos (Claude and Codex always, and Cursor, Antigravity and
-Copilot while none of that kind is added; click one to sign in to it) and one
+foot sit a row of logos (Claude and Codex always, and Grok Build, Cursor,
+Antigravity and Copilot while none of that kind is added; click one to sign in to it) and one
 **Add account** button, which lists every provider. Within each provider, turned-off accounts (Disabled)
 sit at the bottom, below the ones in use and the ones that need a sign-in. Click one
 to see it on the right: its usage bars with reset times (labelled 5 hours, 7
@@ -4116,6 +4116,16 @@ switches a session on them. Cursor signs in in the browser; Copilot
 shows a code to type on GitHub's page. They show their plan's use
 of the billing month, labelled Mo (with Cursor's Auto and API split and extra
 usage spend, and Copilot's chat and premium requests, on the account's page).
+**Grok Build** (Add account > Grok Build) shows the plan usage of the Grok Build
+CLI (`grok`) signed in on this computer, the same numbers its `/usage` shows: the
+shared weekly limit (7d, or Mo for a monthly plan) with its reset, the plan
+(SuperGrok, SuperGrok Heavy), and pay-as-you-go spend and prepaid balance when
+the plan has them. A Cursor plan moved into Grok Build shows here too. Ghostex
+uses Grok Build's own sign-in and never signs in, renews or saves it: run `grok
+login` to sign in or change the account. When that sign-in is missing or has
+expired, the entry says so with **Check again**; opening Grok Build renews an
+expired one. A team sign-in has no personal limit to show. The Cursor entry
+keeps reading a Cursor sign-in of its own.
 **Antigravity** (Add account > Antigravity, on Linux, macOS and Windows) shows the 5-hour and weekly limits of the Antigravity CLI (`agy` 1.5.8 or
 newer) signed in on this computer, for Gemini and for Claude and GPT. Ghostex
 never signs in to Google or reads a token for it: about once an hour, while the
