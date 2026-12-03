@@ -63,7 +63,7 @@ const THUMB: f32 = 36.0;
 /// Cards from the list's top at which the next older page is asked for.
 const MORE_AHEAD: usize = 5;
 /// Characters a card's line holds, for the height estimate.
-const LINE_CHARS: usize = 58;
+const LINE_CHARS: usize = 55;
 /// A card's ⋯ menu, unscaled: the message menu's metrics (option_menu/geometry.rs `REGULAR`).
 const CARD_MENU_PADDING: f32 = 6.0;
 const CARD_MENU_ROW: f32 = 18.2 + 8.0 * 2.0;
@@ -74,6 +74,18 @@ const CARD_MENU_MIN_WIDTH: f32 = 200.0;
 enum CardMenuRow {
     Action(&'static str, &'static str, Value),
     Separator,
+}
+
+/// The gray chat bubble beside a card's own words.
+const MESSAGE_GLYPH: &str = "titlebar/message-circle.svg";
+
+/// The mark beside an answered page or form: the one the Inbox shows for that kind (work_cards.rs
+/// `row_mark`), a Live page's plain page or a question form's tick list, in the answered green.
+fn answered_glyph(kind: &str) -> &'static str {
+    match kind {
+        "form" => "titlebar/list-check.svg",
+        _ => "titlebar/file.svg",
+    }
 }
 
 /// A card's estimated height (unscaled): its time line, a line per page or form it answered, up to
@@ -680,12 +692,28 @@ impl NativeChatView {
                         card.child(
                             div()
                                 .mt(px(4.0 * s))
-                                .text_size(px(13.0 * s))
-                                .line_height(px(TEXT_LINE * s))
-                                .text_color(p.primary)
-                                .line_clamp(3)
-                                .text_ellipsis()
-                                .child(preview),
+                                .flex()
+                                .items_start()
+                                .gap(px(6.0 * s))
+                                .child(
+                                    svg()
+                                        .path(MESSAGE_GLYPH)
+                                        .flex_shrink_0()
+                                        .mt(px((TEXT_LINE - 14.0) / 2.0 * s))
+                                        .size(px(14.0 * s))
+                                        .text_color(p.muted),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(13.0 * s))
+                                        .line_height(px(TEXT_LINE * s))
+                                        .text_color(p.primary)
+                                        .line_clamp(3)
+                                        .text_ellipsis()
+                                        .child(preview),
+                                ),
                         )
                     })
                     .when(!attachments.is_empty(), |card| {
@@ -724,7 +752,7 @@ impl NativeChatView {
     }
 
     /// One page or form a card's message answered, in place of the answers' envelope: the answered
-    /// tick list (the Resources list's form glyph) and `Answered “Receipt layout” page`. Pressing
+    /// mark for its kind ([`answered_glyph`]) and `Answered “Receipt layout” page`. Pressing
     /// it opens that page (or shows the form), as the transcript's answers card does.
     fn sent_answered_line(
         &self,
@@ -759,7 +787,7 @@ impl NativeChatView {
             }))
             .child(
                 svg()
-                    .path("titlebar/list-check.svg")
+                    .path(answered_glyph(&text(line, "kind")))
                     .flex_shrink_0()
                     .size(px(14.0 * s))
                     .text_color(super::page_answers::answered_color(p)),
