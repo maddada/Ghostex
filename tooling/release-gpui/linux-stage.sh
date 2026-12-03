@@ -36,14 +36,21 @@ GHOSTEX_ON_DEMAND_ASSETS=1 \
 	"$REPO_ROOT/apps/desktop/scripts/build-linux-app.sh"
 
 APP_DIR="$REPO_ROOT/apps/desktop/build/linux/Ghostex"
-[[ -x "$APP_DIR/Ghostex" ]] || {
-	echo "Linux build is missing Ghostex" >&2
-	exit 1
-}
 [[ -x "$APP_DIR/ghostex-gpui-runtime" ]] || {
-	echo "Linux build is missing its internal GPUI runtime" >&2
+	echo "Linux build is missing its GPUI program" >&2
 	exit 1
 }
+# CDXC:CefRuntime 2026-12-03 DECISION:
+# User (Q5946): the separate setup program is gone; `Ghostex` is a link to the program, which
+# starts without libcef.so and loads the downloaded Chromium itself (src/cef/linux_libcef_loader.rs).
+[[ -L "$APP_DIR/Ghostex" && "$(readlink "$APP_DIR/Ghostex")" == "ghostex-gpui-runtime" ]] || {
+	echo "Linux build's Ghostex must be a link to ghostex-gpui-runtime, not a separate setup program" >&2
+	exit 1
+}
+if readelf -d "$APP_DIR/ghostex-gpui-runtime" | grep -q 'Shared library: \[libcef\.so\]'; then
+	echo "Linux build's ghostex-gpui-runtime still links libcef.so at load time" >&2
+	exit 1
+fi
 [[ ! -e "$APP_DIR/libcef.so" ]] || {
 	echo "Linux release build still bundles libcef.so" >&2
 	exit 1
@@ -56,13 +63,25 @@ APP_DIR="$REPO_ROOT/apps/desktop/build/linux/Ghostex"
 	echo "Linux build is missing bundled ghostex CLI" >&2
 	exit 1
 }
-# CDXC:CloudBoxes 2026-11-02 WHY:
-# Every Linux package ships the gxserver package's prebuilt tailcat (pinned in
-# server/package-remote-linux.mjs) so a Linux desktop dials Cloud Boxes and
-# Easy Connect machines without installing one (the user approved the ~20 MB).
-# The desktop app finds it beside this gxserver (easy_connect_forward.rs).
-[[ -x "$APP_DIR/gxserver/bin/tailcat" ]] || {
-	echo "Linux build is missing the bundled tailcat in its gxserver package (rebuild it with server/package-remote-linux.mjs)" >&2
+# CDXC:RemotePairing 2026-12-03 DECISION:
+# User (Q5944, app-size page): "Linux packages: install the Easy Connect helper (tailcat) only when
+# used?": "Do it". This reverses the 2026-11-02 approval of shipping it (~20 MB installed, ~7 MB of
+# the download) for the desktop packages only: the gxserver package keeps it for remote computers
+# and Cloud Boxes (server/package-remote-linux.mjs), and a desktop downloads the same prebuilt
+# helper, sealed as the `tailcat` component, the first time Easy Connect needs it
+# (server/src/tailcat/install.rs).
+[[ ! -e "$APP_DIR/gxserver/bin/tailcat" ]] || {
+	echo "Linux build still bundles tailcat in its gxserver package; it must be the sealed tailcat component" >&2
+	exit 1
+}
+node -e '
+const fs = require("node:fs");
+const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const component = manifest.components?.tailcat;
+const asset = component?.platforms?.[`linux-${process.argv[2]}`];
+if (!component?.componentVersion || component.downloadTag !== `tailcat-${component.componentVersion}` || !/^[0-9a-f]{64}$/.test(asset?.sha256 ?? "")) process.exit(1);
+' "$APP_DIR/resources/on-demand-resources.json" "$LINUX_ARCH" || {
+	echo "Linux build has no sealed tailcat component for linux-$LINUX_ARCH" >&2
 	exit 1
 }
 [[ -f "$APP_DIR/gxserver/skills/ghostex/SKILL.md" ]] || {

@@ -11,6 +11,9 @@ use cef::{
 #[path = "ghostex_gpui_cef_helper/v8.rs"]
 mod v8;
 use v8::*;
+#[cfg(target_os = "linux")]
+#[path = "../cef/linux_libcef_loader.rs"]
+mod linux_libcef_loader;
 #[path = "../cef/sidebar_bridge_manifest.rs"]
 mod sidebar_bridge_manifest;
 use sidebar_bridge_manifest::{
@@ -79,6 +82,13 @@ fn verify_external_cef_runtime_dir() {
         "verified helper CEF runtime is missing {}",
         library.display()
     );
+    // The helper does not link libcef.so either; it loads the app's runtime folder's copy
+    // (CDXC:CefRuntime 2026-12-03 in cef/linux_libcef_loader.rs).
+    #[cfg(target_os = "linux")]
+    if let Err(error) = linux_libcef_loader::load_libcef(&library) {
+        eprintln!("ghostex-gpui-cef-helper: {error}");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(target_os = "macos")]

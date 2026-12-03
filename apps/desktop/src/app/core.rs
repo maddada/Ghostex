@@ -899,9 +899,6 @@ pub struct GhostexGpuiApp {
         HashMap<&'static str, component_store::ComponentStoreProgressPhase>,
     pub(crate) plugin_settings_action_errors: HashMap<&'static str, String>,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    pub(crate) cef_component_window:
-        Option<WindowHandle<cef_component_window::GpuiCefComponentWindow>>,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     pub(crate) cef_component_install_generation: u64,
     /*
     CDXC:AppModal 2026-08-18:

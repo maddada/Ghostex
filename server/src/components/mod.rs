@@ -1,5 +1,5 @@
-//! The on-demand components gxserver downloads itself (Collab): where the release sealed
-//! them, where they are installed, and the checked download.
+//! The on-demand components gxserver downloads itself (Collab, and the Easy Connect helper on
+//! Linux): where the release sealed them, where they are installed, and the checked download.
 //!
 //! The release seals each component's version and per-platform archive (name, SHA-256, size)
 //! into the app's `on-demand-resources.json` (`components.<name>`, written by
@@ -244,6 +244,12 @@ pub(crate) fn unique() -> u128 {
         .unwrap_or_default()
 }
 
+/// What `fetch_verified` says when it never reached the download, so a caller can tell a
+/// connection problem from a download that failed its checks.
+pub(crate) fn unreachable_message(title: &str) -> String {
+    format!("Could not reach GitHub to download {title}. Try again in a moment.")
+}
+
 /// Streams the archive to `path`, hashing as it goes, and checks its size and SHA-256 against
 /// what the release sealed. `progress(done, total)` follows the download. `title` names the
 /// component in messages ("Collab").
@@ -262,7 +268,7 @@ pub(crate) fn fetch_verified(
         .call()
         .map_err(|error| {
             if crate::http_agent::never_connected(&error) {
-                format!("Could not reach GitHub to download {title}. Try again in a moment.")
+                unreachable_message(title)
             } else {
                 format!("The {title} download failed: {error}")
             }

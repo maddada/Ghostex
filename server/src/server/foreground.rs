@@ -691,6 +691,8 @@ pub async fn run_gxserver_foreground(
     */
     startup_gate.step("starting remote access");
     start_tailcat_from_persisted_state(&paths, &state.tailcat_runtime);
+    #[cfg(target_os = "linux")]
+    tailcat::install::install_helper_missing_at_start(&paths, &state.tailcat_runtime);
     // What gxserver was doing if it ever stops answering (server/stall_watch.rs).
     super::stall_watch::start(paths.logs_dir.clone());
     startup_gate.step("watching sessions");
