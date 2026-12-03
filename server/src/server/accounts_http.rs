@@ -8,6 +8,8 @@ const HUB_ONLY_YOU: &str = "Only the user can manage CLIProxyAPI hubs and their 
 
 const ACCOUNTS_ONLY_YOU: &str = "Only the user can change accounts, sign in, or manage account helpers: in Settings > Accounts, on their phone, or from a terminal outside Ghostex.";
 
+const PRICES_ONLY_YOU: &str = "Only the user can set a model's price, in the Usage window.";
+
 const SWITCH_ONLY_HERE: &str = "Only the user can switch the Google account the Antigravity CLI uses, in Settings > Accounts on the computer it runs on.";
 
 const ANTIGRAVITY_SIGN_IN_ONLY_YOU: &str = "Only the user can sign the Antigravity CLI in: in Settings > Accounts on the computer it runs on, or on their paired phone.";
@@ -46,6 +48,9 @@ fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
     }
     if operation == "signInAntigravity" || ANTIGRAVITY_SIGN_IN_READS.contains(&operation) {
         return Some((antigravity_summary(operation), ANTIGRAVITY_SIGN_IN_ONLY_YOU));
+    }
+    if operation == "usageSetPrice" {
+        return Some(("Set a model's price", PRICES_ONLY_YOU));
     }
     if operation.starts_with("hub") {
         return Some(("Manage a CLIProxyAPI hub", HUB_ONLY_YOU));

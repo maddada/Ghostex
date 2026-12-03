@@ -15,13 +15,51 @@ pub(crate) fn resolve(binary: &str, home: &Path) -> Option<String> {
 
 /// The agent's binary on PATH, otherwise in one of the folders its official installer uses. An
 /// install-on-demand wrapper counts as not installed yet, because reading its version would install
-/// the agent (`agent_hooks/on_demand.rs`).
+/// the agent (`agent_hooks/on_demand.rs`). Ghostex's own session-bin `codex` wrapper is skipped
+/// for the real `codex` behind it.
+///
+/// CDXC:Updates 2026-12-03 WHY: a gxserver started from inside a Ghostex session (a test server, a
+/// restart typed in a session) has `<state>/session-bin` on its PATH, so `codex` resolved to
+/// Ghostex's wrapper. Its `/.local/` folder read as Codex's own installer and Update ran
+/// `codex update`, which fails ("Could not detect the Codex installation method"), and the
+/// system-package update never saw `/usr/bin/codex`. The wrapper is how sessions run Codex, not
+/// where Codex is installed.
+/// SEE-ALSO: server/src/acp/spec.rs `xswap_real_codex_bin` (CDXC:PlatformSupport 2026-11-29, the
+/// same skip for Native Codex launches); catalog.rs `omarchy_dispatched_cli`.
 pub(crate) fn resolve_agent(binary: &str, install_dirs: &[PathBuf], home: &Path) -> Option<String> {
-    let path = resolve(binary, home).or_else(|| {
-        crate::platform::live_path::find_in(binary, install_dirs)
+    let path = resolve(binary, home)
+        .and_then(|path| past_codex_wrapper(path, home))
+        .or_else(|| {
+            crate::platform::live_path::find_in_matching(binary, install_dirs, |path| {
+                !crate::zmx::is_codex_wrapper(path)
+            })
             .map(|path| path.to_string_lossy().into_owned())
-    })?;
+        })?;
     crate::agent_hooks::on_demand::probe_target(&path, binary, home)
+}
+
+/// `path`, or when it is Ghostex's session-bin `codex` wrapper the first other `codex` in the
+/// folders [`resolve`] searched.
+fn past_codex_wrapper(path: String, home: &Path) -> Option<String> {
+    if !crate::zmx::is_codex_wrapper(Path::new(&path)) {
+        return Some(path);
+    }
+    #[cfg(windows)]
+    let directories = {
+        let _ = home;
+        crate::platform::live_path::directories()
+    };
+    #[cfg(not(windows))]
+    let directories: Vec<PathBuf> = {
+        let value = crate::agent_hooks::probing::normalize_gxserver_process_path(
+            std::env::var("PATH").ok().as_deref(),
+            home,
+        );
+        std::env::split_paths(&value)
+            .filter(|directory| directory.is_absolute())
+            .collect()
+    };
+    crate::zmx::find_real_codex_in(&directories).map(|path| path.to_string_lossy().into_owned())
 }
 
 /// Windows PowerShell 5.1, which every Windows has and every vendor installer is written for (Cursor's calls

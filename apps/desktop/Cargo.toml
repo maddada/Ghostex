@@ -78,6 +78,10 @@ ghostex-docs = { path = "../../packages/project-docs" }
 # CDXC:Docs 2026-09-24 DECISION: User: build native Docs on zorite-editor, the MIT crate from packetThrower/zorite ("you can look at the gpl code but dont copy it verbatim"). The live-preview editor, math (RaTeX) and Mermaid (mermaid-rs-renderer, rasterized by resvg) are the prototype the user reviewed ("ok this looks AWESOME ... let's keep going this way").
 zorite-editor = { path = "../../.dependencies/zorite/zorite-editor" }
 ratex-gpui = { path = "../../.dependencies/zorite/ratex-gpui" }
+# CDXC:SessionChat 2026-12-03 WHY: the chat's maths (native_chat/math_render.rs) typesets a formula inside a sentence in text style and needs its baseline, which `ratex_gpui::render` does not give, so it drives the same RaTeX crates ratex-gpui uses directly (already in the lock file at these versions).
+ratex-parser = "0.1"
+ratex-layout = "0.1"
+ratex-render = { version = "0.1", features = ["embed-fonts"] }
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 similar = "3"

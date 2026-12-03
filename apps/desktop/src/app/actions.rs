@@ -363,6 +363,13 @@ pub(crate) struct SleepBrowserTabInPane {
     pub(crate) tab_id: u64,
 }
 
+/// Pop Out on a browser tab's right-click menu (side_panel_window/tab_window.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct PopOutBrowserTab {
+    pub(crate) tab_id: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct RunBrowserFeedbackTool;

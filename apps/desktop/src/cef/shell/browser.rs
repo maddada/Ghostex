@@ -643,7 +643,6 @@ impl CefBrowser {
         }
     }
 
-    #[cfg(target_os = "macos")]
     pub(crate) fn reparent_native_view(&self, parent: *mut c_void, from: *mut c_void) {
         if self
             .native_view()

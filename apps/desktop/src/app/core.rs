@@ -1033,8 +1033,12 @@ pub struct GhostexGpuiApp {
     /// The built-in Canvas view's drawings and dialog (app/canvas/).
     pub(crate) canvas: crate::app::canvas::CanvasState,
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
+    /// The Usage window while it is open; see app/window/usage_window/.
+    pub(crate) usage_window: crate::app::window::usage_window::UsageWindowState,
     /// The sessions in windows of their own; see app/session_popup/.
     pub(crate) session_popups: crate::app::session_popup::SessionPopups,
+    /// The side panel in a window of its own; see app/side_panel_window/.
+    pub(crate) side_panel_windows: crate::app::side_panel_window::SidePanelWindows,
     /// The Beads view (the side panel's view that was the Kanban); see app/native_beads/.
     pub(crate) native_beads: Option<gpui::Entity<crate::app::native_beads::BeadsView>>,
     pub(crate) floating_reveal: crate::app::floating_reveal::model::FloatingRevealState,

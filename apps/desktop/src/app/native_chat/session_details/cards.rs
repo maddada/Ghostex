@@ -993,6 +993,23 @@ impl NativeChatView {
         let machine_icon =
             crate::app::gx_chat::session_directory::machine_icon(&self.config.machine_id);
         for (index, row) in section["rows"].as_array().into_iter().flatten().enumerate() {
+            // A group's small heading (the Related card's Forks, Side chats, …), one row tall so
+            // the card's measured height holds.
+            if row["heading"] == true {
+                column = column.child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .h(px(ROW_HEIGHT * s))
+                        .pb(px(3.0 * s))
+                        .px(px(2.0 * s))
+                        .text_size(px(12.0 * s))
+                        .text_color(p.card_muted)
+                        .truncate()
+                        .child(str_of(row, "text")),
+                );
+                continue;
+            }
             let icon = match row["icon"].as_str() {
                 // The computer the session runs on wears its own icon, as its computer tab does.
                 Some("computer") => Some(machine_icon),

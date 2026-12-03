@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use ghostex_gx_core::custom_links::CUSTOM_LINK_COMMAND_TYPE;
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_COMMAND_TYPE, RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_MENU_GROUPS, RailLayout, RailSection,
+    RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_MENU_GROUPS, RailLayout, RailSection, is_rail_foot_item,
     is_rail_separator_key, rail_extension_pin_id, rail_extension_pin_key, rail_item, rail_layout,
     rail_link_pin_id,
 };
@@ -345,9 +345,10 @@ impl GhostexGpuiApp {
             }));
             return Value::Array(rows);
         }
-        // The Settings gear stays at the rail's very bottom: its menu only unpins it (CDXC:Sidebar
-        // 2026-11-25 on gx-core `RAIL_FOOT_ITEM`); ⋯ pins it again.
-        if key == RAIL_FOOT_ITEM {
+        // The Settings gear stays at the rail's very bottom and Usage over the Account usage
+        // switch: their menus only unpin them (CDXC:Sidebar 2026-11-25 on gx-core `RAIL_FOOT_ITEM`,
+        // 2026-12-03 on `RAIL_USAGE_ITEM`); ⋯ pins them again.
+        if is_rail_foot_item(key) {
             return json!([{
                 "label": "Unpin from rail",
                 "icon": "pin-outline",

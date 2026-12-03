@@ -196,11 +196,11 @@ pub(crate) struct Method {
     /// Run in terminal's id (server/src/shown_commands/) for the command `unavailable_reason`
     /// names (`bun upgrade`); absent from an older gxserver, so clients show the button only with it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub run_in_terminal: Option<&'static str>,
+    pub run_in_terminal: Option<String>,
 }
 
 impl Method {
-    fn new(id: &str, label: &str, command: String, plan: String) -> Self {
+    pub(super) fn new(id: &str, label: &str, command: String, plan: String) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
@@ -347,7 +347,7 @@ pub(crate) fn methods(
                     .as_deref()
                     .and_then(|minimum| bun_too_old(&definition.binary, minimum, home));
                 if method.unavailable_reason.is_some() {
-                    method.run_in_terminal = Some(crate::shown_commands::BUN_UPGRADE);
+                    method.run_in_terminal = Some(crate::shown_commands::BUN_UPGRADE.to_string());
                 }
             }
             methods.push(method);
@@ -785,7 +785,7 @@ const OMARCHY_DISPATCHERS: &str = "/.local/share/omarchy/agent-accounts/bin/";
 ///
 /// CDXC:Updates 2026-12-03 FIX:
 /// User, of the top bar's Updates list showing Codex failed on a connected Omarchy (Arch Linux) computer. Codex there is `~/.local/share/omarchy/agent-accounts/bin/codex`, a dispatcher in front of `/usr/bin/codex` from the `openai-codex` pacman package. The dispatcher's `/.local/` folder read as Codex's own installer, so the update ran `codex update`, which answered "Could not detect the Codex installation method" and exited 1. The install method is now read from the CLI the dispatcher runs; launches keep the dispatcher, so the selected account still applies.
-fn omarchy_dispatched_cli(path: &str) -> Option<PathBuf> {
+pub(super) fn omarchy_dispatched_cli(path: &str) -> Option<PathBuf> {
     let is_dispatchers = |folder: &Path| {
         let folder = folder.to_string_lossy().replace('\\', "/");
         format!("{}/", folder.trim_end_matches('/')).ends_with(OMARCHY_DISPATCHERS)
@@ -799,14 +799,18 @@ fn omarchy_dispatched_cli(path: &str) -> Option<PathBuf> {
         .into_iter()
         .filter(|directory| !is_dispatchers(directory))
         .collect();
-    crate::platform::live_path::find_in(name, &past)
+    // Past Ghostex's own session-bin `codex` wrapper too (process.rs `resolve_agent`).
+    crate::platform::live_path::find_in_matching(name, &past, |cli| {
+        !crate::zmx::is_codex_wrapper(cli)
+    })
 }
 
 /// Whether `normalized` (a resolved, lowercased path) is in the system's own program folders on
-/// Linux, where only the distribution's package manager (pacman, apt, dnf) installs: Ghostex can't
-/// update it, and the CLI's own updater refuses it (`codex update` on Arch's `openai-codex`). A
-/// global npm install under `/usr` resolves into `node_modules` and is detected as npm before this.
-fn linux_system_package(normalized: &str) -> bool {
+/// Linux, where only the distribution's package manager (pacman, apt, dnf) installs: Ghostex
+/// updates it only through that manager (system_package/), and the CLI's own updater refuses it
+/// (`codex update` on Arch's `openai-codex`). A global npm install under `/usr` resolves into
+/// `node_modules` and is detected as npm before this.
+pub(super) fn linux_system_package(normalized: &str) -> bool {
     cfg!(target_os = "linux")
         && ["/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
             .iter()

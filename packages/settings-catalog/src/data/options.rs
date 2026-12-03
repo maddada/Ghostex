@@ -721,6 +721,16 @@ pub const UNIFIED_SESSION_ORDER_OPTIONS: &[Opt] = &[
     opt("Created (newest first)", "created"),
 ];
 
+/// Park idle sessions after (session_auto_park.rs in gxserver). CDXC:Sessions 2026-12-03 DECISION in
+/// server/src/server/session_auto_park.rs.
+pub const AUTO_PARK_IDLE_OPTIONS: &[Opt] = &[
+    opt("Never", "never"),
+    opt("3 days", "3"),
+    opt("7 days", "7"),
+    opt("14 days", "14"),
+    opt("30 days", "30"),
+];
+
 pub const PINNED_SESSION_ORDER_OPTIONS: &[Opt] = &[
     opt("Manual (drag to rearrange)", "manual"),
     opt("Most recently updated", "recent"),

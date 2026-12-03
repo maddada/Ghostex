@@ -51,6 +51,49 @@ pub(crate) async fn gx_rpc_with_timeout(
     params: Value,
     timeout: Duration,
 ) -> Result<Value, GxRpcError> {
+    use crate::app::project_file_trust as trust;
+    // A new worktree of a repository whose project file is not trusted yet: gxserver refuses
+    // before it creates anything, the user answers "Trust <project>'s project file?", and the
+    // request goes again (app/project_file_trust.rs).
+    if !trust::marks(path, &params) {
+        return gx_rpc_once(remote, path, params, timeout).await;
+    }
+    let first = gx_rpc_once(remote.clone(), path, trust::marked(&params, true), timeout).await;
+    let refused =
+        matches!(&first, Err(error) if error.code.as_deref() == Some(trust::TRUST_ERROR_CODE));
+    let Some(project_id) = trust::project_id(&params).filter(|_| refused) else {
+        return first;
+    };
+    let status = serde_json::json!({ "projectId": project_id });
+    let Ok(status) = gx_rpc_once(
+        remote.clone(),
+        trust::PROJECT_FILE_PATH,
+        status,
+        GX_RPC_TIMEOUT,
+    )
+    .await
+    else {
+        return first;
+    };
+    let trusted = trust::ask(&status).await
+        && gx_rpc_once(
+            remote.clone(),
+            trust::PROJECT_FILE_PATH,
+            serde_json::json!({ "projectId": project_id, "action": "trust" }),
+            GX_RPC_TIMEOUT,
+        )
+        .await
+        .is_ok();
+    // Trusted: the mark finds the file trusted now. Not now: no mark, so no file this time.
+    gx_rpc_once(remote, path, trust::marked(&params, trusted), timeout).await
+}
+
+async fn gx_rpc_once(
+    remote: Option<GpuiRemoteGxserverRequestTarget>,
+    path: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, GxRpcError> {
     let (sender, receiver) = oneshot::channel();
     let owned_path = path.to_string();
     let spawned = std::thread::Builder::new()

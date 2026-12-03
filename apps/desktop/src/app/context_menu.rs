@@ -384,8 +384,19 @@ impl GpuiContextMenu {
         let Some(root) = window.root::<Root>().flatten() else {
             return;
         };
-        let Ok(app) = root.read(cx).view().clone().downcast::<GhostexGpuiApp>() else {
-            return;
+        let view = root.read(cx).view().clone();
+        // The side panel's own window draws the app inside a root of its own
+        // (app/side_panel_window/), so its menus find the app through that root.
+        let app = match view.clone().downcast::<GhostexGpuiApp>() {
+            Ok(app) => app,
+            Err(_) => match view
+                .downcast::<crate::app::side_panel_window::SidePanelWindowRoot>()
+                .ok()
+                .and_then(|root| root.read(cx).app())
+            {
+                Some(app) => app,
+                None => return,
+            },
         };
         self.show_for_app_anchored(app, trigger_bounds, toggle, window, cx);
     }

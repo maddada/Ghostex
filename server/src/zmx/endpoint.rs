@@ -1392,7 +1392,6 @@ pub(crate) fn session_chat_zmx_write(zmx_name: &str, payload: &str) -> Result<i3
 #[cfg(test)]
 mod staged_message_tests {
     use super::*;
-    use crate::session_chat_send::SessionChatSendStep;
 
     fn message(text: &str, submit: bool) -> ZmxQueuedSessionMessage {
         ZmxQueuedSessionMessage {

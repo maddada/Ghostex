@@ -214,6 +214,11 @@ impl GhostexGpuiApp {
                     self.toggle_view_panel(window, cx);
                     return;
                 }
+                // Open Usage does what the rail's Usage button does (window/usage_window/).
+                if action_id == "toggleUsageWindow" {
+                    self.toggle_usage_window(cx);
+                    return;
+                }
                 // Toggle Voice Agent does what the header's Voice button does.
                 if action_id == "toggleVoiceAgent" {
                     self.toggle_voice_agent_conversation(cx);
@@ -235,6 +240,10 @@ impl GhostexGpuiApp {
                 }
                 if action_id == "expandViewPanelFully" {
                     self.toggle_view_panel_fully_expanded(cx);
+                    return;
+                }
+                if action_id == "popOutSidePanel" {
+                    self.toggle_side_panel_popped_out(cx);
                     return;
                 }
                 if action_id == "openExtensions" {

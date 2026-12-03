@@ -39,6 +39,9 @@ pub(crate) const CLAUDE_SWAP_INSTALL: &str = "claudeSwapInstall";
 pub(crate) const CODEX_SWAP_INSTALL: &str = "codexSwapInstall";
 /// `bun upgrade`: an agent CLI that needs a newer Bun (agent_cli/catalog.rs).
 pub(crate) const BUN_UPGRADE: &str = "bunUpgrade";
+/// `agentSystemUpdate:<agentId>`: the package manager's update command of an agent CLI the
+/// Linux distribution installed, where the password prompt can't open (agent_cli/system_jobs.rs).
+pub(crate) const AGENT_SYSTEM_UPDATE: &str = "agentSystemUpdate:";
 /// Linux system tools' `sudo` install where there is no password dialog
 /// (managed_tools/system_tools.rs `terminal_command`).
 pub(crate) const SYSTEM_TOOLS_INSTALL: &str = "systemToolsInstall";
@@ -77,6 +80,9 @@ pub(crate) async fn resolve(
     // A failed install's command (installs.rs).
     if let Some(resolved) = super::installs::resolve(state, id) {
         return resolved;
+    }
+    if let Some(agent_id) = id.strip_prefix(AGENT_SYSTEM_UPDATE) {
+        return agent_system_update(&home, agent_id).await;
     }
     match id {
         LINUX_UPDATE => {
@@ -291,4 +297,24 @@ fn ssh_sign_in_command(settings: Option<&Value>, machine_id: &str) -> Option<Str
         Some(port) => format!("ssh -p {port} {target}"),
         None => format!("ssh {target}"),
     })
+}
+
+/// The update command of an agent CLI the system's package manager installed, while it has an
+/// update Ghostex would run (its text comes from the package manager's own database, checked in
+/// agent_cli/system_package/).
+async fn agent_system_update(
+    home: &std::path::Path,
+    agent_id: &str,
+) -> Result<ShownCommand, DomainStateError> {
+    let state = crate::agent_cli::endpoint::read_agent(home, agent_id).await?;
+    let package = &state["systemPackage"];
+    let command = package["command"]
+        .as_str()
+        .filter(|command| !command.is_empty())
+        .filter(|_| package["candidate"].is_string() && package["refusal"].is_null())
+        .ok_or_else(|| {
+            DomainStateError::bad_request("There is no update of this agent to install right now.")
+        })?;
+    let name = crate::sidebar_hud::default_agent_name(agent_id).unwrap_or(agent_id);
+    Ok(ShownCommand::new(format!("Update {name}"), command))
 }

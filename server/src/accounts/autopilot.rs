@@ -4,7 +4,7 @@
 //!
 //! SEE-ALSO: server/src/server/autopilot_runtime.rs (when it is called), server/src/accounts/recovery.rs (the pass that switches on its own when the policy says so).
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map};
 
 use super::{cli, launch, model::*, recovery, store};
 use crate::{domain::DomainRepository, domain::DomainStateError, server::AppState};
@@ -84,18 +84,20 @@ pub(crate) fn switch_at_limit(
                 .to_string(),
         ));
     }
-    let account = &result["account"];
-    let number = match &account["number"] {
-        Value::String(number) => number.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    };
-    let name = match account["email"].as_str().filter(|email| !email.is_empty()) {
-        Some(email) if !number.is_empty() => format!("account {number} ({email})"),
-        Some(email) => email.to_string(),
-        None if !number.is_empty() => format!("account {number}"),
-        None => "another account".to_string(),
-    };
+    // "account ST": by its short name or email, never its slot number (CDXC:AgentProviders
+    // 2026-12-03 on `SavedAccount::display_name`).
+    let name = registry
+        .accounts
+        .iter()
+        .find(|account| account.id == target)
+        .map(launch::saved_account_label)
+        .or_else(|| {
+            result["account"]["email"]
+                .as_str()
+                .filter(|email| !email.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "another account".to_string());
     Ok(AutopilotSwitch::Moved(name))
 }
 

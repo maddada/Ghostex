@@ -245,12 +245,33 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
         let open = self.view_panel_open();
-        let tooltip = titlebar_tooltip_label("Toggle side panel", "toggleViewPanel");
+        // CDXC:SidePanel 2026-12-03 DECISION: while the panel is in its own window this button goes to that window (the user's "button to show hide side panel becomes button to jump to popped out window"); it keeps its icon, highlighted, with a small arrow in its corner (layouts page Q5813, recommended pick).
+        let popped_out = self.side_panel_popped_out();
+        let tooltip = if popped_out {
+            titlebar_tooltip_label("Go to side panel window", "toggleViewPanel")
+        } else {
+            titlebar_tooltip_label("Toggle side panel", "toggleViewPanel")
+        };
         header_icon_button("ghostex-gpui-workarea-header-view-panel-toggle", open)
             .child(header_icon(
                 TITLEBAR_ICON_PANEL_RIGHT,
                 titlebar_active_text_color(),
             ))
+            .when(popped_out, |button| {
+                button
+                    .relative()
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(1.0))
+                            .right(px(1.0))
+                            .child(titlebar_svg_icon(
+                                "titlebar/arrow-up-right.svg",
+                                8.0,
+                                titlebar_active_text_color(),
+                            )),
+                    )
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 header_slot_right_click(HeaderSlot::SidePanel, cx),

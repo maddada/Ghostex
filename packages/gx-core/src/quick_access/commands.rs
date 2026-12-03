@@ -636,11 +636,13 @@ fn hotkey_action_icon(action: &J) -> &'static str {
         "reopenClosedSession" => "history",
         "openCommandsPanel" => "terminal-2",
         "openSettings" => "settings",
+        "toggleUsageWindow" => "chart-line",
         "openHotkeys" => "keyboard",
         "toggleScreenshotMode" => "camera",
         "toggleSidebarCollapsed" => "layout-sidebar",
         "toggleViewPanel" => "layout-sidebar-right-expand",
         "expandViewPanel" | "expandViewPanelFully" => "arrows-diagonal",
+        "popOutSidePanel" => "window-restore",
         "renameActiveSession" => "edit",
         "focusedPaneAction" => focused_pane_icon(text("focusedPaneAction")),
         "focusAdjacentGroup" | "cyclePaneTab" => {

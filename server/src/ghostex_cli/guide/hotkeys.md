@@ -34,6 +34,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | New Chat: Branch | `alt+b` |  | none |  | While a new chat's message box has focus, open the last part of the bar above it: This folder's branch, a new worktree's base branch, the existing worktree, or the Cloud Box pick. It takes Option+B from the message box on a Mac (no ∫ there): if your keyboard types a letter with Option+B, pick another key. | `newChatPickBranch` |
 | New Chat: Agent | `alt+a` |  | none |  | While a new chat's message box has focus, open the model picker at the bottom left, where each agent has a tab. It takes Option+A from the message box on a Mac (no å there): if your keyboard types a letter with Option+A, pick another key. | `newChatPickAgent` |
 | Toggle Voice Agent | `ctrl+alt+v` | `cmd+alt+shift+v` | `ctrl+alt+v` | `cmd+alt+shift+v` | Start a spoken conversation with the voice agent, or end the one that is running. | `toggleVoiceAgent` |
+| Open Usage | unassigned |  | unassigned |  | Open the Usage window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to close the window. | `toggleUsageWindow` |
 | Session: Voice Call | unassigned |  | unassigned |  | Start a voice call about the session you are looking at, or move the open call to it. | `voiceCallAboutSession` |
 | Hold to Talk | unassigned |  | unassigned |  | During a voice call, hold to talk to the voice agent and let go to send; in a muted Regular call, hold to unmute. Works even while you're typing. | `holdToTalk` |
 | Dictate | `ctrl+alt+space` |  | none |  | Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Voice > Hotkey mode). | `toggleDictation` |
@@ -58,6 +59,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Toggle View Panel | `cmd+alt+b` |  | `cmd+alt+b` |  | Open or close the view panel beside your sessions. | `toggleViewPanel` |
 | Expand Side Panel | `cmd+ctrl+e` |  | `cmd+ctrl+e` |  | Expand the side panel over the Agents Panel, or bring the Agents Panel back. | `expandViewPanel` |
 | Expand Side Panel Fully | `cmd+ctrl+shift+e` |  | `cmd+ctrl+shift+e` |  | Expand the side panel over the Agents Panel and hide the sidebar, or bring both back. | `expandViewPanelFully` |
+| Pop Out Side Panel | unassigned |  | unassigned |  | Move the side panel, with all its tabs, into a window of its own, or bring it back. | `popOutSidePanel` |
 | Session: Rename | `cmd+r` | `cmd+shift+r` | `cmd+r` | `cmd+shift+r` | Rename the focused session. | `renameActiveSession` |
 | Open Browser Pane | `cmd+t` |  | `cmd+t` | `cmd+shift+l` | Open a browser tab beside the focused tab. | `openBrowserPane` |
 | Switch to Agents | unassigned |  | unassigned |  | Switch to Agents view. | `switchAgentsView` |

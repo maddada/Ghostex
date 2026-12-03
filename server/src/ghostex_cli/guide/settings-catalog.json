@@ -1257,6 +1257,52 @@
       "agentWritable": true
     },
     {
+      "key": "autoParkIdleSessions",
+      "title": "Park idle sessions after",
+      "subtitle": "Move a session to Parked when nothing has happened in it for this long. Never a session that is working or waiting for you, pinned, snoozed, or a coordinator's.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "enum",
+      "default": "7",
+      "options": [
+        {
+          "label": "Never",
+          "value": "never"
+        },
+        {
+          "label": "3 days",
+          "value": "3"
+        },
+        {
+          "label": "7 days",
+          "value": "7"
+        },
+        {
+          "label": "14 days",
+          "value": "14"
+        },
+        {
+          "label": "30 days",
+          "value": "30"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "autoParkWhenPullRequestMerges",
+      "title": "Park a session when its pull request merges",
+      "subtitle": "Move a session to Parked when the pull request shown on its row is merged.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "showTagMenuWhenParking",
       "title": "Ask for a tag when parking or snoozing",
       "subtitle": "Open the Tag as menu when a session is parked or snoozed so it can be tagged right away.",
@@ -10399,6 +10445,7 @@
         "hermes",
         "claude",
         "grok",
+        "usage",
         "settings"
       ],
       "agentWritable": false
@@ -10513,6 +10560,7 @@
         "openCommandsPanel": "cmd+j",
         "openCommandsPanelSecondKey": "shift+escape",
         "openSettings": "cmd+,",
+        "toggleUsageWindow": "",
         "openExtensions": "",
         "openGhostexHelp": "",
         "toggleScreenshotMode": "",
@@ -10522,6 +10570,7 @@
         "toggleViewPanel": "cmd+alt+b",
         "expandViewPanel": "cmd+ctrl+e",
         "expandViewPanelFully": "cmd+ctrl+shift+e",
+        "popOutSidePanel": "",
         "renameActiveSession": "cmd+r",
         "openBrowserPane": "cmd+t",
         "switchAgentsView": "",
@@ -16126,6 +16175,13 @@
       "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+v"
     },
     {
+      "id": "toggleUsageWindow",
+      "title": "Open Usage",
+      "description": "Open the Usage window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to close the window.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
+    },
+    {
       "id": "voiceCallAboutSession",
       "title": "Session: Voice Call",
       "description": "Start a voice call about the session you are looking at, or move the open call to it.",
@@ -16316,6 +16372,13 @@
       "description": "Expand the side panel over the Agents Panel and hide the sidebar, or bring both back.",
       "defaultKey": "cmd+ctrl+shift+e",
       "terminalDefaultKey": "cmd+ctrl+shift+e"
+    },
+    {
+      "id": "popOutSidePanel",
+      "title": "Pop Out Side Panel",
+      "description": "Move the side panel, with all its tabs, into a window of its own, or bring it back.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
     },
     {
       "id": "renameActiveSession",
