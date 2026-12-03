@@ -141,6 +141,9 @@ pub struct ForkBranchesState {
     /// The chat this one was forked from, for the "Forked from" line
     /// (`transcript/forked_from.rs`). Absent for a chat that is no fork and from an older gxserver.
     pub forked_from: Option<crate::transcript::forked_from::ForkedFrom>,
+    /// The setup record of a chat that started in a new worktree, for its "Worktree ready" line
+    /// (`transcript/worktree_ready.rs`). Absent for any other chat and from an older gxserver.
+    pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReady>,
 }
 
 /// The context meter and the row editor.

@@ -93,6 +93,7 @@ pub mod view_level;
 pub mod view_sync;
 pub mod work_summary;
 pub mod workflow_card;
+pub mod worktree_ready;
 
 pub mod settle;
 

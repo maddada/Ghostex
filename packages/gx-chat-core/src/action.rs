@@ -176,6 +176,7 @@ action_kinds! {
     CompactPromptOpen => "compactPromptOpen",
     CompactPromptClose => "compactPromptClose",
     CompactPromptDismiss => "compactPromptDismiss",
+    ClearKeep => "clearKeep",
     SendKey => "sendKey",
     Interrupt => "interrupt",
     Handoff => "handoff",

@@ -8,8 +8,8 @@ use crate::platform::shell::command_shell;
 
 use super::values::{
     expand_user_path, is_path_inside, json_value_to_javascript_string, normalize_path_string,
-    run_process_command, typed_result, CommandSummary, ProcessCommand, TypedOperationContext,
-    TypedOperationError, SETUP_COMMAND_LIMIT_BYTES,
+    typed_result, CommandSummary, ProcessCommand, TypedOperationContext, TypedOperationError,
+    SETUP_COMMAND_LIMIT_BYTES,
 };
 
 pub(crate) async fn run_project_setup_command(
@@ -66,8 +66,21 @@ pub(crate) async fn run_project_setup_command(
         }),
         stdin: None,
     };
-    let output = run_process_command(&command, context).await?;
-    Ok(typed_result(action, &command, output))
+    // The new chat's setup card shows the last lines as they are printed
+    // (worktree_setup_progress.rs).
+    let folder = context.cwd.clone();
+    crate::worktree_setup_progress::begin(&folder);
+    let sink_folder = folder.clone();
+    let output = super::live_output::run_process_command_with_live_output(
+        &command,
+        context,
+        std::sync::Arc::new(move |line: &str| {
+            crate::worktree_setup_progress::push_line(&sink_folder, line)
+        }),
+    )
+    .await;
+    crate::worktree_setup_progress::end(&folder);
+    Ok(typed_result(action, &command, output?))
 }
 
 fn normalize_project_setup_command(input: Option<&Value>) -> Result<String, TypedOperationError> {

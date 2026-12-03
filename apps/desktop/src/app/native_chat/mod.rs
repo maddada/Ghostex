@@ -34,6 +34,7 @@ mod chat_pills;
 mod chief_welcome;
 pub(crate) mod child_window;
 mod choice_rows;
+mod clear_armed;
 mod collab;
 mod compact_prompt;
 mod completed_work_row;

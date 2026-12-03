@@ -947,6 +947,7 @@ pub fn is_turn_seam(message: &ChatMessage) -> bool {
     is_compaction_record(message)
         || is_setting_status(message)
         || crate::transcript::forked_from::is_forked_from_row(message)
+        || crate::transcript::worktree_ready::is_worktree_ready_row(message)
 }
 
 /// Whether a row of `role` can be a marker, a status or a hidden row at all

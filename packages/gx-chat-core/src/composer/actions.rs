@@ -303,6 +303,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::CompactPromptDismiss => {
             crate::composer::compact_prompt::dismiss(state, string_param(action, "scope"))
         }
+        ActionKind::ClearKeep => crate::composer::clear_arm::keep(state),
         ActionKind::Send | ActionKind::Queue | ActionKind::Compact => {
             state.composer.compact_prompt_open = false;
             // The chat box names its message at Enter and sends the action again while it cannot
@@ -327,6 +328,20 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                         .collect()
                 })
                 .unwrap_or_default();
+            // A typed `/clear` waits for the next message, which sets it off (clear_arm.rs).
+            if action.kind == ActionKind::Send {
+                if let Some(effects) = crate::composer::clear_arm::intercept(
+                    state,
+                    context,
+                    text_param(action),
+                    &image_paths,
+                    draft_version(action),
+                    action.param("interrupt").and_then(Value::as_bool) == Some(true),
+                    action.param("clearArm").and_then(Value::as_bool) == Some(true),
+                ) {
+                    return effects;
+                }
+            }
             // A new chat whose worktree tray says a worktree: its first message moves it there.
             if action.kind == ActionKind::Send {
                 if let Some(effects) = crate::menus::draft_worktree::intercept_send(

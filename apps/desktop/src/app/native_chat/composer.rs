@@ -168,8 +168,9 @@ impl NativeChatView {
         };
         // The coordinator's guide line makes this a new text: the draft's next revision (above).
         let revision = self.draft_revision.max(1) + u64::from(starting_coordinator);
+        // `clearArm`: this chat box draws the waiting `/clear` line (clear_armed.rs).
         let mut submission = json!({"type":mode,"text":outgoing_text,"interrupt":interrupt,
-            "sendRequestId":send_request_id,
+            "sendRequestId":send_request_id,"clearArm":true,
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
         // The pictures still on their way go where the caret is, as a paste that lands writes
         // them (packages/gx-chat-core/src/composer/attaching.rs).
@@ -993,6 +994,10 @@ impl NativeChatView {
         // The worktree tray sits last, right on top of the box it is attached to.
         if !maximized && let Some(tray) = self.render_worktree_tray(p, window, cx) {
             waiting.push(tray);
+        }
+        // A typed `/clear` waiting for the next message sits in the same place (clear_armed.rs).
+        if !maximized && let Some(line) = self.render_clear_armed(p, cx) {
+            waiting.push(line);
         }
         // The box's own lead-in on top of the stack's 8px gap.
         let lead_in = if !waiting.is_empty() {

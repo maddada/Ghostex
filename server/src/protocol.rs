@@ -1020,6 +1020,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The memory guard's switches, which the phone's Settings › Connection shows per computer
         // (memory_guard/mod.rs); it changes them with `updateSettingsPatch`.
         "/api/readMemoryGuard" => remote_allowed(path),
+        // Whether this computer is short of memory or free disk, for the apps' warning
+        // (computer_load.rs); it changes nothing.
+        "/api/readComputerLoad" => remote_allowed(path),
         // The sign-ins choice and the Read chats from outside Ghostex switch, which the phone's
         // Accounts screen shows per computer (agent_data_access.rs); it changes them with
         // `updateSettingsPatch`.
