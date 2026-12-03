@@ -176,10 +176,9 @@ impl GpuiOnboardingWindow {
                     .border_1()
                     .border_dashed()
                     .border_color(white(0.14))
-                    .child(
-                        sans(s, 11.5, 400.0, hex(0x7c8598))
-                            .child(ghostex_i18n::tr("No alerts: you only find out when you look.")),
-                    )
+                    .child(sans(s, 11.5, 400.0, hex(0x7c8598)).child(ghostex_i18n::tr(
+                        "No alerts: you only find out when you look.",
+                    )))
                     .into_any_element()
             } else if frame == 1 || frame == 2 {
                 let started = cycle.frame_at(1, 1300).max(mounted);
@@ -205,8 +204,13 @@ impl GpuiOnboardingWindow {
                     .child(agent_logo(s, &self.catalog, "codex", 14.0))
                     .child(
                         sans(s, 10.5, 400.0, hex(0xc9d0dc))
-                            .child(sans(s, 11.5, 700.0, gpui::white()).child(ghostex_i18n::tr("Codex needs you")))
-                            .child(ghostex_i18n::tr("Keep the global fixtures, or inline them?")),
+                            .child(
+                                sans(s, 11.5, 700.0, gpui::white())
+                                    .child(ghostex_i18n::tr("Codex needs you")),
+                            )
+                            .child(ghostex_i18n::tr(
+                                "Keep the global fixtures, or inline them?",
+                            )),
                     )
                     .into_any_element()
             } else {

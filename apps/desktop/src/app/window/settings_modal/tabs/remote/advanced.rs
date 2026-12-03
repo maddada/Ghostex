@@ -402,7 +402,9 @@ fn advanced_rows(
                 full,
             ))
             .into_any_element(),
-        None => row_value(t, true).child(ghostex_i18n::tr("Not found")).into_any_element(),
+        None => row_value(t, true)
+            .child(ghostex_i18n::tr("Not found"))
+            .into_any_element(),
     };
     rows.push(remote_row(
         row_main(t, "Easy Connect binary", None),

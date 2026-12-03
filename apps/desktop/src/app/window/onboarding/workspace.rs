@@ -266,7 +266,9 @@ impl GpuiOnboardingWindow {
         );
         out.push(
             sub(s, 60.0, 250.0, 632.0, 16.0, false)
-                .child(ghostex_i18n::tr("Start lean; anything you hide stays available in Settings."))
+                .child(ghostex_i18n::tr(
+                    "Start lean; anything you hide stays available in Settings.",
+                ))
                 .into_any_element(),
         );
         out.push(self.render_experience_row(s, cx));
@@ -511,8 +513,12 @@ impl GpuiOnboardingWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(nm(s, 17.0, 500.0).child(ghostex_i18n::tr("How much should Ghostex show?")))
-                    .child(ss(s, 12.5).child(ghostex_i18n::tr("You can change this any time in Settings."))),
+                    .child(
+                        nm(s, 17.0, 500.0).child(ghostex_i18n::tr("How much should Ghostex show?")),
+                    )
+                    .child(ss(s, 12.5).child(ghostex_i18n::tr(
+                        "You can change this any time in Settings.",
+                    ))),
             )
             .child(picks)
             .into_any_element()
@@ -602,7 +608,9 @@ impl GpuiOnboardingWindow {
                     .child(spinner(s, 12.0, 1.5, self.opened_at, now))
                     .child(div().ml(s.px(6.0)).child(ghostex_i18n::tr("Installing…"))),
             ),
-            ComputerUseState::Permissions => Some(perm_pill(s, false).child(ghostex_i18n::tr("Needs OS permission"))),
+            ComputerUseState::Permissions => {
+                Some(perm_pill(s, false).child(ghostex_i18n::tr("Needs OS permission")))
+            }
             ComputerUseState::On => Some(perm_pill(s, true).child(ghostex_i18n::tr("On"))),
             ComputerUseState::Off if requested => {
                 Some(perm_pill(s, false).child(ghostex_i18n::tr("Needs OS permission")))
@@ -660,7 +668,9 @@ impl GpuiOnboardingWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Fast Computer & Browser use")))
+                    .child(
+                        nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Fast Computer & Browser use")),
+                    )
                     .child(ss(s, 12.5).child(if cfg!(target_os = "macos") {
                         "Agents drive other apps and web pages. macOS asks for two permissions."
                     } else {
@@ -875,7 +885,9 @@ impl GpuiOnboardingWindow {
                         .pr(s.px(22.0))
                         .pb(s.px(18.0))
                         .pl(s.px(20.0))
-                        .child(sans(s, 16.0, 500.0, hex(0xeef1f7)).child(ghostex_i18n::tr("Agents")))
+                        .child(
+                            sans(s, 16.0, 500.0, hex(0xeef1f7)).child(ghostex_i18n::tr("Agents")),
+                        )
                         .child(self.control(
                             s,
                             icon_button(s, "ws-new-agent", "plus", 16.0),

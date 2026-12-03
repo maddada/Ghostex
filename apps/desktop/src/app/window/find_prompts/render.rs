@@ -1140,7 +1140,9 @@ impl GpuiFindPromptsModalWindow {
                     .text_size(px(12.0))
                     .line_height(px(16.8))
                     .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr("Press 1-6, or click an agent · Esc cancels")),
+                    .child(ghostex_i18n::tr(
+                        "Press 1-6, or click an agent · Esc cancels",
+                    )),
             )
             .into_any_element()
     }

@@ -275,7 +275,9 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
                                     .path(ICON_DISMISS)
                                     .text_color(titlebar_inactive_text_color()),
                             )
-                            .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("Dismiss"), window, cx)),
+                            .tooltip(|window, cx| {
+                                titlebar_tooltip(ghostex_i18n::tr("Dismiss"), window, cx)
+                            }),
                     )
                 }),
         );

@@ -320,7 +320,9 @@ impl CloudBoxesTab {
             Some(
                 div()
                     .whitespace_normal()
-                    .child(ghostex_i18n::tr("Deletes the box and any work in it that was not pushed."))
+                    .child(ghostex_i18n::tr(
+                        "Deletes the box and any work in it that was not pushed.",
+                    ))
                     .into_any_element(),
             ),
             Some(

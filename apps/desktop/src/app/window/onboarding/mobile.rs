@@ -202,10 +202,18 @@ impl GpuiOnboardingWindow {
         out.push(
             abs(s, 46.0, 756.0, None, None)
                 .flex()
-                .child(sans(s, 15.5, 400.0, hex(0xaeb6c4)).child(ghostex_i18n::tr("Anytime later: ")))
-                .child(sans(s, 15.5, 600.0, hex(0xeef1f7)).child(ghostex_i18n::tr("Ghostex menu → Connect a Phone")))
+                .child(
+                    sans(s, 15.5, 400.0, hex(0xaeb6c4)).child(ghostex_i18n::tr("Anytime later: ")),
+                )
+                .child(
+                    sans(s, 15.5, 600.0, hex(0xeef1f7))
+                        .child(ghostex_i18n::tr("Ghostex menu → Connect a Phone")),
+                )
                 .child(sans(s, 15.5, 400.0, hex(0xaeb6c4)).child(", or "))
-                .child(sans(s, 15.5, 600.0, hex(0xeef1f7)).child(ghostex_i18n::tr("Settings → Remote")))
+                .child(
+                    sans(s, 15.5, 600.0, hex(0xeef1f7))
+                        .child(ghostex_i18n::tr("Settings → Remote")),
+                )
                 .child(sans(s, 15.5, 400.0, hex(0xaeb6c4)).child("."))
                 .into_any_element(),
         );

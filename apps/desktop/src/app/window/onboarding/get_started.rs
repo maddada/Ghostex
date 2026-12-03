@@ -554,12 +554,13 @@ impl GpuiOnboardingWindow {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(nm(s, 14.0, 500.0).child(ghostex_i18n::tr("Pair my phone after my first reply")))
                         .child(
-                            ss(s, 12.0)
-                                .mt(s.px(2.0))
-                                .child(ghostex_i18n::tr("Opens the QR code to follow agents on iPhone or Android.")),
-                        ),
+                            nm(s, 14.0, 500.0)
+                                .child(ghostex_i18n::tr("Pair my phone after my first reply")),
+                        )
+                        .child(ss(s, 12.0).mt(s.px(2.0)).child(ghostex_i18n::tr(
+                            "Opens the QR code to follow agents on iPhone or Android.",
+                        ))),
                 )
                 .child(phone_switch),
             "pair-phone-inline-row",
@@ -750,7 +751,9 @@ impl GpuiOnboardingWindow {
                     .rounded(s.px(7.0))
                     .border_1()
                     .border_color(line)
-                    .child(ghostex_i18n::tr("Edited 3 files. The toggle is in Settings.")),
+                    .child(ghostex_i18n::tr(
+                        "Edited 3 files. The toggle is in Settings.",
+                    )),
             )
             .into_any_element();
         div()
@@ -1142,7 +1145,9 @@ impl GpuiOnboardingWindow {
                 .self_start()
                 .mt(s.px(10.0))
                 .cursor_pointer()
-                .child(ghostex_i18n::tr("More theme options in Settings → Themes ›")),
+                .child(ghostex_i18n::tr(
+                    "More theme options in Settings → Themes ›",
+                )),
             "more-theme-options",
             interact::Ring::new(0.0, 0.0),
             interact::Keys::EnterSpace,
@@ -1429,7 +1434,9 @@ impl GpuiOnboardingWindow {
                             .mt(s.px(0.0))
                             .flex_1()
                             .min_w_0()
-                            .child(ghostex_i18n::tr("Greys out the artwork only; your theme colour stays.")),
+                            .child(ghostex_i18n::tr(
+                                "Greys out the artwork only; your theme colour stays.",
+                            )),
                     ),
             )
             .into_any_element()

@@ -852,7 +852,9 @@ impl GpuiTitlebarReadingPanel {
                 div()
                     .text_size(px(11.5))
                     .text_color(chrome_ink().opacity(0.50))
-                    .child(ghostex_i18n::tr("Agents that finish or need you will show up here.")),
+                    .child(ghostex_i18n::tr(
+                        "Agents that finish or need you will show up here.",
+                    )),
             )
             .into_any_element()
     }

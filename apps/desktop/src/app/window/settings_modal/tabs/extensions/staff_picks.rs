@@ -292,7 +292,9 @@ impl ExtensionsTab {
             p,
             "",
             div()
-                .child(ghostex_i18n::tr("The extensions we'd turn on first, from every part of Ghostex."))
+                .child(ghostex_i18n::tr(
+                    "The extensions we'd turn on first, from every part of Ghostex.",
+                ))
                 .into_any_element(),
             None,
             v_flex().w_full().children(groups).into_any_element(),

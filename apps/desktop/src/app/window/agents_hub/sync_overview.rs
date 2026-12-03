@@ -869,7 +869,9 @@ impl GpuiAgentsHubModalWindow {
             let chevron_kind = kind.clone();
             let hover = hp.raised_hover;
             let agents_note: AnyElement = if agents.is_empty() {
-                div().child(ghostex_i18n::tr("Shared folder")).into_any_element()
+                div()
+                    .child(ghostex_i18n::tr("Shared folder"))
+                    .into_any_element()
             } else {
                 h_flex()
                     .items_center()

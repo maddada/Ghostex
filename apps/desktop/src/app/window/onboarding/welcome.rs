@@ -842,7 +842,9 @@ impl GpuiOnboardingWindow {
                                 .opacity(detail_fade)
                                 .when((1..4).contains(&frame), |this| {
                                     this.child(agent_logo(s, &self.catalog, "codex", 14.0))
-                                        .child(ghostex_i18n::tr("Keep the global fixtures, or inline them?"))
+                                        .child(ghostex_i18n::tr(
+                                            "Keep the global fixtures, or inline them?",
+                                        ))
                                 })
                                 .when(frame >= 4, |this| {
                                     this.child(
@@ -944,7 +946,10 @@ impl GpuiOnboardingWindow {
                 .child(agent_logo(s, &self.catalog, "codex", 13.0))
                 .child(
                     sans(s, 10.0, 400.0, hex(0xc9d0dc))
-                        .child(sans(s, 11.0, 700.0, gpui::white()).child(ghostex_i18n::tr("Codex needs you")))
+                        .child(
+                            sans(s, 11.0, 700.0, gpui::white())
+                                .child(ghostex_i18n::tr("Codex needs you")),
+                        )
                         .child(ghostex_i18n::tr("Keep global, or inline?")),
                 )
         });

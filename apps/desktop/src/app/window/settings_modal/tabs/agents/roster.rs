@@ -164,7 +164,9 @@ impl AgentsTab {
                             .text_size(px(13.0))
                             .line_height(px(21.1))
                             .text_color(hsla(p.muted))
-                            .child(ghostex_i18n::tr("Turn one on under More agents, or add a custom agent.")),
+                            .child(ghostex_i18n::tr(
+                                "Turn one on under More agents, or add a custom agent.",
+                            )),
                     ),
             ));
         } else {
@@ -254,7 +256,9 @@ impl AgentsTab {
                 div()
                     .text_size(px(12.5))
                     .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr("Your own command, or a variant of a built-in agent")),
+                    .child(ghostex_i18n::tr(
+                        "Your own command, or a variant of a built-in agent",
+                    )),
             )
             .into_any_element()
     }

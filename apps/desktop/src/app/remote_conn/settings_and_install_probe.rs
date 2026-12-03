@@ -144,7 +144,10 @@ impl GhostexGpuiApp {
 
         // A new Language redraws every window and the menu bar in it (CDXC:Languages 2026-12-03).
         if previous_settings_object.get(ghostex_i18n::SETTING_KEY)
-            != write_result.snapshot.object().get(ghostex_i18n::SETTING_KEY)
+            != write_result
+                .snapshot
+                .object()
+                .get(ghostex_i18n::SETTING_KEY)
         {
             cx.refresh_windows();
             #[cfg(not(ghostex_web))]

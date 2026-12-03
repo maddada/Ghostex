@@ -279,6 +279,8 @@ pub(crate) fn header_more_row(row: HeaderMoreRow) -> impl IntoElement {
                     window.dispatch_action(Box::new(pin.clone()), cx);
                 })
                 .child(titlebar_svg_icon("titlebar/pin-outline.svg", 14.0, muted))
-                .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("Pin to header"), window, cx)),
+                .tooltip(|window, cx| {
+                    titlebar_tooltip(ghostex_i18n::tr("Pin to header"), window, cx)
+                }),
         )
 }

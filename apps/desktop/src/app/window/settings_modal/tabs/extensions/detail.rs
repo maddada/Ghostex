@@ -1077,7 +1077,9 @@ impl ExtensionsTab {
             div()
                 .text_size(px(13.0))
                 .text_color(hsla(m.muted))
-                .child(ghostex_i18n::tr("This extension does not request additional permissions."))
+                .child(ghostex_i18n::tr(
+                    "This extension does not request additional permissions.",
+                ))
                 .into_any_element()
         } else {
             let mut items: Vec<AnyElement> = permissions

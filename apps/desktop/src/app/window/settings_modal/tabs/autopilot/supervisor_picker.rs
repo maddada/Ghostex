@@ -628,12 +628,9 @@ impl AutopilotTab {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(ghostex_i18n::tr("Automatic")),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(tones.muted)
-                            .child(ghostex_i18n::tr("Opus 5.5 · Medium, then GPT 6.1 Sol · High")),
-                    ),
+                    .child(div().text_size(px(11.5)).text_color(tones.muted).child(
+                        ghostex_i18n::tr("Opus 5.5 · Medium, then GPT 6.1 Sol · High"),
+                    )),
             )
             .into_any_element()
     }

@@ -29,8 +29,20 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "agentSignIns" => SIGN_INS,
         // Each language by its English name too, and the words people type for the row.
         "language" => &[
-            "translate", "translation", "locale", "indonesian", "russian", "chinese", "japanese",
-            "french", "german", "portuguese", "brazilian", "spanish", "polish", "turkish",
+            "translate",
+            "translation",
+            "locale",
+            "indonesian",
+            "russian",
+            "chinese",
+            "japanese",
+            "french",
+            "german",
+            "portuguese",
+            "brazilian",
+            "spanish",
+            "polish",
+            "turkish",
         ],
         "readChatsOutsideGhostex" => OUTSIDE_CHATS,
         // The Size & Zoom page (the Interface page's UI Scale group until 2026-11-18).

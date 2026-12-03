@@ -371,7 +371,9 @@ impl AboutTab {
                         .text_size(px(12.5))
                         .line_height(px(18.0))
                         .text_color(hsla(p.foreground))
-                        .child(ghostex_i18n::tr("Nothing is sent (DO_NOT_TRACK / --no-analytics).")),
+                        .child(ghostex_i18n::tr(
+                            "Nothing is sent (DO_NOT_TRACK / --no-analytics).",
+                        )),
                 )
                 .into_any_element()
         });
@@ -683,7 +685,9 @@ impl Render for AboutTab {
                         .text_size(px(14.0))
                         .line_height(px(21.0))
                         .text_color(hsla(p.muted))
-                        .child(ghostex_i18n::tr("A workspace for building with coding agents.")),
+                        .child(ghostex_i18n::tr(
+                            "A workspace for building with coding agents.",
+                        )),
                 )
                 .child(
                     v_flex()
@@ -850,7 +854,9 @@ impl Render for AboutTab {
                             .text_size(px(12.5))
                             .line_height(px(18.0))
                             .text_color(hsla(p.muted))
-                            .child(ghostex_i18n::tr("Keeps your saved remote machines and your analytics choice.")),
+                            .child(ghostex_i18n::tr(
+                                "Keeps your saved remote machines and your analytics choice.",
+                            )),
                     ),
             ));
         }

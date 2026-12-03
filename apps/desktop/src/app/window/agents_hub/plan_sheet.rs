@@ -313,7 +313,9 @@ impl GpuiAgentsHubModalWindow {
                         .py(px(12.0))
                         .text_size(px(13.0))
                         .text_color(hsla(hp.muted))
-                        .child(ghostex_i18n::tr("Everything is in sync. There is nothing to change.")),
+                        .child(ghostex_i18n::tr(
+                            "Everything is in sync. There is nothing to change.",
+                        )),
                 );
             } else {
                 for warning in &plan.warnings {

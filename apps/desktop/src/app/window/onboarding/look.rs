@@ -1055,7 +1055,10 @@ impl GpuiOnboardingWindow {
                 .items_center()
                 .gap(s.px(8.0))
                 .mt(s.px(6.0))
-                .child(sans(s, 12.0, 400.0, hex(0x9aa3b8)).child(ghostex_i18n::tr("Custom (uncapped):")))
+                .child(
+                    sans(s, 12.0, 400.0, hex(0x9aa3b8))
+                        .child(ghostex_i18n::tr("Custom (uncapped):")),
+                )
                 .children(CUSTOM_SWATCHES.iter().map(|&hex_str| {
                     let key = SharedString::from(format!("look-custom-pick-{hex_str}"));
                     let rgb = parse_rgb(hex_str, 0x1b5e3f);
@@ -1481,10 +1484,9 @@ impl GpuiOnboardingWindow {
                         .justify_between()
                         .gap(s.px(10.0))
                         .mb(s.px(4.0))
-                        .child(
-                            sans(s, 12.0, 400.0, hex(0x9aa3b8))
-                                .child(ghostex_i18n::tr("No picture chosen yet, so the window stays solid.")),
-                        )
+                        .child(sans(s, 12.0, 400.0, hex(0x9aa3b8)).child(ghostex_i18n::tr(
+                            "No picture chosen yet, so the window stays solid.",
+                        )))
                         .child(
                             self.control(
                                 s,
@@ -1674,7 +1676,10 @@ impl GpuiOnboardingWindow {
                     .justify_between()
                     .h(s.px(26.0))
                     .mt(s.px(2.0))
-                    .child(sans(s, 12.5, 400.0, hex(0xd5dce8)).child(ghostex_i18n::tr("Play only when plugged in")))
+                    .child(
+                        sans(s, 12.5, 400.0, hex(0xd5dce8))
+                            .child(ghostex_i18n::tr("Play only when plugged in")),
+                    )
                     .child(self.control(
                         s,
                         toggle(
@@ -2490,7 +2495,10 @@ impl GpuiOnboardingWindow {
             .flex_col()
             .gap(s.px(14.0))
             .child(window_card)
-            .child(sans(s, 13.5, 400.0, hex(0x9aa3b8)).child(ghostex_i18n::tr("Your Ghostex, as you change it.")))
+            .child(
+                sans(s, 13.5, 400.0, hex(0x9aa3b8))
+                    .child(ghostex_i18n::tr("Your Ghostex, as you change it.")),
+            )
             .into_any_element()
     }
 }

@@ -207,7 +207,10 @@ pub(crate) fn ghostex_gpui_main_menus_for_source_focus(
     vec![
         Menu::new("Ghostex").items(vec![
             MenuItem::action(ghostex_i18n::tr("About Ghostex"), AboutGhostexGpui),
-            MenuItem::action(ghostex_i18n::tr("Check for Updates…"), CheckForGhostexGpuiUpdates),
+            MenuItem::action(
+                ghostex_i18n::tr("Check for Updates…"),
+                CheckForGhostexGpuiUpdates,
+            ),
             MenuItem::separator(),
             MenuItem::action(ghostex_i18n::tr("Settings…"), OpenGpuiSettingsModal),
             MenuItem::separator(),
@@ -252,7 +255,10 @@ fn ghostex_gpui_window_menu_items() -> Vec<gpui::MenuItem> {
         MenuItem::action(ghostex_i18n::tr("Minimize"), MinimizeGhostexGpuiWindow),
         MenuItem::action(ghostex_i18n::tr("Zoom"), ZoomGhostexGpuiWindow),
         MenuItem::separator(),
-        MenuItem::action(ghostex_i18n::tr("Cycle Through Windows"), CycleGhostexGpuiWindows),
+        MenuItem::action(
+            ghostex_i18n::tr("Cycle Through Windows"),
+            CycleGhostexGpuiWindows,
+        ),
     ];
     let rows = crate::app::workspace_windows::workspace_window_menu_rows();
     if !rows.is_empty() {

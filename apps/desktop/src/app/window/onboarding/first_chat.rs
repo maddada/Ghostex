@@ -295,7 +295,9 @@ impl GpuiOnboardingWindow {
                         .overflow_hidden()
                         .text_ellipsis()
                         .whitespace_nowrap()
-                        .child(ghostex_i18n::tr("Review recent git changes and flag any edge cases.")),
+                        .child(ghostex_i18n::tr(
+                            "Review recent git changes and flag any edge cases.",
+                        )),
                 )
         });
 

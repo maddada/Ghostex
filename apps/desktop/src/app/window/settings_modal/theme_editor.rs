@@ -2777,7 +2777,9 @@ impl GpuiThemeEditorWindow {
                     .text_size(px(11.0))
                     .line_height(px(14.5))
                     .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr("Transparency is set to Dark only. Pick Always for light mode too."))
+                    .child(ghostex_i18n::tr(
+                        "Transparency is set to Dark only. Pick Always for light mode too.",
+                    ))
                     .into_any_element(),
             );
         }

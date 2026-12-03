@@ -628,7 +628,9 @@ impl ExtensionsTab {
             div()
                 .text_size(px(14.0))
                 .text_color(hsla(p.muted))
-                .child(ghostex_i18n::tr("No spaces available. Create a space in the sidebar first."))
+                .child(ghostex_i18n::tr(
+                    "No spaces available. Create a space in the sidebar first.",
+                ))
                 .into_any_element()
         } else {
             h_flex()

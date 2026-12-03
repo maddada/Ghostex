@@ -357,7 +357,9 @@ impl GpuiTitlebarReadingPanel {
                     .py(px(10.0))
                     .text_size(px(12.0))
                     .text_color(chrome_ink().opacity(0.54))
-                    .child(ghostex_i18n::tr("No grouped sessions matched running processes."))
+                    .child(ghostex_i18n::tr(
+                        "No grouped sessions matched running processes.",
+                    ))
                     .into_any_element(),
             );
         }

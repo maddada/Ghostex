@@ -776,7 +776,9 @@ impl AccountsTab {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr("If your browser shows a code, paste it here.")),
+                    .child(ghostex_i18n::tr(
+                        "If your browser shows a code, paste it here.",
+                    )),
             )
             .child(
                 h_flex()

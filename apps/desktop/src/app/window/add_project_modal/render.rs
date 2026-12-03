@@ -1270,7 +1270,9 @@ impl GpuiAddProjectModalWindow {
                         .text_size(px(12.5))
                         .line_height(px(17.0))
                         .text_color(hsla(skin.muted()))
-                        .child(ghostex_i18n::tr("Create & Add makes this folder and adds it.")),
+                        .child(ghostex_i18n::tr(
+                            "Create & Add makes this folder and adds it.",
+                        )),
                 )
             })
             .when(can_pin, |this| {

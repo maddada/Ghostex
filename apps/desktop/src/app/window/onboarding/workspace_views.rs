@@ -604,7 +604,9 @@ impl GpuiOnboardingWindow {
                                     .bg(white(0.05))
                                     .child("refresh.ts"),
                             )
-                            .child(mono(s, 12.0, 400.0, hex(0xe3b341)).child(ghostex_i18n::tr("M"))),
+                            .child(
+                                mono(s, 12.0, 400.0, hex(0xe3b341)).child(ghostex_i18n::tr("M")),
+                            ),
                     )
                     .child(
                         div()

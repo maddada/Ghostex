@@ -80,7 +80,11 @@ impl GhostexGpuiApp {
                     )
             })
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, |window, cx| {
-                titlebar_tooltip(ghostex_i18n::tr("Reveal Active Session in Sidebar"), window, cx)
+                titlebar_tooltip(
+                    ghostex_i18n::tr("Reveal Active Session in Sidebar"),
+                    window,
+                    cx,
+                )
             })
             .child(titlebar_svg_icon(
                 "titlebar/circle.svg",

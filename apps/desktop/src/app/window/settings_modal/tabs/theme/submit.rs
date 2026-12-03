@@ -380,7 +380,9 @@ impl ThemeTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.foreground))
-                    .child(ghostex_i18n::tr("I made this theme or may share it, and its artwork too."))
+                    .child(ghostex_i18n::tr(
+                        "I made this theme or may share it, and its artwork too.",
+                    ))
                     .into_any_element(),
             ),
             8.0,
