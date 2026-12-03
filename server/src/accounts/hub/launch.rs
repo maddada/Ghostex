@@ -29,11 +29,15 @@ const KEY_FILE: &str = ".ghostex-hub-key";
 const CODEX_PROVIDER: &str = "ghostex-hub";
 
 pub(crate) fn profile_dir(home: &Path, provider: Provider, hub_id: &str) -> PathBuf {
-    let parent = match provider {
+    profiles_root(home, provider).join(format!("ghostex-{hub_id}"))
+}
+
+/// The folder that holds a provider's profiles: Ghostex's hub profiles and the user's own.
+pub(crate) fn profiles_root(home: &Path, provider: Provider) -> PathBuf {
+    home.join(match provider {
         Provider::Claude => ".claude-profiles",
         Provider::Codex => ".codex-profiles",
-    };
-    home.join(parent).join(format!("ghostex-{hub_id}"))
+    })
 }
 
 fn private_dir(dir: &Path) -> std::io::Result<()> {
