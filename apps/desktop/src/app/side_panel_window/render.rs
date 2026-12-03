@@ -1,5 +1,7 @@
-//! What the side panel's own window draws: the panel's tab strip as its title bar (the project's
-//! name before the tabs, Keep on Top and Bring Back after them), then the view the panel shows.
+//! What the popped-out windows draw. A side panel window: the panel's tab strip as its title bar
+//! (the project's name before the tabs, Keep on Top and Bring Back after them), then the view the
+//! panel shows. A tab window: its tabs, Keep on Top and Bring Back, then the selected page. While
+//! the window's project is not on screen both draw the project's parked pages (parked.rs).
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -14,8 +16,10 @@ use gpui_component::v_flex;
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::*;
+use crate::app::element::cef_surface::CefSurface;
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
 use crate::app::render::window_drag_region::window_drag_region;
 
 /// The title band's height: the main window's header, so the traffic lights sit on its centreline.
@@ -26,18 +30,20 @@ const HEADER_LEADING: f32 = 78.0;
 #[cfg(not(target_os = "macos"))]
 const HEADER_LEADING: f32 = 6.0;
 
-/// Which window a root draws: the whole side panel, or the browser tabs popped out on their own.
+/// Which window a root draws: a project's whole side panel, or its browser tabs popped out on
+/// their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SidePanelWindowKind {
     Panel,
     Tabs,
 }
 
-/// The window's root: it draws the app's side panel (or its popped-out tabs) and redraws with the
+/// The window's root: it draws its project's side panel (or popped-out tabs) and redraws with the
 /// app.
 pub(crate) struct SidePanelWindowRoot {
     app: WeakEntity<GhostexGpuiApp>,
     kind: SidePanelWindowKind,
+    project: String,
     focus: gpui::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -46,6 +52,7 @@ impl SidePanelWindowRoot {
     pub(crate) fn new(
         app: Entity<GhostexGpuiApp>,
         kind: SidePanelWindowKind,
+        project: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -53,12 +60,17 @@ impl SidePanelWindowRoot {
         // redraws whenever the app does, as the main window does.
         let observed = cx.observe(&app, |_, _, cx| cx.notify());
         let bounds_app = app.downgrade();
+        let bounds_project = project.clone();
         let bounds = cx.observe_window_bounds(window, move |_, window, cx| {
             let frame = window.bounds();
             let display = window.display(cx).map(|display| display.id());
             let _ = bounds_app.update(cx, |app, _| match kind {
-                SidePanelWindowKind::Panel => app.side_panel_window_note_bounds(frame, display),
-                SidePanelWindowKind::Tabs => app.browser_tab_window_note_bounds(frame, display),
+                SidePanelWindowKind::Panel => {
+                    app.side_panel_window_note_bounds(&bounds_project, frame, display)
+                }
+                SidePanelWindowKind::Tabs => {
+                    app.browser_tab_window_note_bounds(&bounds_project, frame, display)
+                }
             });
             #[cfg(target_os = "windows")]
             crate::app_icon_badge::refresh_for_display_scale();
@@ -73,6 +85,7 @@ impl SidePanelWindowRoot {
         Self {
             app: app.downgrade(),
             kind,
+            project,
             focus: {
                 let focus = cx.focus_handle();
                 window.focus(&focus, cx);
@@ -81,9 +94,7 @@ impl SidePanelWindowRoot {
             _subscriptions: vec![observed, bounds, activation],
         }
     }
-}
 
-impl SidePanelWindowRoot {
     /// The app this window draws, for the menus opened in it (context_menu.rs).
     pub(crate) fn app(&self) -> Option<Entity<GhostexGpuiApp>> {
         self.app.upgrade()
@@ -97,9 +108,16 @@ impl Render for SidePanelWindowRoot {
         };
         sync_own_window_glass(window);
         let kind = self.kind;
-        let body = app.update(cx, |app, cx| match kind {
-            SidePanelWindowKind::Panel => app.render_side_panel_window(window, cx),
-            SidePanelWindowKind::Tabs => app.render_browser_tab_window(window, cx),
+        let project = self.project.clone();
+        let body = app.update(cx, |app, cx| {
+            let on_screen = app.side_panel_project_id() == Some(project.as_str());
+            match kind {
+                SidePanelWindowKind::Panel if on_screen => app.render_side_panel_window(window, cx),
+                SidePanelWindowKind::Panel => {
+                    app.render_parked_side_panel_window(&project, window, cx)
+                }
+                SidePanelWindowKind::Tabs => app.render_browser_tab_window(&project, window, cx),
+            }
         });
         let art = crate::app::helpers::window_art_backdrop(cx);
         div()
@@ -113,8 +131,9 @@ impl Render for SidePanelWindowRoot {
 }
 
 impl GhostexGpuiApp {
-    /// The window's title band and the panel's view under it. Built inside the app, so the menus,
-    /// shortcuts and drags here reach the same handlers as in the main window.
+    /// The side panel window of the project on screen: its title band and the panel's view under
+    /// it. Built inside the app, so the menus, shortcuts and drags here reach the same handlers as
+    /// in the main window.
     fn render_side_panel_window(
         &mut self,
         window: &mut Window,
@@ -129,50 +148,12 @@ impl GhostexGpuiApp {
         let strip_mode = mode.unwrap_or(TitlebarMode::Agents);
         let mode_slug = strip_mode.element_slug();
         let surface_view = cx.entity().clone();
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
-        let caption = app_draws_window_caption(window).then(|| {
-            self.render_titlebar_window_controls(window, cx)
-                .into_any_element()
-        });
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let caption: Option<AnyElement> = None;
-        let header = window_drag_region(
-            h_flex()
-                .id("side-panel-window-header")
-                .h(px(HEADER_HEIGHT))
-                .w_full()
-                .flex_shrink_0()
-                .items_center()
-                .pl(px(HEADER_LEADING))
-                .border_b_1()
-                .border_color(chrome_ink().opacity(0.08))
-                .bg(glass_clear(project_editor_shell_background_color()))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .max_w(px(160.0))
-                        .truncate()
-                        .px(px(7.0))
-                        .py(px(2.0))
-                        .mr(px(4.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(chrome_ink().opacity(0.14))
-                        .text_size(px(11.5))
-                        .text_color(titlebar_project_text_color())
-                        .font_family(crate::ui_fonts::UI_FONT)
-                        .child(self.project_name.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .items_center()
-                        .child(self.render_view_tab_strip_in_window(strip_mode, true, cx)),
-                )
-                .children(caption),
+        let header = self.side_panel_window_header(
+            self.project_name.clone(),
+            self.render_view_tab_strip_in_window(strip_mode, true, cx),
+            Vec::new(),
+            window,
+            cx,
         );
         let body = div()
             .on_children_prepainted(move |child_bounds, _window, cx| {
@@ -229,120 +210,22 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// Keep on Top and Bring Back, at the end of the window's tab strip.
-    pub(crate) fn render_side_panel_window_buttons(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let pinned = self.side_panel_window().is_some_and(|open| open.pinned);
-        let mut buttons = Vec::new();
-        if crate::app::session_popup::pin_supported() {
-            let label = if pinned {
-                "Stop Keeping on Top"
-            } else {
-                "Keep on Top"
-            };
-            buttons.push(
-                side_panel_window_button(
-                    "side-panel-window-pin",
-                    if pinned {
-                        "titlebar/pin-filled.svg"
-                    } else {
-                        "titlebar/pin-outline.svg"
-                    },
-                    pinned,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|app, _, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        app.toggle_side_panel_window_pin(cx);
-                    }),
-                )
-                .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
-                    titlebar_tooltip(label, window, cx)
-                })
-                .into_any_element(),
-            );
-        }
-        let back = titlebar_tooltip_label("Bring Back side panel", "popOutSidePanel");
-        buttons.push(
-            side_panel_window_button(
-                "side-panel-window-back",
-                "titlebar/arrow-back-up.svg",
-                false,
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|app, _, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    app.bring_back_side_panel(cx);
-                }),
-            )
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
-                titlebar_tooltip(back.clone(), window, cx)
-            })
-            .into_any_element(),
-        );
-        buttons
-    }
-}
-
-fn side_panel_window_button(
-    id: &'static str,
-    icon: &'static str,
-    active: bool,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex_shrink_0()
-        .size(px(WORKAREA_VIEW_TAB_HEIGHT))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(WORKAREA_VIEW_TAB_RADIUS))
-        .cursor_default()
-        .when(active, |button| button.bg(titlebar_active_segment_color()))
-        .hover(|button| button.bg(titlebar_button_hover_color()))
-        .child(titlebar_svg_icon(
-            icon,
-            14.0,
-            if active {
-                titlebar_active_text_color()
-            } else {
-                titlebar_icon_color()
-            },
-        ))
-}
-
-impl GhostexGpuiApp {
-    /// The tab window: a title band with the popped-out tabs (each with its own Bring Back), Keep
-    /// on Top and Bring Back all, then the selected tab's page.
-    fn render_browser_tab_window(
+    /// The side panel window of a project not on screen: its live pages, and a card for its
+    /// other views (which follow the main window's project).
+    fn render_parked_side_panel_window(
         &mut self,
+        project: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(open) = self.browser_tab_window() else {
+        let Some(open) = self.side_panel_window_for(project) else {
             return div().into_any_element();
         };
-        let selected = open.selected;
-        let pinned = open.pinned;
-        let tabs = self.popped_out_browser_tabs().to_vec();
-        let title = selected
-            .and_then(|id| self.browser_tabs.tab(id))
-            .map(|tab| tab.display_title())
-            .unwrap_or_else(|| "Page".to_string());
-        window.set_window_title(&title);
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
-        let caption = app_draws_window_caption(window).then(|| {
-            self.render_titlebar_window_controls(window, cx)
-                .into_any_element()
-        });
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let caption: Option<AnyElement> = None;
+        let name = open.project_name.clone();
+        window.set_window_title(&format!("{name}: side panel"));
+        let tabs = self.parked_side_panel_tabs(project);
+        let selected = self.parked_side_panel_selected_tab(project);
+        let model = self.parked_browser_tabs_by_project.get(project);
         let mut strip = h_flex()
             .flex_1()
             .min_w_0()
@@ -350,59 +233,152 @@ impl GhostexGpuiApp {
             .items_center()
             .gap(px(2.0))
             .overflow_hidden();
-        for tab_id in tabs {
-            strip = strip.child(self.render_browser_tab_window_chip(tab_id, selected, cx));
-        }
-        let mut buttons = Vec::new();
-        if crate::app::session_popup::pin_supported() {
-            let label = if pinned {
-                "Stop Keeping on Top"
-            } else {
-                "Keep on Top"
+        for tab_id in &tabs {
+            let Some(tab) = model.and_then(|model| model.tab(*tab_id)) else {
+                continue;
             };
-            buttons.push(
-                side_panel_window_button(
-                    "browser-tab-window-pin",
-                    if pinned {
-                        "titlebar/pin-filled.svg"
-                    } else {
-                        "titlebar/pin-outline.svg"
-                    },
-                    pinned,
+            let has_page = self.parked_browser_surface(project, *tab_id).is_some();
+            let chip_project = project.to_string();
+            let tab_id = *tab_id;
+            strip = strip.child(
+                self.browser_window_chip(
+                    format!("side-panel-window-parked-tab-{}", tab_id.0),
+                    tab,
+                    has_page,
+                    selected == Some(tab_id),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|app, _, window, cx| {
+                    cx.listener(move |app, _, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
-                        app.toggle_browser_tab_window_pin(cx);
+                        app.select_parked_side_panel_tab(&chip_project, tab_id, cx);
                     }),
                 )
-                .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
-                    titlebar_tooltip(label, window, cx)
-                })
                 .into_any_element(),
             );
         }
-        buttons.push(
-            side_panel_window_button(
-                "browser-tab-window-back",
-                "titlebar/arrow-back-up.svg",
-                false,
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|app, _, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    app.bring_back_all_browser_tabs(cx);
-                }),
-            )
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
-                titlebar_tooltip("Bring Back to side panel", window, cx)
-            })
-            .into_any_element(),
+        let buttons = self.popped_out_window_buttons(SidePanelWindowKind::Panel, project, cx);
+        let header = self.side_panel_window_header(
+            name.clone(),
+            strip.into_any_element(),
+            buttons,
+            window,
+            cx,
         );
+        let surface = selected.and_then(|tab| self.parked_browser_surface(project, tab));
+        let card = match (surface.is_some(), tabs.is_empty()) {
+            (true, _) => None,
+            (false, true) => Some(format!(
+                "Files, Changes and Code show {name} when {name} is in the main window."
+            )),
+            (false, false) => Some(format!(
+                "This page is asleep. It wakes when {name} is in the main window."
+            )),
+        };
+        let body = self.popped_out_window_body(surface, card, project, &name, cx);
+        self.with_root_action_handlers(v_flex(), cx)
+            .id("side-panel-window-parked")
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(glass_clear(project_editor_shell_background_color()))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// The tab window of `project`: its tabs (each with its own Bring Back), Keep on Top and Bring
+    /// Back all, then the selected tab's page.
+    fn render_browser_tab_window(
+        &mut self,
+        project: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(open) = self.browser_tab_window_for(project) else {
+            return div().into_any_element();
+        };
+        let selected = open.selected;
+        let name = open.project_name.clone();
+        let on_screen = self.side_panel_project_id() == Some(project);
+        let model = if on_screen {
+            Some(&self.browser_tabs)
+        } else {
+            self.parked_browser_tabs_by_project.get(project)
+        };
+        let page = |tab_id: BrowserTabId| {
+            if on_screen {
+                self.browser_surfaces.get(&tab_id).cloned()
+            } else {
+                self.parked_browser_surface(project, tab_id)
+            }
+        };
+        let title = selected
+            .and_then(|id| model.and_then(|model| model.tab(id)))
+            .map(|tab| tab.display_title())
+            .unwrap_or_else(|| "Page".to_string());
+        window.set_window_title(&title);
+        let mut strip = h_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .gap(px(2.0))
+            .overflow_hidden();
+        for tab_id in self.popped_out_browser_tabs_for(project).to_vec() {
+            let Some(tab) = model.and_then(|model| model.tab(tab_id)) else {
+                continue;
+            };
+            let select_project = project.to_string();
+            let back_project = project.to_string();
+            strip = strip.child(
+                self.browser_window_chip(
+                    format!("browser-tab-window-tab-{}", tab_id.0),
+                    tab,
+                    page(tab_id).is_some(),
+                    selected == Some(tab_id),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |app, _, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        app.select_browser_tab_window_tab(&select_project, tab_id, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .id(format!("browser-tab-window-tab-back-{}", tab_id.0))
+                        .flex_shrink_0()
+                        .size(px(18.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.0))
+                        .hover(|button| button.bg(titlebar_button_hover_color()))
+                        .child(titlebar_svg_icon(
+                            "titlebar/arrow-back-up.svg",
+                            11.0,
+                            titlebar_icon_color(),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |app, _, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                app.bring_back_browser_tab(&back_project, tab_id, cx);
+                            }),
+                        )
+                        .managed_tooltip_with_placement(
+                            ManagedTooltipPlacement::Below,
+                            move |window, cx| titlebar_tooltip("Bring Back this tab", window, cx),
+                        ),
+                )
+                .into_any_element(),
+            );
+        }
+        let buttons = self.popped_out_window_buttons(SidePanelWindowKind::Tabs, project, cx);
         let header = window_drag_region(
             h_flex()
                 .id("browser-tab-window-header")
@@ -418,48 +394,37 @@ impl GhostexGpuiApp {
                 .bg(glass_clear(project_editor_shell_background_color()))
                 .child(strip)
                 .children(buttons)
-                .children(caption),
+                .children(self.popped_out_window_caption(window, cx)),
         );
-        let surface = selected.and_then(|id| self.browser_surfaces.get(&id).cloned());
-        let body = div()
-            .id("browser-tab-window-body")
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .w_full()
-            .min_w_0()
-            .min_h_0()
-            .overflow_hidden()
-            .bg(glass_clear(chrome_color(0x000000, 0xffffff).into()))
-            .when_some(surface, |this, surface| this.child(surface))
-            .when(
-                selected.is_some_and(|id| !self.browser_surfaces.contains_key(&id)),
-                |this| {
-                    let tab_id = selected.unwrap_or(BrowserTabId(0));
-                    let tab = self.browser_tabs.tab(tab_id);
-                    let favicon = crate::app::helpers::browser_favicon_element(
-                        crate::app::render::sleeping_card::SLEEPING_CARD_ICON_SIZE,
-                        tab.and_then(|tab| tab.runtime_favicon_image.as_ref()),
-                        tab.and_then(|tab| tab.runtime_favicon_fetch.as_ref()),
-                    );
-                    let title = tab.map(|tab| tab.display_title()).unwrap_or_default();
-                    this.cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |app, _, _, cx| {
-                                app.wake_browser_tab_window_tab(tab_id, cx);
-                            }),
-                        )
-                        .child(crate::app::render::sleeping_card::sleeping_card_layer(
-                            crate::app::render::sleeping_card::sleeping_card(
-                                Some(favicon),
-                                title,
-                                true,
-                            ),
-                        ))
-                },
+        let surface = selected.and_then(page);
+        let asleep = selected.is_some() && surface.is_none();
+        let body = if asleep && on_screen {
+            let tab_id = selected.unwrap_or(BrowserTabId(0));
+            let tab = self.browser_tabs.tab(tab_id);
+            let favicon = crate::app::helpers::browser_favicon_element(
+                crate::app::render::sleeping_card::SLEEPING_CARD_ICON_SIZE,
+                tab.and_then(|tab| tab.runtime_favicon_image.as_ref()),
+                tab.and_then(|tab| tab.runtime_favicon_fetch.as_ref()),
             );
+            let title = tab.map(|tab| tab.display_title()).unwrap_or_default();
+            popped_out_body_frame("browser-tab-window-body")
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |app, _, _, cx| {
+                        app.wake_browser_tab_window_tab(tab_id, cx);
+                    }),
+                )
+                .child(crate::app::render::sleeping_card::sleeping_card_layer(
+                    crate::app::render::sleeping_card::sleeping_card(Some(favicon), title, true),
+                ))
+                .into_any_element()
+        } else {
+            let card = asleep.then(|| {
+                format!("This page is asleep. It wakes when {name} is in the main window.")
+            });
+            self.popped_out_window_body(surface, card, project, &name, cx)
+        };
         self.with_root_action_handlers(v_flex(), cx)
             .id("browser-tab-window")
             .size_full()
@@ -471,32 +436,252 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// One popped-out tab in the tab window's band: its icon and title select it; the arrow sends
-    /// it back to the panel.
-    fn render_browser_tab_window_chip(
+    /// The title band of a side panel window: the project's name, the strip, the buttons and (on
+    /// Windows and Linux) the window's own caption buttons.
+    fn side_panel_window_header(
         &self,
-        tab_id: BrowserTabId,
-        selected: Option<BrowserTabId>,
+        project_name: String,
+        strip: AnyElement,
+        buttons: Vec<AnyElement>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(tab) = self.browser_tabs.tab(tab_id) else {
-            return div().into_any_element();
+        window_drag_region(
+            h_flex()
+                .id("side-panel-window-header")
+                .h(px(HEADER_HEIGHT))
+                .w_full()
+                .flex_shrink_0()
+                .items_center()
+                .pl(px(HEADER_LEADING))
+                .pr(px(if buttons.is_empty() { 0.0 } else { 6.0 }))
+                .gap(px(4.0))
+                .border_b_1()
+                .border_color(chrome_ink().opacity(0.08))
+                .bg(glass_clear(project_editor_shell_background_color()))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(px(160.0))
+                        .truncate()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(chrome_ink().opacity(0.14))
+                        .text_size(px(11.5))
+                        .text_color(titlebar_project_text_color())
+                        .font_family(crate::ui_fonts::UI_FONT)
+                        .child(project_name),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .items_center()
+                        .child(strip),
+                )
+                .children(buttons)
+                .children(self.popped_out_window_caption(window, cx)),
+        )
+        .into_any_element()
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    fn popped_out_window_caption(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        app_draws_window_caption(window).then(|| {
+            self.render_titlebar_window_controls(window, cx)
+                .into_any_element()
+        })
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    fn popped_out_window_caption(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        None
+    }
+
+    /// The page a popped-out window shows, or a card saying why it shows none, with a button that
+    /// brings the window's project to the main window.
+    fn popped_out_window_body(
+        &self,
+        surface: Option<Entity<CefSurface>>,
+        card: Option<String>,
+        project: &str,
+        project_name: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let show_project = project.to_string();
+        let button = format!("Show {project_name}");
+        popped_out_body_frame("side-panel-window-page")
+            .when_some(surface, |this, surface| this.child(surface))
+            .when_some(card, |this, text| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p(px(16.0))
+                        .child(
+                            view_card_frame()
+                                .gap(px(12.0))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .text_color(chrome_ink().opacity(0.75))
+                                        .text_center()
+                                        .child(text),
+                                )
+                                .child(
+                                    view_card_button(button)
+                                        .id("side-panel-window-show-project")
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |app, _, window, cx| {
+                                                window.prevent_default();
+                                                cx.stop_propagation();
+                                                app.show_side_panel_project(&show_project, cx);
+                                            }),
+                                        ),
+                                ),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Keep on Top and Bring Back, at the end of the side panel window's tab strip while its
+    /// project is on screen (render/view_tab_strip.rs).
+    pub(crate) fn render_side_panel_window_buttons(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        match self.side_panel_project_id().map(str::to_string) {
+            Some(project) => {
+                self.popped_out_window_buttons(SidePanelWindowKind::Panel, &project, cx)
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Keep on Top and Bring Back for `project`'s window of `kind`.
+    fn popped_out_window_buttons(
+        &self,
+        kind: SidePanelWindowKind,
+        project: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let pinned = match kind {
+            SidePanelWindowKind::Panel => self
+                .side_panel_window_for(project)
+                .is_some_and(|open| open.pinned),
+            SidePanelWindowKind::Tabs => self
+                .browser_tab_window_for(project)
+                .is_some_and(|open| open.pinned),
         };
-        let active = selected == Some(tab_id);
-        let chrome_status = BrowserTabChromeStatus::from_state(
-            tab.state,
-            self.browser_surfaces.contains_key(&tab_id),
+        let slug = match kind {
+            SidePanelWindowKind::Panel => "side-panel-window",
+            SidePanelWindowKind::Tabs => "browser-tab-window",
+        };
+        let mut buttons = Vec::new();
+        if crate::app::session_popup::pin_supported() {
+            let label = if pinned {
+                "Stop Keeping on Top"
+            } else {
+                "Keep on Top"
+            };
+            let pin_project = project.to_string();
+            buttons.push(
+                side_panel_window_button(
+                    format!("{slug}-pin"),
+                    if pinned {
+                        "titlebar/pin-filled.svg"
+                    } else {
+                        "titlebar/pin-outline.svg"
+                    },
+                    pinned,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |app, _, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        match kind {
+                            SidePanelWindowKind::Panel => {
+                                app.toggle_side_panel_window_pin(&pin_project, cx)
+                            }
+                            SidePanelWindowKind::Tabs => {
+                                app.toggle_browser_tab_window_pin(&pin_project, cx)
+                            }
+                        }
+                    }),
+                )
+                .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
+                    titlebar_tooltip(label, window, cx)
+                })
+                .into_any_element(),
+            );
+        }
+        let back = match kind {
+            SidePanelWindowKind::Panel => {
+                titlebar_tooltip_label("Bring Back side panel", "popOutSidePanel")
+            }
+            SidePanelWindowKind::Tabs => "Bring Back to side panel".into(),
+        };
+        let back_project = project.to_string();
+        buttons.push(
+            side_panel_window_button(format!("{slug}-back"), "titlebar/arrow-back-up.svg", false)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |app, _, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        match kind {
+                            SidePanelWindowKind::Panel => {
+                                app.bring_back_side_panel_for(&back_project, cx)
+                            }
+                            SidePanelWindowKind::Tabs => {
+                                app.bring_back_all_browser_tabs(&back_project, cx)
+                            }
+                        }
+                    }),
+                )
+                .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
+                    titlebar_tooltip(back.clone(), window, cx)
+                })
+                .into_any_element(),
         );
+        buttons
+    }
+
+    /// A tab in a popped-out window's band: its icon and title.
+    fn browser_window_chip(
+        &self,
+        id: String,
+        tab: &BrowserTab,
+        has_page: bool,
+        active: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let chrome_status = BrowserTabChromeStatus::from_state(tab.state, has_page);
         let icon = self.render_browser_tab_icon(
             tab.profile_id,
             chrome_status,
             tab.runtime_favicon_image.as_ref(),
             tab.runtime_favicon_fetch.as_ref(),
         );
-        let title = tab.display_title();
         h_flex()
-            .id(format!("browser-tab-window-tab-{}", tab_id.0))
-            .group("browser-tab-window-tab")
+            .id(id)
             .flex_shrink_1()
             .min_w(px(60.0))
             .max_w(px(220.0))
@@ -504,21 +689,13 @@ impl GhostexGpuiApp {
             .items_center()
             .gap(px(6.0))
             .pl(px(8.0))
-            .pr(px(3.0))
+            .pr(px(6.0))
             .rounded(px(WORKAREA_VIEW_TAB_RADIUS))
             .cursor_default()
             .when(active, |chip| chip.bg(titlebar_active_segment_color()))
             .when(!active, |chip| {
                 chip.hover(|chip| chip.bg(titlebar_button_hover_color()))
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |app, _, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    app.select_browser_tab_window_tab(tab_id, cx);
-                }),
-            )
             .child(div().flex_shrink_0().size(px(14.0)).child(icon))
             .child(
                 div()
@@ -532,37 +709,8 @@ impl GhostexGpuiApp {
                     } else {
                         titlebar_project_text_color()
                     })
-                    .child(title),
+                    .child(tab.display_title()),
             )
-            .child(
-                div()
-                    .id(format!("browser-tab-window-tab-back-{}", tab_id.0))
-                    .flex_shrink_0()
-                    .size(px(18.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .hover(|button| button.bg(titlebar_button_hover_color()))
-                    .child(titlebar_svg_icon(
-                        "titlebar/arrow-back-up.svg",
-                        11.0,
-                        titlebar_icon_color(),
-                    ))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |app, _, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            app.bring_back_browser_tab(tab_id, cx);
-                        }),
-                    )
-                    .managed_tooltip_with_placement(
-                        ManagedTooltipPlacement::Below,
-                        move |window, cx| titlebar_tooltip("Bring Back this tab", window, cx),
-                    ),
-            )
-            .into_any_element()
     }
 
     /// What a pane shows where its tab was popped out: the page is in its own window, with a
@@ -572,12 +720,12 @@ impl GhostexGpuiApp {
         tab_id: BrowserTabId,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
         let title = self
             .browser_tabs
             .tab(tab_id)
             .map(|tab| tab.display_title())
             .unwrap_or_default();
+        let project = self.side_panel_project_id().unwrap_or_default().to_string();
         div()
             .absolute()
             .inset_0()
@@ -626,7 +774,7 @@ impl GhostexGpuiApp {
                                         cx.listener(move |app, _, window, cx| {
                                             window.prevent_default();
                                             cx.stop_propagation();
-                                            app.bring_back_browser_tab(tab_id, cx);
+                                            app.bring_back_browser_tab(&project, tab_id, cx);
                                         }),
                                     ),
                             ),
@@ -634,4 +782,46 @@ impl GhostexGpuiApp {
             )
             .into_any_element()
     }
+}
+
+/// The body of a popped-out window under its title band.
+fn popped_out_body_frame(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .min_w_0()
+        .min_h_0()
+        .overflow_hidden()
+        .bg(glass_clear(chrome_color(0x000000, 0xffffff).into()))
+}
+
+fn side_panel_window_button(
+    id: String,
+    icon: &'static str,
+    active: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .size(px(WORKAREA_VIEW_TAB_HEIGHT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(WORKAREA_VIEW_TAB_RADIUS))
+        .cursor_default()
+        .when(active, |button| button.bg(titlebar_active_segment_color()))
+        .hover(|button| button.bg(titlebar_button_hover_color()))
+        .child(titlebar_svg_icon(
+            icon,
+            14.0,
+            if active {
+                titlebar_active_text_color()
+            } else {
+                titlebar_icon_color()
+            },
+        ))
 }

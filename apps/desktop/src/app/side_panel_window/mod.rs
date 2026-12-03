@@ -1,21 +1,23 @@
 //! The side panel in a window of its own. Pop out (the third part of the side panel's Expand
 //! button, Cmd+Shift+P, or its hotkey) moves the project's whole side panel, its tab strip and
 //! every tab, into a plain top-level window drawn on the same app state; the main window's chat
-//! takes the freed space, and its side panel button brings that window forward instead.
+//! takes the freed space, and its side panel button brings that window forward instead. Each
+//! project has its own window, and it stays open while the main window shows another project.
 //!
 //! CDXC:SidePanel 2026-12-03 DECISION:
-//! User (28 Nov): "I want to be able to pop out all the side panel tabs (Exact same ui we have on right side of the app but in separate window. Each project's side panel separate window if popped out. Also button to show hide side panel becomes button to jump to popped out window if the sidepanel has been popped out. Also add button to always keep on top for the popped out side panel. Also i want ability to pop out just 1 tab of the side panel by right clicking the tab and selecting pop out. Should work similar to popping out a chat". On 3 Dec they picked "Build it" on the status page. Built with the layouts page's recommended picks (Q5811 to Q5816): Pop out is the third part of the Expand button; the window's title bar is the panel's tab strip with the project's name before the tabs and Keep on Top and Bring Back after them; the main window's side panel button keeps its icon, highlighted with a small arrow, and brings the window forward; closing the window brings the panel back, as closing a chat popout does; while the main window shows another project the window steps aside and comes back with its project. Whether a project's panel is out, its window's frame and its Keep on Top are saved per project, and a window that was open at quit opens again at launch.
+//! User (28 Nov): "I want to be able to pop out all the side panel tabs (Exact same ui we have on right side of the app but in separate window. Each project's side panel separate window if popped out. Also button to show hide side panel becomes button to jump to popped out window if the sidepanel has been popped out. Also add button to always keep on top for the popped out side panel. Also i want ability to pop out just 1 tab of the side panel by right clicking the tab and selecting pop out. Should work similar to popping out a chat". On 3 Dec they picked on the layouts page: Pop out is joined to the Expand button (Q5811); the window's title bar is the panel's tab strip with the project's name before the tabs and Keep on Top and Bring Back after them (Q5812); the main window's side panel button keeps its icon with a small arrow badge and brings the window forward (Q5813); closing the window brings the panel back (Q5815). For Q5816 they wrote: "Keep showing as usual no change on it when project that's shown changes. If b gets popped out too then the 2 side panels are eachshown in a separate window". So a window stays bound to its project through project switches, and popping out a second project's panel opens a second window. Whether a project's panel is out, its window's frame and its Keep on Top are saved per project; the window of the project on screen at launch opens again, the others when their project is next shown.
 //!
 //! CDXC:SidePanel 2026-12-03 WHY:
-//! Every view in the panel is app state drawn by the app's own render functions, so the window draws the same functions on the same app entity (as the session popups do) and the main window draws its work area as if the panel were closed. A page drawn in another window moves there live: `CefSurface::render` hands its native view to the window it is drawn in (an NSView on macOS, the page's HWND on Windows, its X11 embed host on Linux), so no page reloads. The window keeps `view_panel_open()` true, so every view's own visibility gate behaves as with the panel docked; only the main window's layout reads `side_panel_popped_out()`. Closing the window (or the main window switching project) first hands every page it holds back to the main window, because Windows destroys a closing window's child windows with it.
+//! Every view in the panel is app state drawn by the app's own render functions, so the window of the project on screen draws the same functions on the same app entity (as the session popups do) and the main window draws its work area as if the panel were closed. A page drawn in another window moves there live: `CefSurface::render` hands its native view to the window it is drawn in (an NSView on macOS, the page's HWND on Windows, its X11 embed host on Linux), so no page reloads. The app holds one project's views at a time; only browser pages are kept live per project (parked, browser_parked_runtime.rs). So the window of a project that is not on screen draws that project's parked browser pages, still live and usable, and its other views (Files, Changes, Code) show a card with a button that brings the project to the main window; making them live for two projects at once needs per-project view state. Closing a window first hands every page it holds back to the main window, because Windows destroys a closing window's child windows with it.
 //!
-//! SEE-ALSO: app/session_popup/mod.rs (the chats' and terminals' own windows), app/render/root_actions.rs (the action handlers both windows carry), cef/shell/native_view.rs `move_native_views_between_windows`.
+//! SEE-ALSO: app/session_popup/mod.rs (the chats' and terminals' own windows), app/render/root_actions.rs (the action handlers every window carries), cef/shell/native_view.rs `move_native_views_between_windows`, app/browser_parked_runtime.rs.
 
+mod parked;
 mod render;
 mod saved;
 mod tab_window;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyWindowHandle, AppContext as _, Bounds, Context, Pixels, Styled as _, TitlebarOptions,
@@ -32,13 +34,12 @@ const DEFAULT_WIDTH: f32 = 640.0;
 const MIN_WIDTH: f32 = 420.0;
 const MIN_HEIGHT: f32 = 360.0;
 
-/// This workspace window's side panel windows: which projects' panels are out, and the window of
-/// the one the main window shows.
+/// This workspace window's side panel windows: which projects' panels are out, and their windows.
 pub(crate) struct SidePanelWindows {
     out: HashSet<String>,
-    open: Option<SidePanelWindow>,
-    /// The project whose window is being opened (the open is deferred a frame).
-    opening: Option<String>,
+    open: HashMap<String, SidePanelWindow>,
+    /// The projects whose window is being opened (the open is deferred a frame).
+    opening: HashSet<String>,
     /// Single browser tabs popped out on their own (tab_window.rs).
     tabs: tab_window::TabWindows,
 }
@@ -47,8 +48,8 @@ impl SidePanelWindows {
     pub(crate) fn load() -> Self {
         Self {
             out: saved::projects_out().into_iter().collect(),
-            open: None,
-            opening: None,
+            open: HashMap::new(),
+            opening: HashSet::new(),
             tabs: tab_window::TabWindows::default(),
         }
     }
@@ -60,10 +61,12 @@ impl Default for SidePanelWindows {
     }
 }
 
-/// The open side panel window.
+/// An open side panel window.
 pub(crate) struct SidePanelWindow {
-    pub(crate) project_id: String,
     pub(crate) window: AnyWindowHandle,
+    /// The project's name when the window opened, for its title chip while another project is on
+    /// screen.
+    pub(crate) project_name: String,
     /// The window's NSView, HWND or X11 id, for Keep on Top.
     native: Option<platform::NativeWindow>,
     /// The native parent the window's pages sit in, and the main window's, so the pages go back
@@ -71,6 +74,13 @@ pub(crate) struct SidePanelWindow {
     native_parent: usize,
     main_native_parent: usize,
     pub(crate) pinned: bool,
+}
+
+/// What every popped-out window keeps to hand its pages back and to pin itself.
+pub(super) struct OpenedWindow {
+    pub(super) handle: AnyWindowHandle,
+    pub(super) native: Option<platform::NativeWindow>,
+    pub(super) main_native_parent: usize,
 }
 
 impl GhostexGpuiApp {
@@ -87,9 +97,26 @@ impl GhostexGpuiApp {
             .is_some_and(|project| self.side_panel_windows.out.contains(project))
     }
 
-    /// The side panel's window, while it is open.
+    /// The side panel window of the project on screen, while it is open.
     pub(crate) fn side_panel_window(&self) -> Option<&SidePanelWindow> {
-        self.side_panel_windows.open.as_ref()
+        self.side_panel_project_id()
+            .and_then(|project| self.side_panel_windows.open.get(project))
+    }
+
+    /// `project`'s side panel window, while it is open.
+    pub(crate) fn side_panel_window_for(&self, project: &str) -> Option<&SidePanelWindow> {
+        self.side_panel_windows.open.get(project)
+    }
+
+    /// The projects not on screen whose side panel window is open: their parked pages show there.
+    pub(crate) fn side_panel_windows_of_other_projects(&self) -> Vec<String> {
+        let current = self.side_panel_project_id();
+        self.side_panel_windows
+            .open
+            .keys()
+            .filter(|project| Some(project.as_str()) != current)
+            .cloned()
+            .collect()
     }
 
     /// Pop out side panel (the Expand button's third part, its hotkey, Cmd+Shift+P), or Bring
@@ -127,18 +154,28 @@ impl GhostexGpuiApp {
         self.side_panel_settle(cx);
     }
 
-    /// Bring Back (its button, the window's close button, the hotkey): the panel is back on the
-    /// right of the main window with the same tabs and pages, and the main window comes forward.
+    /// Bring Back for the project on screen (the hotkey, Cmd+Shift+P).
     pub(crate) fn bring_back_side_panel(&mut self, cx: &mut Context<Self>) {
+        if let Some(project) = self.side_panel_project_id().map(str::to_string) {
+            self.bring_back_side_panel_for(&project, cx);
+        }
+    }
+
+    /// Bring Back (its button, the window's close button): the panel is back on the right of the
+    /// main window with the same tabs and pages. For the project on screen the main window comes
+    /// forward; another project's panel docks again for when it is next shown.
+    pub(crate) fn bring_back_side_panel_for(&mut self, project: &str, cx: &mut Context<Self>) {
         let was_frontmost = crate::app::window_activation::may_take_keyboard(cx);
-        let Some(project) = self.side_panel_project_id().map(str::to_string) else {
-            return;
-        };
-        if !self.side_panel_windows.out.remove(&project) {
+        if !self.side_panel_windows.out.remove(project) {
             return;
         }
-        saved::update_project(&project, |saved| saved.out = false);
-        self.close_side_panel_window(cx);
+        saved::update_project(project, |saved| saved.out = false);
+        self.close_side_panel_window(project, cx);
+        if self.side_panel_project_id() != Some(project) {
+            self.update_active_mode_cef_child_visibility(cx);
+            cx.notify();
+            return;
+        }
         self.side_panel_settle(cx);
         if let Some(main) = self.main_window_handle {
             cx.defer(move |cx| {
@@ -156,12 +193,7 @@ impl GhostexGpuiApp {
     /// The main window's side panel button while the panel is out: its window comes forward (or
     /// opens, if it is still on its way).
     pub(crate) fn focus_side_panel_window(&mut self, cx: &mut Context<Self>) {
-        let Some(handle) = self
-            .side_panel_windows
-            .open
-            .as_ref()
-            .map(|open| open.window)
-        else {
+        let Some(handle) = self.side_panel_window().map(|open| open.window) else {
             self.sync_side_panel_window(cx);
             return;
         };
@@ -181,27 +213,28 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// Opens, keeps or closes the window so it matches the project on screen: called from the main
-    /// window's render and after every change. A project switch closes the previous project's
-    /// window (its panel stays out and its window comes back with it) and opens the next one's.
+    /// Opens the window of the project on screen when its panel is out: called from the main
+    /// window's render and after every change. Windows of other projects stay as they are; one
+    /// whose panel is no longer out closes.
     pub(crate) fn sync_side_panel_window(&mut self, cx: &mut Context<Self>) {
-        let desired = self
-            .side_panel_popped_out()
-            .then(|| self.side_panel_project_id().map(str::to_string))
-            .flatten();
-        if self
+        let stale = self
             .side_panel_windows
             .open
-            .as_ref()
-            .is_some_and(|open| Some(&open.project_id) != desired.as_ref())
-        {
-            self.close_side_panel_window(cx);
+            .keys()
+            .filter(|project| !self.side_panel_windows.out.contains(*project))
+            .cloned()
+            .collect::<Vec<_>>();
+        for project in stale {
+            self.close_side_panel_window(&project, cx);
         }
-        let Some(project) = desired else {
+        if !self.side_panel_popped_out() {
+            return;
+        }
+        let Some(project) = self.side_panel_project_id().map(str::to_string) else {
             return;
         };
-        if self.side_panel_windows.open.is_some()
-            || self.side_panel_windows.opening.as_ref() == Some(&project)
+        if self.side_panel_windows.open.contains_key(&project)
+            || self.side_panel_windows.opening.contains(&project)
             || self.main_window_handle.is_none()
         {
             return;
@@ -209,9 +242,9 @@ impl GhostexGpuiApp {
         self.open_side_panel_window(project, cx);
     }
 
-    /// Closes the window quietly, its pages handed back to the main window first.
-    fn close_side_panel_window(&mut self, cx: &mut Context<Self>) {
-        let Some(open) = self.side_panel_windows.open.take() else {
+    /// Closes `project`'s window quietly, its pages handed back to the main window first.
+    fn close_side_panel_window(&mut self, project: &str, cx: &mut Context<Self>) {
+        let Some(open) = self.side_panel_windows.open.remove(project) else {
             return;
         };
         crate::cef::move_native_views_between_windows(
@@ -225,18 +258,19 @@ impl GhostexGpuiApp {
         });
     }
 
-    /// The window's close button: its pages go back to the main window at once (the window is
-    /// gone right after this returns), then the panel docks again.
+    /// A window's close button: its pages go back to the main window at once (the window is gone
+    /// right after this returns), then its project's panel docks again.
     fn side_panel_window_should_close(&mut self, closed: gpui::WindowId, cx: &mut Context<Self>) {
-        let current = self
+        let Some(project) = self
             .side_panel_windows
             .open
-            .as_ref()
-            .is_some_and(|open| open.window.window_id() == closed);
-        if !current {
+            .iter()
+            .find(|(_, open)| open.window.window_id() == closed)
+            .map(|(project, _)| project.clone())
+        else {
             return;
-        }
-        if let Some(open) = self.side_panel_windows.open.take() {
+        };
+        if let Some(open) = self.side_panel_windows.open.remove(&project) {
             crate::cef::move_native_views_between_windows(
                 open.native_parent as *mut std::ffi::c_void,
                 open.main_native_parent as *mut std::ffi::c_void,
@@ -245,16 +279,16 @@ impl GhostexGpuiApp {
         }
         let app = cx.entity().downgrade();
         cx.defer(move |cx| {
-            let _ = app.update(cx, |app, cx| app.bring_back_side_panel(cx));
+            let _ = app.update(cx, |app, cx| app.bring_back_side_panel_for(&project, cx));
         });
     }
 
-    /// Keep on Top: the window stays above other apps' windows, or stops.
-    pub(crate) fn toggle_side_panel_window_pin(&mut self, cx: &mut Context<Self>) {
+    /// Keep on Top: `project`'s window stays above other apps' windows, or stops.
+    pub(crate) fn toggle_side_panel_window_pin(&mut self, project: &str, cx: &mut Context<Self>) {
         if !crate::app::session_popup::pin_supported() {
             return;
         }
-        let Some(open) = self.side_panel_windows.open.as_mut() else {
+        let Some(open) = self.side_panel_windows.open.get_mut(project) else {
             return;
         };
         open.pinned = !open.pinned;
@@ -262,20 +296,21 @@ impl GhostexGpuiApp {
             platform::set_window_stays_on_top(native, open.pinned);
         }
         let pinned = open.pinned;
-        saved::update_project(&open.project_id, |saved| saved.pinned = pinned);
+        saved::update_project(project, |saved| saved.pinned = pinned);
         cx.notify();
     }
 
-    /// The window moved or changed size: it opens there next time.
+    /// `project`'s window moved or changed size: it opens there next time.
     pub(crate) fn side_panel_window_note_bounds(
         &mut self,
+        project: &str,
         bounds: Bounds<Pixels>,
         display: Option<gpui::DisplayId>,
     ) {
-        let Some(open) = self.side_panel_windows.open.as_ref() else {
+        if !self.side_panel_windows.open.contains_key(project) {
             return;
-        };
-        saved::update_project(&open.project_id, |saved| {
+        }
+        saved::update_project(project, |saved| {
             saved.frame = Some(saved::SavedFrame {
                 bounds,
                 display: display.map(u64::from),
@@ -284,16 +319,17 @@ impl GhostexGpuiApp {
     }
 
     /// Where a window with nothing saved opens: over the right side of the main window, where the
-    /// panel was.
+    /// panel was, a step further in for each other project's window already open.
     fn side_panel_window_default_bounds(&self) -> Bounds<Pixels> {
         let main = self.main_window_bounds;
         let width =
             (f32::from(main.size.width) * 0.42).max(DEFAULT_WIDTH.min(f32::from(main.size.width)));
         let height = (f32::from(main.size.height) - 48.0).max(MIN_HEIGHT);
+        let step = px(28.0 * self.side_panel_windows.open.len() as f32);
         Bounds::new(
             gpui::point(
-                main.origin.x + main.size.width - px(width) - px(24.0),
-                main.origin.y + px(24.0),
+                main.origin.x + main.size.width - px(width) - px(24.0) - step,
+                main.origin.y + px(24.0) + step,
             ),
             size(px(width), px(height)),
         )
@@ -316,7 +352,67 @@ impl GhostexGpuiApp {
                     self.main_window_display_id,
                 )
             });
-        let title = format!("{}: side panel", self.project_name);
+        let project_name = self.project_name.clone();
+        let title = format!("{project_name}: side panel");
+        self.side_panel_windows.opening.insert(project.clone());
+        let app = cx.entity();
+        let wanted = project.clone();
+        self.open_popped_out_window(
+            SidePanelWindowKind::Panel,
+            project.clone(),
+            title,
+            bounds,
+            display_id,
+            (MIN_WIDTH, MIN_HEIGHT),
+            move |app| {
+                app.side_panel_windows.opening.contains(&wanted)
+                    && app.side_panel_windows.out.contains(&wanted)
+                    && !app.side_panel_windows.open.contains_key(&wanted)
+            },
+            move |opened, cx| {
+                app.update(cx, |app, cx| {
+                    app.side_panel_windows.opening.remove(&project);
+                    let Some(opened) = opened else {
+                        return;
+                    };
+                    if pinned && let Some(native) = opened.native {
+                        platform::set_window_stays_on_top(native, true);
+                    }
+                    app.side_panel_windows.open.insert(
+                        project,
+                        SidePanelWindow {
+                            window: opened.handle,
+                            project_name,
+                            native: opened.native,
+                            native_parent: opened.native.unwrap_or_default(),
+                            main_native_parent: opened.main_native_parent,
+                            pinned,
+                        },
+                    );
+                    app.update_active_mode_cef_child_visibility(cx);
+                    cx.notify();
+                });
+            },
+            cx,
+        );
+    }
+
+    /// Opens one popped-out window (a side panel's or a project's popped-out tabs) a frame later:
+    /// the click that asks for it arrives inside a window update, where opening a window is
+    /// refused. `still_wanted` is asked again then; `done` gets the window, or nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_popped_out_window(
+        &self,
+        kind: SidePanelWindowKind,
+        project: String,
+        title: String,
+        bounds: Bounds<Pixels>,
+        display_id: Option<gpui::DisplayId>,
+        (min_width, min_height): (f32, f32),
+        still_wanted: impl FnOnce(&GhostexGpuiApp) -> bool + 'static,
+        done: impl FnOnce(Option<OpenedWindow>, &mut gpui::App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             display_id,
@@ -328,35 +424,22 @@ impl GhostexGpuiApp {
             }),
             #[cfg(target_os = "linux")]
             window_decorations: Some(gpui::WindowDecorations::Client),
-            // The header holds draggable tabs, so the app decides which drags there move it.
+            // The header holds clickable tabs, so the app decides which drags there move it.
             #[cfg(target_os = "macos")]
             app_owns_titlebar_drag: true,
             window_background: crate::app::helpers::live_glass_window_creation_background(),
-            window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
+            window_min_size: Some(size(px(min_width), px(min_height))),
             app_id: crate::gpui_platform_window_app_id(),
             icon: crate::gpui_platform_window_icon(),
             focus: crate::app::window_activation::may_take_keyboard(cx),
             show: true,
             ..Default::default()
         };
-        self.side_panel_windows.opening = Some(project.clone());
         let app = cx.entity();
         let main = self.main_window_handle;
-        // Deferred: the click arrives inside a window update, where opening a window is refused.
         cx.defer(move |cx| {
-            let still_wanted = {
-                let app = app.read(cx);
-                app.side_panel_windows.opening.as_ref() == Some(&project)
-                    && app.side_panel_popped_out()
-                    && app.side_panel_project_id() == Some(project.as_str())
-                    && app.side_panel_windows.open.is_none()
-            };
-            if !still_wanted {
-                app.update(cx, |app, _| {
-                    if app.side_panel_windows.opening.as_ref() == Some(&project) {
-                        app.side_panel_windows.opening = None;
-                    }
-                });
+            if !still_wanted(app.read(cx)) {
+                done(None, cx);
                 return;
             }
             let main_native_parent = main
@@ -374,20 +457,24 @@ impl GhostexGpuiApp {
             let on_close = app.downgrade();
             let opened = cx.open_window(options, move |window, cx| {
                 window.set_window_title(&title);
-                let root = cx.new(|cx| {
-                    SidePanelWindowRoot::new(observed, SidePanelWindowKind::Panel, window, cx)
-                });
+                let root =
+                    cx.new(|cx| SidePanelWindowRoot::new(observed, kind, project, window, cx));
                 let window_id = window.window_handle().window_id();
                 window.on_window_should_close(cx, move |_, cx| {
-                    let _ = on_close.update(cx, |app, cx| {
-                        app.side_panel_window_should_close(window_id, cx)
+                    let _ = on_close.update(cx, |app, cx| match kind {
+                        SidePanelWindowKind::Panel => {
+                            app.side_panel_window_should_close(window_id, cx)
+                        }
+                        SidePanelWindowKind::Tabs => {
+                            app.browser_tab_window_should_close(window_id, cx)
+                        }
                     });
                     true
                 });
                 cx.new(|cx| Root::new(root, window, cx).bg(gpui::transparent_black()))
             });
             let Ok(handle) = opened else {
-                app.update(cx, |app, _| app.side_panel_windows.opening = None);
+                done(None, cx);
                 return;
             };
             let handle: AnyWindowHandle = handle.into();
@@ -400,31 +487,27 @@ impl GhostexGpuiApp {
                 })
                 .ok()
                 .flatten();
-            if pinned && let Some(native) = native {
-                platform::set_window_stays_on_top(native, true);
-            }
-            app.update(cx, |app, cx| {
-                app.side_panel_windows.opening = None;
-                app.side_panel_windows.open = Some(SidePanelWindow {
-                    project_id: project,
-                    window: handle,
+            done(
+                Some(OpenedWindow {
+                    handle,
                     native,
-                    native_parent: native.unwrap_or_default(),
                     main_native_parent,
-                    pinned,
-                });
-                app.update_active_mode_cef_child_visibility(cx);
-                cx.notify();
-            });
+                }),
+                cx,
+            );
         });
     }
 
-    /// Forgets the window and returns it for the caller to close: a workspace window closing takes
-    /// it along (workspace_windows/close.rs). The panel stays out, so it opens again with its
-    /// project.
-    pub(crate) fn take_side_panel_window(&mut self) -> Option<AnyWindowHandle> {
-        let open = self.side_panel_windows.open.take()?;
-        crate::app::helpers::set_own_glass_window(open.window.window_id(), false);
-        Some(open.window)
+    /// Forgets every side panel and tab window and returns them for the caller to close: a
+    /// workspace window closing takes them along (workspace_windows/close.rs). The panels and tabs
+    /// stay out, so each opens again with its project.
+    pub(crate) fn take_side_panel_windows(&mut self) -> Vec<AnyWindowHandle> {
+        let mut handles = Vec::new();
+        for (_, open) in self.side_panel_windows.open.drain() {
+            crate::app::helpers::set_own_glass_window(open.window.window_id(), false);
+            handles.push(open.window);
+        }
+        handles.extend(self.take_browser_tab_windows());
+        handles
     }
 }

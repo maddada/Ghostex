@@ -64,9 +64,13 @@ in. The window's title bar is the panel's tab strip, with the project's name
 before the tabs and two buttons after them: the pin keeps the window above
 other apps (**Keep on Top**; not on Linux Wayland) and **Bring Back** puts the
 panel back on the right of the main window. Closing the window brings it back
-too. Each project has its own: while the main window shows another project the
-window steps aside, and it comes back where it was with its project, also after
-Ghostex restarts. While the panel is out, the main window's side panel button
+too. Each project has its own window, and it stays open on its project while
+the main window shows another one, so two projects' panels can sit in two
+windows. A window whose project is not in the main window keeps its browser
+pages live and usable; its Files, Changes and Code show again once that project
+is back in the main window (its **Show** button switches to it). A window that
+was open when Ghostex quit opens again with its project. While the panel is
+out, the main window's side panel button
 (highlighted, with a small arrow) brings its window to the front. Pop out and
 bring back is also in Cmd+Shift+P (**Pop Out Side Panel**, `popOutSidePanel`,
 no key by default; set one in Settings > Keyboard).
@@ -75,8 +79,9 @@ To pop out one browser tab instead, right-click it and pick **Pop Out**. Its
 page moves live into a small window with its title, the pin (**Keep on Top**)
 and **Bring Back**; the panel shows its next tab. Another tab popped out from
 the same project joins that window as a second tab, each with its own Bring
-Back arrow. Closing the window sends its tabs back to the panel. Popped-out
-tabs go back to the panel when Ghostex restarts.
+Back arrow. Closing the window sends its tabs back to the panel. Like the side
+panel's window, it stays open while the main window shows another project.
+Popped-out tabs go back to the panel when Ghostex restarts.
 
 The **view panel toggle** in the work area header (Cmd+Option+B,
 `toggleViewPanel`) opens and closes the whole panel; opening it comes back to

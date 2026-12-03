@@ -161,6 +161,8 @@ impl GhostexGpuiApp {
                 surface.set_visible(surface_visible);
             });
         }
+        // Parked pages of other projects shown in their own windows (side_panel_window/parked.rs).
+        self.update_parked_window_page_visibility(cx);
         self.update_project_workarea_runtime_cef_surface_visibility(cx);
         /*
         CDXC:SessionChat 2026-08-19:

@@ -189,12 +189,9 @@ impl GhostexGpuiApp {
         for popup in self.take_session_popup_windows() {
             close_owned_window(popup, cx);
         }
-        // So does its side panel's window; the panel stays out and comes back with its project.
-        if let Some(panel) = self.take_side_panel_window() {
+        // So do its side panel and tab windows; they stay out and come back with their projects.
+        for panel in self.take_side_panel_windows() {
             close_owned_window(panel, cx);
-        }
-        if let Some(tabs) = self.take_browser_tab_window() {
-            close_owned_window(tabs, cx);
         }
     }
 
