@@ -205,6 +205,16 @@ impl Render for SuggestionPanel {
                 (logo, color)
             });
             let working = row["working"] == true;
+            let computer_mark =
+                sessions
+                    .then(|| row["serverId"].as_str())
+                    .flatten()
+                    .map(|server| {
+                        (
+                            crate::app::gx_chat::session_directory::computer_icon(server),
+                            row["computer"].as_str().map(str::to_owned),
+                        )
+                    });
             let section = row["section"].as_str().map(str::to_uppercase);
             let option = div()
                 .id(("suggestion", index))
@@ -283,6 +293,28 @@ impl Render for SuggestionPanel {
                         })
                         .child(detail),
                 )
+                // A `+` row ends with its computer's own icon, named on hover, while the list holds
+                // more than one computer's sessions (CDXC:SessionChat 2026-12-03 in gx-chat-core
+                // session_mentions.rs `session_choices`).
+                .when_some(computer_mark, |row, (icon, name)| {
+                    row.child(
+                        div()
+                            .id(("suggestion-computer", index))
+                            .flex_shrink_0()
+                            .when_some(name, |mark, name| {
+                                mark.aria_label(name.clone()).tooltip(move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(name.clone())
+                                        .build(window, cx)
+                                })
+                            })
+                            .child(
+                                gpui::svg()
+                                    .path(icon)
+                                    .size(px(spec.icon_px * s))
+                                    .text_color(p.muted),
+                            ),
+                    )
+                })
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
                     let core = this.selected;
                     let moved = this.chat.update(cx, |chat, cx| {
