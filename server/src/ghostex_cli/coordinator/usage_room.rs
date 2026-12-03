@@ -93,6 +93,9 @@ pub(super) fn read(view: &Value, flags: &Flags) -> Value {
 /// One account as the summary weighs it.
 struct Account {
     name: String,
+    /// The short name the user gave it (ST, 70), for the text the user reads; `name` (`#2`) is
+    /// the agents' handle.
+    nickname: String,
     email: String,
     state: String,
     usable: bool,
@@ -228,6 +231,7 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
             })
         });
     Account {
+        nickname: agents::text(row, "name").trim().to_string(),
         name,
         email,
         state,
@@ -338,6 +342,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             .map(|account| {
                 let mut detail = json!({
                     "account": account.name,
+                    "nickname": account.nickname,
                     "email": account.email,
                     "state": account.state,
                     "usable": account.usable,
