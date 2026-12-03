@@ -477,10 +477,12 @@ view from the strip.
   that needs a new Chromium version) it downloads in the background right after
   Ghostex opens, with nothing to press. Until it is in, the Browser, the VS Code
   view, website and extension views, Live pages and HTML, drawing and media
-  files in Files say "The browser component is loading…" and show the page once
-  it is ready, and web links and saved Browser actions open in the system
-  browser. A download that fails (offline, for example) is tried again quietly
-  a little later and at the next launch. It is kept apart from the app, so an
+  files in Files say "The browser component is loading…" (with how far the
+  download is) and show the page once it is ready, and web links and saved
+  Browser actions open in the system browser. If the download fails (offline,
+  for example), those places say "Couldn't download the browser component" with
+  a Try again link; Ghostex also tries again by itself a few minutes later (when
+  you are back online) and at the next launch. It is kept apart from the app, so an
   app update does not download it again unless it needs a new Chromium version.
   Once installed, the runtime starts quietly a few seconds after Ghostex opens,
   so pages open fast. Settings > Browser > Web runtime (Chromium runtime (CEF))

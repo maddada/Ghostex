@@ -601,7 +601,7 @@ impl GhostexGpuiApp {
             .map(|reference| reference.remote_machine_id);
         if remote_machine_id.is_none() && !crate::app::helpers::web_runtime::web_runtime_available()
         {
-            return Err("The Browser's web runtime is still loading");
+            return Err(crate::app::helpers::web_runtime::web_runtime_not_ready_agent_message());
         }
         let url = normalize_address(url).ok_or("Not a page address")?;
         if !self.project_switch_pending_requests.is_empty() {
