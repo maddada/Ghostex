@@ -282,6 +282,7 @@ impl OwnLists {
         }
         let folder = root.join(format!("pacman-update-{}", uuid::Uuid::new_v4().simple()));
         let own = Self(folder);
+        #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt as _;
             std::fs::DirBuilder::new()
@@ -289,6 +290,8 @@ impl OwnLists {
                 .create(&own.0)
                 .map_err(|error| error.to_string())?;
         }
+        #[cfg(not(unix))]
+        std::fs::create_dir(&own.0).map_err(|error| error.to_string())?;
         prepare(&own.0, &system.join("local"))?;
         refresh(&own.0)?;
         Ok(own)
@@ -319,6 +322,12 @@ fn has_sandbox_option() -> bool {
 
 /// The private folder, only this account's, with the installed packages (`local`) linked in. A
 /// link in the folder's place is removed, never followed.
+#[cfg(not(unix))]
+fn prepare(_private: &Path, _local: &Path) -> Result<(), String> {
+    Err("pacman updates run only on Linux".to_string())
+}
+
+#[cfg(unix)]
 fn prepare(private: &Path, local: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     if std::fs::symlink_metadata(private).is_ok_and(|metadata| !metadata.is_dir()) {
