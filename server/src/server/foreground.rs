@@ -529,6 +529,8 @@ pub async fn run_gxserver_foreground(
     }));
     // The config folder's project in the home project's workspace before placement is read.
     crate::workspaces::config_project_follows_home_at_startup(&paths, &metadata.server_id);
+    // Main Hub's project and Ghostex AI's back out of Recent Projects before the first snapshot.
+    crate::chief::unpark_home_at_startup(&paths, &metadata.server_id);
     // Seed last-known git origins and repository roots from SQLite before `startup_gate.open()` so
     // the very first presentation snapshot carries cross-machine project identity.
     if let Ok(db) = open_gxserver_database(&paths) {

@@ -169,6 +169,16 @@ pub(super) async fn route_projects_http(
                 GPUI's reused SidebarApp sends the same close-vs-remove command split as macOS. Close parks the canonical gxserver project with a server timestamp and broadcasts a presentation removal for active groups; remove remains the hard-delete endpoint.
                 */
                 let project_id = read_project_id(params)?;
+                // Main Hub's project and Ghostex AI's never park (chief/home.rs
+                // `stays_out_of_recent`, issue #1061).
+                if repository
+                    .get_project(&project_id)?
+                    .is_some_and(|project| crate::chief::stays_out_of_recent(db, &project))
+                {
+                    return Err(DomainStateError::bad_request(
+                        "Main Hub's project stays open: Ghostex AI runs in it.",
+                    ));
+                }
                 let project = repository.close_project_to_recent(&project_id)?;
                 invalidate_places_cache(&state.paths);
                 schedule_presentation_project_delta(
