@@ -89,7 +89,8 @@ fn answered_glyph(kind: &str) -> &'static str {
 }
 
 /// A card's estimated height (unscaled): its time line, a line per page or form it answered, up to
-/// three lines of words and the row of pictures and files.
+/// three lines of words (none for a message of only pictures or files) and the row of pictures
+/// and files.
 fn card_height(item: &Value) -> f32 {
     let preview = text(item, "preview");
     let answered = item["answered"].as_array().map_or(0, Vec::len);
@@ -97,7 +98,7 @@ fn card_height(item: &Value) -> f32 {
         .lines()
         .map(|line| line.chars().count().div_ceil(LINE_CHARS).max(1))
         .sum::<usize>()
-        .clamp(usize::from(answered == 0), 3)
+        .min(3)
         + answered;
     let attached = item["images"].as_array().is_some_and(|all| !all.is_empty())
         || item["files"].as_array().is_some_and(|all| !all.is_empty());
@@ -688,7 +689,7 @@ impl NativeChatView {
                                 .children(answered_lines),
                         )
                     })
-                    .when(!preview.is_empty() || answered.is_empty(), |card| {
+                    .when(!preview.is_empty(), |card| {
                         card.child(
                             div()
                                 .mt(px(4.0 * s))
