@@ -208,6 +208,10 @@ pub fn usage() -> String {
             "Bring back a closed session as a new session (its agent resumes when it is opened) and print it",
         ),
         format_help_command(
+            "import-chats [scan|run|progress] [--range 7d|30d|all] [--source id] [--project folder] [--include-missing-folders] [--json]",
+            "List or import chats from Claude Code, the Claude desktop app and T3 Code into their projects",
+        ),
+        format_help_command(
             "paired-device-seen --device-id <id> --json",
             "Mark a paired device as connected now (run by the mobile app over SSH)",
         ),

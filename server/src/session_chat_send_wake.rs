@@ -320,6 +320,14 @@ pub(crate) async fn wake_session(
         return WakeOutcome::Failed(message);
     }
     match reply.pointer("/result/attach/restoreBlocked") {
+        Some(blocked)
+            if blocked.get("reason").and_then(Value::as_str) == Some("readOnlyImport") =>
+        {
+            WakeOutcome::Blocked(
+                "it is an imported chat kept as read-only history; start a new chat to continue"
+                    .to_string(),
+            )
+        }
         Some(blocked) => WakeOutcome::Blocked(match blocked.get("cwd").and_then(Value::as_str) {
             Some(cwd) => format!("its folder {cwd} no longer exists"),
             None => "its folder no longer exists".to_string(),

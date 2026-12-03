@@ -2023,6 +2023,33 @@ first, and repeats send only turns added since the last Bring back:
   and replies there do not reach the chat app. Other chat apps, cron, empty
   sessions, Discord threads only bots wrote in, and scripted one-shot runs
   (`hermes chat -q`) are left out.
+- Import Chats brings chats from Claude Code (the CLI and the Claude desktop
+  app's Code tab) and T3 Code into the sidebar, each inside its project folder
+  as a sleeping chat with its original title and date. Opening one resumes it
+  with the agent it was made with (`claude --resume <id>`, or `codex resume
+  <id>` for a T3 Code Codex chat), in Native chat when that is on. A chat whose
+  agent transcript is gone (a T3 Code thread whose Claude or Codex history was
+  cleaned up) comes in as read-only history: its messages and pictures show,
+  and sending to it says to start a new chat. Chats whose project folder no
+  longer exists are left out unless you include them, and then come in
+  read-only too. Only local Claude desktop app sessions are listed: cloud
+  sessions live only on Anthropic's servers, and Cowork sessions are not
+  imported. Subagent side-threads and T3 Code chats with other agents (such as
+  Cursor) are skipped. A chat is never imported twice: running the import again
+  lists only chats that are new since, and a chat already in Ghostex (one you
+  started here, or found through Quick Access) is counted as already there.
+  It reads `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`), the Claude desktop
+  app's `claude-code-sessions` folder (`~/Library/Application Support/Claude`
+  on macOS, `%APPDATA%\Claude` or the Microsoft Store app's
+  `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude` on
+  Windows, `~/.config/Claude` on Linux) and T3 Code's `~/.t3/userdata` (or
+  `T3CODE_HOME`), and changes none of them. It needs Read chats from outside
+  Ghostex on (Settings > Accounts). From a terminal, `ghostex import-chats
+  [scan]` lists what it would import, `ghostex import-chats run` imports it and
+  `ghostex import-chats progress` shows the last import; `--range 7d|30d|all`
+  (default 30d), `--source claudeCode|claudeDesktop|t3Code`, `--project
+  <folder>`, `--include-missing-folders` and `--no-skip-duplicates` (refresh
+  titles and read-only copies) narrow or widen it, and `--json` prints JSON.
 - The Sessions search also finds a chat by what was said in it: type words from
   a chat (yours or the agent's) in Quick Access > Sessions, and every open or
   closed chat whose title or messages contain all the words is listed in one

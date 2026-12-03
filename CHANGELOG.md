@@ -4,6 +4,10 @@
 
 - **Ghostex in 10 more languages:** pick Bahasa Indonesia, Русский, 简体中文, 日本語, Français, Deutsch, Português (Brasil), Español, Polski or Türkçe in Settings > Experience > Language, on the computer, the browser build and the phone. Ghostex starts in English until you pick one; chats and what agents write stay as they are. Only English is built in: a language downloads when you pick it (about 150 to 200 KB), with a status line under the row and Try again if it fails.
 
+### 💬 Chat
+
+- **Import your chats from Claude Code, the Claude desktop app and T3 Code:** `ghostex import-chats` brings them into their project folders as sleeping chats that resume with their own agent, keeps a chat whose history is gone as read-only, and lists only new chats when you run it again.
+
 ## 12.8.0 - 2026-12-03
 
 **Ghostex 12.8.0 is out.** The side panel pops out into its own window, Settings gets an icon rail with a page list, hotkeys step through the Session Inbox, Claude Code and Codex get a Memory switch, merged worktrees move into the coordinator's Links pop-out, and a batch of crash, chat and Linux fixes.

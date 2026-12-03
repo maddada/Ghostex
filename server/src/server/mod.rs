@@ -143,6 +143,7 @@ mod browser_tcp;
 mod cef_devtools;
 mod cef_devtools_scope;
 pub(crate) mod chat_frame_dedupe;
+mod chat_import_http;
 mod close_after_done_runtime;
 pub mod commit_message_generation;
 mod coordinator_close;
