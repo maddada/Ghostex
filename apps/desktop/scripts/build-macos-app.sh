@@ -882,6 +882,8 @@ stage_on_demand_remote_gxserver_manifest() {
 	"$REPO_ROOT/tooling/collab/seal-component.sh" "darwin-$GHOSTEX_MACOS_ARCH" "$component_manifest"
 	# The language files gxserver downloads when the Language setting picks one (server/src/languages.rs); release builds only.
 	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
+	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.
+	"$REPO_ROOT/tooling/code-grammars/seal-component.sh" "darwin-$GHOSTEX_MACOS_ARCH" "$component_manifest"
 	manifest_args=(
 		seal
 		--build-manifest "$build_manifest"

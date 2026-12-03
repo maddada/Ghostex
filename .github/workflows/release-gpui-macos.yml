@@ -312,6 +312,8 @@ jobs:
           echo "GHOSTEX_COLLAB_SEAL=1" >> "$GITHUB_ENV"
           # And the language files (release-gpui-languages.yml, tooling/i18n/seal-languages.sh).
           echo "GHOSTEX_LANGUAGES_SEAL=1" >> "$GITHUB_ENV"
+          # Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).
+          echo "GHOSTEX_CODE_GRAMMARS_SEAL=1" >> "$GITHUB_ENV"
       - name: Prepare references and GhosttyKit
         env:
           GH_TOKEN: ${{ github.token }}

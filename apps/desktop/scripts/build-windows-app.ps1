@@ -491,6 +491,16 @@ if ($OnDemandComponents -or ($WslCodeServerArchive -and (Test-Path $WslCodeServe
         & $GitBash (Join-Path $RepoRoot "tooling/i18n/seal-languages.sh") $ComponentManifest
         if ($LASTEXITCODE -ne 0) { throw "Could not record the language files" }
     }
+    # The grammars of the ten heaviest languages, downloaded on first use
+    # (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only (GHOSTEX_CODE_GRAMMARS_SEAL=1).
+    if ($env:GHOSTEX_CODE_GRAMMARS_SEAL -eq "1") {
+        if (!(Test-Path $ComponentManifest)) {
+            New-Item -ItemType Directory -Force -Path $ComponentRoot | Out-Null
+            [IO.File]::WriteAllText($ComponentManifest, '{"components":{}}' + "`n", [Text.UTF8Encoding]::new($false))
+        }
+        & $GitBash (Join-Path $RepoRoot "tooling/code-grammars/seal-component.sh") "windows-$ReleaseArch" $ComponentManifest
+        if ($LASTEXITCODE -ne 0) { throw "Could not record the code-grammars component" }
+    }
     & node (Join-Path $RepoRoot "tooling/release-gpui/on-demand-manifest.mjs") seal `
         --build-manifest $OnDemandBuildManifest `
         --component-manifest $ComponentManifest `

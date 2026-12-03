@@ -5,6 +5,7 @@ pub(crate) mod annotate;
 pub(crate) mod annotate_storage;
 pub(crate) mod annotations;
 pub(crate) mod blocks;
+pub(crate) mod code_grammars;
 pub(crate) mod bridge;
 pub(crate) mod browser_area;
 pub(crate) mod composer_placement;

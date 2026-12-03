@@ -421,6 +421,9 @@ fn main() {
         // Every text field's right-click menu is Ghostex's own (window/text_field_menu.rs).
         crate::app::window::text_field_menu::install(cx);
         crate::app::native_docs::grammars::register();
+        // SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir and PowerShell colour once their
+        // grammars are downloaded, the first time one is needed (native_docs/code_grammars.rs).
+        crate::app::native_docs::code_grammars::install(cx);
         // CDXC:Clipboard 2026-11-14 WHY: the terminal's copy and paste keys work in every text
         // field as they do in the terminal: the CUA keys (Ctrl+Insert / Shift+Insert) on Windows
         // and Linux, and on Linux Ghostty's Ctrl+Shift+C / Ctrl+Shift+V too. Ghostex tags its

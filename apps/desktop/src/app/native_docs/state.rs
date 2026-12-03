@@ -584,6 +584,9 @@ pub(crate) struct NativeDocsState {
     pub(crate) notes_save_timer: Option<Task<()>>,
     /// The editor's note highlights need recomputing (text or notes changed).
     pub(crate) highlights_stale: bool,
+    /// `code_grammars::loaded_generation()` as the open editors were last coloured with; a change
+    /// means the downloaded languages just arrived and editors drawn plain colour again.
+    pub(crate) code_grammars_seen: u64,
     /// The document whose highlights were last computed.
     pub(crate) highlighted_path: Option<String>,
     /// Where that document's notes sit in its text, as last computed with the highlights.
