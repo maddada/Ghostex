@@ -5,7 +5,7 @@
 //! User (28 Nov chat features page, Q5428, picked "Build now" again on 3 Dec): "Unpin, park, snooze
 //! or archive shows a short Undo, also on Cmd+Z outside text fields." Ghostex has no Archive; Close
 //! is the nearest, and its Undo brings the chat back the way Reopen Closed Session does. Which
-//! actions get Undo is the options page's Q5882 (all four recommended).
+//! actions get Undo is the options page's Q5882 (user's pick: "pin, park, snooze, close").
 //!
 //! CDXC:Sidebar 2026-12-03 WHY:
 //! The planners that run these actions keep only the NEW value (flags.rs, snooze.rs), so the old

@@ -5,7 +5,7 @@
 //! CDXC:Sidebar 2026-12-03 DECISION:
 //! User (28 Nov chat features page, Q5428; "Build now" on 3 Dec): "Unpin, park, snooze or archive
 //! shows a short Undo, also on Cmd+Z outside text fields." The notice is the app's own toast at the
-//! bottom of the window, the one the Inbox's Undo uses (options page Q5881, recommended A), shown
+//! bottom of the window, the one the Inbox's Undo uses (options page Q5881, user's pick: "toast"), shown
 //! for 5 seconds. The reverse of each action is worked out in gx-core (sidebar_actions/undo.rs).
 //!
 //! CDXC:Sidebar 2026-12-03 WHY:

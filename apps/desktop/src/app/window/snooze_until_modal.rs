@@ -5,7 +5,7 @@
 //! User (28 Nov chat features page, Q5401; "Build now" on 3 Dec): "Snooze gets a Custom row with a
 //! small date and time picker." The window holds the app's date picker and a time field, as Session
 //! Automations' Specific time does (window/delayed_send_modal.rs), and says when the chat wakes
-//! (options page Q5886, recommended A). It opens on tomorrow at 09:00, the Tomorrow preset's time,
+//! (options page Q5886, user's pick: "date and time"). It opens on tomorrow at 09:00, the Tomorrow preset's time,
 //! and refuses a time that has passed (gxserver refuses one too, session_lifecycle/actions.rs).
 //! SEE-ALSO: apps/desktop/src/app/snooze_until_modal_lifecycle.rs (open, the `snoozeSession` call),
 //! packages/gx-core/src/sidebar_menu/session.rs (the row).

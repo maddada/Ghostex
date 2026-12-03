@@ -658,7 +658,7 @@ fn titled(title: &str, fallback: &str) -> String {
 /// CDXC:SessionDetails 2026-12-03 DECISION:
 /// User (28 Nov chat features page, Q5396; "Build now" on 3 Dec): "One Related card in Session
 /// details: the parent, forks, side chats and earlier agents it was handed over from, each one click
-/// to open." Grouped under headings (options page Q5880, recommended A): Forked from, Side chat of,
+/// to open." Grouped under headings (options page Q5880, user's pick: "grouped"): Forked from, Side chat of,
 /// Forks, Side chats, Handed over from. Each row sends the action the place that already opens that
 /// chat sends: the branch menu's `selectForkBranch` (wakes a stopped source), the Side chats pill's
 /// `openSideChat`, and a session pill's `openAgentSession`.

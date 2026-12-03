@@ -5,7 +5,8 @@
 //! User (28 Nov chat features page, Q5429, picked "Build now" again on 3 Dec): "Chats idle for N
 //! days, or whose PR merged, move to Parked by themselves; a setting turns it off." This wires the
 //! server's tidy rule to today's sidebar, whose shelf is Parked (`isParked`), instead of the
-//! settled shelf of a sidebar version no client uses (session_lifecycle/sweep.rs).
+//! settled shelf of a sidebar version no client uses (session_lifecycle/sweep.rs). Options page,
+//! user's picks: Settings shows it as "two rows" (Q5883), and it is "on, 7 days" by default (Q5884).
 //!
 //! CDXC:Sessions 2026-12-03 WHY:
 //! The rules, each one a reason a chat must stay where the user left it:

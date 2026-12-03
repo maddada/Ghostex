@@ -448,7 +448,7 @@ fn sidebar_section(
             cx,
         ));
         // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs (Q5429, tidy idle
-        // chats; the two rows under parking are the options page's recommended layout, Q5883).
+        // chats; two rows under parking, options page Q5883, user's pick: "two rows"; on at 7 days, Q5884, "on, 7 days").
         rows.extend(page.select(
             g,
             s,
