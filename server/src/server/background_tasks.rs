@@ -172,6 +172,11 @@ pub(crate) fn spawn_session_lifecycle_sweep_task(
                 if let Err(error) = run_session_lifecycle_sweep_once(&pass_state) {
                     log_session_lifecycle_sweep_failure(&pass_state, &error.message);
                 }
+                // Tidy idle chats (session_auto_park.rs): its own statement, so a failure in either
+                // pass never skips the other.
+                if let Err(error) = super::session_auto_park::run_session_auto_park_once(&pass_state) {
+                    log_session_lifecycle_sweep_failure(&pass_state, &error.message);
+                }
                 /*
                 CDXC:Drafts 2026-10-23 WHY:
                 Draft recovery pruning (closed and deleted sessions, 20 checkpoints per draft;

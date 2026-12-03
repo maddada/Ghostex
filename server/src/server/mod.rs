@@ -202,6 +202,7 @@ mod session_repair_gate;
 pub mod session_state_sync;
 mod shared_settings_watch;
 mod shutdown_bounds;
+mod session_auto_park;
 mod side_chat_http;
 mod sidebar_spaces_switch;
 mod stale_server_takeover;
