@@ -8575,7 +8575,9 @@ Runs, Branch).
 several repos when its folder holds several git repos (a folder of repos), when
 it is opened from a `.code-workspace` file whose folders are repos, or when its
 repo has submodules. Its header in the sidebar shows a stacked-folders icon and
-how many repos it has ("3 repos"). In a new chat with **New worktree** picked,
+how many repos it has ("3 repos"). Your home folder (Main Hub) is never a folder
+of repos: it holds all your other projects, so it shows no Git state unless it
+is a git checkout itself. In a new chat with **New worktree** picked,
 the bar gets one more part, **2 of 3 repos**: its menu, "Repos in the new
 worktree", ticks the repos the worktree session gets, each one from the base
 branch you picked or, when a repo has no such branch, from its own default
