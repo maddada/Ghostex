@@ -140,6 +140,10 @@ pub(crate) async fn create_worktree_session(
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let context = resolve_project_worktree_operation_context(state, params)?;
     let request = normalize_worktree_session_create_request(params)?;
+    // An existing worktree runs no setup, so it needs no yes.
+    if request.existing_worktree_path.is_none() {
+        refuse_untrusted_project_file(&context, params)?;
+    }
     // A named account is checked against a current usage reading (accounts/launch.rs
     // `requested_account`) before the checkout, so a refused account leaves no worktree behind.
     if request.agent_session_params.contains_key("account") {
@@ -1246,6 +1250,19 @@ pub(crate) async fn remove_session_worktree(
     let branch = worktree_session_branch_for_path(&context, &requested)
         .await?
         .or_else(|| normalize_branch_name(&selected.branch));
+    // A trusted project file's cleanup command (Conductor's archive) runs in it first
+    // (server/src/project_file.rs).
+    let mut cleanup_params = Map::new();
+    cleanup_params.insert(
+        "projectId".to_string(),
+        Value::String(context.source_project_id.clone()),
+    );
+    cleanup_params.insert(
+        "setupCommandProjectId".to_string(),
+        Value::String(context.source_project_id.clone()),
+    );
+    cleanup_params.insert("worktreePath".to_string(), Value::String(requested.clone()));
+    let cleanup_warning = run_worktree_cleanup_command(&context.projects, cleanup_params).await;
     let mut remove_params = Map::new();
     remove_params.insert("worktreePath".to_string(), Value::String(requested.clone()));
     if dirty || force {
@@ -1268,7 +1285,7 @@ pub(crate) async fn remove_session_worktree(
         .into());
     }
 
-    let mut warnings = Vec::new();
+    let mut warnings: Vec<Value> = cleanup_warning.into_iter().map(Value::String).collect();
     if let Some(branch) = branch
         .filter(|_| !keep_branch)
         .filter(|branch| worktree_sessions::is_managed_worktree_branch(branch))

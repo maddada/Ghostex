@@ -783,6 +783,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/listProjectWorktrees"
         | "/api/createProjectWorktree"
         | "/api/openProjectWorktree"
+        // Remote-allowed like createProjectWorktree: a desktop creating a worktree on another
+        // computer asks that computer's gxserver to trust the project file there. It takes a
+        // project id only; trusting is refused unless the caller is one of the user's devices.
+        | "/api/projectFile"
         | "/api/mergeWorktreeIntoMain"
         | "/api/checkoutProjectNewBranch"
         | "/api/removeProject"

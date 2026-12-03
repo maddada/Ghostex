@@ -103,6 +103,7 @@ pub mod presentation;
 pub mod previous_session_restore;
 pub(crate) mod program_status;
 pub mod project_docs;
+pub(crate) mod project_file;
 pub(crate) mod project_file_search;
 pub(crate) mod project_folder_mounts;
 pub(crate) mod project_folder_move;

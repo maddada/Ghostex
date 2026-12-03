@@ -287,6 +287,7 @@ export type GxserverEndpointPath =
   | '/api/listProjectWorktrees'
   | '/api/createProjectWorktree'
   | '/api/openProjectWorktree'
+  | '/api/projectFile'
   | '/api/mergeWorktreeIntoMain'
   | '/api/checkoutProjectNewBranch'
   | '/api/removeProject'
