@@ -4736,7 +4736,8 @@ about anything its own rules don't allow, Auto lets it decide when to ask, and F
 allows everything; a write to a protected file always asks. Muse Code is hidden in the agent list
 until you turn it on in Settings > Agents, and installs with its official installer.
 For a Native session, **Switch to Terminal-based** lives in the chat's
-More actions (`•••`) menu instead of the composer toolbar; choosing it asks
+More actions (`•••`) menu instead of the composer toolbar (not on Experience >
+Regular, which offers only Switch to Native); choosing it asks
 first and explains that switching is not instant and interrupts any active turn
 before reopening the conversation in Terminal-based mode. On a Terminal-based chat for those
 agents, chat-first users also see a dismissible **Switch to Native** chip in the
@@ -9770,6 +9771,9 @@ each page keeps together in a collapsed section at its bottom. Chill or Regular 
 them again, except on a page where one of them differs from its default, so you never
 lose a setting you changed. Settings search finds a flag only while its page shows it.
 Picking a level for one area (Chat box, Chat, Sessions list) does not change it.
+While the whole app is on Regular, a Native chat offers no **Switch to Terminal-based**
+(not in its `•••` menu, not on its cards, not by shortcut); a Terminal-based chat
+still offers **Switch to Native**. Chill, Advanced and Custom offer both.
 While the terminal button is off the chat box, the ••• button turns red when
 the terminal has a problem, and pointing at it says why. With the mode picker
 off, new Claude sessions on that computer start in Auto, or in Full

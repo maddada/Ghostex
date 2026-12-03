@@ -232,6 +232,9 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         unavailable_modes: state.session.unavailable_modes.clone(),
         non_cli_mode: state.session.non_cli_mode,
         claude_chrome: state.session.claude_chrome.clone(),
+        switch_to_terminal_hidden: crate::extras::native_switch::switch_to_terminal_based_hidden(
+            state,
+        ),
     };
     let option_menus =
         native_option_menus(catalog.as_ref(), &values, &option_descriptors, &menu_params);
