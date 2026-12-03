@@ -71,6 +71,8 @@ impl GhostexGpuiApp {
                 "themeContrast",
                 "themeSidebarContrast",
                 "themeWorkAreaContrast",
+                "themeSidebarContrastLight",
+                "themeWorkAreaContrastLight",
                 "customSidebarTitlebarBackgroundDarknessPercent",
                 "customSidebarTitlebarBackgroundTintColor",
                 "customSidebarTitlebarLightBackgroundLightnessPercent",

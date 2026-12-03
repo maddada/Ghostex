@@ -85,6 +85,13 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
             // What the clients read when they connect; nothing to tell them yet.
             watch.read_done(identity, read);
         }
+        // The Language's file downloads at start when it is not here yet (an app update brought
+        // new words, or the last try failed); CDXC:Languages 2026-12-03 in server/src/languages.rs.
+        let settings = watch.published.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::languages::settings_read(settings.as_ref());
+        })
+        .await;
         let mut check = crate::ticks::steady_interval(SETTINGS_FILE_CHECK);
         loop {
             tokio::select! {
@@ -108,6 +115,12 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                 crate::telemetry::resolve_install_session_modes(watch.published.as_ref());
             if watch.read_done(identity, read) {
                 crate::ghostex_apps::settings_read(watch.published.as_ref());
+                // A new Language, from Settings, the CLI or the web page, downloads its file.
+                let settings = watch.published.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::languages::settings_read(settings.as_ref());
+                })
+                .await;
                 let paths = state.paths.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     crate::telemetry::reconcile_analytics_settings(&paths);

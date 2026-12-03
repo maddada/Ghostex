@@ -390,7 +390,7 @@ impl GpuiGbotSettingsModalWindow {
                         .line_height(px(18.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child("Who can reach it"),
+                        .child(ghostex_i18n::tr("Who can reach it")),
                 )
                 .child(muted_line(text(api, "reach").to_string()))
                 .child(muted_line(format!(

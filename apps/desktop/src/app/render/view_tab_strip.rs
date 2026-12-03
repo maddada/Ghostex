@@ -661,7 +661,7 @@ impl GhostexGpuiApp {
                 }),
             )
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                titlebar_tooltip("Open a view", window, cx)
+                titlebar_tooltip(ghostex_i18n::tr("Open a view"), window, cx)
             })
     }
 

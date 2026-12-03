@@ -100,7 +100,7 @@ Themes, artwork, and how much each screen shows: Chill, Regular or Advanced.
 
 ## Works with your agent
 
-[Claude Code](https://docs.anthropic.com/claude/docs/claude-code) · [Codex](https://github.com/openai/codex) · [OpenCode](https://opencode.ai) · [Pi](https://pi.dev) · [oh-my-pi](https://omp.sh) · [Grok](https://x.ai/cli) · [Cursor](https://cursor.com/cli) · [Copilot CLI](https://github.com/features/copilot/cli) · and more.
+[Claude Code](https://docs.anthropic.com/claude/docs/claude-code) · [Codex](https://github.com/openai/codex) · [OpenCode](https://opencode.ai) · [Pi](https://pi.dev) · [oh-my-pi](https://omp.sh) · [Grok Build](https://docs.grok.com/build/overview) · [Copilot CLI](https://github.com/features/copilot/cli) · and more.
 
 ## Install
 

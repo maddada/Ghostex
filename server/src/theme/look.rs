@@ -33,6 +33,8 @@ const GROUPS: &[(&str, &str, &[&str])] = &[
             "customSidebarTitlebarLightBackgroundLightnessPercent",
             "themeSidebarContrast",
             "themeWorkAreaContrast",
+            "themeSidebarContrastLight",
+            "themeWorkAreaContrastLight",
         ],
     ),
     (

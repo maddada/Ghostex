@@ -30,7 +30,8 @@
 //! Work and Custom tabs over that list (A), Computer & Browser use telling the agent to read
 //! the `cua-driver` skill; `*` at the start of any word opens the Boost picker and a space right
 //! after it closes it (A); the user's own Boosts come from "Save as Boost" on selected text and
-//! the Custom tab (A). Plus "a new Settings page for Boosts, where editing happens (every Boost's
+//! the Custom tab (A; since 2026-12-03 only words the user wrote, not the agent's, see
+//! CDXC:Boosts 2026-12-03 in `composer/transcript_menu.rs`). Plus "a new Settings page for Boosts, where editing happens (every Boost's
 //! prompt, reset, custom Boosts: add/edit/delete/reorder, maybe turn Boosts on/off); the menu's
 //! edit actions open it". Supersedes the prompt editor that opened inside the chat box and the
 //! two-line hint inside it.

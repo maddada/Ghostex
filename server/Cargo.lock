@@ -1393,6 +1393,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostex-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "ghostex-owner-keys"
 version = "0.1.0"
 dependencies = [
@@ -1480,6 +1487,7 @@ dependencies = [
  "ghostex-gx-core",
  "ghostex-gx-protocol",
  "ghostex-gx-visual",
+ "ghostex-i18n",
  "ghostex-owner-keys",
  "ghostex-paths",
  "ghostex-settings-catalog",

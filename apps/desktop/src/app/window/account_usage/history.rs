@@ -88,8 +88,8 @@ impl AccountUsagePanel {
                     .text_size(px(11.0))
                     .line_height(px(AXIS_LINE))
                     .text_color(p.dim)
-                    .child("Last 30 days")
-                    .child("Today"),
+                    .child(ghostex_i18n::tr("Last 30 days"))
+                    .child(ghostex_i18n::tr("Today")),
             )
             .child(
                 h_flex().w_full().mt(px(STATS_GAP)).children(

@@ -1,0 +1,120 @@
+name: GPUI release - language files
+
+# CDXC:Languages 2026-12-03 DECISION:
+# User: "i think there strings for different langs would take space so i want to make those
+# download when selected or when updated if possible and not part of the actual app". They picked
+# "Where the computer language files live: components repo (the existing on-demand components
+# repository, signed like CEF/code-server)" and "Each translation keyed by: short id". So each
+# language is its own component, `language-<code>` (platform `any`), holding one `strings.json`
+# keyed by short id (tooling/i18n/build-language-files.mjs). It is attested, signed and published
+# to the components repository like Collab, and gxserver downloads the one the Language setting
+# names (server/src/languages.rs).
+#
+# Each file's version is a hash of its contents, so a release whose words did not change finds
+# every file already published and builds nothing, and an app update downloads a language again
+# only when its words changed. The macOS, Linux and Windows release jobs record the published
+# files right before they seal on-demand-resources.json (tooling/i18n/seal-languages.sh).
+#
+# A manual dispatch with `publish: false` builds the files without publishing anything and keeps
+# them and their components.json record as run artifacts.
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        required: false
+        default: true
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the files to the components repository (off builds only)
+        required: true
+        default: false
+        type: boolean
+
+# The component signing key is set only on the step that publishes, never workflow-wide.
+env:
+  GHOSTEX_REQUIRE_COMPONENT_SIGNATURES: '1'
+  OUTPUT_DIR: build/languages/out
+
+permissions:
+  attestations: write
+  contents: write
+  id-token: write
+
+jobs:
+  languages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build the language files (refuses two sentences with one short id)
+        run: node tooling/i18n/build-language-files.mjs --out "$OUTPUT_DIR"
+      - name: Find the files not published yet
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REPO="$(node tooling/release-gpui/components-repo.mjs)"
+          NEW=()
+          while read -r COMPONENT VERSION; do
+            NAMES="$(gh release view "$COMPONENT-$VERSION" --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            if ! printf '%s\n' "$NAMES" | grep -Fxq "$COMPONENT-$VERSION-any.tar.gz.sha256"; then
+              NEW+=("$COMPONENT@$VERSION")
+            fi
+          done < <(node tooling/i18n/build-language-files.mjs --versions)
+          echo "new=${NEW[*]}" >> "$GITHUB_OUTPUT"
+          echo "::notice::Language files to publish: ${NEW[*]:-none}"
+      - name: Attest build provenance
+        if: ${{ inputs.publish && steps.probe.outputs.new != '' }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ env.OUTPUT_DIR }}/language-*-any.tar.gz
+      - name: Publish the files, or record them for a build-only run
+        env:
+          GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
+          NEW: ${{ steps.probe.outputs.new }}
+        run: |
+          MODE=()
+          if [[ '${{ inputs.publish }}' != 'true' ]]; then
+            MODE=(--metadata-only)
+          elif [[ -n "$NEW" && -z "$COMPONENTS_GITHUB_TOKEN" ]]; then
+            echo "::error::COMPONENTS_GITHUB_TOKEN is not configured (tooling/release-gpui/components-repo-setup.md)."
+            exit 1
+          fi
+          while read -r COMPONENT VERSION; do
+            if [[ '${{ inputs.publish }}' == 'true' && " $NEW " != *" $COMPONENT@$VERSION "* ]]; then
+              echo "$COMPONENT $VERSION is already published."
+              tooling/release-gpui/retry.sh 4 2 -- node tooling/release-gpui/publish-component.mjs \
+                --reuse-published --metadata-only --require-sha256-sidecars \
+                --component "$COMPONENT" --version "$VERSION" --platform any \
+                --asset-dir "build/languages/reuse-$COMPONENT" \
+                --output build/languages/components.json
+              continue
+            fi
+            tooling/release-gpui/retry.sh 4 2 -- node tooling/release-gpui/publish-component.mjs \
+              "${MODE[@]}" \
+              --require-sha256-sidecars \
+              --require-platforms any \
+              --component "$COMPONENT" \
+              --version "$VERSION" \
+              --asset-dir "$OUTPUT_DIR" \
+              --output build/languages/components.json
+          done < <(node tooling/i18n/build-language-files.mjs --versions)
+          cat build/languages/components.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: language-files
+          path: |
+            ${{ env.OUTPUT_DIR }}/
+            build/languages/components.json
+          if-no-files-found: error
+          retention-days: 14

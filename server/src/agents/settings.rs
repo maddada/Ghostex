@@ -200,6 +200,11 @@ pub(crate) fn normalize_default_prompt_agent_id(value: Option<&str>) -> String {
     let trimmed = value.unwrap_or_default().trim();
     let normalized = if trimmed.is_empty() {
         DEFAULT_PROMPT_AGENT_ID
+    } else if super::retired::retired_for_new_chats(trimmed) {
+        // A default set to Cursor CLI, here or synced from an older computer: Grok Build when it
+        // is installed, else Claude Code (agents/retired.rs). The app takes gxserver's value as
+        // canonical at start and after each save, so its settings file follows.
+        super::retired::replacement_default_agent_id()
     } else {
         trimmed
     };

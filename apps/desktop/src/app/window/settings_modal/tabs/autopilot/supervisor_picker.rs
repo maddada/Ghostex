@@ -545,7 +545,7 @@ impl AutopilotTab {
                     .items_center()
                     .justify_center()
                     .text_color(tones.muted)
-                    .child("Loading models…"),
+                    .child(ghostex_i18n::tr("Loading models…")),
             );
         }
         let flyout = picker
@@ -626,14 +626,11 @@ impl AutopilotTab {
                         div()
                             .text_size(px(12.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Automatic"),
+                            .child(ghostex_i18n::tr("Automatic")),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(tones.muted)
-                            .child("Opus 5.5 · Medium, then GPT 6.1 Sol · High"),
-                    ),
+                    .child(div().text_size(px(11.5)).text_color(tones.muted).child(
+                        ghostex_i18n::tr("Opus 5.5 · Medium, then GPT 6.1 Sol · High"),
+                    )),
             )
             .into_any_element()
     }

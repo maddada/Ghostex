@@ -146,6 +146,9 @@ pub(super) async fn route_sessions_http(
                 // A new coordinator starts on the model and effort its agent's last coordinator
                 // was switched to (CDXC:Coordinators 2026-11-18 in agent_model_pins.rs).
                 let family = crate::agents::requested_agent_family_id(db, &project, &params);
+                // Cursor CLI starts no new session, and a closed one is not reopened (a reopen
+                // comes back through here); open ones keep running (agents/retired.rs).
+                crate::agents::retired::refuse_new_session(family.as_deref())?;
                 crate::agent_model_pins::apply_coordinator_choice(&mut params, family.as_deref());
                 let params = &params;
                 // Validate optional standingRole upfront so bad values fail before creating a row.

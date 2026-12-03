@@ -31,7 +31,8 @@
 //! Details open), `accounts-connected`, `accounts-wrong` (signed in to another account),
 //! `accounts-blockers` (Codex sessions to pause), `accounts-defaults` / `accounts-rules` (Claude
 //! rules), `accounts-add`, `accounts-add-codex`, `accounts-add-pick` (Add account's provider
-//! list), `accounts-add-antigravity` (Add Antigravity), `accounts-add-waiting`, `accounts-menu` (the
+//! list), `accounts-add-antigravity` (Add Antigravity), `accounts-add-grok` (Add Grok Build),
+//! `accounts-grok` (the Grok Build entry), `accounts-grok-signed-out`, `accounts-add-waiting`, `accounts-menu` (the
 //! helper's ⋯ menu), `accounts-guide`, `accounts-connect` (a sign-in in progress),
 //! `accounts-uninstall`, `accounts-error`, `accounts-loading`, `accounts-empty` (no saved
 //! accounts), `accounts-swap-missing` (Claude Swap missing and Codex Swap's install failed: the
@@ -336,6 +337,31 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
                 window("sevenDay", "7d", 604_800, None, 19),
                 window("3p-5h", "Claude/GPT 5h", 18_000, Some("Claude/GPT"), 65),
                 window("3p-weekly", "Claude/GPT 7d", 604_800, Some("Claude/GPT"), 0),
+            ]) },
+        }));
+    }
+    // The Grok Build entry (Grok Build's own sign-in on this computer): its shared weekly limit,
+    // plan and pay-as-you-go details, the shape gxserver lists from Grok Build's billing service.
+    // `accounts-grok-signed-out`: the same entry once Grok Build's sign-in expired.
+    if state.starts_with("accounts-grok")
+        && let Some(accounts) = data["accounts"].as_array_mut()
+    {
+        let signed_out = state == "accounts-grok-signed-out";
+        let at = chrono::Utc::now() + chrono::Duration::minutes(4 * 24 * 60 + 300);
+        accounts.push(json!({
+            "id": "grok-1", "provider": "grok", "usageOnly": true,
+            "name": "grok.fixture@example.com", "email": "grok.fixture@example.com",
+            "plan": "SuperGrok Heavy", "registered": true,
+            "status": if signed_out { "loginRequired" } else { "ready" },
+            "usageError": signed_out.then_some("Grok Build's sign-in on this computer has expired. Open Grok Build so it renews it, then Refresh."),
+            "showInTitlebar": true, "selector": "", "color": "neutral", "eligible": false,
+            "usage": if signed_out { json!([]) } else { json!([{
+                "id": "sevenDay", "label": "7d", "usedPercent": 37.5, "limitWindowSeconds": 604_800,
+                "resetsAt": at.to_rfc3339(),
+            }]) },
+            "details": if signed_out { json!([]) } else { json!([
+                { "label": "Pay as you go", "value": "$12.34 of $50.00" },
+                { "label": "Prepaid balance", "value": "$25.00" },
             ]) },
         }));
     }

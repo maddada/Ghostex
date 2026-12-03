@@ -7,6 +7,7 @@ pub(crate) mod annotations;
 pub(crate) mod blocks;
 pub(crate) mod bridge;
 pub(crate) mod browser_area;
+pub(crate) mod code_grammars;
 pub(crate) mod composer_placement;
 pub(crate) mod conflicts;
 pub(crate) mod data_table;

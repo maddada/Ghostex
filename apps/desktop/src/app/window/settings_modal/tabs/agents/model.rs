@@ -30,6 +30,10 @@ pub(super) struct AgentButton {
     /// Turned on from another computer by settings sync (that computer's name), while it isn't used
     /// here yet: a missing CLI reads "Not installed here".
     pub(super) synced_from: Option<String>,
+    /// No longer offered for new chats, and the agent its users go to instead (Cursor CLI's row
+    /// names Grok Build, `grok`): the row shows a note and that agent's button, not a switch
+    /// (retired_row.rs).
+    pub(super) retired_for: Option<String>,
 }
 
 impl AgentButton {
@@ -39,7 +43,7 @@ impl AgentButton {
 
     /// The row lives in the list (on, used before, or the user's own) rather than in More agents.
     pub(super) fn listed(&self) -> bool {
-        self.enabled || self.used_before() || !self.is_default
+        self.enabled || self.used_before() || !self.is_default || self.retired_for.is_some()
     }
 }
 
@@ -59,6 +63,7 @@ fn agent_button(agent: &Value, enabled: bool) -> Option<AgentButton> {
         default_name: text(agent, "defaultName"),
         default_command: text(agent, "defaultCommand"),
         synced_from: text(agent, "syncedFrom").filter(|from| !from.is_empty()),
+        retired_for: text(agent, "retiredFor").filter(|to| !to.is_empty()),
     })
 }
 

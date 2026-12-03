@@ -35,6 +35,30 @@ pub const SWITCH_TO_TERMINAL_BASED_INFO: &str = "Native and Terminal-based\nNati
 /// The (i) beside Switch to Native.
 pub const SWITCH_TO_NATIVE_INFO: &str = "Native and Terminal-based\nNative: Ghostex talks to this agent directly, for faster replies and live approvals. The conversation stays the same.\nTerminal-based: the agent's own app runs in a terminal, with instant switching between Chat and Terminal.";
 
+/// Whether this Native chat offers no way to Terminal-based: the host's Experience is on Regular
+/// (`ComposerRowSettings::switch_to_terminal_based`, CDXC:Experience 2026-12-03 in
+/// packages/settings-catalog/src/experience.rs). On a Native chat every `switchToTerminal` (the
+/// chat box's terminal control and its ••• row, a card's Terminal view or Open terminal button)
+/// reopens the agent Terminal-based, so all of them go; a Terminal-based chat keeps them, since
+/// there they only show its terminal.
+pub fn switch_to_terminal_based_hidden(state: &ChatState) -> bool {
+    state.session.non_cli_mode && !state.core.composer_row.switch_to_terminal_based
+}
+
+/// Drops the `switchToTerminal` buttons of a card's `actions` while
+/// [`switch_to_terminal_based_hidden`].
+pub fn strip_switch_to_terminal(state: &ChatState, card: &mut serde_json::Value) {
+    if !switch_to_terminal_based_hidden(state) {
+        return;
+    }
+    if let Some(actions) = card
+        .get_mut("actions")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        actions.retain(|action| action["kind"] != "switchToTerminal");
+    }
+}
+
 /// Canonical family and user-facing display name for Native-capable agents.
 pub fn canonical_native_agent(raw: &str) -> Option<(&'static str, &'static str)> {
     match raw.trim().to_ascii_lowercase().as_str() {

@@ -27,6 +27,23 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        // Each language by its English name too, and the words people type for the row.
+        "language" => &[
+            "translate",
+            "translation",
+            "locale",
+            "indonesian",
+            "russian",
+            "chinese",
+            "japanese",
+            "french",
+            "german",
+            "portuguese",
+            "brazilian",
+            "spanish",
+            "polish",
+            "turkish",
+        ],
         "readChatsOutsideGhostex" => OUTSIDE_CHATS,
         // The Size & Zoom page (the Interface page's UI Scale group until 2026-11-18).
         "interfaceScalePercent"
@@ -97,7 +114,9 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "windowGlassLiveStyleDark"
         | "windowGlassLiveStyleLight"
         | "windowGlassLiveSpeed"
+        | "windowGlassLiveSpeedLight"
         | "windowGlassLiveBrightness"
+        | "windowGlassLiveBrightnessLight"
         | "windowGlassVideoOnlyOnPower" => &["live", "live background"],
         "acceptAll" | "agentAcceptAllEnabled" => &[
             "skip permissions",

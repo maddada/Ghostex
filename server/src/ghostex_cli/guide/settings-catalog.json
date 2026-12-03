@@ -3,6 +3,64 @@
   "generatedBy": "packages/settings-catalog",
   "settings": [
     {
+      "key": "language",
+      "title": "Language",
+      "subtitle": "The language of Ghostex's own menus and settings. Chats and what agents write stay as they are. Default: English.",
+      "tab": "experience",
+      "tabTitle": "Experience",
+      "section": "experience",
+      "sectionTitle": "Experience",
+      "type": "enum",
+      "default": "en",
+      "options": [
+        {
+          "label": "English",
+          "value": "en"
+        },
+        {
+          "label": "Bahasa Indonesia",
+          "value": "id"
+        },
+        {
+          "label": "Русский",
+          "value": "ru"
+        },
+        {
+          "label": "简体中文",
+          "value": "zh-CN"
+        },
+        {
+          "label": "日本語",
+          "value": "ja"
+        },
+        {
+          "label": "Français",
+          "value": "fr"
+        },
+        {
+          "label": "Deutsch",
+          "value": "de"
+        },
+        {
+          "label": "Português (Brasil)",
+          "value": "pt-BR"
+        },
+        {
+          "label": "Español",
+          "value": "es"
+        },
+        {
+          "label": "Polski",
+          "value": "pl"
+        },
+        {
+          "label": "Türkçe",
+          "value": "tr"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "experiencePreset",
       "title": "Experience",
       "subtitle": "Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box in Auto mode, one-line status while agents work, and a clean sidebar with names only. Regular: mode picker and Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.",
@@ -3522,7 +3580,7 @@
     {
       "key": "webRuntime",
       "title": "Chromium runtime (CEF)",
-      "subtitle": "Install, reinstall or uninstall the optional web runtime used by the Browser, the VS Code view, website and extension views, and HTML files in Files. It also installs from the first view that needs it.",
+      "subtitle": "The web runtime (Chromium) behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own; Reinstall downloads a clean copy.",
       "tab": "browser",
       "tabTitle": "Browser",
       "section": "browserRuntime",
@@ -4138,8 +4196,8 @@
     },
     {
       "key": "sidebarTheme",
-      "title": "Appearance",
-      "subtitle": "Follow the system appearance by default, or choose Light or Dark.",
+      "title": "Ghostex uses",
+      "subtitle": "Dark shows the Dark setup, Light the Light setup, and Auto follows your computer's light or dark mode.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4158,7 +4216,7 @@
           "value": "plain-light"
         },
         {
-          "label": "System",
+          "label": "Auto",
           "value": "system"
         }
       ],
@@ -4375,9 +4433,37 @@
       "agentWritable": true
     },
     {
+      "key": "themeSidebarContrastLight",
+      "title": "Sidebar colourfulness in light mode",
+      "subtitle": "How much of the theme colour shows in the sidebar, from Subtle (deeper, nearly neutral) through Vivid (lighter, more colourful) to Full, which shows the colour you picked itself. Colourfulness sets the sidebar and work area together, and how deep a custom colour is. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 0,
+      "agentWritable": true
+    },
+    {
       "key": "themeWorkAreaContrast",
       "title": "Work area colourfulness",
       "subtitle": "How much of the theme colour shows in the work area (chat, terminals and views), from Subtle to Full. Colourfulness sets the sidebar and work area together.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 0,
+      "agentWritable": true
+    },
+    {
+      "key": "themeWorkAreaContrastLight",
+      "title": "Work area colourfulness in light mode",
+      "subtitle": "How much of the theme colour shows in the work area (chat, terminals and views), from Subtle to Full. Colourfulness sets the sidebar and work area together. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4598,9 +4684,43 @@
       "agentWritable": true
     },
     {
+      "key": "windowArtDimLight",
+      "title": "Art dimming in light mode",
+      "subtitle": "How much the artwork is darkened, in percent, so text over it stays easy to read. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 45,
+      "min": 0,
+      "max": 90,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "windowArtBlur",
       "title": "Art blur",
       "subtitle": "How soft the artwork looks, in points. 0 keeps it sharp.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
+      "key": "windowArtBlurLight",
+      "title": "Art blur in light mode",
+      "subtitle": "How soft the artwork looks, in points. 0 keeps it sharp. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4643,9 +4763,51 @@
       "agentWritable": true
     },
     {
+      "key": "windowArtStyleLight",
+      "title": "Art style in light mode",
+      "subtitle": "How the artwork is drawn behind the window: Picture (the picture itself), ASCII (characters over a soft blurred copy of it) or Dither (halftone dots). ASCII and Dither rise from the bottom of the window and fade out toward the top, and a chat's text sits on a soft panel of the theme's colour. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "enum",
+      "default": "picture",
+      "options": [
+        {
+          "label": "Picture",
+          "value": "picture"
+        },
+        {
+          "label": "ASCII",
+          "value": "ascii"
+        },
+        {
+          "label": "Dither",
+          "value": "dither"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "windowArtMonochrome",
       "title": "Black and white art",
       "subtitle": "Draw the artwork without its own colours: a Picture in greys, ASCII characters and Dither dots in the theme's text colour. Only the artwork changes; the theme colour laid over it keeps its colour. Off draws it in its own colours.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "windowArtMonochromeLight",
+      "title": "Black and white art in light mode",
+      "subtitle": "Draw the artwork without its own colours: a Picture in greys, ASCII characters and Dither dots in the theme's text colour. Only the artwork changes; the theme colour laid over it keeps its colour. Off draws it in its own colours. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4701,7 +4863,7 @@
     {
       "key": "windowGlass",
       "title": "Transparency",
-      "subtitle": "Let your desktop show through the window: Off, Dark only (light mode stays solid) or Always.",
+      "subtitle": "Let your desktop show through the window, on or off in the Dark setup and the Light setup apart: Off, Dark only, Light only or Always.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4714,6 +4876,10 @@
         {
           "label": "Dark only",
           "value": "auto"
+        },
+        {
+          "label": "Light only",
+          "value": "lightOnly"
         },
         {
           "label": "Always",
@@ -4988,6 +5154,20 @@
       "agentWritable": true
     },
     {
+      "key": "windowGlassLiveSpeedLight",
+      "title": "Animated background speed in light mode",
+      "subtitle": "How fast the Animated background moves, from a quarter of its pace to twice as fast. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 1,
+      "agentWritable": true
+    },
+    {
       "key": "windowGlassLiveBrightness",
       "title": "Animated background brightness",
       "subtitle": "How bright the Animated background glows behind the glass. Lower keeps it a subtle glow.",
@@ -5002,9 +5182,38 @@
       "agentWritable": true
     },
     {
+      "key": "windowGlassLiveBrightnessLight",
+      "title": "Animated background brightness in light mode",
+      "subtitle": "How bright the Animated background glows behind the glass. Lower keeps it a subtle glow. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 50,
+      "agentWritable": true
+    },
+    {
       "key": "windowGlassBlurRadius",
       "title": "Blur",
       "subtitle": "How soft what shows behind the window looks, in points. 0 shows it sharp. On Windows and Linux, Fully transparent uses the system blur, so this sets the wallpaper, picture and video blur; on Windows, Blur on Windows picks that system blur.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 4,
+      "agentWritable": true,
+      "availability": "Not shown on Windows while the window is Fully transparent."
+    },
+    {
+      "key": "windowGlassBlurRadiusLight",
+      "title": "Blur in light mode",
+      "subtitle": "How soft what shows behind the window looks, in points. 0 shows it sharp. On Windows and Linux, Fully transparent uses the system blur, so this sets the wallpaper, picture and video blur; on Windows, Blur on Windows picks that system blur. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -5049,6 +5258,22 @@
       "key": "windowGlassMenuBlurRadius",
       "title": "Menu blur",
       "subtitle": "How soft what shows behind menus, panels, dialogs and tooltips looks, in points. Menus, panels and dialogs blur a quarter more than this number; tooltips use it as is. 0 shows it sharp.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 17,
+      "powerUserFlag": true,
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "windowGlassMenuBlurRadiusLight",
+      "title": "Menu blur in light mode",
+      "subtitle": "How soft what shows behind menus, panels, dialogs and tooltips looks, in points. Menus, panels and dialogs blur a quarter more than this number; tooltips use it as is. 0 shows it sharp. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -9340,9 +9565,51 @@
       "agentWritable": true
     },
     {
+      "key": "terminalBackgroundModeLight",
+      "title": "Terminal background in light mode",
+      "subtitle": "Only changes the terminal panes. Black / white is pure black in dark mode and pure white in light mode. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "enum",
+      "default": "theme",
+      "options": [
+        {
+          "label": "Black / white",
+          "value": "pure"
+        },
+        {
+          "label": "Follow theme",
+          "value": "theme"
+        },
+        {
+          "label": "Custom color",
+          "value": "custom"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "workspaceBackgroundColor",
       "title": "Terminal background color",
       "subtitle": "Custom terminal background, painted behind terminal text in dark and light mode.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "workspaceBackgroundColorLight",
+      "title": "Terminal background color in light mode",
+      "subtitle": "Custom terminal background, painted behind terminal text in dark and light mode. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -9821,6 +10088,20 @@
       "key": "workspaceActivePaneBorderColor",
       "title": "Active pane outline colour",
       "subtitle": "Color of the outline around the currently focused pane.",
+      "tab": "windowLayout",
+      "tabTitle": "Window & Layout",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "string",
+      "default": "#5581a9",
+      "agentWritable": true
+    },
+    {
+      "key": "workspaceActivePaneBorderColorLight",
+      "title": "Active pane outline colour in light mode",
+      "subtitle": "Color of the outline around the currently focused pane. Kept apart for the Light setup.",
       "tab": "windowLayout",
       "tabTitle": "Window & Layout",
       "group": "appearance",
@@ -10786,7 +11067,7 @@
     {
       "key": "accounts",
       "title": "Accounts, usage stats and automatic continuation",
-      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.",
+      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts",
@@ -10797,7 +11078,7 @@
     {
       "key": "accountTitlebarUsage",
       "title": "Account usage in the sidebar",
-      "subtitle": "Show or hide usage stats for saved Claude, Codex, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there.",
+      "subtitle": "Show or hide usage stats for saved Claude, Codex, Grok Build, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts",
@@ -11349,6 +11630,18 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "claudePromptSuggestions",
+      "title": "Suggested prompts",
+      "subtitle": "After each reply in a Native chat, Claude guesses your next message: the empty chat box shows it as faint text (Tab puts it in the box), and the phone shows it as a pill above the chat box. Ghostex turns them on or off for its Claude chats, whatever Claude Code's own setting says. Turning it off hides them right away; turning it on applies to Claude sessions started or resumed after you change it.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": true,
       "agentWritable": true
     },
     {

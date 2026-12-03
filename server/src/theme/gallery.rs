@@ -36,8 +36,21 @@ fn match_score(look: &Value, settings: &Map<String, Value>) -> Option<usize> {
     };
     let mut others = 0;
     let mut colours = 0;
+    // A light theme's settings are the Light setup's (CDXC:Theming 2026-12-03 in the settings
+    // catalog's setups.rs).
+    let light = text(look, "mode") == "light";
     for (key, value) in changes {
         let wanted = value.as_str().unwrap_or_default();
+        if key == "windowGlass" {
+            let now = look::current(settings, key);
+            if ghostex_settings_catalog::setups::window_glass_on(now.as_str(), light)
+                == ghostex_settings_catalog::setups::window_glass_on(Some(wanted), light)
+            {
+                others += 1;
+            }
+            continue;
+        }
+        let key = ghostex_settings_catalog::setups::setup_key(key, light);
         if let Some((appearance @ ("dark" | "light"), role)) = key.split_once('.') {
             let saved = look::current(settings, &format!("themeRoles.{appearance}.{role}"));
             if !same_role(saved.as_str(), wanted) {
@@ -83,6 +96,40 @@ pub(crate) enum Applied {
 /// both have their colours saved (each sets its own appearance): the one for the appearance the
 /// app is set to is the applied one. Among those left, the best match, a built-in theme winning
 /// a tie.
+/// The theme applied now in the `light` setup or the dark one, of Ghostex's own and `community`:
+/// the best match among the themes made for that setup, a built-in theme winning a tie
+/// (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs).
+pub(crate) fn applied_in_setup(
+    settings: &Map<String, Value>,
+    community: &[Value],
+    light: bool,
+) -> Option<Applied> {
+    let own = looks();
+    let mut best: Option<(usize, &Value, bool)> = None;
+    for (look, is_community) in own
+        .iter()
+        .map(|look| (look, false))
+        .chain(community.iter().map(|look| (look, true)))
+    {
+        if (text(look, "mode") == "light") != light {
+            continue;
+        }
+        if let Some(score) = match_score(look, settings) {
+            if best.is_none_or(|(top, ..)| score > top) {
+                best = Some((score, look, is_community));
+            }
+        }
+    }
+    best.map(|(_, look, is_community)| {
+        let id = text(look, "id").to_string();
+        if is_community {
+            Applied::Community(id)
+        } else {
+            Applied::BuiltIn(id)
+        }
+    })
+}
+
 pub(crate) fn applied(settings: &Map<String, Value>, community: &[Value]) -> Option<Applied> {
     let own = looks();
     let mut matches: Vec<(usize, &Value, bool)> = own
@@ -150,9 +197,20 @@ pub(crate) fn themes(settings: &Map<String, Value>, community: &[Value]) -> Vec<
         Some(Applied::BuiltIn(id)) => Some(id),
         _ => None,
     };
+    let in_setup = |light: bool| match applied_in_setup(settings, community, light) {
+        Some(Applied::BuiltIn(id)) => Some(id),
+        _ => None,
+    };
+    let (applied_dark, applied_light) = (in_setup(false), in_setup(true));
     looks
         .iter()
         .map(|look| {
+            let id = text(look, "id");
+            let in_its_setup = if text(look, "mode") == "light" {
+                &applied_light
+            } else {
+                &applied_dark
+            };
             json!({
                 "id": text(look, "id"),
                 "name": text(look, "name"),
@@ -162,7 +220,9 @@ pub(crate) fn themes(settings: &Map<String, Value>, community: &[Value]) -> Vec<
                 "prompt": look.get("prompt"),
                 "backgrounds": look.get("backgrounds"),
                 "defaultBackground": look.get("defaultBackground"),
-                "applied": applied.as_deref() == Some(text(look, "id")),
+                "applied": applied.as_deref() == Some(id),
+                // Applied in the setup it was made for (the Dark or Light setup's own Applied).
+                "appliedInSetup": in_its_setup.as_deref() == Some(id),
             })
         })
         .collect()
@@ -233,6 +293,11 @@ pub(crate) fn changes_for(
     {
         changes.insert("sidebarTheme".into(), json!("dark-2"));
     }
+    let changes = ghostex_settings_catalog::setups::setup_changes(
+        &changes,
+        text(look, "mode") == "light",
+        settings,
+    );
     Ok((text(look, "name").to_string(), changes))
 }
 
@@ -254,6 +319,12 @@ pub(crate) fn background_changes_for(
         look.and_then(|look| {
             look["backgroundChanges"].get(background.to_ascii_lowercase().as_str())
         }),
+    );
+    // In the applied theme's setup's keys, as `changes_for` gives them.
+    let only = ghostex_settings_catalog::setups::setup_changes(
+        &only,
+        look.is_some_and(|look| text(look, "mode") == "light"),
+        settings,
     );
     // The background alone: the theme's colours are on already.
     Ok(changes

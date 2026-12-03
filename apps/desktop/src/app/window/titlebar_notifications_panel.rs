@@ -419,7 +419,7 @@ impl GpuiTitlebarReadingPanel {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(ink.opacity(0.96))
-                    .child("Notifications"),
+                    .child(ghostex_i18n::tr("Notifications")),
             )
             .child(Self::render_notifications_header_button(
                 "ghostex-gpui-titlebar-notifications-mark-all-read",
@@ -810,7 +810,7 @@ impl GpuiTitlebarReadingPanel {
             .font_weight(FontWeight::MEDIUM)
             .text_color(chrome_ink().opacity(0.92))
             .on_mouse_down(MouseButton::Left, on_press)
-            .child("Remove")
+            .child(ghostex_i18n::tr("Remove"))
             .into_any_element()
     }
 
@@ -846,13 +846,15 @@ impl GpuiTitlebarReadingPanel {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(chrome_ink().opacity(0.86))
-                    .child("No notifications yet"),
+                    .child(ghostex_i18n::tr("No notifications yet")),
             )
             .child(
                 div()
                     .text_size(px(11.5))
                     .text_color(chrome_ink().opacity(0.50))
-                    .child("Agents that finish or need you will show up here."),
+                    .child(ghostex_i18n::tr(
+                        "Agents that finish or need you will show up here.",
+                    )),
             )
             .into_any_element()
     }

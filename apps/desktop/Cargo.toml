@@ -72,6 +72,7 @@ ghostex-gx-chat-client = { path = "../../packages/gx-chat-client" }
 ghostex-gx-client = { path = "../../packages/gx-client" }
 ghostex-gx-core = { path = "../../packages/gx-core" }
 ghostex-settings-catalog = { path = "../../packages/settings-catalog" }
+ghostex-i18n = { path = "../../packages/i18n" }
 ghostex-agent-sync = { path = "../../packages/agent-sync" }
 ghostex-docs = { path = "../../packages/project-docs" }
 # CDXC:Docs 2026-09-24 DECISION: User: build native Docs on zorite-editor, the MIT crate from packetThrower/zorite ("you can look at the gpl code but dont copy it verbatim"). The live-preview editor, math (RaTeX) and Mermaid (mermaid-rs-renderer, rasterized by resvg) are the prototype the user reviewed ("ok this looks AWESOME ... let's keep going this way").
@@ -87,7 +88,35 @@ similar = "3"
 gpui = { git = "https://github.com/zed-industries/zed" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 # CDXC:SessionChat 2026-09-18 WHY: every tree-sitter grammar in gpui-component sits behind an off-by-default feature, and `TextView` silently renders an unhighlighted fence when the language cannot be resolved. Without this the native transcript shows plain grey code while the React one colours the same fence through Shiki, so the feature list is part of chat parity, not an optional extra.
-gpui-component = { path = "../../.dependencies/gpui-component/crates/component", features = ["tree-sitter-languages"] }
+# CDXC:Highlighting 2026-12-03 DECISION: User (Q5947, "Do it"): the ten heaviest grammars (SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir, and PowerShell from native_docs/grammars.rs; about 42 MB of the installed program) are no longer built in. They download, signed, the first time a file, chat fence or diff needs one (the `code-grammars` component, tooling/code-grammars; native_docs/code_grammars.rs), so chat parity still holds once they arrive and the text is plain until then, as an unknown language is. The list below is `tree-sitter-languages` without those nine features; keep it in step with gpui-component's umbrella when the fork adds a grammar.
+gpui-component = { path = "../../.dependencies/gpui-component/crates/component", features = [
+    "tree-sitter-astro",
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-cmake",
+    "tree-sitter-css",
+    "tree-sitter-diff",
+    "tree-sitter-ejs",
+    "tree-sitter-erb",
+    "tree-sitter-go",
+    "tree-sitter-graphql",
+    "tree-sitter-html",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-jsdoc",
+    "tree-sitter-lua",
+    "tree-sitter-make",
+    "tree-sitter-markdown",
+    "tree-sitter-proto",
+    "tree-sitter-python",
+    "tree-sitter-rust",
+    "tree-sitter-svelte",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+    "tree-sitter-zig",
+] }
 gpui-component-assets = { package = "gpui-kit-assets", path = "../../.dependencies/gpui-component/crates/assets" }
 # CDXC:Settings 2026-09-28 WHY: the native Settings slider is drawn on GPUI-Kit's unstyled slider primitives (`gpui_base::{Slider, SliderTrack, SliderIndicator, SliderThumb}`); `gpui_component::slider::Slider` fixes a 6px track tinted from the bar colour, which cannot match the React 4px track. gpui-base was already in the graph through gpui-component.
 gpui-base = { path = "../../.dependencies/gpui-component/crates/base" }
@@ -96,7 +125,10 @@ csv = "1"
 tree-sitter = "0.26"
 tree-sitter-containerfile = "0.9"
 tree-sitter-hcl = "1.1"
-tree-sitter-powershell = "0.26"
+# The downloaded grammars (native_docs/code_grammars.rs): the library is opened with libloading and
+# each parser's C entry point becomes a `tree_sitter::Language` through tree-sitter-language.
+tree-sitter-language = "0.1"
+libloading = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif", "bmp", "tiff"] }
 # CDXC:SessionTitles 2026-09-15 WHY: the native Rename Session dialog ports `normalizeSessionRenameTitle` (NFKC + a Unicode-class glyph filter); both crates were already in the graph through gpui and url, so this is a direct-dependency promotion, not a new download.
 icu_normalizer = "2"

@@ -882,6 +882,9 @@ pub fn read_zmx_queued_session_write(
 
 impl ZmxQueuedSessionWrite {
     fn steps(&self) -> Vec<crate::session_chat_send::SessionChatSendStep> {
+        if crate::session_chat_composer::session_chat_composer_agent_id(&self.session).is_none() {
+            return vec![super::prompt_line_clear::plain_shell_text_step(&self.text)];
+        }
         vec![crate::session_chat_send::SessionChatSendStep::Write(
             self.text.clone(),
         )]

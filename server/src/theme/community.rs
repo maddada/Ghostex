@@ -142,6 +142,11 @@ pub(crate) async fn list(
         Some(gallery::Applied::Community(id)) => Some(id),
         _ => None,
     };
+    let in_setup = |light: bool| match gallery::applied_in_setup(&settings, &looks, light) {
+        Some(gallery::Applied::Community(id)) => Some(id),
+        _ => None,
+    };
+    let (applied_dark, applied_light) = (in_setup(false), in_setup(true));
     let themes: Vec<Value> = catalog
         .themes
         .iter()
@@ -171,6 +176,10 @@ pub(crate) async fn list(
                 "version": theme.version,
                 "sourceUrl": theme.source_url,
                 "applied": applied.as_deref() == Some(theme.id.as_str()),
+                // Applied in the setup it was made for (the Dark or Light setup's own Applied).
+                "appliedInSetup": if theme.dark { &applied_dark } else { &applied_light }
+                    .as_deref()
+                    == Some(theme.id.as_str()),
                 "changes": look["changes"],
                 "preview": file_json(FileKind::Preview),
                 "previewPath": picture.as_ref().map(|picture| picture.path.to_string_lossy()),
@@ -252,6 +261,10 @@ pub(crate) async fn apply(
     {
         changes.insert("sidebarTheme".into(), json!("dark-2"));
     }
+    // A light theme fills the Light setup (CDXC:Theming 2026-12-03 in the settings catalog's
+    // setups.rs).
+    let mut changes =
+        ghostex_settings_catalog::setups::setup_changes(&changes, !theme.dark, &settings);
     // A setting this computer's Settings does not show (a platform's own row) is left as it is.
     changes.retain(|key, _| key.contains('.') || look::look_entry(key, &settings).is_ok());
     let mut params = params.clone();

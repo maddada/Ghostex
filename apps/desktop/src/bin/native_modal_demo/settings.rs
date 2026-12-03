@@ -443,6 +443,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 eprintln!("copy image: {} bytes", bytes.len())
             }
             SettingsModalCommand::HostMessage(message) => eprintln!("host message: {message}"),
+            SettingsModalCommand::PreviewAppearance(light) => {
+                eprintln!("preview appearance: {light:?}")
+            }
             SettingsModalCommand::Toast {
                 level,
                 title,

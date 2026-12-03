@@ -43,7 +43,10 @@ pub struct PageFlags {
 pub const PAGES: &[PageFlags] = &[
     PageFlags {
         page: "theme",
-        keys: &["windowGlassMenuBlurRadius"],
+        keys: &[
+            "windowGlassMenuBlurRadius",
+            "windowGlassMenuBlurRadiusLight",
+        ],
     },
     PageFlags {
         page: "textFonts",

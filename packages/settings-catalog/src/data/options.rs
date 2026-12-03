@@ -30,6 +30,22 @@ pub const COMMANDS_PANEL_AUTO_MINIMIZE_DELAY_OPTIONS: &[NumOpt] = &[
     num_opt("5 minutes", 300.0),
 ];
 
+/// The Language row's choices, each in its own language (CDXC:Languages 2026-12-03 in
+/// packages/i18n/src/lib.rs). SEE-ALSO: `ghostex_i18n::Language`, whose codes and names these are.
+pub const LANGUAGE_OPTIONS: &[Opt] = &[
+    opt("English", "en"),
+    opt("Bahasa Indonesia", "id"),
+    opt("Русский", "ru"),
+    opt("简体中文", "zh-CN"),
+    opt("日本語", "ja"),
+    opt("Français", "fr"),
+    opt("Deutsch", "de"),
+    opt("Português (Brasil)", "pt-BR"),
+    opt("Español", "es"),
+    opt("Polski", "pl"),
+    opt("Türkçe", "tr"),
+];
+
 pub const COMMANDS_PANEL_SIDE_OPTIONS: &[Opt] = &[opt("Bottom", "bottom"), opt("Right", "right")];
 
 pub const DEFAULT_EDITOR_COMMAND_OPTIONS: &[Opt] = &[
@@ -734,7 +750,8 @@ pub const SIDEBAR_LAYOUT_OPTIONS: &[Opt] = &[opt("Rail", "rail"), opt("Classic",
 pub const SIDEBAR_THEME_SETTING_OPTIONS: &[Opt] = &[
     opt("Dark", "dark-2"),
     opt("Light", "plain-light"),
-    opt("System", "system"),
+    // CDXC:Theming 2026-12-03: Auto, the user's word on the setups page (Q5955); still "system".
+    opt("Auto", "system"),
 ];
 
 /// The Tree | Board switch saves this; someone who had the Kanban tab saved starts on Board (the
@@ -882,6 +899,7 @@ pub const WINDOW_GLASS_LIVE_STYLE_OPTIONS: &[Opt] = &[
 
 pub const WINDOW_GLASS_OPTIONS: &[Opt] = &[
     opt("Dark only", "auto"),
+    opt("Light only", "lightOnly"),
     opt("Always", "frosted"),
     opt("Off", "opaque"),
 ];

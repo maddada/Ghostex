@@ -320,7 +320,7 @@ where
                             .py(px(6.0))
                             .text_size(px(11.0))
                             .text_color(hsla(p.muted))
-                            .child("NEW TAG"),
+                            .child(ghostex_i18n::tr("NEW TAG")),
                     )
                     .children(input.map(|input| {
                         div()
