@@ -311,6 +311,13 @@ impl CefBrowser {
 
     pub fn order_front(&self) {}
 
+    pub(crate) fn reparent_native_view(
+        &self,
+        _parent: *mut std::ffi::c_void,
+        _from: *mut std::ffi::c_void,
+    ) {
+    }
+
     pub fn content_identity(&self) -> u64 {
         0
     }
@@ -373,4 +380,10 @@ impl CefBrowser {
     pub fn reset_zoom(&self) {}
 
     pub fn toggle_dev_tools(&self) {}
+}
+
+pub(crate) fn move_native_views_between_windows(
+    _from: *mut std::ffi::c_void,
+    _to: *mut std::ffi::c_void,
+) {
 }

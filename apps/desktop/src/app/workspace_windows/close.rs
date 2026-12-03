@@ -189,6 +189,10 @@ impl GhostexGpuiApp {
         for popup in self.take_session_popup_windows() {
             close_owned_window(popup, cx);
         }
+        // So does its side panel's window; the panel stays out and comes back with its project.
+        if let Some(panel) = self.take_side_panel_window() {
+            close_owned_window(panel, cx);
+        }
     }
 
     /// Starts closing this window's remote Action sessions on their machines. Returns the closes

@@ -57,6 +57,20 @@ expand button **expands it fully**, hiding the sidebar as well
 (Cmd+Ctrl+Shift+E, `expandViewPanelFully`). The same buttons bring everything
 back.
 
+The third part of that button, **Pop out side panel**, moves the whole side
+panel, its tabs and every page in them, into a window of its own, for a second
+monitor. Pages keep running as they move: nothing reloads, and you stay signed
+in. The window's title bar is the panel's tab strip, with the project's name
+before the tabs and two buttons after them: the pin keeps the window above
+other apps (**Keep on Top**; not on Linux Wayland) and **Bring Back** puts the
+panel back on the right of the main window. Closing the window brings it back
+too. Each project has its own: while the main window shows another project the
+window steps aside, and it comes back where it was with its project, also after
+Ghostex restarts. While the panel is out, the main window's side panel button
+(highlighted, with a small arrow) brings its window to the front. Pop out and
+bring back is also in Cmd+Shift+P (**Pop Out Side Panel**, `popOutSidePanel`,
+no key by default; set one in Settings > Keyboard).
+
 The **view panel toggle** in the work area header (Cmd+Option+B,
 `toggleViewPanel`) opens and closes the whole panel; opening it comes back to
 the view this project last had open, and shows **Open a view** when the project

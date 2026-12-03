@@ -268,6 +268,7 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("toggleViewPanel", "cmd+alt+b"),
     ("expandViewPanel", "cmd+ctrl+e"),
     ("expandViewPanelFully", "cmd+ctrl+shift+e"),
+    ("popOutSidePanel", ""),
     ("renameActiveSession", "cmd+r"),
     ("openBrowserPane", "cmd+t"),
     ("switchAgentsView", ""),
@@ -913,6 +914,7 @@ pub(crate) fn gpui_keyboard_owner_allows_hotkey(
         "toggleViewPanel"
             | "expandViewPanel"
             | "expandViewPanelFully"
+            | "popOutSidePanel"
             | "toggleVoiceAgent"
             | "voiceCallAboutSession"
             | "holdToTalk"

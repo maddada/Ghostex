@@ -520,6 +520,18 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("expandViewPanelFully")), ("kind", J::Str("expandViewPanelFully"))]),
     },
+    // CDXC:SidePanel 2026-12-03 DECISION:
+    // User: "pop out all the side panel tabs ... in separate window". Pop Out Side Panel moves the project's side panel into a window of its own and brings it back; no default key, so it is set in Settings > Keyboard and run from Cmd+Shift+P.
+    HotkeyDefinition {
+        id: "popOutSidePanel",
+        title: "Pop Out Side Panel",
+        description: "Move the side panel, with all its tabs, into a window of its own, or bring it back.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("popOutSidePanel")), ("kind", J::Str("popOutSidePanel"))]),
+    },
     // Ctrl+R is reverse history search in the terminal.
     HotkeyDefinition {
         id: "renameActiveSession",

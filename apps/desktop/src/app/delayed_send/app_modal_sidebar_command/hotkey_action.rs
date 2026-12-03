@@ -228,6 +228,10 @@ impl GhostexGpuiApp {
                     self.toggle_view_panel_fully_expanded(cx);
                     return;
                 }
+                if action_id == "popOutSidePanel" {
+                    self.toggle_side_panel_popped_out(cx);
+                    return;
+                }
                 if action_id == "openExtensions" {
                     self.open_gpui_settings_extensions_page(Some(window), cx);
                     return;
