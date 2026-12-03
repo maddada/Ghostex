@@ -58,7 +58,7 @@ impl GhostexGpuiApp {
         let Some(state) = self
             .titlebar_git_menu_state
             .as_ref()
-            .filter(|state| !state.is_busy && state.is_repo)
+            .filter(|state| state.is_repo)
         else {
             return titlebar_popup_menu_height_for_rows(&[TITLEBAR_POPUP_MENU_ROW_HEIGHT]);
         };
