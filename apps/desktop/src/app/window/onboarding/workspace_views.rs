@@ -30,14 +30,14 @@ const DIFF_LINES: [(&str, &str); 11] = [
 const KANBAN_CARDS: [(&str, &str); 4] = [
     ("Label the yearly toggle", "codex"),
     ("Fix the flaky refresh test", "claude"),
-    ("Move tokens to CSS variables", "cursor"),
+    ("Move tokens to CSS variables", "grok"),
     ("Write release notes", "claude"),
 ];
 
 const AUTOMATIONS: [(&str, &str, &str); 3] = [
     ("Nightly dependency bump", "Every night at 02:00", "codex"),
     ("Weekly issue triage", "Mondays at 09:00", "claude"),
-    ("Release notes", "Once, Friday at 17:00", "cursor"),
+    ("Release notes", "Once, Friday at 17:00", "grok"),
 ];
 
 fn demo_chat(agent: &str) -> &'static [(&'static str, &'static str)] {
@@ -56,7 +56,7 @@ fn demo_chat(agent: &str) -> &'static [(&'static str, &'static str)] {
                 "Looks good. One nit: the yearly toggle has no label.",
             ),
         ],
-        "cursor" => &[("bot", "Ready when you are.")],
+        "grok" => &[("bot", "Ready when you are.")],
         _ => &[("bot", "Copilot and OpenCode are ready in this project.")],
     }
 }

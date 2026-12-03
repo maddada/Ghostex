@@ -159,6 +159,12 @@ impl GhostexPaths {
             .join("default-theme-accent-2026-11-24-migrated")
     }
 
+    /// Written once an existing settings file has been split into the Dark and Light setups
+    /// (`split_setups_once` in the desktop app).
+    pub fn theme_setups_split_marker_file(&self) -> PathBuf {
+        self.state_dir.join("theme-setups-2026-12-03-split")
+    }
+
     /// Written once the rail's on-by-default change has run over an existing settings file
     /// (`migrate_sidebar_rail_default_once` in the desktop app).
     pub fn sidebar_rail_default_marker_file(&self) -> PathBuf {

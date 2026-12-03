@@ -675,6 +675,8 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
+                // Cursor CLI is now Grok Build: the one-time note (app/cursor_retired_note.rs).
+                this.show_cursor_retired_note_if_due(cx);
             }
         });
 
