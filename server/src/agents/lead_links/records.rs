@@ -22,6 +22,8 @@ pub struct LeadLink {
     /// The `owed_since` of the turn last reported, so a later turn the agent's own background
     /// work started can be reported as that turn's continuation (`mark_lead_continuation`).
     pub reported_owed_since: Option<String>,
+    /// When the transcript says the reply last reported was written (ms), when it said.
+    pub reported_reply_at: Option<i64>,
 }
 
 impl LeadLink {
@@ -34,7 +36,7 @@ impl LeadLink {
     }
 }
 
-const COLUMNS: &str = "projectId, sessionId, leadProjectId, leadSessionId, owedSince, observedWorking, reportedAt, reportedPromptKey, reportedQuietSince, createdAt, reportedOwedSince";
+const COLUMNS: &str = "projectId, sessionId, leadProjectId, leadSessionId, owedSince, observedWorking, reportedAt, reportedPromptKey, reportedQuietSince, createdAt, reportedOwedSince, reportedReplyAt";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<LeadLink> {
     Ok(LeadLink {
@@ -49,6 +51,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<LeadLink> {
         reported_quiet_since: row.get(8)?,
         created_at: row.get(9)?,
         reported_owed_since: row.get(10)?,
+        reported_reply_at: row.get(11)?,
     })
 }
 
@@ -151,6 +154,9 @@ pub fn write_lead_link(
           reportedOwedSince = CASE WHEN lead_links.leadProjectId = excluded.leadProjectId
                                      AND lead_links.leadSessionId = excluded.leadSessionId
             THEN lead_links.reportedOwedSince ELSE NULL END,
+          reportedReplyAt = CASE WHEN lead_links.leadProjectId = excluded.leadProjectId
+                                   AND lead_links.leadSessionId = excluded.leadSessionId
+            THEN lead_links.reportedReplyAt ELSE NULL END,
           leadProjectId = excluded.leadProjectId,
           leadSessionId = excluded.leadSessionId,
           updatedAt = excluded.updatedAt
@@ -266,12 +272,19 @@ pub fn set_link_observed_working(
     Ok(())
 }
 
-/// A finished turn was reported: nothing is owed until the lead sends again.
-pub fn settle_finished(db: &Connection, linked: &SessionKey) -> Result<(), DomainStateError> {
+/// A turn was reported: nothing is owed until the lead sends again. `finished` is the reply's
+/// time (`Some(None)` when the transcript gave none) when the turn finished, so a later turn its
+/// own background work starts can still be reported (`mark_lead_continuation`); `None` for a turn
+/// the lead was told was closed or ended, which nothing continues.
+pub fn settle_finished(
+    db: &Connection,
+    linked: &SessionKey,
+    finished: Option<Option<i64>>,
+) -> Result<(), DomainStateError> {
     let now = now_iso();
     db.execute(
-        "UPDATE lead_links SET reportedOwedSince = owedSince, owedSince = NULL, observedWorking = 0, reportedAt = ?3, reportedPromptKey = NULL, reportedQuietSince = NULL, updatedAt = ?3 WHERE projectId = ?1 AND sessionId = ?2",
-        params![linked.0, linked.1, now],
+        "UPDATE lead_links SET reportedOwedSince = CASE WHEN ?4 THEN owedSince ELSE NULL END, reportedReplyAt = ?5, owedSince = NULL, observedWorking = 0, reportedAt = ?3, reportedPromptKey = NULL, reportedQuietSince = NULL, updatedAt = ?3 WHERE projectId = ?1 AND sessionId = ?2",
+        params![linked.0, linked.1, now, finished.is_some(), finished.flatten()],
     )
     .map_err(sql_error)?;
     Ok(())

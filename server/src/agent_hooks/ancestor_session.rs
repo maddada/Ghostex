@@ -322,6 +322,9 @@ fn ancestor_native_host() -> Option<(String, u32)> {
             return None;
         }
         if stem == NATIVE_HOST && is_native_host(parent) {
+            if !host_shares_server(parent) {
+                return None;
+            }
             return zmx_session_owning_agent(parent).map(|zmx_name| (zmx_name, parent));
         }
         current = parent;
@@ -332,6 +335,36 @@ fn ancestor_native_host() -> Option<(String, u32)> {
 #[cfg(not(unix))]
 fn ancestor_native_host() -> Option<(String, u32)> {
     None
+}
+
+/// Whether this command talks to the gxserver the Native host at `pid` belongs to: every server
+/// variable this command sets (`GHOSTEX_HOME`, the address, the port) has the host's value.
+///
+/// CDXC:AgentSandbox 2026-12-03 WHY: an agent in a Native session points the CLI at a throwaway
+/// test gxserver by dropping its session variables and setting that server's (`cargo xtask
+/// test-server`'s env.sh). The host lookup then found the agent's own session and sent its token
+/// to the test server, which refused every call. A command set up for another server is not the
+/// session's own; one that only lost the variables (Codex's `inherit = "core"`) sets none of them.
+#[cfg(unix)]
+fn host_shares_server(pid: u32) -> bool {
+    let Some(launch) = crate::accounts::process_launch(i64::from(pid)) else {
+        return false;
+    };
+    [
+        "GHOSTEX_HOME",
+        "GHOSTEX_GXSERVER_BASE_URL",
+        crate::constants::GXSERVER_DEV_LOCAL_API_PORT_ENV,
+    ]
+    .into_iter()
+    .all(|key| {
+        let Some(own) = env::var(key).ok().filter(|value| !value.trim().is_empty()) else {
+            return true;
+        };
+        launch
+            .environment
+            .iter()
+            .any(|(name, value)| name == key && value.trim() == own.trim())
+    })
 }
 
 /// Whether `pid` runs `ghostex acp-host`, read from its own arguments.

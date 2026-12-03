@@ -364,6 +364,9 @@ pub(crate) struct TurnRow {
     /// The harness handed the agent its own background work back (`<task-notification>`): nobody
     /// typed it, so `user` is false and `text` empty.
     pub hand_back: bool,
+    /// Another row nobody typed that starts a turn of its own (a scheduled wake-up, a slash
+    /// command, a Ghostex note): `user` is false and `text` empty.
+    pub wake_up: bool,
 }
 
 /// A lead's message reaches its transcript a moment after the send that marked the link owed.
@@ -390,6 +393,8 @@ pub(crate) fn lead_turn_reply(rows: &[TurnRow], lead_ref: &str, owed_ms: i64) ->
 pub(crate) struct LeadTurn {
     /// The agent's last words after the lead's message, before the user typed anything there.
     pub reply: Option<String>,
+    /// When the transcript says `reply` was written (ms).
+    pub reply_at: Option<i64>,
     /// The user typed a message after the lead's: the session is on the user's own turn now.
     pub user_after: bool,
 }
@@ -436,30 +441,33 @@ pub(crate) fn lead_turn(
         .iter()
         .take_while(|row| !row.user || from_lead(row) || from_own_linked(row))
         .filter(|row| !row.user && !row.text.trim().is_empty())
-        .last()
-        .map(|row| row.text.clone());
+        .last();
     Some(LeadTurn {
-        reply,
+        reply: reply.map(|row| row.text.clone()),
+        reply_at: reply.and_then(|row| row.at),
         user_after: after
             .iter()
             .any(|row| row.user && !from_lead(row) && !from_own_linked(row)),
     })
 }
 
-/// Whether the agent wrote new words after the lead's turn was reported (`reported_ms`) in a turn
-/// its own background work started: after the lead's message (`reported_owed_ms`, the reported
-/// turn's `owedSince`) nobody typed anything, the harness handed a background job back, and the
-/// agent answered after that hand-back and after the report.
+/// Whether the agent wrote new words in a turn its own background work started after the lead's
+/// turn was reported: after the lead's message (`reported_owed_ms`, the reported turn's
+/// `owedSince`) nobody typed anything, and after the reported reply (`reported_ms`, the reply's own
+/// time when the transcript had one, else when the report went out) the harness handed a
+/// background job back and the agent answered it.
 ///
 /// CDXC:LeadLinks 2026-12-03 WHY:
-/// GitHub #985: a linked Claude Code session starts a background agent, says it is waiting and
-/// ends the lead's turn, which is reported. The agent's hand-back (`<task-notification>`) then
-/// starts a new turn with the real answer, and that turn was never reported, since only a turn
-/// the lead's message starts is owed. Nobody typed the hand-back, so it continues the lead's task
-/// (Codex hands back inside the same turn, so it never needed this). The user's own turns still
-/// never reach the lead: anything they type there ends the lead's task. A report from a sub-lead's
-/// own linked session is not a hand-back: the turn it starts is the sub-lead's own, which it sends
-/// on itself (`ghostex agents guide leads`).
+/// GitHub #985: a linked Claude Code session starts a background job, says it is waiting and ends
+/// the lead's turn, which is reported. The job's hand-back (`<task-notification>`) then starts a
+/// new turn with the real answer, and that turn was never reported, since only a turn the lead's
+/// message starts is owed. Nobody typed the hand-back, so it continues the lead's task (Codex hands
+/// back inside the same turn, so it never needed this). Only a hand-back after the reported reply
+/// counts (one inside the reported turn was part of it), and only words written before anything
+/// else starts a turn: the user typing ends the lead's task for good, and a report from a
+/// sub-lead's own linked session, a scheduled wake-up, a slash command or a Ghostex note starts a
+/// turn that is not the lead's (a sub-lead sends its own workers' results on itself, `ghostex
+/// agents guide leads`).
 pub(crate) fn lead_turn_continued(
     rows: &[TurnRow],
     lead_ref: &str,
@@ -486,15 +494,19 @@ pub(crate) fn lead_turn_continued(
     };
     let mut handed_back = false;
     for row in &rows[start + 1..] {
-        if row.user && !from_own_linked(row) {
+        let own_report = from_own_linked(row);
+        if row.user && !own_report {
             return false;
         }
-        handed_back |= row.hand_back;
-        if handed_back
-            && !row.user
-            && !row.text.trim().is_empty()
-            && row.at.is_some_and(|at| at > reported_ms)
-        {
+        // Rows up to the reported reply belong to the turn already reported.
+        if !row.at.is_some_and(|at| at > reported_ms) {
+            continue;
+        }
+        if row.hand_back {
+            handed_back = true;
+        } else if row.wake_up || own_report {
+            handed_back = false;
+        } else if handed_back && !row.user && !row.text.trim().is_empty() {
             return true;
         }
     }

@@ -42,6 +42,9 @@ fn resolve(reference: &str, flags: &Flags) -> CliResult<Value> {
 /// resumes it and its turn still reports), but `agents unlink <its ref>` looked only among the
 /// live sessions and answered "No matching session found", so the link could not be ended.
 fn resolve_linked(reference: &str, flags: &Flags) -> CliResult<Value> {
+    if reference == "self" {
+        return resolve(reference, flags);
+    }
     let flags = identity::inventory_flags(flags, reference)?;
     if names_another_computer(&flags) {
         return Err(CliError::Other(ANOTHER_COMPUTER.into()));

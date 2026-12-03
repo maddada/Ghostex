@@ -172,18 +172,32 @@ fn turn_rows(messages: &[crate::session_chat::SessionChatMessage]) -> Vec<TurnRo
                     text: String::new(),
                     at: message.timestamp,
                     hand_back: true,
+                    wake_up: false,
                 }),
-                SessionChatRole::User if !text.is_empty() && !is_wrapper(&text) => Some(TurnRow {
+                // Another row nobody typed: it starts a turn that is not the lead's
+                // (`lead_turn_continued`). A reminder row starts nothing.
+                SessionChatRole::User if is_wrapper(&text) => {
+                    (!text.starts_with("<system-reminder>")).then_some(TurnRow {
+                        user: false,
+                        text: String::new(),
+                        at: message.timestamp,
+                        hand_back: false,
+                        wake_up: true,
+                    })
+                }
+                SessionChatRole::User if !text.is_empty() => Some(TurnRow {
                     user: true,
                     text: ghostex_gx_chat_core::session::appended_notes::without_notes(&text),
                     at: message.timestamp,
                     hand_back: false,
+                    wake_up: false,
                 }),
                 SessionChatRole::Assistant if !text.is_empty() => Some(TurnRow {
                     user: false,
                     text,
                     at: message.timestamp,
                     hand_back: false,
+                    wake_up: false,
                 }),
                 _ => None,
             }
@@ -215,12 +229,14 @@ struct WatchMemory {
     /// sub-lead's own, the main lead got that later turn's last words instead. The reply found when
     /// the turn first looked finished (after `FINISH_STABILITY_MS`, also while the lead is closed)
     /// is kept until it is delivered.
-    finished_replies: HashMap<SessionKey, (i64, String)>,
+    finished_replies: HashMap<SessionKey, (i64, String, Option<i64>)>,
 }
 
 enum LeadReport {
     Finished {
         message: String,
+        /// When the transcript says the reply was written (ms), when it says.
+        reply_at: Option<i64>,
     },
     Waiting {
         key: String,
@@ -517,21 +533,19 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                     let kept = memory
                         .finished_replies
                         .get(&key)
-                        .filter(|(owed, _)| *owed == owed_ms)
-                        .map(|(_, reply)| reply.clone());
+                        .filter(|(owed, _, _)| *owed == owed_ms)
+                        .map(|(_, reply, reply_at)| (reply.clone(), *reply_at));
                     let reply = kept.or_else(|| {
                         let moved = super::coordinator_remote_runtime::activity_marker_ms(&session)
                             .is_none_or(|at| at + ACTIVITY_SLACK_MS >= owed_ms);
-                        let reply = moved
-                            .then(|| lead_turn_now(&mut memory))
-                            .flatten()
-                            .and_then(|turn| turn.reply)?;
+                        let turn = moved.then(|| lead_turn_now(&mut memory)).flatten()?;
+                        let reply = turn.reply?;
                         memory
                             .finished_replies
-                            .insert(key.clone(), (owed_ms, reply.clone()));
-                        Some(reply)
+                            .insert(key.clone(), (owed_ms, reply.clone(), turn.reply_at));
+                        Some((reply, turn.reply_at))
                     });
-                    reply.map(|message| LeadReport::Finished { message })
+                    reply.map(|(message, reply_at)| LeadReport::Finished { message, reply_at })
                 }
             }
             _ => None,
@@ -585,8 +599,11 @@ fn continued_after_report(
 ) -> Option<String> {
     let reported_owed = link.reported_owed_since.as_deref()?;
     let reported_owed_ms = iso_ms(reported_owed)?;
-    let reported_ms = link.reported_at.as_deref().and_then(iso_ms)?;
-    // Nothing happened in the session since the report.
+    // The reported reply's own time: a fast job can hand back before the report went out.
+    let reported_ms = link
+        .reported_reply_at
+        .or_else(|| link.reported_at.as_deref().and_then(iso_ms))?;
+    // Nothing happened in the session since the reported reply.
     if super::coordinator_remote_runtime::activity_marker_ms(session)
         .is_some_and(|at| at <= reported_ms)
     {
@@ -637,7 +654,7 @@ fn sender_of(
 
 fn report_text(report: &LeadReport, linked_ref: &str) -> String {
     match report {
-        LeadReport::Finished { message } => report_body(
+        LeadReport::Finished { message, .. } => report_body(
             &ThreadReport::Finished {
                 message: Some(message.as_str()),
             },
@@ -713,9 +730,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
                 return;
             }
             let _ = match &report {
-                LeadReport::Finished { .. } | LeadReport::Closed | LeadReport::Ended => {
-                    settle_finished(&db, &key)
+                LeadReport::Finished { reply_at, .. } => {
+                    settle_finished(&db, &key, Some(*reply_at))
                 }
+                LeadReport::Closed | LeadReport::Ended => settle_finished(&db, &key, None),
                 LeadReport::Waiting { key: prompt, .. } => settle_waiting(&db, &key, prompt),
                 LeadReport::Quiet { since, .. } => settle_quiet(&db, &key, *since),
             };
