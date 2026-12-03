@@ -39,7 +39,8 @@ fn placeholder(tab: QuickAccessTab) -> &'static str {
     match tab {
         QuickAccessTab::Commands => "Search commands...",
         QuickAccessTab::RecentProjects => "Search projects...",
-        QuickAccessTab::RecentSessions => "Search sessions...",
+        // The Sessions search also matches what was said in each chat (gxserver's chat search).
+        QuickAccessTab::RecentSessions => "Search sessions and messages...",
         QuickAccessTab::SavedPrompts => "Search saved prompts...",
         QuickAccessTab::Files => "Search files...",
     }

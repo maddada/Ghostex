@@ -70,6 +70,8 @@ pub(super) struct PageGlass {
 /// async-decode flash against the page below.
 pub(super) struct Backdrop {
     pub(super) image: Arc<gpui::RenderImage>,
+    /// The JPEG `image` was decoded from, so an unchanged picture is not decoded again.
+    jpeg: Vec<u8>,
     /// Where the picture lies, in the window's coordinates.
     pub(super) rect: Bounds<Pixels>,
     pub(super) tint: Rgba,
@@ -131,46 +133,52 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// `keep`: the look also goes into the documents the page loads later (a reload, Refresh);
-    /// otherwise only into the current one.
-    fn sync_page_glass(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(surface) = self.surface.clone() else {
-            return;
-        };
+    /// otherwise only into the current one. Before the page exists (the window's first frame,
+    /// `GpuiVisualPageModalWindow::new`) only the window's own backdrop is painted, so the window
+    /// opens on its glass rather than on the flat top colour.
+    pub(super) fn sync_page_glass(
+        &mut self,
+        keep: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let light = crate::app::helpers::chrome_uses_light_appearance();
         let controls_on_left = crate::app::window::round_close_button::close_buttons_on_left();
         let glass = page_glass(window, cx);
-        let jpeg = glass
-            .as_ref()
-            .map(|glass| glass.jpeg.clone())
-            .unwrap_or_default();
-        let picture_same = self.glass.picture.as_ref() == Some(&jpeg);
-        // Page scripts run in the current document and in every one it loads later, in the order
-        // they were added, so a reload ends on the latest of each.
-        if !picture_same {
-            surface.read(cx).add_page_script(&picture_script(&jpeg));
-            self.glass.picture = Some(jpeg);
-        }
-        let look = look_script(
-            if light { "light" } else { "dark" },
-            controls_on_left,
-            glass.as_ref().map(|glass| (glass.rect, glass.tint)),
-            page_zoom_factor(surface.read(cx).zoom_level()),
-        );
-        if keep && self.glass.kept_look.as_ref() != Some(&look) {
-            surface.read(cx).add_page_script(&look);
-            self.glass.kept_look = Some(look.clone());
-            self.glass.shown_look = Some(look);
-        } else if self.glass.shown_look.as_ref() != Some(&look) {
-            surface.update(cx, |surface, _| surface.execute_app_owned_script(&look));
-            self.glass.shown_look = Some(look);
+        if let Some(surface) = self.surface.clone() {
+            let jpeg = glass
+                .as_ref()
+                .map(|glass| glass.jpeg.clone())
+                .unwrap_or_default();
+            // Page scripts run in the current document and in every one it loads later, in the
+            // order they were added, so a reload ends on the latest of each.
+            if self.glass.picture.as_ref() != Some(&jpeg) {
+                surface.read(cx).add_page_script(&picture_script(&jpeg));
+                self.glass.picture = Some(jpeg);
+            }
+            let look = look_script(
+                if light { "light" } else { "dark" },
+                controls_on_left,
+                glass.as_ref().map(|glass| (glass.rect, glass.tint)),
+                page_zoom_factor(surface.read(cx).zoom_level()),
+            );
+            if keep && self.glass.kept_look.as_ref() != Some(&look) {
+                surface.read(cx).add_page_script(&look);
+                self.glass.kept_look = Some(look.clone());
+                self.glass.shown_look = Some(look);
+            } else if self.glass.shown_look.as_ref() != Some(&look) {
+                surface.update(cx, |surface, _| surface.execute_app_owned_script(&look));
+                self.glass.shown_look = Some(look);
+            }
         }
         let backdrop = glass.and_then(|glass| {
             let image = match &self.glass.backdrop {
-                Some(backdrop) if picture_same => backdrop.image.clone(),
+                Some(backdrop) if backdrop.jpeg == glass.jpeg => backdrop.image.clone(),
                 _ => decode_backdrop_image(&glass.jpeg)?,
             };
             Some(Backdrop {
                 image,
+                jpeg: glass.jpeg,
                 rect: glass.rect,
                 tint: glass.tint,
             })

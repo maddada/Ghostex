@@ -1256,8 +1256,8 @@ fn spawn_and_init_claude(
         argv.push("--chrome".to_string());
     }
     let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
-    let prompt_suggestions = suggestions_on
-        && super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(&prog));
+    let prompt_suggestions =
+        suggestions_on && super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(&prog));
     if prompt_suggestions {
         // The value is required: a bare flag takes the next argument as its value.
         argv.push("--prompt-suggestions".to_string());

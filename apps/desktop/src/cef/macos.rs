@@ -332,6 +332,19 @@ pub(super) fn set_native_view_motion_hidden(
     }
 }
 
+/// Makes the page's view see-through (`held`) or opaque again, keeping it shown so Chromium keeps
+/// drawing into it (CDXC:CefRuntime 2026-12-03 in cef/shell/page_first_paint.rs): the same alpha a
+/// panel slide uses, which `CefBrowser` keeps from lifting the other's hold.
+pub(super) fn set_native_view_paint_held(native_view: *mut c_void, held: bool) -> bool {
+    if native_view.is_null() {
+        return false;
+    }
+    unsafe {
+        GhostexGpuiCEFSetNativeViewMotionHidden(native_view, held, 0.0);
+    }
+    true
+}
+
 pub(super) fn focus_native_view(native_view: *mut c_void) -> bool {
     unsafe { GhostexGpuiCEFFocusNativeView(native_view) }
 }

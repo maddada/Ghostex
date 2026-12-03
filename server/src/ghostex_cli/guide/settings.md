@@ -221,7 +221,7 @@ How to use this file:
 - **Browser sleeps after** `autoSleepBrowserIdleMinutes` (number one of 0 | 5 | 10 | 15 | 30 | 60 | 120 | 300; default 10) [power user flag]: Choose when inactive browser panes sleep, or turn Auto Sleep off. Off also keeps the Browser awake when more than three views are open. Power & Sleep's Views auto sleep after sets it too. Option labels: 0 = Off, 5 = 5 minutes, 10 = 10 minutes, 15 = 15 minutes, 30 = 30 minutes, 60 = 1 hour, 120 = 2 hours, 300 = 5 hours.
 ### Web runtime
 
-- **Chromium runtime (CEF)** `webRuntime` (Settings UI row without a settings key; use `ghostex settings open`): Install, reinstall or uninstall the optional web runtime used by the Browser, the VS Code view, website and extension views, and HTML files in Files. It also installs from the first view that needs it.
+- **Chromium runtime (CEF)** `webRuntime` (Settings UI row without a settings key; use `ghostex settings open`): The web runtime (Chromium) behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own; Reinstall downloads a clean copy.
 ### Sign-ins
 
 - **Browser sign-ins** `browserSignins` (Settings UI row without a settings key; use `ghostex settings open`): Sign this window's workspace's Browser out of every site. Each workspace's Browser keeps its own cookies; Settings > Workspaces has the same button for every workspace.

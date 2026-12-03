@@ -401,8 +401,8 @@ view from the strip.
   are not kept after quitting Ghostex. Middle-click or Cmd/Ctrl-click on a web
   link in VS Code opens it where Open links in says (a Browser tab or the system
   browser) without replacing the editor; a remote project's localhost link opens
-  on that computer. The editor and the web runtime (see Browser) are both
-  optional installs; the VS Code view offers each one the first time it opens.
+  on that computer. The editor is an optional install the VS Code view offers
+  the first time it opens; the web runtime (see Browser) installs on its own.
   Once installed, an app update that brings a new version of the editor
   updates it by itself the next time the VS Code view opens (it shows
   Updating VS Code IDE component with its progress), without asking again.
@@ -472,21 +472,20 @@ view from the strip.
   when you switch to it. The agent's browser tools then work in that page: they
   only use pages of the agent's own project (unless the agent names another page),
   and switching tabs by hand never moves the agent onto your tab.
-  The Browser runs on the web runtime (Chromium), an optional one-time install
-  that Ghostex does not need for anything else: until it is installed the
-  Browser, the VS Code view, website and extension views, and HTML, drawing and
-  media files in Files show an Install button instead of the page (or Hide tab
-  to remove the view), and web links and saved Browser actions open in the
-  system browser. Nothing is downloaded until you press Install; once installed,
-  the runtime starts quietly a few seconds after Ghostex opens, so pages open
-  fast. When an app update brings a new version of the runtime, an installed
-  runtime updates by itself in the background after Ghostex opens (web views
-  show Updating web runtime until it is done). Settings > Browser > Web
-  runtime (Chromium runtime (CEF))
-  installs, reinstalls or uninstalls it; the Install button on the first view
-  that needs it does the same. Uninstall while the runtime is running removes
-  it the next time Ghostex starts (Keep installed undoes that until then); on
-  Windows a Reinstall while it runs is done at the next start too. If the
+  The Browser runs on the web runtime (Chromium), which Ghostex needs and
+  installs on its own: when it is missing (the first launch, or an app update
+  that needs a new Chromium version) it downloads in the background right after
+  Ghostex opens, with nothing to press. Until it is in, the Browser, the VS Code
+  view, website and extension views, Live pages and HTML, drawing and media
+  files in Files say "The browser component is loading…" and show the page once
+  it is ready, and web links and saved Browser actions open in the system
+  browser. A download that fails (offline, for example) is tried again quietly
+  a little later and at the next launch. It is kept apart from the app, so an
+  app update does not download it again unless it needs a new Chromium version.
+  Once installed, the runtime starts quietly a few seconds after Ghostex opens,
+  so pages open fast. Settings > Browser > Web runtime (Chromium runtime (CEF))
+  shows its state and Reinstall, which downloads a clean copy; on Windows a
+  Reinstall while it runs is done at the next start. If the
   runtime does not start, the view says why: Retry downloads a clean copy and
   starts it, Details shows the exact reason, and a notice without Retry
   (Browser features unavailable) says what to do and needs Ghostex restarted.

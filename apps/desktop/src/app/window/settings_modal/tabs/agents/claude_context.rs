@@ -47,7 +47,11 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
 
 impl AgentsTab {
     /// The Chat group's row: Suggested prompts.
-    pub(super) fn claude_chat_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn claude_chat_row(
+        &mut self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let values = self.store.read(cx).values();
         toggle_field(
             self,
