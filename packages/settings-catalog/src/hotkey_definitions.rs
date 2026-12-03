@@ -289,16 +289,16 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("toggleVoiceAgent")), ("kind", J::Str("toggleVoiceAgent"))]),
     },
     // CDXC:AgentProviders 2026-12-03 DECISION:
-    // User (Q5864 "keys"): Cmd+U opens the Usage window and closes it again, as the other agent
-    // GUI's Usage page does; Commands lists it as Open Usage (the options page: "in Commands as
-    // Open Usage"). Ctrl+U is the terminal's erase-line on Windows and Linux, so there it is
-    // Ctrl+Alt+U. SEE-ALSO: apps/desktop/src/app/window/usage_window/.
+    // User (Q5951 "No shortcut by default" for the Usage window): the action has no key until the
+    // user sets one in Hotkeys; once set it opens the Usage window and closes it again. Commands
+    // lists it as Open Usage (Q5864 options page: "in Commands as Open Usage").
+    // SEE-ALSO: apps/desktop/src/app/window/usage_window/.
     HotkeyDefinition {
         id: "toggleUsageWindow",
         title: "Open Usage",
         description: "Open the Usage window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to close the window.",
-        default_key: "cmd+u",
-        windows_linux_default_key: Some("ctrl+alt+u"),
+        default_key: "",
+        windows_linux_default_key: None,
         alternate_default_keys: &[],
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("toggleUsageWindow")), ("kind", J::Str("toggleUsageWindow"))]),

@@ -9073,9 +9073,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   connected computer together. Open it with the line chart at the rail's foot
   (third from the bottom, over the Account usage switch; pinned by default, unpin
   it from its right-click menu and pin it again from ⋯), **Open Usage** in
-  Commands, or Cmd+U (Ctrl+Alt+U on Windows and Linux); the same opens and closes
-  it. Pick Today (by hour), 7, 30 or 90 days on the left, and Cost, Tokens or
-  Limits at the top (keys C, T and L). Cost is what the same tokens would cost at
+  Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
+  default); the same opens and closes it. Pick Today (by hour), 7, 30 or 90 days
+  on the left, and Cost, Tokens or Limits at the top (keys C, T and L). Cost is what the same tokens would cost at
   the public API prices, also on a subscription. It shows the total and sessions,
   a row per agent and per computer, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a

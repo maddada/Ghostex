@@ -939,7 +939,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("openCommandsPanel", J::Str("cmd+j")),
             ("openCommandsPanelSecondKey", J::Str("shift+escape")),
             ("openSettings", J::Str("cmd+,")),
-            ("toggleUsageWindow", J::Str("cmd+u")),
+            ("toggleUsageWindow", J::Str("")),
             ("openExtensions", J::Str("")),
             ("openGhostexHelp", J::Str("")),
             ("toggleScreenshotMode", J::Str("")),

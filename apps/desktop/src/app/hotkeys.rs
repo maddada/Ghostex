@@ -278,7 +278,7 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("openCommandsPanel", "cmd+j"),
     ("openCommandsPanelSecondKey", "shift+escape"),
     ("openSettings", "cmd+,"),
-    ("toggleUsageWindow", "cmd+u"),
+    ("toggleUsageWindow", ""),
     ("openExtensions", ""),
     ("openGhostexHelp", ""),
     ("toggleScreenshotMode", ""),

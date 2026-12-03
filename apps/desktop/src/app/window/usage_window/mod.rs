@@ -1,6 +1,6 @@
 //! The Usage window: Claude and Codex usage from every connected computer, in tokens or in cost at
 //! API prices, with the accounts' limits. Opened from the rail's Usage button, Commands (Open
-//! Usage) and its hotkey (Cmd+U); the same three close it again.
+//! Usage) and its hotkey (none by default, Q5951); the same three close it again.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
 //! User (Q5826 "window"): "See the one in [the other agent GUI] we need a button in the rail to show
@@ -11,7 +11,8 @@
 //! filters), "totals" (processed tokens, cached and uncached input, output, cache savings, and
 //! cost or tokens by type), "breakdown" (by model, day or computer), "limits" (the Limits view),
 //! "model details" (a model's card on click), "own prices" (prices for a model the list lacks),
-//! "keys" (Cmd+U opens and closes it; C, T and L switch Cost, Tokens and Limits). Q5865 "same
+//! "keys" (C, T and L switch Cost, Tokens and Limits; Q5951 "No shortcut by default" left the
+//! window's own hotkey unset until the user picks one in Hotkeys). Q5865 "same
 //! window": with CLIProxyAPI the same window opens; the hub's accounts show under Limits.
 //! SEE-ALSO: server/src/accounts/usage_summary.rs (each computer's numbers),
 //! server/src/accounts/usage_prices.rs (API prices and the user's own), sidebar_rail (the button).
@@ -478,7 +479,7 @@ impl GhostexGpuiApp {
     }
 
     /// The rail's Usage button, Open Usage in Commands and the Usage hotkey: opens the window, or
-    /// closes it when it is open (Q5864 "keys": Cmd+U opens and closes it).
+    /// closes it when it is open.
     pub(crate) fn toggle_usage_window(&mut self, cx: &mut Context<Self>) {
         if let Some(handle) = self.usage_window.window.take() {
             set_own_glass_window(handle.window_id(), false);
