@@ -19,15 +19,15 @@ use crate::composer::trigger::{
     TriggerKind,
 };
 use crate::transcript::session_mentions::{
-    choice_detail, choice_mention, filter_session_choices, SessionChoice, HERE_SECTION,
+    choice_detail, choice_mention, choices_span_computers, filter_session_choices, SessionChoice,
 };
 
 /// The heading above the composer's `@` file list.
 pub const FILE_SUGGESTION_HEADING: &str = "Project files";
 
-/// The heading above the composer's `+` session list when it starts with this project's agents;
-/// the other sections are headed by their computer's name (`session_choices`).
-pub const SESSION_SUGGESTION_HEADING: &str = HERE_SECTION;
+/// The heading above the composer's `+` session list, one list with no sections
+/// (CDXC:SessionChat 2026-12-03 on `session_choices`).
+pub const SESSION_SUGGESTION_HEADING: &str = "Agents";
 
 /// The heading above the custom and plugin commands (`commands/<name>.md`) in the `/` and `$` lists.
 pub const CUSTOM_COMMANDS_HEADING: &str = "Custom commands";
@@ -39,7 +39,7 @@ pub enum SuggestionKind {
     Slash,
     Skill,
     File,
-    /// The `+` list of agent sessions: this project's, then every other one by computer.
+    /// The `+` list of agent sessions, the closest match first.
     Session,
     /// The `#M` list of the user's earlier messages in this chat (`message_numbers.rs`).
     Message,
@@ -76,9 +76,16 @@ pub struct SuggestionRow {
     pub working: bool,
     /// A section heading drawn above this row, on the first row of every section after the first
     /// (whose heading is the popup's own `heading`): the `/` list's skills, custom commands and
-    /// built-in commands; the `+` list's computers.
+    /// built-in commands, the `*` list's tabs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
+    /// A `+` row's computer, by its gxserver id, whose icon ends the row; set only while the list
+    /// holds sessions of more than one computer (CDXC:SessionChat 2026-12-03 on `session_choices`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    /// That computer's name, the icon's tooltip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
 }
 
 /// The popup as the renderer draws it, or absent when no list is open.
@@ -125,8 +132,8 @@ pub struct SuggestionSources {
     /// `None` until a read has answered.
     pub files: Option<Vec<String>>,
     pub files_loading: bool,
-    /// The `+` list: this project's other agent sessions, then every other reachable one, by
-    /// computer, newest first (`session_choices`).
+    /// The `+` list: every reachable agent session but this chat's, newest first
+    /// (`session_choices`).
     pub sessions: Vec<SessionChoice>,
     /// The `#M` list: this chat's numbered messages that are loaded, newest first.
     pub messages: Vec<crate::transcript::message_numbers::MessageChoice>,
@@ -639,9 +646,10 @@ pub fn suggestion_popup(
     let (section_heading, row_sections) = match kind {
         SuggestionKind::Slash => sections(&slash, sources),
         SuggestionKind::Skill => sections(&skill_rows, sources),
-        SuggestionKind::Session => session_sections(&matches.session_matches),
         SuggestionKind::Boost => boost_sections(&matches.boost_matches),
-        SuggestionKind::File | SuggestionKind::Message => (None, Vec::new()),
+        SuggestionKind::Session | SuggestionKind::File | SuggestionKind::Message => {
+            (None, Vec::new())
+        }
     };
     let row_label = |row: &SlashRow| match row {
         SlashRow::Skill(skill) => (format!("/{}", skill.name), skill_detail(skill)),
@@ -685,6 +693,7 @@ pub fn suggestion_popup(
             .get(row_index)
             .filter(|_| kind == SuggestionKind::Session)
     };
+    let marked = choices_span_computers(&sources.sessions);
     let count = rows.len();
     let selected = index.min(count.saturating_sub(1));
     let send_on_enter = kind == SuggestionKind::Slash
@@ -713,6 +722,8 @@ pub fn suggestion_popup(
                         .is_some_and(|choice| choice.coordinator && choice.main_coordinator),
                     working: choice(row_index).is_some_and(|choice| choice.working),
                     section: row_sections.get(row_index).cloned().flatten(),
+                    server_id: choice(row_index).and_then(|choice| row_server(choice, marked)),
+                    computer: choice(row_index).and_then(|choice| row_computer(choice, marked)),
                 }
             })
             .collect(),
@@ -723,9 +734,7 @@ pub fn suggestion_popup(
                 section_heading.unwrap_or_else(|| skills_heading(sources))
             }
             SuggestionKind::File => FILE_SUGGESTION_HEADING.to_string(),
-            SuggestionKind::Session => {
-                section_heading.unwrap_or_else(|| SESSION_SUGGESTION_HEADING.to_string())
-            }
+            SuggestionKind::Session => SESSION_SUGGESTION_HEADING.to_string(),
             SuggestionKind::Message => MESSAGE_SUGGESTION_HEADING.to_string(),
             SuggestionKind::Boost => section_heading
                 .map(|tab| format!("{BOOST_SUGGESTION_HEADING} \u{b7} {tab}"))
@@ -793,24 +802,15 @@ fn boost_sections(choices: &[(String, String, String)]) -> (Option<String>, Vec<
     (first, out)
 }
 
-/// The `+` list's heading (its first row's section) and the heading each later section's first row
-/// carries.
-fn session_sections(choices: &[SessionChoice]) -> (Option<String>, Vec<Option<String>>) {
-    let heading = choices
-        .first()
-        .map(|choice| choice.section.clone())
-        .filter(|section| !section.is_empty());
-    let rows = choices
-        .iter()
-        .enumerate()
-        .map(|(index, choice)| {
-            (index > 0
-                && choices[index - 1].section != choice.section
-                && !choice.section.is_empty())
-            .then(|| choice.section.clone())
-        })
-        .collect();
-    (heading, rows)
+/// A `+` row's computer for its icon, while the list spans computers.
+fn row_server(choice: &SessionChoice, marked: bool) -> Option<String> {
+    (marked && !choice.server_id.is_empty()).then(|| choice.server_id.clone())
+}
+
+/// A `+` row's computer name for its icon's tooltip, while the list spans computers.
+fn row_computer(choice: &SessionChoice, marked: bool) -> Option<String> {
+    (marked && !choice.server_id.is_empty() && !choice.computer.is_empty())
+        .then(|| choice.computer.clone())
 }
 
 /// The replacement a pick writes, or `None` when the row cannot complete.
@@ -902,6 +902,8 @@ pub fn reply_mention_popup(
                         main_coordinator: false,
                         working: false,
                         section: row_sections.get(index).cloned().flatten(),
+                        server_id: None,
+                        computer: None,
                     }
                 })
                 .collect();
@@ -921,7 +923,7 @@ pub fn reply_mention_popup(
             if session_matches.is_empty() {
                 return None;
             }
-            let (section_heading, row_sections) = session_sections(&session_matches);
+            let marked = choices_span_computers(&sources.sessions);
             let count = session_matches.len();
             let rows = session_matches
                 .into_iter()
@@ -929,6 +931,8 @@ pub fn reply_mention_popup(
                 .map(|(index, choice)| {
                     let (round_top, round_bottom) = suggestion_row_corners(index, count);
                     let detail = choice_detail(&choice);
+                    let server_id = row_server(&choice, marked);
+                    let computer = row_computer(&choice, marked);
                     SuggestionRow {
                         label: choice.title,
                         detail,
@@ -938,14 +942,16 @@ pub fn reply_mention_popup(
                         coordinator: choice.coordinator,
                         main_coordinator: choice.coordinator && choice.main_coordinator,
                         working: choice.working,
-                        section: row_sections.get(index).cloned().flatten(),
+                        section: None,
+                        server_id,
+                        computer,
                     }
                 })
                 .collect();
             Some(ReplyMentionPopup {
                 kind: SuggestionKind::Session,
                 trigger_start: trigger.start,
-                heading: section_heading.unwrap_or_else(|| SESSION_SUGGESTION_HEADING.to_string()),
+                heading: SESSION_SUGGESTION_HEADING.to_string(),
                 rows,
                 status: None,
                 loading: false,
@@ -990,6 +996,8 @@ pub fn reply_mention_popup(
                         main_coordinator: false,
                         working: false,
                         section: row_sections.get(index).cloned().flatten(),
+                        server_id: None,
+                        computer: None,
                     }
                 })
                 .collect();
@@ -1113,19 +1121,20 @@ mod session_picker_tests {
     }
 
     #[test]
-    fn the_session_list_heads_each_computer_after_this_project() {
-        let row = |title: &str, section: &str| SessionChoice {
+    fn the_session_list_is_one_list_ending_each_row_with_its_computer() {
+        let row = |title: &str, server: &str, computer: &str| SessionChoice {
             title: title.to_string(),
-            global_ref: format!("S1:P1:{title}"),
-            section: section.to_string(),
+            global_ref: format!("{server}:P1:{title}"),
+            server_id: server.to_string(),
+            computer: computer.to_string(),
             ..SessionChoice::default()
         };
         let sources = SuggestionSources {
             sessions: vec![
-                row("Fix login", SESSION_SUGGESTION_HEADING),
-                row("Big Chungus", "Studio"),
-                row("Arch Chungus", "Omarchy"),
-                row("Win Chungus", "Omarchy"),
+                row("Fix login", "S1", "Studio"),
+                row("Big Chungus", "S1", "Studio"),
+                row("Arch Chungus", "S2", "Omarchy"),
+                row("Win Chungus", "S3", "Win"),
             ],
             ..SuggestionSources::default()
         };
@@ -1139,19 +1148,21 @@ mod session_picker_tests {
             );
             suggestion_popup(&matches, &sources, draft, 0).expect("the list")
         };
-        let sections = |popup: &SuggestionPopup| -> Vec<Option<String>> {
-            popup.rows.iter().map(|row| row.section.clone()).collect()
-        };
         let all = open("+");
         assert_eq!(all.heading, SESSION_SUGGESTION_HEADING);
-        assert_eq!(
-            sections(&all),
-            vec![None, Some("Studio".into()), Some("Omarchy".into()), None]
-        );
-        // A query whose matches are all elsewhere heads the list with their computer.
+        assert!(all.rows.iter().all(|row| row.section.is_none()));
+        assert_eq!(all.rows[2].server_id.as_deref(), Some("S2"));
+        assert_eq!(all.rows[2].computer.as_deref(), Some("Omarchy"));
         let chungus = open("+chungus");
-        assert_eq!(chungus.heading, "Studio");
-        assert_eq!(sections(&chungus), vec![None, Some("Omarchy".into()), None]);
+        assert_eq!(chungus.heading, SESSION_SUGGESTION_HEADING);
+        assert_eq!(
+            chungus
+                .rows
+                .iter()
+                .map(|row| row.label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Big Chungus", "Arch Chungus", "Win Chungus"]
+        );
     }
 
     #[test]
