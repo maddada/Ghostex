@@ -530,6 +530,24 @@ pub fn begin_pairing(
     */
     let repository = RemotePairingRepository::new(db);
     let secret_hash = hash_remote_pairing_secret(&params.secret);
+    /*
+    CDXC:ServerLinks 2026-12-03 DECISION:
+    User (after pairing a fresh headless Linux server took 30 minutes): "`ghostex computers add` preflight: check whether the target has an owner before asking for an approval that can't succeed, and suggest the app route straight away." A server link is let in only by an Approve on one of this computer's owner devices (`link_approval` in server_links.rs), and a computer with no owner device has none, so its card could only be refused after the click. It is refused here instead, before any card, with the words that say what to do (`no_owner_refusal`). Only a caller holding a live code hears it, and the code is not spent, so the same code still works in Connect a Computer.
+    */
+    if params.server_link.is_some() && !security.has_owner_device() {
+        let holds_code =
+            pairing_runtime.holds_bound_secret(&secret_hash, &device_key.public_key, now_ms())
+                || repository
+                    .find_valid_secret(&secret_hash, &now_iso())?
+                    .is_some();
+        if !holds_code {
+            return Err(PairDeviceError::CodeExpired);
+        }
+        let here = read_remote_access_identity()?.computer_name;
+        return Err(PairDeviceError::BadRequest(
+            super::server_links::no_owner_refusal(&here, &params.device_name),
+        ));
+    }
     // A code made for one server's device key only (CDXC:ServerLinks 2026-11-19 DECISION in
     // pairing_code.rs): spent here by that key; any other key hears what an unknown code hears.
     match pairing_runtime.take_bound_secret(&secret_hash, &device_key.public_key, now_ms()) {
@@ -1050,9 +1068,19 @@ pub fn pairing_status(
         == Some(Principal::LocalAgent.kind());
     // Whether a server link may come in through this approval: one of the owner's own devices,
     // whose card worded it as a link (CDXC:ServerLinks 2026-11-19 in server_links.rs).
-    let link_verdict: Result<(), &'static str> = match request.as_ref() {
-        Some(request) => super::server_links::link_approval(request),
-        None => Err("The approval could not be read."),
+    let here = super::probe_cache::cached_remote_access_identity()
+        .map(|identity| identity.computer_name)
+        .unwrap_or_else(|_| crate::connected_computers::this_computer_name());
+    let link_verdict: Result<(), String> = match request.as_ref() {
+        Some(request) => super::server_links::link_approval(
+            request,
+            &super::server_links::LinkSides {
+                here: &here,
+                asking: &pending.name,
+                here_has_owner: context.security.has_owner_device(),
+            },
+        ),
+        None => Err("The approval could not be read.".to_string()),
     };
     let status = request.map(|request| request.status);
     match status {
@@ -1119,7 +1147,7 @@ pub fn pairing_status(
                         .and_then(Value::as_str)
                     {
                         let verdict = if tunnel_only {
-                            Err("It was approved in a terminal, so the computers were not linked. Approve it in the app or on your phone to link them.")
+                            Err(super::server_links::terminal_approval_refusal(&here))
                         } else {
                             link_verdict
                         };
@@ -1128,7 +1156,7 @@ pub fn pairing_status(
                             &mut answer,
                             server_id,
                             &pending,
-                            verdict,
+                            verdict.as_ref().map(|_| ()).map_err(String::as_str),
                         );
                         // Not let in as a link: the pairing it made goes too, so no row is left
                         // that nothing uses (review of #674, finding 12).

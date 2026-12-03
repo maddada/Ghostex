@@ -75,6 +75,12 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
         "Approve only if it shows these words: {}",
         words(started.get("words"))
     );
+    // This computer has no owner yet, so the link back can't be approved here (gxserver words
+    // it, CDXC:ServerLinks 2026-12-03 at `no_owner_refusal`): said now, not after the approval.
+    let link_back_blocked = text(&started, "linkBackBlocked").to_string();
+    if !link_back_blocked.is_empty() {
+        println!("Only one way for now: agents here can use {other} once you approve, but {other} can't link back. {link_back_blocked}");
+    }
     if parsed.flags.truthy("noWait") {
         return Ok(());
     }
@@ -89,7 +95,7 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
             .find(|row| text(row, "serverId") == server_id)
         else {
             return Err(CliError::Other(format!(
-                "The link with {other} is gone. Run ghostex computers add again with a new code."
+                "The link with {other} was removed on {here} before it was approved (ghostex computers remove --force, or Remove in Settings › Remote), so its code no longer works. Run ghostex computers add again with a new code."
             )));
         };
         match text(&row, "state") {
@@ -111,6 +117,11 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
                 return Ok(());
             }
             if let Some(reverse) = row.get("reverse").filter(|reverse| !reverse.is_null()) {
+                // Nothing more happens until this computer has an owner: said above already.
+                if flag(reverse, "waitsForOwner") {
+                    println!("Linked one way: agents on {here} can use {other}. {other} links back once {here} has an owner.");
+                    return Ok(());
+                }
                 let error = text(reverse, "error");
                 let reverse_words = words(reverse.get("words"));
                 let said = format!("{error}{reverse_words}");
@@ -167,14 +178,61 @@ fn pick(wanted: &str) -> CliResult<Value> {
     }
 }
 
-/// `ghostex computers remove <name>`.
+/// What a server link row still waits for an approval on, in words: its own pairing, or the
+/// other computer's ask to link back. `None` when nothing waits.
+fn waiting_approval(row: &Value) -> Option<String> {
+    let name = text(row, "name");
+    if text(row, "state") == "pairing" {
+        return Some(format!(
+            "The link with {name} is still waiting for your approval (words: {})",
+            words(row.get("words"))
+        ));
+    }
+    let reverse = row.get("reverse").filter(|reverse| !reverse.is_null())?;
+    let reverse_words = words(reverse.get("words"));
+    // An ask to link back waits for its approval as long as any pairing does.
+    let asked_at_ms = reverse
+        .get("askedAtMs")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let still_waits = crate::security::now_ms() < asked_at_ms + FOLLOW_FOR.as_millis() as u64;
+    (!flag(row, "incoming")
+        && text(reverse, "error").is_empty()
+        && !reverse_words.is_empty()
+        && still_waits)
+        .then(|| {
+            format!(
+                "{name} is still waiting for your approval to link back (words: {reverse_words})"
+            )
+        })
+}
+
+/*
+CDXC:ServerLinks 2026-12-03 DECISION:
+User: "`ghostex computers remove` cancelled an in-flight pairing and expired the code the user had just pasted ('The link with orc is gone'). Don't cancel pending requests silently; warn or require a flag." A link that still waits for an approval (its own pairing, or the other computer's ask to link back) is removed only with `--force`, the flag `ghostex cloud delete` and `ghostex agents switch-account` use for "do it although something is still in flight"; without it nothing is removed and the refusal says what waits and how to cancel it. A link that is linked or ended is removed as before. The app's Remove button in Settings › Remote is a click on that row and is unchanged.
+*/
+/// `ghostex computers remove <name> [--force]`.
 pub(crate) fn remove(args: &[String]) -> CliResult<()> {
-    let Some(wanted) = parse_args(args).rest.first().cloned() else {
+    let parsed = parse_args(args);
+    // `--force <name>` reads the name as the flag's value, so it is taken from there too.
+    let forced_name = parsed
+        .flags
+        .text("force")
+        .filter(|value| value != "true" && !value.is_empty());
+    let force = parsed.flags.truthy("force");
+    let Some(wanted) = parsed.rest.first().cloned().or(forced_name) else {
         return Err(CliError::Other(
-            "Usage: ghostex computers remove <name>".to_string(),
+            "Usage: ghostex computers remove <name> [--force]".to_string(),
         ));
     };
     let row = pick(&wanted)?;
+    if !force {
+        if let Some(waiting) = waiting_approval(&row) {
+            return Err(CliError::Other(format!(
+                "{waiting}. Removing it now cancels that pairing and its code stops working, so nothing was removed. Approve or deny it first, or run ghostex computers remove {wanted} --force to cancel it."
+            )));
+        }
+    }
     let answer = call(json!({ "op": "remove", "serverId": text(&row, "serverId") }))?;
     let name = text(&row, "name");
     if flag(&answer, "told") || !flag(&row, "outgoing") {
