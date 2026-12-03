@@ -301,15 +301,14 @@ pub(crate) async fn run_registered_worktree_setup_command(
     // The same for a trusted project file (server/src/project_file.rs), read in the new worktree.
     let worktree_path = projects
         .iter()
-        .find(|candidate| candidate.get("projectId").and_then(Value::as_str) == Some(project_id.as_str()))
+        .find(|candidate| {
+            candidate.get("projectId").and_then(Value::as_str) == Some(project_id.as_str())
+        })
         .and_then(|project| project.get("path"))
         .and_then(Value::as_str)
         .map(std::path::PathBuf::from);
-    if crate::project_file::resolve_worktree_setup(
-        setup_project.as_ref(),
-        worktree_path.as_deref(),
-    )
-    .is_none()
+    if crate::project_file::resolve_worktree_setup(setup_project.as_ref(), worktree_path.as_deref())
+        .is_none()
     {
         return Ok(());
     }
