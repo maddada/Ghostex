@@ -675,6 +675,28 @@ pub(super) fn log_resize_diagnostic(
 ) {
 }
 
+/// Makes the page's host window see-through (`held`) or opaque again, keeping it shown so Chromium
+/// keeps drawing into it (CDXC:CefRuntime 2026-12-03 in cef/shell/page_first_paint.rs). The host
+/// becomes a layered window if `ensure_child_composited_by_dwm` did not already make it one, and
+/// at zero alpha DWM leaves it out, the host's own background fill and Chromium's first frames
+/// included.
+pub(super) fn set_native_view_paint_held(native_view: *mut c_void, held: bool) -> bool {
+    let hwnd: HWND = native_view.cast();
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if style & WS_EX_LAYERED == 0 {
+            if !held {
+                return true;
+            }
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | WS_EX_LAYERED) as isize);
+        }
+        SetLayeredWindowAttributes(hwnd, 0, if held { 0 } else { 255 }, LWA_ALPHA) != 0
+    }
+}
+
 /// A panel slide only needs the page out of sight for its few frames; it comes back without a fade.
 pub(super) fn set_native_view_motion_hidden(
     native_view: *mut c_void,

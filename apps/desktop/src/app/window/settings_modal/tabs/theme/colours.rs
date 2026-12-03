@@ -830,15 +830,44 @@ pub(crate) fn strength_from_settings(values: &SettingsValues) -> (Option<f64>, f
     (exact, nearest)
 }
 
-/// `LIGHT_PRESET_FOR_DARK` / `DARK_PRESET_FOR_LIGHT`: the matching colour in the other appearance
-/// (Black and White swap; every other colour keeps its id).
-pub(crate) fn paired_preset(from_dark: bool, preset: &str) -> Option<String> {
-    Some(match (from_dark, preset) {
-        (_, "custom") => return None,
-        (true, "black") => "white".to_string(),
-        (false, "white") => "black".to_string(),
-        (_, other) => other.to_string(),
-    })
+/// `strength_patch` for one setup only (`light` for the Light setup): its sidebar and work area
+/// tints, keeping its own work-area gap. The other setup's tints stay (CDXC:Theming 2026-12-03 in
+/// the settings catalog's setups.rs).
+pub(crate) fn strength_patch_in(
+    strength: f64,
+    values: &SettingsValues,
+    light: bool,
+) -> Map<String, Value> {
+    let suffix = if light { "Light" } else { "Dark" };
+    strength_patch(strength, strength_gaps(values))
+        .into_iter()
+        .filter(|(key, _)| key.ends_with(suffix))
+        .collect()
+}
+
+/// `strength_from_settings` for one setup only (`light` for the Light setup).
+pub(crate) fn strength_from_settings_in(
+    values: &SettingsValues,
+    light: bool,
+) -> (Option<f64>, f64) {
+    let (sidebar_key, at_default) = if light {
+        ("windowGlassSidebarOpacityLight", SIDEBAR_AT_DEFAULT_LIGHT)
+    } else {
+        ("windowGlassSidebarOpacityDark", SIDEBAR_AT_DEFAULT_DARK)
+    };
+    let sidebar = values.f64(sidebar_key);
+    let raw = if sidebar >= at_default {
+        ((100.0 - sidebar) * STRENGTH_DEFAULT) / (100.0 - at_default)
+    } else {
+        STRENGTH_MAX - (sidebar * (STRENGTH_MAX - STRENGTH_DEFAULT)) / at_default
+    };
+    let nearest = ((raw / STRENGTH_STEP).round() * STRENGTH_STEP).clamp(STRENGTH_MIN, STRENGTH_MAX);
+    let patch = strength_patch_in(nearest, values, light);
+    let exact = patch
+        .iter()
+        .all(|(key, value)| value.as_f64() == Some(values.f64(key)))
+        .then_some(nearest);
+    (exact, nearest)
 }
 
 /// `#rrggbb` of a colour (for the swatch cache key).

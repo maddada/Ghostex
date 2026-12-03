@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 /// settings, Claude's and Codex's included, which Ghostex no longer writes (CDXC:AgentHooks in
 /// server/src/agent_hooks/hook_free.rs); it now says which agents are followed from their own
 /// transcripts and where a helper goes for the rest.
-const INTEGRATION_LEAD: &str = "Ghostex follows most agents from their own transcripts, built in. A few, like Cursor Agent, need a small Ghostex helper in their own settings.";
+const INTEGRATION_LEAD: &str = "Ghostex follows most agents from their own transcripts, built in. A few, like Grok Build, need a small Ghostex helper in their own settings.";
 const INTEGRATION_TERMS: [(&str, &str); 4] = [
     (
         "Built in",
@@ -29,7 +29,7 @@ const INTEGRATION_TERMS: [(&str, &str); 4] = [
     ),
     (
         "Helper",
-        "A small Ghostex helper in the settings of agents like Cursor Agent.",
+        "A small Ghostex helper in the settings of agents like Grok Build.",
     ),
     (
         "What you get",
@@ -55,13 +55,17 @@ const COMPUTER_USE_TERMS: [(&str, &str); 3] = [
 const INTEGRATION_SESSIONS: [(&str, &str, &str); 3] = [
     ("claude", "claude", "refactor-auth"),
     ("codex", "codex", "port-tests"),
-    ("cursor", "cursor-agent", "css-tokens"),
+    ("grok", "grok", "css-tokens"),
 ];
 /// Shown until detection answers: how Ghostex follows the three agents most people have.
 const DEFAULT_FOLLOWING: [(&str, &str, Option<&str>); 3] = [
     ("claude", "Claude Code", None),
     ("codex", "Codex", None),
-    ("cursor", "Cursor Agent", Some("~/.cursor/hooks.json")),
+    (
+        "grok",
+        "Grok Build",
+        Some("~/.grok/hooks/ghostex-session.json"),
+    ),
 ];
 const CURSOR_PATH: [(f32, f32); 6] = [
     (500.0, 230.0),

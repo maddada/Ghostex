@@ -325,6 +325,8 @@ impl GpuiVisualPageModalWindow {
             _flush_draft: flush_draft,
         };
         modal.watch_page_source(cx);
+        // The window opens on its glass; the page, made on a later frame, appears on it.
+        modal.sync_page_glass(false, window, cx);
         modal
     }
 
@@ -562,11 +564,13 @@ impl GpuiVisualPageModalWindow {
                     parent,
                     self.page_url.clone(),
                     VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
-                    // Until the page paints, the top colour of its dusk or dawn, which the header
-                    // above it paints too.
+                    // The colour the browser starts from, unseen while the page is held until its
+                    // first paint (`hold_until_first_paint` below); where it cannot be held
+                    // (Linux), the top colour of the page's dusk or dawn.
                     0xff00_0000 | page_top,
                     false,
-                    gpui::rgb(page_top).into(),
+                    // Nothing under the page's view: the window's own backdrop shows there.
+                    gpui::transparent_black(),
                     None,
                     false,
                     Some(popup_open_handler),
@@ -584,6 +588,9 @@ impl GpuiVisualPageModalWindow {
         open_timing::mark("pageCreated");
         match created {
             Ok(surface) => {
+                // CDXC:SessionChat 2026-12-03 WHY:
+                // On Windows a Live page window showed a flat grey box over its glass for about half a second before the page (reported 2026-12-03): the browser's view was on screen in its default background colour until the page's first frame, over a surface filled with the same colour. The view is now held see-through until the page has painted (cef/shell/page_first_paint.rs) and the surface fills nothing, so the window's backdrop (`glass.rs`, from its first frame on) shows until the page appears on it.
+                CefSurface::hold_until_first_paint(&surface, cx);
                 surface.read(cx).add_page_script(page::PAGE_SCRIPT);
                 report_page_presses(&surface, window, cx);
                 // Dictate starts only while this window is shown and the active one.

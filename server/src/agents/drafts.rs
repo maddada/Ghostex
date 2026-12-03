@@ -448,6 +448,8 @@ pub(crate) fn switch_draft_agent(
     }
     let was_draft = session_is_draft(&session);
     let agent_id = read_required_text(params.get("agentId"), "agentId")?;
+    // A draft can't be switched to Cursor CLI, which is no longer offered (agents/retired.rs).
+    super::retired::refuse_new_session(Some(&agent_id))?;
     let previous_agent_id = read_text_value(&session, "agentId");
     if previous_agent_id
         .as_deref()

@@ -402,8 +402,13 @@ pub fn theme_contrast_points(object: &Map<String, Value>, key: &str) -> f64 {
     }
 }
 
-pub fn theme_contrast_offset(object: &Map<String, Value>) -> f64 {
-    theme_contrast_points(object, "themeSidebarContrast")
+/// The sidebar's Colourfulness in contrast points, the `light` setup's or the dark one's
+/// (`themeSidebarContrastLight` or `themeSidebarContrast`, CDXC:Theming 2026-12-03 in setups.rs).
+pub fn theme_contrast_offset(object: &Map<String, Value>, light: bool) -> f64 {
+    theme_contrast_points(
+        object,
+        crate::setups::setup_key("themeSidebarContrast", light),
+    )
 }
 
 /// How far one area's Colourfulness sits past Vivid toward Full (0 to 1). Depth reads the same
@@ -449,8 +454,11 @@ pub fn sidebar_titlebar_light_background_toward_full(
 
 /// How far the work area's contrast sits from the sidebar's, applied on top of whatever the
 /// sidebar resolved to (a preset shifted by the sidebar contrast, or a Custom theme's own slider).
-pub fn work_area_contrast_delta(object: &Map<String, Value>) -> f64 {
-    theme_contrast_points(object, "themeWorkAreaContrast") - theme_contrast_offset(object)
+pub fn work_area_contrast_delta(object: &Map<String, Value>, light: bool) -> f64 {
+    theme_contrast_points(
+        object,
+        crate::setups::setup_key("themeWorkAreaContrast", light),
+    ) - theme_contrast_offset(object, light)
 }
 
 /// Mirror of `resolveDarkChromeControls` plus the preset migration in
@@ -484,7 +492,7 @@ pub fn dark_chrome_raw_controls(object: &Map<String, Value>) -> (f64, u32) {
             .iter()
             .find(|(key, _, _)| *key == name)
     }) {
-        return (*darkness + theme_contrast_offset(object), *tint);
+        return (*darkness + theme_contrast_offset(object, false), *tint);
     }
     // No preset saved: the default preset (`darkThemePreset`), unless the custom colour was tuned,
     // which then stays in force. The default is itself Custom since 2026-11-21.
@@ -503,7 +511,7 @@ pub fn dark_chrome_raw_controls(object: &Map<String, Value>) -> (f64, u32) {
         .find(|(key, _, _)| Some(*key) == default_preset)
         .copied()
         .unwrap_or(DARK_THEME_PRESET_CONTROLS[0]);
-    (darkness + theme_contrast_offset(object), tint)
+    (darkness + theme_contrast_offset(object, false), tint)
 }
 
 /// How much deeper a custom light colour is drawn than its saved depth. Colourfulness saves the
@@ -564,7 +572,7 @@ pub fn light_chrome_raw_controls(object: &Map<String, Value>) -> (f64, u32) {
         })
         .copied()
         .unwrap_or(LIGHT_THEME_PRESET_CONTROLS[0]);
-    (lightness + theme_contrast_offset(object), tint)
+    (lightness + theme_contrast_offset(object, true), tint)
 }
 
 /// The dark chrome at `darkness` for `tint`, faded `fade` of the way toward the tint itself,
@@ -651,7 +659,7 @@ pub fn resolved_custom_sidebar_titlebar_background_for_variant(
 ) -> u32 {
     if light {
         let (lightness, tint) = light_chrome_controls(object);
-        let fade = theme_full_colour_fade(object, "themeSidebarContrast");
+        let fade = theme_full_colour_fade(object, "themeSidebarContrastLight");
         if light_preset_is_custom(object) {
             sidebar_titlebar_light_background_toward_full(lightness, tint, fade)
         } else {
@@ -681,11 +689,12 @@ pub fn resolved_custom_sidebar_titlebar_background_for_variant(
 /// The chrome the work area's colour is derived from: the sidebar's chrome with the work area
 /// contrast in place of the sidebar contrast, clamped once (`dark_chrome_raw_controls`).
 pub fn resolved_work_area_chrome_for_variant(object: &Map<String, Value>, light: bool) -> u32 {
-    let delta = work_area_contrast_delta(object);
+    let delta = work_area_contrast_delta(object, light);
     if light {
         let (lightness, tint) = light_chrome_raw_controls(object);
-        let lightness = clamp_sidebar_titlebar_light_background_lightness_percent(lightness + delta);
-        let fade = theme_full_colour_fade(object, "themeWorkAreaContrast");
+        let lightness =
+            clamp_sidebar_titlebar_light_background_lightness_percent(lightness + delta);
+        let fade = theme_full_colour_fade(object, "themeWorkAreaContrastLight");
         if light_preset_is_custom(object) {
             sidebar_titlebar_light_background_toward_full(lightness, tint, fade)
         } else {
