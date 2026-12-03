@@ -140,7 +140,7 @@ pub(crate) async fn handle_handoff_session_chat_draft_http(
                 Some(endpoint_path),
                 StatusCode::OK,
                 rpc_success(request_id, result),
-            )
+            );
         }
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
         Ok(None) => {}

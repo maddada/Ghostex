@@ -644,6 +644,67 @@ pub(crate) fn create_agent_session_params_for_project(
                         plan.insert("command".to_string(), Value::String(command));
                     }
                 }
+                // Opt-in per-agent ACP transport (CDXC:AgentProviders 2026-11-22 in acp/mod.rs):
+                // wrap the local launch inside `ghostex acp-host` so the agent stays alive inside
+                // `zmx` across `gxserver` reloads and can switch in-place to the CLI terminal.
+                let explicit_acp = params
+                    .get(crate::acp::SESSION_ACP_ACTIVE_KEY)
+                    .and_then(Value::as_bool);
+                let runtime_acp_off = runtime_settings
+                    .get(crate::acp::SESSION_ACP_ACTIVE_KEY)
+                    .and_then(Value::as_bool)
+                    == Some(false);
+                let use_acp = agentbox_provider.is_none()
+                    && !runtime_acp_off
+                    && family.as_deref().is_some_and(|fam| {
+                        crate::acp::supports_acp(fam)
+                            && match explicit_acp {
+                                Some(flag) => flag,
+                                None => {
+                                    crate::acp::agent_acp_enabled(&settings, fam)
+                                        || crate::acp::agent_acp_enabled_in_shared_settings(fam)
+                                }
+                            }
+                    });
+                if use_acp {
+                    if let Some(fam) = family.as_deref() {
+                        let base_cli_cmd = plan
+                            .get("command")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        let resume_id = read_text_from_map(&runtime_settings, "agentSessionId");
+                        let accept_all_effective =
+                            read_text_from_map(&agent_config, "acceptAllMode")
+                                .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode"))
+                                .as_deref()
+                                .map(|m| m == "acceptAll")
+                                .unwrap_or_else(|| {
+                                    settings
+                                        .get("agentAcceptAllEnabled")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false)
+                                });
+                        let req_model = read_text(params, "agentModel");
+                        let req_effort = read_text(params, "agentEffort");
+                        let acp_cmd = crate::acp::spec::build_acp_host_launch_command(
+                            fam,
+                            base_cli_cmd.as_deref(),
+                            resume_id.as_deref(),
+                            accept_all_effective,
+                            req_model.as_deref(),
+                            req_effort.as_deref(),
+                        );
+                        runtime_settings
+                            .insert(crate::acp::SESSION_ACP_ACTIVE_KEY.to_string(), json!(true));
+                        runtime_settings
+                            .insert(crate::acp::SESSION_ACP_FAMILY_KEY.to_string(), json!(fam));
+                        plan.insert(
+                            "startupText".to_string(),
+                            Value::String(as_atuin_ignored_shell_input(&acp_cmd)),
+                        );
+                        plan.insert("command".to_string(), Value::String(acp_cmd));
+                    }
+                }
             }
             plan
         }

@@ -9,15 +9,15 @@
 use super::*;
 
 use crate::coordinators::{
-    self, agent_message, classify_thread_session, clear_thread_pending_message,
-    record_thread_report, report_body, set_thread_observed_working, set_thread_resolved,
-    MessageSender, SessionKey, ThreadProgress, ThreadRecord, ThreadReport, ThreadState,
+    self, MessageSender, SessionKey, ThreadProgress, ThreadRecord, ThreadReport, ThreadState,
+    agent_message, classify_thread_session, clear_thread_pending_message, record_thread_report,
+    report_body, set_thread_observed_working, set_thread_resolved,
 };
 use crate::presentation::effective_lifecycle_state;
 use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 
 use super::coordinator_report_retry::{
-    announce_round, pause_for_outage, record_failed_round, waits_for_retry, FailureStreak,
+    FailureStreak, announce_round, pause_for_outage, record_failed_round, waits_for_retry,
 };
 
 const TICK: Duration = Duration::from_secs(2);
@@ -2098,7 +2098,7 @@ pub(crate) async fn handle_promote_coordinator_http(
                         code: "internalError",
                         message: format!("SQLite gxserver state error: {error}"),
                     },
-                )
+                );
             }
         };
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -2262,7 +2262,7 @@ pub(crate) fn handle_coordinator_http(
 #[cfg(test)]
 mod skill_only_start_tests {
     use super::prepare_coordinator_create_params;
-    use serde_json::{json, Map, Value};
+    use serde_json::{Map, Value, json};
 
     fn prepared(coordinator: Value) -> Value {
         let params = json!({ "coordinator": coordinator });
@@ -2282,9 +2282,11 @@ mod skill_only_start_tests {
     #[test]
     fn a_coordinator_with_a_first_request_is_not() {
         let params = prepared(json!({ "firstRequest": "Fix the build" }));
-        assert!(params["runtimeSettings"]
-            .get("coordinatorSkillOnlyStart")
-            .is_none());
+        assert!(
+            params["runtimeSettings"]
+                .get("coordinatorSkillOnlyStart")
+                .is_none()
+        );
     }
 }
 

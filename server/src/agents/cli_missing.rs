@@ -19,7 +19,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::agent_hooks::probing::{agent_cli_presence, CliPresence};
+use crate::agent_hooks::probing::{CliPresence, agent_cli_presence};
 use crate::domain::DomainStateError;
 
 /// The error code a launch refused for a missing CLI carries; clients show their Install / pick

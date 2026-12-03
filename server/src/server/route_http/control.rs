@@ -279,7 +279,7 @@ pub(super) async fn route_control_http(
                 body_json,
                 token_extension_id,
                 caller,
-            })
+            });
         }
     })
 }

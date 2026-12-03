@@ -9902,6 +9902,18 @@
       "agentWritable": false
     },
     {
+      "key": "customLinks",
+      "title": "customLinks",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "json",
+      "default": [],
+      "agentWritable": false
+    },
+    {
       "key": "sessionLinksFoldedGroups",
       "title": "sessionLinksFoldedGroups",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -10825,6 +10837,18 @@
         }
       ],
       "agentWritable": true
+    },
+    {
+      "key": "agentAcpMode",
+      "title": "Use ACP mode",
+      "subtitle": "Run this agent through its structured Agent Client Protocol instead of driving its interactive terminal. Switching to Terminal asks first and interrupts any active turn. Applies to sessions started or resumed after you change it.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "json",
+      "default": {},
+      "agentWritable": false
     },
     {
       "key": "preferredAgentInterfaceOverrides",

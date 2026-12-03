@@ -13,7 +13,7 @@ mod registry;
 mod repair;
 
 use rusqlite::Connection;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub(crate) use record::MOVED_FOLDER_SESSION_RUNTIME_KEY;
 pub(crate) use registry::{
@@ -129,7 +129,10 @@ pub(crate) fn move_project_folder(
         registry::end_moving(&journal.project_id);
         return Err(DomainStateError::bad_request(
             if fs_ops::is_in_use_error(&error) {
-                format!("Something on this computer still has files open in {}. Close editors, terminals and Explorer windows using it, then try again. Nothing was changed.", journal.old_path)
+                format!(
+                    "Something on this computer still has files open in {}. Close editors, terminals and Explorer windows using it, then try again. Nothing was changed.",
+                    journal.old_path
+                )
             } else if error.kind() == std::io::ErrorKind::AlreadyExists {
                 format!(
                     "{} appeared while moving, so nothing was changed.",
@@ -149,19 +152,19 @@ pub(crate) fn move_project_folder(
         Ok(recorded) => recorded,
         Err(error) => {
             return match fs_ops::rename_no_replace(&new, &old, journal.case_only) {
-            Ok(()) => {
-                journal::remove_journal(root_dir, &journal.project_id);
-                registry::end_moving(&journal.project_id);
-                Err(conflict(format!(
-                    "Ghostex could not record the move ({}), so the folder was put back. Nothing was changed.",
-                    error.message
-                )))
-            }
-            Err(back) => Err(conflict(format!(
-                "The folder moved to {}, but Ghostex could not record it ({}) or move it back ({back}). Ghostex finishes recording it at its next start; until then the project's sessions can't start.",
-                journal.new_path, error.message
-            ))),
-        };
+                Ok(()) => {
+                    journal::remove_journal(root_dir, &journal.project_id);
+                    registry::end_moving(&journal.project_id);
+                    Err(conflict(format!(
+                        "Ghostex could not record the move ({}), so the folder was put back. Nothing was changed.",
+                        error.message
+                    )))
+                }
+                Err(back) => Err(conflict(format!(
+                    "The folder moved to {}, but Ghostex could not record it ({}) or move it back ({back}). Ghostex finishes recording it at its next start; until then the project's sessions can't start.",
+                    journal.new_path, error.message
+                ))),
+            };
         }
     };
     finish(paths, db, journal, Some(recorded))
@@ -260,11 +263,15 @@ pub(crate) fn recover_on_startup(paths: &GxserverPaths, server_id: &str) {
         match next_step(journal.clone()) {
             Next::Forget => {
                 journal::remove_journal(&paths.root_dir, &project_id);
-                eprintln!("[gxserver] folder move of {project_id}: the folder never moved; forgot the move.");
+                eprintln!(
+                    "[gxserver] folder move of {project_id}: the folder never moved; forgot the move."
+                );
             }
             Next::Stuck(why) => {
                 registry::begin_moving(journal.project_ids.clone(), journal.root());
-                eprintln!("[gxserver] folder move of {project_id} stopped at {phase} and can't be finished on its own ({why}). Its sessions can't start until ghostex move-project-folder --project-id {project_id} --resume or --abandon.");
+                eprintln!(
+                    "[gxserver] folder move of {project_id} stopped at {phase} and can't be finished on its own ({why}). Its sessions can't start until ghostex move-project-folder --project-id {project_id} --resume or --abandon."
+                );
             }
             Next::Finish(journal) => {
                 registry::begin_moving(journal.project_ids.clone(), journal.root());
@@ -276,8 +283,13 @@ pub(crate) fn recover_on_startup(paths: &GxserverPaths, server_id: &str) {
                 .and_then(|db| finish(paths, &db, journal, None));
                 let _ = server_id;
                 match outcome {
-                    Ok((result, _)) => eprintln!("[gxserver] folder move of {project_id} stopped at {phase}; finished it: {result}"),
-                    Err(error) => eprintln!("[gxserver] folder move of {project_id} stopped at {phase}; finishing it failed: {}", error.message),
+                    Ok((result, _)) => eprintln!(
+                        "[gxserver] folder move of {project_id} stopped at {phase}; finished it: {result}"
+                    ),
+                    Err(error) => eprintln!(
+                        "[gxserver] folder move of {project_id} stopped at {phase}; finishing it failed: {}",
+                        error.message
+                    ),
                 }
             }
         }
@@ -300,7 +312,10 @@ pub(crate) fn resume(
         Next::Forget => {
             journal::remove_journal(&paths.root_dir, project_id);
             registry::end_moving(project_id);
-            Ok((json!({ "projectId": project_id, "forgotten": true, "notes": ["The folder never moved, so there was nothing to finish."] }), Vec::new()))
+            Ok((
+                json!({ "projectId": project_id, "forgotten": true, "notes": ["The folder never moved, so there was nothing to finish."] }),
+                Vec::new(),
+            ))
         }
         Next::Stuck(why) => Err(conflict(format!(
             "The move can't be finished on its own: {why}. Put the folder back at one of the two paths, then run --resume again, or --abandon."

@@ -7,14 +7,14 @@ use crate::{
     notification_feed::{
         broadcast_notification_feed_changed,
         store::{
-            dismiss_notification, insert_notification_feed_row, notification_agent_icon,
-            NewNotificationFeedRow, NOTIFICATION_FEED_KIND_CUSTOM,
+            NOTIFICATION_FEED_KIND_CUSTOM, NewNotificationFeedRow, dismiss_notification,
+            insert_notification_feed_row, notification_agent_icon,
         },
     },
     server::AppState,
 };
 use chrono::{DateTime, Utc};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},

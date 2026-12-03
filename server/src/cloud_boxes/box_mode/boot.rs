@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_protocol::cloud_box::{BoxBootResult, BoxBootTicket};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{idle, state};
 use crate::ghostex_cli::{args::Flags, rpc};
@@ -72,7 +72,7 @@ fn read_or_reset_identity(box_id: &str) -> Result<(BoxIdentity, bool), String> {
                 return Err(format!(
                     "Can't reset the box identity ({}): {error}",
                     copied.display()
-                ))
+                ));
             }
         }
     }
@@ -303,7 +303,11 @@ pub(crate) fn devices_ticket_names() -> Option<Vec<String>> {
     if !state::ticket_file().is_file() {
         return None;
     }
-    Some(state::read_ticket().map(named_device_keys).unwrap_or_default())
+    Some(
+        state::read_ticket()
+            .map(named_device_keys)
+            .unwrap_or_default(),
+    )
 }
 
 /// `ghostex box forget-devices --keys <key,key> --home <id>`: takes those devices out of this box's

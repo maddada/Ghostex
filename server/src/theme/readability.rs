@@ -11,7 +11,7 @@ use ghostex_settings_catalog::dark_chrome::relative_luminance;
 use ghostex_settings_catalog::theme_colours::{
     resolved_custom_sidebar_titlebar_background_for_variant, work_area_background_for_variant,
 };
-use ghostex_settings_catalog::theme_roles::{parse_role_value, saved_role, RoleValue};
+use ghostex_settings_catalog::theme_roles::{RoleValue, parse_role_value, saved_role};
 use serde_json::{Map, Value};
 
 use super::look::current;

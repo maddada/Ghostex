@@ -137,6 +137,7 @@ impl<'a> Tui<'a> {
         let options = QueryOptions {
             query: String::from_utf8_lossy(&self.query).to_string(),
             agents,
+            kinds: Vec::new(),
             project: self.project_filter.clone(),
             group_by_day: self.group_by_day,
             offset: 0,

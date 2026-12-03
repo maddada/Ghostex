@@ -963,6 +963,59 @@ async fn send_session_chat_message_locked(
             std::borrow::Cow::Borrowed(_) => agent_text,
         };
     let text = agent_text.as_ref();
+    // An ACP-mode session running inside `ghostex acp-host` takes messages directly over ACP
+    // (`session/prompt`) without typing into a terminal (CDXC:AgentProviders 2026-11-22 in acp/mod.rs).
+    if crate::acp::session_is_acp(&target.session) {
+        return match crate::acp::channel::send(&target, text, image_paths, interrupt).await {
+            Ok(_) => {
+                let prompt_source = prompt_source_for_message_source(source);
+                crate::telemetry::prompt_sent(&target.session, prompt_source);
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source,
+                    boosts_built_in,
+                    boosts_custom,
+                );
+                promote_draft_session_after_send(state, &target.project_id, &target.session_id);
+                unpark_session_after_send(state, &target.project_id, &target.session_id);
+                crate::session_chat_returned_prompt::record_session_chat_send_submitted(
+                    &target.project_id,
+                    &target.session_id,
+                );
+                if let Some(version) = draft_version {
+                    if let Ok(db) = open_gxserver_database(&state.paths) {
+                        let _ = crate::session_chat_draft_versions::consume(
+                            &db,
+                            &target.project_id,
+                            &target.session_id,
+                            version,
+                        );
+                    }
+                    broadcast_session_chat_queue_state(
+                        state,
+                        &target.project_id,
+                        &target.session_id,
+                    );
+                } else if source == SessionChatMessageSource::Composer {
+                    retire_sent_session_chat_draft(
+                        state,
+                        &target.project_id,
+                        &target.session_id,
+                        drafted_text,
+                        draft_before_send.as_ref(),
+                    );
+                }
+                Ok(text.len())
+            }
+            Err(error) => {
+                crate::telemetry::reliability_error_for_session(
+                    "prompt_delivery_failed",
+                    &target.session,
+                );
+                Err(error)
+            }
+        };
+    }
     // A Pi or OMP whose Ghostex extension has its chat channel open takes the message through Pi's
     // own API, without the screen checks and typing below (CDXC:PiChatChannel 2026-11-05).
     if matches!(terminal_agent.as_deref(), Some("pi" | "omp")) {

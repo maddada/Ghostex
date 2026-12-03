@@ -23,11 +23,11 @@ pub const INTERRUPTED_TOAST_MS: u64 = 2_000;
 /// The red toast an interrupt that stopped a working agent raises.
 pub const INTERRUPTED_TOAST_TEXT: &str = "Agent was interrupted";
 
-/// What the desktop composer says when nothing is blocking it; `+` mentions another agent session
-/// (`transcript/session_mentions.rs`). `$` still opens the skills (CDXC:AgentSkills 2026-11-08 on
-/// `trigger::is_slash_skill_token`), but the hint names `/`, the one key for every agent.
+/// CDXC:SessionChat 2026-11-22 DECISION:
+/// User: "make this the new placeholder for chat so it's 1 line not 2: Tab to Queue. @ files. / commands. $ skills. * boosts. + sessions."
+/// One line so the expanded and collapsed desktop chat box show the same single hint line (`@` files, `/` commands, `$` skills, `*` boosts, `+` sessions).
 pub const DESKTOP_COMPOSER_PLACEHOLDER: &str =
-    "Press Enter to send a message and Tab to Queue.\nUse / for skills and commands, @ to mention a file and + for agents.";
+    "Tab to Queue. @ files. / commands. $ skills. * boosts. + sessions.";
 
 /// What a touch composer (the phone, `StartConfig::touch_composer`) says when nothing is blocking
 /// it, the text of the React chat's `MOBILE_SESSION_CHAT_PLACEHOLDER`

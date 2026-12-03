@@ -3,7 +3,7 @@ use crate::{
     domain::{DomainRepository, DomainStateError},
     server::AppState,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
