@@ -71,18 +71,23 @@ pub(crate) fn read_environment(
         || project.is_some_and(|project| project.pointer("/worktree/parentProjectId").is_some());
     let slot = read_runtime_text(session, "accountSlot");
     let name = read_runtime_text(session, "accountName");
-    let account = match (&slot, &name) {
-        (None, None) => None,
-        (slot, name) => Some(crate::accounts::launch::account_label(
-            slot.as_deref().unwrap_or_default(),
-            name.as_deref().unwrap_or_default(),
-        )),
-    };
     let email = slot.as_deref().and_then(|slot| match agent {
         Some("claude") => crate::session_chat_notice::claude_slot_email(slot),
         Some("codex") => codex_slot_email(slot),
         _ => None,
     });
+    // By its short name, else its email, never "account 3" when either is known
+    // (CDXC:AgentProviders 2026-12-03 on `SavedAccount::display_name`).
+    let account = match (&slot, &name) {
+        (None, None) => None,
+        (slot, name) => Some(crate::accounts::launch::account_label(
+            slot.as_deref().unwrap_or_default(),
+            name.as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .or(email.as_deref())
+                .unwrap_or_default(),
+        )),
+    };
     json!({
         "location": location,
         "project": project_name,
