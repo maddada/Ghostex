@@ -784,7 +784,7 @@ const OMARCHY_DISPATCHERS: &str = "/.local/share/omarchy/agent-accounts/bin/";
 /// name, first on PATH without the dispatchers' folder), or `None` when `path` is no dispatcher.
 ///
 /// CDXC:Updates 2026-12-03 FIX:
-/// User, of the top bar's Updates list showing "Codex · m7-arch" failed (an Omarchy Arch Linux computer). Codex there is `~/.local/share/omarchy/agent-accounts/bin/codex`, a dispatcher in front of `/usr/bin/codex` from the `openai-codex` pacman package. The dispatcher's `/.local/` folder read as Codex's own installer, so the update ran `codex update`, which answered "Could not detect the Codex installation method" and exited 1. The install method is now read from the CLI the dispatcher runs; launches keep the dispatcher, so the selected account still applies.
+/// User, of the top bar's Updates list showing Codex failed on a connected Omarchy (Arch Linux) computer. Codex there is `~/.local/share/omarchy/agent-accounts/bin/codex`, a dispatcher in front of `/usr/bin/codex` from the `openai-codex` pacman package. The dispatcher's `/.local/` folder read as Codex's own installer, so the update ran `codex update`, which answered "Could not detect the Codex installation method" and exited 1. The install method is now read from the CLI the dispatcher runs; launches keep the dispatcher, so the selected account still applies.
 fn omarchy_dispatched_cli(path: &str) -> Option<PathBuf> {
     let is_dispatchers = |folder: &Path| {
         let folder = folder.to_string_lossy().replace('\\', "/");
