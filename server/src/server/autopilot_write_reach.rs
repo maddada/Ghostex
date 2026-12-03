@@ -18,6 +18,9 @@ use serde_json::Value;
 use super::autopilot_hard_limits::outside;
 use super::autopilot_limit_words::{program, word_options, Command, Read, Word};
 
+mod claude_folders;
+use claude_folders::{above_claude_config, in_claude_config};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reach {
     Inside,
@@ -180,7 +183,7 @@ fn placed(path: &str, records: bool) -> bool {
                     .iter()
                     .any(|place| parts[at..].starts_with(place)))
             || (next.is_none() && PROTECTED_FILES.contains(&part))
-    })
+    }) || in_claude_config(path, records)
 }
 
 /// [`protected`] for a path as written: any case, either slash.
@@ -774,6 +777,9 @@ pub(super) fn holds_protected(path: &str) -> bool {
     let path = folded(&normal(&at_home(path.trim())));
     let path = path.trim_end_matches('/');
     if path.is_empty() || path == "/private" || path == "~" {
+        return true;
+    }
+    if above_claude_config(path) {
         return true;
     }
     let Some(home) = home().map(|home| normal(&home)) else {
