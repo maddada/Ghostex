@@ -1,7 +1,8 @@
 //! A popped-out window whose project is not the one on screen (Q5816: it keeps showing its own
 //! project). The project's browser pages are parked, still live (browser_parked_runtime.rs), so
-//! the window keeps drawing them and they stay usable; its other views follow the main window's
-//! project and wait behind a card until the project is shown again.
+//! the window keeps drawing them and they stay usable. Its other views follow the main window's
+//! project, so their tabs are hidden, and so is a page that went to sleep, until the project is
+//! shown again.
 
 use std::collections::HashSet;
 
@@ -10,7 +11,7 @@ use crate::app::model::*;
 
 impl GhostexGpuiApp {
     /// The pages a project's side panel window lists while the project is not on screen: its
-    /// loaded tabs in strip order, without the ones out in its tab window.
+    /// loaded tabs with a live page, in strip order, without the ones out in its tab window.
     pub(crate) fn parked_side_panel_tabs(&self, project: &str) -> Vec<BrowserTabId> {
         let Some(model) = self.parked_browser_tabs_by_project.get(project) else {
             return Vec::new();
@@ -28,6 +29,9 @@ impl GhostexGpuiApp {
                 if model
                     .tab(pane_tab.tab_id)
                     .is_some_and(|tab| tab.state == BrowserTabState::Loaded)
+                    && self
+                        .parked_browser_surface(project, pane_tab.tab_id)
+                        .is_some()
                 {
                     tabs.push(pane_tab.tab_id);
                 }
@@ -66,15 +70,17 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The card's button: the main window switches to the window's project, so its views come
-    /// back live in the window.
-    pub(crate) fn show_side_panel_project(&mut self, project: &str, cx: &mut gpui::Context<Self>) {
-        let _ = self.gx_store_activate_project(project, cx);
-        if let Some(main) = self.main_window_handle {
-            cx.defer(move |cx| {
-                let _ = main.update(cx, |_, window, _| window.activate_window());
-            });
-        }
+    /// The page `project`'s tab window shows while the project is not on screen: its selected
+    /// tab while that page is alive, else its first live one.
+    pub(crate) fn parked_tab_window_tab(&self, project: &str) -> Option<BrowserTabId> {
+        let open = self.browser_tab_window_for(project)?;
+        let live = |tab: BrowserTabId| self.parked_browser_surface(project, tab).is_some();
+        open.selected.filter(|tab| live(*tab)).or_else(|| {
+            self.popped_out_browser_tabs_for(project)
+                .iter()
+                .copied()
+                .find(|tab| live(*tab))
+        })
     }
 
     /// Parked pages of projects with a window open: the page each window shows is on screen,
@@ -88,10 +94,7 @@ impl GhostexGpuiApp {
             }
         }
         for project in self.browser_tab_windows_of_other_projects() {
-            if let Some(tab) = self
-                .browser_tab_window_for(&project)
-                .and_then(|open| open.selected)
-            {
+            if let Some(tab) = self.parked_tab_window_tab(&project) {
                 shown.insert((project, tab));
             }
         }

@@ -67,8 +67,9 @@ panel back on the right of the main window. Closing the window brings it back
 too. Each project has its own window, and it stays open on its project while
 the main window shows another one, so two projects' panels can sit in two
 windows. A window whose project is not in the main window keeps its browser
-pages live and usable; its Files, Changes and Code show again once that project
-is back in the main window (its **Show** button switches to it). A window that
+pages live and usable; its other tabs (Files, Changes, Code) are hidden there
+and come back once that project is back in the main window, and its shortcuts
+do nothing meanwhile. A window that
 was open when Ghostex quit opens again with its project. While the panel is
 out, the main window's side panel button
 (highlighted, with a small arrow) brings its window to the front. Pop out and

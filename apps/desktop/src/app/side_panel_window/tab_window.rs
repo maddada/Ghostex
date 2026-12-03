@@ -33,7 +33,6 @@ pub(crate) struct TabWindows {
 
 pub(crate) struct TabWindow {
     window: AnyWindowHandle,
-    pub(crate) project_name: String,
     native: Option<platform::NativeWindow>,
     native_parent: usize,
     main_native_parent: usize,
@@ -500,7 +499,6 @@ impl GhostexGpuiApp {
                         project,
                         TabWindow {
                             window: opened.handle,
-                            project_name,
                             native: opened.native,
                             native_parent: opened.native.unwrap_or_default(),
                             main_native_parent: opened.main_native_parent,

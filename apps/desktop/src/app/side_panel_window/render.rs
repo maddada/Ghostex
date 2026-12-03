@@ -16,7 +16,6 @@ use gpui_component::v_flex;
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::*;
-use crate::app::element::cef_surface::CefSurface;
 use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
@@ -122,11 +121,19 @@ impl Render for SidePanelWindowRoot {
             // The element holding the window's focus carries the app's action handlers and key
             // context, so menu rows and shortcuts dispatched here reach them: GPUI dispatches
             // from the focused element up to its ancestors, never down to its children.
+            // CDXC:SidePanel 2026-12-03 WHY:
+            // Those handlers act on the project in the main window, so a window whose project is
+            // not on screen gets none: its shortcuts and menus do nothing rather than reach the
+            // other project's panel. The app-wide ones (quit, windows, Settings) still work.
             let browser_keys = kind == SidePanelWindowKind::Panel
                 && on_screen
                 && app.active_mode == TitlebarMode::Browser;
-            app.with_root_action_handlers(v_flex(), cx)
-                .size_full()
+            let root = if on_screen {
+                app.with_root_action_handlers(v_flex(), cx)
+            } else {
+                v_flex()
+            };
+            root.size_full()
                 .track_focus(&focus)
                 .when(browser_keys, |this| this.key_context(BROWSER_KEY_CONTEXT))
                 .child(inner)
@@ -219,8 +226,8 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// The side panel window of a project not on screen: its live pages, and a card for its
-    /// other views (which follow the main window's project).
+    /// The side panel window of a project not on screen: its live pages only. Its other views
+    /// follow the main window's project, so their tabs stay hidden until the project is back.
     fn render_parked_side_panel_window(
         &mut self,
         project: &str,
@@ -276,16 +283,32 @@ impl GhostexGpuiApp {
             cx,
         );
         let surface = selected.and_then(|tab| self.parked_browser_surface(project, tab));
-        let card = match (surface.is_some(), tabs.is_empty()) {
-            (true, _) => None,
-            (false, true) => Some(format!(
-                "Files, Changes and Code show {name} when {name} is in the main window."
-            )),
-            (false, false) => Some(format!(
-                "This page is asleep. It wakes when {name} is in the main window."
-            )),
+        let body = match surface {
+            Some(surface) => popped_out_body_frame("side-panel-window-page")
+                .child(surface)
+                .into_any_element(),
+            // No live page left: the panel's own empty state, shown but not clickable, since
+            // its views would open in the main window's project.
+            None => div()
+                .id("side-panel-window-empty")
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .w_full()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .child(self.render_view_picker(cx))
+                .child(
+                    div()
+                        .id("side-panel-window-empty-cover")
+                        .absolute()
+                        .inset_0()
+                        .occlude(),
+                )
+                .into_any_element(),
         };
-        let body = self.popped_out_window_body(surface, card, project, &name, cx);
         v_flex()
             .id("side-panel-window-parked")
             .size_full()
@@ -309,7 +332,6 @@ impl GhostexGpuiApp {
             return div().into_any_element();
         };
         let selected = open.selected;
-        let name = open.project_name.clone();
         let on_screen = self.side_panel_project_id() == Some(project);
         let model = if on_screen {
             Some(&self.browser_tabs)
@@ -322,6 +344,13 @@ impl GhostexGpuiApp {
             } else {
                 self.parked_browser_surface(project, tab_id)
             }
+        };
+        // Off screen only live pages are listed: one that went to sleep there can't wake until
+        // its project is back, so its tab waits hidden, as the panel's other views do.
+        let selected = if on_screen {
+            selected
+        } else {
+            self.parked_tab_window_tab(project)
         };
         let title = selected
             .and_then(|id| model.and_then(|model| model.tab(id)))
@@ -339,6 +368,9 @@ impl GhostexGpuiApp {
             let Some(tab) = model.and_then(|model| model.tab(tab_id)) else {
                 continue;
             };
+            if !on_screen && page(tab_id).is_none() {
+                continue;
+            }
             let select_project = project.to_string();
             let back_project = project.to_string();
             strip = strip.child(
@@ -429,10 +461,9 @@ impl GhostexGpuiApp {
                 ))
                 .into_any_element()
         } else {
-            let card = asleep.then(|| {
-                format!("This page is asleep. It wakes when {name} is in the main window.")
-            });
-            self.popped_out_window_body(surface, card, project, &name, cx)
+            popped_out_body_frame("side-panel-window-page")
+                .when_some(surface, |this, surface| this.child(surface))
+                .into_any_element()
         };
         v_flex()
             .id("browser-tab-window")
@@ -517,57 +548,6 @@ impl GhostexGpuiApp {
         _cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         None
-    }
-
-    /// The page a popped-out window shows, or a card saying why it shows none, with a button that
-    /// brings the window's project to the main window.
-    fn popped_out_window_body(
-        &self,
-        surface: Option<Entity<CefSurface>>,
-        card: Option<String>,
-        project: &str,
-        project_name: &str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let show_project = project.to_string();
-        let button = format!("Show {project_name}");
-        popped_out_body_frame("side-panel-window-page")
-            .when_some(surface, |this, surface| this.child(surface))
-            .when_some(card, |this, text| {
-                this.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .p(px(16.0))
-                        .child(
-                            view_card_frame()
-                                .gap(px(12.0))
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .text_color(chrome_ink().opacity(0.75))
-                                        .text_center()
-                                        .child(text),
-                                )
-                                .child(
-                                    view_card_button(button)
-                                        .id("side-panel-window-show-project")
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |app, _, window, cx| {
-                                                window.prevent_default();
-                                                cx.stop_propagation();
-                                                app.show_side_panel_project(&show_project, cx);
-                                            }),
-                                        ),
-                                ),
-                        ),
-                )
-            })
-            .into_any_element()
     }
 
     /// Keep on Top and Bring Back, at the end of the side panel window's tab strip while its
