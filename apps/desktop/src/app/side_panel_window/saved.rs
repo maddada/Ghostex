@@ -44,6 +44,23 @@ struct ProjectRecord {
 struct SavedState {
     /// By project id.
     projects: BTreeMap<String, ProjectRecord>,
+    /// The window of a project's popped-out browser tabs (tab_window.rs), by project id.
+    tab_windows: BTreeMap<String, TabWindowRecord>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct TabWindowRecord {
+    pinned: bool,
+    frame: Option<Frame>,
+    at: u64,
+}
+
+/// A project's tab window, as the window code reads it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct SavedTabWindow {
+    pub(super) pinned: bool,
+    pub(super) frame: Option<SavedFrame>,
 }
 
 /// A project's side panel window, as the window code reads it.
@@ -152,6 +169,51 @@ pub(super) fn update_project(project_id: &str, change: impl FnOnce(&mut SavedPro
         at: now_ms(),
     };
     trim(&mut state);
+    write(&state);
+}
+
+pub(super) fn tab_window(project_id: &str) -> SavedTabWindow {
+    read()
+        .tab_windows
+        .get(project_id)
+        .map(|record| SavedTabWindow {
+            pinned: record.pinned,
+            frame: record.frame.and_then(frame_saved),
+        })
+        .unwrap_or_default()
+}
+
+/// Changes `project_id`'s tab window record (made when missing) and writes the file when it
+/// changed.
+pub(super) fn update_tab_window(project_id: &str, change: impl FnOnce(&mut SavedTabWindow)) {
+    let mut state = read();
+    let record = state.tab_windows.entry(project_id.to_string()).or_default();
+    let mut saved = SavedTabWindow {
+        pinned: record.pinned,
+        frame: record.frame.and_then(frame_saved),
+    };
+    change(&mut saved);
+    let frame = saved.frame.map(frame_from);
+    if record.pinned == saved.pinned && record.frame == frame && record.at != 0 {
+        return;
+    }
+    *record = TabWindowRecord {
+        pinned: saved.pinned,
+        frame,
+        at: now_ms(),
+    };
+    if state.tab_windows.len() > MAX_SAVED_PROJECTS {
+        let mut by_age = state
+            .tab_windows
+            .iter()
+            .map(|(project, record)| (record.at, project.clone()))
+            .collect::<Vec<_>>();
+        by_age.sort();
+        let excess = state.tab_windows.len() - MAX_SAVED_PROJECTS;
+        for (_, project) in by_age.into_iter().take(excess) {
+            state.tab_windows.remove(&project);
+        }
+    }
     write(&state);
 }
 

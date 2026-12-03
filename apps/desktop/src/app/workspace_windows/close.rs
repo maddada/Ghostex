@@ -193,6 +193,9 @@ impl GhostexGpuiApp {
         if let Some(panel) = self.take_side_panel_window() {
             close_owned_window(panel, cx);
         }
+        if let Some(tabs) = self.take_browser_tab_window() {
+            close_owned_window(tabs, cx);
+        }
     }
 
     /// Starts closing this window's remote Action sessions on their machines. Returns the closes

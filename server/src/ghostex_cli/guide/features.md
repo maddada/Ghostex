@@ -71,6 +71,13 @@ Ghostex restarts. While the panel is out, the main window's side panel button
 bring back is also in Cmd+Shift+P (**Pop Out Side Panel**, `popOutSidePanel`,
 no key by default; set one in Settings > Keyboard).
 
+To pop out one browser tab instead, right-click it and pick **Pop Out**. Its
+page moves live into a small window with its title, the pin (**Keep on Top**)
+and **Bring Back**; the panel shows its next tab. Another tab popped out from
+the same project joins that window as a second tab, each with its own Bring
+Back arrow. Closing the window sends its tabs back to the panel. Popped-out
+tabs go back to the panel when Ghostex restarts.
+
 The **view panel toggle** in the work area header (Cmd+Option+B,
 `toggleViewPanel`) opens and closes the whole panel; opening it comes back to
 the view this project last had open, and shows **Open a view** when the project

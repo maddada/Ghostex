@@ -26,9 +26,18 @@ const HEADER_LEADING: f32 = 78.0;
 #[cfg(not(target_os = "macos"))]
 const HEADER_LEADING: f32 = 6.0;
 
-/// The window's root: it draws the app's side panel and redraws with the app.
+/// Which window a root draws: the whole side panel, or the browser tabs popped out on their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SidePanelWindowKind {
+    Panel,
+    Tabs,
+}
+
+/// The window's root: it draws the app's side panel (or its popped-out tabs) and redraws with the
+/// app.
 pub(crate) struct SidePanelWindowRoot {
     app: WeakEntity<GhostexGpuiApp>,
+    kind: SidePanelWindowKind,
     focus: gpui::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -36,6 +45,7 @@ pub(crate) struct SidePanelWindowRoot {
 impl SidePanelWindowRoot {
     pub(crate) fn new(
         app: Entity<GhostexGpuiApp>,
+        kind: SidePanelWindowKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -46,8 +56,9 @@ impl SidePanelWindowRoot {
         let bounds = cx.observe_window_bounds(window, move |_, window, cx| {
             let frame = window.bounds();
             let display = window.display(cx).map(|display| display.id());
-            let _ = bounds_app.update(cx, |app, _| {
-                app.side_panel_window_note_bounds(frame, display)
+            let _ = bounds_app.update(cx, |app, _| match kind {
+                SidePanelWindowKind::Panel => app.side_panel_window_note_bounds(frame, display),
+                SidePanelWindowKind::Tabs => app.browser_tab_window_note_bounds(frame, display),
             });
             #[cfg(target_os = "windows")]
             crate::app_icon_badge::refresh_for_display_scale();
@@ -61,6 +72,7 @@ impl SidePanelWindowRoot {
         });
         Self {
             app: app.downgrade(),
+            kind,
             focus: {
                 let focus = cx.focus_handle();
                 window.focus(&focus, cx);
@@ -84,7 +96,11 @@ impl Render for SidePanelWindowRoot {
             return div().into_any_element();
         };
         sync_own_window_glass(window);
-        let body = app.update(cx, |app, cx| app.render_side_panel_window(window, cx));
+        let kind = self.kind;
+        let body = app.update(cx, |app, cx| match kind {
+            SidePanelWindowKind::Panel => app.render_side_panel_window(window, cx),
+            SidePanelWindowKind::Tabs => app.render_browser_tab_window(window, cx),
+        });
         let art = crate::app::helpers::window_art_backdrop(cx);
         div()
             .relative()
@@ -299,4 +315,323 @@ fn side_panel_window_button(
                 titlebar_icon_color()
             },
         ))
+}
+
+impl GhostexGpuiApp {
+    /// The tab window: a title band with the popped-out tabs (each with its own Bring Back), Keep
+    /// on Top and Bring Back all, then the selected tab's page.
+    fn render_browser_tab_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(open) = self.browser_tab_window() else {
+            return div().into_any_element();
+        };
+        let selected = open.selected;
+        let pinned = open.pinned;
+        let tabs = self.popped_out_browser_tabs().to_vec();
+        let title = selected
+            .and_then(|id| self.browser_tabs.tab(id))
+            .map(|tab| tab.display_title())
+            .unwrap_or_else(|| "Page".to_string());
+        window.set_window_title(&title);
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let caption = app_draws_window_caption(window).then(|| {
+            self.render_titlebar_window_controls(window, cx)
+                .into_any_element()
+        });
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let caption: Option<AnyElement> = None;
+        let mut strip = h_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .gap(px(2.0))
+            .overflow_hidden();
+        for tab_id in tabs {
+            strip = strip.child(self.render_browser_tab_window_chip(tab_id, selected, cx));
+        }
+        let mut buttons = Vec::new();
+        if crate::app::session_popup::pin_supported() {
+            let label = if pinned {
+                "Stop Keeping on Top"
+            } else {
+                "Keep on Top"
+            };
+            buttons.push(
+                side_panel_window_button(
+                    "browser-tab-window-pin",
+                    if pinned {
+                        "titlebar/pin-filled.svg"
+                    } else {
+                        "titlebar/pin-outline.svg"
+                    },
+                    pinned,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|app, _, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        app.toggle_browser_tab_window_pin(cx);
+                    }),
+                )
+                .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
+                    titlebar_tooltip(label, window, cx)
+                })
+                .into_any_element(),
+            );
+        }
+        buttons.push(
+            side_panel_window_button(
+                "browser-tab-window-back",
+                "titlebar/arrow-back-up.svg",
+                false,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    app.bring_back_all_browser_tabs(cx);
+                }),
+            )
+            .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
+                titlebar_tooltip("Bring Back to side panel", window, cx)
+            })
+            .into_any_element(),
+        );
+        let header = window_drag_region(
+            h_flex()
+                .id("browser-tab-window-header")
+                .h(px(HEADER_HEIGHT))
+                .w_full()
+                .flex_shrink_0()
+                .items_center()
+                .pl(px(HEADER_LEADING))
+                .pr(px(6.0))
+                .gap(px(4.0))
+                .border_b_1()
+                .border_color(chrome_ink().opacity(0.08))
+                .bg(glass_clear(project_editor_shell_background_color()))
+                .child(strip)
+                .children(buttons)
+                .children(caption),
+        );
+        let surface = selected.and_then(|id| self.browser_surfaces.get(&id).cloned());
+        let body = div()
+            .id("browser-tab-window-body")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(glass_clear(chrome_color(0x000000, 0xffffff).into()))
+            .when_some(surface, |this, surface| this.child(surface))
+            .when(
+                selected.is_some_and(|id| !self.browser_surfaces.contains_key(&id)),
+                |this| {
+                    let tab_id = selected.unwrap_or(BrowserTabId(0));
+                    let tab = self.browser_tabs.tab(tab_id);
+                    let favicon = crate::app::helpers::browser_favicon_element(
+                        crate::app::render::sleeping_card::SLEEPING_CARD_ICON_SIZE,
+                        tab.and_then(|tab| tab.runtime_favicon_image.as_ref()),
+                        tab.and_then(|tab| tab.runtime_favicon_fetch.as_ref()),
+                    );
+                    let title = tab.map(|tab| tab.display_title()).unwrap_or_default();
+                    this.cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |app, _, _, cx| {
+                                app.wake_browser_tab_window_tab(tab_id, cx);
+                            }),
+                        )
+                        .child(crate::app::render::sleeping_card::sleeping_card_layer(
+                            crate::app::render::sleeping_card::sleeping_card(
+                                Some(favicon),
+                                title,
+                                true,
+                            ),
+                        ))
+                },
+            );
+        self.with_root_action_handlers(v_flex(), cx)
+            .id("browser-tab-window")
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(glass_clear(project_editor_shell_background_color()))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// One popped-out tab in the tab window's band: its icon and title select it; the arrow sends
+    /// it back to the panel.
+    fn render_browser_tab_window_chip(
+        &self,
+        tab_id: BrowserTabId,
+        selected: Option<BrowserTabId>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(tab) = self.browser_tabs.tab(tab_id) else {
+            return div().into_any_element();
+        };
+        let active = selected == Some(tab_id);
+        let chrome_status = BrowserTabChromeStatus::from_state(
+            tab.state,
+            self.browser_surfaces.contains_key(&tab_id),
+        );
+        let icon = self.render_browser_tab_icon(
+            tab.profile_id,
+            chrome_status,
+            tab.runtime_favicon_image.as_ref(),
+            tab.runtime_favicon_fetch.as_ref(),
+        );
+        let title = tab.display_title();
+        h_flex()
+            .id(format!("browser-tab-window-tab-{}", tab_id.0))
+            .group("browser-tab-window-tab")
+            .flex_shrink_1()
+            .min_w(px(60.0))
+            .max_w(px(220.0))
+            .h(px(WORKAREA_VIEW_TAB_HEIGHT))
+            .items_center()
+            .gap(px(6.0))
+            .pl(px(8.0))
+            .pr(px(3.0))
+            .rounded(px(WORKAREA_VIEW_TAB_RADIUS))
+            .cursor_default()
+            .when(active, |chip| chip.bg(titlebar_active_segment_color()))
+            .when(!active, |chip| {
+                chip.hover(|chip| chip.bg(titlebar_button_hover_color()))
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |app, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    app.select_browser_tab_window_tab(tab_id, cx);
+                }),
+            )
+            .child(div().flex_shrink_0().size(px(14.0)).child(icon))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .font_family(crate::ui_fonts::UI_FONT)
+                    .text_color(if active {
+                        titlebar_active_text_color()
+                    } else {
+                        titlebar_project_text_color()
+                    })
+                    .child(title),
+            )
+            .child(
+                div()
+                    .id(format!("browser-tab-window-tab-back-{}", tab_id.0))
+                    .flex_shrink_0()
+                    .size(px(18.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .hover(|button| button.bg(titlebar_button_hover_color()))
+                    .child(titlebar_svg_icon(
+                        "titlebar/arrow-back-up.svg",
+                        11.0,
+                        titlebar_icon_color(),
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |app, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            app.bring_back_browser_tab(tab_id, cx);
+                        }),
+                    )
+                    .managed_tooltip_with_placement(
+                        ManagedTooltipPlacement::Below,
+                        move |window, cx| titlebar_tooltip("Bring Back this tab", window, cx),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// What a pane shows where its tab was popped out: the page is in its own window, with a
+    /// button to go there and one to bring it back.
+    pub(crate) fn render_popped_out_browser_tab_card(
+        &self,
+        tab_id: BrowserTabId,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
+        let title = self
+            .browser_tabs
+            .tab(tab_id)
+            .map(|tab| tab.display_title())
+            .unwrap_or_default();
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(16.0))
+            .child(
+                view_card_frame()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(chrome_ink().opacity(0.9))
+                            .max_w_full()
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(chrome_ink().opacity(0.6))
+                            .child("This page is in its own window."),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(8.0))
+                            .pt(px(6.0))
+                            .child(
+                                view_card_button("Show Window")
+                                    .id("browser-popped-tab-show")
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |app, _, window, cx| {
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                            app.pop_out_browser_tab(tab_id, cx);
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                view_card_button("Bring Back")
+                                    .id("browser-popped-tab-back")
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |app, _, window, cx| {
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                            app.bring_back_browser_tab(tab_id, cx);
+                                        }),
+                                    ),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
 }

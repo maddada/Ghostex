@@ -141,11 +141,19 @@ impl GhostexGpuiApp {
         CDXC:Workarea 2026-06-24-10:12:
         The same active-mode visibility pass also hides or shows already-owned Source/Kanban/Automate/Manage runtime CEF child views. It does not create project-workarea surfaces, issue URLs, use temporary pages, use WKWebView/WebKit, or allow hidden CEF views to sit under placeholders.
         */
-        let visible_tab_ids = browser_runtime_visible_surface_tab_ids(
+        let mut visible_tab_ids = browser_runtime_visible_surface_tab_ids(
             self.browser_runtime_lifecycle_input(),
             &self.browser_tabs,
             self.browser_surfaces.keys().copied().collect::<Vec<_>>(),
         );
+        // A tab popped out on its own shows in its window whatever the panel shows, and never in
+        // the panel (side_panel_window/tab_window.rs).
+        for tab_id in self.popped_out_browser_tabs() {
+            visible_tab_ids.remove(tab_id);
+        }
+        if let Some(tab_id) = self.browser_tab_window_visible_tab() {
+            visible_tab_ids.insert(tab_id);
+        }
 
         for (tab_id, surface) in &self.browser_surfaces {
             let surface_visible = visible_tab_ids.contains(tab_id);

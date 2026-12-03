@@ -804,6 +804,9 @@ impl GhostexGpuiApp {
                     );
                 }),
             )
+            .on_action(cx.listener(|this, action: &PopOutBrowserTab, _window, cx| {
+                this.pop_out_browser_tab(BrowserTabId(action.tab_id), cx);
+            }))
             .on_action(cx.listener(|this, action: &SleepBrowserTabInPane, _window, cx| {
                 this.sleep_browser_tab_from_action(
                     BrowserPaneId(action.pane_id),

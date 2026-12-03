@@ -206,6 +206,7 @@ impl Render for GhostexGpuiApp {
         self.main_window_handle = Some(gpui::Window::window_handle(window));
         // The side panel's own window follows the project on screen (app/side_panel_window/).
         self.sync_side_panel_window(cx);
+        self.sync_browser_tab_window(cx);
         self.note_screen_for_crash_report();
         // The Focus Sidebar hotkey's entry ends at once when its sidebar is no longer drawn.
         self.check_native_sidebar_keyboard_entry(cx);

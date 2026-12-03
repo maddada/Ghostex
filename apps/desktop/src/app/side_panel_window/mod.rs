@@ -13,6 +13,7 @@
 
 mod render;
 mod saved;
+mod tab_window;
 
 use std::collections::HashSet;
 
@@ -25,7 +26,7 @@ use gpui_component::Root;
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
 
-pub(crate) use render::SidePanelWindowRoot;
+pub(crate) use render::{SidePanelWindowKind, SidePanelWindowRoot};
 
 const DEFAULT_WIDTH: f32 = 640.0;
 const MIN_WIDTH: f32 = 420.0;
@@ -38,6 +39,8 @@ pub(crate) struct SidePanelWindows {
     open: Option<SidePanelWindow>,
     /// The project whose window is being opened (the open is deferred a frame).
     opening: Option<String>,
+    /// Single browser tabs popped out on their own (tab_window.rs).
+    tabs: tab_window::TabWindows,
 }
 
 impl SidePanelWindows {
@@ -46,6 +49,7 @@ impl SidePanelWindows {
             out: saved::projects_out().into_iter().collect(),
             open: None,
             opening: None,
+            tabs: tab_window::TabWindows::default(),
         }
     }
 }
@@ -370,7 +374,9 @@ impl GhostexGpuiApp {
             let on_close = app.downgrade();
             let opened = cx.open_window(options, move |window, cx| {
                 window.set_window_title(&title);
-                let root = cx.new(|cx| SidePanelWindowRoot::new(observed, window, cx));
+                let root = cx.new(|cx| {
+                    SidePanelWindowRoot::new(observed, SidePanelWindowKind::Panel, window, cx)
+                });
                 let window_id = window.window_handle().window_id();
                 window.on_window_should_close(cx, move |_, cx| {
                     let _ = on_close.update(cx, |app, cx| {
