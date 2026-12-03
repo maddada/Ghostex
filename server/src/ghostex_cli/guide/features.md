@@ -3634,10 +3634,10 @@ it is too narrow the panel opens as a floating card under the ring, and a click
 on the chat closes it. Opening Session details while the Work panel is open
 swaps one for the other in place. On the phone the same ring sits in the chat's
 header and opens the cards as a sheet (Changes opens the phone's Changes view).
-The panel has two parts, Overview and then Limits. On the computer they are two
-areas one under the other, both open at first; click an area's title to fold or
-unfold it, and Ghostex remembers each one for the whole app, so the panel opens
-the way you left it in any chat. On the phone they are two tabs. On the computer
+The panel has two parts, Overview and then Limits, two areas one under the
+other, both open at first, on the computer and the phone alike; click or tap an
+area's title to fold or unfold it, and Ghostex remembers each one for the whole
+app, so the panel opens the way you left it in any chat. On the computer
 the chat box has no context ring (the header's button is where the context use
 shows); on the phone the chat box's ring opens the panel at the Context card. A
 chat without the panel has Context window in More actions > More.
@@ -3798,7 +3798,9 @@ The chat input row has one model pill. It shows the agent's logo, the model, and
 after it the reasoning level, for example "Opus 5.5 High". Claude's Opus 5.5
 comes with a 1M or a 200K context window: picking it from another model always
 starts on 1M, and the pill only names the window when it is 200K
-("Opus 5.5 High · 200K"). Click it to open the model picker: a row of agent tabs
+("Opus 5.5 High · 200K"). A Claude or Codex chat in fast mode shows a bolt after
+the level, on the computer and the phone, and pointing at the pill says Fast
+mode on. Click it to open the model picker: a row of agent tabs
 with a starred Favorites tab first, in the order of Settings > Agents (only agents
 that are turned on there and installed on this computer get a tab, plus the
 chat's own agent; the row scrolls sideways when they do not all fit). In a new

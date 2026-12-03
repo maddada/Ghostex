@@ -809,6 +809,9 @@ fn background(
 ///
 /// CDXC:SessionDetails 2026-11-22 DECISION:
 /// User, of the desktop panel's Overview / Limits tabs: remove the tabs; instead two collapsible areas, both expanded by default, the Overview content first and all of the Limits content below it, each area's expanded or collapsed state remembered for the whole app (one setting, not per session or project) and restored when the panel is closed and opened again, with the app's collapsible section header style. Supersedes the desktop's tab bar above: the desktop and the web build draw `areas`, whose folds live with the cards' folds (`area_fold_id`, `sessionDetailsCollapsed`). `tabs` stays in the document for the phone's sheet, which still draws these names as tabs.
+///
+/// CDXC:SessionDetails 2026-12-03 DECISION:
+/// User: "pls make mobile session details sheet show same as desktop does (it has 2 tabs now which is wrong)" (GitHub #1047, Q5732 "as drawn"). The phone's sheet draws `areas` too, folding the same way, so no app draws `tabs` any more; it stays in the document only for a phone app whose JavaScript predates this (`SessionDetailsSheet.tsx`).
 pub const TABS: [(&str, &str); 2] = [("overview", "Overview"), ("usage", "Limits")];
 
 /// The fold id of the area `id` (a [`TABS`] id) among the remembered folds, apart from the cards'

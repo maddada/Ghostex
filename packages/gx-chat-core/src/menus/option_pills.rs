@@ -177,6 +177,13 @@ pub fn option_pill_values(
         }
     });
     let codex = icon.as_deref() == Some("codex");
+    // CDXC:SessionChat 2026-12-03 DECISION:
+    // GitHub #1047, user pick "bolt in model pill" (Q5730 on the "Fast mode sign and the phone's
+    // Session details" page): a Claude chat in fast mode shows the bolt in its model pill as a
+    // Codex chat already did, on the desktop and the phone alike. The `fastMode` state comes from
+    // Claude's status line `fast_mode` (gxserver `selection_sources.rs`) or a pick in the picker.
+    // The session row shows no sign (Q5731 "no row sign").
+    let fast_agent = codex || icon.as_deref() == Some("claude");
     OptionPillValues {
         model_display: model
             .as_deref()
@@ -186,7 +193,7 @@ pub fn option_pill_values(
         mode: mode.and_then(|mode| option_value_label(model_catalog, mode, state)),
         mode_value: mode.and_then(|mode| state.get(&mode.id).map(|entry| entry.value.clone())),
         agent_icon: icon,
-        fast: codex && state.get("fastMode").map(|entry| entry.value.as_str()) == Some("on"),
+        fast: fast_agent && state.get("fastMode").map(|entry| entry.value.as_str()) == Some("on"),
         plan: codex
             && ["mode", crate::menus::option_menu::NATIVE_PLAN_MODE_ID]
                 .iter()
