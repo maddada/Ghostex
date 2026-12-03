@@ -498,6 +498,10 @@ pub(crate) struct NativeChatView {
     pub(super) question_flash: Option<super::open_questions::QuestionFlash>,
     /// The form question (and answer) the question keys have in focus (question_steps.rs).
     pub(super) question_step: Option<super::question_steps::FormStep>,
+    /// The form popup's scroll area, and whether a question key has moved the focus since the
+    /// popup last scrolled to it (question_steps.rs `StepScroll`).
+    pub(super) modal_form_scroll: gpui::ScrollHandle,
+    pub(super) step_scroll_pending: std::rc::Rc<std::cell::Cell<bool>>,
     /// The ? pill's question list: its hover and folded sections (questions_list.rs).
     pub(super) question_list: super::questions_list::QuestionList,
     /// The find the row being drawn gives its text views, set only while a searched row is drawn
@@ -946,6 +950,8 @@ impl NativeChatView {
             open_question_jump_revision: None,
             question_flash: None,
             question_step: None,
+            modal_form_scroll: Default::default(),
+            step_scroll_pending: Default::default(),
             question_list: Default::default(),
             row_find: None,
             row_label_find: None,

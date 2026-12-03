@@ -1,6 +1,7 @@
 //! The question keys in a chat (issue #1069): Next opens the first page or form waiting in the
-//! Session Inbox (a page in its floating window, a form by scrolling the chat to it), then steps
-//! that form question by question, then its "Anything else?" box, then Send. Back steps back, Up
+//! Session Inbox (a page in its floating window, a form in its popup, as its Inbox row opens
+//! them), then steps that form question by question, then its "Anything else?" box, then Send.
+//! The popup draws the step too and scrolls to it. Back steps back, Up
 //! and Down move between the focused question's answers, Pick picks (or ticks) the answer in focus
 //! and on Send sends, and Note puts the keyboard in the note box. The question in focus wears an
 //! outline in question_form.rs, and its answer a stronger edge (ask_card.rs `AskOption::stepped`).
@@ -10,8 +11,49 @@
 //! packages/settings-catalog/src/hotkey_definitions.rs).
 
 use super::{state::NativeChatView, transcript::text};
-use gpui::{Context, Focusable as _, Window};
+use gpui::{Context, Focusable as _, IntoElement, Styled as _, Window, px};
 use serde_json::{Value, json};
+use std::{cell::Cell, rc::Rc};
+
+/// Scrolls the form popup to what the question keys have in focus, once after each step: a
+/// form taller than the popup keeps its notes box and Send below the fold.
+pub(super) struct StepScroll {
+    handle: gpui::ScrollHandle,
+    pending: Rc<Cell<bool>>,
+}
+
+impl StepScroll {
+    /// A painted-only layer over the slot in focus that measures it and scrolls the popup.
+    pub(super) fn anchor(self) -> impl IntoElement {
+        gpui::canvas(
+            move |bounds, window, _| {
+                if !self.pending.replace(false) {
+                    return;
+                }
+                let view = self.handle.bounds();
+                let margin = px(12.0);
+                // How far the content moves up: enough to show the slot's bottom, but never past
+                // its top, which wins for a slot taller than the popup.
+                let mut lift = px(0.0);
+                if bounds.bottom() + margin > view.bottom() {
+                    lift = bounds.bottom() + margin - view.bottom();
+                }
+                if bounds.top() - lift - margin < view.top() {
+                    lift = bounds.top() - margin - view.top();
+                }
+                if lift != px(0.0) {
+                    let mut offset = self.handle.offset();
+                    offset.y -= lift;
+                    self.handle.set_offset(offset);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+}
 
 /// Where the question keys are in a form: `slot` counts its questions, then its notes box (when
 /// it takes notes), then Send.
@@ -110,8 +152,13 @@ impl NativeChatView {
                     slot: to,
                     answer,
                 });
-                // Leaving a note box hands the keyboard back to the chat box.
-                if self.focused_form_box(window, cx).is_some() {
+                // Leaving a note box hands the keyboard back to the chat box, or to the popup
+                // while the form is in it.
+                if let Some(popup) = self.stepped_form_popup(cx) {
+                    cx.defer(move |cx| {
+                        popup.update(cx, |popup, cx| popup.focus_in_panel(None, cx))
+                    });
+                } else if self.focused_form_box(window, cx).is_some() {
                     self.focus_composer_from_hotkey(window, cx);
                 }
             }
@@ -169,6 +216,7 @@ impl NativeChatView {
             },
             _ => return false,
         }
+        self.step_scroll_pending.set(true);
         cx.notify();
         true
     }
@@ -204,14 +252,42 @@ impl NativeChatView {
                 answer: first_answer(form, 0),
             });
             self.invoke(json!({"type":"jumpToQuestion","id":id}), cx);
+            self.step_scroll_pending.set(true);
             cx.notify();
             return true;
         }
         false
     }
 
-    /// Puts the keyboard in the form box `key` (`{form}:{question}` or `{form}:notes`).
+    /// The popup showing the stepped form, while it is open.
+    fn stepped_form_popup(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<gpui::Entity<super::option_menu::ChatOptionMenu>> {
+        let form = &self.question_step.as_ref()?.form;
+        if text(&self.snapshot["resourceModal"], "id") != *form {
+            return None;
+        }
+        self.option_menu.clone().filter(|menu| {
+            menu.read(cx).pill() == Some(super::resource_modal::RESOURCE_MODAL_TRIGGER)
+        })
+    }
+
+    /// Puts the keyboard in the form box `key` (`{form}:{question}` or `{form}:notes`): the
+    /// popup's own box while the form is in the popup, since the transcript's would take the
+    /// keyboard into the chat's window and the popup closes when it loses it.
     fn focus_form_box(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(popup) = self.stepped_form_popup(cx) {
+            let Some(input) = self
+                .modal_form_inputs
+                .get(key)
+                .map(|entry| entry.input.read(cx).focus_handle(cx))
+            else {
+                return;
+            };
+            cx.defer(move |cx| popup.update(cx, |popup, cx| popup.focus_in_panel(Some(input), cx)));
+            return;
+        }
         let Some(input) = self.form_inputs.get(key).map(|entry| entry.input.clone()) else {
             return;
         };
@@ -219,12 +295,18 @@ impl NativeChatView {
         handle.focus(window, cx);
     }
 
+    /// What scrolls the popup to the slot in focus, while the form being drawn is the popup's.
+    pub(super) fn step_scroll(&self) -> Option<StepScroll> {
+        self.form_in_modal.get().then(|| StepScroll {
+            handle: self.modal_form_scroll.clone(),
+            pending: self.step_scroll_pending.clone(),
+        })
+    }
+
     /// The slot of form `form` the question keys have in focus, and the answer in focus there.
+    /// Next opens a form in its popup (resource_modal.rs), so the popup draws the step as well as
+    /// the transcript; the popup is the one in view.
     pub(super) fn stepped_form_slot(&self, form: &str) -> Option<(FormSlot, Option<usize>)> {
-        // The popup (resource_modal.rs) draws the same form; only the transcript's is stepped.
-        if self.form_in_modal.get() {
-            return None;
-        }
         let current = self
             .question_step
             .as_ref()

@@ -641,7 +641,12 @@ impl NativeChatView {
                         cx,
                     );
                     if matches!(self.stepped_form_slot(id), Some((FormSlot::Send, _))) {
-                        step_outline(div().relative().flex_shrink_0().child(send), -4.0, p)
+                        step_outline(
+                            div().relative().flex_shrink_0().child(send),
+                            -4.0,
+                            self.step_scroll(),
+                            p,
+                        )
                     } else {
                         send
                     }
@@ -927,7 +932,12 @@ impl NativeChatView {
         }
         if stepped_question {
             // Clear of the hairline that sets a later question off from the one above.
-            return step_outline(column.relative(), if index > 0 { 10.0 } else { -6.0 }, p);
+            return step_outline(
+                column.relative(),
+                if index > 0 { 10.0 } else { -6.0 },
+                self.step_scroll(),
+                p,
+            );
         }
         column.into_any_element()
     }
@@ -1092,7 +1102,7 @@ impl NativeChatView {
             .border_color(p.foreground.opacity(0.06))
             .child(content);
         if matches!(self.stepped_form_slot(id), Some((FormSlot::Notes, _))) {
-            return Some(step_outline(notes.relative(), 10.0, p));
+            return Some(step_outline(notes.relative(), 10.0, self.step_scroll(), p));
         }
         Some(notes.into_any_element())
     }
@@ -1100,8 +1110,14 @@ impl NativeChatView {
 
 /// What the question keys have in focus (question_steps.rs): `element` with an outline drawn
 /// `inset` px inside its edges (outside, when negative), a neutral edge that moves with the focus
-/// and never a fill. Painted, not hit-tested: a plain div with no id takes no input.
-fn step_outline(element: gpui::Div, top_inset: f32, p: &ChatAppearance) -> AnyElement {
+/// and never a fill. Painted, not hit-tested: a plain div with no id takes no input. In the form
+/// popup, `scroll` brings it into view after each step.
+fn step_outline(
+    element: gpui::Div,
+    top_inset: f32,
+    scroll: Option<super::question_steps::StepScroll>,
+    p: &ChatAppearance,
+) -> AnyElement {
     let s = p.scale;
     let around = if top_inset < 0.0 { top_inset } else { -6.0 };
     element
@@ -1114,7 +1130,8 @@ fn step_outline(element: gpui::Div, top_inset: f32, p: &ChatAppearance) -> AnyEl
                 .bottom(px(around * s))
                 .rounded(px(12.0 * s))
                 .border_2()
-                .border_color(p.foreground.opacity(0.42)),
+                .border_color(p.foreground.opacity(0.42))
+                .children(scroll.map(super::question_steps::StepScroll::anchor)),
         )
         .into_any_element()
 }
