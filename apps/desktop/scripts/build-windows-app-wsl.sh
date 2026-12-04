@@ -506,6 +506,12 @@ if [[ "$LOCAL_CODE_GRAMMARS" == "1" ]]; then
 		--library "$RUST_RELEASE_DIR/ghostex_code_grammars.dll" \
 		--stage-only "$APP_DIR/resources/code-grammars" >/dev/null
 fi
+# A local build carries its own copy of every language file, since it has no sealed record to
+# download one from (CDXC:Languages 2026-12-03 in build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.
+if [[ "$ON_DEMAND_COMPONENTS" != "1" && "${GHOSTEX_LOCAL_LANGUAGE_FILES:-1}" == "1" ]]; then
+	node "$REPO_ROOT/tooling/i18n/build-language-files.mjs" --files-only --out "$APP_DIR/resources/languages" >/dev/null
+	rm -f "$APP_DIR/resources/languages/languages.json"
+fi
 
 COMPONENT_ROOT="${GHOSTEX_ON_DEMAND_COMPONENT_ROOT:-$REPO_ROOT/build/on-demand-components}"
 COMPONENT_ASSET_DIR="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$COMPONENT_ROOT/assets}"

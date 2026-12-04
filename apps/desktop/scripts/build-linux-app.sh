@@ -274,6 +274,12 @@ else
 		"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "linux-$CEF_COMPONENT_ARCH" \
 			--stage-only "$APP_DIR/resources/code-grammars" >/dev/null
 	fi
+	# A local build carries its own copy of every language file, since it has no sealed record to
+	# download one from (CDXC:Languages 2026-12-03 in build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.
+	if [[ "${GHOSTEX_LOCAL_LANGUAGE_FILES:-1}" == "1" ]]; then
+		node "$REPO_ROOT/tooling/i18n/build-language-files.mjs" --files-only --out "$APP_DIR/resources/languages" >/dev/null
+		rm -f "$APP_DIR/resources/languages/languages.json"
+	fi
 fi
 mkdir -p "$APP_DIR/dist"
 cp -R "$GPUI_DIR/dist/sidebar" "$APP_DIR/dist/sidebar"
