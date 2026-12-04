@@ -554,6 +554,8 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// CDXC:Sidebar 2026-12-04 WHY:
+    /// The panel's window is removed on a deferred `App` tick, once the current update has ended. A click or action inside the floating panel that ends the reveal (a session of another project whose sidebar is docked) runs inside the panel window's own update, where GPUI refuses to update that window. Removing it in place dropped the removal there while the app had already forgotten the panel, so the window stayed on screen with nothing to draw: on Windows a plain grey card beside the rail that nothing could close until a restart.
     pub(crate) fn close_floating_reveal(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(panel) = self.floating_reveal.panel.take() else {
             self.floating_reveal.edge_hovered = false;
@@ -563,19 +565,10 @@ impl GhostexGpuiApp {
         let hosted_agents_column = panel.content.agents_column;
         set_floating_reveal_glass_window(None);
         self.dispose_floating_reveal_host(&panel);
-        /*
-        CDXC:Sidebar 2026-12-04 WHY:
-        GPUI refuses to update a window that is in the middle of its own update, and a click or action inside the floating panel (a session of another project whose sidebar is docked, which ends the reveal) runs inside the panel's update. The removal used to be dropped there while the app had already forgotten the panel, so the window stayed on screen with nothing to draw: on Windows a plain grey card beside the rail that nothing could close until a restart. Remove it on a deferred tick instead, once that update has ended.
-        */
         let handle = panel.window;
-        if handle
-            .update(cx, |_, window, _| window.remove_window())
-            .is_err()
-        {
-            gpui::App::defer(cx, move |cx| {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-            });
-        }
+        gpui::App::defer(cx, move |cx| {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        });
         self.floating_reveal.edge_hovered = false;
         self.floating_reveal.requested_until = None;
         self.floating_reveal.want = FloatingRevealContent::default();
