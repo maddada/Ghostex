@@ -75,7 +75,9 @@ pub(crate) struct CoordinatorsTab {
     error: Option<String>,
     /// Changes not yet saved; a read that lands meanwhile keeps the page as it is.
     saving: usize,
-    /// Coordinators told to re-read, so their button shows it went.
+    /// Coordinators told to re-read, each with the rules change it was told about
+    /// (`project:session@since`): the button shows it went until the coordinator catches up or the
+    /// rules change again.
     told: Vec<String>,
     was_active: bool,
     _refresh: Option<Task<()>>,
@@ -205,6 +207,7 @@ impl CoordinatorsTab {
                         Ok(answer) => {
                             page.view = Some(answer);
                             page.error = None;
+                            page.forget_caught_up();
                         }
                         Err(error) => {
                             page.error = Some(error);
@@ -220,9 +223,36 @@ impl CoordinatorsTab {
         );
     }
 
+    /// Drops "Told" for a coordinator that caught up or whose rules changed again since.
+    fn forget_caught_up(&mut self) {
+        let behind: Vec<String> = self
+            .view
+            .as_ref()
+            .and_then(|view| view["coordinators"].as_array())
+            .into_iter()
+            .flatten()
+            .filter(|coordinator| text(&coordinator["rules"], "state") != "current")
+            .map(|coordinator| {
+                format!(
+                    "{}:{}@{}",
+                    text(coordinator, "projectId"),
+                    text(coordinator, "sessionId"),
+                    text(&coordinator["rules"], "since")
+                )
+            })
+            .collect();
+        self.told.retain(|key| behind.contains(key));
+    }
+
     /// Sends the coordinator a message to re-read its rules.
-    fn tell_reread(&mut self, project_id: String, session_id: String, cx: &mut Context<Self>) {
-        let key = format!("{project_id}:{session_id}");
+    fn tell_reread(
+        &mut self,
+        project_id: String,
+        session_id: String,
+        told_key: String,
+        cx: &mut Context<Self>,
+    ) {
+        let key = told_key;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -253,8 +283,11 @@ impl CoordinatorsTab {
             move |result, cx| match result {
                 Ok(answer) => {
                     let path = text(&answer, "flowPagePath").to_string();
-                    if !path.is_empty() {
-                        cx.open_url(&format!("file://{path}"));
+                    // A proper file URL: Windows drive paths and spaces are escaped.
+                    if let Ok(url) =
+                        gpui::http_client::Url::from_file_path(std::path::Path::new(&path))
+                    {
+                        cx.open_url(url.as_str());
                     }
                 }
                 Err(error) => {
@@ -352,8 +385,12 @@ impl CoordinatorsTab {
         let view = self.view.clone()?;
         let all_efforts = self.store.read(cx).bool("orchestratorAllEfforts");
         let models = self.model_options();
+        let search = self.store.read(cx).tab_search(SettingsTabId::Coordinators);
         let mut rows = Vec::new();
         for (index, (key, kind, title)) in KINDS.into_iter().enumerate() {
+            if !search.row_visible("models", &format!("coordinatorWork-{kind}")) {
+                continue;
+            }
             let pick = view["setup"]["work"][key].clone();
             let value = format!(
                 "{}{PICK_SEPARATOR}{}",
@@ -437,7 +474,11 @@ impl CoordinatorsTab {
             "stay" => "stay",
             _ => "ask",
         };
-        let mut rows = vec![segmented_field(
+        let search = self.store.read(cx).tab_search(SettingsTabId::Coordinators);
+        let visible = |key: &str| search.row_visible("lowUsage", key);
+        let mut rows = Vec::new();
+        if visible("coordinatorLowUsage") {
+            rows.push(segmented_field(
             p,
             "coordinatorLowUsage",
             RowSpec::new("When an agent runs low").description(match choice {
@@ -455,10 +496,11 @@ impl CoordinatorsTab {
             None,
             |page: &mut Self, next, _window, cx| page.set(json!({ "lowUsage": next }), cx),
             cx,
-        )];
+        ));
+        }
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): Switch to matters only while
         // Switch agent is picked, so it is hidden otherwise.
-        if choice == "switch" {
+        if choice == "switch" && visible("coordinatorLowUsageAgent") {
             let options: Vec<SettingOption> = self
                 .agents()
                 .iter()
@@ -487,20 +529,21 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
-        let cap = view["setup"]["weeklyCap"]
-            .as_f64()
-            .map(|cap| cap.round() as u32);
-        let mut caps: Vec<u32> = WEEKLY_CAPS.to_vec();
-        if let Some(cap) = cap.filter(|cap| !caps.contains(cap)) {
-            caps.push(cap);
-            caps.sort_unstable();
-        }
-        let mut cap_options = vec![option("No cap", "none")];
-        cap_options.extend(
-            caps.iter()
-                .map(|cap| option(format!("{cap}% of weekly"), cap.to_string())),
-        );
-        rows.push(select_field(
+        if visible("coordinatorWeeklyCap") {
+            let cap = view["setup"]["weeklyCap"]
+                .as_f64()
+                .map(|cap| cap.round() as u32);
+            let mut caps: Vec<u32> = WEEKLY_CAPS.to_vec();
+            if let Some(cap) = cap.filter(|cap| !caps.contains(cap)) {
+                caps.push(cap);
+                caps.sort_unstable();
+            }
+            let mut cap_options = vec![option("No cap", "none")];
+            cap_options.extend(
+                caps.iter()
+                    .map(|cap| option(format!("{cap}% of weekly"), cap.to_string())),
+            );
+            rows.push(select_field(
             self,
             p,
             "coordinatorWeeklyCap",
@@ -518,6 +561,7 @@ impl CoordinatorsTab {
             window,
             cx,
         ));
+        }
         settings_section(p, "When usage runs low", None, None, rows)
             .map(|section| PageBlock::section("lowUsage", section))
     }
@@ -528,8 +572,14 @@ impl CoordinatorsTab {
         cx: &mut Context<Self>,
     ) -> Option<PageBlock> {
         let view = self.view.clone()?;
+        let search = self.store.read(cx).tab_search(SettingsTabId::Coordinators);
         let mut rows = Vec::new();
-        for computer in view["computers"].as_array().cloned().unwrap_or_default() {
+        let computers = if search.row_visible("computers", "coordinatorComputers") {
+            view["computers"].as_array().cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        for computer in computers {
             let name = text(&computer, "name").to_string();
             let allowed = computer["allowed"] != false;
             let label = if computer["local"] == true {
@@ -555,30 +605,32 @@ impl CoordinatorsTab {
             );
             rows.push(setting_row(p, id, RowSpec::new(label), None, control, cx));
         }
-        let accounts = settings_button(
-            p,
-            "coordinator-open-accounts",
-            "Open Accounts",
-            None,
-            ButtonVariant::Outline,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.store.update(cx, |store, cx| {
-                    store.set_active_tab(SettingsTabId::Accounts, cx)
-                });
-            },
-            cx,
-        );
-        rows.push(setting_row(
-            p,
-            "coordinatorAccounts",
-            RowSpec::new("Accounts threads may use")
-                .description("Set on each account in Settings > Accounts."),
-            None,
-            accounts,
-            cx,
-        ));
+        if search.row_visible("computers", "coordinatorAccounts") {
+            let accounts = settings_button(
+                p,
+                "coordinator-open-accounts",
+                "Open Accounts",
+                None,
+                ButtonVariant::Outline,
+                false,
+                None,
+                |page: &mut Self, _window, cx| {
+                    page.store.update(cx, |store, cx| {
+                        store.set_active_tab(SettingsTabId::Accounts, cx)
+                    });
+                },
+                cx,
+            );
+            rows.push(setting_row(
+                p,
+                "coordinatorAccounts",
+                RowSpec::new("Accounts threads may use")
+                    .description("Set on each account in Settings > Accounts."),
+                None,
+                accounts,
+                cx,
+            ));
+        }
         settings_section(
             p,
             "Where threads run",
@@ -743,7 +795,8 @@ impl CoordinatorsTab {
                     _ => "Rules changed, not read yet".to_string(),
                 }
             };
-            let told = self.told.contains(&key);
+            let told_key = format!("{key}@{}", text(rules, "since"));
+            let told = self.told.contains(&told_key);
             let id = SharedString::from(format!("coordinator-rules-{key}"));
             let mut control = h_flex().gap(px(10.0)).items_center().child(
                 div()
@@ -761,7 +814,12 @@ impl CoordinatorsTab {
                     told,
                     None,
                     move |page: &mut Self, _window, cx| {
-                        page.tell_reread(project_id.clone(), session_id.clone(), cx)
+                        page.tell_reread(
+                            project_id.clone(),
+                            session_id.clone(),
+                            told_key.clone(),
+                            cx,
+                        )
                     },
                     cx,
                 ));

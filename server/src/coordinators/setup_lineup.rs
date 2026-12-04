@@ -330,32 +330,6 @@ impl Pick {
             "effortLabel": self.effort_label,
         })
     }
-
-    /// "Claude · Opus 5.5 · High"
-    pub(crate) fn words(&self) -> String {
-        let mut parts = vec![self.agent_label.clone()];
-        parts.push(if self.model_label.is_empty() {
-            NO_MODEL.to_ascii_lowercase()
-        } else {
-            self.model_label.clone()
-        });
-        if !self.effort_label.is_empty() {
-            parts.push(self.effort_label.clone());
-        }
-        parts.join(" · ")
-    }
-
-    /// The `start-thread` flags for it.
-    pub(crate) fn flags(&self) -> String {
-        let mut flags = format!("--agent {}", self.agent);
-        if !self.model.is_empty() {
-            flags.push_str(&format!(" --model {}", self.model));
-        }
-        if !self.effort.is_empty() {
-            flags.push_str(&format!(" --effort {}", self.effort));
-        }
-        flags
-    }
 }
 
 /// `wanted` when the model has it, else the closest level it has (Low is closest to Medium, XHigh
@@ -422,58 +396,6 @@ impl Setup {
             },
             "updatedAt": chrono::Utc::now().to_rfc3339(),
         })
-    }
-
-    /// The coordinator's memory notes for it, one plain line each.
-    pub(crate) fn notes(&self) -> Vec<String> {
-        let mut notes: Vec<String> = KINDS
-            .iter()
-            .zip(&self.work)
-            .map(|((_, title, _, _), pick)| {
-                format!(
-                    "{SETUP_NOTE_PREFIX} {}: {} (start-thread {})",
-                    title.to_ascii_lowercase(),
-                    pick.words(),
-                    pick.flags()
-                )
-            })
-            .collect();
-        let mut low = format!("{SETUP_NOTE_PREFIX} when usage runs low: {}", self.rule);
-        if matches!(self.low.as_str(), "switch" | "share") {
-            if let Some(first) = self.other_work.first() {
-                let efforts: Vec<&str> = self
-                    .other_work
-                    .iter()
-                    .map(|pick| pick.effort.as_str())
-                    .filter(|effort| !effort.is_empty())
-                    .collect();
-                let mut flags = format!("--agent {}", first.agent);
-                if !first.model.is_empty() {
-                    flags.push_str(&format!(" --model {}", first.model));
-                }
-                if !efforts.is_empty() {
-                    flags.push_str(&format!(" --effort {}", efforts.join("|")));
-                }
-                low.push_str(&format!(" (start-thread {flags}, by kind of work)"));
-            }
-        }
-        notes.push(low);
-        notes.push(if self.never_use.is_empty() {
-            format!("{SETUP_NOTE_PREFIX} accounts threads never use: none")
-        } else {
-            format!(
-                "{SETUP_NOTE_PREFIX} accounts threads never use: {} (only the user can set them to \"Only when I pick it\" in Settings > Accounts; ask them to)",
-                self.never_use.join(", ")
-            )
-        });
-        notes.push(format!(
-            "{SETUP_NOTE_PREFIX} computers threads may run on: {}",
-            match &self.computers {
-                None => "all".to_string(),
-                Some(list) => list.join(", "),
-            }
-        ));
-        notes
     }
 }
 
@@ -669,6 +591,39 @@ pub(crate) fn setup_notes(view: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The rule of a "when usage runs low" note, without the `(start-thread …)` flags a switch or
+/// split note ends with.
+pub(crate) fn low_usage_rule(rest: &str) -> String {
+    rest.split(" (start-thread ")
+        .next()
+        .unwrap_or(rest)
+        .trim()
+        .to_string()
+}
+
+/// Which of [`rule_for`]'s sentences a saved rule is, by its wording around the agent and model
+/// names (those change with the agent's list): "stay", "switch", "share" or "ask"; "own" for a
+/// rule in the user's own words.
+pub(crate) fn low_choice_of(rule: &str) -> &'static str {
+    if rule.starts_with("stay on ")
+        && rule.contains(" account is low, threads wait for the reset; never switch agent")
+    {
+        "stay"
+    } else if rule.starts_with("split new threads between ")
+        && rule.contains(" account is low, every new thread on ")
+    {
+        "share"
+    } else if rule.starts_with("ask the user each time, before ") && rule.ends_with(" runs out.") {
+        "ask"
+    } else if rule.contains(" until every ")
+        && rule.contains(" account is low, then every new thread on ")
+    {
+        "switch"
+    } else {
+        "own"
+    }
+}
+
 /// A coordinator's own notes read back into a setup: each kind of work from the `start-thread`
 /// flags its line names, the rule word for word, the accounts and computers as listed.
 pub(crate) fn setup_from_notes(notes: &[String], agents: &[Agent], base: &Setup) -> Setup {
@@ -699,16 +654,19 @@ pub(crate) fn setup_from_notes(notes: &[String], agents: &[Agent], base: &Setup)
                     Pick::of(agent, model.as_ref(), flag(rest, "effort").as_deref());
             }
         } else if head == "when usage runs low" {
-            setup.low = "own".to_string();
-            setup.rule = rest
-                .split(" (start-thread ")
-                .next()
-                .unwrap_or(rest)
-                .trim()
-                .to_string();
+            setup.rule = low_usage_rule(rest);
+            setup.low = low_choice_of(&setup.rule).to_string();
             if let Some(agent) = flag(rest, "agent").and_then(|id| find_agent(agents, &id)) {
                 setup.other = Some(agent.clone());
                 setup.other_work = matched_work(agent);
+            }
+            if setup.low != "own" {
+                setup.rule = rule_for(
+                    &setup.low,
+                    &setup.main_label(),
+                    setup.other.as_ref(),
+                    &setup.other_work,
+                );
             }
         } else if head == "accounts threads never use" {
             let list = rest.split(" (").next().unwrap_or(rest).trim();

@@ -17,8 +17,8 @@ use super::records::{
     CoordinatorMemoryNote, SessionKey,
 };
 use super::setup_lineup::{
-    find_agent, lineup, matched_work, playbook_setup, rule_for, setup_from_json, setup_from_notes,
-    setup_notes, Agent, Pick, Setup, KINDS,
+    find_agent, lineup, low_usage_rule, matched_work, playbook_setup, rule_for, setup_from_json,
+    setup_from_notes, setup_notes, Agent, Pick, Setup, KINDS,
 };
 use super::{set_setup_default, setup_default, SETUP_NOTE_PREFIX};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -477,21 +477,30 @@ pub fn take_first_reply_line(
 ) -> Result<Option<String>, DomainStateError> {
     migrate_shared_setup(db, repository)?;
     let id = format!("{}:{}", key.0, key.1);
-    let mut shown = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
-    if shown.get(&id).is_some() {
+    if read_json(db, HELLO_KEY)?.is_some_and(|shown| shown.get(&id).is_some()) {
         return Ok(None);
     }
     let agents = agents_here(repository)?;
+    let first = super::playbook::in_write_transaction(db, |db| {
+        let mut shown = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
+        if shown.get(&id).is_some() {
+            return Ok(false);
+        }
+        shown[id.as_str()] = json!(now_iso());
+        write_json(db, HELLO_KEY, &shown)?;
+        Ok(true)
+    })?;
+    if !first {
+        return Ok(None);
+    }
     let (setup, _) = shared_setup(db, &agents)?;
-    shown[id.as_str()] = json!(now_iso());
-    write_json(db, HELLO_KEY, &shown)?;
     Ok(Some(first_reply_line(&setup)))
 }
 
 /// Moves every coordinator's old setup into the shared one, once.
 ///
 /// CDXC:Coordinators 2026-12-04 WHY:
-/// The setup interview saved each coordinator's answers twice: as the user's default and as that coordinator's "Setup:" memory notes. The shared setup is that default. So: when no default was saved, the newest coordinator's notes become it; a coordinator whose notes match it loses them (it follows Settings now); one whose notes differ keeps the difference as one ordinary memory note, so no choice the user made for it is lost and it keeps working as before (the user removes that note to follow the shared setup); "Setup offered:" notes go. A free-text or "split" low-usage rule the page has no choice for moves word for word into the playbook overrides, which reach every coordinator the same way. Coordinators that exist now never get the first reply line, except one started in the last hour that never met the old setup (its first status may be what runs this).
+/// The setup interview saved each coordinator's answers twice: as the user's default and as that coordinator's "Setup:" memory notes. The shared setup is that default. So: when no default was saved, the newest coordinator's notes become it, a standard low-usage choice (switch, wait, ask) staying that choice; a coordinator whose picks match it loses its notes (it follows Settings now); one whose picks differ keeps the difference as one ordinary memory note, so no choice the user made for it is lost and it keeps working as before (the user removes that note to follow the shared setup). Picks are compared by agent, model and effort ids, never by their labels, which change with the agent's list. Accounts the interview said threads never use are kept in that note too, since only the user's "Only when I pick it" in Settings > Accounts enforces them. "Setup offered:" notes go. A free-text or "split" low-usage rule the page has no choice for moves word for word into the playbook overrides, which reach every coordinator the same way. Coordinators that already worked (old setup notes, threads, or a playbook read) never get the first reply line. It runs in one write transaction, so two first readers at startup cannot both run it.
 pub fn migrate_shared_setup(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -499,8 +508,16 @@ pub fn migrate_shared_setup(
     if read_json(db, MIGRATED_KEY)?.is_some() {
         return Ok(());
     }
-    let coordinators = list_coordinators(db)?;
+    // Read before taking the write lock: the lineup comes from the sidebar's agent list.
     let agents = agents_here(repository)?;
+    super::playbook::in_write_transaction(db, |db| migrate_in_transaction(db, &agents))
+}
+
+fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), DomainStateError> {
+    if read_json(db, MIGRATED_KEY)?.is_some() {
+        return Ok(());
+    }
+    let coordinators = list_coordinators(db)?;
     let with_notes: Vec<(SessionKey, Vec<String>, String)> = coordinators
         .iter()
         .filter_map(|coordinator| {
@@ -511,11 +528,11 @@ pub fn migrate_shared_setup(
         .collect();
     if setup_default(db)?.is_none() {
         if let Some((_, notes, _)) = with_notes.iter().max_by(|a, b| a.2.cmp(&b.2)) {
-            let mut setup = setup_from_notes(notes, &agents, &base_setup(&agents));
+            let mut setup = setup_from_notes(notes, agents, &base_setup(agents));
             save(db, &mut setup, None, None)?;
         }
     }
-    let (mut shared, stored) = shared_setup(db, &agents)?;
+    let (mut shared, stored) = shared_setup(db, agents)?;
     // A low-usage rule the page has no choice for becomes an override, word for word.
     let mut moved_rule = None;
     if matches!(shared.low.as_str(), "own" | "share") && !shared.rule.trim().is_empty() {
@@ -529,7 +546,11 @@ pub fn migrate_shared_setup(
             };
             super::write_synced_playbook_overrides(db, Some(&json!({ "text": text })))?;
         }
-        moved_rule = Some(format!("when usage runs low: {}", shared.rule.trim()));
+        moved_rule = Some(MovedRule {
+            split: shared.low == "share",
+            other: shared.other.as_ref().map(|agent| agent.id.clone()),
+            rule: shared.rule.trim().to_string(),
+        });
         shared.low = if shared.low == "share" {
             "switch"
         } else {
@@ -538,52 +559,29 @@ pub fn migrate_shared_setup(
         .to_string();
         save(db, &mut shared, stored.as_ref(), None)?;
     }
-    let shared_notes = shared.notes();
     let mut hello = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
-    // One started in the last hour that never met the old setup is new: its first status (which
-    // may be what runs this) still hands it the first reply line.
-    let new_since = (chrono::Utc::now() - chrono::Duration::hours(1))
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     for coordinator in coordinators {
+        let key = coordinator.key();
         let met_old_setup = coordinator.memory.iter().any(|note| {
             let text = note.text.trim_start();
             text.starts_with(SETUP_NOTE_PREFIX) || text.starts_with(SETUP_OFFERED_PREFIX)
         });
-        if met_old_setup || coordinator.created_at < new_since {
-            hello[format!("{}:{}", coordinator.project_id, coordinator.session_id).as_str()] =
-                json!("before");
+        let worked = met_old_setup
+            || !super::list_threads_for(db, &key.0, &key.1)?.is_empty()
+            || super::playbook::has_read_guide(db, &key)?;
+        if worked {
+            hello[format!("{}:{}", key.0, key.1).as_str()] = json!("before");
         }
-        let Some(mut record) =
-            read_coordinator(db, &coordinator.project_id, &coordinator.session_id)?
-        else {
+        let Some(mut record) = read_coordinator(db, &key.0, &key.1)? else {
             continue;
         };
         let own: Vec<String> = record
             .memory
             .iter()
-            .map(|note| note.text.clone())
-            .filter(|text| text.trim_start().starts_with(SETUP_NOTE_PREFIX))
-            .filter(|text| !shared_notes.contains(text))
-            // Worded differently but the same picks (labels change with the agent's list).
-            .filter(|text| {
-                let picks = |setup: &Setup| {
-                    let mut value = setup.to_json();
-                    if let Some(map) = value.as_object_mut() {
-                        map.remove("updatedAt");
-                    }
-                    value
-                };
-                picks(&setup_from_notes(&[text.clone()], &agents, &shared)) != picks(&shared)
-            })
-            .map(|text| {
-                text.trim_start()[SETUP_NOTE_PREFIX.len()..]
-                    .trim()
-                    .to_string()
-            })
-            // Lines that only differ in what the page no longer holds stay out.
-            .filter(|text| !text.starts_with("accounts threads never use"))
-            // The rule that became an override reaches it that way already.
-            .filter(|text| moved_rule.as_deref() != Some(text.as_str()))
+            .filter_map(|note| note.text.trim_start().strip_prefix(SETUP_NOTE_PREFIX))
+            .map(str::trim)
+            .filter(|line| differs_from_shared(line, agents, &shared, moved_rule.as_ref()))
+            .map(str::to_string)
             .collect();
         let before = record.memory.len();
         record.memory.retain(|note| {
@@ -593,7 +591,7 @@ pub fn migrate_shared_setup(
         if !own.is_empty() {
             record.memory.push(CoordinatorMemoryNote {
                 text: format!(
-                    "This coordinator's own setup, kept from before Settings > Coordinators (the user's earlier choice; it outranks the shared setup until the user says otherwise, so pass these start-thread flags): {}",
+                    "This coordinator's own setup, kept from before Settings > Coordinators (the user's earlier choice; it outranks the shared setup until the user says otherwise, so pass these start-thread flags and keep to these limits): {}",
                     own.join("; ")
                 ),
                 created_at: now_iso(),
@@ -605,4 +603,69 @@ pub fn migrate_shared_setup(
     }
     write_json(db, HELLO_KEY, &hello)?;
     write_json(db, MIGRATED_KEY, &json!(now_iso()))
+}
+
+/// Whether one line of a coordinator's old setup ("large, complex work: …", without the
+/// "Setup:" prefix) says something the shared setup does not, so the coordinator keeps it.
+/// The low-usage rule the migration moved into the playbook overrides.
+struct MovedRule {
+    /// Ghostex's "split" sentence (worded with today's model names), else the user's own words.
+    split: bool,
+    other: Option<String>,
+    rule: String,
+}
+
+fn differs_from_shared(
+    line: &str,
+    agents: &[Agent],
+    shared: &Setup,
+    moved_rule: Option<&MovedRule>,
+) -> bool {
+    let Some((head, rest)) = line.split_once(": ") else {
+        return false;
+    };
+    let note = setup_from_notes(&[format!("{SETUP_NOTE_PREFIX} {line}")], agents, shared);
+    if let Some(index) = KINDS
+        .iter()
+        .position(|(_, title, _, _)| head.eq_ignore_ascii_case(title))
+    {
+        // An agent this computer does not list any more: keep the line rather than lose it.
+        let named = rest
+            .split_once("--agent ")
+            .and_then(|(_, after)| after.split([' ', ')']).next());
+        if named.is_some_and(|id| find_agent(agents, id).is_none()) {
+            return true;
+        }
+        let (a, b) = (&note.work[index], &shared.work[index]);
+        return (a.agent.as_str(), a.model.as_str(), a.effort.as_str())
+            != (b.agent.as_str(), b.model.as_str(), b.effort.as_str());
+    }
+    match head {
+        "when usage runs low" => match note.low.as_str() {
+            // A rule the page has no choice for: kept unless it is the one that became an override
+            // (a split by the agent it splits with, since its model names change).
+            "share" => !moved_rule.is_some_and(|moved| {
+                moved.split && moved.other == note.other.as_ref().map(|agent| agent.id.clone())
+            }),
+            "own" => {
+                !moved_rule.is_some_and(|moved| !moved.split && moved.rule == low_usage_rule(rest))
+            }
+            choice => {
+                let other = |setup: &Setup| setup.other.as_ref().map(|agent| agent.id.clone());
+                choice != shared.low || (choice == "switch" && other(&note) != other(shared))
+            }
+        },
+        // Only Settings > Accounts' "Only when I pick it" enforces these, so a list is kept.
+        "accounts threads never use" => !note.never_use.is_empty(),
+        "computers threads may run on" => {
+            let sorted = |list: &Option<Vec<String>>| {
+                list.clone().map(|mut list| {
+                    list.sort();
+                    list
+                })
+            };
+            sorted(&note.computers) != sorted(&shared.computers)
+        }
+        _ => true,
+    }
 }

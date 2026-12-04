@@ -657,6 +657,11 @@ fn recorded<'a>(records: &'a Value, key: &SessionKey) -> Option<&'a str> {
     records.get(guide_read_key(key)).and_then(Value::as_str)
 }
 
+/// Whether this coordinator ever read its playbook (`ghostex coordinator guide`).
+pub(crate) fn has_read_guide(db: &Connection, key: &SessionKey) -> Result<bool, DomainStateError> {
+    Ok(recorded(&read_metadata(db, GUIDE_READS_METADATA_KEY)?, key).is_some())
+}
+
 /// The line `ghostex orchestrator status` prints when the guide changed since this orchestrator
 /// last read it, or when it never read one (an orchestrator older than the read record).
 pub fn playbook_status_notice(
@@ -800,7 +805,7 @@ pub fn mark_new_coordinator(db: &Connection, key: &SessionKey) -> Result<(), Dom
 ///
 /// CDXC:Coordinators 2026-11-11 WHY:
 /// The guide records (`coordinatorGuideReads`, `coordinatorGuideNotes`, `coordinatorGuideTexts`) are each one JSON object for every coordinator, read, changed and written back whole, and gxserver serves requests on several SQLite connections at once. Two coordinators reading their guide together each wrote back the object they had read, so the later write dropped the other's last read: it was then told it had never read its playbook, or got the full guide instead of its changes. Every read-and-write of these records takes the write lock first, so the second one reads what the first wrote.
-fn in_write_transaction<T>(
+pub(crate) fn in_write_transaction<T>(
     db: &Connection,
     work: impl FnOnce(&Connection) -> Result<T, DomainStateError>,
 ) -> Result<T, DomainStateError> {
