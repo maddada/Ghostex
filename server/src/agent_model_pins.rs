@@ -414,10 +414,14 @@ pub(crate) fn session_choice(
         .and_then(|(selection, _)| live_pin(&selection.model, &selection.effort));
     match (statusline, reading) {
         (Some(mut newer), reading) => {
-            if newer.effort.is_none() {
-                newer.effort = reading
-                    .filter(|reading| reading.pin.model == newer.model)
-                    .and_then(|reading| reading.pin.effort);
+            let same_model = reading
+                .filter(|reading| reading.pin.model == newer.model)
+                .map(|reading| reading.pin);
+            if newer.effort.is_none() || keeps_ultracode(family, same_model.as_ref()) {
+                if let Some(remembered) = same_model {
+                    newer.effort = remembered.effort;
+                    newer.effort_label = remembered.effort_label;
+                }
             }
             Some(newer)
         }
@@ -425,6 +429,19 @@ pub(crate) fn session_choice(
     }
     .filter(|pin| launchable_model(family, &pin.model))
 }
+
+/// Whether a Claude conversation remembered on Ultracode stays on it although its newer statusline
+/// names a rail level.
+///
+/// CDXC:AgentProviders 2026-12-04 WHY:
+/// GitHub #1149: Claude sessions on Ultracode came back on xHigh after the app was updated. Claude's statusline JSON names only the rail level under the Ultracode switch (the 2026-09-29 WHY on `claude_ultracode_on` in session_chat_options/detection.rs), and Claude writes it on every repaint, so it was always newer than the remembered Ultracode and replaced it with that level. The next resume or wake was launched with `--effort xhigh`, which also turns the switch off (claude_launch_ultracode.rs), so the session lost Ultracode, and a coordinator's pickers, which list Low to XHigh plus the level the session is on, no longer offered it. The statusline cannot say the switch went off (`/effort high` leaves it on), so only a screen reading or a chat pick, both recorded here, move a conversation off Ultracode.
+fn keeps_ultracode(family: &str, remembered: Option<&ModelPin>) -> bool {
+    family == "claude"
+        && remembered.and_then(|pin| pin.effort.as_deref()) == Some(CLAUDE_ULTRACODE_EFFORT)
+}
+
+/// The effort the chat calls Ultracode, which Claude's statusline never names.
+const CLAUDE_ULTRACODE_EFFORT: &str = "ultracode";
 
 /// A pick applied in the chat is this conversation's choice at once, so a session slept before
 /// the agent repaints still comes back on it.
