@@ -16,6 +16,7 @@
 - **Release notes are one click from Settings > Updates,** on the computer and the phone, and the phone's Updates page now leads with the Ghostex version it really runs, so a phone that got the newest version over the air no longer looks out of date.
 - **Linux: smaller downloads, and Easy Connect is more secure:** the packages are about 15 MB smaller, with no separate setup program. Ghostex downloads its own checked Easy Connect helper when you first use Easy Connect. If that gives Easy Connect a new address, a one-time notice lists your devices with Reconnect for each.
 - **Moving the mouse over a terminal app no longer redraws the terminal when nothing changed,** so apps that track the mouse use less CPU, thanks to @ghulammuzz.
+- **Messages to Codex 0.174 arrive again:** Codex's newest version can draw its input box between two lines, and Ghostex now sees it there, so messages from other agents and coordinators, and anything waiting in the queue, go through instead of waiting forever.
 - **Typing into a chat that sat idle no longer loses the first letters:** the chat box keeps every key, and the agent starts again when you send.
 - **Live pages always show your artwork or wallpaper behind them:** a page that colours itself no longer covers the top of its window and leaves the artwork below. Colours stay on its cards and panels, and the page check tells agents.
 - **Escape skips the intro video when Ghostex first starts,** thanks to @TheOrcDev.
