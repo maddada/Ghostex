@@ -415,7 +415,6 @@ pub fn handle_coordinator_settings_endpoint(
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    migrate_shared_setup(db, repository)?;
     if endpoint_path == "/api/setCoordinatorSettings" {
         apply_change(db, repository, params)?;
     }
@@ -475,7 +474,6 @@ pub fn take_first_reply_line(
     repository: &DomainRepository<'_>,
     key: &SessionKey,
 ) -> Result<Option<String>, DomainStateError> {
-    migrate_shared_setup(db, repository)?;
     let id = format!("{}:{}", key.0, key.1);
     if read_json(db, HELLO_KEY)?.is_some_and(|shown| shown.get(&id).is_some()) {
         return Ok(None);
@@ -497,10 +495,12 @@ pub fn take_first_reply_line(
     Ok(Some(first_reply_line(&setup)))
 }
 
-/// Moves every coordinator's old setup into the shared one, once.
+/// Moves every coordinator's old setup into the shared one, once. gxserver runs it at start,
+/// before it answers any request (server/foreground.rs), so every reader of the setup (Settings,
+/// `start-thread --work`, the weekly cap, older clients, settings sync) sees it migrated.
 ///
 /// CDXC:Coordinators 2026-12-04 WHY:
-/// The setup interview saved each coordinator's answers twice: as the user's default and as that coordinator's "Setup:" memory notes. The shared setup is that default. So: when no default was saved, the newest coordinator's notes become it, a standard low-usage choice (switch, wait, ask) staying that choice; a coordinator whose picks match it loses its notes (it follows Settings now); one whose picks differ keeps the difference as one ordinary memory note, so no choice the user made for it is lost and it keeps working as before (the user removes that note to follow the shared setup). Picks are compared by agent, model and effort ids, never by their labels, which change with the agent's list. Accounts the interview said threads never use are kept in that note too, since only the user's "Only when I pick it" in Settings > Accounts enforces them. "Setup offered:" notes go. A free-text or "split" low-usage rule the page has no choice for moves word for word into the playbook overrides, which reach every coordinator the same way. Coordinators that already worked (old setup notes, threads, or a playbook read) never get the first reply line. It runs in one write transaction, so two first readers at startup cannot both run it.
+/// The setup interview saved each coordinator's answers twice: as the user's default and as that coordinator's "Setup:" memory notes. The shared setup is that default. So: when no default was saved, the newest coordinator's notes become it, a standard low-usage choice (switch, wait, ask) staying that choice; a coordinator whose picks match it loses its notes (it follows Settings now); one whose picks differ keeps the difference as one ordinary memory note, so no choice the user made for it is lost and it keeps working as before (the user removes that note to follow the shared setup). Picks are compared by agent, model and effort ids, never by their labels, which change with the agent's list. Accounts the interview said threads never use are kept in that note too, since only the user's "Only when I pick it" in Settings > Accounts enforces them. "Setup offered:" notes go. A free-text or "split" low-usage rule the page has no choice for moves word for word into the playbook overrides, which reach every coordinator the same way. Coordinators that already worked (old setup notes, threads, or a playbook read) never get the first reply line. It runs at gxserver start, before the startup gate opens, so no reader ever sees the old notes without the shared setup; the write transaction keeps a second gxserver starting at the same moment from running it twice.
 pub fn migrate_shared_setup(
     db: &Connection,
     repository: &DomainRepository<'_>,
