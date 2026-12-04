@@ -61,6 +61,8 @@ macro_rules! light_tokens {
 /// User, shown four glass looks for the elements inside pages (issues-1027/page-element-looks, Q1213), picked a mix: "D but i want the tint to not be towards blue/purple like we have now that's all. Should be nutral color for the tint of the glass please but same degree for the glass transparency and color lightness", and "Neutral ink" for picks (Q1214). Every glass, edge, shadow and backdrop colour (the dusk and dawn, their glows, `--gx-card`, `--gx-surface`, the lines and borders, `--gx-bg`) is now a grey of the same luminance and alpha as before, and `--gx-pick` is the app's neutral ink (#e5e5e5 dark, #262626 light) instead of amber. Text, accent and status colours keep the app's own. Supersedes the warm amber of the 2026-11-02 decision above.
 /// CDXC:SessionChat 2026-11-05 DECISION:
 /// User: "pls make the bg of the actual body of the inline htmls not show this gray when i overscroll on macos". In the desktop's page window, scrolling past the top or bottom pulled the page away and showed a grey band: the browser view's own colour, which can't be the blurred wallpaper. A floating page (`data-gx-floating`) stops at its ends instead (`overscroll-behavior:none`), so nothing but the page's own backdrop ever shows. A page in the reader's own browser keeps the browser's bounce.
+/// CDXC:SessionChat 2026-12-04 WHY:
+/// A short page that painted its own `body` (`background:#161616`) showed its colour only as far down as its content, and below it the theme's backdrop on `<html>` (the blurred wallpaper or artwork in the desktop's page window, the dusk or dawn elsewhere) filled the rest of the window, so the window looked half see-through with glass off. A body's background fills the whole canvas only while `<html>` has none of its own, and the theme always gave `<html>` one. So the kit marks a page whose body paints a solid colour (`data-gx-body-paint`, `bodyPaint` in kit.rs) and the theme's backdrop stays off `<html>` there, as in any browser. Not `body{min-height:100vh}`: a page that gives its body a margin or centres its body's content would then scroll or move.
 /// SEE-ALSO: kit.rs (`KIT_STYLE` uses the `--gx-*` tokens; the switch and "follow paint" are in `KIT_SCRIPT`), server/src/ghostex_cli/visual_guide.md (the tokens agents may use).
 pub(super) const THEME_STYLE: &str = concat!(
     "<style id=\"ghostex-theme\">",
@@ -107,11 +109,12 @@ pub(super) const THEME_STYLE: &str = concat!(
     // Default backdrop for Ghostex-themed pages; omitted while a card thumbnail is captured
     // (`data-gx-thumbnail`) so the stored PNG stays transparent and composites cleanly over the
     // chat card's own glass or theme surface. Wrapped in `:where()` so a page's own background
-    // rule always wins, both live and in thumbnails.
-    ":where(html:not([data-gx-thumbnail])){background-color:var(--background);background-image:var(--gx-backdrop-fade,) var(--gx-backdrop,none)}",
+    // rule always wins, both live and in thumbnails. A page whose body paints a solid colour drops it
+    // (`data-gx-body-paint`, CDXC:SessionChat 2026-12-04 WHY above).
+    ":where(html:not([data-gx-thumbnail],[data-gx-body-paint])){background-color:var(--background);background-image:var(--gx-backdrop-fade,) var(--gx-backdrop,none)}",
     // The picture behind the app's glass or art backdrop, when the desktop's page window hands one
     // over (apps/desktop/src/app/window/visual_page_modal/glass.rs), dimmed under the page's cards.
-    "html[data-gx-glass]:not([data-gx-thumbnail]){background-image:linear-gradient(var(--gx-glass-dim),var(--gx-glass-dim)),var(--gx-glass-picture);",
+    "html[data-gx-glass]:not([data-gx-thumbnail],[data-gx-body-paint]){background-image:linear-gradient(var(--gx-glass-dim),var(--gx-glass-dim)),var(--gx-glass-picture);",
     "background-size:auto,var(--gx-glass-size,cover);background-position:0 0,var(--gx-glass-position,center);background-repeat:no-repeat;background-attachment:fixed}",
     "body{margin:0;padding:16px}",
     // A page laid out by the template's container (kit.rs) has its own gutters.
@@ -326,7 +329,7 @@ mod tests {
             ":where(:root[data-gx-floating]){--gx-backdrop-fade:linear-gradient(var(--gx-backdrop-top),transparent 56px),}"
         ));
         assert!(THEME_STYLE.contains(
-            ":where(html:not([data-gx-thumbnail])){background-color:var(--background);background-image:var(--gx-backdrop-fade,) var(--gx-backdrop,none)}"
+            ":where(html:not([data-gx-thumbnail],[data-gx-body-paint])){background-color:var(--background);background-image:var(--gx-backdrop-fade,) var(--gx-backdrop,none)}"
         ));
     }
 }
