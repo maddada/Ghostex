@@ -4,14 +4,17 @@
 //! rows are Power User Flags (CDXC:Settings 2026-11-27 in packages/settings-catalog
 //! power_user_flags.rs): they sit in the page's Power User Flags fold, which shows on Experience >
 //! Advanced or while one of them is changed; otherwise the page says how to see them.
+use super::super::super::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
+use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
     FieldStates, RowSpec, SettingsPage, diagnostic_logging_field, push_power_user_flags, reset_key,
-    settings_note_row, settings_section, toggle_field,
+    settings_section, toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::SettingsStore;
+use ghostex_settings_catalog::experience::{Preset, writes_all};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Window,
 };
@@ -37,6 +40,18 @@ impl DebuggingTab {
             store,
             fields: FieldStates::default(),
         }
+    }
+
+    /// Saves Advanced for the whole app in one write, as picking it in Settings > Experience and
+    /// pressing Apply does; that shows every page's Power User Flags, these among them.
+    fn switch_to_advanced(&mut self, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| {
+            let mut settings = store.settings().clone();
+            for (key, value) in writes_all(Preset::Advanced) {
+                settings.insert(key.to_string(), value);
+            }
+            store.apply_settings(settings, "settings:bulk", cx);
+        });
     }
 }
 
@@ -101,15 +116,30 @@ impl Render for DebuggingTab {
         let mut blocks = Vec::new();
         if !flags_shown {
             if !searching {
-                let note = settings_note_row(
-                    &p,
-                    "Show debug UI controls and Diagnostic logs are Power User Flags. Pick Advanced in Settings > Experience to see them.",
-                );
-                if let Some(section) = settings_section(&p, "", None, None, vec![note]) {
-                    let mut block = PageBlock::section("controls", section);
-                    block.margin_top += PAGE_TOP_PADDING;
-                    blocks.push(block);
-                }
+                let card = NoticeCard::new(
+                    "debugging-hidden",
+                    "titlebar/info-circle.svg",
+                    "Debug tools are hidden",
+                )
+                .body("They show when the experience level is Advanced.")
+                .action(NoticeAction::primary(
+                    "Switch to Advanced",
+                    bind_press(cx, |this: &mut Self, _window, cx| {
+                        this.switch_to_advanced(cx)
+                    }),
+                ))
+                .action(NoticeAction::secondary(
+                    "Open Experience",
+                    bind_press(cx, |this: &mut Self, _window, cx| {
+                        this.store.update(cx, |store, cx| {
+                            store.set_active_tab(SettingsTabId::Experience, cx)
+                        });
+                    }),
+                ))
+                .render(&settings_notice_colors(&p));
+                let mut block = PageBlock::section("controls", card);
+                block.margin_top += PAGE_TOP_PADDING;
+                blocks.push(block);
             }
         } else if let Some(section) = settings_section(&p, "", None, None, rows) {
             let mut block = PageBlock::section("controls", section);

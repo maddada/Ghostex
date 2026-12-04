@@ -158,6 +158,12 @@ pub(crate) enum BeadsRequest {
         issue: Value,
     },
     InstallBeads,
+    /// The update hint's Update button: install the Ghostex update on the computer that owns the
+    /// project (`handle_remote_app_update_command`, desktop only).
+    #[cfg(not(ghostex_web))]
+    UpdateComputer {
+        machine_id: String,
+    },
 }
 
 pub(crate) type BeadsHostFn = Rc<dyn Fn(BeadsRequest, &mut Window, &mut App)>;

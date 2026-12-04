@@ -856,6 +856,10 @@ fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
             eprintln!("cancel");
             cx.quit();
         }
+        ExportTranscriptModalCommand::ConnectComputer => {
+            eprintln!("connect a computer");
+            cx.quit();
+        }
         ExportTranscriptModalCommand::Reveal => {
             eprintln!("reveal");
             cx.quit();

@@ -15,9 +15,10 @@
 //! SEE-ALSO: server/src/voice_agent/http.rs, server/src/voice_agent/keys.rs, server/src/voice_agent/memory.rs.
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, settings_catalog};
+use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowSpec, SettingsPage, bool_segmented_key, reset_key, select_field,
-    setting_row, settings_button, settings_section, settings_text_input,
+    ButtonVariant, FieldStates, RowSpec, SettingsPage, bool_segmented_key, card_inset, reset_key,
+    select_field, setting_row, settings_button, settings_section, settings_text_input,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -917,16 +918,19 @@ impl VoiceAgentTab {
                 ) {
                     provider_rows.push(row);
                 }
-                if let Some(error) = &self.read_error {
-                    provider_rows.push(
-                        div()
-                            .px(px(16.0))
-                            .py(px(10.0))
-                            .text_size(px(12.5))
-                            .text_color(hsla(p.destructive))
-                            .child(format!("Could not read the saved keys: {error}"))
-                            .into_any_element(),
-                    );
+                if let Some(error) = self.read_error.clone() {
+                    let card = NoticeCard::new(
+                        "voice-agent-keys-error",
+                        "titlebar/key.svg",
+                        "Couldn't read your saved keys",
+                    )
+                    .detail(Some(error))
+                    .action(NoticeAction::primary(
+                        "Try again",
+                        bind_press(cx, |page: &mut Self, _window, cx| page.read_status(cx)),
+                    ))
+                    .render(&settings_notice_colors(p));
+                    provider_rows.push(card_inset(card));
                 }
             }
         }

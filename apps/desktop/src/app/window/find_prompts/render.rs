@@ -25,7 +25,8 @@ use super::window::{
     FIND_PLACEHOLDER, FIND_PLACEHOLDER_SHORT, FindMenu, FindNoticeKind, GpuiFindPromptsModalWindow,
 };
 use crate::app::window::native_modal_kit::{
-    hsla, modal_edge_scrollbar, neutral_button_fills, rgba_of,
+    NoticeAction, NoticeCard, NoticeColors, bind_press, hsla, modal_edge_scrollbar,
+    neutral_button_fills, rgba_of,
 };
 use crate::app::window::quick_access::chrome::quick_access_tooltip;
 use gpui::prelude::FluentBuilder as _;
@@ -558,25 +559,45 @@ impl GpuiFindPromptsModalWindow {
         let body = if self.view_rows.is_empty() && self.loading {
             self.render_list_skeleton()
         } else if self.view_rows.is_empty() {
+            let colors = NoticeColors::new(p.light, p.field, p.hairline, p.foreground, p.muted);
+            // `total` counts the prompts the filters keep, whatever the query.
+            let card = if self.total == 0 && !self.has_filters() {
+                NoticeCard::new(
+                    "find-prompts-no-history",
+                    "titlebar/history.svg",
+                    "No prompts yet",
+                )
+                .body("Prompts you send to agents on this computer show up here.")
+            } else if self.has_query() {
+                NoticeCard::new(
+                    "find-prompts-no-matches",
+                    "titlebar/search.svg",
+                    "No prompts match",
+                )
+                .body("Try other words or clear the search.")
+                .action(NoticeAction::primary(
+                    "Clear the search",
+                    bind_press(cx, |this: &mut Self, window, cx| {
+                        this.clear_query(window, cx)
+                    }),
+                ))
+            } else {
+                // Only the agent, project or kind filters narrow the list: the toolbar's own
+                // filter buttons undo them.
+                NoticeCard::new(
+                    "find-prompts-no-matches",
+                    "titlebar/filter.svg",
+                    "No prompts match",
+                )
+                .body("Try other filters.")
+            };
             div()
                 .size_full()
-                .pt(px(6.0))
+                .pt(px(16.0))
                 .px(px(10.0))
-                .child(
-                    div()
-                        .w_full()
-                        .px(px(8.0))
-                        .py(px(24.0))
-                        .text_center()
-                        .text_size(px(15.0))
-                        .line_height(px(21.0))
-                        .text_color(hsla(p.muted))
-                        .child(if self.total == 0 {
-                            "No agent prompt history was found on this machine."
-                        } else {
-                            "No prompts match this search."
-                        }),
-                )
+                .flex()
+                .justify_center()
+                .child(div().w_full().max_w(px(380.0)).child(card.render(&colors)))
                 .into_any_element()
         } else {
             list(

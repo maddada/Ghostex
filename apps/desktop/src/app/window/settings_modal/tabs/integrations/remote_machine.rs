@@ -5,16 +5,18 @@
 //! server/src/managed_tools/desktop_control.rs: Macs only, and an install without its macOS grants
 //! says who must allow them). Skills install and uninstall through that gxserver; a skill the machine's platform can't run says so instead
 //! of offering an install.
+use super::super::super::super::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
+use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::store::store_machine_gxserver_rpc;
+use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::tool_sections::{self, SkillHome, skill_home};
 use super::{
-    ICON_DEVICE_DESKTOP, ICON_DOWNLOAD, ICON_REFRESH, ICON_TERMINAL, ICON_TRASH, IntegrationsTab,
-    RowTitle, SKILL_MAIN_BUTTON_WIDTH, Skill, catalog_skills, ghost_icon_button, integration_row,
-    skill_icon, skill_invocation, trycua_name,
+    ICON_DOWNLOAD, ICON_REFRESH, ICON_TERMINAL, ICON_TRASH, IntegrationsTab, RowTitle,
+    SKILL_MAIN_BUTTON_WIDTH, Skill, catalog_skills, ghost_icon_button, integration_row, skill_icon,
+    skill_invocation, trycua_name,
 };
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
@@ -275,24 +277,36 @@ impl IntegrationsTab {
             let mut trycua_rows = self.managed_rows_for(p, &["trycua"], cx);
             let mut spaceo_rows = self.managed_rows_for(p, &["spaceo"], cx);
             // A gxserver from before these tools lists the others without them.
-            if trycua_rows.is_empty() && spaceo_rows.is_empty() && self.managed.has_tools() {
-                trycua_rows.push(integration_row(
-                    p,
+            if trycua_rows.is_empty()
+                && spaceo_rows.is_empty()
+                && self.managed.has_tools()
+                && let Some(machine_id) = self.shown_machine.clone()
+            {
+                let card = NoticeCard::new(
                     "remote-desktop-control-old",
-                    Some(ListItemStatus::Warning),
-                    Some(ICON_DEVICE_DESKTOP),
-                    RowTitle {
-                        label: format!("Update Ghostex on {machine} first"),
-                        description: format!(
-                            "{machine} runs an older Ghostex that can't install {} or SpaceO from here. Update it in Settings > Remote, then come back.",
-                            trycua_name()
-                        ),
-                        badge: None,
-                        pill: None,
-                        link: None,
-                    },
-                    Vec::new(),
-                ));
+                    "titlebar/download.svg",
+                    format!("Update Ghostex on {machine}"),
+                )
+                .body(format!(
+                    "Its Ghostex is too old to install {} or SpaceO from here.",
+                    trycua_name()
+                ))
+                .action(NoticeAction::primary(
+                    format!("Update {machine}"),
+                    bind_press(cx, move |page: &mut Self, _window, cx| {
+                        post_store_message(
+                            &page.store,
+                            json!({
+                                "type": "remoteAppUpdate",
+                                "op": "install",
+                                "remoteMachineId": machine_id,
+                            }),
+                            cx,
+                        );
+                    }),
+                ))
+                .render(&settings_notice_colors(p));
+                sections.push(("remoteGhostexOld", card));
             }
             let grants_note = format!(
                 "Only someone at {machine} can allow Accessibility and Screen Recording after an install. {}",

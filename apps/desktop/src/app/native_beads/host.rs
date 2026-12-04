@@ -239,6 +239,13 @@ impl GhostexGpuiApp {
                 }
             }
             BeadsRequest::InstallBeads => self.beads_install(cx),
+            #[cfg(not(ghostex_web))]
+            BeadsRequest::UpdateComputer { machine_id } => {
+                let command = json!({ "op": "install", "remoteMachineId": machine_id });
+                if let Some(command) = command.as_object() {
+                    self.handle_remote_app_update_command(command, cx);
+                }
+            }
         }
         cx.notify();
     }

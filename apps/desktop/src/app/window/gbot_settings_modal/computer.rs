@@ -214,6 +214,9 @@ impl GpuiGbotSettingsModalWindow {
             "" => crate::host_name::local_computer_name(),
             name => name.to_string(),
         };
+        // Computers listed with Agent access off: their rows grey out and one card under the
+        // list says what to turn on, instead of a line on each row.
+        let mut access_off: Vec<String> = Vec::new();
         let mut choices = vec![self.computer_choice(
             "this".to_string(),
             this_name,
@@ -231,7 +234,8 @@ impl GpuiGbotSettingsModalWindow {
             let chosen = id == wire;
             let access = computer["agentAccess"] == true;
             let detail = if !access {
-                "Agent access is off for it in Settings > Remote.".to_string()
+                access_off.push(text(computer, "name").to_string());
+                String::new()
             } else if chosen {
                 format!("Its chats work in {} there.", text(current, "folder"))
             } else {
@@ -291,6 +295,9 @@ impl GpuiGbotSettingsModalWindow {
             ));
         }
         column = column.child(section(&p, "Runs on", choices));
+        if !access_off.is_empty() {
+            column = column.child(self.render_agent_access_off(&access_off, cx));
+        }
         if !box_choices.is_empty() {
             let spend = &answer["cloudSpend"];
             let mut title = "Cloud Boxes".to_string();
@@ -371,6 +378,28 @@ impl GpuiGbotSettingsModalWindow {
             );
         }
         self.computer_frame(column)
+    }
+
+    /// The card under Runs on for the connected computers whose Agent access is off.
+    fn render_agent_access_off(&self, names: &[String], cx: &mut Context<Self>) -> AnyElement {
+        let (list, them) = match names {
+            [one] => (one.clone(), "it"),
+            [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "them"),
+            [] => (String::new(), "it"),
+        };
+        NoticeCard::new(
+            "gbot-computer-agent-access-off",
+            "titlebar/lock.svg",
+            "Agent access is off",
+        )
+        .body(format!("Turn it on for {list} so GBots can use {them}."))
+        .action(NoticeAction::primary(
+            "Open Remote settings",
+            bind_press(cx, |this: &mut Self, _window, cx| {
+                (this.host)(GbotSettingsModalCommand::OpenRemoteSettings, cx);
+            }),
+        ))
+        .render(&NoticeColors::modal(&self.kit))
     }
 
     fn computer_frame(&self, column: gpui::Div) -> AnyElement {

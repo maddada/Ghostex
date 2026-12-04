@@ -421,7 +421,7 @@ impl GhostexGpuiApp {
         let title = self.session_popup_title(key);
         let chat = shell.is_some_and(|id| self.agents_chat_mode_sessions.contains(&id));
         let body = match shell {
-            Some(session_id) if chat => self.render_session_chat_surface_content(session_id),
+            Some(session_id) if chat => self.render_session_chat_surface_content(session_id, cx),
             Some(session_id) => self.render_session_popup_terminal(&row_id, session_id, cx),
             None if !self.gx_store_sidebar_list_ready() => self.render_session_chat_skeleton(),
             None => self.render_session_popup_card(

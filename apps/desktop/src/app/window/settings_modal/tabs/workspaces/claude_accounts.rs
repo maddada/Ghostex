@@ -7,8 +7,11 @@
 //! gently highlights missing Slack or Linear, and opens `claude.ai/settings/connectors` in that
 //! account's isolated Ghostex Browser profile.
 
-use super::super::super::super::native_modal_kit::{PressExt as _, a11y_toggled, hsla};
-use super::super::super::fields::{settings_checkbox, settings_icon, tooltip_text};
+use super::super::super::super::native_modal_kit::{
+    NoticeAction, NoticeCard, PressExt as _, a11y_toggled, bind_press, hsla,
+};
+use super::super::super::fields::notice::settings_notice_colors;
+use super::super::super::fields::{card_inset, settings_checkbox, settings_icon, tooltip_text};
 use super::*;
 use gpui::{FontWeight, rgba};
 use gpui_component::v_flex;
@@ -211,6 +214,13 @@ impl WorkspacesTab {
             .cloned()
             .collect();
 
+        if active_accounts.is_empty() {
+            return vec![card_inset(self.no_claude_accounts_notice(
+                p,
+                &workspace_id,
+                cx,
+            ))];
+        }
         let mut rows = Vec::new();
         rows.push(self.claude_accounts_picker_row(
             p,
@@ -229,6 +239,41 @@ impl WorkspacesTab {
             cx,
         ));
         rows
+    }
+
+    /// No active Claude account saved: the picker and the connectors row give way to this card.
+    /// Check again reads the accounts again (the page reads them only when it opens), so one
+    /// added in Accounts meanwhile shows up.
+    fn no_claude_accounts_notice(
+        &mut self,
+        p: &SettingsPalette,
+        workspace_id: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        NoticeCard::new(
+            format!("workspace-claude-none-{workspace_id}"),
+            "titlebar/user-circle.svg",
+            "No Claude accounts yet",
+        )
+        .body("Add a Claude account in Accounts to use it in this workspace.")
+        .action(NoticeAction::primary(
+            "Open Accounts",
+            bind_press(cx, |page: &mut Self, _window, cx| {
+                page.store.update(cx, |store, cx| {
+                    store.set_active_tab(SettingsTabId::Accounts, cx)
+                });
+            }),
+        ))
+        .action(
+            NoticeAction::secondary(
+                "Check again",
+                bind_press(cx, |page: &mut Self, _window, cx| {
+                    page.reload_claude_accounts(cx)
+                }),
+            )
+            .busy(self.reloading_accounts),
+        )
+        .render(&settings_notice_colors(p))
     }
 
     fn claude_accounts_picker_row(
@@ -258,13 +303,8 @@ impl WorkspacesTab {
         let fg = p.foreground;
         let muted = p.muted;
 
-        let control = if active_accounts.is_empty() {
-            div()
-                .text_size(px(12.5))
-                .text_color(hsla(muted))
-                .child(ghostex_i18n::tr("No active Claude accounts saved yet. Add Claude accounts in Settings > Accounts."))
-                .into_any_element()
-        } else {
+        // With no active account, `claude_accounts_rows` shows its notice card instead.
+        let control = {
             let clear_workspace = workspace_id.to_string();
             v_flex()
                 .w_full()

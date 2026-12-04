@@ -149,6 +149,9 @@ pub(crate) enum GbotSettingsModalCommand {
     Reveal {
         path: String,
     },
+    /// The Computer tab's Agent access card: Settings > Remote, where a connected computer's
+    /// Agent access switch is. The window stays open.
+    OpenRemoteSettings,
     Cancel,
 }
 
