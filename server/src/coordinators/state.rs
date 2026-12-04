@@ -644,9 +644,8 @@ pub struct ThreadScreenWait {
     notice_resets_at: Option<String>,
     /// True when the usage-limit notice says it continues automatically at reset.
     notice_auto_recover: bool,
-    /// The notice itself, as a chat frame carries it, for a permission prompt (OMP's approval that
-    /// the chat leaves to the terminal included) or a folder-trust question: the card its
-    /// coordinator's chat relays (relay.rs).
+    /// The notice itself, as a chat frame carries it: the card its coordinator's chat relays
+    /// (relay.rs `relay_card`), for every screen a thread waits on.
     notice: Option<Value>,
 }
 
@@ -795,8 +794,19 @@ impl ThreadScreenWait {
             notice.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
                 || (notice.kind == SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN && notice.blocks_input())
         };
+        // A dialog the chat reads off the screen ("Enter plan mode?") or a screen it can only pass
+        // keys to holds the agent until someone answers it, though it is not marked as blocking
+        // input: it waits on the user too, and its card is relayed (CDXC:Coordinators 2026-12-05
+        // in relay.rs).
+        let on_screen_question = |notice: &SessionChatTerminalNotice| {
+            notice.dialog.is_some() || notice.passes_keys_through()
+        };
         if let Some(notice) = notice.filter(|notice| {
-            (notice.blocks_input() || at_limit(notice) || is_sign_in(notice)) && !notice.auto_trust
+            (notice.blocks_input()
+                || at_limit(notice)
+                || is_sign_in(notice)
+                || on_screen_question(notice))
+                && !notice.auto_trust
         }) {
             let kind = notice_wait_kind(notice);
             // What the screen asks, with its hidden characters written out; an approval's detail
@@ -821,7 +831,9 @@ impl ThreadScreenWait {
                 })
                 .unwrap_or_default();
             let next = screen_fix(notice, thread_ref)
-                .unwrap_or_else(|| "Someone has to answer it in that thread.".to_string());
+                .unwrap_or_else(|| {
+                    "Its card shows in your chat under this report, where the user answers it; do not answer it yourself.".to_string()
+                });
             let summary = format!("Its screen shows: {title}\n\n{detail}{next}");
             let user_approval = matches!(kind, ThreadWaitKind::Approval);
             // Usage limits and exited agents never count as user-approval blocking screens.
@@ -843,16 +855,16 @@ impl ThreadScreenWait {
                 // permission prompt (`is_screen_approval`, CDXC:SessionChat 2026-11-25 in
                 // session_chat_omp_blocking.rs); its relayed card carries the notice, whose card
                 // points to the terminal and offers no answers.
-                asks: notice.is_screen_approval(),
+                // A dialog read off the screen asks too, so a thread whose hooks still say
+                // working waits on it (`applicable_screen_wait`).
+                asks: notice.is_screen_approval() || on_screen_question(notice),
                 approval: notice.is_screen_approval(),
                 agent_gone: notice.kind == SESSION_CHAT_NOTICE_AGENT_EXITED,
                 at_limit: at_limit(notice),
                 short_summary: notice_short_summary(notice, kind),
                 notice_resets_at: notice_resets_at(notice),
                 notice_auto_recover: notice_auto_recover(notice),
-                notice: (notice.kind == SESSION_CHAT_NOTICE_TRUST_PROMPT
-                    || notice.is_screen_approval())
-                .then(|| notice.to_value()),
+                notice: Some(notice.to_value()),
             });
         }
         let prompt = prompt?;

@@ -78,9 +78,184 @@ fn scope_tooltip(kind: &str, label: &str) -> String {
     String::new()
 }
 
+/// What a relayed account card is read with: the clock its reset times count from and whether
+/// account emails are masked. The default (no clock) leaves the notice's own words.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CardView {
+    pub(crate) hide_account_emails: bool,
+    pub(crate) now_ms: f64,
+    pub(crate) utc_offset_minutes: i32,
+}
+
+impl CardView {
+    pub(crate) fn of(state: &ChatState, context: &crate::state::ChatContext) -> Self {
+        Self {
+            hide_account_emails: state.core.hide_account_emails,
+            now_ms: context.now_ms,
+            utc_offset_minutes: context.utc_offset_minutes,
+        }
+    }
+}
+
+/// An account or sign-in card's notice as the thread's own chat decorates it (its wait words, its
+/// Wait, Turn on, Use and Stop), when the view has a clock.
+fn decorated_notice(card: &Value, view: CardView) -> Value {
+    let mut notice = card.get("notice").cloned().unwrap_or(Value::Null);
+    if view.now_ms > 0.0 {
+        if let Some(object) = notice.as_object_mut() {
+            crate::questions::account_wait::decorate(
+                object,
+                view.hide_account_emails,
+                view.now_ms,
+                view.utc_offset_minutes,
+            );
+        }
+    }
+    notice
+}
+
+/// The answers gxserver applies on a thread from its coordinator's chat (server/src/coordinators/
+/// relay.rs `RELAYED_KINDS`); a menu item of any other kind is the thread's own chat's to draw.
+fn relayed_answer(answer: &Value) -> bool {
+    matches!(
+        answer.get("kind").and_then(Value::as_str),
+        Some(
+            "continueWithModel"
+                | "acknowledgeLimitWait"
+                | "stopRecovery"
+                | "resumeRecovery"
+                | "accountUse"
+                | "accountTurnOn"
+                | "restartAgent"
+                | "approval"
+        )
+    )
+}
+
+/// An account (usage limit) or sign-in card's buttons: what the thread's card answers itself
+/// (its wait card's menu, else its actions), then "Use <account>" for the other saved accounts
+/// gxserver listed (`switchTo`), the coordinator's Switch account; ending the wait comes last.
+///
+/// CDXC:Coordinators 2026-12-05 DECISION:
+/// User (Q478): "switch account/wait needs to be on main coordinator also, same for the others, show them as pings on main coordinator and they apply on the workers, user shouldn't ever need to jump to worker". The thread's Switch account opens its own chat's account panel, which the coordinator's chat cannot aim at another session, so the relayed card offers each other saved account as its own button, answered as the account panel's switch (`accountUse`) on the thread.
+fn account_choices(card: &Value, view: CardView) -> Vec<Choice> {
+    let raw = decorated_notice(card, view);
+    let notice = TerminalNotice::parse(Some(&raw)).unwrap_or_default();
+    let mut out: Vec<Choice> = Vec::new();
+    let push = |out: &mut Vec<Choice>, label: &str, answer: Value| {
+        let label = label.trim();
+        if label.is_empty() || out.iter().any(|choice| choice.label == label) {
+            return;
+        }
+        out.push(Choice {
+            tone: tone_of(label, out.is_empty()),
+            tooltip: String::new(),
+            label: label.to_string(),
+            answer,
+        });
+    };
+    let menu = raw["actionMenu"]["items"].as_array().cloned();
+    let decorated: Vec<Value> =
+        menu.unwrap_or_else(|| raw["actions"].as_array().cloned().unwrap_or_default());
+    for item in &decorated {
+        let answer = item.get("answer").cloned().unwrap_or(Value::Null);
+        if relayed_answer(&answer) {
+            push(&mut out, text(item, "label"), answer);
+            continue;
+        }
+        // The notice's own restarts (I reset it, continue; Sign in again; Try again) and keys
+        // (Continue), as the thread's card sends them.
+        if answer.is_null() {
+            if let Some(action) = notice
+                .actions
+                .iter()
+                .flatten()
+                .find(|action| action.id == text(item, "id") && !action.id.is_empty())
+            {
+                if let Some(answer) =
+                    crate::questions::terminal_prompts::terminal_notice_action_answer(
+                        &notice, action,
+                    )
+                    .filter(relayed_answer)
+                {
+                    push(&mut out, &action.label, answer);
+                }
+            }
+        }
+    }
+    for entry in card["switchTo"].as_array().into_iter().flatten() {
+        let id = text(entry, "accountId");
+        if id.is_empty()
+            || out.iter().any(|choice| {
+                choice.answer["kind"] == "accountUse" && choice.answer["accountId"] == id
+            })
+        {
+            continue;
+        }
+        let name = text(entry, "name").trim();
+        let name = if view.hide_account_emails {
+            crate::menus::accounts_data::mask_account_text(name)
+        } else {
+            name.to_string()
+        };
+        push(
+            &mut out,
+            &format!("Use {name}"),
+            json!({ "kind": "accountUse", "accountId": id }),
+        );
+    }
+    // Stop and Cancel wait end the wait: last, after every way to keep going.
+    let (ends, mut keep): (Vec<Choice>, Vec<Choice>) = out.into_iter().partition(|choice| {
+        choice.answer["kind"] == "stopRecovery" || choice.answer["actionId"] == "dismissUsageLimit"
+    });
+    keep.extend(ends);
+    for (index, choice) in keep.iter_mut().enumerate() {
+        choice.tone = if choice.answer["kind"] == "stopRecovery" {
+            "secondary"
+        } else {
+            tone_of(&choice.label, index == 0)
+        };
+    }
+    keep
+}
+
+/// A screen Ghostex cannot read as a question (`screen`): the keys its own card sends.
+fn screen_choices() -> Vec<Choice> {
+    crate::questions::terminal_picker::PASSTHROUGH_KEYS
+        .iter()
+        .map(|key| {
+            let label = match *key {
+                "enter" => "Enter",
+                "escape" => "Esc",
+                "up" => "\u{2191}",
+                "down" => "\u{2193}",
+                "left" => "\u{2190}",
+                _ => "\u{2192}",
+            };
+            Choice {
+                label: label.to_string(),
+                tone: "secondary",
+                tooltip: format!("Presses {label} in that thread's terminal."),
+                answer: json!({ "kind": "terminalKey", "key": key }),
+            }
+        })
+        .collect()
+}
+
 /// The card's buttons, in the thread card's order.
 pub(crate) fn choices(card: &Value) -> Vec<Choice> {
+    choices_in(card, CardView::default())
+}
+
+/// [`choices`], with an account card's wait words read at `view`'s clock.
+pub(crate) fn choices_in(card: &Value, view: CardView) -> Vec<Choice> {
     let kind = text(card, "kind");
+    if matches!(kind, "account" | "signIn") {
+        return account_choices(card, view);
+    }
+    if kind == "screen" {
+        return screen_choices();
+    }
     let prompt = InteractivePrompt::parse(card.get("prompt"));
     let notice = TerminalNotice::parse(card.get("notice"));
     if kind == "connector" {
@@ -254,7 +429,55 @@ fn approval_command_cut(raw_notice: &Value) -> Vec<crate::questions::approval_te
 
 /// What the card shows above its buttons: `(header, title, source, code, code label, reason)`.
 pub(crate) fn body(card: &Value) -> (String, String, String, String, String, Value) {
-    body_and_cut(card).0
+    body_in(card, CardView::default())
+}
+
+/// [`body`], with an account card's wait words read at `view`'s clock. The screen waits relayed
+/// since 2026-12-05 say what they are in their header: a usage limit, a sign-in, a question on
+/// the thread's screen, or a screen Ghostex cannot read (drawn with its last lines).
+pub(crate) fn body_in(card: &Value, view: CardView) -> CardBody {
+    let kind = text(card, "kind");
+    let header = match kind {
+        "account" => "Usage limit",
+        "signIn" => "Sign in",
+        "dialog" => "Question on screen",
+        "screen" => "Waiting on screen",
+        _ => return body_and_cut(card).0,
+    };
+    let raw = if kind == "account" {
+        decorated_notice(card, view)
+    } else {
+        card.get("notice").cloned().unwrap_or(Value::Null)
+    };
+    let notice = TerminalNotice::parse(Some(&raw)).unwrap_or_default();
+    match kind {
+        "dialog" => {
+            let mut shown = body_and_cut(card).0;
+            shown.0 = header.to_string();
+            shown
+        }
+        "screen" => (
+            header.to_string(),
+            Some(notice.title.trim())
+                .filter(|title| !title.is_empty())
+                .unwrap_or("The thread's screen is waiting for a key")
+                .to_string(),
+            notice.detail.clone().unwrap_or_default(),
+            crate::questions::terminal_picker::passthrough_screen(
+                notice.screen_tail.as_deref().unwrap_or_default(),
+            ),
+            "Screen".to_string(),
+            Value::Null,
+        ),
+        _ => (
+            header.to_string(),
+            notice.title.clone(),
+            notice.detail.clone().unwrap_or_default(),
+            String::new(),
+            String::new(),
+            Value::Null,
+        ),
+    }
 }
 
 type CardBody = (String, String, String, String, String, Value);
@@ -504,7 +727,8 @@ fn report_anchors(state: &ChatState) -> BTreeMap<String, String> {
 /// The cards, open ones first: `[{ key, projectId, sessionId, threadTitle, kind, status, header,
 /// title, source, code, codePreview, codeMore, codeLabel, reason, choices: [{ label, tone,
 /// tooltip }], note, busy, error, settledTone, settledLead, settledText, anchorId }]`.
-pub fn project(state: &ChatState) -> Value {
+pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value {
+    let view = CardView::of(state, context);
     let Some(cards) = state
         .session
         .coordinator_threads
@@ -536,7 +760,7 @@ pub fn project(state: &ChatState) -> Value {
             let mut shown = card.clone();
             shown["status"] = json!(status);
             shown["answer"] = json!(answer);
-            let (header, title, source, code, code_label, reason) = body(card);
+            let (header, title, source, code, code_label, reason) = body_in(card, view);
             let path = approval_path(card);
             // A connector's arguments are never shortened: each field is part of what is asked,
             // and gxserver already shortens long values field by field
@@ -616,7 +840,7 @@ pub fn project(state: &ChatState) -> Value {
                 "reasonDisplay": reason_display.filter(|d| d.has_hidden),
                 // When Claude Code blocks it by itself (server/src/session_chat_claude_permission.rs).
                 "autoBlockAt": card["notice"]["autoBlockAt"].clone(),
-                "choices": choices(card)
+                "choices": choices_in(card, view)
                     .into_iter()
                     .map(|choice| json!({
                         "label": crate::questions::approval_text::plain_visible(&choice.label),
@@ -673,7 +897,13 @@ pub const APPROVALS_PILL: &str = "approvals";
 /// A click on one of a card's buttons (`{ key, choice }`): the thread's own answer, for the
 /// thread's session, naming the card and this coordinator. Nothing while that card is not open or
 /// already answering.
-pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Option<Effect> {
+pub fn answer(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &crate::state::ChatContext,
+    request_id: u64,
+) -> Option<Effect> {
+    let view = CardView::of(state, context);
     let key = action.param("key").and_then(Value::as_str)?.to_string();
     let choice = action.param("choice").and_then(Value::as_u64)? as usize;
     let card = state
@@ -689,7 +919,7 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
     if local.sent.contains_key(&key) || local.calls.values().any(|(pending, _)| *pending == key) {
         return None;
     }
-    let picked = choices(&card).into_iter().nth(choice)?;
+    let picked = choices_in(&card, view).into_iter().nth(choice)?;
     let mut params = picked.answer;
     params["projectId"] = json!(text(&card, "projectId"));
     params["sessionId"] = json!(text(&card, "sessionId"));
@@ -838,7 +1068,7 @@ mod tests {
     #[test]
     fn a_connector_card_shows_the_threads_buttons_and_arguments() {
         let state = state_with(json!([connector_card()]));
-        let cards = project(&state);
+        let cards = project(&state, &crate::state::ChatContext::default());
         let card = &cards[0];
         assert_eq!(
             card["title"],
@@ -866,8 +1096,12 @@ mod tests {
     #[test]
     fn a_click_sends_the_threads_own_answer_for_the_thread_naming_the_card() {
         let mut state = state_with(json!([connector_card()]));
-        let Some(Effect::SendRpc { params, method, .. }) = answer(&mut state, &click("k1", 1), 9)
-        else {
+        let Some(Effect::SendRpc { params, method, .. }) = answer(
+            &mut state,
+            &click("k1", 1),
+            &crate::state::ChatContext::default(),
+            9,
+        ) else {
             panic!("a click on an open card sends");
         };
         assert_eq!(method, ChatRpcMethod::AnswerSessionChatPrompt);
@@ -880,9 +1114,18 @@ mod tests {
         assert_eq!(params["relayedFrom"]["key"], "k1");
         assert_eq!(params["relayedFrom"]["label"], "Always allow");
         // A second click while the first is in flight sends nothing.
-        assert!(answer(&mut state, &click("k1", 0), 10).is_none());
+        assert!(answer(
+            &mut state,
+            &click("k1", 0),
+            &crate::state::ChatContext::default(),
+            10
+        )
+        .is_none());
         assert!(settle(&mut state, 9, Ok(&json!({}))));
-        assert_eq!(project(&state)[0]["status"], "answeredHere");
+        assert_eq!(
+            project(&state, &crate::state::ChatContext::default())[0]["status"],
+            "answeredHere"
+        );
     }
 
     #[test]
@@ -893,13 +1136,21 @@ mod tests {
             "prompt": {"kind": "approval", "tool": "Bash", "summary": "rm -rf tmp", "toolUseId": "toolu_9"},
         });
         let mut state = state_with(json!([card]));
-        let Some(Effect::SendRpc { params, .. }) = answer(&mut state, &click("k2", 0), 3) else {
+        let Some(Effect::SendRpc { params, .. }) = answer(
+            &mut state,
+            &click("k2", 0),
+            &crate::state::ChatContext::default(),
+            3,
+        ) else {
             panic!("Allow sends");
         };
         assert_eq!(params["approvalSend"], "1");
         assert_eq!(params["promptTool"], "Bash");
         assert_eq!(params["promptSummary"], "rm -rf tmp");
-        assert_eq!(project(&state)[0]["code"], "rm -rf tmp");
+        assert_eq!(
+            project(&state, &crate::state::ChatContext::default())[0]["code"],
+            "rm -rf tmp"
+        );
     }
 
     #[test]
@@ -918,13 +1169,18 @@ mod tests {
             },
         });
         let mut state = state_with(json!([card]));
-        let cards = project(&state);
+        let cards = project(&state, &crate::state::ChatContext::default());
         assert_eq!(cards[0]["choices"][2]["tone"], "deny");
         assert!(!cards[0]["choices"][1]["tooltip"]
             .as_str()
             .unwrap()
             .is_empty());
-        let Some(Effect::SendRpc { params, .. }) = answer(&mut state, &click("k3", 2), 4) else {
+        let Some(Effect::SendRpc { params, .. }) = answer(
+            &mut state,
+            &click("k3", 2),
+            &crate::state::ChatContext::default(),
+            4,
+        ) else {
             panic!("No sends");
         };
         assert_eq!(params["kind"], "terminalChoice");
@@ -938,22 +1194,27 @@ mod tests {
         ended["status"] = json!("answeredInThread");
         ended["answer"] = json!("Always allow");
         let state = state_with(json!([ended]));
-        let card = &project(&state)[0];
+        let card = &project(&state, &crate::state::ChatContext::default())[0];
         assert_eq!(card["settledLead"], "Answered in the thread");
         assert!(card["settledText"]
             .as_str()
             .unwrap()
             .starts_with("Always allow"));
-        assert!(pill(&project(&state)).is_none());
+        assert!(pill(&project(&state, &crate::state::ChatContext::default())).is_none());
 
         let mut state = state_with(json!([connector_card()]));
-        answer(&mut state, &click("k1", 0), 5);
+        answer(
+            &mut state,
+            &click("k1", 0),
+            &crate::state::ChatContext::default(),
+            5,
+        );
         settle(
             &mut state,
             5,
             Err("That approval changed before your answer arrived.".into()),
         );
-        let card = &project(&state)[0];
+        let card = &project(&state, &crate::state::ChatContext::default())[0];
         assert_eq!(card["status"], "open");
         assert!(card["error"].as_str().unwrap().contains("changed"));
     }

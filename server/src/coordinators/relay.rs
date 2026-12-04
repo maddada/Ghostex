@@ -4,6 +4,9 @@
 //! CDXC:Coordinators 2026-11-05 DECISION:
 //! User: "can we also please bring up those blocks on the sub threads so i answer them here in the coordinator and u pick whatever i picked here instead of having to switch there??". From the design page (issues-1027/relay-thread-approvals) they picked all three places (Q1291 "let's do A B C pls"): under the thread's "waiting for an answer" report, in an Approvals pill above the chat box, and on the board's Needs you row (Q1297), for Connectors cards, Claude Code and Codex permission prompts and folder trust (Q1294), with Always allow allowed and its scope in the tooltip (Q1295). A thread waiting on one of those carries its card (`relay` on its panel row, then the summary's `approvals`), built from the same stored prompt or screen notice its own chat draws, so the coordinator's copy has the thread's own buttons and sends the thread's own answers. Only the user's click in a chat sends one: the CLI refuses an answer that names `relayedFrom` (ghostex_cli/rpc.rs), and the coordinator agent is told never to answer it. The answer is applied only while the card it was picked on is still the thread's (`relayKey`), on top of the guards the thread's own card has, and the thread's chat then shows "Approved from <coordinator>". A card that ends keeps its outcome for two hours (Q1293: "Answered in the thread", expired, or moved on), so a report that arrives late reads as settled.
 //!
+//! CDXC:Coordinators 2026-12-05 DECISION:
+//! User (Q478 on the coordinator dots page): "switch account/wait needs to be on main coordinator also / same for the others / show them as pings on main coordinator and they apply on the workers / user shouldn't ever need to jump to worker". This widens Q1294 from approvals to every screen a thread waits on: the account card when a limit is hit (`account`), a sign-in (`signIn`), a dialog Ghostex reads row by row (`dialog`) and a screen it cannot read, answered with keys (`screen`), each with the thread's own card's buttons and the same checks. Not relayed, because the thread's own chat cannot answer them either: OMP's screens (its keys are refused, CDXC:SessionChat 2026-11-25) and threads on another computer (`track_approvals`), which the built page asks about.
+//!
 //! CDXC:Autopilot 2026-11-07 DECISION:
 //! The user changed the rule above for Autopilot. Asked whether Autopilot may answer approval cards, they said "yes if it's enabled in the page". So Settings > Autopilot has "Answer approval cards", off by default; while it is on and Autopilot covers the session, Ghostex itself (gxserver's watcher, server/src/server/autopilot_answers.rs) answers the thread's own card, within the tier and never across a hard limit the user left off, and logs it. Agents still never answer one: the CLI keeps refusing an agent's answer to a relayed card, and the supervisor agent can only answer questions through `ghostex autopilot decide`. While the toggle is off, the user's click stays the only way.
 //! SEE-ALSO: server/src/coordinators/panel.rs (rows and summary), server/src/session_chat_send/answer_http.rs (the relayed lane), server/src/server/coordinator_runtime.rs (the report re-check), packages/gx-chat-core/src/extras/relayed_approvals.rs (the card).
@@ -21,6 +24,10 @@ use crate::paths::GxserverPaths;
 use crate::session_chat_interactive::{
     parse_stored_session_chat_prompt, SessionChatInteractivePrompt,
 };
+use crate::session_chat_notice::{
+    SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN, SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+    SESSION_CHAT_NOTICE_USAGE_LIMIT,
+};
 
 /// How long an ended card stays in the coordinator's chat with its outcome.
 const SETTLED_KEEP_MS: i64 = 2 * 60 * 60 * 1000;
@@ -34,13 +41,23 @@ const AUDIT_FILE: &str = "coordinator-relayed-answers.json";
 
 /// The answer kinds a relayed card sends: a Connectors card's pick, a hook approval's Allow or
 /// Deny, a permission prompt's or folder-trust question's row (plain or in a live dialog), and
-/// Trust and Remember.
-const RELAYED_KINDS: [&str; 5] = [
+/// Trust and Remember; since 2026-12-05 also an account wait's choices, a sign-in's or an exited
+/// agent's restart, and a key for a screen Ghostex cannot read row by row. Each goes through the
+/// same checks as on the thread's own card (answer_http.rs), with the caller who clicked.
+const RELAYED_KINDS: [&str; 13] = [
     "question",
     "approval",
     "terminalChoice",
     "terminalDialog",
     "trustAndRemember",
+    "acknowledgeLimitWait",
+    "stopRecovery",
+    "resumeRecovery",
+    "continueWithModel",
+    "accountUse",
+    "accountTurnOn",
+    "restartAgent",
+    "terminalKey",
 ];
 
 fn now_ms() -> i64 {
@@ -100,11 +117,20 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             short_hash(stored_text.as_deref().unwrap_or_default()),
         ),
         _ => {
+            let Some(shown) = notice.as_ref() else {
+                return None;
+            };
             let kind = match notice_kind.as_str() {
                 "permissionPrompt" => "permission",
                 "trustPrompt" => "trust",
                 "ompInputBlocked" if terminal_only_omp => "permission",
-                _ => return None,
+                SESSION_CHAT_NOTICE_USAGE_LIMIT => "account",
+                SESSION_CHAT_NOTICE_LOGIN_EXPIRED | SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN => "signIn",
+                // OMP's other screens refuse keys from any chat (answer_http.rs); its own card
+                // only opens the terminal.
+                "ompInputBlocked" => return None,
+                _ if shown["passthrough"] == true => "screen",
+                _ => "dialog",
             };
             let detected_at = notice
                 .as_ref()
@@ -126,7 +152,10 @@ pub fn relay_card(session: &Value) -> Option<Value> {
     beside any notice without rows, so the card carries the notice alone, as an eval cell's card
     always did; its key still names the stored prompt.
     */
-    if kind != "trust" && !terminal_only_omp {
+    // The screen waits relayed since 2026-12-05 (`account`, `signIn`, `dialog`, `screen`) are the
+    // notice alone, as the thread's own card draws it.
+    let screen_wait = matches!(kind, "account" | "signIn" | "dialog" | "screen");
+    if kind != "trust" && !terminal_only_omp && !screen_wait {
         if let Some(prompt) = stored_text
             .as_deref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
@@ -137,7 +166,9 @@ pub fn relay_card(session: &Value) -> Option<Value> {
     // A Connectors card is the stored prompt alone; the others draw the screen's rows when it
     // shows the prompt (a trust question has nothing else), or OMP's terminal-only card.
     if kind != "connector"
-        && (matches!(notice_kind.as_str(), "permissionPrompt" | "trustPrompt") || terminal_only_omp)
+        && (matches!(notice_kind.as_str(), "permissionPrompt" | "trustPrompt")
+            || terminal_only_omp
+            || screen_wait)
     {
         if let Some(notice) = notice {
             card["notice"] = notice;
@@ -145,6 +176,27 @@ pub fn relay_card(session: &Value) -> Option<Value> {
     }
     if kind == "connector" {
         card["labels"] = json!(CONNECTOR_CARD_LABELS);
+    }
+    // The thread's Switch account opens its own chat's account panel, which the coordinator's
+    // chat cannot aim at another session: its card lists the other saved accounts instead, each
+    // answered as `accountUse` (the account panel's own switch) on the thread.
+    if matches!(kind, "account" | "signIn") {
+        if let Some(provider) = crate::accounts::reset_used::session_provider(session)
+            .filter(|provider| !crate::accounts::launch::session_uses_own_login(*provider, session))
+        {
+            let current = session
+                .pointer("/runtimeSettings/accountId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let others: Vec<Value> = crate::accounts::store::switchable(provider)
+                .into_iter()
+                .filter(|(id, _)| id != current)
+                .map(|(id, name)| json!({ "accountId": id, "name": name }))
+                .collect();
+            if !others.is_empty() {
+                card["switchTo"] = Value::Array(others);
+            }
+        }
     }
     // An Any ACP agent's own name, so the card names it as its chat does. Optional: a client
     // without it title-cases `agent`. Read from the session, which says whether it is an Any ACP
@@ -742,7 +794,7 @@ pub fn insert_relayed_answers(frame: &mut Map<String, Value>, project_id: &str, 
 
 /// The waiting report's last paragraph when the thread's card is relayed to the coordinator's
 /// chat: the user answers it there, and the coordinator never does.
-pub const RELAYED_REPORT_NOTE: &str = "This approval card is also in the user's chat with you: under this report, in the Approvals pill above the chat box and on the board. Tell the user it is waiting there for them. Never answer it yourself, and don't ask them about it again once the card says it was answered.";
+pub const RELAYED_REPORT_NOTE: &str = "This card is also in the user's chat with you: under this report, in the Approvals pill above the chat box and on the board. Tell the user it is waiting there for them. Never answer it yourself, and don't ask them about it again once the card says it was answered.";
 
 #[cfg(test)]
 mod tests {

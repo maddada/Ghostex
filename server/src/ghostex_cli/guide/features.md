@@ -5328,13 +5328,17 @@ version of the Projects features in Cursor and Claude Code.
   permission prompt or a folder-trust question) carries an amber "Needs your
   approval" tag, and the pill shows an amber dot. Click the pill again, or outside
   the menu, to close it. It shows on the phone and in the browser too.
-- **Answer a thread's approvals from the coordinator's chat**: when a thread
-  stops on a Connectors card ("Allow this agent to run … through Composio?"),
-  a Claude Code or Codex permission prompt, or a folder-trust question, the
-  same card shows in the coordinator's chat, so you don't have to open the
-  thread. It sits under the thread's "waiting for an answer" report, in a red
-  **Approvals** pill at the left of the pills above the chat box (its menu
-  lists every waiting card), and as buttons on the thread's card on the board.
+- **Answer a thread's approvals and other waits from the coordinator's chat**:
+  when a thread stops on a Connectors card ("Allow this agent to run … through
+  Composio?"), a Claude Code or Codex permission prompt, a folder-trust
+  question, its account card at a usage limit (Use another account, Wait,
+  Stop), a sign-in, a dialog on its screen ("Enter plan mode?") or a screen
+  Ghostex can't read (answered with keys), the same card shows in the
+  coordinator's chat, so you don't have to open the thread. It sits under the
+  thread's "waiting for an answer" report, in a red **Approvals** pill at the
+  left of the pills above the chat box (its menu lists every waiting card), and
+  as buttons on the thread's card on the board and on its Needs you row above
+  the chat box, in place of Open approval.
   Each shows the thread's name, what it asks, the command or arguments (four
   lines, "Show N more lines" for the rest) and the thread's own buttons, such
   as Approve / Always allow / Deny or Yes / Yes, and don't ask again / No.
@@ -5349,7 +5353,8 @@ version of the Projects features in Cursor and Claude Code.
   answered in the thread (when you answered it there instead), expired (a
   Connectors card waits 30 minutes, an Executor one 14) or moved on (the thread stopped asking).
   A click on a card that changed in the meantime is refused and the card shows
-  the current one. Threads on another computer are answered in that thread.
+  the current one. Threads on another computer, and OMP screens, are answered
+  in that thread.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
   the ball (you, the coordinator or a thread) and one of six statuses: **Needs

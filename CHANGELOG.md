@@ -15,6 +15,7 @@
 
 ### 🧭 Coordinators
 
+- **Answer every thread's wait from the coordinator's chat:** a thread at a usage limit, signed out, asking a question on its screen or stuck on a screen Ghostex can't read now shows its card in the coordinator's chat too, with Use another account, Wait, Stop, Sign in again or the screen's own choices, and your answer goes to the thread. The Needs you row above the chat box shows the card's buttons in place of Open approval. The same on the phone.
 - **Settings > Coordinators:** pick the agent, model and effort threads use for large, focused and simple work, what happens when usage runs low, and which computers threads run on, once for every coordinator. A new coordinator skips the setup questions, and the page shows which coordinators missed a rules change, with Tell it to re-read.
 
 ### 🩹 Fixes and polish

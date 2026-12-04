@@ -1062,10 +1062,8 @@ fn supervise(
                 memory.not_working_since.remove(&key);
                 let (prompt_key, mut summary) = waiting_report_prompt(&session);
                 // A card the coordinator's chat relays is the user's to answer there
-                // (coordinators/relay.rs).
-                if coordinators::thread_needs_user_approval(&session)
-                    && coordinators::relay_card(&session).is_some()
-                {
+                // (coordinators/relay.rs), an approval or any other screen the thread waits on.
+                if coordinators::relay_card(&session).is_some() {
                     summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
                 }
                 (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(

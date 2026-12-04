@@ -730,7 +730,11 @@ fn build_row(
     }
     if state == ThreadState::Waiting && session.is_some_and(thread_needs_user_approval) {
         row["needsApproval"] = json!(true);
-        // The card the coordinator's chat relays; `track_approvals` takes it off the row.
+    }
+    // The card the coordinator's chat relays, for an approval and for every other screen the
+    // thread waits on (CDXC:Coordinators 2026-12-05 in relay.rs); `track_approvals` takes it off
+    // the row.
+    if state == ThreadState::Waiting {
         if let Some(card) = session.and_then(super::relay::relay_card) {
             row["relay"] = card;
         }

@@ -109,7 +109,7 @@ pub fn document_with_board(
     into.chat_pills
         .splice(0..0, crate::extras::coordinator_quality::pill(state));
     // The Approvals pill leads the strip while a thread's relayed card waits on the user.
-    let approvals = relayed_approvals::project(state);
+    let approvals = relayed_approvals::project(state, context);
     if let Some(pill) = relayed_approvals::pill(&approvals) {
         into.chat_pills.insert(0, pill);
     }
