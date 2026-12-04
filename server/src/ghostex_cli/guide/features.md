@@ -9127,7 +9127,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   every computer. Filter by computer and by agent. Limits lists your accounts'
   limits with a mark where even spending would be. With CLIProxyAPI the same
   Usage counts the records Claude and Codex keep on each computer. A computer
-  with an older Ghostex says to update it.
+  with an older Ghostex says to update it. On the phone, a usage pane (and its
+  full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
+  limits, and Cost and Tokens show the same numbers as the computer's Usage, for
+  every paired computer together. Press and drag on the chart to read a day, and
+  tap a model to see its details and set its price. Each pane opens on the tab
+  it showed last, and on Limits the first time.
 - An extension you install from Settings > Extensions opens where it says on its card. A view
   extension (Canvas, Tower) gets a view tab in the view picker. A terminal-pane
   extension, such as Lazygit, opens its command in a terminal split beside the

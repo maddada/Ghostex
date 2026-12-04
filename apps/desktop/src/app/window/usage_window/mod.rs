@@ -173,6 +173,8 @@ impl UsageWindowRoot {
             "days": self.period.days(),
             "utcOffsetMinutes": offset,
             "refresh": refresh,
+            // Only `totals`: the 12.9 `rows` are for older desktops.
+            "rows": false,
         });
         for (computer, target) in targets {
             self.ask(computer.id, target, params.clone(), generation, cx);
@@ -215,6 +217,9 @@ impl UsageWindowRoot {
                         return false;
                     }
                     let state = match result {
+                        // A 12.9.x computer answers without `totals`: it is counted only once it
+                        // adds up its own usage (see data.rs), never added up here instead.
+                        Ok(answer) if answer.get("totals").is_none() => ComputerState::Outdated,
                         Ok(answer) => ComputerState::Ready(answer),
                         Err(error) if error.contains("Unknown account operation") => {
                             ComputerState::Outdated
