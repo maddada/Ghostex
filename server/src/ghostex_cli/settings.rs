@@ -59,6 +59,7 @@ const SETTINGS_MODAL_TABS: &[&str] = &[
     "agents",
     "accounts",
     "coordinators",
+    "autopilot",
     "secrets",
     "security",
     "actions",
