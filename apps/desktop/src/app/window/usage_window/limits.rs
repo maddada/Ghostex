@@ -107,7 +107,7 @@ impl UsageWindowRoot {
                     )
                 })
                 .into_any_element(),
-            None => self.unread_limits(account, p, cx),
+            None => self.unread_limits(account, limits.try_again, p, cx),
         };
         card(p)
             .min_w_0()
@@ -118,9 +118,18 @@ impl UsageWindowRoot {
             .into_any_element()
     }
 
-    /// An account with no limit to show: why, and Try again when its reading failed.
-    fn unread_limits(&self, account: &Value, p: Ink, cx: &mut Context<Self>) -> AnyElement {
-        let failed = account["usageError"].is_string();
+    /// An account with no limit to show: why, and Try again when the core says it can be read
+    /// again (`LimitsCard::try_again`, the same rule as the phone's).
+    fn unread_limits(
+        &self,
+        account: &Value,
+        try_again: bool,
+        p: Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let failed = account["usageError"]
+            .as_str()
+            .is_some_and(|error| !error.trim().is_empty());
         let key = text(account, "titlebarKey").to_string();
         let trying = self.retrying.contains(&key);
         v_flex()
@@ -142,7 +151,7 @@ impl UsageWindowRoot {
                         p.muted,
                     )),
             )
-            .when(failed, |this| {
+            .when(try_again, |this| {
                 this.child(
                     h_flex().child(
                         div()

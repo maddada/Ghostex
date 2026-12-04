@@ -31,7 +31,7 @@ pub struct LimitBar {
     pub value: String,
     /// At or under `LOW_LEFT_PERCENT` left.
     pub low: bool,
-    /// The bare countdown ("2h 36m", "due"), absent without a reset time.
+    /// The bare countdown ("2h 36m"), "due" under a minute, absent without a reset time.
     pub reset_in: Option<String>,
 }
 
@@ -45,6 +45,8 @@ pub struct LimitsCard {
     pub closest: Option<LimitBar>,
     /// The account's other limits, in the order the computer lists them.
     pub others: Vec<LimitBar>,
+    /// No limit could be read and Try again (`readUsageNow`) can read this account (Q445).
+    pub try_again: bool,
 }
 
 /// The cards for `rows` (each an account with its `usage` windows): accounts with readable limits
@@ -54,7 +56,8 @@ pub fn limits_cards(rows: &[Value], now_ms: i64) -> Vec<LimitsCard> {
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            let mut bars: Vec<LimitBar> = Account::from_value(row)
+            let account = Account::from_value(row);
+            let mut bars: Vec<LimitBar> = account
                 .usage
                 .iter()
                 .filter_map(|window| limit_bar(window, now_ms))
@@ -67,6 +70,7 @@ pub fn limits_cards(rows: &[Value], now_ms: i64) -> Vec<LimitsCard> {
                 .map(|at| bars.remove(at));
             LimitsCard {
                 index,
+                try_again: closest.is_none() && can_read_again(row, &account),
                 closest,
                 others: bars,
             }
@@ -95,13 +99,47 @@ fn limit_bar(window: &UsageWindow, now_ms: i64) -> Option<LimitBar> {
             .and_then(crate::menus::time::parse_iso_millis)
             .map(|at| at - now_ms)
             .map(|remaining| {
-                if remaining > 0 {
+                // Under a minute the countdown would floor to "0m".
+                if remaining >= 60_000 {
                     format_reset_countdown(remaining as f64)
                 } else {
                     "due".to_string()
                 }
             }),
     })
+}
+
+/// Whether Try again can read the account: it says why its limits could not be read, and
+/// `readUsageNow` reads it (a saved, turned-on and signed-in Claude, Codex or Antigravity account,
+/// the ones the account panel's Refresh now offers). A hub account is read by its hub's computer on
+/// its own schedule, and Cursor, Copilot and Grok Build only with every account.
+/// SEE-ALSO: apps/desktop/src/app/window/account_usage/panel.rs (`refreshable`),
+/// server/src/accounts/endpoint.rs (`readUsageNow`).
+fn can_read_again(row: &Value, account: &Account) -> bool {
+    let failed = account
+        .usage_error
+        .as_deref()
+        .is_some_and(|error| !error.trim().is_empty());
+    let hub = row.get("hub") == Some(&Value::Bool(true))
+        || row
+            .get("hubLabel")
+            .and_then(Value::as_str)
+            .is_some_and(|label| !label.trim().is_empty());
+    let status = account.status.as_deref().unwrap_or_default();
+    let signed_out = matches!(status, "loginRequired" | "identityChanged")
+        || (status == "unavailable"
+            && account
+                .synced_from
+                .as_deref()
+                .is_some_and(|from| !from.is_empty()));
+    let provider = account.provider.as_deref().unwrap_or_default();
+    failed
+        && !hub
+        && account.registered
+        && !account.user_disabled
+        && status != "disabled"
+        && !signed_out
+        && matches!(provider, "claude" | "codex" | "antigravity")
 }
 
 /// A limit's name in words: its period ("5 hours", "week", "month"), after its model when it is a
