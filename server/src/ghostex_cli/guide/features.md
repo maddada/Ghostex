@@ -1249,12 +1249,12 @@ sets how the Working and Sessions sections are sorted. Recent activity, the
 default, moves a session up when it needs you, starts working or you send it a
 message. For a list that stays put, pick Alphabetical (by title) or Created
 (newest first): a session then keeps its place when it works, finishes or you
-open it. Manual (drag to rearrange) never moves a session on its own: drag a
-session to where you want it, and a new session appears at the top until you
-move it. With Group working sessions on, a session still moves between Working
-and Sessions when it starts or stops working; the order within each section
-stays fixed. Pinned, Drafts, Parked and Snoozed sessions are not affected. The
-phone does not follow this setting.
+open it. Manual never moves a session on its own: drag a session (one on
+another computer too) to where you want it, and a new session appears at the
+top until you move it. With Group working sessions on, a session still moves
+between Working and Sessions when it starts or stops working; the order within
+each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions are not
+affected. The phone's project list follows the same order.
 
 **Hide projects without sessions** (same two places, off by default,
 `sidebarHideProjectsWithoutSessions`) leaves projects with no session in any state

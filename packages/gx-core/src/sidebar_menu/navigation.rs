@@ -9,8 +9,8 @@ use crate::sidebar_actions::{
     HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION, PINNED_ORDER_MANUAL_ACTION, PINNED_ORDER_RECENT_ACTION,
     PROJECT_SESSION_ORDER_ALPHABETICAL_ACTION, PROJECT_SESSION_ORDER_CREATED_ACTION,
     PROJECT_SESSION_ORDER_MANUAL_ACTION, PROJECT_SESSION_ORDER_RECENT_ACTION,
-    SESSION_ORDER_ALPHABETICAL_ACTION, SESSION_ORDER_CREATED_ACTION, SESSION_ORDER_RECENT_ACTION, SWITCH_SIDEBAR_VIEW_ACTION,
-    UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
+    SESSION_ORDER_ALPHABETICAL_ACTION, SESSION_ORDER_CREATED_ACTION, SESSION_ORDER_RECENT_ACTION,
+    SWITCH_SIDEBAR_VIEW_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
 };
 use crate::sidebar_view::tags::{
     normalize_tag_list_items, tag_list_item_filter, tag_list_item_label, tag_presentation,
@@ -196,7 +196,9 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             .with_checked(input.settings.hide_projects_without_sessions),
         );
         // The Project sidebar's Session order, ticked choices like the Unified one above
-        // (CDXC:Sidebar 2026-12-03 in sidebar_view/ordering.rs).
+        // (CDXC:Sidebar 2026-12-05 in sidebar_view/ordering.rs).
+        // CDXC:Sidebar 2026-12-05 DECISION:
+        // User (Q474): the Session order row is just "Manual" with a drag icon, so it no longer reads as Pinned order's "Manual (drag to rearrange)" right below it, which keeps the pin icon.
         let order = input.settings.project_session_order;
         sort.push(MenuItem::separator());
         sort.push(MenuItem::heading("Session order"));
@@ -220,8 +222,8 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 crate::sidebar_view::ProjectSessionOrder::Created,
             ),
             (
-                "Manual (drag to rearrange)",
-                "pin-outline",
+                "Manual",
+                "grip-vertical",
                 PROJECT_SESSION_ORDER_MANUAL_ACTION,
                 crate::sidebar_view::ProjectSessionOrder::Manual,
             ),
@@ -571,7 +573,7 @@ mod tests {
         assert_eq!(sort[5], "Recent activity");
         assert_eq!(sort[6], "Alphabetical");
         assert_eq!(sort[7], "Created");
-        assert_eq!(sort[8], "Manual (drag to rearrange)");
+        assert_eq!(sort[8], "Manual");
         // Pinned order, one setting with Settings > Advanced (CDXC:Sidebar 2026-11-07 above).
         assert_eq!(sort[9], "Pinned order");
         assert_eq!(sort[10], "Manual (drag to rearrange)");

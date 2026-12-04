@@ -59,6 +59,9 @@ pub fn plan_session_drop(
     if let Some(drop) = plan_drawn_pinned_move(inputs, model, command) {
         return drop;
     }
+    if let Some(drop) = plan_drawn_manual_move(core, inputs, model, command) {
+        return drop;
+    }
     // Ahead of every move rule below, which would refuse a row leaving its project.
     match check_session_handoff(core, inputs, command) {
         SessionHandoffCheck::Handoff(handoff) => {
@@ -241,6 +244,117 @@ fn plan_drawn_pinned_move(
                 .and_then(|before| reorder.order.get(before))
                 .cloned(),
             before_session_id: reorder.order.get(index + 1).cloned(),
+            unchanged: false,
+        }),
+        command: planned,
+        handoff: None,
+    }))
+}
+
+/// A `moveSession` of an unpinned row of another computer onto another unpinned row drawn in the
+/// same Working or Sessions section, while Session order is Manual: `None` when it is not one (the
+/// ordinary rules answer it), `Some(None)` when nothing moves, else the order calls that renumber
+/// the group's drawn Working and Sessions rows and where the row lands.
+///
+/// CDXC:Sidebar 2026-12-05 WHY:
+/// Manual draws a project's rows by `sidebarOrder` (ordering.rs `manual_session_cmp`), but the local order write (`syncSessionOrder`) keeps no order for another computer's rows, so `plan_session_move` refuses them (`remoteGroup`) and those sessions could not be dragged at all. Each row's own `sidebarOrder` goes to the computer that holds it through `setSessionPinned` with its pin unchanged (`/api/updateSession`, which older gxservers already take), the way Pinned is renumbered across computers (pinned_order.rs).
+fn plan_drawn_manual_move(
+    core: &Core,
+    inputs: &SidebarInputs,
+    model: &SidebarViewModel,
+    command: &Value,
+) -> Option<Option<SessionDrop>> {
+    use crate::sidebar_view::SectionId;
+    if inputs.settings.project_session_order != ProjectSessionOrder::Manual
+        || command.get("type").and_then(Value::as_str) != Some("moveSession")
+    {
+        return None;
+    }
+    let session_id = command.get("sessionId")?.as_str()?;
+    let group_id = command.get("groupId")?.as_str()?;
+    let hovered = command.get("targetSessionId")?.as_str()?;
+    let (target, position) = match model.tree_drop_target(group_id, session_id, hovered) {
+        TreeDropTarget::Row => (
+            hovered.to_string(),
+            command.get("position")?.as_str()?.to_string(),
+        ),
+        TreeDropTarget::OwnTree => return None,
+        TreeDropTarget::Coordinator {
+            session_id: coordinator,
+            position,
+        } => (coordinator, position.to_string()),
+    };
+    let local = |id: &str| group_of_session(core, inputs, id).is_some_and(|g| g.machine.is_local());
+    if local(session_id) && local(&target) {
+        return None;
+    }
+    let group = model
+        .view()
+        .groups
+        .iter()
+        .find(|group| group.core.group_id == group_id)?;
+    let section = group.core.sections.iter().find(|section| {
+        matches!(section.id, SectionId::Working | SectionId::Sessions)
+            && section.session_ids.iter().any(|id| id == session_id)
+            && section.session_ids.iter().any(|id| *id == target)
+    })?;
+    // Working then Sessions, as drawn, so a row that later starts or stops working keeps its
+    // place among the others.
+    let mut rows: Vec<(String, Option<i64>)> = group
+        .core
+        .sections
+        .iter()
+        .filter(|section| matches!(section.id, SectionId::Working | SectionId::Sessions))
+        .flat_map(|section| section.session_ids.iter())
+        .filter_map(|id| {
+            let row = &group
+                .core
+                .sessions
+                .iter()
+                .find(|session| session.row.sidebar_session_id == *id)?
+                .row;
+            (!row.is_pinned && !row.is_chief).then(|| (id.clone(), row.sidebar_order))
+        })
+        .collect();
+    let from = rows.iter().position(|(id, _)| id == session_id)?;
+    let moved = rows.remove(from);
+    let at = rows.iter().position(|(id, _)| *id == target)? + usize::from(position == "after");
+    rows.insert(at, moved);
+    let messages: Vec<Value> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (id, order))| {
+            let next = ((index + 1) * 1000) as i64;
+            (*order != Some(next)).then(|| {
+                json!({"type": "setSessionPinned", "sessionId": id, "pinned": false, "sidebarOrder": next})
+            })
+        })
+        .collect();
+    if at == from || messages.is_empty() {
+        return Some(None);
+    }
+    let order: Vec<&String> = rows
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|id| section.session_ids.contains(id))
+        .collect();
+    let index = order.iter().position(|id| *id == session_id)?;
+    let mut planned = command.clone();
+    planned["targetSessionId"] = json!(target);
+    planned["position"] = json!(position);
+    // Performed from these messages like a Pinned reorder (native_sidebar/drag.rs
+    // `finish_native_sidebar_drop`).
+    planned["pinnedReorder"] = json!(true);
+    Some(Some(SessionDrop {
+        messages,
+        landing: Some(DropLanding {
+            group_id: group_id.to_string(),
+            section: section.id.as_str().to_string(),
+            after_session_id: index
+                .checked_sub(1)
+                .and_then(|before| order.get(before))
+                .map(|id| id.to_string()),
+            before_session_id: order.get(index + 1).map(|id| id.to_string()),
             unchanged: false,
         }),
         command: planned,

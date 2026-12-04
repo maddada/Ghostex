@@ -237,7 +237,10 @@ fn order_kind(
             && !held.contains(&row.sidebar_session_id)
         {
             working.push(*index);
-        } else if !manual && !row.is_browser && is_new_session(row, now_ms) {
+        } else if session_order == ProjectSessionOrder::Recent
+            && !row.is_browser
+            && is_new_session(row, now_ms)
+        {
             new_sessions.push(*index);
         } else {
             other.push(*index);
@@ -251,13 +254,8 @@ fn order_kind(
     new_sessions.sort_by(by_created_desc);
     sort_pinned(rows, &mut pinned, pinned_order);
     sort_autopilot(rows, &mut autopilot);
-    // CDXC:Sidebar 2026-12-03 WHY:
-    // Recent activity (`sort_by_activity`) moves a row whenever its agent finishes, asks or is
-    // opened, so Settings > Sidebar's Session order (`projectSessionOrder`) can pick Alphabetical
-    // or Created instead, as the Unified sidebar's `unifiedSessionOrder` does. Manual keeps the
-    // order the user drags (`sidebarOrder`, a new session first) and drops the 10-minute New
-    // bucket, so nothing moves a row on its own. Only Working and Sessions follow it; Pinned,
-    // Drafts, New, Autopilot, Parked and Snoozed keep their own order.
+    // CDXC:Sidebar 2026-12-05 DECISION:
+    // User (Q473, "yes, as built" with the review's bugs fixed; Q474 both places): Settings > Sidebar & Sessions' Session order (`projectSessionOrder`, also in Sort & Filter) orders the Project sidebar's Working and Sessions by Recent activity (`sort_by_activity`, the default), Alphabetical, Created (newest first) or Manual (the dragged `sidebarOrder`, a new session first). Only Recent activity keeps the 10-minute New bucket: under Alphabetical and Created a new session takes its place in that order at once, and Manual never moves a row on its own. Pinned, Drafts, Autopilot, Parked and Snoozed keep their own order. Supersedes the 2026-12-03 WHY.
     // SEE-ALSO: unified_sidebar/build.rs `unified_session_cmp` (same title comparison).
     if sort_by_last_activity || manual {
         for section in [&mut working, &mut other] {
