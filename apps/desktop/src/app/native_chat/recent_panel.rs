@@ -97,6 +97,8 @@ impl NativeChatView {
             self.board.recent_back = back;
             self.open_dock_ask_modal(&text(row, "key"), window, cx);
         } else if row["showInChat"].is_object() {
+            // From the history window: close it first, so the chat it scrolls is not covered.
+            self.close_dock_ask_modal(cx);
             self.invoke(row["showInChat"].clone(), cx);
         }
     }
@@ -400,10 +402,13 @@ impl NativeChatView {
         let (icon, color) = recent_mark(row);
         let read_only = &row["readOnly"];
         let age = text(row, "age");
+        // The core's age is "now", "5m", "2h", "yesterday" or "3d": only a duration takes "ago".
         let status = if age.is_empty() {
             "Answered".to_string()
-        } else {
+        } else if age.starts_with(|c: char| c.is_ascii_digit()) {
             format!("Answered {age} ago")
+        } else {
+            format!("Answered {age}")
         };
         let back = self.board.recent_back.then(|| {
             div()
