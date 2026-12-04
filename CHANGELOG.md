@@ -8,6 +8,10 @@
 
 - Cursor CLI is no longer offered for new chats, because Cursor's terminal agent is now part of Grok Build. Open Cursor sessions keep working. It will be removed in the next release.
 
+### 📊 Usage and accounts
+
+- **Turn CLIProxyAPI and GBots on or off from a terminal:** `ghostex extensions builtin cliproxyapi on` works in your own terminal or over SSH, so a computer with no Ghostex app can run your own hubs, and `--computer <name>` switches them on a computer you connected yourself. Agents can read the switches but not change them, thanks to @TheOrcDev.
+
 ## 12.8.0 - 2026-12-03
 
 **Ghostex 12.8.0 is out.** The side panel pops out into its own window, Settings gets an icon rail with a page list, hotkeys step through the Session Inbox, Claude Code and Codex get a Memory switch, merged worktrees move into the coordinator's Links pop-out, and a batch of crash, chat and Linux fixes.

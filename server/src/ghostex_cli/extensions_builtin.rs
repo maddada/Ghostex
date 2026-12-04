@@ -116,7 +116,7 @@ fn switch_id(wanted: &str) -> CliResult<&'static str> {
 fn command(positional: &[String]) -> CliResult<Command> {
     match positional {
         [] => Ok(Command::List),
-        [list] if list == "list" => Ok(Command::List),
+        [list] if list.eq_ignore_ascii_case("list") => Ok(Command::List),
         [id] => Ok(Command::Show(switch_id(id)?)),
         [id, state] => {
             let id = switch_id(id)?;
