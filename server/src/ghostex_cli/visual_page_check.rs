@@ -233,10 +233,7 @@ pub(crate) fn check_page_command(
             println!("  - {warning}");
         }
     }
-    let fill = results
-        .first()
-        .map(|result| super::visual_page_fill::findings(&result.report))
-        .unwrap_or_default();
+    let fill = super::visual_page_fill::findings_across(&results);
     if !fill.is_empty() {
         println!("Page colour:");
         for warning in fill {
@@ -311,10 +308,7 @@ pub(crate) fn findings_for_show(path: &Path) -> ShowFindings {
                     picks
                 })
                 .unwrap_or_default(),
-            fill: results
-                .first()
-                .map(|result| super::visual_page_fill::findings(&result.report))
-                .unwrap_or_default(),
+            fill: super::visual_page_fill::findings_across(&results),
         },
         Err(_) => ShowFindings::default(),
     }

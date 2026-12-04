@@ -14,29 +14,49 @@ pub(crate) const PROBE: &str = r#"(() => {
   const d = document.documentElement;
   const meta = document.querySelector('meta[name="ghostex-page" i]');
   if (!meta || (meta.getAttribute('content') || '').trim().toLowerCase() !== 'v2' || d.hasAttribute('data-gx-app')) return [];
-  const thumbnail = d.hasAttribute('data-gx-thumbnail');
-  d.setAttribute('data-gx-read-paint', '');
-  d.setAttribute('data-gx-thumbnail', '');
-  const ctx = document.createElement('canvas').getContext('2d');
-  const shows = (colour) => {
-    ctx.clearRect(0, 0, 1, 1);
-    ctx.fillStyle = 'transparent';
-    ctx.fillStyle = colour;
-    ctx.fillRect(0, 0, 1, 1);
-    return ctx.getImageData(0, 0, 1, 1).data[3] > 0;
-  };
+  const lifted = ['data-gx-read-paint', 'data-gx-thumbnail'].filter((name) => !d.hasAttribute(name));
   const found = [];
-  for (const [element, node] of [['html', d], ['body', document.body]]) {
-    if (!node) continue;
-    const style = getComputedStyle(node);
-    const image = style.backgroundImage !== 'none' ? style.backgroundImage : '';
-    const colour = shows(style.backgroundColor) ? style.backgroundColor : '';
-    if (image || colour) found.push({ element, colour, image: image.length > 80 ? image.slice(0, 77) + '...' : image });
+  try {
+    for (const name of lifted) d.setAttribute(name, '');
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    // Without a canvas, only a colour Chrome spells as fully clear counts as clear.
+    const shows = (colour) => {
+      if (!ctx) return !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(colour);
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = 'transparent';
+      ctx.fillStyle = colour;
+      ctx.fillRect(0, 0, 1, 1);
+      return ctx.getImageData(0, 0, 1, 1).data[3] > 0;
+    };
+    for (const [element, node] of [['html', d], ['body', document.body]]) {
+      if (!node) continue;
+      const style = getComputedStyle(node);
+      const image = style.backgroundImage !== 'none' ? style.backgroundImage : '';
+      const colour = shows(style.backgroundColor) ? style.backgroundColor : '';
+      if (image || colour) found.push({ element, colour, image: image.length > 80 ? image.slice(0, 77) + '...' : image });
+    }
+  } finally {
+    for (const name of lifted) d.removeAttribute(name);
   }
-  d.removeAttribute('data-gx-read-paint');
-  if (!thumbnail) d.removeAttribute('data-gx-thumbnail');
   return found;
 })()"#;
+
+/// The warnings from every width the page was checked at, each once, so a colour a page sets only
+/// at some widths (an `@media` rule) is found too.
+pub(crate) fn findings_across(
+    results: &[super::visual_page_check::PageCheckResult],
+) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for finding in results.iter().flat_map(|result| findings(&result.report)) {
+        if !all.contains(&finding) {
+            all.push(finding);
+        }
+    }
+    all
+}
 
 /// One warning per element `PROBE` found coloured (`report.pageFill`).
 pub(crate) fn findings(report: &Value) -> Vec<String> {
