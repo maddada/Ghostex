@@ -1090,6 +1090,14 @@ pub fn pairing_status(
         }),
         Some(ApprovalStatus::Denied) => {
             runtime.remove_pending(&ask.id);
+            // A computer's ask to link back that was denied here is settled for
+            // `ghostex computers remove` and `add` (its card can't come back).
+            if pending.kind == PairingDeviceKind::Computer {
+                super::server_links::note_link_back_denied(
+                    context.paths,
+                    &pending.device_key.public_key,
+                );
+            }
             Ok(PairingStatusAnswer {
                 status: PairingStatus::Denied,
                 approved: None,

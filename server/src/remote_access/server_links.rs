@@ -109,6 +109,10 @@ pub struct ReverseAsk {
     /// (`error` says what to do). Asked once it has one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits_for_owner: bool,
+    /// Its card was denied here (`note_link_back_denied`): settled, nothing waits and it isn't
+    /// asked again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub denied: bool,
 }
 
 /// This side's own link to a computer (the dialing side).
@@ -332,6 +336,30 @@ pub fn link_approval(
         return Err("It was approved in an older Ghostex app or phone app, which shows it as a plain connection, so the computers were not linked. Update Ghostex there (or approve on a device that is up to date), then run ghostex computers add again.".to_string());
     }
     Ok(())
+}
+
+/// The other computer's ask to link back (its pairing with `device_public_key`, the key this
+/// computer's bound code was made for) was denied here: its link's `reverse` stops waiting.
+pub fn note_link_back_denied(paths: &GxserverPaths, device_public_key: &str) {
+    if device_public_key.is_empty() {
+        return;
+    }
+    let asked = read(paths).outgoing.iter().any(|link| {
+        link.peer_device_key.as_deref() == Some(device_public_key)
+            && link.reverse.as_ref().is_some_and(|r| !r.denied)
+    });
+    if !asked {
+        return;
+    }
+    update(paths, |file| {
+        for link in file.outgoing.iter_mut() {
+            if link.peer_device_key.as_deref() == Some(device_public_key) {
+                if let Some(reverse) = link.reverse.as_mut() {
+                    reverse.denied = true;
+                }
+            }
+        }
+    });
 }
 
 /// A server link approved by `here`'s terminal although `here` has an owner who could approve it.

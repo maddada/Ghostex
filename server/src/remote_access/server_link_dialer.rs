@@ -801,6 +801,7 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
                         asked_at_ms: crate::security::now_ms(),
                         error: Some(why),
                         waits_for_owner: true,
+                        denied: false,
                     });
                 }
             });
@@ -867,12 +868,14 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
             asked_at_ms: crate::security::now_ms(),
             error: None,
             waits_for_owner: false,
+            denied: false,
         },
         Err(error) => ReverseAsk {
             words: Vec::new(),
             asked_at_ms: crate::security::now_ms(),
             error: Some(error),
             waits_for_owner: false,
+            denied: false,
         },
     };
     let address = link.address.clone();
@@ -1111,6 +1114,7 @@ fn list(state: &AppState) -> Value {
                 "error": reverse.error,
                 "askedAtMs": reverse.asked_at_ms,
                 "waitsForOwner": reverse.waits_for_owner,
+                "denied": reverse.denied,
             })),
             "agentAccess": !file.access_off.contains(&server_id),
         }));

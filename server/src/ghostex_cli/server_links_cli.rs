@@ -14,16 +14,26 @@ const ENDPOINT: &str = "/api/serverLinks";
 const POLL_EVERY: Duration = Duration::from_secs(2);
 /// A pairing waits for its approval about this long; the CLI stops following it after this.
 const FOLLOW_FOR: Duration = Duration::from_secs(15 * 60);
+/// Asks in a row gxserver here fails to answer before `add` stops following and says why.
+const FAILED_ASKS_BEFORE_STOP: u32 = 5;
 
 fn call(params: Value) -> CliResult<Value> {
     call_gxserver_rpc(ENDPOINT, &params, &super::args::Flags::default())
 }
 
+/// Every server link here; an error when gxserver couldn't be asked (never read as "no links").
+fn try_links() -> CliResult<Vec<Value>> {
+    let answer = call(json!({ "op": "list" }))?;
+    Ok(answer
+        .get("links")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
+/// Every server link here, or none when gxserver couldn't be asked (for the summary only).
 fn links() -> Vec<Value> {
-    call(json!({ "op": "list" }))
-        .ok()
-        .and_then(|answer| answer.get("links").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+    try_links().unwrap_or_default()
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -88,9 +98,27 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
     let deadline = Instant::now() + FOLLOW_FOR;
     let mut said_linked = false;
     let mut said_reverse = String::new();
+    let mut failed_asks = 0;
     while Instant::now() < deadline {
         std::thread::sleep(POLL_EVERY);
-        let Some(row) = links()
+        // A failed ask says nothing about the link: asked again, and after a few failures in a
+        // row the real error is said (the link keeps going in gxserver either way).
+        let rows = match try_links() {
+            Ok(rows) => {
+                failed_asks = 0;
+                rows
+            }
+            Err(error) => {
+                failed_asks += 1;
+                if failed_asks < FAILED_ASKS_BEFORE_STOP {
+                    continue;
+                }
+                return Err(CliError::Other(format!(
+                    "Stopped following: gxserver here couldn't say where the link with {other} stands ({error}). The link keeps going: run ghostex computers to see it."
+                )));
+            }
+        };
+        let Some(row) = rows
             .into_iter()
             .find(|row| text(row, "serverId") == server_id)
         else {
@@ -122,6 +150,10 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
                     println!("Linked one way: agents on {here} can use {other}. {other} links back once {here} has an owner.");
                     return Ok(());
                 }
+                if flag(reverse, "denied") {
+                    println!("Linked one way: agents on {here} can use {other}. Its ask to link back was denied, so agents on {other} can't use {here}.");
+                    return Ok(());
+                }
                 let error = text(reverse, "error");
                 let reverse_words = words(reverse.get("words"));
                 let said = format!("{error}{reverse_words}");
@@ -146,7 +178,7 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
 
 /// The server link row `wanted` names: its server id, or its name (exactly, then the start).
 fn pick(wanted: &str) -> CliResult<Value> {
-    let rows = links();
+    let rows = try_links()?;
     let lower = wanted.trim().to_lowercase();
     let exact: Vec<&Value> = rows
         .iter()
@@ -196,7 +228,9 @@ fn waiting_approval(row: &Value) -> Option<String> {
         .and_then(Value::as_u64)
         .unwrap_or_default();
     let still_waits = crate::security::now_ms() < asked_at_ms + FOLLOW_FOR.as_millis() as u64;
+    // A card denied here is settled: nothing waits for it.
     (!flag(row, "incoming")
+        && !flag(reverse, "denied")
         && text(reverse, "error").is_empty()
         && !reverse_words.is_empty()
         && still_waits)
@@ -214,12 +248,16 @@ User: "`ghostex computers remove` cancelled an in-flight pairing and expired the
 /// `ghostex computers remove <name> [--force]`.
 pub(crate) fn remove(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
-    // `--force <name>` reads the name as the flag's value, so it is taken from there too.
-    let forced_name = parsed
-        .flags
-        .text("force")
-        .filter(|value| value != "true" && !value.is_empty());
-    let force = parsed.flags.truthy("force");
+    // `--force=false` (no, off, 0) is off. `--force <name>` reads the name as the flag's value,
+    // so a value that is not a yes/no word is the name, with --force on.
+    let (force, forced_name) = match parsed.flags.text("force") {
+        None => (false, None),
+        Some(value) => match super::settings::parse_boolean(&value) {
+            Some(on) => (on, None),
+            None if value.trim().is_empty() => (true, None),
+            None => (true, Some(value)),
+        },
+    };
     let Some(wanted) = parsed.rest.first().cloned().or(forced_name) else {
         return Err(CliError::Other(
             "Usage: ghostex computers remove <name> [--force]".to_string(),
@@ -291,6 +329,13 @@ pub(crate) fn print_summary() {
             _ if !flag(&row, "agentAccess") => "Agent access off".to_string(),
             _ => match (flag(&row, "outgoing"), flag(&row, "incoming")) {
                 (true, true) => "linked both ways".to_string(),
+                (true, false)
+                    if row
+                        .get("reverse")
+                        .is_some_and(|reverse| flag(reverse, "denied")) =>
+                {
+                    "linked from here; its link back was denied".to_string()
+                }
                 (true, false) => "linked from here; waiting for it to link back".to_string(),
                 (false, true) => "it reaches here; not linked from here".to_string(),
                 (false, false) => "not linked".to_string(),
