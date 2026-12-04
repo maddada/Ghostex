@@ -411,18 +411,21 @@ impl UsageWindowRoot {
             .child(label(subtitle, 12.0, p.muted))
             .when(metric == Metric::Cost && unpriced > 0.0, |this| {
                 this.child(
+                    // Wraps inside the column, so all of "Set prices" is on the clickable row.
                     h_flex()
                         .id("usage-unpriced")
+                        .w_full()
+                        .flex_wrap()
                         .mt(px(2.0))
                         .gap(px(4.0))
                         .text_size(px(11.5))
                         .text_color(p.dim)
                         .cursor_pointer()
-                        .child(format!(
+                        .child(div().child(format!(
                             "{} of {} tokens have no known price.",
                             data::share(unpriced, view.total.tokens()),
                             data::tokens(view.total.tokens())
-                        ))
+                        )))
                         .child(div().text_color(p.muted).underline().child("Set prices"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             let view = this.view();
