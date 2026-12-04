@@ -157,13 +157,17 @@ fn lineup_command(
 fn opencode_lineup() -> Option<Value> {
     let home = crate::resume_lookup::home_dir();
     let response = opencode_get(&home, "/api/model")?;
+    // The model OpenCode starts a session on, so a new chat starts there too (issue #1165).
+    let default = opencode_get(&home, "/api/model/default");
     // Provider names are only read when two providers list a model under one name (issue #482).
-    crate::session_chat_opencode::lineup_entry(&response, || opencode_get(&home, "/api/provider"))
-        .filter(|entry| {
-            entry["models"]
-                .as_array()
-                .is_some_and(|models| !models.is_empty())
-        })
+    crate::session_chat_opencode::lineup_entry(&response, default.as_ref(), || {
+        opencode_get(&home, "/api/provider")
+    })
+    .filter(|entry| {
+        entry["models"]
+            .as_array()
+            .is_some_and(|models| !models.is_empty())
+    })
 }
 
 /// One `GET` of OpenCode 2's API for the home folder: its running service, else a standalone one.
