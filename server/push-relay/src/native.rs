@@ -4,10 +4,11 @@
 //! event's fixed words from `ALERT_WORDS` under the fixed title `ALERT_TITLE`, so nobody can put their own words
 //! into the alert's clear text through the relay. The names are meant to travel only inside `envelope`, which the
 //! computer is meant to encrypt for the phone's notification service extension. What else reaches Apple readable
-//! is held to the form of identifiers: `threadId` is `<machineId>:<sessionId>` and `data` carries the identifiers
-//! a tap needs. The relay enforces form and size; that the envelope really is encrypted and that the identifiers
-//! carry no names only the computer that sends and the phone that receives can guarantee. A widget push carries
-//! no snapshot content: its fixed payload, the token, push type, topic, priority and expiry go to Apple.
+//! is held to the form of identifiers: `threadId` is `<machineId>:<sessionId>`, `data` carries the identifiers a
+//! tap needs and `sound` names a sound file of the app. The relay enforces form and size; that the envelope really
+//! is encrypted and that the identifiers carry no names only the computer that sends and the phone that receives
+//! can guarantee. A widget push carries no snapshot content: its fixed payload, the token, push type, topic,
+//! priority and expiry go to Apple.
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -48,6 +49,9 @@ const ENVELOPE_TAG_BYTES: usize = 16;
 /// phone app; not checked here).
 const IDENTIFIER_MAX: usize = 64;
 const NOTIFICATION_ID_MAX: usize = 128;
+/// The standard notification sound.
+const DEFAULT_SOUND: &str = "default";
+const SOUND_NAME_MAX: usize = 64;
 /// How far the event's time may lie from the relay's clock, as for a Live Activity push.
 const TIMESTAMP_PAST_S: i64 = 3600;
 const TIMESTAMP_FUTURE_S: i64 = 300;
@@ -77,9 +81,10 @@ pub struct AlertRequest {
     /// What a tap on the alert is meant to open, as the phone reads it (not checked here). Alerts only.
     #[serde(default)]
     pub data: Option<AlertData>,
-    /// Whether the alert plays the default sound. Alerts only.
+    /// The sound the alert plays: `default`, or a sound file the phone app bundles (`valid_sound`). Without it the
+    /// alert is silent. Alerts only.
     #[serde(default)]
-    pub sound: Option<bool>,
+    pub sound: Option<String>,
     /// Unix seconds of the event.
     pub timestamp: i64,
 }
@@ -194,6 +199,24 @@ fn valid_data(data: &AlertData) -> bool {
             .is_none_or(|id| identifier(id, IDENTIFIER_MAX))
 }
 
+/// `default`, or a file name of letters, digits, `_` and `-` ending in `.caf`, `.wav` or `.aiff` (the formats iOS
+/// plays for a notification), at most 64 characters.
+/// CDXC:Notifications 2026-12-04 SEE-ALSO: server/src/push/sounds.rs (`is_sound_name`, the rule gxserver applies to the sound the phone chose). The relay is its own crate, so the rule lives in both and changes in both.
+fn valid_sound(value: &str) -> bool {
+    if value == DEFAULT_SOUND {
+        return true;
+    }
+    let Some((base, extension)) = value.rsplit_once('.') else {
+        return false;
+    };
+    value.len() <= SOUND_NAME_MAX
+        && !base.is_empty()
+        && matches!(extension, "caf" | "wav" | "aiff")
+        && base
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
 /// Standard base64 of version 1, a 12-byte nonce and at least 16 more bytes (the ciphertext's tag); whether the
 /// rest really is a ciphertext is not checked.
 fn valid_envelope(envelope: &str) -> bool {
@@ -256,8 +279,13 @@ pub fn prepare_alert(request: AlertRequest, now: i64) -> Result<NativePush, Refu
         }
         aps.insert("thread-id".into(), json!(thread_id));
     }
-    if request.sound == Some(true) {
-        aps.insert("sound".into(), json!("default"));
+    if let Some(sound) = request.sound {
+        if !valid_sound(&sound) {
+            return Err(Refusal::bad(
+                "sound must be default or a sound file name: letters, digits, _ and - ending in .caf, .wav or .aiff, at most 64 characters.",
+            ));
+        }
+        aps.insert("sound".into(), json!(sound));
     }
     let mut body = Map::new();
     body.insert("aps".into(), serde_json::Value::Object(aps));

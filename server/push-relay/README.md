@@ -38,10 +38,10 @@ A Live Activity update (the times are examples; the relay checks them against it
 | `envelope` | optional; standard base64 with padding, at most 3072 bytes (413 above, checked before its form; for base64 bytes and characters are the same), decoding to the byte `1`, a 12-byte nonce and at least 16 more bytes. Sent unchanged as top-level `envelope`; the relay never decrypts it and cannot tell a ciphertext from other bytes. |
 | `threadId` | optional; `<machineId>:<sessionId>`, split at the first `:`, each part 1 to 64 printable ASCII characters without spaces; sent as `aps.thread-id` |
 | `data` | optional; exactly `kind`, `machineId`, `sessionId` (each 1 to 64 printable ASCII characters without spaces), optional `notificationId` (1 to 128 such characters), optional `worker` (`true`/`false`), optional `openSessionId` (1 to 64 such characters; the session a tap opens instead of `sessionId`, as in gxserver's Expo push). Any other key fails the request with 400, including the `url` that gxserver's Expo push can carry (`server/src/push/message.rs`). `data.kind` is checked only for form. Sent as top-level `data`. |
-| `sound` | optional; `true` adds `"sound":"default"`; `false` adds nothing |
+| `sound` | optional; `default`, or a sound file the phone app bundles: letters, digits, `_` and `-`, then `.caf`, `.wav` or `.aiff`, at most 64 characters in all (the rule of gxserver's `server/src/push/sounds.rs`). Sent as `aps.sound`; without it the alert is silent |
 
 An alert's payload is `{"aps":{"alert":{"title":"Ghostex","body":"<words>"},"mutable-content":1,"content-available":1,"thread-id":…,"sound":…},"envelope":…,"data":…}`
-(`thread-id`, `envelope` and `data` only when given, `sound` only for `true`). The title and words are always the
+(`thread-id`, `sound`, `envelope` and `data` only when given). The title and words are always the
 relay's:
 
 | `kind` | Words | `kind` | Words |
