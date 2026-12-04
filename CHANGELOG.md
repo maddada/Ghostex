@@ -103,6 +103,10 @@
 - **Linux: Update in Settings > Updates finds a pacman-installed Codex** instead of failing with "Could not detect the Codex installation method" when Ghostex was started from inside a session.
 - **Linking two computers from the terminal says what to do when one has no owner yet:** `ghostex computers add` says at once that a computer with no Ghostex app or phone yet can't approve a link and how to connect it instead, and `ghostex computers remove` leaves a link that still waits for your approval alone unless you add `--force`, thanks to @TheOrcDev.
 
+### 📊 Usage and accounts
+
+- **Turn CLIProxyAPI and GBots on or off from a terminal:** `ghostex extensions builtin cliproxyapi on` works in your own terminal or over SSH, so a computer with no Ghostex app can run your own hubs, and `--computer <name>` switches them on a computer you connected in Settings > Remote. Agents can read the switches but not change them, thanks to @TheOrcDev.
+
 ## 12.8.0 - 2026-12-03
 
 **Ghostex 12.8.0 is out.** The side panel pops out into its own window, Settings gets an icon rail with a page list, hotkeys step through the Session Inbox, Claude Code and Codex get a Memory switch, merged worktrees move into the coordinator's Links pop-out, and a batch of crash, chat and Linux fixes.

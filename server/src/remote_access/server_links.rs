@@ -841,16 +841,14 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
                 );
             }
             let had_grant = crate::connected_computers::has_grant(&pin.server_id);
-            match crate::connected_computers::issue_grant(
+            // A server link the user approved, asked for with its pinned key: owner-issued like
+            // the desktop app's grant (a renewal here never clears what the app said of it), but
+            // not app-connected, so it can't switch CLIProxyAPI or GBots here.
+            match crate::connected_computers::issue_server_link_grant(
                 &pin.server_id,
                 &pin.name,
-                true,
                 ask.rotate,
                 crate::connected_computers::DEFAULT_REGISTRATION_TTL,
-                false,
-                // A server link the user approved, asked for with its pinned key: the desktop
-                // app's grant, so a renewal here never clears what the app said of it.
-                true,
             ) {
                 Ok(Some(token)) => {
                     if !had_grant {

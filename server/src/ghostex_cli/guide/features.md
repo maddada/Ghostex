@@ -4162,9 +4162,13 @@ the sidebar, on the account's page, and under Other usage in a chat's Accounts &
 limits panel on the computer and the phone; clicking one in the sidebar opens
 Settings > Accounts. Their ⋯ menu holds Sign in again (Switch Google account for
 Antigravity), Turn off and Remove….
-**CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default; turn
-it on in Settings > Extensions > Built-in; nothing about it shows while it is
-off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its
+**CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default and
+switched per computer; turn it on in Settings > Extensions > Built-in, or from a
+terminal on that computer, over SSH too, with `ghostex extensions builtin
+cliproxyapi on`, or from a computer connected to it in Settings > Remote with
+`--computer <name>` (a link made with `ghostex computers add` can't switch it);
+only the user can, so an agent asked to turn it on gives the user the command;
+nothing about it shows while it is off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its
 address, one of its client keys (`api-keys` in its config) and, optionally, its
 management key and a name. Ghostex stays hands-off: it never installs, starts or
 reconfigures CLIProxyAPI, and never copies your Claude Swap or Codex Swap logins
@@ -4202,8 +4206,9 @@ and continues by itself. `ghostex accounts hub add --address <url>
 --client-key-file <path|->` adds a hub from a terminal on the computer that
 uses it, reading keys only from a file or standard input (for example piped
 over `ssh` from the hub), never from the command line; `ghostex accounts hub`
-lists hubs and their accounts, `update` and `remove` change them. Setting:
-`cliProxyApiEnabled`.
+lists hubs and their accounts, `update` and `remove` change them.
+`ghostex extensions builtin cliproxyapi off` turns it off again (saved hubs are
+kept). Setting: `cliProxyApiEnabled`.
 Each Codex login is its own account with its own name and settings, also when
 two people sign in to the same ChatGPT Business workspace or one person has
 several workspaces; this needs Codex Swap 0.3.2 or later (its Update is in the ⋯
