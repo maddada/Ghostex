@@ -51,6 +51,7 @@ relay's:
 | `waiting` | Waiting for you | `blocked` | Blocked: out of usage on every account |
 | `question` | Has a question | `threadReport` | Reported to its coordinator |
 | `failed` | Ended with an error | `outOfMemory` | Stopped to free memory |
+| `usageLow` | Running low: sign in to another account on your computer | | |
 
 Answers of the push routes (JSON with `ok`):
 

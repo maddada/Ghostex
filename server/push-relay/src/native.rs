@@ -34,6 +34,10 @@ pub const ALERT_WORDS: &[(&str, &str)] = &[
     ("blocked", "Blocked: out of usage on every account"),
     ("threadReport", "Reported to its coordinator"),
     ("outOfMemory", "Stopped to free memory"),
+    (
+        "usageLow",
+        "Running low: sign in to another account on your computer",
+    ),
 ];
 /// The kind of a background push: no alert, only `content-available`.
 pub const BACKGROUND_KIND: &str = "background";
