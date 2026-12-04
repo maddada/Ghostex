@@ -16,6 +16,7 @@
 - **Live pages always show your artwork or wallpaper behind them:** a page that colours itself no longer covers the top of its window and leaves the artwork below. Colours stay on its cards and panels, and the page check tells agents.
 - **Escape skips the intro video when Ghostex first starts,** thanks to @TheOrcDev.
 - **Moving a Session Tag moves only that tag, and the others keep their places,** on the computer and the phone, thanks to @cagatay-io.
+- **Claude chats on Ultracode stay on Ultracode when they wake or restart,** instead of coming back on xHigh or Max, so a coordinator's effort picker keeps offering Ultracode too.
 
 ## 12.9.0 - 2026-12-03
 
