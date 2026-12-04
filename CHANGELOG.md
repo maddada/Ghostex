@@ -27,6 +27,7 @@
 - **The Inbox above the chat box opens and closes smoothly:** Snoozed, Recent, Show more, page groups, sources and command output slide open instead of jumping, on the computer and the phone.
 - **Your computer's log now says when and why a paired phone lost its link:** cut off, silent for two minutes, or fallen behind, so a report about a phone that keeps disconnecting shows which. A phone that left the network no longer keeps its link open on the computer.
 - **The phone reconnects on its own after a connection gets stuck:** it no longer sits on Reconnecting… or keeps a picture spinning until you force-quit the app. It gives up on the stuck try and connects again, and a picture that can't upload is marked failed so Send can retry it.
+- **Changing Pinned order re-sorts your pinned sessions right away** in the Project sidebar, instead of waiting until something else in the project changed.
 
 ## 12.9.0 - 2026-12-03
 
