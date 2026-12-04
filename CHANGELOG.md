@@ -7,6 +7,7 @@
 - **Usage now fills the main window, like the Agents Hub:** the Usage button in the rail, Open Usage in Commands and its hotkey show it in place of your sessions, and the same button, Escape or opening a session takes you back.
 - **Limits is easier to read:** each account is a card that shows how much is left of its closest limit as a big number, with the accounts closest to a limit first. Bars now shrink as you use them, a limit with 15% or less left turns warm, an account whose limits couldn't be read has Try again, and Cursor, Copilot and Antigravity show their own logos. The days list and computer choice are hidden while Limits is open.
 - **Cost and Tokens on the phone:** a usage pane now has Limits, Cost and Tokens at the top. Cost and Tokens show the same numbers as Usage on your computer, for all your paired computers together; drag on the chart to read a day, and tap a model to see its details or set its price. A computer with an older Ghostex asks to be updated before its cost and tokens count.
+- **Usage counts Antigravity too:** Cost and Tokens show Antigravity's cost and tokens next to Claude and Codex, on the computer and the phone, read from the files Antigravity keeps on each computer.
 
 ### 💬 Chat
 

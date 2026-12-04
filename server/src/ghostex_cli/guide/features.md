@@ -9144,7 +9144,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Claude and Codex histories stay separate. Switching account buttons changes
   the live limits; the shared history remains the same. Totals come from saved
   conversation logs, so they may omit usage whose logs are missing.
-- **Usage** shows Claude and Codex usage from this computer and every
+- **Usage** shows Claude, Codex and Antigravity usage from this computer and every
   connected computer together, filling the main window the way the Agents Hub
   does from the rail. Open it with the line chart at the rail's foot
   (third from the bottom, over the Account usage switch; pinned by default, unpin
@@ -9163,7 +9163,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   every account on every computer as a card with how much is left of its closest
   limit, the accounts closest to a limit first; a limit with 15% or less left turns
   warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
-  Usage counts the records Claude and Codex keep on each computer. A computer
+  Usage opens, and the hub's accounts show under Limits. Usage counts the
+  records Claude and Codex keep on each computer; Antigravity's cost and tokens
+  come from its own files on each computer. A computer
   with an older Ghostex says to update it. On the phone, the Usage button in the
   bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
