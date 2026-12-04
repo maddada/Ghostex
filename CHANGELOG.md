@@ -11,6 +11,10 @@
 
 - **A new OpenCode chat starts on OpenCode's own default model and effort:** the model set in OpenCode's settings and the effort set for that model, instead of the newest model in the list on its middle level. A coordinator on OpenCode no longer loses levels such as High from its effort picker.
 
+### 🧭 Coordinators
+
+- **Recent remembers a whole day of answers:** the drawer under Needs you keeps everything you answered in the last 24 hours, with the same icon each item had while it waited, in green. It shows the newest five, See all answers opens the rest with a search, and clicking an answer shows it again, read only: the question, its details and what you picked or typed. On the computer and the phone.
+
 ### 🩹 Fixes and polish
 
 - **Release notes are one click from Settings > Updates,** on the computer and the phone, and the phone's Updates page now leads with the Ghostex version it really runs, so a phone that got the newest version over the air no longer looks out of date.
