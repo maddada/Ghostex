@@ -237,6 +237,11 @@ pub(crate) struct FocusState {
     focused: RefCell<Option<SharedString>>,
     visible: Cell<bool>,
     pub(crate) anchor: Cell<TabAnchor>,
+    /// The control to focus as soon as it is drawn ([`FocusState::request_initial_focus`]).
+    initial: RefCell<Option<SharedString>>,
+    /// The initial focus shows its ring until the pointer is used, as a browser shows
+    /// `:focus-visible` on an element focused before any input.
+    ring_until_pointer: Cell<bool>,
 }
 
 impl FocusState {
@@ -250,6 +255,39 @@ impl FocusState {
 
     pub(crate) fn is_focused(&self, key: &str) -> bool {
         self.focused.borrow().as_deref() == Some(key)
+    }
+
+    /// Focuses `key`, with its ring showing, the first frame it is drawn.
+    pub(crate) fn request_initial_focus(&self, key: impl Into<SharedString>) {
+        *self.initial.borrow_mut() = Some(key.into());
+    }
+
+    /// Drops an initial focus that was never drawn (its page was left first).
+    pub(crate) fn cancel_initial_focus(&self) {
+        self.initial.borrow_mut().take();
+    }
+
+    /// The pointer was used: focus rings follow the last input again.
+    pub(crate) fn pointer_used(&self) {
+        self.ring_until_pointer.set(false);
+    }
+
+    /// Takes the requested initial focus once its control is in this frame's tab order, and marks it
+    /// focused with its ring showing.
+    fn take_initial_focus(&self) -> Option<SharedString> {
+        let pending = self.initial.borrow().clone()?;
+        if !self
+            .order
+            .borrow()
+            .iter()
+            .any(|(_, entry)| *entry == pending)
+        {
+            return None;
+        }
+        self.initial.borrow_mut().take();
+        *self.focused.borrow_mut() = Some(pending.clone());
+        self.ring_until_pointer.set(true);
+        Some(pending)
     }
 }
 
@@ -335,7 +373,9 @@ impl GpuiOnboardingWindow {
             .find(|(_, handle)| handle.is_focused(window))
             .map(|(key, _)| key.clone());
         *self.focus.focused.borrow_mut() = focused;
-        self.focus.visible.set(window.last_input_was_keyboard());
+        self.focus
+            .visible
+            .set(window.last_input_was_keyboard() || self.focus.ring_until_pointer.get());
         self.focus.order.borrow_mut().clear();
         self.focus.runs.borrow_mut().clear();
         self.focus.group.set(None);
@@ -363,6 +403,13 @@ impl GpuiOnboardingWindow {
             .handles
             .borrow_mut()
             .retain(|key, _| live.contains(key));
+        if let Some(key) = self.focus.take_initial_focus() {
+            let handle = self.focus.handles.borrow().get(&key).cloned();
+            if let Some(handle) = handle {
+                window.focus(&handle, cx);
+            }
+            cx.notify();
+        }
     }
 
     /// Tab / Shift+Tab.
@@ -428,3 +475,64 @@ impl GpuiOnboardingWindow {
 }
 
 use gpui::prelude::FluentBuilder as _;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draw(state: &FocusState, keys: &[&'static str]) {
+        let mut order = state.order.borrow_mut();
+        order.clear();
+        order.extend(
+            keys.iter()
+                .map(|key| (TabGroup::Panel, SharedString::from(*key))),
+        );
+    }
+
+    #[test]
+    fn initial_focus_lands_on_the_requested_control_once_it_is_drawn() {
+        let state = FocusState::default();
+        state.request_initial_focus("intro-video-continue");
+
+        draw(&state, &["intro-video-watch"]);
+        assert_eq!(state.take_initial_focus(), None);
+        assert!(!state.is_focused("intro-video-continue"));
+
+        draw(
+            &state,
+            &[
+                "intro-video-watch",
+                "intro-video-youtube",
+                "intro-video-continue",
+            ],
+        );
+        assert_eq!(
+            state.take_initial_focus().as_deref(),
+            Some("intro-video-continue")
+        );
+        assert!(state.is_focused("intro-video-continue"));
+        assert!(state.ring_until_pointer.get());
+
+        // Requested once: later frames leave focus where the user moves it.
+        assert_eq!(state.take_initial_focus(), None);
+    }
+
+    #[test]
+    fn initial_focus_ring_stops_once_the_pointer_is_used() {
+        let state = FocusState::default();
+        state.request_initial_focus("intro-video-continue");
+        draw(&state, &["intro-video-continue"]);
+        state.take_initial_focus();
+        state.pointer_used();
+        assert!(!state.ring_until_pointer.get());
+    }
+
+    #[test]
+    fn a_cancelled_initial_focus_is_never_taken() {
+        let state = FocusState::default();
+        state.request_initial_focus("intro-video-continue");
+        state.cancel_initial_focus();
+        draw(&state, &["intro-video-continue"]);
+        assert_eq!(state.take_initial_focus(), None);
+    }
+}
