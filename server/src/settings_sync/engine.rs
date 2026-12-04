@@ -410,6 +410,7 @@ impl Engine<'_> {
                 self.edit(&key, value);
             }
         }
+        self.take_over_late(&outcome.changed);
         let at_ms = now_ms();
         let conflicts = self.settle_for_primary(outcome.conflicts);
         let notes = conflicts

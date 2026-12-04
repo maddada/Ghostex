@@ -7787,10 +7787,10 @@ agents, a connection from either side is enough.
   lists the phone, and Remove stops it there. Sign-ins and secrets never sync.
   To have one computer decide, pick it under Settings > Sync > Primary
   computer > Use settings from (No primary by default). The pick holds for
-  all your computers and phones, so you can make it on any of them. The Sync
+  all your computers and phones, and you can make it on any computer. The Sync
   switches then become the primary's on every computer (the section reads
   What follows <name>), the primary's settings replace the others' for what is
-  on, and a setting that follows it shows "From <name>" in Settings on the
+  on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows "From <name>" in Settings on the
   other computers and on the phone (phone Settings > Sync shows the primary).
   Changing such a setting on another computer changes it on the primary too.
   While the primary is offline the others keep the settings they got from it

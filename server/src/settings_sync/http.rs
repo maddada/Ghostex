@@ -89,6 +89,8 @@ pub(crate) fn handle_settings_sync_http(
             Ok(status(engine))
         }
         "/api/setSettingsSyncPrimary" => {
+            // This computer joins the group first, so it can be picked before its first sync round.
+            engine.export()?;
             // An empty or missing serverId means no primary.
             let value = match text("serverId") {
                 None => None,
@@ -110,7 +112,6 @@ pub(crate) fn handle_settings_sync_http(
                     Some(primary_value(&server_id, &name))
                 }
             };
-            engine.export()?;
             engine.edit(PRIMARY_KEY, value);
             engine.import()?;
             Ok(status(engine))
@@ -147,7 +148,6 @@ pub(crate) fn handle_settings_sync_http(
 
 /// What Settings > Sync shows.
 fn status(engine: &Engine<'_>) -> Value {
-    let settings = engine.settings();
     let connected: Vec<String> = crate::connected_computers::list()
         .into_iter()
         .filter(|computer| computer.agent_access)
@@ -209,7 +209,7 @@ fn status(engine: &Engine<'_>) -> Value {
             "thisComputer": primary.server_id == engine.server_id,
             "connected": connected.iter().any(|id| *id == primary.server_id),
             "lastSyncMs": peer.map(|peer| peer.last_sync_ms).filter(|ms| *ms > 0),
-            "followedSettings": followed_settings(&engine.store.entries, settings),
+            "followedSettings": followed_settings(&engine.store.entries),
         })
     });
     json!({

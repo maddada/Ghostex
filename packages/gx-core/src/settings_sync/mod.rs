@@ -29,8 +29,8 @@ pub use lists::{
     MAX_SAVED_ACCOUNTS, MAX_SKILLS_BYTES, MAX_SKILL_BYTES, MAX_SKILL_FILES, OWN_SKILL_KEY_PREFIX,
 };
 pub use primary::{
-    category_follows, followed_settings, primary_of, primary_value, shared_switch_key, Primary,
-    PRIMARY_CATEGORY, PRIMARY_KEY,
+    category_follows, followed_settings, primary_of, primary_value, shared_switch_is_current,
+    shared_switch_key, Primary, PRIMARY_CATEGORY, PRIMARY_KEY,
 };
 pub use settings_keys::{
     category_setting_keys, category_setting_values, describe_setting_key, setting_of_sync_key,

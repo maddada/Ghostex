@@ -50,14 +50,17 @@ pub(crate) fn refresh_followed_settings(store: &Entity<SettingsStore>, cx: &mut 
     if !store.read(cx).request().gxserver_rpc_available {
         return;
     }
+    // The open page draws again with the line (pages redraw when the store notifies).
+    let weak = store.downgrade();
     store_gxserver_rpc(
         store,
         "/api/readSettingsSync",
         json!({}),
         Duration::from_secs(10),
-        |result, cx| {
+        move |result, cx| {
             if let Ok(status) = result {
                 remember_followed_settings(&status, cx);
+                let _ = weak.update(cx, |_, cx| cx.notify());
             }
         },
         cx,

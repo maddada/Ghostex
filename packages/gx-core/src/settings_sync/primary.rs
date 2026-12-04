@@ -69,8 +69,28 @@ pub fn shared_switch_key(category: &SyncCategory) -> String {
     format!("{PRIMARY_CATEGORY}/setting/{}", category.setting_key)
 }
 
-/// Whether `category` syncs on a computer whose settings file holds `settings`: the shared switch
-/// while a primary is set and the switch has been synced, else this computer's own switch.
+/// Whether a shared switch entry belongs to the current pick: written after `group/primary` was.
+/// The primary writes every shared switch again when it takes over, so a switch older than the
+/// pick is a previous primary's (or one written before any primary) and is not followed.
+pub fn shared_switch_is_current(entries: &BTreeMap<String, SyncEntry>, entry: &SyncEntry) -> bool {
+    entries
+        .get(PRIMARY_KEY)
+        .is_some_and(|pick| entry.hlc > pick.hlc)
+}
+
+/// The primary's switch for `category`, once the primary (or a computer after it) has written it
+/// since the pick; `None` while no primary is set or it hasn't taken over yet (it is offline).
+fn shared_switch(category: &SyncCategory, entries: &BTreeMap<String, SyncEntry>) -> Option<bool> {
+    primary_of(entries)?;
+    entries
+        .get(&shared_switch_key(category))
+        .filter(|entry| shared_switch_is_current(entries, entry))
+        .and_then(|entry| entry.value.as_ref())
+        .and_then(Value::as_bool)
+}
+
+/// Whether `category` syncs on a computer whose settings file holds `settings`: the primary's
+/// switch once it has written one since the pick, else this computer's own switch.
 pub fn category_follows(
     category: &SyncCategory,
     entries: &BTreeMap<String, SyncEntry>,
@@ -79,31 +99,16 @@ pub fn category_follows(
     if !category.available {
         return false;
     }
-    if primary_of(entries).is_some() {
-        let shared = entries
-            .get(&shared_switch_key(category))
-            .and_then(|entry| entry.value.as_ref())
-            .and_then(Value::as_bool);
-        if let Some(shared) = shared {
-            return shared;
-        }
-    }
-    category_enabled(category, settings)
+    shared_switch(category, entries).unwrap_or_else(|| category_enabled(category, settings))
 }
 
-/// The settings-file keys that follow the primary while one is set: every setting of a value
-/// category that is on (the ones that belong to one computer are never among them, settings_keys.rs
-/// `APPEARANCE_LEFT_OUT`). Empty without a primary.
-pub fn followed_settings(
-    entries: &BTreeMap<String, SyncEntry>,
-    settings: Option<&Value>,
-) -> Vec<&'static str> {
-    if primary_of(entries).is_none() {
-        return Vec::new();
-    }
+/// The settings-file keys that follow the primary: every setting of a value category the primary
+/// has on (the ones that belong to one computer are never among them, settings_keys.rs
+/// `APPEARANCE_LEFT_OUT`). Empty without a primary, and until the primary has taken over.
+pub fn followed_settings(entries: &BTreeMap<String, SyncEntry>) -> Vec<&'static str> {
     SYNC_CATEGORIES
         .iter()
-        .filter(|category| category_follows(category, entries, settings))
+        .filter(|category| category.available && shared_switch(category, entries) == Some(true))
         .flat_map(|category| category_setting_keys(category.prefix))
         .collect()
 }
