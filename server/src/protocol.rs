@@ -1065,10 +1065,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // `ghostex grokbot` here connects, tests or sends through it (grokbot/). The label alone
         // keeps no phone out: grokbot/api.rs `require_this_computer` checks the caller.
         crate::grokbot::GROKBOT_ENDPOINT => full_local(path),
-        // Settings > Extensions with this computer picked on another computer's app: the label keeps
+        // Settings > Extensions with this computer picked on another computer's app, and
+        // `ghostex extensions builtin` (with `--computer`, through that computer's relay, so it is
+        // in the peer allow-list, which takes only `RemoteAllowed` endpoints): the label keeps
         // nobody out (every request reaches the router as a local one), so machine_extensions.rs
-        // checks the caller (CDXC:Extensions 2026-11-21 there).
-        crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => full_local(path),
+        // checks the caller (CDXC:Extensions 2026-11-21 and 2026-12-03 there).
+        crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => remote_allowed(path),
         // CDXC:AgentProviders 2026-12-03 WHY: Settings > Agents' Memory group with this computer
         // picked on another computer's app reads and writes Claude's and Codex's own settings files
         // here; like machineExtensions above, every request reaches the router as a local one, so

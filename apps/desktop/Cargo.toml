@@ -68,6 +68,8 @@ ghostex-gx-protocol = { path = "../../packages/gx-protocol" }
 ghostex-owner-keys = { path = "../../packages/owner-keys" }
 ghostex-client-storage = { path = "../../packages/client-storage-native" }
 ghostex-gx-chat-core = { path = "../../packages/gx-chat-core" }
+# The panic hook asks it whether a panic is one the Markdown parser catches (.dependencies/markdown-rs).
+markdown = "1"
 ghostex-gx-chat-client = { path = "../../packages/gx-chat-client" }
 ghostex-gx-client = { path = "../../packages/gx-client" }
 ghostex-gx-core = { path = "../../packages/gx-core" }
@@ -269,6 +271,8 @@ gpui_util = { path = "../../.dependencies/zed/crates/gpui_util" }
 sum_tree = { path = "../../.dependencies/zed/crates/sum_tree" }
 
 [patch.crates-io]
+# The chat's Markdown parser with its crash fixes (.dependencies/markdown-rs/GHOSTEX-PATCH.md).
+markdown = { path = "../../.dependencies/markdown-rs" }
 blob-decoder = { path = "../../.dependencies/blob-decoder" }
 # AXShowMenu for elements with a right-click menu (.dependencies/accesskit_macos/GHOSTEX-PATCH.md).
 accesskit_macos = { path = "../../.dependencies/accesskit_macos" }

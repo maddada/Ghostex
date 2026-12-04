@@ -1028,7 +1028,7 @@ impl NativeChatView {
         // drawn as live text here (CDXC:SessionChat 2026-11-29 in gx-chat-core
         // extras/dock_approvals.rs).
         let approval_command = (row["commandLines"] == true)
-            .then(|| self.approval_command_column(&format!("dock-ask:{key}"), &row, p, cx))
+            .then(|| self.approval_command_column(&format!("dock-ask:{key}"), &row, false, p, cx))
             .flatten();
         let has_approval_command = approval_command.is_some();
         if let Some(block) = approval_command {
@@ -1080,7 +1080,7 @@ impl NativeChatView {
         }
         // The approval's command is already above; its copy chip would show it twice.
         let command_strip = (!has_approval_command)
-            .then(|| self.needs_you_command_strip(&key, &row, false, p, cx))
+            .then(|| self.needs_you_command_strip(&key, &row, false, false, p, cx))
             .flatten();
         let has_command_strip = command_strip.is_some();
         if let Some(strip) = command_strip {

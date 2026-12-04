@@ -426,6 +426,11 @@ pub fn append_session_chat_send_failure(details: serde_json::Value) {
 /// Installs the process panic hook writing crash reports to
 /// `gpui-crash-reports.log` before delegating to the previous hook. macOS
 /// counterpart: NativeCrashDiagnostics; GPUI previously lost panics to stderr.
+///
+/// CDXC:CrashReports 2026-12-04 WHY: the Markdown parser catches its own panics and gives that
+/// text back plain (`.dependencies/markdown-rs/GHOSTEX-PATCH.md`; GitHub #1161 closed the app twice
+/// on one chat message). Such a panic is written to the chat log as `gxChat.markdownParserPanic`
+/// and is not saved as a crash, or the crash window would offer a report for an app that never closed.
 pub fn install_panic_hook() {
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic_info| {
@@ -435,6 +440,24 @@ pub fn install_panic_hook() {
             .map(|value| (*value).to_string())
             .or_else(|| panic_info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "non-string panic payload".to_string());
+        if markdown::panicking_inside_parse() {
+            let mut details = panic_crash_details(
+                panic_info
+                    .location()
+                    .map(|location| (location.file(), location.line())),
+                &message,
+                "",
+            );
+            if let Some(details) = details.as_object_mut() {
+                details.remove("backtrace");
+            }
+            write_entry(
+                GpuiSupportLog::SessionChat,
+                "gxChat.markdownParserPanic",
+                details,
+            );
+            return;
+        }
         let backtrace = std::backtrace::Backtrace::force_capture().to_string();
         let details = panic_crash_details(
             panic_info

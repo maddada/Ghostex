@@ -675,6 +675,20 @@ impl RemotePairingRuntime {
         }
     }
 
+    /// Whether `secret_hash` is a live bound code for `device_public_key`, without spending it.
+    pub fn holds_bound_secret(
+        &self,
+        secret_hash: &str,
+        device_public_key: &str,
+        now_ms: u64,
+    ) -> bool {
+        self.bound_secrets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(secret_hash)
+            .is_some_and(|(key, until)| key == device_public_key && *until > now_ms)
+    }
+
     /// Records a renewal's timestamp; `false` for one no newer than the last accepted.
     pub fn accept_renewal_timestamp(&self, device_id: &str, timestamp_ms: u64) -> bool {
         let mut renewals = self

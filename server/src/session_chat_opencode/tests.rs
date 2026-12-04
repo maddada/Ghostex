@@ -505,7 +505,7 @@ fn lineup_entry_keys_rows_by_provider_and_keeps_their_variants() {
     let entry = lineup_entry(&json!({"location":{"directory":"/home"},"data":[
         {"id":"particle-ai/particle-1","providerID":"openrouter","name":"Particle-1","variants":[{"id":"low"},{"id":"high"}],"limit":{"context":200000}},
         {"id":"big-pickle","providerID":"opencode","name":" ","variants":[]}
-    ]}), || panic!("no name is shared, so provider names are not read"))
+    ]}), None, || panic!("no name is shared, so provider names are not read"))
     .unwrap();
     assert_eq!(entry["name"], "OpenCode");
     assert_eq!(
@@ -518,7 +518,7 @@ fn lineup_entry_keys_rows_by_provider_and_keeps_their_variants() {
     // A model OpenCode names with a blank string is labelled by its id, so the catalog stays valid.
     assert_eq!(entry["models"][1]["label"], "big-pickle");
     assert_eq!(entry["efforts"], json!(["high", "low"]));
-    assert!(lineup_entry(&json!({"data": null}), || None).is_none());
+    assert!(lineup_entry(&json!({"data": null}), None, || None).is_none());
 }
 
 /// Issue #482: OpenCode Console and OpenCode Go list the same models under the same names. Each
@@ -538,7 +538,7 @@ fn lineup_entry_names_the_provider_of_a_model_name_two_providers_share() {
         {"id":"iceman-free","providerID":"opencode","name":"Iceman Free","variants":[]}
     ]});
     let mut asked = 0;
-    let entry = lineup_entry(&models, || {
+    let entry = lineup_entry(&models, None, || {
         asked += 1;
         Some(json!({"data":[
             {"id":"opencode","name":"OpenCode Console"},
@@ -580,7 +580,7 @@ fn lineup_entry_names_the_provider_of_a_model_name_two_providers_share() {
         ]
     );
     // Without a provider list every shared name still says which provider it is.
-    let entry = lineup_entry(&models, || None).unwrap();
+    let entry = lineup_entry(&models, None, || None).unwrap();
     assert_eq!(
         entry["models"][1]["label"],
         "DeepSeek V4.1 Flash \u{b7} opencode-go"
