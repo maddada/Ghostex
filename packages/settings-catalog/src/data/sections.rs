@@ -56,11 +56,10 @@ use crate::json::J;
 /// CDXC:Settings 2026-11-27 DECISION:
 /// A page's Power User Flags (`crate::power_user_flags`, the rows the user picked) fold at its
 /// bottom, only on Experience > Advanced; the rows of this list the user did not pick show with
-/// their page's other rows. The coordinator rows stay as they were, in the page's Advanced fold that
-/// always shows: user, "don't change coordinator or autopilot thx i'l check later keep them as is
-/// pls". So this list holds only them now (Autopilot's Supervisor section marks its own rows,
-/// pages/autopilot.rs). Coordinators open in Quiet View and Every effort level left it on
-/// 2026-12-04 with the move to Settings > Coordinators (CDXC:Coordinators in pages/coordinators.rs).
+/// their page's other rows. What is left here keeps its page's Advanced fold, which always shows
+/// (Autopilot's Supervisor section marks its own rows, pages/autopilot.rs).
+/// CDXC:Coordinators 2026-12-04 DECISION:
+/// User (Q402): the coordinator playbook, every effort level, board view and Quiet View for coordinators rows move from the Chat page to Settings > Coordinators (pages/coordinators.rs). Supersedes the 2026-11-27 "keep coordinator rows as is".
 pub const ADVANCED_MAIN_SETTING_KEYS: &[&str] = &[
     "sessionsBoldCoordinatorTitle",
     "markedHandoversStyle",
