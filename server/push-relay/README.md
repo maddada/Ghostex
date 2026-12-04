@@ -12,7 +12,7 @@ it. This README states what the relay does; what Apple, iOS or WidgetKit then do
 | Route | Body (JSON) | Goes to Apple as |
 | --- | --- | --- |
 | `POST /live-activity/v1/send` | ≤ 8 KB: `token`, `event`, `environment`, `timestamp`, `contentState`, `staleDate`, `dismissalDate`, `priority` | type `liveactivity`, topic `com.maddada.ghostex.ios.push-type.liveactivity`, `priority` (default 10), expiry now + 1 h |
-| `POST /push/v1/alert` | ≤ 16 KB: `token`, `environment`, `kind`, `timestamp`, `envelope`, `threadId`, `data`, `sound` | type `alert`, topic `com.maddada.ghostex.ios`, priority 10, expiry `timestamp` + 1 h |
+| `POST /push/v1/alert` | ≤ 16 KB: `token`, `environment`, `kind`, `timestamp`, `envelope`, `threadId`, `data`, `sound` | type `alert`, topic `com.maddada.ghostex.ios`, priority 10, expiry `timestamp` + 1 h, `aps.content-available` 1 |
 | `POST /push/v1/alert`, `kind: "background"` | `token`, `environment`, `kind`, `timestamp` only | type `background`, same topic, priority 5, expiry `timestamp` + 10 min, `{"aps":{"content-available":1}}` |
 | `POST /push/v1/widgets` | `token`, `environment` only | type `widgets`, topic `com.maddada.ghostex.ios.push-type.widgets`, priority 5, expiry now + 1 h, `{"aps":{"content-changed":true}}` |
 
@@ -40,7 +40,7 @@ A Live Activity update (the times are examples; the relay checks them against it
 | `data` | optional; exactly `kind`, `machineId`, `sessionId` (each 1 to 64 printable ASCII characters without spaces), optional `notificationId` (1 to 128 such characters), optional `worker` (`true`/`false`), optional `openSessionId` (1 to 64 such characters; the session a tap opens instead of `sessionId`, as in gxserver's Expo push). Any other key fails the request with 400, including the `url` that gxserver's Expo push can carry (`server/src/push/message.rs`). `data.kind` is checked only for form. Sent as top-level `data`. |
 | `sound` | optional; `true` adds `"sound":"default"`; `false` adds nothing |
 
-An alert's payload is `{"aps":{"alert":{"title":"Ghostex","body":"<words>"},"mutable-content":1,"thread-id":…,"sound":…},"envelope":…,"data":…}`
+An alert's payload is `{"aps":{"alert":{"title":"Ghostex","body":"<words>"},"mutable-content":1,"content-available":1,"thread-id":…,"sound":…},"envelope":…,"data":…}`
 (`thread-id`, `envelope` and `data` only when given, `sound` only for `true`). The title and words are always the
 relay's:
 

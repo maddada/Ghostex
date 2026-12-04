@@ -245,6 +245,9 @@ pub fn prepare_alert(request: AlertRequest, now: i64) -> Result<NativePush, Refu
     );
     // Apple's documentation: the notification service extension runs only for an alert marked mutable.
     aps.insert("mutable-content".into(), json!(1));
+    // As gxserver's Expo push sets `contentAvailable` on every alert: iOS may wake the app to refresh its Live
+    // Activity and lists, when it sees fit.
+    aps.insert("content-available".into(), json!(1));
     if let Some(thread_id) = request.thread_id {
         if !valid_thread_id(&thread_id) {
             return Err(Refusal::bad(
