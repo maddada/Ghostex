@@ -4160,7 +4160,8 @@ Antigravity), Turn off and Remove….
 **CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default and
 switched per computer; turn it on in Settings > Extensions > Built-in, or from a
 terminal on that computer, over SSH too, with `ghostex extensions builtin
-cliproxyapi on`, or from a computer connected to it with `--computer <name>`;
+cliproxyapi on`, or from a computer connected to it in Settings > Remote with
+`--computer <name>` (a link made with `ghostex computers add` can't switch it);
 only the user can, so an agent asked to turn it on gives the user the command;
 nothing about it shows while it is off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its
 address, one of its client keys (`api-keys` in its config) and, optionally, its

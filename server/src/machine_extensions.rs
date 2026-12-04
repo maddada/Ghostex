@@ -13,7 +13,7 @@
 //! SEE-ALSO: packages/settings-catalog/src/built_in_extensions.rs (CDXC:Extensions 2026-11-21), apps/desktop/src/app/remote_conn/settings_rpc.rs, apps/desktop/src/app/window/settings_modal/tabs/extensions/remote_machine.rs.
 //!
 //! CDXC:Extensions 2026-12-03 DECISION:
-//! User: a new headless Linux computer had no way to turn CLIProxyAPI on ("`gx accounts hub add` fails with CLIProxyAPI is turned off on that computer … there is no way to flip the switch from a terminal or over SSH"), so "create a PR that lets the CLI turn the CLIProxyAPI built-in extension on and off … also a `--computer <name>` variant … if agent sessions must be refused, still allow it from the user's own terminal or SSH". `ghostex extensions builtin <id> on|off` (ghostex_cli/extensions_builtin.rs) sends `set` here. Who may: the owner's own app as before, and the `ghostex` CLI in your own terminal or over SSH (the token file, naming no session). Refused, with a security-log entry: an agent's session token, the token file from a Ghostex terminal pane (`Principal::is_users_own_caller`, the same rule as `ghostex accounts hub add`), a paired phone, and another computer unless its relay vouches the call came from the user there. With `--computer` the call goes through that computer's relay (connected_computers/relay.rs), which sets [`RELAYED_FROM_USER_HEADER`] only for one of the user's own callers on it; this computer takes a connected computer's `set` only with that header ([`mark_relayed_from_user`]), and since 2026-12-04 (user decision Q453, "Keep --computer, add the owner check") only when this computer's owner issued that computer's link (`owner_issued`). An older relay forwards none of this route, so it can never pass the mark on. The switch stays out of `ghostex settings set` and `updateSettingsPatch` (`user_only` in the settings catalog), which can't tell your terminal from an agent's.
+//! User: a new headless Linux computer had no way to turn CLIProxyAPI on ("`gx accounts hub add` fails with CLIProxyAPI is turned off on that computer … there is no way to flip the switch from a terminal or over SSH"), so "create a PR that lets the CLI turn the CLIProxyAPI built-in extension on and off … also a `--computer <name>` variant … if agent sessions must be refused, still allow it from the user's own terminal or SSH". `ghostex extensions builtin <id> on|off` (ghostex_cli/extensions_builtin.rs) sends `set` here. Who may: the owner's own app as before, and the `ghostex` CLI in your own terminal or over SSH (the token file, naming no session). Refused, with a security-log entry: an agent's session token, the token file from a Ghostex terminal pane (`Principal::is_users_own_caller`, the same rule as `ghostex accounts hub add`), a paired phone, and another computer unless its relay vouches the call came from the user there. With `--computer` the call goes through that computer's relay (connected_computers/relay.rs), which sets [`RELAYED_FROM_USER_HEADER`] only for one of the user's own callers on it; this computer takes a connected computer's `set` only with that header ([`mark_relayed_from_user`]), and since 2026-12-04 (user decision Q453, "Keep --computer, add the owner check") only when the owner's app connected that computer here (`app_connected`), not for a server link from `ghostex computers add`, whose card only asked to link the two computers' agents. An older relay forwards none of this route, so it can never pass the mark on. The switch stays out of `ghostex settings set` and `updateSettingsPatch` (`user_only` in the settings catalog), which can't tell your terminal from an agent's.
 
 use std::time::{Duration, Instant};
 
@@ -54,13 +54,14 @@ pub(crate) fn may_switch(caller: &Principal) -> bool {
 }
 
 /// Whether `set` from `caller` with `params` (after [`mark_relayed_from_user`]) is the user's. A
-/// connected computer's call counts only when its link was issued by this computer's owner
-/// (`owner_issued`, as for a relayed user send and lead links), not only vouched for by its relay.
+/// connected computer's call counts only when the owner's app connected it here
+/// (`app_connected`), not only vouched for by its relay: a server link (`ghostex computers add`)
+/// was approved only to link the two computers' agents.
 fn may_switch_with(caller: &Principal, params: &Map<String, Value>) -> bool {
     match caller {
         Principal::Peer { server_id, .. } => {
             params.get(RELAYED_FROM_USER) == Some(&Value::Bool(true))
-                && crate::connected_computers::owner_issued(server_id)
+                && crate::connected_computers::app_connected(server_id)
         }
         _ => may_switch(caller),
     }

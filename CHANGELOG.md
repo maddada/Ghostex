@@ -10,7 +10,7 @@
 
 ### 📊 Usage and accounts
 
-- **Turn CLIProxyAPI and GBots on or off from a terminal:** `ghostex extensions builtin cliproxyapi on` works in your own terminal or over SSH, so a computer with no Ghostex app can run your own hubs, and `--computer <name>` switches them on a computer you connected yourself. Agents can read the switches but not change them, thanks to @TheOrcDev.
+- **Turn CLIProxyAPI and GBots on or off from a terminal:** `ghostex extensions builtin cliproxyapi on` works in your own terminal or over SSH, so a computer with no Ghostex app can run your own hubs, and `--computer <name>` switches them on a computer you connected in Settings > Remote. Agents can read the switches but not change them, thanks to @TheOrcDev.
 
 ## 12.8.0 - 2026-12-03
 

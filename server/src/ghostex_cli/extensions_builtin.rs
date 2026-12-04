@@ -27,7 +27,8 @@ Settings > Extensions > Built-in:
 
 on and off are for you: run them from a terminal outside Ghostex on that computer, over SSH
   ssh me@server ghostex extensions builtin cliproxyapi on
-or from a computer connected to it (Settings > Remote, Agent access on) with --computer <name>.
+or from a computer connected to it (Settings > Remote, Agent access on) with --computer <name>;
+a link made with ghostex computers add can't switch them.
 Agent sessions and Ghostex terminal panes can read the switches but not change them: tell the
 user the command instead. Other built-in extensions are switched in Settings > Extensions
 (ghostex settings open --tab extensions).";

@@ -139,6 +139,21 @@ struct PeerGrant {
     /// session and the token file reach, and an approved server link), so this only guards a
     /// future caller that issues grants for someone else.
     owner_issued: bool,
+    /// Issued through the grant route (`/api/issueComputerGrant`: the owner's app connecting it in
+    /// Settings > Remote, or the token file), not for a server link, whose card only asked to link
+    /// the two computers' agents (`issue_server_link_grant`). Only such a computer may switch
+    /// CLIProxyAPI and GBots here (`app_connected`, machine_extensions.rs). Grants live in memory
+    /// only: after an update each comes back on its next renewal (within a minute), as its kind.
+    app_connected: bool,
+}
+
+/// Who asked for a grant: the grant route (the owner's app or the token file), a server link the
+/// user approved, or anyone else.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GrantIssuer {
+    App,
+    ServerLink,
+    Other,
 }
 
 #[derive(Default)]
@@ -352,6 +367,42 @@ pub(crate) fn issue_grant(
     owner: bool,
     desktop_issued: bool,
 ) -> Result<Option<String>, GrantDenied> {
+    let issuer = if desktop_issued {
+        GrantIssuer::App
+    } else {
+        GrantIssuer::Other
+    };
+    issue_grant_by(server_id, name, agent_access, rotate, ttl, owner, issuer)
+}
+
+/// [`issue_grant`] for a server link the user approved (remote_access/server_links.rs `grant`):
+/// owner-issued like the app's, but not `app_connected`.
+pub(crate) fn issue_server_link_grant(
+    server_id: &str,
+    name: &str,
+    rotate: bool,
+    ttl: Duration,
+) -> Result<Option<String>, GrantDenied> {
+    issue_grant_by(
+        server_id,
+        name,
+        true,
+        rotate,
+        ttl,
+        false,
+        GrantIssuer::ServerLink,
+    )
+}
+
+fn issue_grant_by(
+    server_id: &str,
+    name: &str,
+    agent_access: bool,
+    rotate: bool,
+    ttl: Duration,
+    owner: bool,
+    issuer: GrantIssuer,
+) -> Result<Option<String>, GrantDenied> {
     let mut registry = registry();
     let now = Instant::now();
     prune(&mut registry, now);
@@ -371,7 +422,8 @@ pub(crate) fn issue_grant(
         .map(|grant| grant.token.clone())
         .unwrap_or_else(new_peer_token);
     // A renewal that keeps the token keeps what the desktop app said of it.
-    let owner_issued = desktop_issued || kept.is_some_and(|grant| grant.owner_issued);
+    let owner_issued = issuer != GrantIssuer::Other || kept.is_some_and(|grant| grant.owner_issued);
+    let app_connected = issuer == GrantIssuer::App || kept.is_some_and(|grant| grant.app_connected);
     registry.grants.insert(
         server_id.to_string(),
         PeerGrant {
@@ -380,6 +432,7 @@ pub(crate) fn issue_grant(
             agent_access,
             expires_at: now + ttl.clamp(Duration::from_secs(10), MAX_REGISTRATION_TTL),
             owner_issued,
+            app_connected,
         },
     );
     Ok(Some(token))
@@ -394,6 +447,17 @@ pub(crate) fn owner_issued(server_id: &str) -> bool {
         .grants
         .get(server_id)
         .is_some_and(|grant| grant.owner_issued && grant.agent_access)
+}
+
+/// Whether `server_id`'s live grant came through the grant route (the owner's app connected it),
+/// not a server link (`PeerGrant::app_connected`).
+pub(crate) fn app_connected(server_id: &str) -> bool {
+    let mut registry = registry();
+    prune(&mut registry, Instant::now());
+    registry
+        .grants
+        .get(server_id)
+        .is_some_and(|grant| grant.app_connected && grant.owner_issued && grant.agent_access)
 }
 
 /// Whether `server_id` holds a live grant now (a renewal keeps it; the security log notes only new ones).
