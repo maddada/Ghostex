@@ -328,7 +328,11 @@ pub(super) fn update_file(
         reader.consume(len);
         if newline.is_some() {
             if oversized {
-                cache.partial |= source == Source::Claude || Parser::relevant(source, &line);
+                // Only the first 8 MB of an oversized line is kept, so a Claude or Antigravity
+                // record whose token fields sit past it would be lost without a sign: mark it.
+                cache.partial |= source == Source::Claude
+                    || source == Source::Antigravity
+                    || Parser::relevant(source, &line);
             } else if let Some(entry) = cache.parser.observe(source, &line, &file_key) {
                 merge(&mut cache.entries, entry);
             }

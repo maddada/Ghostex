@@ -35,7 +35,9 @@ use crate::session_chat_antigravity_mirror::{
 pub(super) fn relevant(line: &[u8]) -> bool {
     match std::str::from_utf8(line) {
         Ok(text) => text.contains("\"output_tokens\"") || text.contains("\"input_tokens\""),
-        Err(_) => line.windows(14).any(|w| w == b"\"input_tokens\""),
+        Err(_) => [&b"\"output_tokens\""[..], b"\"input_tokens\""]
+            .iter()
+            .any(|key| line.windows(key.len()).any(|w| w == *key)),
     }
 }
 
