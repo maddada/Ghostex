@@ -411,13 +411,19 @@ impl UsageWindowRoot {
     /// C, T and L switch the view; Escape closes a card or menu, and with none open leaves Usage
     /// the way the Agents Hub's Escape leaves its takeover. Typing in the prices editor is left to
     /// its fields.
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         if keystroke.key == "escape" {
             cx.stop_propagation();
-            if self.prices.take().is_some()
-                || self.model_detail.take().is_some()
+            if self.prices.take().is_some() {
+                // Its fields had the keyboard and are gone: Usage takes it back, so the next
+                // Escape or C, T and L work without a click.
+                window.focus(&self.focus, cx);
+                cx.notify();
+                return;
+            }
+            if self.model_detail.take().is_some()
                 || std::mem::take(&mut self.computer_menu)
                 || std::mem::take(&mut self.agent_menu)
             {

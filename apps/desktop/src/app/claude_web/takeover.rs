@@ -430,16 +430,17 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let mode = page.web().map(WebPlace::mode);
+        // A web place that cannot open leaves the page on screen as it is.
+        if let Some(place) = page.web()
+            && (!place.enabled() || !self.titlebar_mode_available(place.mode()))
+        {
+            return false;
+        }
         if page != TakeoverPage::AgentsHub {
             self.agents_hub_takeover = None;
         }
         if page != TakeoverPage::Usage {
             self.usage_takeover = None;
-        }
-        if let Some(place) = page.web()
-            && (!place.enabled() || !self.titlebar_mode_available(place.mode()))
-        {
-            return false;
         }
         if let Some(takeover) = self
             .claude_takeover
