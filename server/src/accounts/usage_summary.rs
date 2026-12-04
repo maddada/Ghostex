@@ -1,5 +1,5 @@
-//! The Usage window's numbers for this computer: every Claude and Codex usage record of the last 90
-//! days, added up per hour or day, agent and model, with tokens by type and the cost at API prices
+//! The Usage window's numbers for this computer: every Claude, Codex and Antigravity usage record of
+//! the last 90 days, added up per hour or day, agent and model, with tokens by type and the cost at API prices
 //! (usage_prices.rs). The desktop asks each connected computer and adds their answers together.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
@@ -18,7 +18,10 @@
 //! cost. Clients only add computers together (the desktop's data.rs, the phone's
 //! src/usage/costSummary.ts); a computer whose answer has no `totals` (12.9.x) is shown as
 //! "Update Ghostex on <computer>", never added up a second way. `rows` and `models` stay for the
-//! 12.9 desktops and are left out when the client asks with `rows: false`.
+//! 12.9 desktops and are left out when the client asks with `rows: false`. Antigravity
+//! (history_antigravity.rs) is one more `provider` id, "antigravity", listed only on a computer that
+//! has its records; clients that know only "claude" and "codex" (12.9, and the desktop and phone of
+//! 2026-12-04) skip ids they do not know.
 //! SEE-ALSO: apps/desktop/src/app/window/usage_window/ (the window), history.rs (the walk and the
 //! parser this shares; its 30-day calendar keeps its own cache), the phone's
 //! src/usage/costSummary.ts.
@@ -37,7 +40,8 @@ use ghostex_find::scan::SessionScope;
 
 use super::{
     history::{merge, transcript_files, update_file, CachedFile},
-    history_parser::Entry,
+    history_antigravity,
+    history_parser::{Entry, Source},
     model::Provider,
     usage_prices,
 };
@@ -60,13 +64,13 @@ pub(crate) struct UsageSummaryRuntime {
 struct Scan {
     running: bool,
     started: Option<Instant>,
-    files: BTreeMap<(Provider, PathBuf), CachedFile>,
+    files: BTreeMap<(Source, PathBuf), CachedFile>,
     scope: Option<SessionScope>,
 }
 
 #[derive(Default)]
 struct Records {
-    entries: Vec<(Provider, Entry)>,
+    entries: Vec<(Source, Entry)>,
     partial: bool,
     /// None until the first scan finished.
     scanned_at: Option<SystemTime>,
@@ -100,19 +104,23 @@ impl UsageSummaryRuntime {
             let oldest = (Utc::now() - chrono::Duration::days(WINDOW_DAYS + 2)).timestamp();
             let mut entries = Vec::new();
             let mut partial = false;
-            for provider in [Provider::Claude, Provider::Codex] {
-                let (found, walk_partial) = transcript_files(provider, &scope, first);
+            for source in [Source::Claude, Source::Codex, Source::Antigravity] {
+                let (found, walk_partial) = match source {
+                    Source::Claude => transcript_files(Provider::Claude, &scope, first),
+                    Source::Codex => transcript_files(Provider::Codex, &scope, first),
+                    Source::Antigravity => history_antigravity::transcript_files(&scope, first),
+                };
                 partial |= walk_partial;
-                files.retain(|(p, path), _| *p != provider || found.contains_key(path));
+                files.retain(|(s, path), _| *s != source || found.contains_key(path));
                 let mut unique: HashMap<String, Entry> = HashMap::new();
                 for (path, metadata) in found {
-                    let cached = files.entry((provider, path.clone())).or_default();
+                    let cached = files.entry((source, path.clone())).or_default();
                     if cached.size != metadata.len() || cached.modified != metadata.modified().ok()
                     {
                         if metadata.len() <= cached.size {
                             *cached = CachedFile::default();
                         }
-                        if update_file(provider, &path, metadata.len(), cached).is_err() {
+                        if update_file(source, &path, metadata.len(), cached).is_err() {
                             partial = true;
                         } else {
                             cached.size = metadata.len();
@@ -125,7 +133,7 @@ impl UsageSummaryRuntime {
                         merge(&mut unique, entry.clone());
                     }
                 }
-                entries.extend(unique.into_values().map(|entry| (provider, entry)));
+                entries.extend(unique.into_values().map(|entry| (source, entry)));
             }
             {
                 let mut records = runtime.records.write().unwrap_or_else(|e| e.into_inner());
@@ -300,9 +308,9 @@ fn aggregate(
             .map(|n| (first_day + chrono::Duration::days(n)).to_string())
             .collect()
     };
-    let mut rows: BTreeMap<(String, Provider, String), Row> = BTreeMap::new();
-    let mut sessions: BTreeMap<Provider, HashSet<&str>> = BTreeMap::new();
-    let mut model_sessions: BTreeMap<(Provider, &str), HashSet<&str>> = BTreeMap::new();
+    let mut rows: BTreeMap<(String, Source, String), Row> = BTreeMap::new();
+    let mut sessions: BTreeMap<Source, HashSet<&str>> = BTreeMap::new();
+    let mut model_sessions: BTreeMap<(Source, &str), HashSet<&str>> = BTreeMap::new();
     let mut price_cache: HashMap<&str, Option<usage_prices::Price>> = HashMap::new();
     for (provider, entry) in &records.entries {
         if entry.at < start || entry.at > now.timestamp() + 60 {
@@ -363,11 +371,11 @@ fn aggregate(
         .map(|(i, b)| (b.as_str(), i))
         .collect();
     let empty = || vec![Row::default(); buckets.len()];
-    let mut agents: BTreeMap<Provider, (Row, Vec<Row>)> = [Provider::Claude, Provider::Codex]
+    let mut agents: BTreeMap<Source, (Row, Vec<Row>)> = [Source::Claude, Source::Codex]
         .into_iter()
         .map(|provider| (provider, (Row::default(), empty())))
         .collect();
-    let mut by_model: BTreeMap<(Provider, String), (Row, Vec<Row>)> = BTreeMap::new();
+    let mut by_model: BTreeMap<(Source, String), (Row, Vec<Row>)> = BTreeMap::new();
     for ((bucket, provider, model), row) in &rows {
         let at = slot.get(bucket.as_str()).copied();
         let (agent_sum, agent_buckets) = agents
@@ -383,8 +391,8 @@ fn aggregate(
             model_buckets[at].add(row);
         }
     }
-    let session_count = |provider: Provider| sessions.get(&provider).map_or(0, HashSet::len);
-    let model_json = |provider: Provider, model: &str| {
+    let session_count = |source: Source| sessions.get(&source).map_or(0, HashSet::len);
+    let model_json = |provider: Source, model: &str| {
         json!({
             "provider": provider.id(),
             "model": model,
@@ -419,11 +427,14 @@ fn aggregate(
         "resolution": if hourly { "hour" } else { "day" },
         "buckets": buckets,
         "sessions": {
-            "claude": session_count(Provider::Claude),
-            "codex": session_count(Provider::Codex),
+            "claude": session_count(Source::Claude),
+            "codex": session_count(Source::Codex),
         },
         "totals": totals,
     });
+    if sessions.contains_key(&Source::Antigravity) {
+        answer["sessions"]["antigravity"] = json!(session_count(Source::Antigravity));
+    }
     if with_rows {
         answer["rows"] = rows
             .iter()
