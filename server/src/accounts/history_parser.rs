@@ -4,6 +4,34 @@ use sha2::{Digest, Sha256};
 
 use super::model::Provider;
 
+/// Which agent's log a record came from. Antigravity is not a `Provider` (accounts run, switch and
+/// pick sessions only for Claude and Codex); the Usage window counts its tokens beside them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum Source {
+    Claude,
+    Codex,
+    Antigravity,
+}
+
+impl Source {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+        }
+    }
+}
+
+impl From<Provider> for Source {
+    fn from(provider: Provider) -> Self {
+        match provider {
+            Provider::Claude => Self::Claude,
+            Provider::Codex => Self::Codex,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Entry {
     pub key: String,
@@ -72,18 +100,19 @@ fn present(value: &Value) -> bool {
 }
 
 impl Parser {
-    pub fn relevant(provider: Provider, line: &[u8]) -> bool {
+    pub fn relevant(source: Source, line: &[u8]) -> bool {
         let prefix = &line[..line.len().min(220)];
-        match provider {
+        match source {
             // CDXC:AgentProviders 2026-11-05 WHY: sliding a 7-byte window over every byte of every
             // line (tool output lines run to megabytes) was most of gxserver's first minute after a
             // start, about 27 of 38 CPU-seconds (measured 2026-11-05, issues-1027/macos-perf); the
             // standard library's substring search finds the same answer many times faster.
-            Provider::Claude => match std::str::from_utf8(line) {
+            Source::Claude => match std::str::from_utf8(line) {
                 Ok(text) => text.contains("\"usage\""),
                 Err(_) => line.windows(7).any(|w| w == b"\"usage\""),
             },
-            Provider::Codex => [
+            Source::Antigravity => super::history_antigravity::relevant(line),
+            Source::Codex => [
                 b"session_meta".as_slice(),
                 b"turn_context",
                 b"task_started",
@@ -98,14 +127,17 @@ impl Parser {
     /// CDXC:AgentProviders 2026-09-11 WHY:
     /// Shared homes and copied conversations repeat usage records. Claude message IDs and Codex response IDs deduplicate them across files; cumulative counters deduplicate older Codex logs.
     /// Codex forks replay parent counters with new timestamps, so those counters seed the baseline until the child's first live task. Detailed response records replace the subsequent summary counters.
-    pub fn observe(&mut self, provider: Provider, line: &[u8], file: &str) -> Option<Entry> {
+    pub fn observe(&mut self, source: Source, line: &[u8], file: &str) -> Option<Entry> {
         // Most transcript bytes are tool output. Avoid parsing their JSON trees.
-        if !Self::relevant(provider, line) {
+        if !Self::relevant(source, line) {
             return None;
+        }
+        if source == Source::Antigravity {
+            return super::history_antigravity::observe(line, file);
         }
         let record: Value = serde_json::from_slice(line).ok()?;
         let timestamp = stamp(&record["timestamp"]);
-        if provider == Provider::Claude {
+        if source == Source::Claude {
             if record["type"] != "assistant" || record["message"]["model"] == "<synthetic>" {
                 return None;
             }

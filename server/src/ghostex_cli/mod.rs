@@ -36,6 +36,7 @@ pub mod diagnostics;
 pub mod editors;
 pub mod extension_panel;
 pub mod extensions;
+mod extensions_builtin;
 mod feedback;
 mod gbots_api_cli;
 mod gbots_cli;

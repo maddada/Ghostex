@@ -38,7 +38,10 @@ mod restore;
 mod role;
 mod seen_threads;
 mod session_work;
+mod settings;
 mod setup;
+mod setup_lineup;
+mod setup_options;
 mod sleep_threads;
 mod stale_report;
 mod stall;
@@ -47,6 +50,7 @@ mod stopped_by_restart;
 mod subagent_output;
 mod thread_messages;
 mod thread_reads;
+mod thread_rules;
 mod thread_shelves;
 mod title;
 mod turn_work;
@@ -93,7 +97,9 @@ pub use session_work::{
     session_work_summary, take_summary_changes, work_items_extension_on, write_topic,
     WORK_ITEMS_EXTENSION, WORK_ITEMS_OFF,
 };
+pub use settings::*;
 pub use setup::*;
+pub use setup_options::*;
 pub use sleep_threads::*;
 pub use stale_report::*;
 pub use stall::*;
@@ -101,6 +107,7 @@ pub use state::*;
 pub use stopped_by_restart::*;
 pub use thread_messages::*;
 pub(crate) use thread_reads::*;
+pub use thread_rules::*;
 pub use thread_shelves::*;
 pub use title::*;
 pub use work::*;

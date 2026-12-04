@@ -1023,6 +1023,12 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     // dot beside the send-failure dot; absent while not blocked, which is also what an older daemon sends.
     insert_js(&mut map, "blockedSince", &[s("blockedSince")]);
     insert_js(&mut map, "blockedReason", &[s("blockedReason")]);
+    // Who handles a blocked or stuck red dot instead of the user (server/src/presentation/
+    // attention_alerts.rs): the phone turns a coordinator red only for a worker's wait nobody else
+    // handles (CDXC:Coordinators 2026-12-04 in packages/gx-core/src/sidebar_view/view.rs
+    // `SessionRow::is_worker`). Absent while the user handles it, as from an older gxserver.
+    insert_js(&mut map, "blockedAlertedBy", &[s("blockedAlertedBy")]);
+    insert_js(&mut map, "stuckHandledBy", &[s("stuckHandledBy")]);
     insert_js(&mut map, "quotaResetsAt", &[s("quotaResetsAt")]);
     insert_js(&mut map, "quotaWaitState", &[s("quotaWaitState")]);
     insert_js(

@@ -27,6 +27,8 @@ use std::rc::Rc;
 
 #[path = "settings_cloud_boxes.rs"]
 mod settings_cloud_boxes;
+#[path = "settings_coordinators.rs"]
+mod settings_coordinators;
 #[path = "settings_e.rs"]
 mod settings_e;
 #[path = "settings_f1.rs"]
@@ -268,6 +270,17 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                if settings_coordinators::forwards(&path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { settings_coordinators::forward(&path, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
                 if settings_themes::forwards(&path) {
                     let background = cx.background_executor().clone();
                     let changes_look = settings_themes::changes_look(&params);
@@ -469,12 +482,15 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             json!({ "initialSearchQuery": if query.is_empty() { "font".to_string() } else { query } })
         }
         "search-other" => json!({ "initialSearchQuery": "tailscale" }),
+        // Settings > Coordinators (with `GHOSTEX_NATIVE_MODAL_DEMO_COORDINATORS_ENV`, a test
+        // server's coordinators, settings_coordinators.rs).
+        "coordinators" => json!({ "initialTab": "coordinators" }),
         // `orchestrator-playbook…-row`: searched for, so the Playbook overrides row shows.
         state if state.starts_with("orchestrator-playbook") && state.ends_with("-row") => {
             json!({ "initialSearchQuery": "playbook" })
         }
         state if state.starts_with("orchestrator-playbook") => {
-            json!({ "initialSection": "chat" })
+            json!({ "initialTab": "coordinators", "initialSection": "playbook" })
         }
         "terminal" | "select" => json!({ "initialSection": "terminal" }),
         // Themes' Terminal colours with the terminal background's Pick Color dialog open.
@@ -561,6 +577,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         || settings_voice::owns(&state)
         || state == "page-boosts"
         || state.starts_with("theme")
+        || state == "coordinators"
     {
         true
     } else if settings_cloud_boxes::owns(&state) {

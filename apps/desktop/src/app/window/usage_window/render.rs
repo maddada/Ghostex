@@ -25,18 +25,24 @@ const CHART_HEIGHT: f32 = 190.0;
 const CARD_RADIUS: f32 = 10.0;
 
 /// Usage's colours: the app's ink at the Notifications panel's strengths, and the agents'
-/// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel).
+/// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel; Antigravity's
+/// brand blue as in Settings > Accounts for its logo, and #5bbf7a for its line in Cost and Tokens,
+/// approved 2026-12-04 on the "Antigravity in Usage" page; Cursor, Copilot and Grok Build in the
+/// ink, as their logos are plain white), and Limits' one warm colour for a limit nearly used up.
 #[derive(Clone, Copy)]
-struct Ink {
-    ink: Hsla,
-    muted: Hsla,
-    dim: Hsla,
-    line: Hsla,
+pub(super) struct Ink {
+    pub(super) ink: Hsla,
+    pub(super) muted: Hsla,
+    pub(super) dim: Hsla,
+    pub(super) line: Hsla,
     card: Hsla,
-    raised: Hsla,
+    pub(super) raised: Hsla,
     selected: Hsla,
     claude: Hsla,
     codex: Hsla,
+    antigravity: Hsla,
+    antigravity_line: Hsla,
+    pub(super) warm: Hsla,
 }
 
 impl Ink {
@@ -52,27 +58,53 @@ impl Ink {
             selected: ink.opacity(0.11),
             claude: chrome_color(0xd97757, 0xb85a3a).into(),
             codex: chrome_color(0x8cbbe8, 0x285b8c).into(),
+            antigravity: chrome_color(0x749bff, 0x3d62c4).into(),
+            antigravity_line: chrome_color(0x5bbf7a, 0x2f8a4e).into(),
+            warm: chrome_color(0xe2a03f, 0xa8650f).into(),
         }
     }
 
-    fn agent(self, agent: &str) -> Hsla {
-        if agent == "codex" {
-            self.codex
-        } else {
-            self.claude
+    /// An agent's line, dot and bar colour in Cost and Tokens (`data::AGENTS`); an id that is not
+    /// one of them takes the muted ink rather than another agent's colour. Logos keep `agent`.
+    fn agent_color(self, agent: &str) -> Hsla {
+        match agent {
+            "claude" => self.claude,
+            "codex" => self.codex,
+            "antigravity" => self.antigravity_line,
+            _ => self.muted,
+        }
+    }
+
+    /// An agent's or account provider's colour; one Limits' account cards also draw by.
+    pub(super) fn agent(self, agent: &str) -> Hsla {
+        match agent {
+            "codex" => self.codex,
+            "antigravity" => self.antigravity,
+            "cursor" | "copilot" | "grok" => self.ink,
+            _ => self.claude,
         }
     }
 }
 
-fn agent_logo(agent: &str) -> &'static str {
-    if agent == "codex" {
-        "agent-icons/codex.svg"
-    } else {
-        "agent-icons/claude.svg"
+/// An agent's or account provider's logo (Limits shows Cursor, Copilot, Antigravity and Grok
+/// Build accounts too, which drew Claude's logo before 2026-12-04).
+pub(super) fn agent_logo(agent: &str) -> &'static str {
+    match agent {
+        "codex" => "agent-icons/codex.svg",
+        "cursor" => "agent-icons/cursor-cli.svg",
+        "copilot" => "agent-icons/copilot.svg",
+        "antigravity" => "agent-icons/antigravity-cli.svg",
+        "grok" => "agent-icons/grok-build.svg",
+        _ => "agent-icons/claude.svg",
     }
 }
 
-fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Div {
+/// An agent's logo in Cost and Tokens: the same logo and colour Limits draws it with.
+fn agent_icon(agent: &str, size: f32, p: Ink) -> AnyElement {
+    titlebar_svg_icon(agent_logo(agent), size, p.agent(agent)).into_any_element()
+}
+
+pub(super) fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Div {
     div()
         .text_size(px(size))
         .text_color(color)
@@ -89,7 +121,7 @@ fn section_label(text: &'static str, p: Ink) -> gpui::Div {
         .child(text.to_uppercase())
 }
 
-fn card(p: Ink) -> gpui::Div {
+pub(super) fn card(p: Ink) -> gpui::Div {
     v_flex()
         .rounded(px(CARD_RADIUS))
         .border_1()
@@ -197,7 +229,7 @@ impl Render for UsageWindowRoot {
             .child(self.render_top(&view, p, cx))
             .children(self.render_notes(&view, p))
             .child(match self.metric {
-                Metric::Limits => self.render_limits(p),
+                Metric::Limits => self.render_limits(p, cx),
                 _ if !counted => div().into_any_element(),
                 _ => self.render_dashboard(&view, p, cx),
             });
@@ -216,7 +248,11 @@ impl Render for UsageWindowRoot {
                     .flex_1()
                     .min_h_0()
                     .items_start()
-                    .child(self.render_side(p, cx))
+                    // Limits shows every computer's accounts as they are now, so the periods
+                    // and the computer choice (Cost and Tokens filters) are not shown with it.
+                    .when(self.metric != Metric::Limits, |this| {
+                        this.child(self.render_side(p, cx))
+                    })
                     .child(body),
             )
             .children(self.render_menus(p, cx))
@@ -269,12 +305,12 @@ impl UsageWindowRoot {
             format!("{} computers", self.chosen_computers.len())
         };
         let agents = match self.chosen_agents.len() {
-            2 => "Claude, Codex".to_string(),
             0 => "No agents".to_string(),
-            _ => self
-                .chosen_agents
-                .iter()
-                .map(|a| data::agent_name(a))
+            n if n == data::AGENTS.len() => "All agents".to_string(),
+            _ => data::AGENTS
+                .into_iter()
+                .filter(|a| self.chosen_agents.contains(a))
+                .map(data::agent_name)
                 .collect::<Vec<_>>()
                 .join(", "),
         };
@@ -282,21 +318,21 @@ impl UsageWindowRoot {
         h_flex()
             .w_full()
             .gap(px(6.0))
-            .child(
-                picker_button(
-                    "usage-computers",
-                    Some("titlebar/device-desktop.svg"),
-                    computers,
-                    p,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.computer_menu = !this.computer_menu;
-                    this.agent_menu = false;
-                    cx.notify();
-                })),
-            )
             .when(metric != Metric::Limits, |this| {
                 this.child(
+                    picker_button(
+                        "usage-computers",
+                        Some("titlebar/device-desktop.svg"),
+                        computers,
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.computer_menu = !this.computer_menu;
+                        this.agent_menu = false;
+                        cx.notify();
+                    })),
+                )
+                .child(
                     picker_button("usage-agents", None, agents, p).on_click(cx.listener(
                         |this, _: &ClickEvent, _, cx| {
                             this.agent_menu = !this.agent_menu;
@@ -454,7 +490,7 @@ impl UsageWindowRoot {
                     format!("{} tokens", data::tokens(sum.tokens()))
                 };
                 row(
-                    titlebar_svg_icon(agent_logo(agent), 15.0, p.agent(agent)).into_any_element(),
+                    agent_icon(agent, 15.0, p),
                     data::agent_name(agent).to_string(),
                     format!(
                         "{} · {other} · {sessions} {}",
@@ -538,7 +574,7 @@ impl UsageWindowRoot {
             .iter()
             .map(|(agent, (_, _, per))| {
                 (
-                    p.agent(agent),
+                    p.agent_color(agent),
                     per.iter().map(|s| s.value(metric)).collect(),
                 )
             })
@@ -660,7 +696,7 @@ impl UsageWindowRoot {
                     total += value;
                     h_flex()
                         .gap(px(6.0))
-                        .child(div().size(px(7.0)).rounded_full().bg(p.agent(agent)))
+                        .child(div().size(px(7.0)).rounded_full().bg(p.agent_color(agent)))
                         .child(label(data::agent_name(agent), 11.5, p.muted))
                         .child(div().flex_1())
                         .child(label(data::figure(value, metric), 11.5, p.ink))
@@ -723,10 +759,10 @@ impl UsageWindowRoot {
                             .text_color(p.ink)
                             .child(title),
                     )
-                    .children(view.agents.keys().map(|agent| {
+                    .children(view.agents.iter().map(|(agent, _)| {
                         h_flex()
                             .gap(px(5.0))
-                            .child(div().size(px(8.0)).rounded_full().bg(p.agent(agent)))
+                            .child(div().size(px(8.0)).rounded_full().bg(p.agent_color(agent)))
                             .child(label(data::agent_name(agent), 11.5, p.muted))
                     })),
             )
@@ -805,7 +841,7 @@ impl UsageWindowRoot {
                     } else {
                         0.0
                     };
-                    let color = p.agent(model.agent);
+                    let color = p.agent_color(model.agent);
                     let key = (model.agent, model.model.clone());
                     let priced = model.priced || model.sum.cost() > 0.0;
                     h_flex()
@@ -822,7 +858,7 @@ impl UsageWindowRoot {
                             div().flex_1().min_w_0().child(
                                 h_flex()
                                     .gap(px(6.0))
-                                    .child(titlebar_svg_icon(agent_logo(model.agent), 13.0, color))
+                                    .child(agent_icon(model.agent, 13.0, p))
                                     .child(div().truncate().child(model.model.clone())),
                             ),
                         )
@@ -864,7 +900,7 @@ impl UsageWindowRoot {
                 rows
             }
             Breakdown::Day => {
-                let agents: Vec<&'static str> = view.agents.keys().copied().collect();
+                let agents: Vec<&'static str> = view.agents.iter().map(|(a, _)| *a).collect();
                 let mut cells: Vec<AnyElement> = vec![
                     cell(
                         false,
@@ -1018,98 +1054,6 @@ impl UsageWindowRoot {
             .into_any_element()
     }
 
-    /// The Limits view: every account the sidebar's usage strip shows, with its windows.
-    fn render_limits(&self, p: Ink) -> AnyElement {
-        let mut seen = std::collections::BTreeSet::new();
-        let accounts: Vec<&Value> = self
-            .accounts
-            .iter()
-            .filter(|a| {
-                let key = a["titlebarKey"].as_str().unwrap_or_default().to_string();
-                seen.insert(key)
-            })
-            .filter(|a| {
-                self.chosen_computers.contains(text(a, "titlebarMachine"))
-                    || text(a, "titlebarMachine").is_empty()
-            })
-            .collect();
-        if accounts.is_empty() {
-            return div()
-                .mt(px(18.0))
-                .text_size(px(12.5))
-                .text_color(p.muted)
-                .child("No account reports its limits. Add your accounts in Settings > Accounts.")
-                .into_any_element();
-        }
-        let now = chrono::Utc::now().timestamp_millis();
-        v_flex()
-            .mt(px(14.0))
-            .gap(px(12.0))
-            .children(accounts.into_iter().map(|account| {
-                let provider = text(account, "provider");
-                let name = crate::app::titlebar::account_usage::account_display_name(account);
-                let plan = text(account, "plan");
-                let machine = text(account, "titlebarMachine");
-                let mut title = if provider == "codex" {
-                    "Codex"
-                } else {
-                    "Claude"
-                }
-                .to_string();
-                if !matches!(provider, "claude" | "codex") {
-                    title = crate::app::titlebar::account_usage::provider_label(provider).into();
-                }
-                if !plan.is_empty() {
-                    title = format!("{title} · {plan}");
-                }
-                let sub = if matches!(machine, "" | "local") {
-                    name
-                } else {
-                    format!(
-                        "{name} · {}",
-                        crate::app::titlebar::account_usage::machine_label(machine)
-                    )
-                };
-                let windows = account["usage"].as_array().cloned().unwrap_or_default();
-                card(p)
-                    .px(px(14.0))
-                    .py(px(12.0))
-                    .child(
-                        h_flex()
-                            .gap(px(7.0))
-                            .child(titlebar_svg_icon(
-                                agent_logo(provider),
-                                15.0,
-                                p.agent(provider),
-                            ))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.ink)
-                                    .child(title),
-                            )
-                            .child(div().flex_1())
-                            .child(label(sub, 11.5, p.muted)),
-                    )
-                    .when(windows.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .mt(px(8.0))
-                                .text_size(px(12.0))
-                                .text_color(p.muted)
-                                .child(if account["usageError"].is_string() {
-                                    "Could not read this account's limits."
-                                } else {
-                                    "No limits reported yet."
-                                }),
-                        )
-                    })
-                    .children(windows.iter().map(|w| limit_row(w, now, p, provider)))
-            }))
-            .into_any_element()
-    }
-
     fn render_menus(&self, p: Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut menus = Vec::new();
         let menu = |left: f32| {
@@ -1250,7 +1194,7 @@ impl UsageWindowRoot {
             .iter()
             .map(|s| s.value(self.metric))
             .fold(0.0_f64, f64::max);
-        let color = p.agent(agent);
+        let color = p.agent_color(agent);
         let bars = h_flex()
             .mt(px(10.0))
             .h(px(70.0))
@@ -1282,7 +1226,7 @@ impl UsageWindowRoot {
             .child(
                 h_flex()
                     .gap(px(7.0))
-                    .child(titlebar_svg_icon(agent_logo(agent), 15.0, color))
+                    .child(agent_icon(agent, 15.0, p))
                     .child(
                         div()
                             .text_size(px(14.0))
@@ -1602,7 +1546,7 @@ impl UsageWindowRoot {
     }
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
 
@@ -1755,83 +1699,6 @@ fn render_by_type(
                     ))
             }),
         ))
-        .into_any_element()
-}
-
-fn limit_row(window: &Value, now: i64, p: Ink, provider: &str) -> AnyElement {
-    let used = window["usedPercent"]
-        .as_f64()
-        .unwrap_or(0.0)
-        .clamp(0.0, 100.0);
-    let left = (100.0 - used).round() as u64;
-    let reset = crate::notification_feed::parse_iso_epoch_secs(text(window, "resetsAt"))
-        .map(|secs| secs * 1000);
-    let period = window["limitWindowSeconds"].as_f64().unwrap_or(0.0) * 1000.0;
-    // Where even spending would be by now: the share of the window that has passed.
-    let pace = reset.filter(|_| period > 0.0).map(|reset| {
-        let start = reset as f64 - period;
-        ((now as f64 - start) / period).clamp(0.0, 1.0) as f32
-    });
-    let reset_text = match reset {
-        Some(reset) if reset > now => {
-            let minutes = (reset - now) / 60_000;
-            let (days, hours, mins) = (minutes / 1440, minutes % 1440 / 60, minutes % 60);
-            if days > 0 {
-                format!("resets in {days}d {hours}h")
-            } else if hours > 0 {
-                format!("resets in {hours}h {mins}m")
-            } else {
-                format!("resets in {}m", mins.max(1))
-            }
-        }
-        Some(_) => "resets now".to_string(),
-        None => String::new(),
-    };
-    let detail = if reset_text.is_empty() {
-        format!("{left}% left")
-    } else {
-        format!("{left}% left · {reset_text}")
-    };
-    v_flex()
-        .mt(px(8.0))
-        .pt(px(6.0))
-        .border_t_1()
-        .border_color(p.line)
-        .child(
-            h_flex()
-                .text_size(px(12.0))
-                .text_color(p.ink)
-                .child(text(window, "label").to_string())
-                .child(div().flex_1())
-                .child(label(detail, 11.5, p.muted)),
-        )
-        .child(
-            div()
-                .relative()
-                .mt(px(6.0))
-                .h(px(6.0))
-                .w_full()
-                .rounded(px(3.0))
-                .bg(p.raised)
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative((used / 100.0) as f32))
-                        .rounded(px(3.0))
-                        .bg(p.agent(provider)),
-                )
-                .when_some(pace, |this, pace| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .top(px(-3.0))
-                            .left(relative(pace))
-                            .w(px(2.0))
-                            .h(px(12.0))
-                            .bg(p.muted),
-                    )
-                }),
-        )
         .into_any_element()
 }
 
