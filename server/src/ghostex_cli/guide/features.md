@@ -9151,19 +9151,21 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   it from its right-click menu and pin it again from ⋯), **Open Usage** in
   Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
   default); the same opens and closes it, and so do Escape, another page from the
-  rail, showing the sidebar or opening a session. Pick Today (by hour), 7, 30 or 90 days
-  on the left, and Limits, Cost or Tokens at the top (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
+  rail, showing the sidebar or opening a session. Pick Limits, Cost or Tokens at the top, and for
+  Cost and Tokens, Today (by hour), 7, 30 or 90 days on the left (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
   the public API prices, also on a subscription. It shows the total and sessions,
   a row per agent and per computer, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
   breakdown by model, day or computer; click a model for its card (cost, tokens,
   price per million tokens, cache hit). A model the public price list lacks shows
   as Unpriced: set your own prices per million tokens under Set price, saved on
-  every computer. Filter by computer and by agent. Limits lists your accounts'
-  limits with a mark where even spending would be. With CLIProxyAPI the same
+  every computer. Filter Cost and Tokens by computer and by agent. Limits shows
+  every account on every computer as a card with how much is left of its closest
+  limit, the accounts closest to a limit first; a limit with 15% or less left turns
+  warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
   Usage counts the records Claude and Codex keep on each computer. A computer
-  with an older Ghostex says to update it. On the phone, a usage pane (and its
-  full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
+  with an older Ghostex says to update it. On the phone, the Usage button in the
+  bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
   every paired computer together. Press and drag on the chart to read a day, and
   tap a model to see its details and set its price. Each pane opens on the tab
