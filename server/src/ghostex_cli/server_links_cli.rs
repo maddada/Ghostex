@@ -155,6 +155,12 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
                     return Ok(());
                 }
                 let error = text(reverse, "error");
+                // Approved, but not let in as a link (a terminal or an older app approved it):
+                // it isn't asked again, so following it further shows nothing new.
+                if flag(reverse, "refused") {
+                    println!("Linked one way: agents on {here} can use {other}, but {other} wasn't let in to link back. {error}");
+                    return Ok(());
+                }
                 let reverse_words = words(reverse.get("words"));
                 let said = format!("{error}{reverse_words}");
                 if said != said_reverse && !said.is_empty() {
@@ -335,6 +341,14 @@ pub(crate) fn print_summary() {
                         .is_some_and(|reverse| flag(reverse, "denied")) =>
                 {
                     "linked from here; its link back was denied".to_string()
+                }
+                (true, false)
+                    if row
+                        .get("reverse")
+                        .is_some_and(|reverse| flag(reverse, "refused")) =>
+                {
+                    "linked from here; its link back wasn't let in (run ghostex computers add again)"
+                        .to_string()
                 }
                 (true, false) => "linked from here; waiting for it to link back".to_string(),
                 (false, true) => "it reaches here; not linked from here".to_string(),

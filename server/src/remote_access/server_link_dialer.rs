@@ -774,7 +774,13 @@ fn forget_retry_timers(server_id: Option<&str>) {
 /// After `ghostex computers add` here linked this computer to that one: once, ask it to pair back
 /// with a code only its device key can spend; its pairing then waits for this computer's owner.
 fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
-    if !link.connect_back || link.reverse.as_ref().is_some_and(|r| r.error.is_none()) {
+    // Asked and waiting, or denied or refused here (settled): not asked again.
+    if !link.connect_back
+        || link
+            .reverse
+            .as_ref()
+            .is_some_and(|r| r.error.is_none() || r.settled())
+    {
         return;
     }
     // Already linked back (a pin for it here): nothing to ask.
@@ -802,6 +808,7 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
                         error: Some(why),
                         waits_for_owner: true,
                         denied: false,
+                        refused: false,
                     });
                 }
             });
@@ -869,6 +876,7 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
             error: None,
             waits_for_owner: false,
             denied: false,
+            refused: false,
         },
         Err(error) => ReverseAsk {
             words: Vec::new(),
@@ -876,6 +884,7 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
             error: Some(error),
             waits_for_owner: false,
             denied: false,
+            refused: false,
         },
     };
     let address = link.address.clone();
@@ -1115,6 +1124,7 @@ fn list(state: &AppState) -> Value {
                 "askedAtMs": reverse.asked_at_ms,
                 "waitsForOwner": reverse.waits_for_owner,
                 "denied": reverse.denied,
+                "refused": reverse.refused,
             })),
             "agentAccess": !file.access_off.contains(&server_id),
         }));

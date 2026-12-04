@@ -1093,9 +1093,10 @@ pub fn pairing_status(
             // A computer's ask to link back that was denied here is settled for
             // `ghostex computers remove` and `add` (its card can't come back).
             if pending.kind == PairingDeviceKind::Computer {
-                super::server_links::note_link_back_denied(
+                super::server_links::note_link_back_ended(
                     context.paths,
                     &pending.device_key.public_key,
+                    super::server_links::LinkBackEnd::Denied,
                 );
             }
             Ok(PairingStatusAnswer {
@@ -1169,6 +1170,18 @@ pub fn pairing_status(
                         // Not let in as a link: the pairing it made goes too, so no row is left
                         // that nothing uses (review of #674, finding 12).
                         if !linked {
+                            // When it was the other computer's ask to link back, that ask is
+                            // settled here too, with the reason (`ghostex computers add/remove`).
+                            super::server_links::note_link_back_ended(
+                                context.paths,
+                                &pending.device_key.public_key,
+                                super::server_links::LinkBackEnd::Refused(
+                                    answer
+                                        .get("serverLinkReason")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("The link back was refused here."),
+                                ),
+                            );
                             if let Some(device_id) = answer.get("deviceId").and_then(Value::as_str)
                             {
                                 let _ = super::paired_devices::remove_paired_device_using(

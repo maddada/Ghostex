@@ -109,10 +109,29 @@ pub struct ReverseAsk {
     /// (`error` says what to do). Asked once it has one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits_for_owner: bool,
-    /// Its card was denied here (`note_link_back_denied`): settled, nothing waits and it isn't
+    /// Its card was denied here (`note_link_back_ended`): settled, nothing waits and it isn't
     /// asked again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub denied: bool,
+    /// Its card was approved here but the link was refused (approved in a terminal, or in an app
+    /// too old to show it as a link; `error` says why): settled like `denied`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
+}
+
+impl ReverseAsk {
+    /// Denied or refused here: nothing waits for it and it isn't asked again.
+    pub fn settled(&self) -> bool {
+        self.denied || self.refused
+    }
+}
+
+/// How the other computer's ask to link back ended on this computer.
+pub enum LinkBackEnd<'a> {
+    /// Its card was denied.
+    Denied,
+    /// Its card was approved, but the link was refused, for this reason.
+    Refused(&'a str),
 }
 
 /// This side's own link to a computer (the dialing side).
@@ -339,14 +358,15 @@ pub fn link_approval(
 }
 
 /// The other computer's ask to link back (its pairing with `device_public_key`, the key this
-/// computer's bound code was made for) was denied here: its link's `reverse` stops waiting.
-pub fn note_link_back_denied(paths: &GxserverPaths, device_public_key: &str) {
+/// computer's bound code was made for) was denied or refused here: its link's `reverse` stops
+/// waiting, and the refusal's reason is kept for `ghostex computers add` to say.
+pub fn note_link_back_ended(paths: &GxserverPaths, device_public_key: &str, end: LinkBackEnd<'_>) {
     if device_public_key.is_empty() {
         return;
     }
     let asked = read(paths).outgoing.iter().any(|link| {
         link.peer_device_key.as_deref() == Some(device_public_key)
-            && link.reverse.as_ref().is_some_and(|r| !r.denied)
+            && link.reverse.as_ref().is_some_and(|r| !r.settled())
     });
     if !asked {
         return;
@@ -354,8 +374,14 @@ pub fn note_link_back_denied(paths: &GxserverPaths, device_public_key: &str) {
     update(paths, |file| {
         for link in file.outgoing.iter_mut() {
             if link.peer_device_key.as_deref() == Some(device_public_key) {
-                if let Some(reverse) = link.reverse.as_mut() {
-                    reverse.denied = true;
+                if let Some(reverse) = link.reverse.as_mut().filter(|r| !r.settled()) {
+                    match end {
+                        LinkBackEnd::Denied => reverse.denied = true,
+                        LinkBackEnd::Refused(why) => {
+                            reverse.refused = true;
+                            reverse.error = Some(why.to_string());
+                        }
+                    }
                 }
             }
         }
