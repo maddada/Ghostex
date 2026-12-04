@@ -272,6 +272,11 @@ fn plan_drawn_manual_move(
     }
     let session_id = command.get("sessionId")?.as_str()?;
     let group_id = command.get("groupId")?.as_str()?;
+    // A session group keeps its own saved order (`syncSessionOrder` in `plan_session_move`), not
+    // `sidebarOrder`, even when it holds several projects' sessions.
+    if crate::keys::parse_workspace_subgroup_id(group_id).is_some() {
+        return None;
+    }
     let hovered = command.get("targetSessionId")?.as_str()?;
     let (target, position) = match model.tree_drop_target(group_id, session_id, hovered) {
         TreeDropTarget::Row => (
