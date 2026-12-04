@@ -644,7 +644,12 @@ impl UnifiedSidebarHost {
                 .rows_in_tree()
                 .into_iter()
                 .skip(1)
-                .filter_map(|below| below.status)
+                .filter_map(|below| {
+                    ghostex_gx_core::unified_sidebar::counted_unified_status(
+                        &below.session.row,
+                        below.status,
+                    )
+                })
                 .collect();
             Some(top)
         };

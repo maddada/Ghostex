@@ -28,17 +28,16 @@ use crate::app::native_sidebar::threads::{
     unified_fold_key, with_crew_tooltip,
 };
 
-/// The overlapping dots of everything under a card, folded or open, with its own status (gx-core
-/// `UnifiedCrew::team_status`), in its status dot's spot; its own working timer stays to the
-/// left so the dots never move.
+/// The dots a card draws in place of its own (gx-core `UnifiedCrew::team_status`), in its status
+/// dot's spot: a coordinator's red dot while a worker waits on the user alone, a lead's linked
+/// sessions with its own; its own working timer stays to the left so the dots never move.
 ///
-/// CDXC:Coordinators 2026-10-24 SEE-ALSO: the user's decision on gx-core `RowNesting::folded_status` ("show 2 dots (yellow and blue) in this case (they need to be overlapping dots pls)"), which a folded Unified card follows.
+/// CDXC:Coordinators 2026-12-04 SEE-ALSO: the user's decision on gx-core `SessionRow::is_worker` ("the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar").
 pub(super) fn folded_slot(
     card: &UnifiedCard,
     appearance: &SidebarAppearance,
 ) -> Option<AnyElement> {
-    // Open or folded, a card with threads draws its whole team's dots (CDXC:Coordinators
-    // 2026-11-15 in gx-core `RowNesting::team_status`).
+    // Open or folded (gx-core `RowNesting::team_status`).
     let folded = card.crew.as_ref()?.team_status;
     if !folded.any() {
         return None;

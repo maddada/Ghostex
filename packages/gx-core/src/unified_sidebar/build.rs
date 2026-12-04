@@ -171,6 +171,23 @@ impl UnifiedStatus {
     }
 }
 
+/// The status a folded header counts for a row under a card: its own, but a worker's only while
+/// it waits on the user alone, as its red dot (CDXC:Coordinators 2026-12-04 in
+/// sidebar_view/view.rs `SessionRow::is_worker`).
+pub fn counted_unified_status(
+    row: &SessionRow,
+    status: Option<UnifiedStatus>,
+) -> Option<UnifiedStatus> {
+    if !row.is_worker() {
+        return status;
+    }
+    row.needs_user_only.then_some(if row.awaiting_approval {
+        UnifiedStatus::Approval
+    } else {
+        UnifiedStatus::Failed
+    })
+}
+
 /// The status a row shows, most urgent first, in the order the classic row's dots use.
 pub fn unified_status(row: &SessionRow) -> Option<UnifiedStatus> {
     if row.awaiting_approval {

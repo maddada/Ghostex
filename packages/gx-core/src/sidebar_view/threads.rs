@@ -419,18 +419,37 @@ pub(crate) fn nest_threads(
         }
     }
 
-    // A coordinator's team stack, folded or not: its own status and every unresolved thread under it.
+    // The stack a row with threads draws, folded or not: a lead's linked sessions with its own
+    // status, and the red dot while a worker under it waits on the user alone; a worker's own dot
+    // never (CDXC:Coordinators 2026-12-04 in view.rs `SessionRow::is_worker`).
     let team_status: HashMap<usize, FoldedStatus> = (0..sessions.len())
         .filter(|index| children.contains_key(index))
         .map(|index| {
             let mut status = FoldedStatus::default();
-            let mut stack = vec![index];
+            let mut linked = false;
+            let mut workers_need_you = false;
+            let mut stack: Vec<usize> = children
+                .get(&index)
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect();
             while let Some(next) = stack.pop() {
-                if next == index || sessions[next].row.thread_state.as_deref() != Some("done") {
-                    status.add(&sessions[next].row);
+                let row = &sessions[next].row;
+                if row.thread_state.as_deref() != Some("done") {
+                    if row.is_worker() {
+                        workers_need_you |= row.needs_user_only;
+                    } else {
+                        status.add(row);
+                        linked = true;
+                    }
                 }
                 stack.extend(children.get(&next).into_iter().flatten().copied());
             }
+            if linked {
+                status.add(&sessions[index].row);
+            }
+            status.approval |= workers_need_you;
             (index, status)
         })
         .collect();
@@ -574,10 +593,11 @@ mod tests {
         .0
     }
 
-    /// A folded coordinator carries the dots of the threads its fold hides (a nested thread's
-    /// too) and its own; unfolded, it carries none and each thread draws its own.
+    /// A coordinator never carries its workers' dots, folded or open, only the red dot while one
+    /// of them (at any depth) waits on the user alone (CDXC:Coordinators 2026-12-04 in view.rs
+    /// `SessionRow::is_worker`).
     #[test]
-    fn folded_coordinator_carries_its_hidden_threads_dots() {
+    fn coordinator_carries_only_the_red_dot_its_workers_need_you_for() {
         let sessions = || {
             vec![
                 row("lead", "idle", None),
@@ -594,63 +614,42 @@ mod tests {
                 },
             ]
         };
-        let folded = nest(sessions(), &["lead"]);
-        let lead = folded
-            .iter()
-            .find(|session| session.row.sidebar_session_id.ends_with(":lead"))
-            .unwrap();
-        assert_eq!(
-            lead.nesting.folded_status,
-            FoldedStatus {
-                working: true,
-                attention: false,
-                background_work: false,
-                question: true,
-                approval: false,
-            }
-        );
-        // A thread waiting on the user (gxserver's `waiting`, a permission prompt) is the pink
-        // needs-you dot, not the stack's blue.
-        let mut waiting = sessions();
-        Arc::make_mut(&mut waiting[2].row).thread_state = Some("waiting".to_string());
-        Arc::make_mut(&mut waiting[3].row).pending_question_count = 0;
-        Arc::make_mut(&mut waiting[3].row).activity = "idle".to_string();
-        let waiting = nest(waiting, &["lead"]);
-        assert!(!waiting[0].nesting.folded_status.attention);
-        assert!(waiting[0].nesting.folded_status.question);
-        // A thread waiting for approval is the red approval dot instead of the pink one.
-        let mut approval = sessions();
-        Arc::make_mut(&mut approval[3].row).pending_question_count = 0;
-        Arc::make_mut(&mut approval[3].row).awaiting_approval = true;
-        let approval = nest(approval, &["lead"]);
-        assert!(approval[0].nesting.folded_status.approval);
-        assert!(!approval[0].nesting.folded_status.question);
-
-        assert!(folded
-            .iter()
-            .filter(|session| session.nesting.depth > 0)
-            .all(|session| session.nesting.folded));
-
-        let open = nest(sessions(), &[]);
-        assert!(open
-            .iter()
-            .all(|session| !session.nesting.folded_status.any()));
-
-        // Open or folded, every coordinator with threads carries its whole team's dots
-        // (CDXC:Coordinators 2026-11-15, `RowNesting::team_status`): the lead its sub-coordinator's
-        // thread too, the sub-coordinator its own thread; a thread without threads carries none.
         let by_id = |rows: &[SessionView], id: &str| {
             rows.iter()
                 .find(|session| session.row.sidebar_session_id.ends_with(&format!(":{id}")))
                 .unwrap()
                 .nesting
-                .team_status
         };
-        assert_eq!(by_id(&open, "lead"), lead.nesting.folded_status);
-        assert_eq!(by_id(&folded, "lead"), lead.nesting.folded_status);
-        assert!(by_id(&open, "done").attention && by_id(&open, "done").question);
-        assert!(!by_id(&open, "done").working);
-        assert!(!by_id(&open, "working").any());
+        let folded = nest(sessions(), &["lead"]);
+        assert_eq!(
+            by_id(&folded, "lead").folded_status,
+            FoldedStatus::default()
+        );
+        assert!(folded
+            .iter()
+            .filter(|session| session.nesting.depth > 0)
+            .all(|session| session.nesting.folded));
+        let open = nest(sessions(), &[]);
+        assert!(open
+            .iter()
+            .all(|session| !session.nesting.team_status.any()));
+
+        // A worker waiting for approval: the red dot on every coordinator above it, folded or open.
+        let mut approval = sessions();
+        Arc::make_mut(&mut approval[3].row).awaiting_approval = true;
+        Arc::make_mut(&mut approval[3].row).needs_user_only = true;
+        let red = FoldedStatus {
+            approval: true,
+            ..FoldedStatus::default()
+        };
+        assert_eq!(
+            by_id(&nest(approval.clone(), &["lead"]), "lead").folded_status,
+            red
+        );
+        let open = nest(approval, &[]);
+        assert_eq!(by_id(&open, "lead").team_status, red);
+        assert_eq!(by_id(&open, "done").team_status, red);
+        assert!(!by_id(&open, "asking").team_status.any());
     }
 
     /// A session waiting for approval counts on every orchestrator above it, its own and a nested
