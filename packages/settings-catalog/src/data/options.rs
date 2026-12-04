@@ -721,6 +721,14 @@ pub const UNIFIED_SESSION_ORDER_OPTIONS: &[Opt] = &[
     opt("Created (newest first)", "created"),
 ];
 
+/// CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs; the Project sidebar's twin of the options above.
+pub const PROJECT_SESSION_ORDER_OPTIONS: &[Opt] = &[
+    opt("Recent activity", "recent"),
+    opt("Alphabetical", "alphabetical"),
+    opt("Created (newest first)", "created"),
+    opt("Manual (drag to rearrange)", "manual"),
+];
+
 /// Park idle sessions after (session_auto_park.rs in gxserver). CDXC:Sessions 2026-12-03 DECISION in
 /// server/src/server/session_auto_park.rs.
 pub const AUTO_PARK_IDLE_OPTIONS: &[Opt] = &[

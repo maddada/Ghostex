@@ -15,6 +15,10 @@
 //! hud/mod.rs, and the hydrate in
 //! app/helpers/sidebar/settings_messages_and_width.rs).
 //!
+//! Since 2026-12-03 the list's own sort mode is no longer fixed: `projectSessionOrder: manual`
+//! makes `SidebarSettings::from_settings_json` read it as `SessionSortMode::Manual`, which is how a
+//! session drag is allowed (`sidebar_drag/session_move.rs`). These two menu rows still plan nothing.
+//!
 //! So this file builds NO layout. A frozen order computed here would be work thrown away on every
 //! click, which is what the TypeScript did. If a desktop host ever gains a
 //! `setActiveSessionsSortMode` handler, the answer stops being empty and the frozen order has to be
