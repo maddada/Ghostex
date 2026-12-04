@@ -1493,7 +1493,8 @@ var html=document.documentElement,picked=false,themeSwitch=null;
 function lum(color){var m=(color||"").match(/[\d.]+/g);if(!m||m.length<3||(m.length>3&&+m[3]<0.5))return null;return(0.2126*m[0]+0.7152*m[1]+0.0722*m[2])/255;}
 function followPaint(){
   if(picked||!document.body)return;
-  var l=lum(getComputedStyle(document.body).backgroundColor);if(l==null)l=lum(getComputedStyle(html).backgroundColor);if(l==null)return;
+  /* A v2 page's own page colour is not shown (theme.rs, CDXC:SessionChat 2026-12-04), but it still says which theme the page was written for: `data-gx-read-paint` lifts that rule for this synchronous read only. */
+  var l=null,lift=!html.hasAttribute("data-gx-read-paint");try{if(lift)html.setAttribute("data-gx-read-paint","");l=lum(getComputedStyle(document.body).backgroundColor);if(l==null)l=lum(getComputedStyle(html).backgroundColor);}finally{if(lift)html.removeAttribute("data-gx-read-paint");}if(l==null)return;
   var want=l>0.5?"light":"dark";
   if(html.getAttribute("data-gx-theme")!==want){html.setAttribute("data-gx-theme",want);html.setAttribute("data-gx-theme-from","page");}
   /* A page that paints its own theme can't be flipped, so it gets no switch. */

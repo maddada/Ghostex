@@ -957,6 +957,40 @@ pub(super) async fn route_sessions_http(
                 },
             )
         }
+        "/api/readCoordinatorSettings" | "/api/setCoordinatorSettings" => {
+            let path = endpoint.path.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    crate::coordinators::handle_coordinator_settings_endpoint(
+                        &path, db, repository, params,
+                    )
+                },
+            )
+        }
+        // Settings > Coordinators' Tell it to re-read: the note goes in the coordinator's chat
+        // queue, so a busy coordinator reads it after its turn instead of being interrupted.
+        "/api/tellCoordinatorReread" => handle_domain_http(
+            &state,
+            endpoint.path,
+            request_id,
+            &body_json,
+            |_, db, params, _| {
+                let (project_id, session_id) =
+                    crate::coordinators::tell_coordinator_reread(db, params)?;
+                coordinator_runtime::queue_session_chat_prompt(
+                    &state,
+                    &project_id,
+                    &session_id,
+                    crate::coordinators::TELL_REREAD_MESSAGE,
+                    false,
+                )?;
+                Ok(json!({ "ok": true }))
+            },
+        ),
         "/api/readCoordinatorPlaybook"
         | "/api/setCoordinatorPlaybook"
         | "/api/readCoordinatorGuide" => {

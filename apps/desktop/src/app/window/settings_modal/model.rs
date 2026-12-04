@@ -43,6 +43,8 @@ pub(crate) enum SettingsTabId {
     Projects,
     Agents,
     Accounts,
+    /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
+    Coordinators,
     Autopilot,
     Boosts,
     Collab,
@@ -80,7 +82,7 @@ pub(crate) enum RailTier {
     Working,
     /// Hotkeys, Dictation, Voice Agent.
     KeyboardVoice,
-    /// Agents, Accounts, Autopilot, Secrets, Integrations, Grok Bot.
+    /// Agents, Accounts, Coordinators, Autopilot, Secrets, Integrations, Grok Bot.
     AgentsAccounts,
     /// Remote, Sync, Collab, Sharing.
     Connections,
@@ -164,7 +166,7 @@ impl SettingsTabId {
     /// The rail order across all eight groups (CDXC:Settings 2026-12-02 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 39] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 40] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::About,
@@ -186,6 +188,8 @@ impl SettingsTabId {
         SettingsTabId::VoiceAgent,
         SettingsTabId::Agents,
         SettingsTabId::Accounts,
+        // CDXC:Coordinators 2026-12-04 DECISION: User (Q401): "A Coordinators page in Settings, under Agents and accounts", after Accounts.
+        SettingsTabId::Coordinators,
         SettingsTabId::Autopilot,
         SettingsTabId::Secrets,
         SettingsTabId::Integrations,
@@ -255,6 +259,7 @@ impl SettingsTabId {
             }
             SettingsTabId::Agents
             | SettingsTabId::Accounts
+            | SettingsTabId::Coordinators
             | SettingsTabId::Autopilot
             | SettingsTabId::Secrets
             | SettingsTabId::Integrations
@@ -331,6 +336,7 @@ impl SettingsTabId {
             SettingsTabId::Projects => "projects",
             SettingsTabId::Agents => "agents",
             SettingsTabId::Accounts => "accounts",
+            SettingsTabId::Coordinators => "coordinators",
             SettingsTabId::Autopilot => "autopilot",
             SettingsTabId::Boosts => "boosts",
             SettingsTabId::Collab => "collab",
@@ -391,6 +397,7 @@ impl SettingsTabId {
             SettingsTabId::Projects => "Projects",
             SettingsTabId::Agents => "Agents",
             SettingsTabId::Accounts => "Accounts",
+            SettingsTabId::Coordinators => "Coordinators",
             SettingsTabId::Autopilot => "Autopilot",
             SettingsTabId::Boosts => "Boosts",
             SettingsTabId::Collab => "Collab",
@@ -437,6 +444,7 @@ impl SettingsTabId {
             SettingsTabId::Projects => "modals/settings/folder-open.svg",
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
             SettingsTabId::Accounts => "modals/settings/users.svg",
+            SettingsTabId::Coordinators => "modals/settings/sitemap.svg",
             SettingsTabId::Autopilot => "modals/settings/plane.svg",
             SettingsTabId::Boosts => "modals/settings/sparkles.svg",
             SettingsTabId::Collab => "modals/settings/users-group.svg",
@@ -760,6 +768,7 @@ mod tests {
                     vec![
                         "Agents",
                         "Accounts",
+                        "Coordinators",
                         "Autopilot",
                         "Secrets",
                         "Integrations",

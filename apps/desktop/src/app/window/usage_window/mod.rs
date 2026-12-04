@@ -16,7 +16,9 @@
 //! "keys" (L, C and T switch Limits, Cost and Tokens; Q5951 "No shortcut by default" left the
 //! Open Usage hotkey unset until the user picks one in Hotkeys). User (Q393 Yes, 2026-12-04):
 //! "Limits should be first tab cuz ppl care about this most": the views read Limits, Cost,
-//! Tokens and Usage opens on Limits, as on the phone. Q5865 "same window": with
+//! Tokens and Usage opens on Limits, as on the phone. User (Q397 "Hide them", Q442 "B, Cards,
+//! closest first"): while Limits is open the periods and the computer choice are hidden, and
+//! Limits shows every computer's accounts as cards (limits.rs). Q5865 "same window": with
 //! CLIProxyAPI the same Usage opens; the hub's accounts show under Limits. User (2026-12-04): "no
 //! fam i want usage to be a full screen thing like agents hub is please fix this": Usage fills the
 //! main window as the rail's takeover, like the Agents Hub, instead of the 1060x820 window of its
@@ -26,6 +28,7 @@
 //! claude_web/takeover.rs (the takeover it shares with the Agents Hub).
 
 mod data;
+mod limits;
 mod render;
 
 use std::collections::BTreeSet;
@@ -74,6 +77,8 @@ pub(crate) struct UsageWindowRoot {
     generation: u64,
     /// The app's account limits, copied when Usage draws.
     pub(crate) accounts: Vec<Value>,
+    /// Accounts whose limits Try again is reading (their `titlebarKey`).
+    pub(crate) retrying: BTreeSet<String>,
 }
 
 impl UsageWindowRoot {
@@ -94,6 +99,7 @@ impl UsageWindowRoot {
             hovered_bucket: None,
             generation: 0,
             accounts: Vec::new(),
+            retrying: BTreeSet::new(),
         }
     }
 
@@ -264,11 +270,34 @@ impl UsageWindowRoot {
     pub(crate) fn set_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
         self.metric = metric;
         if metric == Metric::Limits {
+            // Its computer and agent choices are not shown on Limits.
+            self.computer_menu = false;
+            self.agent_menu = false;
             // The Limits view shows the app's last account readings; this asks for new ones.
             if let Some(app) = self.app.upgrade() {
                 app.update(cx, |app, cx| app.refresh_titlebar_accounts(cx));
             }
         }
+        cx.notify();
+    }
+
+    /// Try again on an account whose limits could not be read: reads that account again on the
+    /// computer it belongs to, then every account's limits.
+    pub(crate) fn read_account_again(&mut self, key: String, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        self.retrying.insert(key.clone());
+        let root = cx.weak_entity();
+        let done_key = key.clone();
+        app.update(cx, |app, cx| {
+            app.refresh_account_usage_now(&key, cx, move |cx| {
+                let _ = root.update(cx, |root, cx| {
+                    root.retrying.remove(&done_key);
+                    cx.notify();
+                });
+            })
+        });
         cx.notify();
     }
 

@@ -14,7 +14,12 @@ pub(super) fn forwards(path: &str) -> bool {
 
 /// `path` on the test gxserver; blocks, so call it off the main thread.
 pub(super) fn forward(path: &str, params: &Value) -> Result<Value, String> {
-    let env_file = std::env::var(THEME_ENV).map_err(|_| format!("Set {THEME_ENV}."))?;
+    forward_with(THEME_ENV, path, params)
+}
+
+/// `path` on the test gxserver whose env.sh the variable `env_name` names; blocks.
+pub(super) fn forward_with(env_name: &str, path: &str, params: &Value) -> Result<Value, String> {
+    let env_file = std::env::var(env_name).map_err(|_| format!("Set {env_name}."))?;
     let body = json!({ "protocolVersion": 1, "params": params }).to_string();
     let output = std::process::Command::new("/bin/sh")
         .arg("-c")

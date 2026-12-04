@@ -60,6 +60,8 @@ struct GroupKey {
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
+    /// Pinned order orders the Pinned section (`order_rows_for_display`), so a change re-sorts it.
+    pinned_session_order: super::inputs::PinnedSessionOrder,
     /// The machine's stream dropped while its rows are held, which fades the whole group.
     is_stale: bool,
     /// The remote machine's name as the settings spell it; it rides in the group's Copy Details.
@@ -1497,6 +1499,7 @@ fn group_key(
             .unwrap_or_default(),
         enable_parking: inputs.settings.enable_session_parking,
         sort_mode: inputs.settings.sort_mode,
+        pinned_session_order: inputs.settings.pinned_session_order,
         is_stale: plan.is_stale,
         machine_name: plan
             .remote_machine
