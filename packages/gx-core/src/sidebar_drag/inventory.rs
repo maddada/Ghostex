@@ -158,21 +158,29 @@ fn project_membership(
             // CDXC:Sidebar 2026-12-03 WHY:
             // Under Manual session order the list is sorted by `sidebarOrder` (new sessions first),
             // not in the daemon's order, and a drop writes this list back as the new order, so it
-            // must be sorted the same way or the first drop would reshuffle every other row.
+            // must be sorted the same way or the first drop would reshuffle every other row. Pinned
+            // rows come first, in the Pinned section's own order (a missing order last), so the
+            // renumbering keeps the pinned sequence the user sees.
             if inputs.settings.project_session_order == ProjectSessionOrder::Manual {
                 rows.sort_by(|left, right| {
-                    manual_session_cmp(
-                        (
-                            left.sidebar_order,
-                            left.created_ms,
-                            &left.sidebar_session_id,
-                        ),
-                        (
-                            right.sidebar_order,
-                            right.created_ms,
-                            &right.sidebar_session_id,
-                        ),
-                    )
+                    let pinned_order = |row: &MoveRow| row.sidebar_order.unwrap_or(i64::MAX);
+                    right.is_pinned.cmp(&left.is_pinned).then_with(|| {
+                        if left.is_pinned {
+                            return pinned_order(left).cmp(&pinned_order(right));
+                        }
+                        manual_session_cmp(
+                            (
+                                left.sidebar_order,
+                                left.created_ms,
+                                &left.sidebar_session_id,
+                            ),
+                            (
+                                right.sidebar_order,
+                                right.created_ms,
+                                &right.sidebar_session_id,
+                            ),
+                        )
+                    })
                 });
             }
             rows

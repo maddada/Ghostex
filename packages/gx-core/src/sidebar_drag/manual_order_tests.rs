@@ -52,6 +52,12 @@ fn seeded() -> Core {
             }],
             "groups": [],
             "sessions": [
+                // Pinned with no saved order: the Pinned section shows it after the ordered ones.
+                ({
+                    let mut s = session("pin0", Some(0), "2026-10-27T00:00:00.000Z");
+                    s.as_object_mut().expect("object").remove("sidebarOrder");
+                    s
+                }),
                 session("pin1", Some(1000), "2026-10-27T01:00:00.000Z"),
                 session("pin2", Some(2000), "2026-10-27T01:00:00.000Z"),
                 session("u1", None, "2026-10-27T01:00:00.000Z"),
@@ -103,9 +109,9 @@ fn manual_accepts_an_unpinned_drag_and_writes_the_displayed_order() {
     assert_eq!(plan.refusal, None);
     assert_eq!(plan.messages.len(), 1);
     assert_eq!(plan.messages[0]["type"], "syncSessionOrder");
-    // Unpinned rows were shown newest first (u3 u2 u1) and ahead of the pinned rows' 1000 and
-    // 2000; u3 moved after u1, the others kept their places, the pinned pair its order.
-    let expected: Vec<Value> = ["u2", "u1", "u3", "pin1", "pin2"]
+    // Pinned rows lead in the Pinned section's order (pin0 has no saved order, so it is last);
+    // unpinned rows were shown newest first (u3 u2 u1), and u3 moved after u1.
+    let expected: Vec<Value> = ["pin1", "pin2", "pin0", "u2", "u1", "u3"]
         .iter()
         .map(|session| json!(id(session)))
         .collect();

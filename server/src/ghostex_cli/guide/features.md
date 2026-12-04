@@ -1251,8 +1251,10 @@ message. For a list that stays put, pick Alphabetical (by title) or Created
 (newest first): a session then keeps its place when it works, finishes or you
 open it. Manual (drag to rearrange) never moves a session on its own: drag a
 session to where you want it, and a new session appears at the top until you
-move it. Pinned, Drafts, Parked and Snoozed sessions are not affected. The phone
-does not follow this setting.
+move it. With Group working sessions on, a session still moves between Working
+and Sessions when it starts or stops working; the order within each section
+stays fixed. Pinned, Drafts, Parked and Snoozed sessions are not affected. The
+phone does not follow this setting.
 
 **Hide projects without sessions** (same two places, off by default,
 `sidebarHideProjectsWithoutSessions`) leaves projects with no session in any state
