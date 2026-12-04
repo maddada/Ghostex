@@ -10249,6 +10249,17 @@
       "agentWritable": false
     },
     {
+      "key": "updatesReleaseNotes",
+      "title": "Release notes on GitHub",
+      "subtitle": "Opens the GitHub page where every version of Ghostex lists what changed (Open GitHub).",
+      "tab": "updates",
+      "tabTitle": "Updates",
+      "section": "releaseNotes",
+      "sectionTitle": "Release notes",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "updatesCheckGhostex",
       "title": "Ghostex",
       "subtitle": "How often Ghostex looks for a new version of itself on its own: every 15 minutes, 30 minutes, hour or day, or Only on Check now.",
