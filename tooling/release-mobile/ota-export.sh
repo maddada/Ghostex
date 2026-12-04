@@ -5,6 +5,7 @@
 #   <out>/<platform>/ota.json         platform, runtime version, release version, the main and phone
 #                                     commits, and the update's "What's new"
 #   <out>/certificate.pem             the certificate the app verifies updates with
+#   <out>/languages/<sha256>.json     the phone's language files (scripts/build-language-files.mjs)
 #   <out>/downloads/                  files the app downloads by SHA-256 the first time it needs them
 #                                     instead of carrying them (downloads.json and the files it names)
 # tooling/release-mobile/ota-publish.mjs signs and uploads it.
@@ -54,6 +55,10 @@ node apps/mobile/app/scripts/generate-settings-search-words.mjs
 # which its menus use when the chat core cannot answer. Regenerate it from the release checkout
 # too, so a stale copy can never ship.
 node apps/mobile/app/scripts/generate-session-menu-layout.mjs
+# The phone's language files (not in the bundle: it downloads the picked one from the update
+# server) and their fingerprints, which the bundle carries (src/i18n/languageFiles.json). The
+# files go to <out>/languages/<sha256>.json; ota-publish.mjs uploads them before the update.
+node apps/mobile/app/scripts/build-language-files.mjs --out "$OUT/languages"
 
 cd "$MOBILE_ROOT"
 cp certs/certificate.pem "$OUT/certificate.pem"

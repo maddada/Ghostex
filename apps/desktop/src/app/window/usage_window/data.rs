@@ -1,5 +1,10 @@
-//! The Usage window's numbers: every computer's answer (server/src/accounts/usage_summary.rs)
+//! Usage's numbers: every computer's own sums (`totals` in server/src/accounts/usage_summary.rs)
 //! added together for the chosen computers and agents. Pure, so the view only draws.
+//!
+//! CDXC:AgentProviders 2026-12-04 WHY:
+//! Each computer adds up its own records once, in gxserver, so this window and the phone
+//! (src/usage/costSummary.ts) show the same numbers; this file only adds computers and the chosen
+//! agents together. A computer without `totals` (12.9.x) is `ComputerState::Outdated`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -61,7 +66,7 @@ pub(crate) fn agent_name(agent: &str) -> &'static str {
 pub(crate) enum ComputerState {
     Loading,
     Ready(Value),
-    /// Its Ghostex has no Usage window yet.
+    /// Its Ghostex has no Usage yet, or one that does not add up its own usage (12.9.x).
     Outdated,
     Failed(String),
 }
@@ -91,6 +96,13 @@ pub(crate) struct Sum {
 }
 
 impl Sum {
+    /// A sum as a computer sends it; a figure left out is zero.
+    fn from_json(sum: &Value) -> Sum {
+        let mut out = Sum::default();
+        out.add_row(sum);
+        out
+    }
+
     fn add_row(&mut self, row: &Value) {
         let n = |key: &str| row[key].as_f64().unwrap_or(0.0);
         self.input += n("input");
@@ -243,68 +255,66 @@ pub(crate) fn build(
             .insert(*agent, (Sum::default(), 0, vec![Sum::default(); slots]));
     }
     let mut models: BTreeMap<(&'static str, String), ModelRow> = BTreeMap::new();
-    let mut days: BTreeMap<String, BTreeMap<&'static str, Sum>> = BTreeMap::new();
     for (computer, answer) in &answers {
+        let totals = &answer["totals"];
+        // A computer's per-bucket sums line up with its own `buckets`.
+        let slots_of: Vec<Option<usize>> = answer["buckets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|b| b.as_str().and_then(|b| index.get(b).copied()))
+            .collect();
+        let add_buckets = |into: &mut Vec<Sum>, per_bucket: &Value| {
+            for (i, sum) in per_bucket.as_array().into_iter().flatten().enumerate() {
+                if let Some(Some(slot)) = slots_of.get(i) {
+                    into[*slot].add(&Sum::from_json(sum));
+                }
+            }
+        };
         let mut computer_sum = Sum::default();
-        for row in answer["rows"].as_array().into_iter().flatten() {
-            let Some(agent) = agent_key(row["provider"].as_str().unwrap_or("")) else {
+        for entry in totals["agents"].as_array().into_iter().flatten() {
+            let Some(agent) = agent_key(entry["provider"].as_str().unwrap_or("")) else {
                 continue;
             };
             if !chosen_agents.contains(agent) {
                 continue;
             }
-            let mut sum = Sum::default();
-            sum.add_row(row);
-            let bucket = row["bucket"].as_str().unwrap_or("");
-            let slot = index.get(bucket).copied();
+            let sum = Sum::from_json(&entry["sum"]);
+            let sessions = entry["sessions"].as_u64().unwrap_or(0);
             view.total.add(&sum);
+            view.sessions += sessions;
             computer_sum.add(&sum);
-            if let Some((agent_sum, _, per)) = view.agents.get_mut(agent) {
+            if let Some((agent_sum, count, per)) = view.agents.get_mut(agent) {
                 agent_sum.add(&sum);
-                if let Some(slot) = slot {
-                    per[slot].add(&sum);
-                }
+                *count += sessions;
+                add_buckets(per, &entry["perBucket"]);
             }
-            let model = row["model"].as_str().unwrap_or("unknown").to_string();
-            let entry = models
-                .entry((agent, model.clone()))
+        }
+        for entry in totals["models"].as_array().into_iter().flatten() {
+            let Some(agent) = agent_key(entry["provider"].as_str().unwrap_or("")) else {
+                continue;
+            };
+            let name = entry["model"].as_str().unwrap_or("unknown").to_string();
+            if !entry["listPrice"].is_null() {
+                view.list_prices
+                    .insert(name.clone(), entry["listPrice"].clone());
+            }
+            if !chosen_agents.contains(agent) {
+                continue;
+            }
+            let row = models
+                .entry((agent, name.clone()))
                 .or_insert_with(|| ModelRow {
                     agent,
-                    model,
+                    model: name,
                     priced: true,
                     per_bucket: vec![Sum::default(); slots],
                     ..ModelRow::default()
                 });
-            entry.sum.add(&sum);
-            if let Some(slot) = slot {
-                entry.per_bucket[slot].add(&sum);
-            }
-            days.entry(bucket.to_string())
-                .or_default()
-                .entry(agent)
-                .or_default()
-                .add(&sum);
-        }
-        for model in answer["models"].as_array().into_iter().flatten() {
-            let Some(agent) = agent_key(model["provider"].as_str().unwrap_or("")) else {
-                continue;
-            };
-            let name = model["model"].as_str().unwrap_or("unknown").to_string();
-            if let Some(row) = models.get_mut(&(agent, name.clone())) {
-                row.sessions += model["sessions"].as_u64().unwrap_or(0);
-                row.priced &= model["priced"] != false;
-            }
-            if !model["listPrice"].is_null() {
-                view.list_prices
-                    .insert(name.clone(), model["listPrice"].clone());
-            }
-        }
-        for agent in chosen_agents {
-            let sessions = answer["sessions"][*agent].as_u64().unwrap_or(0);
-            view.sessions += sessions;
-            if let Some((_, count, _)) = view.agents.get_mut(agent) {
-                *count += sessions;
-            }
+            row.sum.add(&Sum::from_json(&entry["sum"]));
+            row.sessions += entry["sessions"].as_u64().unwrap_or(0);
+            row.priced &= entry["priced"] != false;
+            add_buckets(&mut row.per_bucket, &entry["perBucket"]);
         }
         if let Some(own) = answer["prices"]["own"].as_object() {
             for (model, price) in own {
@@ -313,6 +323,22 @@ pub(crate) fn build(
         }
         view.computers.push((computer.id.clone(), computer_sum));
     }
+    // The Day breakdown: newest first, buckets with no usage left out.
+    view.days = view
+        .buckets
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, bucket)| {
+            let by_agent: BTreeMap<&'static str, Sum> = view
+                .agents
+                .iter()
+                .map(|(agent, (_, _, per))| (*agent, per[slot]))
+                .filter(|(_, sum)| sum.tokens() > 0.0)
+                .collect();
+            (!by_agent.is_empty()).then(|| (bucket.clone(), by_agent))
+        })
+        .rev()
+        .collect();
     let mut models: Vec<ModelRow> = models.into_values().collect();
     models.sort_by(|a, b| {
         b.sum
@@ -322,7 +348,6 @@ pub(crate) fn build(
             .then(b.sum.tokens().total_cmp(&a.sum.tokens()))
     });
     view.models = models;
-    view.days = days.into_iter().rev().collect();
     view
 }
 

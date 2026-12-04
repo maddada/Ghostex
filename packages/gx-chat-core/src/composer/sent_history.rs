@@ -33,6 +33,19 @@
 //! as the list nears its top, and the list of the last few chats is kept ([`CACHED_CHATS`]): a
 //! History opened again shows it at once and reads only the newest page in the background,
 //! fitting it on the kept cards ([`fit_newest`]), which also drops what a rewind took away.
+//!
+//! CDXC:SessionChat 2026-12-03 DECISION:
+//! User, of a History card that showed `<ghostex-page-answers page="…" title="…">`: "please for
+//! these let's not show the code instead we need to show "Answered" xyz page and when i click it
+//! should open that live page".
+//!
+//! CDXC:SessionChat 2026-12-03 DECISION:
+//! User, shipping it (Q368): "we need to show the right icon for page vs questions form vs etc.
+//! ... we should show the right icons like the ones we show in the inbox itself. also for others
+//! that aren't these we should show a gray chat bubble please in place of this icon". An answered
+//! line carries its `kind` ([`answered_kind`]); the desktop (native_chat/sent_history.rs) and the
+//! phone (SentHistorySheet.tsx) draw the Inbox's mark for it, and a gray chat bubble beside a
+//! card's own words.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -40,10 +53,12 @@ use serde_json::{json, Value};
 use ghostex_gx_protocol::{ChatBlock, ChatMessage};
 
 use crate::effect::Effect;
+use crate::questions::form_links::plain_words;
 use crate::state::{ChatContext, ChatState};
 use crate::transcript::message_numbers::{
     copied_message_link, is_own_prompt, link_labels, message_link_named, shown_text, MessageRef,
 };
+use crate::transcript::page_answers::{split_all_page_answers, PageAnswers};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
 /// Cards the first view reads, and the background read of a kept list.
@@ -149,10 +164,16 @@ pub fn card(message: &ChatMessage) -> Option<SentCard> {
             _ => None,
         })
         .collect::<Vec<SentImage>>();
-    let text = shown_text(message).trim().to_string();
+    // A side chat's first message without the note to its agent, as the transcript shows it.
+    let text = crate::composer::side_chat::without_side_chat_note(&shown_text(message))
+        .trim()
+        .to_string();
     let mut files = message.mention_paths.clone().unwrap_or_default();
-    // A picture's own marker links its file too; the picture already shows as its thumbnail.
-    for reference in crate::transcript::markdown_links::markdown_references(&text) {
+    // A picture's own marker links its file too; the picture already shows as its thumbnail. The
+    // answers a page or form sent are not the user's words, so links inside them name no file.
+    for reference in
+        crate::transcript::markdown_links::markdown_references(&split_all_page_answers(&text).1)
+    {
         let Some(path) = reference["path"].as_str() else {
             continue;
         };
@@ -199,12 +220,59 @@ pub fn matches(card: &SentCard, query: &str, filter: SentFilter) -> bool {
             return true;
         }
     }
-    let text = card.text.to_lowercase();
+    let text = searched_words(&card.text).to_lowercase();
     let files = card.files.join("\n").to_lowercase();
     query
         .to_lowercase()
         .split_whitespace()
         .all(|word| text.contains(word) || files.contains(word))
+}
+
+/// What the search reads of a message: its words, and for answers what the card says in their
+/// place ("answered" and the page's or form's title), never the answers' JSON.
+fn searched_words(text: &str) -> String {
+    let (answered, words) = split_all_page_answers(text);
+    if answered.is_empty() {
+        return text.to_string();
+    }
+    let mut searched: Vec<String> = answered
+        .iter()
+        .map(|answers| format!("answered {}", plain_words(&answers.title)))
+        .collect();
+    searched.push(words);
+    searched.join("\n")
+}
+
+/// Who sent answers from a shared Live page link (`PageAnswers::outside`): their name, or
+/// "Visitor"; `None` for the user's own.
+fn visitor(answers: &PageAnswers) -> Option<String> {
+    answers.outside.then(|| {
+        answers
+            .by
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Visitor")
+            .to_string()
+    })
+}
+
+/// What a card says for the answers a message sent: `Answered “Receipt layout” page`, or
+/// `Answered “Pick a plan”` for a form in the chat, or `Sam answered “…” via share link` for a
+/// visitor's.
+fn answered_label(title: &str, visitor: Option<&str>, form: bool) -> String {
+    if let Some(who) = visitor {
+        return format!("{who} answered \u{201c}{title}\u{201d} via share link");
+    }
+    // An envelope without a title reads "Live page" (`parse_page_answers`).
+    if !form && title == "Live page" {
+        return "Answered a Live page".to_string();
+    }
+    if form {
+        format!("Answered \u{201c}{title}\u{201d}")
+    } else {
+        format!("Answered \u{201c}{title}\u{201d} page")
+    }
 }
 
 /// What the list remembers between frames.
@@ -360,14 +428,42 @@ pub struct SentFile {
     pub path: String,
 }
 
+/// A Live page or in-chat form a sent message answered, which its card names in place of the
+/// answers' envelope.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentAnswered {
+    /// The page's or form's id.
+    pub id: String,
+    /// `page` (a Live page) or `form` (a question form in the chat), as this chat knows it
+    /// ([`answered_kind`]): the renderers draw the Inbox's mark for it, a page's plain page or a
+    /// form's tick list (desktop work_cards.rs `row_mark`, phone WorkCards.tsx).
+    pub kind: String,
+    /// `Answered “Receipt layout” page` ([`answered_label`]).
+    pub label: String,
+    /// The page's or form's title as plain words, and who sent a visitor's answers: what the label
+    /// is written from once the kind is known.
+    #[serde(skip)]
+    pub title: String,
+    #[serde(skip)]
+    pub visitor: Option<String>,
+    /// The command pressing the line (or the card) runs: `openResource`, which opens the Live page
+    /// where Open Ghostex pages in says, or shows the form in its popup, as the Resources list does.
+    pub open: Value,
+}
+
 /// One card as the renderers draw it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SentItem {
     pub id: String,
     pub timestamp: Option<i64>,
+    /// The pages and forms the message answered, each drawn as one line above the preview; a
+    /// press on the card opens the first. Empty for a message of words alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered: Vec<SentAnswered>,
     /// The message's words with its links read as their labels, cut long; the card shows three
-    /// lines of it.
+    /// lines of it. Without the answers' envelopes, so empty for a message that only answered.
     pub preview: String,
     /// `{label, title}` (`message_time`).
     pub time: Value,
@@ -377,7 +473,9 @@ pub struct SentItem {
     /// Copy's text: the whole message.
     pub copy_text: String,
     /// Put back's text: the message with its pictures as `[Image #N](path)`, as Up-arrow recall
-    /// puts a sent message back (`composer/history.rs`).
+    /// puts a sent message back (`composer/history.rs`). Without the answers' envelopes (sending
+    /// them again would answer again), so empty, and Put back not offered, for a message that only
+    /// answered.
     pub draft: String,
     /// Copy reference's link, on a numbered message (`message_numbers.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -496,8 +594,7 @@ pub fn set_filter(state: &mut ChatState, filter: &str) -> Vec<Effect> {
 /// The list reached its top: the next older page.
 pub fn more(state: &mut ChatState) -> Vec<Effect> {
     let history = &state.composer.sent_history;
-    if !history.open || history.request.is_some() || !history.has_more || history.before.is_none()
-    {
+    if !history.open || history.request.is_some() || !history.has_more || history.before.is_none() {
         return Vec::new();
     }
     read(state, Read::Older)
@@ -643,8 +740,7 @@ pub fn advance_jump(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
         return Vec::new();
     }
     let rows = crate::transcript::rows(state, context);
-    let found =
-        crate::composer::files_links::row_of(&rows, &pending.message_id, pending.timestamp);
+    let found = crate::composer::files_links::row_of(&rows, &pending.message_id, pending.timestamp);
     // A row found only by time is the turn before the message: keep paging until the message
     // itself is loaded.
     let exact = found.is_some()
@@ -687,8 +783,10 @@ fn enabled(state: &ChatState) -> bool {
         && crate::state::messages_of(&state.messages.list).any(is_own_prompt)
 }
 
-/// The preview: the first lines of the message with its links read as their labels.
+/// The preview: the first lines of the message with its links read as their labels, and a review
+/// comment block read as its pill's label, as the transcript shows it.
 fn preview(text: &str) -> String {
+    let text = crate::composer::review_comments::collapse_review_comments(text);
     let mut out = String::new();
     for line in text.lines() {
         if out.chars().count() >= PREVIEW_CHARS {
@@ -709,8 +807,8 @@ fn preview(text: &str) -> String {
 }
 
 /// Put back's text: the words, then the pictures as the composer writes them.
-fn draft(card: &SentCard) -> String {
-    let mut content = card.text.clone();
+fn draft(card: &SentCard, words: &str) -> String {
+    let mut content = words.to_string();
     let pictures: Vec<String> = card
         .images
         .iter()
@@ -734,6 +832,30 @@ fn draft(card: &SentCard) -> String {
 }
 
 fn item(card: &SentCard, context: &ChatContext) -> SentItem {
+    let (answers, words) = split_all_page_answers(&card.text);
+    let answered: Vec<SentAnswered> = answers
+        .iter()
+        .map(|answers| {
+            let title = plain_words(&answers.title);
+            let visitor = visitor(answers);
+            SentAnswered {
+                id: answers.page_id.clone(),
+                kind: "page".to_string(),
+                label: answered_label(&title, visitor.as_deref(), false),
+                title,
+                visitor,
+                open: json!({"type": "openResource", "id": answers.page_id}),
+            }
+        })
+        .collect();
+    // A reference to a message that only answered is named for what it answered.
+    let named = match answered.first() {
+        Some(first) if words.trim().is_empty() => {
+            answered_label(&first.title, first.visitor.as_deref(), true)
+        }
+        _ if answered.is_empty() => card.text.clone(),
+        _ => words.clone(),
+    };
     let images = card
         .images
         .iter()
@@ -755,13 +877,13 @@ fn item(card: &SentCard, context: &ChatContext) -> SentItem {
         .collect();
     let (reference_link, reference_pill) = match (card.number, card.message_ref.as_deref()) {
         (Some(number), Some(full)) => (
-            copied_message_link(full, &card.text).or_else(|| Some(full.to_string())),
+            copied_message_link(full, &named).or_else(|| Some(full.to_string())),
             Some(message_link_named(
                 &MessageRef {
                     session_id: None,
                     number,
                 },
-                &card.text,
+                &named,
             )),
         ),
         _ => (None, None),
@@ -769,12 +891,24 @@ fn item(card: &SentCard, context: &ChatContext) -> SentItem {
     SentItem {
         id: card.id.clone(),
         timestamp: card.timestamp,
-        preview: preview(&card.text),
+        answered,
+        preview: preview(if answers.is_empty() {
+            &card.text
+        } else {
+            &words
+        }),
         time: crate::transcript::message_time::message_time(card.timestamp, context),
         images,
         files,
         copy_text: card.text.clone(),
-        draft: draft(card),
+        draft: draft(
+            card,
+            if answers.is_empty() {
+                &card.text
+            } else {
+                &words
+            },
+        ),
         reference_link,
         reference_pill,
     }
@@ -792,11 +926,71 @@ fn items(history: &SentHistoryState, context: &ChatContext) -> Vec<SentItem> {
             }
         }
     }
-    let built: Vec<SentItem> = history.cards.iter().map(|card| item(card, context)).collect();
+    let built: Vec<SentItem> = history
+        .cards
+        .iter()
+        .map(|card| item(card, context))
+        .collect();
     if let Ok(mut memo) = history.memo.0.lock() {
         *memo = Some((history.revision, day, built.clone()));
     }
     built
+}
+
+/// Whether `id` is a question form or a Live page, as this chat knows it: its loaded forms and
+/// pages first, then the session's resource index, which also holds the older ones. Both kinds
+/// send the same `<ghostex-page-answers>` envelope and use 32-hex ids, so only the chat can tell
+/// them apart; one it does not know reads as a page, the envelope's own name.
+fn answered_kind(
+    state: &ChatState,
+    index: &[crate::questions::resource_index::ResourceEntry],
+    id: &str,
+) -> &'static str {
+    use crate::transcript::open_questions::AskerKind;
+    use crate::transcript::question_forms::ContentKind;
+    let loaded = state
+        .transcript_view
+        .askers
+        .iter()
+        .find(|asker| asker.id == id)
+        .map(|asker| asker.kind == AskerKind::Form)
+        .or_else(|| {
+            state
+                .questions
+                .content
+                .items
+                .iter()
+                .find(|item| item.id == id && item.kind != ContentKind::Chart)
+                .map(|item| item.kind == ContentKind::Form)
+        })
+        .or_else(|| {
+            index
+                .iter()
+                .find(|entry| entry.id == id && entry.kind != "chart")
+                .map(|entry| entry.kind == "form")
+        });
+    if loaded == Some(true) {
+        "form"
+    } else {
+        "page"
+    }
+}
+
+/// The cards with each answered page or form named for its kind. Looked up on every publish, not
+/// kept with the built cards, so a form the chat learns of later (the resource index arriving)
+/// reads right at once.
+fn with_answered_kinds(state: &ChatState, mut items: Vec<SentItem>) -> Vec<SentItem> {
+    if items.iter().all(|item| item.answered.is_empty()) {
+        return items;
+    }
+    let index = crate::questions::open_questions::indexed(state);
+    for answered in items.iter_mut().flat_map(|item| item.answered.iter_mut()) {
+        let kind = answered_kind(state, &index, &answered.id);
+        answered.kind = kind.to_string();
+        answered.label =
+            answered_label(&answered.title, answered.visitor.as_deref(), kind == "form");
+    }
+    items
 }
 
 /// The document's `sentHistory`.
@@ -821,10 +1015,7 @@ pub fn document(state: &ChatState, context: &ChatContext) -> SentHistory {
     let caption = if !open || !history.loaded || history.error.is_some() {
         String::new()
     } else if searching {
-        format!(
-            "{count}{} found",
-            if history.has_more { "+" } else { "" }
-        )
+        format!("{count}{} found", if history.has_more { "+" } else { "" })
     } else {
         format!("{count}{} sent", if history.has_more { "+" } else { "" })
     };
@@ -845,7 +1036,11 @@ pub fn document(state: &ChatState, context: &ChatContext) -> SentHistory {
         error: history.error.clone().filter(|_| open),
         query: history.query.clone(),
         filters,
-        items: if open { items(history, context) } else { Vec::new() },
+        items: if open {
+            with_answered_kinds(state, items(history, context))
+        } else {
+            Vec::new()
+        },
         has_more: open && history.has_more,
         caption,
         empty_label,
@@ -853,4 +1048,3 @@ pub fn document(state: &ChatState, context: &ChatContext) -> SentHistory {
         jump: history.jump,
     }
 }
-

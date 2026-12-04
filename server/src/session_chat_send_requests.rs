@@ -107,6 +107,7 @@ pub(crate) fn submitted_nothing(code: &str) -> bool {
             | "dependencyUnavailable"
             | "sessionInputFailed"
             | "sessionStarting"
+            | "forbidden"
     )
 }
 

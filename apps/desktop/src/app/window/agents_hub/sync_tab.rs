@@ -304,7 +304,7 @@ impl GpuiAgentsHubModalWindow {
                         .line_height(px(18.57))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(hp.foreground))
-                        .child("Overview"),
+                        .child(ghostex_i18n::tr("Overview")),
                 );
             let items = [
                 ModalRailItem {
@@ -498,7 +498,7 @@ impl GpuiAgentsHubModalWindow {
                     .pb(px(4.0))
                     .text_size(px(11.0))
                     .text_color(hsla(hp.muted))
-                    .child("NOT INSTALLED")
+                    .child(ghostex_i18n::tr("NOT INSTALLED"))
                     .child(crate::app::element::count_badge_sized(
                         hidden.len().to_string(),
                         hsla(hp.foreground),

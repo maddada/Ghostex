@@ -14,7 +14,7 @@ fn demo_release_notes() -> String {
             .unwrap_or_default();
     let body: Vec<&str> = changelog.lines().skip(2).take(40).collect();
     format!(
-        "# Ghostex 9.6.0\n\n{}\n\n> Sessions started from a custom profile pick up confirmed renames instead of staying pending.\n\nRun `brew upgrade ghostex` or use **Settings > Updates**; the full list is on [the release page](https://github.com/maddada/ghostex/releases).\n\n## 9.5.2 - 2026-09-08\n\n- Stabilization\n  - Codex questions asked mid-turn stay answerable after the turn ends.\n  - One dead remote tunnel can no longer stall reconnects to every other computer.\n",
+        "# Ghostex 9.6.0\n\n{}\n\n> Sessions started from a custom profile pick up confirmed renames instead of staying pending.\n\nRun `brew upgrade ghostex` or use **Settings > Updates**; the full list is on [the release page](https://github.com/maddada/Ghostex/releases).\n\n## 9.5.2 - 2026-09-08\n\n- Stabilization\n  - Codex questions asked mid-turn stay answerable after the turn ends.\n  - One dead remote tunnel can no longer stall reconnects to every other computer.\n",
         body.join("\n")
     )
 }

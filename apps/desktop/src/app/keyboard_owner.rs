@@ -50,6 +50,7 @@ impl GhostexGpuiApp {
             }),
         );
         self.pending_keyboard_handoff = Some(request);
+        self.keyboard_handoff_requested_at = Some(std::time::Instant::now());
         self.pending_keyboard_handoff_returns_from_modal = false;
         self.pending_session_chat_typed_keys
             .retain(|session_id, _| request.session_id == Some(*session_id));
@@ -722,10 +723,26 @@ impl GhostexGpuiApp {
         if window.is_window_active() {
             self.reclaim_gpui_root_for_native_chat_composer(window);
         }
+        let view_drawn_before = view.read(cx).last_render.is_some();
         view.update(cx, |view, cx| {
             view.focus_requested = true;
             view.ensure_input(window, cx);
         });
+        support_logs::append(
+            support_logs::GpuiSupportLog::TerminalFocus,
+            "gpui.terminalFocus.chatComposerFocusLanded",
+            serde_json::json!({
+                "sessionId": session_id.0,
+                "sinceHandoffMs": self
+                    .keyboard_handoff_requested_at
+                    .map(|at| at.elapsed().as_millis() as u64),
+                "bufferedKeys": self
+                    .pending_session_chat_typed_keys
+                    .get(&session_id)
+                    .map_or(0, |(_, keys)| keys.len()),
+                "viewDrawnBefore": view_drawn_before,
+            }),
+        );
         self.flush_pending_session_chat_typed_keys(session_id, window, cx);
         self.deliver_held_session_chat_composer_text(session_id, cx);
     }

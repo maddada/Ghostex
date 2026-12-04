@@ -320,7 +320,7 @@ fn project_row(name: &'static str, ghostex: bool, ink: &Ink, state: &PreviewStat
             .text_size(z(8.5))
             .font_weight(FontWeight::BOLD)
             .text_color(hsla(rgb(0xffffff)))
-            .child("T3")
+            .child(ghostex_i18n::tr("T3"))
     };
     h_flex()
         .h(z(30.0))

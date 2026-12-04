@@ -316,6 +316,25 @@ pub(crate) fn gpui_resolve_easy_connect_binary() -> EasyConnectBinary {
     }
 }
 
+/// Whether a `tailcat` Ghostex did not install (PATH, `~/go/bin`, Homebrew, beside gxserver) may
+/// be used: not on a Linux package whose sealed manifest carries the helper or the CEF component
+/// (every release package), and not when that manifest cannot be read.
+fn other_easy_connect_helpers_allowed() -> bool {
+    static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALLOWED.get_or_init(|| {
+        if !cfg!(target_os = "linux") {
+            return true;
+        }
+        match crate::app::helpers::source_server::on_demand_component_store() {
+            Ok(None) => true,
+            Ok(Some(store)) => {
+                store.component("tailcat").is_none() && store.component("cef").is_none()
+            }
+            Err(_) => false,
+        }
+    })
+}
+
 fn easy_connect_binary_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(value) = env::var_os("GHOSTEX_TAILCAT_BIN")
@@ -327,6 +346,12 @@ fn easy_connect_binary_candidates() -> Vec<PathBuf> {
     candidates.push(managed_tailcat_binary(
         &ghostex_paths::GhostexPaths::resolve().data_dir,
     ));
+    // A Linux package that seals the helper as a component dials only with Ghostex's checked
+    // install, like gxserver (`other_helpers_allowed`, CDXC:RemotePairing 2026-12-03 in
+    // server/src/tailcat/binary.rs).
+    if !other_easy_connect_helpers_allowed() {
+        return candidates;
+    }
     // CDXC:CloudBoxes 2026-11-02 WHY: the Linux packages ship tailcat in the bundled gxserver
     // package (package-remote-linux.mjs), so a Linux desktop dials boxes without installing one.
     if let Some(bundled) =

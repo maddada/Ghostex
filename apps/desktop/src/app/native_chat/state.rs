@@ -1293,10 +1293,23 @@ impl NativeChatView {
     ) {
         use gpui::EntityInputHandler as _;
 
-        if keys.is_empty()
-            || self.open_secret_field().is_some()
-            || self.other_chat_text_field_focused(window, cx)
-        {
+        if keys.is_empty() {
+            return;
+        }
+        let secret_open = self.open_secret_field().is_some();
+        if secret_open || self.other_chat_text_field_focused(window, cx) {
+            // Typing that never reaches the chat box is the loss #1116 is about, so it is kept
+            // without the Diagnostic logs switches (a "warning" level always writes). Counts only.
+            crate::support_logs::append(
+                crate::support_logs::GpuiSupportLog::SessionChat,
+                "sessionChat.pendingTypedKeysDropped",
+                serde_json::json!({
+                    "level": "warning",
+                    "sessionId": self.config.shell_session_id.0,
+                    "keyCount": keys.len(),
+                    "reason": if secret_open { "secretCardOpen" } else { "otherChatFieldFocused" },
+                }),
+            );
             return;
         }
         if (self.input.is_none() || self.input_needs_sync) && self.maximized_window.is_none() {

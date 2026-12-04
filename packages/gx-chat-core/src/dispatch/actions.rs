@@ -126,6 +126,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::EditDraft
         | ActionKind::SaveDraft
         | ActionKind::RecallHistory
+        | ActionKind::AcceptNextMessage
+        | ActionKind::DismissNextMessage
         | ActionKind::OpenComposerReference
         | ActionKind::RefreshComposerChrome
         | ActionKind::Stash

@@ -128,15 +128,24 @@ pub(crate) fn published_path_state(project: &Value) -> (ProjectPathState, Option
         .as_ref()
         .and_then(|last| last["state"].as_str())
         .map(path_state_from_str);
-    let read = match crate::project_folder_mounts::watch_read(
+    let was_missing = last_state.is_some_and(|state| state != ProjectPathState::Available);
+    let (how, mount) = crate::project_folder_mounts::watch_read(
         path,
         crate::project_folder_mounts::mounts().as_deref(),
-    ) {
+    );
+    let read = match how {
         WatchRead::Read => true,
-        WatchRead::WhileMissing => {
-            last_state.is_some_and(|state| state != ProjectPathState::Available)
+        WatchRead::WhileMissing => was_missing,
+        // Never read here, even once: a folder marked missing that now sits on a newly mounted
+        // share is handed to the watch, which reads it once on its next pass (GitHub #1130).
+        WatchRead::Never => {
+            if was_missing && moved_mount(last.as_ref(), mount.as_deref()) {
+                if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
+                    recheck_project_folder(project_id);
+                }
+            }
+            false
         }
-        WatchRead::Never => false,
     };
     if !read {
         return match (last_state, last) {
@@ -155,6 +164,12 @@ pub(crate) fn published_path_state(project: &Value) -> (ProjectPathState, Option
         _ => None,
     };
     (state, problem)
+}
+
+/// Whether the folder now sits on another mount than when it was last read: a share or a disk
+/// was mounted (or unmounted) under it since, so one read now tells whether it is back.
+fn moved_mount(last: Option<&Value>, mount: Option<&str>) -> bool {
+    mount.is_some() && last.is_some_and(|last| last.get("mount").and_then(Value::as_str) != mount)
 }
 
 fn path_state_from_str(state: &str) -> ProjectPathState {
@@ -243,16 +258,17 @@ fn check(state: &AppState) {
             .to_string();
         let was = last.get(project_id);
         let was_missing = was.is_some_and(|was| was["state"] != json!("available"));
+        let (how, mount) = match project_path(project) {
+            None => (WatchRead::Read, None),
+            Some(path) => crate::project_folder_mounts::watch_read(path, mounts.as_deref()),
+        };
         let read = asked.contains(project_id)
-            || match project_path(project) {
-                None => true,
-                Some(path) => {
-                    match crate::project_folder_mounts::watch_read(path, mounts.as_deref()) {
-                        WatchRead::Read => true,
-                        WatchRead::WhileMissing => was_missing,
-                        WatchRead::Never => false,
-                    }
-                }
+            || match how {
+                WatchRead::Read => true,
+                WatchRead::WhileMissing => was_missing,
+                // A network share is never read, except once when the folder marked missing now
+                // sits on another mount: the share was mounted since (GitHub #1130).
+                WatchRead::Never => was_missing && moved_mount(was, mount.as_deref()),
             };
         if !read {
             // Left as last published; a client reading the project reads its folder itself.
@@ -279,7 +295,7 @@ fn check(state: &AppState) {
         }
         seen.insert(
             project_id.to_string(),
-            json!({ "state": path_state.as_str(), "problem": problem }),
+            json!({ "state": path_state.as_str(), "problem": problem, "mount": mount }),
         );
     }
     let changed: Vec<String> = {
@@ -293,7 +309,7 @@ fn check(state: &AppState) {
             .filter(|(project_id, now)| {
                 last.get(*project_id)
                     .map_or(!first && now["state"] != json!("available"), |was| {
-                        was != *now
+                        was["state"] != now["state"] || was["problem"] != now["problem"]
                     })
             })
             .map(|(project_id, _)| project_id.clone())

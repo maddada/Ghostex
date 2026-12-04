@@ -105,28 +105,32 @@ pub(crate) fn refresh_window_glass_live(object: &serde_json::Map<String, serde_j
         )),
         legacy_video,
     );
-    live.speed = number("windowGlassLiveSpeed").map_or(1.0, |speed| speed.clamp(0.25, 2.0) as f32);
-    live.brightness = number("windowGlassLiveBrightness").map_or(0.50, |brightness| {
+    // Speed and brightness are the shown setup's own (CDXC:Theming 2026-12-03 in the settings
+    // catalog's setups.rs).
+    let shown_light = CHROME_LIGHT_APPEARANCE.load(Ordering::Relaxed);
+    let setup = |key: &'static str| ghostex_settings_catalog::setups::setup_key(key, shown_light);
+    live.speed =
+        number(setup("windowGlassLiveSpeed")).map_or(1.0, |speed| speed.clamp(0.25, 2.0) as f32);
+    live.brightness = number(setup("windowGlassLiveBrightness")).map_or(0.50, |brightness| {
         (brightness.clamp(10.0, 100.0) / 100.0) as f32
     });
     live.only_on_power = object
         .get("windowGlassVideoOnlyOnPower")
         .and_then(serde_json::Value::as_bool)
         != Some(false);
-    let colourfulness = theme_contrast_offset(object);
     let (_, dark_tint) = dark_chrome_controls(object);
     let (_, light_tint) = light_chrome_controls(object);
     live.colors_dark = live_background_colors(
         dark_tint,
         accent_color_for_tint(dark_tint, false),
         false,
-        colourfulness,
+        theme_contrast_offset(object, false),
     );
     live.colors_light = live_background_colors(
         light_tint,
         accent_color_for_tint(light_tint, true),
         true,
-        colourfulness,
+        theme_contrast_offset(object, true),
     );
 }
 

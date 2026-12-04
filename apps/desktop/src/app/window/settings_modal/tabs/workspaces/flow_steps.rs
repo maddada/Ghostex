@@ -469,7 +469,7 @@ impl WorkspacesTab {
                         div()
                             .text_size(px(12.0))
                             .text_color(hsla(p.muted))
-                            .child("Optional")
+                            .child(ghostex_i18n::tr("Optional"))
                             .into_any_element(),
                     ),
                     6.0,

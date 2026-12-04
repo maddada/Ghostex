@@ -224,6 +224,30 @@ async function postRecord({ channel, platform, runtime, record, dryRun }) {
   console.log(`Published ${platform} ${record.kind} for runtime ${runtime}: ${JSON.stringify(await response.json())}`);
 }
 
+/**
+ * The phone's language files (ota-export.sh's <out>/languages/<sha256>.json), uploaded before any update names them.
+ * They are not update assets: the phone downloads only the language it picks, checked against the fingerprint its
+ * bundle carries (apps/mobile/app/src/i18n/languageFile.ts).
+ *
+ * CDXC:Languages 2026-12-03 DECISION: the user picked "Phone: download its language too (not bundled)", from the same
+ * server as phone updates.
+ */
+async function uploadLanguageFiles(bundleDir, options) {
+  const dir = path.join(bundleDir, 'languages');
+  if (!existsSync(dir)) return;
+  const files = readdirSync(dir).filter((name) => /^[0-9a-f]{64}\.json$/u.test(name));
+  for (const name of files) {
+    const bytes = readFileSync(path.join(dir, name));
+    const { hex } = sha256(bytes);
+    if (`${hex}.json` !== name) fail(`languages/${name} hashes to ${hex}`);
+    if (options.dryRun) continue;
+    const head = await api('HEAD', `/v1/assets/${hex}`, { auth: false, expect: [200, 404] });
+    if (head.status === 200) continue;
+    await api('PUT', `/v1/admin/assets/${hex}`, { body: bytes, headers: { 'content-type': 'application/json' } });
+  }
+  console.log(`Language files: ${files.length}${options.dryRun ? ' (dry run, not uploaded)' : ' on the server'}`);
+}
+
 async function publish(options) {
   const bundleDir = options.positional[0];
   if (!bundleDir) fail('publish needs the bundle folder ota-export.sh wrote');
@@ -231,6 +255,8 @@ async function publish(options) {
     .filter((item) => item.isDirectory() && existsSync(path.join(bundleDir, item.name, 'ota.json')))
     .map((item) => item.name);
   if (platforms.length === 0) fail(`${bundleDir} holds no platform folder with an ota.json`);
+
+  await uploadLanguageFiles(bundleDir, options);
 
   // CDXC:VoiceMode 2026-12-03 WHY: An update (or an app built from the same JavaScript) asks for
   // these files by hash, so they go up first: no manifest is posted while one is still missing.

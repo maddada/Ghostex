@@ -104,6 +104,7 @@ mod visual_choice_mix;
 mod visual_export;
 mod visual_guide;
 mod visual_page_check;
+mod visual_page_media;
 mod voice;
 pub mod wait;
 pub mod web;

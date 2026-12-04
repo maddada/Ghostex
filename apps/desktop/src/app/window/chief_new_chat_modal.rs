@@ -127,7 +127,7 @@ impl GpuiChiefNewChatModalWindow {
                         ))
                     }),
             )
-            .child("Don't ask again")
+            .child(ghostex_i18n::tr("Don't ask again"))
     }
 }
 

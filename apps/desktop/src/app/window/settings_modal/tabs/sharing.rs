@@ -273,7 +273,7 @@ impl SharingTab {
             .bg(p.raised)
             .text_size(px(12.5))
             .text_color(p.foreground)
-            .child("OpenTunnel (blind E2E TLS)")
+            .child(ghostex_i18n::tr("OpenTunnel (blind E2E TLS)"))
             .into_any_element();
         let relay_input = FieldStates::text_state(
             self,

@@ -1,5 +1,6 @@
 pub mod binary;
 pub mod door;
+pub(crate) mod helper_notice;
 pub mod http;
 pub(crate) mod install;
 pub mod keys;

@@ -310,9 +310,6 @@ impl ThemeTab {
         else {
             return;
         };
-        if !theme.dark {
-            self.picked_light = true;
-        }
         self.community.busy = Some(theme.id.clone());
         cx.notify();
         let this = cx.weak_entity();
@@ -320,7 +317,7 @@ impl ThemeTab {
         store_gxserver_rpc(
             &self.store,
             THEME_ENDPOINT,
-            json!({ "op": "communityApply", "theme": theme.id }),
+            json!({ "op": "communityApply", "theme": theme.id, "keepAppearance": true }),
             APPLY_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {

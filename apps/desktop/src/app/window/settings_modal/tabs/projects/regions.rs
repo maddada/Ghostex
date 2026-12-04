@@ -124,7 +124,7 @@ impl ProjectsTab {
                     .text_size(px(12.0))
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
-                    .child("Project"),
+                    .child(ghostex_i18n::tr("Project")),
             )
             .child(dropdown)
             .into_any_element()

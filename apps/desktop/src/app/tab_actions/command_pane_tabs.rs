@@ -184,6 +184,7 @@ impl GhostexGpuiApp {
             self.active_mode,
             self.shell_focus,
             &self.agents_workspace,
+            &self.agents_chat_mode_sessions,
             keystroke,
         ) else {
             return false;

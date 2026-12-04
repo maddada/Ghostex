@@ -10,8 +10,18 @@
 //! "This needs to read my usage on all my machines for claude and codex"), so this answer carries
 //! the buckets, not the records. Q5865 "same window": with CLIProxyAPI the same records are read,
 //! since Claude and Codex still write them when they go through the hub.
-//! SEE-ALSO: apps/desktop/src/app/usage_window/ (the window), history.rs (the walk and the parser
-//! this shares; its 30-day calendar keeps its own cache).
+//!
+//! CDXC:AgentProviders 2026-12-04 WHY:
+//! The phone shows the same Cost and Tokens (user, picking design A: "Limits | Cost | Tokens"
+//! tabs on the phone), so the adding-up lives here, once: `totals` carries this computer's sums
+//! per agent and per model, each with one sum per bucket, every sum split by token type with its
+//! cost. Clients only add computers together (the desktop's data.rs, the phone's
+//! src/usage/costSummary.ts); a computer whose answer has no `totals` (12.9.x) is shown as
+//! "Update Ghostex on <computer>", never added up a second way. `rows` and `models` stay for the
+//! 12.9 desktops and are left out when the client asks with `rows: false`.
+//! SEE-ALSO: apps/desktop/src/app/window/usage_window/ (the window), history.rs (the walk and the
+//! parser this shares; its 30-day calendar keeps its own cache), the phone's
+//! src/usage/costSummary.ts.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -145,7 +155,8 @@ impl UsageSummaryRuntime {
     }
 
     /// The answer to the window's ask (`usageSummary`): `days` (1, 7, 30 or 90), `utcOffsetMinutes`
-    /// (the asking app's time zone, so every computer's buckets line up), `refresh`.
+    /// (the asking app's time zone, so every computer's buckets line up), `refresh`, and `rows: false`
+    /// to get only `totals`.
     pub fn summary(
         self: &Arc<Self>,
         paths: &crate::paths::GxserverPaths,
@@ -179,7 +190,10 @@ impl UsageSummaryRuntime {
         }
         let records = self.current();
         let prices = usage_prices::book(paths, Duration::from_secs(15));
-        let mut answer = aggregate(&records, &prices, days, offset_minutes);
+        // `rows: false` (a client that reads `totals`) leaves out the 12.9 shape's `rows` and
+        // `models`, which `totals` replaces; older desktops never send it and still get them.
+        let with_rows = params.get("rows").and_then(Value::as_bool) != Some(false);
+        let mut answer = aggregate(&records, &prices, days, offset_minutes, with_rows);
         answer["status"] = json!(if records.scanned_at.is_none() {
             "scanning"
         } else if self.scanning() {
@@ -201,7 +215,7 @@ impl UsageSummaryRuntime {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Row {
     input: u64,
     cache_read: u64,
@@ -216,11 +230,57 @@ struct Row {
     records: u64,
 }
 
+impl Row {
+    fn add(&mut self, other: &Row) {
+        self.input += other.input;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+        self.output += other.output;
+        self.cost_input += other.cost_input;
+        self.cost_cache_read += other.cost_cache_read;
+        self.cost_cache_write += other.cost_cache_write;
+        self.cost_output += other.cost_output;
+        self.savings += other.savings;
+        self.unpriced += other.unpriced;
+        self.records += other.records;
+    }
+
+    /// A sum in `totals`: tokens by type, their cost, the cache savings and the unpriced tokens,
+    /// with zero figures left out (an empty bucket is `{}`), so a 90-day answer stays small.
+    fn sum_json(&self) -> Value {
+        let mut sum = Map::new();
+        for (key, value) in [
+            ("input", self.input),
+            ("cacheRead", self.cache_read),
+            ("cacheWrite", self.cache_write),
+            ("output", self.output),
+            ("unpriced", self.unpriced),
+        ] {
+            if value > 0 {
+                sum.insert(key.into(), json!(value));
+            }
+        }
+        for (key, value) in [
+            ("costInput", self.cost_input),
+            ("costCacheRead", self.cost_cache_read),
+            ("costCacheWrite", self.cost_cache_write),
+            ("costOutput", self.cost_output),
+            ("savings", self.savings),
+        ] {
+            if value > 0.0 {
+                sum.insert(key.into(), json!(value));
+            }
+        }
+        Value::Object(sum)
+    }
+}
+
 fn aggregate(
     records: &Records,
     prices: &usage_prices::PriceBook,
     days: i64,
     offset_minutes: i64,
+    with_rows: bool,
 ) -> Value {
     let zone = FixedOffset::east_opt((offset_minutes * 60) as i32)
         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC is a valid offset"));
@@ -297,50 +357,99 @@ fn aggregate(
             }
         }
     }
-    let mut models_seen: BTreeMap<(Provider, String), ()> = BTreeMap::new();
-    let rows: Vec<Value> = rows
+    let slot: HashMap<&str, usize> = buckets
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.as_str(), i))
+        .collect();
+    let empty = || vec![Row::default(); buckets.len()];
+    let mut agents: BTreeMap<Provider, (Row, Vec<Row>)> = [Provider::Claude, Provider::Codex]
         .into_iter()
-        .map(|((bucket, provider, model), row)| {
-            models_seen.insert((provider, model.clone()), ());
-            json!({
-                "bucket": bucket,
-                "provider": provider.id(),
-                "model": model,
-                "input": row.input,
-                "cacheRead": row.cache_read,
-                "cacheWrite": row.cache_write,
-                "output": row.output,
-                "costInput": row.cost_input,
-                "costCacheRead": row.cost_cache_read,
-                "costCacheWrite": row.cost_cache_write,
-                "costOutput": row.cost_output,
-                "savings": row.savings,
-                "unpriced": row.unpriced,
-                "records": row.records,
-            })
-        })
+        .map(|provider| (provider, (Row::default(), empty())))
         .collect();
-    let models: Vec<Value> = models_seen
-        .keys()
-        .map(|(provider, model)| {
-            json!({
-                "provider": provider.id(),
-                "model": model,
-                "sessions": model_sessions.get(&(*provider, model.as_str())).map_or(0, HashSet::len),
-                "listPrice": prices.list_json(model),
-                "priced": prices.price(model).is_some(),
-            })
+    let mut by_model: BTreeMap<(Provider, String), (Row, Vec<Row>)> = BTreeMap::new();
+    for ((bucket, provider, model), row) in &rows {
+        let at = slot.get(bucket.as_str()).copied();
+        let (agent_sum, agent_buckets) = agents
+            .entry(*provider)
+            .or_insert_with(|| (Row::default(), empty()));
+        agent_sum.add(row);
+        let (model_sum, model_buckets) = by_model
+            .entry((*provider, model.clone()))
+            .or_insert_with(|| (Row::default(), empty()));
+        model_sum.add(row);
+        if let Some(at) = at {
+            agent_buckets[at].add(row);
+            model_buckets[at].add(row);
+        }
+    }
+    let session_count = |provider: Provider| sessions.get(&provider).map_or(0, HashSet::len);
+    let model_json = |provider: Provider, model: &str| {
+        json!({
+            "provider": provider.id(),
+            "model": model,
+            "sessions": model_sessions.get(&(provider, model)).map_or(0, HashSet::len),
+            "listPrice": prices.list_json(model),
+            "priced": prices.price(model).is_some(),
         })
-        .collect();
-    json!({
+    };
+    let per_bucket = |rows: &[Row]| rows.iter().map(Row::sum_json).collect::<Vec<_>>();
+    let totals = json!({
+        "agents": agents
+            .iter()
+            .map(|(provider, (sum, buckets))| json!({
+                "provider": provider.id(),
+                "sessions": session_count(*provider),
+                "sum": sum.sum_json(),
+                "perBucket": per_bucket(buckets),
+            }))
+            .collect::<Vec<_>>(),
+        "models": by_model
+            .iter()
+            .map(|((provider, model), (sum, buckets))| {
+                let mut entry = model_json(*provider, model);
+                entry["sum"] = sum.sum_json();
+                entry["perBucket"] = json!(per_bucket(buckets));
+                entry
+            })
+            .collect::<Vec<_>>(),
+    });
+    let mut answer = json!({
         "days": days,
         "resolution": if hourly { "hour" } else { "day" },
         "buckets": buckets,
-        "rows": rows,
-        "models": models,
         "sessions": {
-            "claude": sessions.get(&Provider::Claude).map_or(0, HashSet::len),
-            "codex": sessions.get(&Provider::Codex).map_or(0, HashSet::len),
+            "claude": session_count(Provider::Claude),
+            "codex": session_count(Provider::Codex),
         },
-    })
+        "totals": totals,
+    });
+    if with_rows {
+        answer["rows"] = rows
+            .iter()
+            .map(|((bucket, provider, model), row)| {
+                json!({
+                    "bucket": bucket,
+                    "provider": provider.id(),
+                    "model": model,
+                    "input": row.input,
+                    "cacheRead": row.cache_read,
+                    "cacheWrite": row.cache_write,
+                    "output": row.output,
+                    "costInput": row.cost_input,
+                    "costCacheRead": row.cost_cache_read,
+                    "costCacheWrite": row.cost_cache_write,
+                    "costOutput": row.cost_output,
+                    "savings": row.savings,
+                    "unpriced": row.unpriced,
+                    "records": row.records,
+                })
+            })
+            .collect();
+        answer["models"] = by_model
+            .keys()
+            .map(|(provider, model)| model_json(*provider, model))
+            .collect();
+    }
+    answer
 }

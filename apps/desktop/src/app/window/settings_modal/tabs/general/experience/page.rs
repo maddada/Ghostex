@@ -8,10 +8,11 @@
 //! CDXC:Experience 2026-11-21 DECISION:
 //! The user, of the first page: "this page needs a rework. it's not clear what each setting changes. also i want to be able to click on each one and change things without applying so i can see stuff. and i want custom for the stuff that this setting customizes to be shown there", then "i want like preview of the app with different parts hiding/showing etc". They picked layout A, Preview first (Q4361): a big preview of the app, the level cards under it, a row per area that says in plain words what it shows with on and off chips and lights its part of the preview while pointed at, and Custom per area opening that area's switches in place. Nothing is saved until Apply. These rows show their words on the page, unlike other Settings rows (CDXC:Settings 2026-09-09 in fields/row.rs), because saying what each level changes is what the page is for. With the pick the user asked that Maximize be called "Maximize chat box" wherever it shows.
 use super::super::super::super::super::native_modal_kit::*;
-use super::super::super::super::catalog::SettingOption;
+use super::super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::super::fields::{
-    ButtonVariant, ROW_GAP, ROW_PADDING_X, RowSpec, custom_note, settings_button, settings_section,
-    settings_section_heading, settings_segmented_repress, toggle_field_with,
+    ButtonVariant, ROW_GAP, ROW_PADDING_X, RowSpec, custom_note, reset_key, select_field,
+    settings_button, settings_section, settings_section_heading, settings_segmented_repress,
+    toggle_field_with,
 };
 use super::super::super::super::page::PageBlock;
 use super::super::super::super::palette::SettingsPalette;
@@ -27,7 +28,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 const SECTION: &str = "experience";
@@ -115,6 +116,7 @@ pub(in super::super) fn sections(
         window.request_animation_frame();
     }
     let mut blocks = Vec::new();
+    blocks.extend(language_section(page, g, window, cx));
     if g.visible(SECTION, "experiencePreset") {
         blocks.push(PageBlock::section(
             "experiencePreview",
@@ -150,6 +152,99 @@ pub(in super::super) fn sections(
     blocks
 }
 
+/// The Language row: the language of Ghostex's own words, saved at once (it is not one of the
+/// switches the preview tries).
+///
+/// CDXC:Languages 2026-12-03 DECISION:
+/// The user picked "A. A Language row in Settings" (Q5830, "settings only"): "First row of Settings > Experience, and in its search", no prompt that offers the system's language; and "English until you pick one" (Q5831), so the row starts on English whatever the computer's language is. Each language is listed in its own name.
+fn language_section(
+    page: &mut GeneralTab,
+    g: &GeneralCx,
+    window: &mut Window,
+    cx: &mut Context<GeneralTab>,
+) -> Option<PageBlock> {
+    const KEY: &str = ghostex_i18n::SETTING_KEY;
+    if !g.visible(SECTION, KEY) {
+        return None;
+    }
+    let options = settings_catalog().options(module::SETTINGS, "LANGUAGE_OPTIONS");
+    let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+    let spec = g
+        .spec(
+            KEY,
+            "Language",
+            "The language of Ghostex's own menus and settings. Chats and what agents write stay as they are.",
+        )
+        .icon("modals/settings/world.svg");
+    let row = select_field(
+        page,
+        &g.p,
+        KEY,
+        spec,
+        Some(reset_key::<GeneralTab>(KEY)),
+        &options,
+        &g.values.choice(KEY, &allowed),
+        None,
+        |page: &mut GeneralTab, next, _window, cx| super::super::save(page, KEY, json!(next), cx),
+        window,
+        cx,
+    );
+    let mut rows = vec![row];
+    rows.extend(language_file_status_line(&g.p, cx));
+    settings_section(&g.p, "", None, None, rows)
+        .map(|section| PageBlock::section("experienceLanguage", section))
+}
+
+/// Under the Language row while its file downloads or after it failed (gx_store/language_files.rs).
+///
+/// CDXC:Languages 2026-12-03 DECISION:
+/// The user picked "Language row while downloading: status line": "Downloading Deutsch (220 KB)…"
+/// while it downloads, and "Couldn't download Deutsch, so Ghostex stays in English." with a "Try
+/// again" button when it failed (offline, or the file did not check out).
+fn language_file_status_line(
+    p: &SettingsPalette,
+    cx: &mut Context<GeneralTab>,
+) -> Option<AnyElement> {
+    use crate::app::gx_store::language_files::{self, LanguageFileStatus};
+    let status = language_files::status()?;
+    let failed = matches!(status, LanguageFileStatus::Failed { .. });
+    let text = language_files::status_text(&status);
+    Some(
+        h_flex()
+            .id("experience-language-file-status")
+            .w_full()
+            .px(px(ROW_PADDING_X))
+            .py(px(10.0))
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(13.0))
+                    .line_height(px(18.0))
+                    .text_color(hsla(if failed { p.destructive } else { p.muted }))
+                    .child(text),
+            )
+            .when(failed, |this| {
+                this.child(settings_button(
+                    p,
+                    "experience-language-file-try-again",
+                    "Try again",
+                    None,
+                    ButtonVariant::Default,
+                    false,
+                    None,
+                    |_page: &mut GeneralTab, _window, cx| {
+                        language_files::try_again();
+                        cx.notify();
+                    },
+                    cx,
+                ))
+            })
+            .into_any_element(),
+    )
+}
+
 /// The preview, what it is trying, and Cancel and Apply.
 fn preview_card(
     page: &GeneralTab,
@@ -172,9 +267,12 @@ fn preview_card(
         )
         .into()
     } else if draft.saved {
-        "Saved. This is your Ghostex now.".into()
+        ghostex_i18n::tr("Saved. This is your Ghostex now.").into()
     } else {
-        "This is your Ghostex now. Pick a level or a switch below to try it here first.".into()
+        ghostex_i18n::tr(
+            "This is your Ghostex now. Pick a level or a switch below to try it here first.",
+        )
+        .into()
     };
     // Picking Advanced for the whole app shows the Power User Flags; leaving it hides them.
     let flags_chip = changed
@@ -206,7 +304,7 @@ fn preview_card(
         let text = format!(
             "{} {}{}",
             if shown { "+" } else { "−" },
-            control.label,
+            ghostex_i18n::tr(control.label),
             if on_hover { " on hover" } else { "" }
         );
         Some(chip(p, text, true))
@@ -280,6 +378,7 @@ fn preview_card(
 
 /// A small label: what an area shows (on) or leaves out (off), or a change being tried.
 fn chip(p: &SettingsPalette, text: impl Into<SharedString>, on: bool) -> AnyElement {
+    let text = crate::app::window::native_modal_kit::tr_text(text);
     div()
         .flex_shrink_0()
         .h(px(20.0))
@@ -299,7 +398,7 @@ fn chip(p: &SettingsPalette, text: impl Into<SharedString>, on: bool) -> AnyElem
                 .text_color(hsla(p.muted))
                 .line_through()
         })
-        .child(text.into())
+        .child(text)
         .into_any_element()
 }
 
@@ -347,7 +446,7 @@ fn level_cards(
                             .text_size(px(14.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(preset.label()),
+                            .child(ghostex_i18n::tr(preset.label())),
                     )
                     .child(div().flex_1())
                     .when(trying && saved_level == Some(preset), |this| {
@@ -360,7 +459,7 @@ fn level_cards(
                     .text_size(px(13.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.muted))
-                    .child(preset.description()),
+                    .child(ghostex_i18n::tr(preset.description())),
             )
     });
     v_flex()
@@ -398,8 +497,8 @@ fn area_row(
     let level = experience::shown(area, &value);
     let motion = draft.custom.get(area.id);
     let words: SharedString = match level {
-        Some(level) => area.words[level as usize].into(),
-        None => "Your own mix. Custom shows which switches are on.".into(),
+        Some(level) => ghostex_i18n::tr(area.words[level as usize]).into(),
+        None => ghostex_i18n::tr("Your own mix. Custom shows which switches are on.").into(),
     };
     let chips = area.always.iter().map(|part| chip(p, *part, true)).chain(
         area.controls
@@ -436,7 +535,7 @@ fn area_row(
                         .text_size(px(14.0))
                         .line_height(px(18.9))
                         .text_color(hsla(p.foreground))
-                        .child(area.label),
+                        .child(ghostex_i18n::tr(area.label)),
                 )
                 .child(
                     div()

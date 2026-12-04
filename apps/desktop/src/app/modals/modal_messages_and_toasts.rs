@@ -235,6 +235,7 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::OpenAgentSettings => {
                 self.open_gpui_settings_tab("agents", None, cx);
             }
+            GpuiAppToastAction::SetUpGrokBuild => self.set_up_grok_build_from_note(cx),
             GpuiAppToastAction::OpenUpdateDownloadPage => {
                 #[cfg(target_os = "linux")]
                 self.open_linux_update_download_page(cx);

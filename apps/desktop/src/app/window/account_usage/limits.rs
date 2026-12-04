@@ -83,7 +83,7 @@ impl AccountUsagePanel {
                         }
                     }))
                     .child(chevron(self.models_open, false, p.muted))
-                    .child("More model limits")
+                    .child(ghostex_i18n::tr("More model limits"))
                     .child(crate::app::element::count_badge(
                         other.len().to_string(),
                         p.ink,

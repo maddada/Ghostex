@@ -1,609 +1,18 @@
 use super::*;
-use gpui::StatefulInteractiveElement as _;
-use std::time::Duration;
 
 const CEF_COMPONENT: &str = "cef";
 pub(crate) const CEF_RUNTIME_DIR_ENV: &str = "GHOSTEX_CEF_DIR";
 #[cfg(target_os = "macos")]
 const CEF_FRAMEWORK_EXECUTABLE_ENV: &str = "GHOSTEX_CEF_FRAMEWORK_EXECUTABLE";
-const CEF_COMPONENT_WINDOW_WIDTH: f32 = 520.0;
-const CEF_COMPONENT_WINDOW_HEIGHT: f32 = 300.0;
 #[cfg(target_os = "macos")]
 const CEF_FRAMEWORK_EXECUTABLE_RELATIVE_PATH: &str =
     "Chromium Embedded Framework.framework/Chromium Embedded Framework";
-
-#[derive(Clone, Debug)]
-enum CefComponentWindowState {
-    Installing(CefComponentProgress),
-    Failed(String),
-    /// The download could not reach the server (`component_store::is_no_connection_failure`); the
-    /// app retries on its own, and `checking` is set while one of those retries runs.
-    Offline {
-        message: String,
-        checking: bool,
-    },
-}
-
-impl CefComponentWindowState {
-    /// What a failed install shows: the friendly offline state, or the error as it is.
-    fn for_failure(message: String) -> Self {
-        if component_store::is_no_connection_failure(&message) {
-            Self::Offline {
-                message,
-                checking: false,
-            }
-        } else {
-            Self::Failed(message)
-        }
-    }
-}
-
-/// Whether bytes of the component have arrived (or the install is past the download).
-fn cef_component_download_started(progress: &CefComponentProgress) -> bool {
-    match progress.phase {
-        component_store::ComponentStoreProgressPhase::Checking => false,
-        component_store::ComponentStoreProgressPhase::Downloading => progress.downloaded_bytes > 0,
-        _ => true,
-    }
-}
-
-/// CDXC:CefRuntime 2026-10-31 DECISION:
-/// The user, on the Linux setup window offline: show a short "You're offline" with what is needed, keep Retry visible, keep the raw error out of the way, and retry by itself when the connection returns, with a back-off and without stealing focus. Automatic retries wait 5, 10, 20 and 40 seconds, then every minute.
-fn offline_retry_delay(attempt: u32) -> Duration {
-    Duration::from_secs((5_u64 << attempt.min(4)).min(60))
-}
-
-#[derive(Clone, Copy, Debug)]
-struct CefComponentProgress {
-    downloaded_bytes: u64,
-    phase: component_store::ComponentStoreProgressPhase,
-    size_bytes: u64,
-}
-
-impl CefComponentProgress {
-    fn checking() -> Self {
-        Self {
-            downloaded_bytes: 0,
-            phase: component_store::ComponentStoreProgressPhase::Checking,
-            size_bytes: 0,
-        }
-    }
-}
-
-pub(crate) struct GpuiCefComponentWindow {
-    main_app: gpui::WeakEntity<GhostexGpuiApp>,
-    state: CefComponentWindowState,
-    version: String,
-    details_open: bool,
-}
-
-impl GpuiCefComponentWindow {
-    fn new(
-        main_app: gpui::WeakEntity<GhostexGpuiApp>,
-        state: CefComponentWindowState,
-        version: String,
-        cx: &mut App,
-    ) -> Entity<Self> {
-        cx.new(|_| Self {
-            main_app,
-            state,
-            version,
-            details_open: false,
-        })
-    }
-
-    fn set_state(&mut self, state: CefComponentWindowState, cx: &mut gpui::Context<Self>) {
-        self.state = state;
-        cx.notify();
-    }
-
-    fn retry(&mut self, cx: &mut gpui::Context<Self>) {
-        let _ = self.main_app.update(cx, |app, cx| {
-            app.start_cef_component_install(cx);
-        });
-    }
-
-    fn toggle_details(&mut self, cx: &mut gpui::Context<Self>) {
-        self.details_open = !self.details_open;
-        cx.notify();
-    }
-}
-
-/// A small button of the setup window; `primary` is the filled Retry.
-fn cef_component_window_button(
-    id: &'static str,
-    label: &'static str,
-    primary: bool,
-    cx: &mut gpui::Context<GpuiCefComponentWindow>,
-    on_click: fn(&mut GpuiCefComponentWindow, &mut gpui::Context<GpuiCefComponentWindow>),
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .h(px(30.0))
-        .px(px(16.0))
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(rgb(0xffffff).opacity(if primary { 0.22 } else { 0.16 }))
-        .when(primary, |this| {
-            this.bg(rgb(0x377bd8)).hover(|this| this.bg(rgb(0x4389e7)))
-        })
-        .when(!primary, |this| {
-            this.hover(|this| this.bg(rgb(0xffffff).opacity(0.06)))
-        })
-        .cursor_pointer()
-        .text_size(px(12.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(0xffffff).opacity(if primary { 0.94 } else { 0.72 }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|_, _: &MouseDownEvent, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-            }),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(move |this, _: &MouseUpEvent, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-                on_click(this, cx);
-            }),
-        )
-        .child(label)
-}
-
-/// The raw error, small and scrollable so it never pushes the buttons off the window.
-fn cef_component_error_text(text: String, color: impl Into<gpui::Hsla>) -> impl IntoElement {
-    div()
-        .id("ghostex-gpui-cef-component-error")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .rounded(px(6.0))
-        .bg(rgb(0xffffff).opacity(0.04))
-        .px(px(10.0))
-        .py(px(8.0))
-        .text_size(px(10.5))
-        .line_height(px(15.0))
-        .text_color(color.into())
-        .child(text)
-}
-
-impl Render for GpuiCefComponentWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let root = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(rgb(0x17191d))
-            .p(px(28.0))
-            .gap(px(14.0));
-
-        match &self.state {
-            CefComponentWindowState::Installing(component_progress) => {
-                let (detail, progress) = match component_progress.phase {
-                    component_store::ComponentStoreProgressPhase::Checking => {
-                        ("Checking the required runtime…".to_string(), 0.10)
-                    }
-                    component_store::ComponentStoreProgressPhase::Downloading => {
-                        let download_ratio = if component_progress.size_bytes == 0 {
-                            0.0
-                        } else {
-                            component_progress.downloaded_bytes as f32
-                                / component_progress.size_bytes as f32
-                        }
-                        .clamp(0.0, 1.0);
-                        let detail = if component_progress.size_bytes == 0 {
-                            "Downloading the browser runtime…".to_string()
-                        } else {
-                            format!(
-                                "Downloading the browser runtime… {}% · {} of {}",
-                                (download_ratio * 100.0).round() as u32,
-                                cef_component_bytes_label(component_progress.downloaded_bytes),
-                                cef_component_bytes_label(component_progress.size_bytes),
-                            )
-                        };
-                        (detail, 0.10 + download_ratio * 0.50)
-                    }
-                    component_store::ComponentStoreProgressPhase::Verifying => {
-                        ("Verifying the signed download…".to_string(), 0.65)
-                    }
-                    component_store::ComponentStoreProgressPhase::Installing => {
-                        ("Installing the verified runtime…".to_string(), 0.82)
-                    }
-                    component_store::ComponentStoreProgressPhase::Pruning => {
-                        ("Finishing installation…".to_string(), 0.94)
-                    }
-                    component_store::ComponentStoreProgressPhase::Ready => {
-                        ("Starting Ghostex…".to_string(), 1.0)
-                    }
-                };
-                root.child(cef_component_title("Preparing Ghostex"))
-                    .child(cef_component_lead(
-                        "Ghostex uses a shared Chromium runtime. It is downloaded once for this CEF version and reused by future app updates.",
-                    ))
-                    .child(cef_component_note(format!("CEF {}", self.version)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w_full()
-                            .h(px(6.0))
-                            .rounded(px(3.0))
-                            .bg(rgb(0xffffff).opacity(0.08))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(progress))
-                                    .rounded(px(3.0))
-                                    .bg(rgb(0x4f8fe8)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.5))
-                            .line_height(px(17.0))
-                            .text_color(rgb(0xffffff).opacity(0.58))
-                            .child(detail),
-                    )
-            }
-            CefComponentWindowState::Offline { message, checking } => {
-                let details = self
-                    .details_open
-                    .then(|| format!("CEF {}\n{message}", self.version));
-                let status = if *checking {
-                    "Checking the connection…"
-                } else {
-                    "Waiting for a connection…"
-                };
-                let details_open = self.details_open;
-                root.child(cef_component_title("You're offline"))
-                    .child(cef_component_lead(
-                        "Ghostex needs an internet connection once, to download its browser runtime from GitHub. It continues on its own when you're back online.",
-                    ))
-                    .when_some(details, |this, details| {
-                        this.child(cef_component_error_text(
-                            details,
-                            rgb(0xffffff).opacity(0.55),
-                        ))
-                    })
-                    .child(cef_component_buttons(Some(details_open), Some(status), cx))
-            }
-            CefComponentWindowState::Failed(message) => {
-                let message = message.clone();
-                root.child(cef_component_title("Browser runtime setup failed"))
-                    .child(cef_component_lead(
-                        "Ghostex needs its browser runtime before it can start. Retry, and if this keeps happening, report the error below.",
-                    ))
-                    .child(cef_component_note(format!("CEF {}", self.version)))
-                    .child(cef_component_error_text(message, rgb(0xff9da5)))
-                    .child(cef_component_buttons(None, None, cx))
-            }
-        }
-    }
-}
-
-fn cef_component_title(text: &'static str) -> impl IntoElement {
-    div()
-        .flex_none()
-        .text_size(px(21.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(0xffffff).opacity(0.95))
-        .child(text)
-}
-
-fn cef_component_lead(text: &'static str) -> impl IntoElement {
-    div()
-        .flex_none()
-        .text_size(px(12.5))
-        .line_height(px(18.0))
-        .text_color(rgb(0xffffff).opacity(0.62))
-        .child(text)
-}
-
-fn cef_component_note(text: String) -> impl IntoElement {
-    div()
-        .flex_none()
-        .text_size(px(11.0))
-        .text_color(rgb(0xffffff).opacity(0.42))
-        .child(text)
-}
-
-/// Retry, the optional Details toggle and a status line, pinned to the bottom of the window so the
-/// text above can never push them off it.
-fn cef_component_buttons(
-    details_open: Option<bool>,
-    status: Option<&'static str>,
-    cx: &mut gpui::Context<GpuiCefComponentWindow>,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .mt_auto()
-        .items_center()
-        .gap(px(10.0))
-        .child(cef_component_window_button(
-            "ghostex-gpui-cef-component-retry",
-            "Retry",
-            true,
-            cx,
-            GpuiCefComponentWindow::retry,
-        ))
-        .when_some(details_open, |this, open| {
-            this.child(cef_component_window_button(
-                "ghostex-gpui-cef-component-details",
-                if open { "Hide details" } else { "Details" },
-                false,
-                cx,
-                GpuiCefComponentWindow::toggle_details,
-            ))
-        })
-        .when_some(status, |this, status| {
-            this.child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(rgb(0xffffff).opacity(0.5))
-                    .child(status),
-            )
-        })
-}
-
-fn cef_component_bytes_label(bytes: u64) -> String {
-    const MEBIBYTE: f64 = 1024.0 * 1024.0;
-    let mebibytes = bytes as f64 / MEBIBYTE;
-    if mebibytes >= 10.0 {
-        format!("{mebibytes:.0} MB")
-    } else {
-        format!("{mebibytes:.1} MB")
-    }
-}
-
-impl GhostexGpuiApp {
-    /// The Linux bootstrap's start: install the component when it is missing, then launch the
-    /// runtime. The app itself starts CEF through `start_web_runtime` (app/web_runtime_install.rs),
-    /// which never downloads on its own (CDXC:CefRuntime 2026-09-28 in app/helpers/web_runtime.rs).
-    #[allow(dead_code)] // the ghostex-gpui-cef-bootstrap binary (Linux) is the only caller
-    pub(super) fn begin_cef_startup(&mut self, cx: &mut gpui::Context<Self>) {
-        match verified_cef_runtime_readiness() {
-            Ok(CefRuntimeReadiness::Ready) => self.initialize_cef(cx),
-            Ok(CefRuntimeReadiness::InstallRequired { version }) => {
-                self.open_cef_component_window(
-                    CefComponentWindowState::Installing(CefComponentProgress::checking()),
-                    version,
-                    cx,
-                );
-                self.start_cef_component_install(cx);
-            }
-            Err(problem) => {
-                self.open_cef_component_window(
-                    CefComponentWindowState::Failed(problem.detail),
-                    expected_cef_component_version(),
-                    cx,
-                );
-            }
-        }
-    }
-
-    #[allow(dead_code)] // the ghostex-gpui-cef-bootstrap binary (Linux) is the only caller
-    fn open_cef_component_window(
-        &mut self,
-        state: CefComponentWindowState,
-        version: String,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if let Some(handle) = self.cef_component_window {
-            if handle
-                .update(cx, |view, window, cx| {
-                    view.version.clone_from(&version);
-                    view.set_state(state.clone(), cx);
-                    window.activate_window();
-                    window.refresh();
-                })
-                .is_ok()
-            {
-                return;
-            }
-            self.cef_component_window = None;
-        }
-
-        let window_size = size(
-            px(CEF_COMPONENT_WINDOW_WIDTH),
-            px(CEF_COMPONENT_WINDOW_HEIGHT),
-        );
-        let options = WindowOptions {
-            /*
-            This window only ever opens in the ghostex-gpui-cef-bootstrap
-            process, which installs CEF before the real app exists. There is no
-            main window to center against there, so it centers on the primary
-            display.
-            */
-            window_bounds: Some(WindowBounds::Windowed(gpui::Bounds::centered(
-                None,
-                window_size,
-                cx,
-            ))),
-            app_id: gpui_platform_window_app_id(),
-            focus: true,
-            icon: gpui_platform_window_icon(),
-            show: true,
-            is_resizable: false,
-            titlebar: Some(gpui::TitlebarOptions {
-                title: Some("Ghostex Setup".into()),
-                appears_transparent: false,
-                traffic_light_position: None,
-            }),
-            ..Default::default()
-        };
-        let main_app = cx.weak_entity();
-        self.cef_component_window = cx
-            .open_window(options, move |window, cx| {
-                window.activate_window();
-                GpuiCefComponentWindow::new(main_app, state, version, cx)
-            })
-            .ok();
-    }
-
-    #[allow(dead_code)] // used by the ghostex-gpui-cef-bootstrap binary, which #[path]-includes this module
-    pub(super) fn show_cef_startup_failure(
-        &mut self,
-        message: String,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.open_cef_component_window(
-            CefComponentWindowState::Failed(message),
-            expected_cef_component_version(),
-            cx,
-        );
-    }
-
-    #[allow(dead_code)] // the ghostex-gpui-cef-bootstrap binary (Linux) is the only caller
-    fn start_cef_component_install(&mut self, cx: &mut gpui::Context<Self>) {
-        self.start_cef_component_install_attempt(None, cx);
-    }
-
-    /// `offline_attempt` is set for the automatic retries while offline (`offline_retry_delay`):
-    /// they keep the offline view, saying it checks the connection, until a download really starts,
-    /// and never activate the window. Retry (`None`) starts over and shows the progress at once.
-    fn start_cef_component_install_attempt(
-        &mut self,
-        offline_attempt: Option<u32>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.cef_component_install_generation =
-            self.cef_component_install_generation.wrapping_add(1);
-        let generation = self.cef_component_install_generation;
-        if offline_attempt.is_some() {
-            self.update_cef_component_window_quietly(
-                |state| {
-                    if let CefComponentWindowState::Offline { checking, .. } = state {
-                        *checking = true;
-                    }
-                },
-                cx,
-            );
-        } else {
-            self.open_cef_component_window(
-                CefComponentWindowState::Installing(CefComponentProgress::checking()),
-                expected_cef_component_version(),
-                cx,
-            );
-        }
-
-        let (progress_tx, mut progress_rx) = mpsc::unbounded::<CefComponentProgress>();
-        cx.spawn(async move |this, cx| {
-            while let Some(progress) = progress_rx.next().await {
-                let _ = this.update(cx, |this, cx| {
-                    if this.cef_component_install_generation != generation {
-                        return;
-                    }
-                    // The store reports Downloading before the request is made, so a retry
-                    // that is still offline would flash the progress view every time.
-                    if offline_attempt.is_some() && !cef_component_download_started(&progress) {
-                        return;
-                    }
-                    this.update_cef_component_window_quietly(
-                        |state| *state = CefComponentWindowState::Installing(progress),
-                        cx,
-                    );
-                });
-            }
-        })
-        .detach();
-
-        let background = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let result = background
-                .spawn(async move { install_and_verify_cef_component(progress_tx) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.cef_component_install_generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(()) => {
-                        configure_cef_framework_path_for_process();
-                        if let Some(handle) = this.cef_component_window.take() {
-                            let _ = handle.update(cx, |_, window, _| window.remove_window());
-                        }
-                        this.initialize_cef(cx);
-                    }
-                    Err(message) => {
-                        let state = CefComponentWindowState::for_failure(message);
-                        let offline = matches!(state, CefComponentWindowState::Offline { .. });
-                        if this.cef_component_window.is_some() {
-                            this.update_cef_component_window_quietly(
-                                |current| *current = state,
-                                cx,
-                            );
-                        } else {
-                            this.open_cef_component_window(
-                                state,
-                                expected_cef_component_version(),
-                                cx,
-                            );
-                        }
-                        if offline {
-                            this.schedule_offline_retry(
-                                generation,
-                                offline_attempt.map_or(0, |attempt| attempt.saturating_add(1)),
-                                cx,
-                            );
-                        }
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// The next automatic retry, unless Retry or another attempt started in the meantime.
-    fn schedule_offline_retry(
-        &mut self,
-        generation: u64,
-        attempt: u32,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(offline_retry_delay(attempt))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.cef_component_install_generation == generation {
-                    this.start_cef_component_install_attempt(Some(attempt), cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Changes what the setup window shows without raising or focusing it.
-    fn update_cef_component_window_quietly(
-        &mut self,
-        change: impl FnOnce(&mut CefComponentWindowState),
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if let Some(handle) = self.cef_component_window {
-            let _ = handle.update(cx, |view, window, cx| {
-                let mut state = view.state.clone();
-                change(&mut state);
-                view.set_state(state, cx);
-                window.refresh();
-            });
-        }
-    }
-}
 
 /// Why a runtime on disk cannot be started: what kind of problem it is (which picks the plain
 /// sentence the web views show, app/helpers/web_runtime.rs) and the exact reason, shown only
 /// behind Details.
 #[derive(Debug)]
 pub(crate) struct CefRuntimeProblem {
-    #[allow(dead_code)]
-    // read by the app's web views, not by the ghostex-gpui-cef-bootstrap binary
     pub(crate) kind: CefRuntimeProblemKind,
     pub(crate) detail: String,
 }
@@ -644,7 +53,7 @@ impl From<CefRuntimeProblem> for String {
 pub(crate) enum CefRuntimeReadiness {
     Ready,
     InstallRequired {
-        #[allow(dead_code)] // read by the Linux bootstrap's "Preparing Ghostex" window
+        #[allow(dead_code)] // only the runtime-choice tests read it
         version: String,
     },
 }
@@ -668,6 +77,13 @@ pub(crate) fn configure_cef_framework_path_for_process() -> bool {
         })
         .or_else(installed_cef_component_dir);
     let found = runtime_dir.is_some();
+    #[cfg(target_os = "linux")]
+    {
+        *LINUX_CEF_RUNTIME_DIR
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = runtime_dir;
+    }
+    #[cfg(not(target_os = "linux"))]
     unsafe {
         if let Some(runtime_dir) = runtime_dir {
             env::set_var(CEF_RUNTIME_DIR_ENV, &runtime_dir);
@@ -683,6 +99,36 @@ pub(crate) fn configure_cef_framework_path_for_process() -> bool {
         }
     }
     found
+}
+
+/// The runtime folder a Linux process chose (`configure_cef_framework_path_for_process`).
+///
+/// CDXC:CefRuntime 2026-12-03 WHY:
+/// Linux installs the runtime while Ghostex runs and then chooses it again, long after other threads started, and changing the process environment then is not thread safe. So the folder lives here, and CEF's helper processes get it as their `--ghostex-cef-dir` switch (cef/shell/lifecycle.rs, `on_before_child_process_launch`) instead of through `GHOSTEX_CEF_DIR`.
+#[cfg(target_os = "linux")]
+static LINUX_CEF_RUNTIME_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The CEF runtime folder this process is pointed at.
+pub(crate) fn cef_runtime_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    return LINUX_CEF_RUNTIME_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    #[cfg(not(target_os = "linux"))]
+    env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from)
+}
+
+/// Whether this Linux build seals a CEF component (every release package): then only the
+/// component store's verified copy is used, never a folder beside the app or `GHOSTEX_CEF_DIR`.
+/// A sealed manifest that cannot be read counts as sealed.
+#[cfg(target_os = "linux")]
+fn linux_cef_component_sealed() -> bool {
+    static SEALED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SEALED.get_or_init(|| match on_demand_component_store() {
+        Ok(store) => store.is_some_and(|store| store.component(CEF_COMPONENT).is_some()),
+        Err(_) => true,
+    })
 }
 
 /// The folder `GHOSTEX_CEF_DIR` names, unless it is another Ghostex version's runtime.
@@ -774,7 +220,6 @@ pub(crate) fn restore_cef_runtime_folder(
 /// A runtime folder's name for the log, which drops every value that looks like a path: the
 /// version folder and platform of a component the store installed ("158.0.6-… windows-x64"),
 /// otherwise the folder's own name. Never the user's folders above it.
-#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
 pub(crate) fn cef_runtime_folder_log_name(runtime_dir: &Path) -> String {
     let name = |path: &Path| {
         path.file_name()
@@ -792,12 +237,9 @@ pub(crate) fn cef_runtime_folder_log_name(runtime_dir: &Path) -> String {
 /// Whether `path` is inside the runtime folder this process is pointed at. The loader reports a
 /// path its own way (letter case, a `\\?\` prefix), so both are compared as the file system has
 /// them.
-#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
 pub(crate) fn path_is_in_cef_runtime_folder(path: &Path) -> bool {
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    env::var_os(CEF_RUNTIME_DIR_ENV)
-        .map(PathBuf::from)
-        .is_some_and(|folder| real(path).starts_with(real(&folder)))
+    cef_runtime_dir().is_some_and(|folder| real(path).starts_with(real(&folder)))
 }
 
 /// An install or start error as the log can keep it. The log drops any text with a path in it or
@@ -807,11 +249,10 @@ pub(crate) fn path_is_in_cef_runtime_folder(path: &Path) -> bool {
 ///
 /// CDXC:CefRuntime 2026-11-30 WHY:
 /// GitHub #889: the first Windows run of the new log lines printed "[redacted]" for the error and both folders, which left nothing to diagnose from.
-#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
 pub(crate) fn cef_runtime_log_text(text: &str) -> String {
     let mut text = text.to_string();
     let folders = [
-        env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from),
+        cef_runtime_dir(),
         component_store::component_store_root().ok(),
     ];
     for folder in folders.into_iter().flatten() {
@@ -845,10 +286,8 @@ pub(crate) fn cef_runtime_log_text(text: &str) -> String {
 
 /// Whether the runtime this process is pointed at is the component Ghostex downloaded, which it
 /// can download again: not one carried beside the app, and not a folder a developer named.
-#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
 pub(crate) fn cef_runtime_is_downloaded_component() -> bool {
-    env::var_os(CEF_RUNTIME_DIR_ENV)
-        .map(PathBuf::from)
+    cef_runtime_dir()
         .is_some_and(|runtime_dir| component_store::read_install_marker(&runtime_dir).is_some())
 }
 
@@ -861,28 +300,6 @@ fn installed_cef_component_dir() -> Option<PathBuf> {
     }
     let installed = store.query_current(CEF_COMPONENT).ok()?;
     installed.installed.then_some(installed.path)
-}
-
-/// Whether this build's CEF is missing from the component store while an older version the user
-/// installed is there: an app update sealed a new CEF, so the runtime updates rather than waiting
-/// for the user to install it again (app/cef_deferred_startup.rs).
-pub(crate) fn older_cef_component_installed() -> bool {
-    let Some(store) = on_demand_component_store().ok().flatten() else {
-        return false;
-    };
-    let Some(component) = store.component(CEF_COMPONENT) else {
-        return false;
-    };
-    if component.component_version != expected_cef_component_version() {
-        return false;
-    }
-    let Ok(current) = store.query_current(CEF_COMPONENT) else {
-        return false;
-    };
-    !current.installed
-        && store
-            .previous_install_for_platform(CEF_COMPONENT, &current.platform)
-            .is_some()
 }
 
 pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, CefRuntimeProblem> {
@@ -938,45 +355,12 @@ fn component_cef_runtime_readiness() -> Result<CefRuntimeReadiness, CefRuntimePr
     Ok(CefRuntimeReadiness::Ready)
 }
 
-fn install_and_verify_cef_component(
-    progress_tx: mpsc::UnboundedSender<CefComponentProgress>,
-) -> Result<(), String> {
-    let store = on_demand_component_store()?
-        .ok_or_else(|| "The sealed CEF component manifest is unavailable.".to_string())?;
-    let component = store.component(CEF_COMPONENT).ok_or_else(|| {
-        "The sealed manifest does not define the required CEF component.".to_string()
-    })?;
-    let expected_version = expected_cef_component_version();
-    if component.component_version != expected_version {
-        return Err(format!(
-            "The sealed CEF component version {} does not match this app's required version {expected_version}.",
-            component.component_version
-        ));
-    }
-
-    let current = store.query_current(CEF_COMPONENT)?;
-    if current.installed && verify_cef_runtime_dir(&current.path).is_err() {
-        store.uninstall(CEF_COMPONENT, &current.version)?;
-    }
-
-    let mut report_progress = |progress: component_store::ComponentStoreProgress| {
-        let _ = progress_tx.unbounded_send(CefComponentProgress {
-            downloaded_bytes: progress.downloaded_bytes,
-            phase: progress.phase,
-            size_bytes: progress.size_bytes,
-        });
-    };
-    let installed = store.install(CEF_COMPONENT, &mut report_progress)?;
-    verify_cef_runtime_dir(&installed.path).map_err(String::from)
-}
-
 /// Installs the CEF component for the app's Install / Reinstall (web views and Plugins). A plain
 /// install keeps a current copy that still verifies and replaces a broken one; `reinstall` always
 /// downloads a fresh copy.
-#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
 pub(crate) fn install_and_verify_cef_component_phases(
     reinstall: bool,
-    progress_tx: mpsc::UnboundedSender<component_store::ComponentStoreProgressPhase>,
+    progress_tx: mpsc::UnboundedSender<component_store::ComponentStoreProgress>,
 ) -> Result<(), String> {
     let store = on_demand_component_store()?.ok_or_else(|| {
         "This build has no sealed component manifest, so the web runtime cannot be downloaded."
@@ -997,7 +381,7 @@ pub(crate) fn install_and_verify_cef_component_phases(
         store.uninstall(CEF_COMPONENT, &current.version)?;
     }
     let mut report_progress = |progress: component_store::ComponentStoreProgress| {
-        let _ = progress_tx.unbounded_send(progress.phase);
+        let _ = progress_tx.unbounded_send(progress);
     };
     let installed = store.install(CEF_COMPONENT, &mut report_progress)?;
     verify_cef_runtime_dir(&installed.path).map_err(String::from)
@@ -1005,7 +389,6 @@ pub(crate) fn install_and_verify_cef_component_phases(
 
 /// Removes the component store's copy of the CEF component. A runtime bundled next to the app
 /// (development builds, Linux packages) is not a component and stays.
-#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
 pub(crate) fn uninstall_cef_component() -> Result<bool, String> {
     let store = on_demand_component_store()?.ok_or_else(|| {
         "This build has no sealed component manifest, so the web runtime is not a removable component."
@@ -1020,11 +403,12 @@ pub(crate) fn uninstall_cef_component() -> Result<bool, String> {
 
 /// Whether this app carries its own CEF runtime next to the executable (development builds and
 /// bundles made without on-demand components), which Uninstall cannot remove.
-#[allow(dead_code)] // not used by the ghostex-gpui-cef-bootstrap binary
 pub(crate) fn cef_runtime_is_bundled() -> bool {
     #[cfg(target_os = "linux")]
-    return bundled_cef_runtime_dir()
-        .is_some_and(|dir| cef_runtime_folder_matches_build(&dir, expected_cef_version()).is_ok());
+    return !linux_cef_component_sealed()
+        && bundled_cef_runtime_dir().is_some_and(|dir| {
+            cef_runtime_folder_matches_build(&dir, expected_cef_version()).is_ok()
+        });
     #[cfg(not(target_os = "linux"))]
     bundled_cef_runtime_dir().is_some()
 }
@@ -1043,7 +427,7 @@ enum LinuxCefRuntimeSource {
 /// against, and why each folder before it was skipped.
 ///
 /// CDXC:CefRuntime 2026-10-27 WHY:
-/// Linux links libcef.so at load time, and the bootstrap puts the chosen folder on `LD_LIBRARY_PATH`, so whatever folder wins here is the libcef the runtime runs. Any libcef.so beside the executable used to win with no version check, ahead of the component store; a CEF 154 payload left in /opt/ghostex by an older flat install then aborted every launch of 10.36.0 (CEF 156) with SIGTRAP (GitHub #339). A folder outside the component store is now used only when its libcef.so is this build's exact CEF (read without loading it, `cef_library_version.rs`); any other is skipped, so release builds fall through to the sealed component, and a build without one reports the mismatch. Component folders are named by their version and checked by digest, so they are not read again.
+/// Linux loads libcef.so from the folder that wins here (cef/linux_libcef_loader.rs, by full path through `GHOSTEX_CEF_DIR`), so that is the libcef the runtime runs. Any libcef.so beside the executable used to win with no version check, ahead of the component store; a CEF 154 payload left in /opt/ghostex by an older flat install then aborted every launch of 10.36.0 (CEF 156) with SIGTRAP (GitHub #339). A folder outside the component store is now used only when its libcef.so is this build's exact CEF (read without loading it, `cef_library_version.rs`); any other is skipped, so release builds fall through to the sealed component, and a build without one reports the mismatch. Component folders are named by their version and checked by digest, so they are not read again.
 #[cfg(any(target_os = "linux", test))]
 fn linux_cef_runtime_source(
     candidates: impl IntoIterator<Item = PathBuf>,
@@ -1072,14 +456,23 @@ fn linux_cef_runtime_source(
     )
 }
 
-/// `linux_cef_runtime_source` for this process: the folder beside the executable, then
+/// `linux_cef_runtime_source` for this process: in a build that seals a CEF component, always the
+/// component; otherwise (development builds) the folder beside the executable, then an absolute
 /// `GHOSTEX_CEF_DIR`. Each skipped folder is reported on stderr once per process.
+///
+/// CDXC:CefRuntime 2026-12-03 WHY:
+/// Release packages download a signed, digest-checked CEF into the component store. A libcef.so left beside the app or named by an inherited `GHOSTEX_CEF_DIR` carries no such check, so a package with a sealed CEF never loads one; folders are only for development builds, which have no component.
 #[cfg(target_os = "linux")]
 fn linux_cef_runtime_source_for_process() -> (LinuxCefRuntimeSource, Vec<String>) {
     static REPORTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let candidates = bundled_cef_runtime_dir()
-        .into_iter()
-        .chain(env::var_os(CEF_RUNTIME_DIR_ENV).map(PathBuf::from));
+    if linux_cef_component_sealed() {
+        return (LinuxCefRuntimeSource::Component, Vec::new());
+    }
+    let candidates = bundled_cef_runtime_dir().into_iter().chain(
+        env::var_os(CEF_RUNTIME_DIR_ENV)
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute()),
+    );
     let (source, skipped) = linux_cef_runtime_source(candidates, expected_cef_version());
     if let Ok(mut reported) = REPORTED.lock() {
         for reason in &skipped {
@@ -1287,67 +680,6 @@ fn expected_cef_component_version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_download_without_a_connection_shows_the_offline_state() {
-        let offline = "Could not download component asset from https://github.com/maddada/ghostex-components/releases/download/cef-x/cef-x-linux-x64.tar.gz: HTTPS request failed (no connection): io: failed to lookup address information: Temporary failure in name resolution";
-        assert!(matches!(
-            CefComponentWindowState::for_failure(offline.to_string()),
-            CefComponentWindowState::Offline {
-                checking: false,
-                ..
-            }
-        ));
-        for failure in [
-            "Could not download component asset from https://github.com/x: HTTPS request failed: http status: 404",
-            "Component download write failed: No space left on device (os error 28)",
-            "Downloaded component asset failed SHA-256 verification against the app's sealed manifest",
-            "The sealed CEF component manifest is unavailable.",
-        ] {
-            assert!(
-                matches!(
-                    CefComponentWindowState::for_failure(failure.to_string()),
-                    CefComponentWindowState::Failed(_)
-                ),
-                "{failure}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_quiet_retry_shows_progress_only_once_bytes_arrive() {
-        let progress = |phase, downloaded_bytes| CefComponentProgress {
-            downloaded_bytes,
-            phase,
-            size_bytes: 150 << 20,
-        };
-        use component_store::ComponentStoreProgressPhase as Phase;
-        assert!(!cef_component_download_started(&progress(
-            Phase::Checking,
-            0
-        )));
-        assert!(!cef_component_download_started(&progress(
-            Phase::Downloading,
-            0
-        )));
-        assert!(cef_component_download_started(&progress(
-            Phase::Downloading,
-            64 << 10
-        )));
-        assert!(cef_component_download_started(&progress(
-            Phase::Verifying,
-            0
-        )));
-    }
-
-    #[test]
-    fn offline_retries_back_off_to_once_a_minute() {
-        let delays: Vec<u64> = (0..8)
-            .map(|attempt| offline_retry_delay(attempt).as_secs())
-            .collect();
-        assert_eq!(delays, [5, 10, 20, 40, 60, 60, 60, 60]);
-        assert_eq!(offline_retry_delay(u32::MAX).as_secs(), 60);
-    }
 
     const BUILD_CEF: &str = "158.0.6+g23f1736+chromium-158.0.8127.89";
     const OLD_CEF: &str = "154.0.26+ge72305f+chromium-154.0.8037.58";

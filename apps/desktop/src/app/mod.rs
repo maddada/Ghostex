@@ -59,6 +59,7 @@ pub(crate) mod coordinator_details_modal_lifecycle;
 pub(crate) mod crash_report_modal_lifecycle;
 pub(crate) mod create_linear_ticket_modal_lifecycle;
 pub(crate) mod create_worktree_modal_lifecycle;
+mod cursor_retired_note;
 pub(crate) mod custom_link_modal_lifecycle;
 pub(crate) mod custom_links;
 /// Whether the Delayed Send and Close After Done Staff picks are on (CDXC:DelayedSend 2026-11-28).
@@ -70,6 +71,7 @@ pub(crate) mod delete_worktree_modal_lifecycle;
 pub(crate) mod display_scale_offer;
 pub(crate) mod docs_annotation_feedback;
 pub(crate) mod drag_resize;
+pub(crate) mod easy_connect_helper_notice_lifecycle;
 pub(crate) mod export_transcript_modal_lifecycle;
 pub(crate) mod feedback_modal_lifecycle;
 pub(crate) mod find_prompts_modal_lifecycle;

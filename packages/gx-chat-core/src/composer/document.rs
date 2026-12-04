@@ -111,7 +111,10 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         note: composer.actions.note && state.session.agent_session_id.is_some(),
         stash: composer.actions.stash,
         attach: composer.actions.attach,
-        terminal: composer.actions.terminal,
+        // On a Native chat the terminal control is Switch to Terminal-based, which Regular leaves
+        // out (extras/native_switch.rs).
+        terminal: composer.actions.terminal
+            && !crate::extras::native_switch::switch_to_terminal_based_hidden(state),
         files: state.session.agent_session_id.is_some(),
     };
     into.composer_chrome = composer
@@ -165,6 +168,13 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     if crate::extras::collab::is_guest(state) {
         into.composer_placeholder = "Write a message".to_string();
     }
+    // Only over the box's usual hint: a held box, a question or a guest's box keeps its words.
+    into.composer_next_message = matches!(
+        into.composer_placeholder.as_str(),
+        DESKTOP_COMPOSER_PLACEHOLDER | TOUCH_COMPOSER_PLACEHOLDER
+    )
+    .then(|| crate::composer::next_message::suggestion(state))
+    .flatten();
 
     into.history_active = composer.history.is_active();
     into.pending_attachments = box_pending;

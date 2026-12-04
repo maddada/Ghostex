@@ -151,6 +151,10 @@ pub struct Document {
     pub attaching_messages: Vec<crate::composer::attaching::AttachingMessage>,
     pub draft: Draft,
     pub composer_placeholder: String,
+    /// The suggested next message the empty chat box shows as faint text, Tab to use it
+    /// (`composer/next_message.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composer_next_message: Option<String>,
     /// The chat box's text holds a key or a piece of one, so its draft is not saved to gxserver
     /// and does not follow to other devices (`composer::draft_sync::keeps_out_of_drafts`): the
     /// chat box says so in a small note.

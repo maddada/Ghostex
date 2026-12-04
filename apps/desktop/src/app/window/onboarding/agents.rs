@@ -433,7 +433,7 @@ impl GpuiOnboardingWindow {
         );
         out.push(
             sub(s, 48.0, 212.0, 720.0, 16.0, false)
-                .child("Ghostex finds the agents already installed, installs the ones you are missing, and asks which one should be your default.")
+                .child(ghostex_i18n::tr("Ghostex finds the agents already installed, installs the ones you are missing, and asks which one should be your default."))
                 .into_any_element(),
         );
         let mut list = abs(s, 48.0, 264.0, Some(706.0), Some(228.0))
@@ -576,7 +576,7 @@ impl GpuiOnboardingWindow {
                             .flex()
                             .items_center()
                             .gap(s.px(8.0))
-                            .child(nm(s, 17.0, 500.0).child("Other agents"))
+                            .child(nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Other agents")))
                             .when(!other_missing.is_empty(), |row| {
                                 row.child(crate::app::element::count_badge_sized(
                                     other_missing.len().to_string(),
@@ -650,7 +650,7 @@ impl GpuiOnboardingWindow {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(nm(s, 17.0, 500.0).child("Ghostex integration"))
+                .child(nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Ghostex integration")))
                 .child(ss(s, 12.5).child(integration_detail)),
         )
         .when(connected && !installed.is_empty(), |this| {

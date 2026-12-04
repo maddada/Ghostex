@@ -33,6 +33,7 @@ mod claude_flagged;
 mod claude_removal;
 mod cli_default;
 pub(crate) mod command_check;
+pub(crate) mod custom_command;
 mod driver_claude;
 mod driver_codex;
 pub(crate) mod driver_cursor;
