@@ -317,15 +317,15 @@ impl UsageWindowRoot {
             .child(div().flex_1())
             .child(segment(
                 vec![
+                    ("Limits", metric == Metric::Limits, "usage-metric-limits"),
                     ("Cost", metric == Metric::Cost, "usage-metric-cost"),
                     ("Tokens", metric == Metric::Tokens, "usage-metric-tokens"),
-                    ("Limits", metric == Metric::Limits, "usage-metric-limits"),
                 ],
                 p,
                 false,
                 cx,
                 |this, index, cx| {
-                    let metric = [Metric::Cost, Metric::Tokens, Metric::Limits][index];
+                    let metric = [Metric::Limits, Metric::Cost, Metric::Tokens][index];
                     this.set_metric(metric, cx);
                 },
             ))

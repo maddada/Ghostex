@@ -9117,7 +9117,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
   default); the same opens and closes it, and so do Escape, another page from the
   rail, showing the sidebar or opening a session. Pick Today (by hour), 7, 30 or 90 days
-  on the left, and Cost, Tokens or Limits at the top (keys C, T and L). Cost is what the same tokens would cost at
+  on the left, and Limits, Cost or Tokens at the top (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
   the public API prices, also on a subscription. It shows the total and sessions,
   a row per agent and per computer, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
