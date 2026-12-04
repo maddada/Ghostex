@@ -243,6 +243,10 @@ pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
                 tokenizer.map.add(enter + 1, exit - enter, vec![]);
                 // Remove old Paragraph:Enter.
                 tokenizer.map.add(exit + 3, 1, vec![]);
+                // Ghostex patch (see `GHOSTEX-PATCH.md`): rename it too: edits apply only after this loop, and a later
+                // underline looking back for its paragraph’s start must find
+                // the new start (`enter`), not this removed event.
+                tokenizer.events[exit + 3].name = Name::Data;
             } else {
                 // Swap type.
                 tokenizer.events[enter].name = Name::Paragraph;

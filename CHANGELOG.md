@@ -13,6 +13,7 @@
 - **Linux: smaller downloads, and Easy Connect is more secure:** the packages are about 15 MB smaller, with no separate setup program. Ghostex downloads its own checked Easy Connect helper when you first use Easy Connect. If that gives Easy Connect a new address, a one-time notice lists your devices with Reconnect for each.
 - **Moving the mouse over a terminal app no longer redraws the terminal when nothing changed,** so apps that track the mouse use less CPU, thanks to @ghulammuzz.
 - **Typing into a chat that sat idle no longer loses the first letters:** the chat box keeps every key, and the agent starts again when you send.
+- **Ghostex no longer closes on some chat messages:** a message with a code block left open inside a list, a dash-underlined heading followed by `---` lines, or (when read aloud) a `---` at the very top could close the app a few seconds after opening (GitHub #1161). These now show normally, and a message the Markdown reader still can't handle shows as plain text instead of closing Ghostex.
 - **Live pages always show your artwork or wallpaper behind them:** a page that colours itself no longer covers the top of its window and leaves the artwork below. Colours stay on its cards and panels, and the page check tells agents.
 
 ## 12.9.0 - 2026-12-03

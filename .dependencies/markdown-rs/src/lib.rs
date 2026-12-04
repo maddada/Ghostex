@@ -34,9 +34,12 @@
 )]
 
 extern crate alloc;
+// Ghostex patch (see `GHOSTEX-PATCH.md`): `ghostex_guard` catches panics.
+extern crate std;
 mod configuration;
 mod construct;
 mod event;
+mod ghostex_guard;
 mod parser;
 mod resolve;
 mod state;
@@ -70,6 +73,9 @@ pub use util::mdx::{
 };
 
 pub use configuration::{CompileOptions, Constructs, Options, ParseOptions};
+
+// Ghostex patch (see `GHOSTEX-PATCH.md`).
+pub use ghostex_guard::panicking_inside_parse;
 
 use alloc::string::String;
 
@@ -126,12 +132,16 @@ pub fn to_html(value: &str) -> String {
 /// # }
 /// ```
 pub fn to_html_with_options(value: &str, options: &Options) -> Result<String, message::Message> {
-    let (events, parse_state) = parser::parse(value, &options.parse)?;
-    Ok(to_html::compile(
-        &events,
-        parse_state.bytes,
-        &options.compile,
-    ))
+    // Ghostex patch (see `GHOSTEX-PATCH.md`): a panic gives the text as one paragraph.
+    ghostex_guard::guard(|| {
+        let (events, parse_state) = parser::parse(value, &options.parse)?;
+        Ok(to_html::compile(
+            &events,
+            parse_state.bytes,
+            &options.compile,
+        ))
+    })
+    .unwrap_or_else(|| Ok(ghostex_guard::plain_html(value)))
 }
 
 /// Turn markdown into a syntax tree.
@@ -158,7 +168,11 @@ pub fn to_html_with_options(value: &str, options: &Options) -> Result<String, me
 /// # }
 /// ```
 pub fn to_mdast(value: &str, options: &ParseOptions) -> Result<mdast::Node, message::Message> {
-    let (events, parse_state) = parser::parse(value, options)?;
-    let node = to_mdast::compile(&events, parse_state.bytes)?;
-    Ok(node)
+    // Ghostex patch (see `GHOSTEX-PATCH.md`): a panic gives the text as one paragraph.
+    ghostex_guard::guard(|| {
+        let (events, parse_state) = parser::parse(value, options)?;
+        let node = to_mdast::compile(&events, parse_state.bytes)?;
+        Ok(node)
+    })
+    .unwrap_or_else(|| Ok(ghostex_guard::plain_tree(value)))
 }

@@ -29,6 +29,8 @@ ratex-svg = { version = "0.1.16", default-features = false, features = ["embed-f
 serde_json = "1"
 
 [patch.crates-io]
+# The chat's Markdown parser with its crash fixes (.dependencies/markdown-rs/GHOSTEX-PATCH.md).
+markdown = { path = "../../.dependencies/markdown-rs" }
 # No wasm-bindgen in the core: see stubs/system-fonts/Cargo.toml.
 system-fonts = { path = "stubs/system-fonts" }
 

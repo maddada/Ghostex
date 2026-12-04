@@ -176,6 +176,12 @@ struct Progress {
     current: Option<u8>,
     /// Current place in the file.
     point: Point,
+    /// Start of the current line.
+    ///
+    /// Ghostex patch (see `GHOSTEX-PATCH.md`): restored too: an attempt that runs across line endings (such as
+    /// frontmatter without a closing fence) would otherwise leave exits made
+    /// right after a line ending pointing at a later line.
+    line_start: Point,
 }
 
 /// A lot of shared fields used to tokenize things.
@@ -477,6 +483,17 @@ impl<'a> Tokenizer<'a> {
                     self.point.line += 1;
                     self.point.column = 1;
 
+                    // Ghostex patch (see `GHOSTEX-PATCH.md`): lines that never got a skip (the document tokenizer
+                    // defines none) keep a no-op jump, so that this line’s
+                    // start lands in its own slot.
+                    // Before, the start of line 2 went into the slot of line
+                    // 1, and so on: harmless when reading forward, but when
+                    // an attempt across lines failed (frontmatter without a
+                    // closing fence), reading line 2 again jumped to line 3.
+                    while self.column_start.len() < self.point.line - self.first_line {
+                        self.column_start.push((0, 0));
+                    }
+
                     if self.point.line - self.first_line + 1 > self.column_start.len() {
                         self.column_start.push((self.point.index, self.point.vs));
                     }
@@ -561,6 +578,7 @@ impl<'a> Tokenizer<'a> {
             previous: self.previous,
             current: self.current,
             point: self.point.clone(),
+            line_start: self.line_start.clone(),
             events_len: self.events.len(),
             stack_len: self.stack.len(),
         }
@@ -571,6 +589,7 @@ impl<'a> Tokenizer<'a> {
         self.previous = previous.previous;
         self.current = previous.current;
         self.point = previous.point;
+        self.line_start = previous.line_start;
         debug_assert!(
             self.events.len() >= previous.events_len,
             "expected to restore less events than before"

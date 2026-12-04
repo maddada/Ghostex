@@ -59,7 +59,7 @@
 //! [commonmark_block]: https://spec.commonmark.org/0.31/#phase-1-block-structure
 
 use crate::construct::partial_space_or_tab::space_or_tab_min_max;
-use crate::event::{Kind, Name};
+use crate::event::{Event, Kind, Name};
 use crate::resolve::Name as ResolveName;
 use crate::state::{Name as StateName, State};
 use crate::subtokenize::Subresult;
@@ -383,7 +383,7 @@ pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
 
         if event.name == Name::ListItem {
             if event.kind == Kind::Enter {
-                let end = skip::opt(&tokenizer.events, index, &[Name::ListItem]) - 1;
+                let end = list_item_exit(&tokenizer.events, index);
                 let marker = skip::to(&tokenizer.events, index, &[Name::ListItemMarker]);
                 // Guaranteed to be a valid ASCII byte.
                 let marker = tokenizer.parse_state.bytes[tokenizer.events[marker].point.index];
@@ -471,4 +471,34 @@ pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
 
     tokenizer.map.consume(&mut tokenizer.events);
     None
+}
+
+/// Index of the exit event matching the list item entered at `enter`.
+///
+/// Ghostex patch (see `GHOSTEX-PATCH.md`):
+/// `skip::opt(events, enter, &[Name::ListItem])` skips every *adjacent* list
+/// item, not only this one.
+/// Items are usually split by a line ending, but when an unclosed fenced code
+/// (or math, or HTML) consumes that line ending, two items touch, so this
+/// item would claim to end where the next one does, and lists of different
+/// kinds (`1.` and `-`) would be closed in the wrong order.
+fn list_item_exit(events: &[Event], enter: usize) -> usize {
+    let mut depth = 0usize;
+    let mut index = enter;
+
+    while index < events.len() {
+        if events[index].kind == Kind::Enter {
+            depth += 1;
+        } else {
+            depth -= 1;
+
+            if depth == 0 {
+                return index;
+            }
+        }
+
+        index += 1;
+    }
+
+    events.len() - 1
 }
