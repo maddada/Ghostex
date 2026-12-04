@@ -10,7 +10,7 @@ use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, resolve_local_gxserver_target, CliError,
     CliResult,
 };
-use crate::ghostex_cli::{visual_page_check, visual_page_fill, visual_page_media};
+use crate::ghostex_cli::{visual_page_check, visual_page_media};
 use crate::visual_pages::{
     is_current_layout, page_too_large, prepare_page, PAGE_VERSION_META_TAG,
     PUBLISH_VISUAL_PAGE_ENDPOINT, VISUAL_PAGE_MAX_BYTES,
@@ -123,7 +123,7 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         awaits_seen,
     );
     let hint = old_layout_hint(page.current_layout);
-    let visual_page_check::ShowFindings { phone, picks } =
+    let visual_page_check::ShowFindings { phone, picks, fill } =
         if parsed.flags.contains("no-check") || computer.is_some() {
             visual_page_check::ShowFindings::default()
         } else {
@@ -134,11 +134,6 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         Vec::new()
     } else {
         visual_page_media::page_warnings(&path)
-    };
-    let fill = if parsed.flags.contains("no-check") || computer.is_some() {
-        Vec::new()
-    } else {
-        visual_page_fill::page_warnings(&path)
     };
     if parsed.flags.truthy("json") {
         let hint = hint

@@ -62,7 +62,7 @@ macro_rules! light_tokens {
 /// CDXC:SessionChat 2026-11-05 DECISION:
 /// User: "pls make the bg of the actual body of the inline htmls not show this gray when i overscroll on macos". In the desktop's page window, scrolling past the top or bottom pulled the page away and showed a grey band: the browser view's own colour, which can't be the blurred wallpaper. A floating page (`data-gx-floating`) stops at its ends instead (`overscroll-behavior:none`), so nothing but the page's own backdrop ever shows. A page in the reader's own browser keeps the browser's bounce.
 /// CDXC:SessionChat 2026-12-04 DECISION:
-/// User, after a short page that painted its own `body` (#161616) covered the top of its window and left the blurred artwork below it: "i don't like the one where the artwork isn't showing ... usually i don't want them to set a fill except for areas", then picked "A. Artwork always shows" (Q398). On a v2 page (`<meta name="ghostex-page" content="v2">`) the theme ignores a background the page sets on `html`, `:root` or `body`, so the artwork, wallpaper, dusk or dawn always shows behind the page, short or tall; cards and panels keep their own colours. Pages not on the v2 style (slide decks, apps, older pages) keep their own page colour as before. `ghostex visual check` and `ghostex show` warn a v2 page that colours its whole page (server/src/ghostex_cli/visual_page_fill.rs).
+/// User, after a short page that painted its own `body` (#161616) covered the top of its window and left the blurred artwork below it: "i don't like the one where the artwork isn't showing ... usually i don't want them to set a fill except for areas", then picked "A. Artwork always shows" (Q398). On a v2 page (`<meta name="ghostex-page" content="v2">`) the theme ignores a background the page sets on `html`, `:root` or `body`, so the artwork, wallpaper, dusk or dawn always shows behind the page, short or tall; cards and panels keep their own colours. Ghostex Apps (`data-gx-app`, set by server/src/ghostex_apps/serve.rs `APP_API`), which carry the v2 marker but no kit, and pages not on the v2 style (slide decks, older pages) keep their own page colour as before. A card's thumbnail of a v2 page leaves the page's colour out too, so it matches the window. `ghostex visual check` and `ghostex show` warn a v2 page that colours its whole page, reading it in Chrome with these rules lifted (server/src/ghostex_cli/visual_page_fill.rs).
 /// CDXC:SessionChat 2026-12-04 WHY:
 /// Plain CSS keyed on the page's own v2 marker (`:has`), with `!important` and a selector stronger than any page's `html`/`body` rule, so it needs no script and nothing that watches the page; a script that read the body's computed colour and marked the page went stale when the page or the theme changed and misread colours such as `color(display-p3 …)`. The kit's "follow paint" still reads the colour the page asked for: it sets `data-gx-read-paint` while it reads, which lifts these rules for that synchronous read only.
 /// SEE-ALSO: kit.rs (`KIT_STYLE` uses the `--gx-*` tokens; the switch and "follow paint" are in `KIT_SCRIPT`), server/src/ghostex_cli/visual_guide.md (the tokens agents may use).
@@ -119,13 +119,15 @@ pub(super) const THEME_STYLE: &str = concat!(
     "background-size:auto,var(--gx-glass-size,cover);background-position:0 0,var(--gx-glass-position,center);background-repeat:no-repeat;background-attachment:fixed}",
     // A v2 page's own background on `html`, `:root` or `body` is ignored, so the backdrop above
     // always shows behind it (CDXC:SessionChat 2026-12-04 DECISION above).
-    "html:has(meta[name=ghostex-page i][content=v2 i]):not([data-gx-thumbnail],[data-gx-read-paint]){background-color:var(--background)!important;",
+    "html:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-thumbnail],[data-gx-read-paint],[data-gx-app]){background-color:var(--background)!important;",
     "background-image:var(--gx-backdrop-fade,) var(--gx-backdrop,none)!important;background-size:auto!important;background-position:0 0!important;",
     "background-repeat:repeat!important;background-attachment:fixed!important;background-clip:border-box!important;background-origin:padding-box!important}",
-    "html[data-gx-glass]:has(meta[name=ghostex-page i][content=v2 i]):not([data-gx-thumbnail],[data-gx-read-paint]){",
+    "html[data-gx-glass]:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-thumbnail],[data-gx-read-paint],[data-gx-app]){",
     "background-image:linear-gradient(var(--gx-glass-dim),var(--gx-glass-dim)),var(--gx-glass-picture)!important;",
     "background-size:auto,var(--gx-glass-size,cover)!important;background-position:0 0,var(--gx-glass-position,center)!important;background-repeat:no-repeat!important}",
-    "html:has(meta[name=ghostex-page i][content=v2 i]):not([data-gx-read-paint])>body{background:none!important}",
+    "html:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-read-paint],[data-gx-app])>body{background:none!important}",
+    // A card's thumbnail is taken over a clear canvas, so the page's own colour stays off it too.
+    "html[data-gx-thumbnail]:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-read-paint],[data-gx-app]){background:none!important}",
     "body{margin:0;padding:16px}",
     // A page laid out by the template's container (kit.rs) has its own gutters.
     ":where(body:has(>gx-page,>gx-questions)){padding:0}",
