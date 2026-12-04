@@ -7159,9 +7159,14 @@ agents, a connection from either side is enough.
   Sessions screen: it restarts into the update, or gets the new app (the
   GitHub APK downloads it and opens Android's installer; Google Play,
   TestFlight and the App Store open their page). The phone's Settings >
-  Updates shows the app's version and where it came from, the update it runs
-  (its date, id and what's new), Restart to update, and Check for updates,
-  which checks for a new update and a new app at once.
+  Updates starts with the Ghostex version the phone really runs (an update
+  can bring a newer Ghostex than the app's own version: a 12.5.0 app can run
+  12.9.0, and then needs no new app) and Check for updates, which checks for
+  a new update and a new app at once; while one waits, that card shows
+  Restart to update or the new app's download instead. Release notes on
+  GitHub, under it, opens https://github.com/maddada/Ghostex/releases.
+  Details lists the app's own version and where it came from, and the update
+  it runs (its date, id, commits and what's new).
   With Auto reconnect enabled in the phone's Settings > Connection, the phone
   checks the connection when you return to the app or its network changes and
   reconnects interrupted agent terminals. Choose Reconnect from the computer's
@@ -9683,7 +9688,9 @@ the page where you approve it. Everything already current, and the agents
 whose version Ghostex can't read (such as Cursor, with Run its updater), sit in
 one Up to date card below. The filter at the top shows only Ghostex, Agents,
 Tools or Extensions. Check now checks everything again, Ghostex included,
-whatever Checking for updates says.
+whatever Checking for updates says. **Release notes on GitHub** (Open GitHub)
+opens https://github.com/maddada/Ghostex/releases, where every version of
+Ghostex lists what changed.
 
 **Checking for updates**, a part closed by default under Up to date (its row
 shows the time when all four are the same), sets how often Ghostex checks on its

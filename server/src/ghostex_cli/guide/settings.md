@@ -386,6 +386,9 @@ How to use this file:
 ### Up to date
 
 - **Up to date** `updatesUpToDate` (Settings UI row without a settings key; use `ghostex settings open`): Everything already current, and the agents Ghostex can't read the version of (such as Cursor), with a button that runs their own updater.
+### Release notes
+
+- **Release notes on GitHub** `updatesReleaseNotes` (Settings UI row without a settings key; use `ghostex settings open`): Opens the GitHub page where every version of Ghostex lists what changed (Open GitHub).
 ### Checking for updates
 
 - **Ghostex** `updatesCheckGhostex` (one of 15m | 30m | 1h | 1d | manual; default 1h): How often Ghostex looks for a new version of itself on its own: every 15 minutes, 30 minutes, hour or day, or Only on Check now. Option labels: 15m = Every 15 minutes, 30m = Every 30 minutes, 1h = Every hour, 1d = Every day, manual = Only on Check now.
