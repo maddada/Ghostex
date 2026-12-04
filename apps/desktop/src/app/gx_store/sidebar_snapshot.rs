@@ -1065,6 +1065,7 @@ fn build_session(
         is_chief: row.is_chief,
         named_by_computer: row.named_by_computer,
         is_coordinator_thread: row.coordinator_parent.is_some() && !row.lead_linked,
+        hides_status: !row.shows_status_dot(),
         display_title: Some(row.display_title.clone()),
         alias: row.alias.clone(),
         activity: row.activity.clone(),
@@ -1179,8 +1180,8 @@ pub(crate) fn insert_coordinator_nesting(
         if nesting.folded_status.any() {
             details["coordinatorThreads"]["foldedStatus"] = dots(nesting.folded_status);
         }
-        // Folded or not, the whole team's dots (gx-core `RowNesting::team_status`), which an
-        // unfolded coordinator draws in its status slot (threads.rs `folded_status_indicator`).
+        // Folded or not, the dots the row draws in place of its own (gx-core
+        // `RowNesting::team_status`; threads.rs `folded_status_indicator`).
         if nesting.team_status.any() {
             details["coordinatorThreads"]["teamStatus"] = dots(nesting.team_status);
         }
