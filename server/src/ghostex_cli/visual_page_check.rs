@@ -233,6 +233,13 @@ pub(crate) fn check_page_command(
             println!("  - {warning}");
         }
     }
+    let fill = super::visual_page_fill::page_warnings(&path);
+    if !fill.is_empty() {
+        println!("Page colour:");
+        for warning in fill {
+            println!("  - {warning}");
+        }
+    }
     println!("Look at each screenshot before sending the page.");
     if cards > 0 {
         return Err(CliError::Other(format!(

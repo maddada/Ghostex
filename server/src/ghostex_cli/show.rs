@@ -10,7 +10,7 @@ use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, resolve_local_gxserver_target, CliError,
     CliResult,
 };
-use crate::ghostex_cli::{visual_page_check, visual_page_media};
+use crate::ghostex_cli::{visual_page_check, visual_page_fill, visual_page_media};
 use crate::visual_pages::{
     is_current_layout, page_too_large, prepare_page, PAGE_VERSION_META_TAG,
     PUBLISH_VISUAL_PAGE_ENDPOINT, VISUAL_PAGE_MAX_BYTES,
@@ -135,6 +135,11 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
     } else {
         visual_page_media::page_warnings(&path)
     };
+    let fill = if parsed.flags.contains("no-check") || computer.is_some() {
+        Vec::new()
+    } else {
+        visual_page_fill::page_warnings(&path)
+    };
     if parsed.flags.truthy("json") {
         let hint = hint
             .as_deref()
@@ -155,8 +160,13 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         } else {
             format!(",\"media\":{}", json!(media))
         };
+        let fill = if fill.is_empty() {
+            String::new()
+        } else {
+            format!(",\"fill\":{}", json!(fill))
+        };
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{hint}{phone}{picks}{media}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{hint}{phone}{picks}{media}{fill}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -176,6 +186,9 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         if !media.is_empty() {
             println!("\n{}", media_note(&media));
         }
+        if !fill.is_empty() {
+            println!("\n{}", fill_note(&fill));
+        }
     }
     Ok(())
 }
@@ -184,6 +197,17 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
 /// viewer can't play (visual_page_media.rs). A warning: the page is published.
 fn media_note(findings: &[String]) -> String {
     let mut note = "Video and audio: the page is published, but the reader sees a blank video where it has one of these. Put WebM (VP9 or AV1, Opus sound) in its place, then run ghostex show again and reply with the new block.".to_string();
+    for finding in findings {
+        note.push_str("\n- ");
+        note.push_str(finding);
+    }
+    note
+}
+
+/// What the publishing agent is told when its v2 page colours the whole page, which Ghostex
+/// doesn't show (visual_page_fill.rs). A warning: the page is published.
+fn fill_note(findings: &[String]) -> String {
+    let mut note = "Page colour: the page is published, but Ghostex shows the reader's artwork or wallpaper behind it, not the colour it gives the whole page. Move that colour onto a card or panel, then run ghostex show again and reply with the new block.".to_string();
     for finding in findings {
         note.push_str("\n- ");
         note.push_str(finding);

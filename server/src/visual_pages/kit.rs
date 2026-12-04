@@ -1493,15 +1493,14 @@ var html=document.documentElement,picked=false,themeSwitch=null;
 function lum(color){var m=(color||"").match(/[\d.]+/g);if(!m||m.length<3||(m.length>3&&+m[3]<0.5))return null;return(0.2126*m[0]+0.7152*m[1]+0.0722*m[2])/255;}
 function followPaint(){
   if(picked||!document.body)return;
-  var l=lum(getComputedStyle(document.body).backgroundColor);if(l==null)l=lum(getComputedStyle(html).backgroundColor);if(l==null)return;
+  /* A v2 page's own page colour is not shown (theme.rs, CDXC:SessionChat 2026-12-04), but it still says which theme the page was written for: `data-gx-read-paint` lifts that rule for this synchronous read only. */
+  html.setAttribute("data-gx-read-paint","");var l=lum(getComputedStyle(document.body).backgroundColor);if(l==null)l=lum(getComputedStyle(html).backgroundColor);html.removeAttribute("data-gx-read-paint");if(l==null)return;
   var want=l>0.5?"light":"dark";
   if(html.getAttribute("data-gx-theme")!==want){html.setAttribute("data-gx-theme",want);html.setAttribute("data-gx-theme-from","page");}
   /* A page that paints its own theme can't be flipped, so it gets no switch. */
   if(html.getAttribute("data-gx-theme-from")==="page"&&themeSwitch){themeSwitch.remove();themeSwitch=null;}
   markSwitch();
 }
-/* A page whose body paints a solid colour owns the whole window: the theme's backdrop steps off <html> (`data-gx-body-paint`, theme.rs), so the body's colour fills the window below a short page as it does in any browser. */
-function bodyPaint(){if(!document.body)return;var m=(getComputedStyle(document.body).backgroundColor||"").match(/[\d.]+/g);if(m&&m.length>=3&&(m.length<4||+m[3]>=1))html.setAttribute("data-gx-body-paint","");else html.removeAttribute("data-gx-body-paint");}
 function markSwitch(){if(!themeSwitch)return;var t=html.getAttribute("data-gx-theme");Array.prototype.forEach.call(themeSwitch.children,function(b){b.setAttribute("aria-pressed",b.getAttribute("data-gx-set-theme")===t?"true":"false");});}
 function isV2(){var m=document.querySelector('meta[name="ghostex-page" i]');return!!m&&(m.getAttribute("content")||"").trim().toLowerCase()==="v2";}
 function addThemeSwitch(){
@@ -1804,7 +1803,7 @@ function setupMentions(){
 }
 /* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and Archive (which switches live to Send to agent when the reader types a reply), sending `{"seen": true, "reply": …}` as its answers. It goes at the very end of the page, so the reader reaches the end to press it. */
 function seenFooter(){var r=document.createElement("gx-questions");r.setAttribute("data-gx-seen","");r.setAttribute("submit","Archive");(document.querySelector("gx-page")||document.body).append(r);setup(r);}
-function init(){followPaint();bodyPaint();addThemeSwitch();setupTabs();var root=document.querySelector("gx-questions");if(root)setup(root);else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
+function init(){followPaint();addThemeSwitch();setupTabs();var root=document.querySelector("gx-questions");if(root)setup(root);else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
-addEventListener("load",function(){followPaint();bodyPaint();});
+addEventListener("load",followPaint);
 })();</script>"#;
