@@ -84,9 +84,9 @@ pub struct AlertRequest {
     pub timestamp: i64,
 }
 
-/// The identifiers a tap needs, a subset of what gxserver's Expo push carries in `data`
-/// (`server/src/push/message.rs`): Expo's `openSessionId` and `url` have no field here and are refused. Meant to be
-/// identifiers only, never names or text; the relay checks only their form.
+/// The identifiers a tap needs, as gxserver's Expo push carries them in `data` (`server/src/push/message.rs`)
+/// except Expo's `url`, which has no field here and is refused. Meant to be identifiers only, never names or text;
+/// the relay checks only their form.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AlertData {
@@ -97,6 +97,10 @@ pub struct AlertData {
     pub notification_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<bool>,
+    /// The session a tap opens when it is not `sessionId`: gxserver names the coordinator for a thread's approval,
+    /// where the card is relayed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_session_id: Option<String>,
 }
 
 /// The body of `POST /push/v1/widgets`.
@@ -184,6 +188,10 @@ fn valid_data(data: &AlertData) -> bool {
             .notification_id
             .as_deref()
             .is_none_or(|id| identifier(id, NOTIFICATION_ID_MAX))
+        && data
+            .open_session_id
+            .as_deref()
+            .is_none_or(|id| identifier(id, IDENTIFIER_MAX))
 }
 
 /// Standard base64 of version 1, a 12-byte nonce and at least 16 more bytes (the ciphertext's tag); whether the
@@ -271,7 +279,7 @@ pub fn prepare_alert(request: AlertRequest, now: i64) -> Result<NativePush, Refu
     if let Some(data) = request.data {
         if !valid_data(&data) {
             return Err(Refusal::bad(
-                "data holds kind, machineId and sessionId (1 to 64 printable characters without spaces), optional notificationId (up to 128) and optional worker.",
+                "data holds kind, machineId and sessionId (1 to 64 printable characters without spaces), optional notificationId (up to 128), optional worker and optional openSessionId (up to 64).",
             ));
         }
         body.insert(

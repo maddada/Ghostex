@@ -24,7 +24,7 @@ A Live Activity update (the times are examples; the relay checks them against it
   "contentState": { "updatedAt": "…", "counts": { "working": 1, "waiting": 0 }, "agents": [], "moreCount": 0 } }
 ```
 
-| Field | Accepted (anything else, and any field not listed for the route: 400. `null` counts as missing only for `contentState`, `staleDate`, `dismissalDate`, `priority`, `envelope`, `threadId`, `data` (and its `notificationId` and `worker`) and `sound`; `environment: null` gets 400, its default applies only when the field is omitted) |
+| Field | Accepted (anything else, and any field not listed for the route: 400. `null` counts as missing only for `contentState`, `staleDate`, `dismissalDate`, `priority`, `envelope`, `threadId`, `data` (and its `notificationId`, `worker` and `openSessionId`) and `sound`; `environment: null` gets 400, its default applies only when the field is omitted) |
 | --- | --- |
 | `token` | hex, 64 to 512 characters, whole bytes; sent lowercased. For `start`, the push-to-start token. |
 | `environment` | `production` (default, `api.push.apple.com`) or `sandbox` (`api.sandbox.push.apple.com`) |
@@ -37,7 +37,7 @@ A Live Activity update (the times are examples; the relay checks them against it
 | `kind` | an event of the table below, or `background` |
 | `envelope` | optional; standard base64 with padding, at most 3072 bytes (413 above, checked before its form; for base64 bytes and characters are the same), decoding to the byte `1`, a 12-byte nonce and at least 16 more bytes. Sent unchanged as top-level `envelope`; the relay never decrypts it and cannot tell a ciphertext from other bytes. |
 | `threadId` | optional; `<machineId>:<sessionId>`, split at the first `:`, each part 1 to 64 printable ASCII characters without spaces; sent as `aps.thread-id` |
-| `data` | optional; exactly `kind`, `machineId`, `sessionId` (each 1 to 64 printable ASCII characters without spaces), optional `notificationId` (1 to 128 such characters), optional `worker` (`true`/`false`). Any other key fails the request with 400, including the `openSessionId` and `url` that gxserver's Expo push can carry (`server/src/push/message.rs`). `data.kind` is checked only for form. Sent as top-level `data`. |
+| `data` | optional; exactly `kind`, `machineId`, `sessionId` (each 1 to 64 printable ASCII characters without spaces), optional `notificationId` (1 to 128 such characters), optional `worker` (`true`/`false`), optional `openSessionId` (1 to 64 such characters; the session a tap opens instead of `sessionId`, as in gxserver's Expo push). Any other key fails the request with 400, including the `url` that gxserver's Expo push can carry (`server/src/push/message.rs`). `data.kind` is checked only for form. Sent as top-level `data`. |
 | `sound` | optional; `true` adds `"sound":"default"`; `false` adds nothing |
 
 An alert's payload is `{"aps":{"alert":{"title":"Ghostex","body":"<words>"},"mutable-content":1,"thread-id":…,"sound":…},"envelope":…,"data":…}`
