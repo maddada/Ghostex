@@ -558,6 +558,15 @@ pub(crate) struct CoordinatorBoardView {
     )>,
     /// The dock row whose ask is shown in its floating panel, by key (dock_ask_modal.rs).
     pub(super) dock_modal: Option<String>,
+    /// The history window's search field and what hears it (recent_panel.rs), made in the
+    /// panel's window and dropped when the panel closes.
+    pub(super) recent_search: Option<(
+        gpui::Entity<gpui_component::input::InputState>,
+        Vec<gpui::Subscription>,
+    )>,
+    /// The read-only answer in the panel was opened from the history window, so its band offers
+    /// the way back (recent_panel.rs).
+    pub(super) recent_back: bool,
     /// What the row said it was replied to when the panel showed it: a change means a Reply from
     /// the panel was taken, which closes it.
     pub(super) dock_modal_replied: String,

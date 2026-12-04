@@ -1086,8 +1086,6 @@ impl NativeChatView {
         let (motion, turn) = self.dock_fold(DOCK_RECENT_MOTION, open, cx);
         let line_above = above && (open || motion.is_some());
         let (done_icon, done_color) = status_look("finished", p);
-        let green: gpui::Hsla = gpui::rgb(0x2fa865).into();
-        let red: gpui::Hsla = gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into();
         let line = div()
             .id("work-dock-recent")
             .role(gpui::Role::Button)
@@ -1149,7 +1147,12 @@ impl NativeChatView {
         let mut out = vec![line.into_any_element()];
         if open || motion.is_some() {
             let mut body = div().w_full().min_w_0().flex().flex_col();
-            for (idx, row) in recent.iter().enumerate() {
+            // The newest rows, then "See all answers" into the history window (recent_panel.rs;
+            // the count is the core's, gx-chat-core extras/recent_answers.rs).
+            let shown = self.snapshot["workDock"]["recentShown"]
+                .as_u64()
+                .map_or(recent.len(), |shown| shown as usize);
+            for (idx, row) in recent.iter().take(shown).enumerate() {
                 if text(row, "kind") == "finished" {
                     body = body.child(self.dock_group_row(row, p, cx));
                     continue;
@@ -1158,13 +1161,11 @@ impl NativeChatView {
                 let title = text(row, "title");
                 let outcome = text(row, "outcome");
                 let age = text(row, "age");
-                let show_in_chat = row["showInChat"].clone();
-                let clickable = show_in_chat.is_object();
-                let (icon_path, icon_color) = match text(row, "status").as_str() {
-                    "approved" => ("titlebar/shield-check.svg", green),
-                    "denied" | "dropped" => ("titlebar/shield-x.svg", red),
-                    _ => ("titlebar/message-circle-check.svg", green.opacity(0.85)),
-                };
+                let clicked = row.clone();
+                let clickable = row["showInChat"].is_object()
+                    || row["open"].is_object()
+                    || row["readOnly"].is_object();
+                let (icon_path, icon_color) = super::recent_panel::recent_mark(row);
                 body = body.child(
                     div()
                         .id(gpui::SharedString::from(format!("dock-recent:{key}:{idx}")))
@@ -1180,8 +1181,8 @@ impl NativeChatView {
                             el.role(gpui::Role::Button)
                                 .chat_cursor_pointer()
                                 .hover(|style| style.bg(p.foreground.opacity(0.04)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.invoke(show_in_chat.clone(), cx);
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_recent_row(&clicked, window, cx);
                                 }))
                         })
                         .child(
@@ -1223,6 +1224,43 @@ impl NativeChatView {
                         .when(!age.is_empty(), |el| {
                             el.child(div().flex_shrink_0().text_color(p.muted).child(age))
                         })
+                        .into_any_element(),
+                );
+            }
+            let more = recent.len().saturating_sub(shown);
+            if more > 0 {
+                body = body.child(
+                    div()
+                        .id("dock-recent-all")
+                        .role(gpui::Role::Button)
+                        .aria_label(format!("See all answers, {more} more"))
+                        .w_full()
+                        .min_w_0()
+                        .px(px(DOCK_ROW_PAD_X * s))
+                        .py(px(6.0 * s))
+                        .rounded(px(8.0 * s))
+                        .flex()
+                        .items_center()
+                        .gap(px(DOCK_GAP * s))
+                        .text_color(p.muted)
+                        .chat_cursor_pointer()
+                        .hover(|style| {
+                            style
+                                .bg(p.foreground.opacity(0.04))
+                                .text_color(p.foreground)
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_recent_history(window, cx);
+                        }))
+                        .child(
+                            svg()
+                                .path("titlebar/arrow-right.svg")
+                                .flex_shrink_0()
+                                .size(px(13.0 * s))
+                                .text_color(p.card_muted),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child("See all answers"))
+                        .child(div().flex_shrink_0().child(format!("{more} more")))
                         .into_any_element(),
                 );
             }

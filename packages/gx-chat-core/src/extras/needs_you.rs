@@ -224,10 +224,25 @@ pub fn answered_rows(
             let mut row = json!({
                 "key": key,
                 "kind": "answered",
+                // A to-do's open row is a checkbox (`row_mark`), with or without answers.
+                "askKind": "todo",
                 "title": text(item, "title"),
+                "titleRuns": crate::questions::form_links::word_runs(text(item, "title")),
                 "outcome": outcome,
                 "age": crate::transcript::message_time::age_label(now_ms, at),
+                "at": at,
+                "tag": tag,
+                // Its read-only view (`recent_answers`): a to-do settled before 2026-12-04 kept
+                // its details and answers too (server/src/session_needs_you/store.rs).
+                "body": crate::transcript::native_markdown::ask_markdown(text(item, "detail")),
+                "readOnly": super::recent_answers::read_only(
+                    &super::recent_answers::labels_of(&item["answers"]),
+                    text(item, "answer"),
+                ),
             });
+            if !text(item, "command").is_empty() {
+                row["readOnly"]["command"] = json!(text(item, "command"));
+            }
             row["showInChat"] = show_in_chat(turns, at, &key);
             Some((at, row))
         })
