@@ -529,7 +529,8 @@ pub(super) fn options_view(flags: &Flags) -> CliResult<Value> {
                 .and_then(|agent| agent.get("efforts"))
                 .cloned()
                 .unwrap_or_else(|| json!([]));
-            // OpenCode's lineup marks no default, so its first row keeps OpenCode's own model.
+            // A "keep the agent's own model" row for an agent `coordinator_default_model_label`
+            // names (none today; OpenCode's lineup marks its own default row, issue #1165).
             let keep_default = lineup.and(coordinator_default_model_label(family)).map(|label| {
                 json!({ "value": "", "label": label, "default": true, "efforts": [], "defaultEffort": null })
             });
