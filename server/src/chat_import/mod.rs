@@ -36,6 +36,11 @@ use crate::domain::DomainStateError;
 
 /// `runtimeSettings` key naming the app an imported chat came from (`claudeCode`,
 /// `claudeDesktop`, `t3Code`).
+///
+/// CDXC:ChatImport 2026-12-04 DECISION:
+/// User: "please no tags on pc and on mobile". Imported chats show in their project like any
+/// other chat, with no "Claude App", "T3 Code" or "Read-only" tag on the computer or the phone, so
+/// this key and `READ_ONLY_KEY` stay internal and are not sent to the sidebar.
 pub(crate) const IMPORTED_FROM_KEY: &str = "importedFrom";
 /// `runtimeSettings` key marking an imported chat that can be read but never resumed.
 pub(crate) const READ_ONLY_KEY: &str = "importedReadOnly";

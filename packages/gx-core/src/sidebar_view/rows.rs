@@ -161,24 +161,6 @@ pub(crate) fn delayed_send(
 /// The row draws the red failed dot ([`SessionRow::has_failed`]), read off the session itself: a
 /// failed model change or send, blocked, a program error it has not been seen past, or stuck. The
 /// machine tabs count with it (`machines.rs`), so a tab agrees with the rows it stands for.
-/// An imported chat's row tag (`SessionRow::imported_tag`).
-///
-/// CDXC:ChatImport 2026-12-03 DECISION:
-/// User (import page Q6005 A, its drawing): imported chats sit in their project with a small tag,
-/// "Claude App", "T3 Code", or "Read-only" for history that can't resume. A chat from the Claude
-/// Code CLI has none: Ghostex runs that same agent, so it is an ordinary Claude chat here.
-pub(crate) fn imported_tag(session: &PresentationSession) -> Option<&'static str> {
-    let from = session.imported_from.as_deref()?;
-    if session.imported_read_only {
-        return Some("Read-only");
-    }
-    match from {
-        "claudeDesktop" => Some("Claude App"),
-        "t3Code" => Some("T3 Code"),
-        _ => None,
-    }
-}
-
 pub(crate) fn session_failed(session: &PresentationSession) -> bool {
     session.model_selection_failure.is_some()
         || session.send_failure.is_some()
@@ -405,7 +387,6 @@ pub(crate) fn session_row(
             .gbots_chat
             .as_ref()
             .is_some_and(|chat| chat.opened_by == "chief"),
-        imported_tag: imported_tag(session),
         sidebar_order: session
             .sidebar_order
             .filter(|order| order.is_finite())

@@ -528,10 +528,6 @@ export interface GxserverPresentationSession {
   /** `coordinator` or `thread`; absent for every other session (gxserver `coordinators/presentation.rs`). */
   /** A chat of a GBot: its bot and who opened it (`user`, `chief`, …); absent otherwise and while GBots are off. */
   gbotsChat?: { botId: string; openedBy: string };
-  /** The app an imported chat came from (gxserver `chat_import`); absent for chats Ghostex started. */
-  importedFrom?: 'claudeCode' | 'claudeDesktop' | 't3Code';
-  /** An imported chat kept as read-only history: it can be read but never resumed. */
-  importedReadOnly?: boolean;
   coordinatorRole?: 'coordinator' | 'thread';
   coordinatorProjectId?: GxserverProjectId;
   coordinatorSessionId?: GxserverSessionId;

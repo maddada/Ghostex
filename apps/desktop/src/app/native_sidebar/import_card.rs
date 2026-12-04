@@ -320,25 +320,3 @@ fn source_logo(source: &str, appearance: &SidebarAppearance) -> AnyElement {
         .text_color(gpui::rgb(0xd97757))
         .into_any_element()
 }
-
-/// The small tag after an imported chat's title ("Claude App", "T3 Code" or "Read-only"), in the
-/// muted outlined look of the "Chief" tag (gbots_rows.rs `opened_by_chief_tag`).
-pub(crate) fn imported_tag(
-    session: &super::model::NativeSidebarSession,
-    appearance: &SidebarAppearance,
-) -> Option<AnyElement> {
-    let tag = session.details.get("importedTag")?.as_str()?;
-    let scale = appearance.scale;
-    Some(
-        div()
-            .flex_shrink_0()
-            .px(px(4.0 * scale))
-            .rounded(px(4.0 * scale))
-            .border_1()
-            .border_color(appearance.muted.opacity(0.35))
-            .text_size(px(10.0 * scale))
-            .text_color(appearance.muted)
-            .child(ghostex_i18n::tr(tag).to_string())
-            .into_any_element(),
-    )
-}

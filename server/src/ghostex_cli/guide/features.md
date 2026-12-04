@@ -2032,9 +2032,8 @@ first, and repeats send only turns added since the last Bring back:
   Onboarding offers the same as its Import chats step (right after Agents, only
   when one of those apps has chats on this computer), and while you have fewer
   than three chats a "Bring your chats over" card under Add Project offers it
-  until you import or dismiss it. Imported rows from the Claude desktop app or
-  T3 Code carry a small "Claude App" or "T3 Code" tag, and read-only ones a
-  "Read-only" tag. On the phone, Import from computer in the ☰ menu (after
+  until you import or dismiss it. Imported chats sit in their project like any
+  other chat, with no tag. On the phone, Import from computer in the ☰ menu (after
   Recent Projects, while a computer is picked) runs the same import on that
   computer with these defaults (last 30 days, folders that still exist, new
   chats only): it lists each app's new chats, imports them with live progress,
