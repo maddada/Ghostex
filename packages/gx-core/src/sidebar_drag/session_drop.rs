@@ -59,7 +59,7 @@ pub fn plan_session_drop(
     if let Some(drop) = plan_drawn_pinned_move(inputs, model, command) {
         return drop;
     }
-    if let Some(drop) = plan_drawn_manual_move(core, inputs, model, command) {
+    if let Some(drop) = plan_drawn_manual_move(inputs, model, command) {
         return drop;
     }
     // Ahead of every move rule below, which would refuse a row leaving its project.
@@ -251,15 +251,15 @@ fn plan_drawn_pinned_move(
     }))
 }
 
-/// A `moveSession` of an unpinned row of another computer onto another unpinned row drawn in the
-/// same Working or Sessions section, while Session order is Manual: `None` when it is not one (the
-/// ordinary rules answer it), `Some(None)` when nothing moves, else the order calls that renumber
-/// the group's drawn Working and Sessions rows and where the row lands.
+/// A `moveSession` of an unpinned row onto another unpinned row drawn in the same Working or
+/// Sessions section of a group that holds more than one local project's rows (another computer's,
+/// a merged repository's or folded worktrees'), while Session order is Manual: `None` when it is
+/// not one (the ordinary rules answer it), `Some(None)` when nothing moves, else the order calls
+/// that renumber the group's drawn Working and Sessions rows and where the row lands.
 ///
 /// CDXC:Sidebar 2026-12-05 WHY:
-/// Manual draws a project's rows by `sidebarOrder` (ordering.rs `manual_session_cmp`), but the local order write (`syncSessionOrder`) keeps no order for another computer's rows, so `plan_session_move` refuses them (`remoteGroup`) and those sessions could not be dragged at all. Each row's own `sidebarOrder` goes to the computer that holds it through `setSessionPinned` with its pin unchanged (`/api/updateSession`, which older gxservers already take), the way Pinned is renumbered across computers (pinned_order.rs).
+/// Manual draws a project's rows by `sidebarOrder` (ordering.rs `manual_session_cmp`), but the local order write (`syncSessionOrder`) covers one local project only: it keeps no order for another computer's rows (`plan_session_move` refuses them, `remoteGroup`), refuses a drop between a project and its folded worktree, and in a merged repository numbers the local rows apart from the remote ones, so rows jumped or tied. Each drawn row's own `sidebarOrder` goes to the computer that holds it through `setSessionPinned` with its pin unchanged (`/api/updateSession`, which older gxservers already take), the way Pinned is renumbered across computers (pinned_order.rs).
 fn plan_drawn_manual_move(
-    core: &Core,
     inputs: &SidebarInputs,
     model: &SidebarViewModel,
     command: &Value,
@@ -284,10 +284,6 @@ fn plan_drawn_manual_move(
             position,
         } => (coordinator, position.to_string()),
     };
-    let local = |id: &str| group_of_session(core, inputs, id).is_some_and(|g| g.machine.is_local());
-    if local(session_id) && local(&target) {
-        return None;
-    }
     let group = model
         .view()
         .groups
@@ -316,6 +312,22 @@ fn plan_drawn_manual_move(
             (!row.is_pinned && !row.is_chief).then(|| (id.clone(), row.sidebar_order))
         })
         .collect();
+    // One local project's rows keep the local order write (`plan_session_move`), which renumbers
+    // them the same way. A merged repository (local and remote copies) or a project with its
+    // worktrees folded in holds rows of several projects, which that write would refuse or number
+    // apart from the rest, so those are renumbered here too.
+    let mut projects = rows
+        .iter()
+        .map(|(id, _)| SessionKey::parse_sidebar_session_id(id).map(|key| key.project_key()));
+    match projects.next() {
+        Some(Some(first)) => {
+            let mut rest = projects.collect::<Option<Vec<_>>>()?.into_iter();
+            if first.machine.is_local() && rest.all(|project| project == first) {
+                return None;
+            }
+        }
+        _ => return None,
+    }
     let from = rows.iter().position(|(id, _)| id == session_id)?;
     let moved = rows.remove(from);
     let at = rows.iter().position(|(id, _)| *id == target)? + usize::from(position == "after");
