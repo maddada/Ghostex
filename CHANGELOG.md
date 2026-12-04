@@ -25,6 +25,7 @@
 - **Escape skips the intro video when Ghostex first starts,** thanks to @TheOrcDev.
 - **Moving a Session Tag moves only that tag, and the others keep their places,** on the computer and the phone, thanks to @cagatay-io.
 - **The Inbox above the chat box opens and closes smoothly:** Snoozed, Recent, Show more, page groups, sources and command output slide open instead of jumping, on the computer and the phone.
+- **Your computer's log now says when and why a paired phone lost its link:** cut off, silent for two minutes, or fallen behind, so a report about a phone that keeps disconnecting shows which. A phone that left the network no longer keeps its link open on the computer.
 
 ## 12.9.0 - 2026-12-03
 
