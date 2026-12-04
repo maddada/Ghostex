@@ -490,8 +490,7 @@ impl GhostexGpuiApp {
         let app = cx.entity();
         let weak = app.downgrade();
         let view = cx.new(|cx: &mut Context<UsageWindowRoot>| {
-            let mut root = UsageWindowRoot::new(weak, cx);
-            root.load(false, cx);
+            let root = UsageWindowRoot::new(weak, cx);
             // The Limits view follows the app's account readings.
             cx.observe(&app, |root: &mut UsageWindowRoot, app, cx| {
                 if root.metric == Metric::Limits && root.accounts != app.read(cx).titlebar_accounts
@@ -501,6 +500,11 @@ impl GhostexGpuiApp {
             })
             .detach();
             root
+        });
+        // Asked after this draw: listing the computers reads the app, which is drawing now.
+        let first_load = view.downgrade();
+        cx.defer(move |cx| {
+            let _ = first_load.update(cx, |root, cx| root.load(false, cx));
         });
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
