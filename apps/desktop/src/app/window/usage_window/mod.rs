@@ -417,7 +417,7 @@ impl UsageWindowRoot {
         cx.notify();
     }
 
-    /// C, T and L switch the view; Escape closes a card or menu, and with none open leaves Usage
+    /// L, C and T switch the view; Escape closes a card or menu, and with none open leaves Usage
     /// the way the Agents Hub's Escape leaves its takeover. Typing in the prices editor is left to
     /// its fields.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -427,7 +427,7 @@ impl UsageWindowRoot {
             cx.stop_propagation();
             if self.prices.take().is_some() {
                 // Its fields had the keyboard and are gone: Usage takes it back, so the next
-                // Escape or C, T and L work without a click.
+                // Escape or L, C and T work without a click.
                 window.focus(&self.focus, cx);
                 cx.notify();
                 return;
