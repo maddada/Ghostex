@@ -113,14 +113,31 @@ const NEVER_STARTED_TAIL: &str =
 static HOST_LAUNCHES: LazyLock<Mutex<HashMap<(String, String), (Instant, String)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// How many launches `HOST_LAUNCHES` keeps.
+const HOST_LAUNCHES_MAX: usize = 512;
+
+/// Launches older than this are dropped first when `HOST_LAUNCHES` is full.
+const HOST_LAUNCH_STALE: Duration = Duration::from_secs(30 * 60);
+
 /// Notes that a Native session's terminal was just started with its `acp-host` command.
 ///
 /// CDXC:AgentProviders 2026-12-04 WHY:
 /// GitHub #1145: a shell that restarts itself while its startup files load (Atuin's pty-proxy did, zmx/zsh_startup.rs) drops the step that runs `acp-host`, so the host neither opens its channel nor posts a startup error, and the chat said "starting" for good with messages queued behind it. The screen reading of a failed start (session_chat_start_failure.rs) needs a prompt it recognizes (fish's `>` is not one), and self-heal only acts on a host it saw once. So the start is timed here: no host process and no channel `NEVER_STARTED_AFTER` after the launch is recorded as a failed start, and the chat shows its card with Try again and Terminal view. It is checked after the screen reading (session_chat_options/detection.rs), so a start that card already explains keeps that card.
 pub(crate) fn note_host_launch(project_id: &str, session_id: &str, family: &str) {
     if let Ok(mut map) = HOST_LAUNCHES.lock() {
-        if map.len() >= 512 {
-            map.clear();
+        if map.len() >= HOST_LAUNCHES_MAX {
+            // Starts still within their wait are kept: the oldest launches go first.
+            map.retain(|_, (at, _)| at.elapsed() < HOST_LAUNCH_STALE);
+            while map.len() >= HOST_LAUNCHES_MAX {
+                let Some(oldest) = map
+                    .iter()
+                    .min_by_key(|(_, (at, _))| *at)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                map.remove(&oldest);
+            }
         }
         map.insert(
             (project_id.to_string(), session_id.to_string()),

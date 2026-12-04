@@ -13,26 +13,21 @@ pub(super) fn agent_shell_command(
     startup: &str,
 ) -> String {
     let init_command = format!(
-        "{LIFT_ATUIN_PTY_PROXY_HOLD} {SESSION_BIN_FIRST} set -l ghostex_agent_command $GHOSTEX_AGENT_STARTUP_COMMAND; set -e GHOSTEX_AGENT_STARTUP_COMMAND; {} {} $ghostex_agent_command; set -e ghostex_agent_command",
+        "{SESSION_BIN_FIRST} set -l ghostex_agent_command $GHOSTEX_AGENT_STARTUP_COMMAND; set -e GHOSTEX_AGENT_STARTUP_COMMAND; {} {} $ghostex_agent_command; set -e ghostex_agent_command; {}",
         shell_quote(&script_shell.executable),
         script_shell.command_flag(true),
+        // The start script's Atuin hold reached this fish and is lifted in the script shell, a
+        // child, so the fish left after the agent lifts its own copy (atuin_pty_proxy.rs).
+        super::atuin_pty_proxy::LIFT_FISH,
     );
     format!(
-        "{}\n{HOLD_ATUIN_PTY_PROXY}\nexport GHOSTEX_AGENT_STARTUP_COMMAND={}\nexec {} -l -i -C {}",
+        "{}\nexport GHOSTEX_AGENT_STARTUP_COMMAND={}\nexec {} -l -i -C {}",
         prompt_editor_setup,
         shell_quote(startup),
         shell_quote(shell_path),
         shell_quote(&init_command),
     )
 }
-
-/// CDXC:Terminal 2026-12-04 WHY:
-/// GitHub #1145: with Atuin's pty-proxy on, `atuin init fish | source` in config.fish runs `exec atuin pty-proxy --shell fish --shell -l` before `-C` runs and drops `-C` (released Atuin through 18.26.0; atuinsh/atuin#4879 fixes fish only), so the agent never started and a Native chat sat at "starting" forever. The script shell sets the flag Atuin's init reads after a failed proxy start (only when the environment has none), so config.fish does not restart fish, and `-C` lifts it before the agent runs.
-/// SEE-ALSO: `HOLD_ATUIN_PTY_PROXY` in zsh_startup.rs.
-const HOLD_ATUIN_PTY_PROXY: &str = r#"if [ -z "${ATUIN_PTY_PROXY_FAILED+x}" ]; then export ATUIN_PTY_PROXY_FAILED=1 GHOSTEX_ATUIN_PTY_PROXY_HELD=1; fi"#;
-
-/// Lifts `HOLD_ATUIN_PTY_PROXY` in fish's `--init-command`, after config.fish has run.
-const LIFT_ATUIN_PTY_PROXY_HOLD: &str = "if set -q GHOSTEX_ATUIN_PTY_PROXY_HELD; set -e ATUIN_PTY_PROXY_FAILED; set -e GHOSTEX_ATUIN_PTY_PROXY_HELD; end;";
 
 /// A plain terminal's fish, with only the session-bin step from the agent launch, so a `zmx` or `codex` typed there finds session-bin's entry ahead of the user's own folders (CDXC:Zmx in session_bin.rs, CDXC:AgentProviders in codex_wrapper.rs).
 pub(super) fn plain_shell_command(shell_path: &str, setup: &str) -> String {

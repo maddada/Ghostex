@@ -11,18 +11,15 @@ use super::scripts::shell_quote;
 /// The `codex` wrapper (codex_wrapper.rs) must stay first on PATH for a `codex` typed at this shell, but the user's .zshrc and per-prompt PATH managers (mise, direnv) prepend their own folders after the provider's setup ran. The startup's setup puts the wrapper's folder in front when the first precmd runs, and `_ghostex_session_bin_first`, appended to precmd_functions after every hook the user's config registered, keeps it there before each prompt.
 ///
 /// CDXC:Terminal 2026-12-04 WHY:
-/// GitHub #1145: with Atuin's pty-proxy on, `atuin init zsh` in .zshrc runs `exec atuin pty-proxy --shell zsh --shell -l`, a fresh zsh that never loads this `.zshenv`, so `_ghostex_start_agent` was gone and a Native chat sat at "starting" forever. `HOLD_ATUIN_PTY_PROXY` keeps that restart off until the agent has started: the hook lifts it before the agent runs, so the agent and the shells started from it see the user's own setting.
-/// SEE-ALSO: fish_startup.rs (the same hold around `-C`).
+/// GitHub #1145: with Atuin's pty-proxy on, `atuin init zsh` in .zshrc runs `exec atuin pty-proxy --shell zsh --shell -l`, a fresh zsh that never loads this `.zshenv`, so `_ghostex_start_agent` was gone and a Native chat sat at "starting" forever. The start script holds that restart back and `startup` lifts it first thing, in this zsh (atuin_pty_proxy.rs).
 pub(super) fn agent_shell_command(shell_path: &str, startup: &str) -> String {
     let zshenv = format!(
         r#"
-{HOLD_ATUIN_PTY_PROXY}
 {RESTORE_ZDOTDIR}
 {SESSION_BIN_FIRST}
 function _ghostex_start_agent() {{
   precmd_functions=("${{(@)precmd_functions:#_ghostex_start_agent}}")
   builtin unfunction _ghostex_start_agent
-  (( ! ${{+_ghostex_atuin_pty_proxy_held}} )) || builtin unset ATUIN_PTY_PROXY_FAILED _ghostex_atuin_pty_proxy_held
   precmd_functions+=(_ghostex_session_bin_first)
   (( ! ${{+functions[p10k]}} )) || p10k clear-instant-prompt
   {{ builtin eval {} }} always {{ builtin unset {} }}
@@ -57,12 +54,6 @@ precmd_functions=(_ghostex_session_bin_hook "${{precmd_functions[@]}}")
     );
     exec_with_zshenv(shell_path, &zshenv)
 }
-
-/// Keeps Atuin's pty-proxy from restarting the shell while its startup files load, through the flag Atuin's own init reads after a failed proxy start (and that a working proxy clears for its shell). Set only when the user's environment has none, and remembered in a shell variable so only Ghostex's own flag is lifted.
-const HOLD_ATUIN_PTY_PROXY: &str = r#"if [[ -z ${ATUIN_PTY_PROXY_FAILED+x} ]]; then
-  builtin export ATUIN_PTY_PROXY_FAILED=1
-  typeset -g _ghostex_atuin_pty_proxy_held=1
-fi"#;
 
 /// Removes the temporary ZDOTDIR that carried Ghostex's `.zshenv`, restores the user's, and runs their `.zshenv`, so the user's startup files load exactly as without Ghostex.
 const RESTORE_ZDOTDIR: &str = r#"command rm -f -- "$ZDOTDIR/.zshenv"
