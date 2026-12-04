@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::session_chat_notice::{
     SessionChatTerminalNotice, SessionChatTerminalNoticeAction,
@@ -87,10 +88,68 @@ pub(crate) fn set_codex_update(project_id: &str, session_id: &str, update: Codex
     }
 }
 
+/// Forgets the failed start and the launch being watched (`note_host_launch`): the host came up,
+/// the session slept or closed, or a new start is on its way.
 pub(crate) fn clear(project_id: &str, session_id: &str) {
+    let key = (project_id.to_string(), session_id.to_string());
     if let Ok(mut map) = STARTUP_ERRORS.lock() {
-        map.remove(&(project_id.to_string(), session_id.to_string()));
+        map.remove(&key);
     }
+    if let Ok(mut map) = HOST_LAUNCHES.lock() {
+        map.remove(&key);
+    }
+}
+
+/// How long a Native session's terminal may go without any `acp-host` in it before the chat says
+/// the agent never started. Long enough for a slow shell profile; the card goes away by itself if
+/// the host still comes up (`clear` when its channel opens).
+const NEVER_STARTED_AFTER: Duration = Duration::from_secs(60);
+
+/// What the card for a host that never ran ends with (`startup_error_notice` keys its title on it).
+const NEVER_STARTED_TAIL: &str =
+    "Your shell's startup files may have restarted the shell; check in Terminal view, then try again.";
+
+/// Native starts waiting for their host: when the terminal was told to run it, and the agent family.
+static HOST_LAUNCHES: LazyLock<Mutex<HashMap<(String, String), (Instant, String)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Notes that a Native session's terminal was just started with its `acp-host` command.
+///
+/// CDXC:AgentProviders 2026-12-04 WHY:
+/// GitHub #1145: a shell that restarts itself while its startup files load (Atuin's pty-proxy did, zmx/zsh_startup.rs) drops the step that runs `acp-host`, so the host neither opens its channel nor posts a startup error, and the chat said "starting" for good with messages queued behind it. The screen reading of a failed start (session_chat_start_failure.rs) needs a prompt it recognizes (fish's `>` is not one), and self-heal only acts on a host it saw once. So the start is timed here: no host process and no channel `NEVER_STARTED_AFTER` after the launch is recorded as a failed start, and the chat shows its card with Try again and Terminal view. It is checked after the screen reading (session_chat_options/detection.rs), so a start that card already explains keeps that card.
+pub(crate) fn note_host_launch(project_id: &str, session_id: &str, family: &str) {
+    if let Ok(mut map) = HOST_LAUNCHES.lock() {
+        if map.len() >= 512 {
+            map.clear();
+        }
+        map.insert(
+            (project_id.to_string(), session_id.to_string()),
+            (Instant::now(), family.trim().to_string()),
+        );
+    }
+}
+
+/// The failed start of a Native session whose host never ran, recorded once its launch is
+/// `NEVER_STARTED_AFTER` old. The caller has checked that no `acp-host` runs in its terminal.
+pub(crate) fn never_started(project_id: &str, session_id: &str) -> Option<AcpStartupError> {
+    let key = (project_id.to_string(), session_id.to_string());
+    let family = {
+        let mut launches = HOST_LAUNCHES.lock().ok()?;
+        let (at, _) = launches.get(&key)?;
+        if at.elapsed() < NEVER_STARTED_AFTER {
+            return None;
+        }
+        launches.remove(&key)?.1
+    };
+    let label = agent_label(&family);
+    record(
+        project_id,
+        session_id,
+        &family,
+        &format!("{label} never ran in its terminal. {NEVER_STARTED_TAIL}"),
+        false,
+    );
+    get(project_id, session_id)
 }
 
 /// The first non-empty line of a startup error as the `piChatChannel.startupError` log line
@@ -410,6 +469,20 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         kind: SessionChatTerminalNoticeActionKind::RestartAgent,
         send: None,
     };
+    if err.message.ends_with(NEVER_STARTED_TAIL) {
+        return SessionChatTerminalNotice::new(
+            SESSION_CHAT_NOTICE_AGENT_EXITED,
+            SessionChatTerminalNoticeSeverity::Error,
+            SessionChatTerminalNoticeSource::Watchdog,
+            format!("{label} didn't start"),
+        )
+        .with_detail(err.message.clone())
+        .with_actions(vec![
+            retry_action,
+            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
+        ])
+        .with_input_blocking(true);
+    }
     if err.family == "antigravity" && err.message.ends_with(ANTIGRAVITY_TOO_OLD_TAIL) {
         return SessionChatTerminalNotice::new(
             SESSION_CHAT_NOTICE_AGENT_EXITED,

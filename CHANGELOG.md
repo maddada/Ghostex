@@ -21,6 +21,7 @@
 - **Typing into a chat that sat idle no longer loses the first letters:** the chat box keeps every key, and the agent starts again when you send.
 - **Windows: hovering the hidden sidebar no longer leaves a stuck grey panel:** clicking something in the sidebar that floats out from the left edge used to leave an empty grey panel on screen until you restarted Ghostex. It now goes away as it should.
 - **Ghostex no longer closes on some chat messages:** a message with a code block left open inside a list, a dash-underlined heading followed by `---` lines, or (when read aloud) a `---` at the very top could close the app a few seconds after opening (GitHub #1161). These now show normally, and a message the Markdown reader still can't handle shows as plain text instead of closing Ghostex.
+- **Chats start with Atuin's pty-proxy turned on,** in zsh and fish, instead of staying on "starting". If an agent still never comes up within a minute, the chat now says it didn't start, with Try again and Terminal view.
 - **Live pages always show your artwork or wallpaper behind them:** a page that colours itself no longer covers the top of its window and leaves the artwork below. Colours stay on its cards and panels, and the page check tells agents.
 - **Escape skips the intro video when Ghostex first starts,** thanks to @TheOrcDev.
 - **Moving a Session Tag moves only that tag, and the others keep their places,** on the computer and the phone, thanks to @cagatay-io.

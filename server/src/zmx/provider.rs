@@ -539,8 +539,13 @@ pub(crate) fn start_session_provider_with_observed_state(
             })
             .flatten()
     });
-    if launched_acp.is_some() {
+    if let Some((family, _)) = launched_acp.as_ref() {
         crate::acp::startup_error::clear(&lifecycle.project_id, &lifecycle.session_id);
+        crate::acp::startup_error::note_host_launch(
+            &lifecycle.project_id,
+            &lifecycle.session_id,
+            family,
+        );
     } else if native_without_host {
         if let Some(reason) = hub_refusal.as_deref() {
             let family = crate::acp::session_acp_family(&probed_session).unwrap_or_default();
