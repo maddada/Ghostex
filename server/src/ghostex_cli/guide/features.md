@@ -5174,7 +5174,7 @@ version of the Projects features in Cursor and Claude Code.
   A project can have several coordinators, one per stream of work. In a
   coordinator's chat the effort picker offers the same Low, Medium, High and XHigh only.
   To pick from every level the agent has (Max, Ultra and the like), turn on
-  **Every effort level in coordinator pickers** (an advanced setting in Settings > Chat);
+  **Every effort level in coordinator pickers** (Settings > Coordinators > Playbook);
   a coordinator works best on High or XHigh. From a terminal: `ghostex coordinator
   create [--agent <id>] [--goal <text>] [--task <first request>]
   [--model <model>] [--effort <effort>]` (without `--model` or `--effort` it
@@ -5521,7 +5521,7 @@ version of the Projects features in Cursor and Claude Code.
   link's card) and **Drop** (**Restore** brings
   it back for 7 days). Drag a card onto another group to move it. The panel
   opens beside the chat (a floating card when the chat is narrow) or as columns
-  over the chat (Settings > Chat > **Coordinator board opens as**); in columns,
+  over the chat (Settings > Coordinators > **Coordinator board opens as**); in columns,
   click a column's header to fold it to a strip, and the row scrolls sideways
   when the open columns don't fit. The phone shows the panel as a sheet. From a
   terminal: `ghostex coordinator item list` prints the items, and `item add`,
@@ -5603,13 +5603,13 @@ version of the Projects features in Cursor and Claude Code.
   rules". Coordinators read them after Ghostex's playbook, and they take
   precedence over it: the playbook is written for everyone, the overrides are
   yours. Ghostex's playbook itself is never edited, so its updates keep
-  arriving. Edit them in **Settings > Chat > Coordinator playbook** (Edit
+  arriving. Edit them in **Settings > Coordinators > Coordinator playbook** (Edit
   overrides…), from the **Playbook overrides** row of the New Coordinator
   dialog (Edit), or by right-clicking a coordinator and choosing **Playbook
   overrides…**. To read the playbook a coordinator follows, right-click it in
   the sidebar (long-press on the phone) and choose **Coordinator > View Playbook**, or
   choose the same in its chat's More actions menu (…); it is also in
-  **Settings > Chat > Coordinator playbook**, in the New Coordinator dialog and
+  **Settings > Coordinators > Coordinator playbook**, in the New Coordinator dialog and
   in the overrides editor. It shows Ghostex's playbook with the reply format
   you chose, read-only, then your overrides in their own box marked as yours,
   with **Edit overrides** to change them (on the phone it is read-only; edit
@@ -5641,24 +5641,32 @@ version of the Projects features in Cursor and Claude Code.
   can save one too: give it a lasting rule for every coordinator and it proposes
   the wording, then saves it once you confirm. `ghostex coordinator set-playbook
   --use-ghostex` moves off an old copy.
-- **A new coordinator's first message**: a short welcome that offers a
-  one-minute setup (recommended), answered with one click. The setup is a Live
-  page, already filled in, that picks which signed-in agent, model and effort
-  does large, focused and simple work, what to do when usage runs low, which
-  accounts never to use and which computers threads may run on. Your answers
-  become the default for every new coordinator (synced to your other
-  computers), and each coordinator keeps its own copy; ask it to "redo the
-  setup" any time. To reuse another coordinator's choices instead, type **+**
-  in the chat box, pick that coordinator and ask to copy its setup. Or skip it
-  and just ask for something: until there is a setup, threads use the
-  coordinator's own agent and model, at High effort for large work, Medium for
-  focused work and Low for simple work.
-- **How coordinators work**: after the setup is saved, the coordinator sends a
-  page about working with it, waiting in Needs you. Once you've read it, press
-  **Archive** at the end of the page (or **Seen** in its Inbox row) and the
-  coordinator offers three features it could add to your project, each as a
-  short Live page of questions; pick the ones you want. After that, no other
-  coordinator sends the page again, on any of your computers.
+- **Settings > Coordinators**: one setup every coordinator shares. **Thread
+  models** picks the agent, model and effort a coordinator starts a thread on
+  for large and complex, hard and focused, and simple work. **When usage runs
+  low** picks what new threads do once every account of their agent has little
+  room left: **Switch agent** (to the agent you pick in **Switch to**, on its
+  model for each kind of work), **Ask me** (the coordinator asks you once) or
+  **Wait for reset**; **Keep every account under** sets the weekly cap no new
+  thread starts above. **Where threads run** turns each computer on or off for
+  threads (which accounts they may use is set on each account in Settings >
+  Accounts). **Playbook** holds the coordinator playbook, **How coordinators
+  work** (a short page about working with a coordinator, opened in your
+  browser), every effort level in pickers, how the board opens and Quiet View
+  for coordinators. **Your coordinators** lists each one with whether it
+  follows the newest rules; **Tell it to re-read** sends one that is behind a
+  message to read them again. A change reaches every coordinator at once. To
+  have one coordinator work differently ("use Codex for this project"), tell
+  it; it keeps that as a note. From a terminal: `ghostex coordinator setup
+  show` prints the setup and `ghostex coordinator start-thread --work
+  large|focused|simple` uses it.
+- **A new coordinator's first message**: one line naming the models its threads
+  use and where to change them, then it gets on with what you asked. There
+  are no setup steps.
+- **Rules that change**: when Ghostex's playbook, your overrides or a
+  coordinator's standing instructions change, a coordinator is reminded at
+  the end of each turn until it reads them again, and the coordinator's next
+  message to each running thread carries the lines that changed.
 - **Just ask**: "run these three as separate threads", "use worktrees", "give me
   a status of every thread", "use a cheaper model for threads", "don't merge
   anything without asking" all work in plain words.
