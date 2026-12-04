@@ -407,7 +407,8 @@ fn lay_out(
     if linked {
         team_status.add(&row.session.row);
     }
-    team_status.approval |= workers_need_you;
+    // No red dot while the crew badge is red: it says a worker waits for approval already.
+    team_status.approval |= workers_need_you && tally.approval == 0;
     let folded_status = if open {
         FoldedStatus::default()
     } else {

@@ -18,7 +18,7 @@
 
 ### 🩹 Fixes and polish
 
-- **A coordinator's row shows only its own dot:** its threads no longer show status dots in the sidebar, and computer tabs, Spaces and folded headers stop counting them. When a thread waits on something only you can answer, such as an approval, the coordinator's row turns red. The same on the phone.
+- **A coordinator's row shows only its own dot:** its threads no longer show status dots in the sidebar, and computer tabs, Spaces and folded headers stop counting them. When a thread needs your approval, the coordinator's thread count turns red as before; when it waits on you for something else, such as a sign-in, the coordinator's row gets a red dot. The same on the phone.
 - **`ghostex settings open --tab autopilot` opens the Autopilot page:** it was missing from the pages the command accepts.
 - **Sessions on screen no longer fall asleep while the command panel is open:** the computer turned down the app's whole list of sessions to keep awake because of the panel's own terminal, about once a minute.
 - **Release notes are one click from Settings > Updates,** on the computer and the phone, and the phone's Updates page now leads with the Ghostex version it really runs, so a phone that got the newest version over the air no longer looks out of date.

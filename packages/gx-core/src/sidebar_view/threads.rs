@@ -421,13 +421,15 @@ pub(crate) fn nest_threads(
 
     // The stack a row with threads draws, folded or not: a lead's linked sessions with its own
     // status, and the red dot while a worker under it waits on the user alone; a worker's own dot
-    // never (CDXC:Coordinators 2026-12-04 in view.rs `SessionRow::is_worker`).
+    // never (CDXC:Coordinators 2026-12-04 in view.rs `SessionRow::is_worker`). No red dot while a
+    // worker waits for approval: the crew badge is red then and says it already (`tally_threads`).
     let team_status: HashMap<usize, FoldedStatus> = (0..sessions.len())
         .filter(|index| children.contains_key(index))
         .map(|index| {
             let mut status = FoldedStatus::default();
             let mut linked = false;
             let mut workers_need_you = false;
+            let mut badge_is_red = false;
             let mut stack: Vec<usize> = children
                 .get(&index)
                 .into_iter()
@@ -439,6 +441,7 @@ pub(crate) fn nest_threads(
                 if row.thread_state.as_deref() != Some("done") {
                     if row.is_worker() {
                         workers_need_you |= row.needs_user_only;
+                        badge_is_red |= row.awaiting_approval;
                     } else {
                         status.add(row);
                         linked = true;
@@ -449,7 +452,7 @@ pub(crate) fn nest_threads(
             if linked {
                 status.add(&sessions[index].row);
             }
-            status.approval |= workers_need_you;
+            status.approval |= workers_need_you && !badge_is_red;
             (index, status)
         })
         .collect();
@@ -634,22 +637,31 @@ mod tests {
             .iter()
             .all(|session| !session.nesting.team_status.any()));
 
-        // A worker waiting for approval: the red dot on every coordinator above it, folded or open.
-        let mut approval = sessions();
-        Arc::make_mut(&mut approval[3].row).awaiting_approval = true;
-        Arc::make_mut(&mut approval[3].row).needs_user_only = true;
+        // A worker blocked on the user alone (a sign-in, used-up accounts): the red dot on every
+        // coordinator above it, folded or open.
+        let mut blocked = sessions();
+        Arc::make_mut(&mut blocked[3].row).needs_user_only = true;
         let red = FoldedStatus {
             approval: true,
             ..FoldedStatus::default()
         };
         assert_eq!(
-            by_id(&nest(approval.clone(), &["lead"]), "lead").folded_status,
+            by_id(&nest(blocked.clone(), &["lead"]), "lead").folded_status,
             red
         );
-        let open = nest(approval, &[]);
+        let open = nest(blocked, &[]);
         assert_eq!(by_id(&open, "lead").team_status, red);
         assert_eq!(by_id(&open, "done").team_status, red);
         assert!(!by_id(&open, "asking").team_status.any());
+
+        // A worker waiting for approval: no red dot, since the crew badge is red (Q477).
+        let mut approval = sessions();
+        Arc::make_mut(&mut approval[3].row).awaiting_approval = true;
+        Arc::make_mut(&mut approval[3].row).needs_user_only = true;
+        assert!(!by_id(&nest(approval.clone(), &["lead"]), "lead")
+            .folded_status
+            .any());
+        assert!(!by_id(&nest(approval, &[]), "lead").team_status.any());
     }
 
     /// A session waiting for approval counts on every orchestrator above it, its own and a nested
