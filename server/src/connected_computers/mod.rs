@@ -18,13 +18,17 @@ pub(crate) use http::{
     handle_connected_computers_http, this_computer_name, CONNECTED_COMPUTER_ENDPOINTS,
 };
 pub(crate) use peer_listener::set_peer_listener_port;
+#[cfg(test)]
+pub(crate) use registry::issue_grant;
 pub(crate) use registry::{
-    authorize_peer_token, find, has_grant, is_server_id, issue_grant, list, owner_issued, register,
-    revoke_grant, unregister, ConnectedComputer, Direction, PeerAuthorization, Registration,
-    DEFAULT_REGISTRATION_TTL,
+    app_connected, authorize_peer_token, find, has_grant, is_server_id, issue_server_link_grant,
+    list, owner_issued, register, revoke_grant, unregister, ConnectedComputer, Direction,
+    PeerAuthorization, Registration, DEFAULT_REGISTRATION_TTL,
 };
 #[cfg(test)]
 use relay::parse_relay_path;
+#[cfg(test)]
+pub(crate) use relay::relayed_user_header;
 pub(crate) use relay::{
     access_off_message, peer_refusal, relay, relay_base_url, RELAY_ROUTE_PREFIX,
 };
