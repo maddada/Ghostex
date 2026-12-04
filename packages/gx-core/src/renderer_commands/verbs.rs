@@ -42,11 +42,13 @@ use crate::workspace_groups::{SessionGroupOp, SessionGroupRequest};
 /// server/src/ghostex_cli/debug.rs.
 pub const DEBUG_SHOW_MODALS: [&str; 1] = ["native-mode-intro"];
 
-/// The tabs `ghostex settings open --tab` may name, each a `SettingsTabId` id
-/// (apps/desktop/src/app/window/settings_modal/model.rs). Keep in lockstep with
-/// `SETTINGS_MODAL_TABS` in server/src/ghostex_cli/settings.rs, which checks `--tab` first.
-pub const SETTINGS_MODAL_TABS: [&str; 38] = [
+/// The tabs `ghostex settings open --tab` may name: every `SettingsTabId` id
+/// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens
+/// (`settings`, `interface`, `voice`). The `ghostex` CLI checks `--tab` against this same list
+/// (server/src/ghostex_cli/settings.rs) before the desktop app checks it again.
+pub const SETTINGS_MODAL_TABS: [&str; 43] = [
     "settings",
+    "updates",
     "experience",
     "chat",
     "sidebar",
@@ -64,18 +66,22 @@ pub const SETTINGS_MODAL_TABS: [&str; 38] = [
     "grokBot",
     "voiceAgent",
     "voice",
+    "dictation",
     "connectors",
     "collab",
+    "sharing",
     "workspaces",
     "cloudBoxes",
     "extensions",
     "osIntegration",
     "remote",
+    "sync",
     "projects",
     "agents",
     "accounts",
     "coordinators",
     "autopilot",
+    "boosts",
     "secrets",
     "security",
     "actions",

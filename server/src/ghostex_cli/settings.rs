@@ -27,48 +27,8 @@ const SETTINGS_WRITE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
 const SETTINGS_WRITE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const SETTINGS_UPDATE_SOURCE: &str = "cli:settings";
 
-/// The tabs `--tab` may name. Keep in lockstep with `SETTINGS_MODAL_TABS` in
-/// packages/gx-core/src/renderer_commands/verbs.rs, which the desktop app checks again.
-const SETTINGS_MODAL_TABS: &[&str] = &[
-    "settings",
-    "experience",
-    "chat",
-    "sidebar",
-    "terminal",
-    "notifications",
-    "tools",
-    "browser",
-    "system",
-    "theme",
-    "interface",
-    "textFonts",
-    "sizeZoom",
-    "windowLayout",
-    "integrations",
-    "grokBot",
-    "voiceAgent",
-    "voice",
-    "connectors",
-    "collab",
-    "workspaces",
-    "cloudBoxes",
-    "extensions",
-    "osIntegration",
-    "remote",
-    "projects",
-    "agents",
-    "accounts",
-    "coordinators",
-    "autopilot",
-    "secrets",
-    "security",
-    "actions",
-    "openTargets",
-    "beads",
-    "hotkeys",
-    "debugging",
-    "about",
-];
+// The tabs `--tab` may name: the desktop app's own list, so the two never drift apart.
+use ghostex_gx_core::SETTINGS_MODAL_TABS;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct CatalogOption {
