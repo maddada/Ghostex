@@ -1,0 +1,72 @@
+//! The "From <primary>" line under a Settings row whose setting follows the primary computer
+//! (CDXC:SettingsSync 2026-12-05 in gx-core settings_sync/primary.rs). Which settings follow and
+//! the primary's name come from gxserver's `/api/readSettingsSync` (`primary.followedSettings`),
+//! read when Settings opens, when sync changes something and whenever the Sync page reads it.
+//! Nothing shows on the primary itself or while no primary is set.
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use gpui::{App, Entity, Global, SharedString};
+use serde_json::{Value, json};
+
+use super::super::store::{SettingsStore, store_gxserver_rpc};
+
+#[derive(Default)]
+struct FollowedByPrimary {
+    name: SharedString,
+    settings: HashSet<String>,
+}
+
+impl Global for FollowedByPrimary {}
+
+/// Keeps what a `/api/readSettingsSync` answer says follows the primary.
+pub(crate) fn remember_followed_settings(status: &Value, cx: &mut App) {
+    let followed = status
+        .get("primary")
+        .filter(|primary| primary.get("thisComputer").and_then(Value::as_bool) != Some(true))
+        .map(|primary| FollowedByPrimary {
+            name: primary
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+                .into(),
+            settings: primary
+                .get("followedSettings")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+        })
+        .unwrap_or_default();
+    cx.set_global(followed);
+}
+
+/// Reads this computer's sync status for the rows' line.
+pub(crate) fn refresh_followed_settings(store: &Entity<SettingsStore>, cx: &mut App) {
+    if !store.read(cx).request().gxserver_rpc_available {
+        return;
+    }
+    store_gxserver_rpc(
+        store,
+        "/api/readSettingsSync",
+        json!({}),
+        Duration::from_secs(10),
+        |result, cx| {
+            if let Ok(status) = result {
+                remember_followed_settings(&status, cx);
+            }
+        },
+        cx,
+    );
+}
+
+/// "From Atlas" for a row of a setting that follows the primary computer Atlas.
+pub(crate) fn primary_line(setting: &str, cx: &App) -> Option<SharedString> {
+    let followed = cx.try_global::<FollowedByPrimary>()?;
+    (!followed.name.is_empty() && followed.settings.contains(setting))
+        .then(|| format!("From {}", followed.name).into())
+}

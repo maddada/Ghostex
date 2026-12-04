@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use ghostex_gx_core::settings_sync::{
-    apply_spaces_entries, category_enabled, derive_spaces_edits, describe_list_key,
-    describe_setting_key, describe_spaces_key, entries_digest, is_seed_hlc, key_category,
-    local_edit, member_key, merge_entries, merge_spaces_by_name, next_hlc, removed_key,
-    repair_folded_spaces, spaces_moves, spaces_named_apart, LocalSpaces, SyncEntry,
-    ALWAYS_CATEGORY, GROUP_CATEGORY, SYNC_CATEGORIES,
+    apply_spaces_entries, derive_spaces_edits, describe_list_key, describe_setting_key,
+    describe_spaces_key, entries_digest, is_seed_hlc, key_category, local_edit, member_key,
+    merge_entries, merge_spaces_by_name, next_hlc, removed_key, repair_folded_spaces, spaces_moves,
+    spaces_named_apart, LocalSpaces, SyncEntry, ALWAYS_CATEGORY, GROUP_CATEGORY, PRIMARY_CATEGORY,
+    SYNC_CATEGORIES,
 };
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -161,15 +161,14 @@ impl Engine<'_> {
         self.settings.as_ref()
     }
 
-    /// A key of this category syncs here (the group's own keys always do).
+    /// A key of this category syncs here (the group's own keys always do; while a primary is set,
+    /// the shared switches decide, primary.rs).
     pub(super) fn enabled(&self, key: &str) -> bool {
-        let prefix = key_category(key);
-        prefix == GROUP_CATEGORY
-            || prefix == ALWAYS_CATEGORY
-            || SYNC_CATEGORIES
-                .iter()
-                .find(|category| category.prefix == prefix)
-                .is_some_and(|category| category_enabled(category, self.settings.as_ref()))
+        super::primary::syncs_with(
+            key_category(key),
+            &self.store.entries,
+            self.settings.as_ref(),
+        )
     }
 
     /// Writes `value` (`None` deletes) as an edit made on this computer, when it differs.
@@ -221,6 +220,7 @@ impl Engine<'_> {
         }
         let (server_id, name) = (self.server_id.clone(), self.name.clone());
         self.welcome(&server_id, &name);
+        self.take_over_when_picked();
         self.export_values()?;
         if !self.enabled("spaces/") {
             return Ok(());
@@ -381,10 +381,7 @@ impl Engine<'_> {
     /// Merges another computer's entries, returning the new notes. On the first sync with that
     /// computer (`first`), Spaces and groups with the same name become one.
     pub(super) fn merge(&mut self, incoming: Vec<SyncEntry>, first: bool) -> Vec<SyncNote> {
-        let incoming: Vec<SyncEntry> = incoming
-            .into_iter()
-            .filter(|entry| self.enabled(&entry.key))
-            .collect();
+        let incoming = self.incoming_that_syncs(incoming);
         if let Some(newest) = incoming.iter().map(|entry| entry.hlc.clone()).max() {
             if self
                 .store
@@ -414,8 +411,8 @@ impl Engine<'_> {
             }
         }
         let at_ms = now_ms();
-        let notes = outcome
-            .conflicts
+        let conflicts = self.settle_for_primary(outcome.conflicts);
+        let notes = conflicts
             .into_iter()
             // A value a computer only seeded (CDXC:SettingsSync in categories.rs) was never an edit
             // there, so losing it is no news.
@@ -488,14 +485,10 @@ impl Engine<'_> {
 
     /// The categories this computer syncs (the group's own keys always).
     pub(super) fn enabled_categories(&self) -> Vec<&'static str> {
-        [GROUP_CATEGORY, ALWAYS_CATEGORY]
+        [GROUP_CATEGORY, ALWAYS_CATEGORY, PRIMARY_CATEGORY]
             .into_iter()
-            .chain(
-                SYNC_CATEGORIES
-                    .iter()
-                    .filter(|category| category_enabled(category, self.settings.as_ref()))
-                    .map(|category| category.prefix),
-            )
+            .chain(SYNC_CATEGORIES.iter().map(|category| category.prefix))
+            .filter(|prefix| self.enabled(&format!("{prefix}/")))
             .collect()
     }
 

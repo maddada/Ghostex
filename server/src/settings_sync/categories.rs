@@ -40,10 +40,14 @@ const SIDEBAR_ORGANIZATION: &str = "spaces";
 /// The categories that sync values here: every category above, and Sidebar organization's
 /// settings and Session Tags.
 fn value_categories() -> impl Iterator<Item = &'static str> {
-    VALUE_CATEGORIES.into_iter().chain([
-        SIDEBAR_ORGANIZATION,
-        ghostex_gx_core::settings_sync::ALWAYS_CATEGORY,
-    ])
+    // The shared Sync switches go first, so a switch changed here decides this step's categories.
+    [ghostex_gx_core::settings_sync::PRIMARY_CATEGORY]
+        .into_iter()
+        .chain(VALUE_CATEGORIES)
+        .chain([
+            SIDEBAR_ORGANIZATION,
+            ghostex_gx_core::settings_sync::ALWAYS_CATEGORY,
+        ])
 }
 
 /// A key of category `prefix` that this file reads and writes: for Sidebar organization only its
@@ -293,6 +297,13 @@ impl Engine<'_> {
                 && self.keep_status_entries_exported(&current))
             .then(super::sidebar_tags::tag_list_key);
             match self.store.value_baselines.get(prefix).cloned() {
+                None if self.takes_over(prefix) => {
+                    for (key, value) in &current {
+                        if !drops_sign_ins_choice(key, value) {
+                            self.take_over(key, value);
+                        }
+                    }
+                }
                 None => {
                     for (key, value) in &current {
                         if !defaults.contains(key) {
