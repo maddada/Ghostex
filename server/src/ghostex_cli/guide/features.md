@@ -2034,7 +2034,12 @@ first, and repeats send only turns added since the last Bring back:
   than three chats a "Bring your chats over" card under Add Project offers it
   until you import or dismiss it. Imported rows from the Claude desktop app or
   T3 Code carry a small "Claude App" or "T3 Code" tag, and read-only ones a
-  "Read-only" tag. Opening one resumes it
+  "Read-only" tag. On the phone, Import from computer in the ☰ menu (after
+  Recent Projects, while a computer is picked) runs the same import on that
+  computer with these defaults (last 30 days, folders that still exist, new
+  chats only): it lists each app's new chats, imports them with live progress,
+  and asks to update Ghostex on a computer whose Ghostex has no Import Chats
+  yet; imported chats show in the phone's list like any other. Opening one resumes it
   with the agent it was made with (`claude --resume <id>`, or `codex resume
   <id>` for a T3 Code Codex chat), in Native chat when that is on. A chat whose
   agent transcript is gone (a T3 Code thread whose Claude or Codex history was
