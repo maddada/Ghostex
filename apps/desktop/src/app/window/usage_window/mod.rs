@@ -219,7 +219,9 @@ impl UsageWindowRoot {
                     let state = match result {
                         // A 12.9.x computer answers without `totals`: it is counted only once it
                         // adds up its own usage (see data.rs), never added up here instead.
-                        Ok(answer) if answer.get("totals").is_none() => ComputerState::Outdated,
+                        Ok(answer) if !answer.get("totals").is_some_and(Value::is_object) => {
+                            ComputerState::Outdated
+                        }
                         Ok(answer) => ComputerState::Ready(answer),
                         Err(error) if error.contains("Unknown account operation") => {
                             ComputerState::Outdated
