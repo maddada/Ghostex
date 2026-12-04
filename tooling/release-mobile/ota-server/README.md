@@ -10,6 +10,8 @@ The phone app (`apps/mobile/app`, Expo) downloads new JavaScript from `https://o
 
 An update only reaches a phone whose app has the **same runtime version**: a hash of everything that ends up as native code (the app's Kotlin and Swift, config plugins, native dependencies, the Rust chat core and the Go tailcat bridge; `apps/mobile/app/scripts/ota-runtime-version.js` has the exact list). A release that changes any of those needs a new binary, and phones on the old binary keep their last update until they install it. On the GitHub APK, the in-app updater offers the new APK only in that case. It asks `/v1/status` whether the newest release already reached this binary over the air.
 
+Some files are not in the app or the update at all: the app downloads them from `/v1/assets/<sha256>` the first time it needs them and checks their size and SHA-256 against the list inside its signed JavaScript (today the voice chat music other than Calm Loop, `apps/mobile/app/src/voice/music/downloads.json`). `ota-export.sh` copies them into the export's `downloads/` folder and `ota-publish.mjs publish` uploads them (HEAD first, so a file already here is skipped) before it posts any manifest. The Worker has no way to delete a file (keep it so, and set no R2 lifecycle rule on `assets/`), so a binary built later from the same list (a Play or TestFlight build that publishes no update) finds them too.
+
 The Google Play bundle has its own runtime version (it lacks the APK installer permission) and no update is published for it yet.
 
 ## Security
