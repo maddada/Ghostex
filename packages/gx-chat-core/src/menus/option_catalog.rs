@@ -400,7 +400,12 @@ impl SessionOptionCatalog {
                 let mut options = Vec::new();
                 let efforts = agent.efforts_for_model(model_value);
                 if !efforts.is_empty() {
-                    options.push(reasoning_effort_picker(catalog, &efforts));
+                    // The variant OpenCode's settings give the model (`defaultEffort`, issue #1165).
+                    let mut effort = reasoning_effort_picker(catalog, &efforts);
+                    effort.default_value = agent
+                        .model(model_value)
+                        .and_then(|model| model.default_effort.clone());
+                    options.push(effort);
                 }
                 let mut mode = OptionDescriptor::new(
                     "mode",

@@ -186,6 +186,29 @@ pub fn account_usage_columns(answer_json: &str, now_ms: f64) -> String {
     outcome.unwrap_or_else(|payload| error("panic", &panic_message(payload.as_ref())))
 }
 
+/// The Limits view's cards for a JSON array of account rows (each with its `usage` windows),
+/// closest to a limit first. Stateless; `now_ms` is the host's epoch milliseconds.
+pub fn limits_cards(rows_json: &str, now_ms: f64) -> String {
+    let outcome = catch_unwind(|| {
+        if !now_ms.is_finite() || now_ms.abs() > 8_640_000_000_000_000.0 {
+            return error(
+                "badArguments",
+                "nowMs must be a finite epoch-millisecond date.",
+            );
+        }
+        let rows: Vec<Value> = match serde_json::from_str(rows_json) {
+            Ok(rows) => rows,
+            Err(e) => return error("badArguments", &e.to_string()),
+        };
+        json!(ghostex_gx_chat_core::menus::limits_cards::limits_cards(
+            &rows,
+            ghostex_gx_chat_core::ChatContext::at(now_ms).now_millis(),
+        ))
+        .to_string()
+    });
+    outcome.unwrap_or_else(|payload| error("panic", &panic_message(payload.as_ref())))
+}
+
 fn error(code: &str, message: &str) -> String {
     json!({ "error": { "code": code, "message": message } }).to_string()
 }

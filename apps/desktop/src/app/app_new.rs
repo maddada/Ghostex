@@ -295,6 +295,7 @@ impl GhostexGpuiApp {
                 view_panel_picker_open: shell_layout_state.view_panel_picker_open,
                 claude_takeover: shell_layout_state.claude_takeover,
                 agents_hub_takeover: None,
+                usage_takeover: None,
                 sidebar_rail: Default::default(),
                 view_picker_scroll: ScrollHandle::new(),
                 view_strip_drop_index: None,
@@ -499,8 +500,6 @@ impl GhostexGpuiApp {
                 plugin_settings_action_progress: HashMap::new(),
                 plugin_settings_action_errors: HashMap::new(),
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-                cef_component_window: None,
-                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 cef_component_install_generation: 0,
                 main_window_bounds,
                 main_window_display_id,
@@ -512,6 +511,7 @@ impl GhostexGpuiApp {
                 app_toast_id_counter: 0,
                 app_notices: Default::default(),
                 security_upgrade_notice_checked: false,
+                easy_connect_helper_notice: Default::default(),
                 security_notice_code_shown: false,
                 security_notice_computer_pairing: Vec::new(),
                 agents_terminal_runtime_osc_states: HashMap::new(),
@@ -558,7 +558,6 @@ impl GhostexGpuiApp {
                 native_docs: Default::default(),
                 canvas: Default::default(),
                 native_kanban: Default::default(),
-                usage_window: Default::default(),
                 session_popups: Default::default(),
                 side_panel_windows: crate::app::side_panel_window::SidePanelWindows::load(),
                 native_beads: None,

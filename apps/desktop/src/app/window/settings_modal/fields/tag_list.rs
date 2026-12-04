@@ -14,7 +14,7 @@ use super::super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::controls::{ButtonVariant, settings_button, settings_icon_button, switch_control};
 use super::row::{PageAction, settings_icon, tooltip_text};
 use super::text::settings_text_input;
-use super::{FieldStates, SettingsPage, icon};
+use super::{FieldStates, SettingsPage, icon, reorder};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity,
@@ -27,6 +27,11 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
+
+#[path = "tag_list_moves.rs"]
+mod moves;
+
+use moves::{HandleMove, dropped, handle_menu_move};
 
 const KEY: &str = "sidebarSessionTagListItems";
 const MAX_TAG_NAME: usize = 40;
@@ -983,42 +988,6 @@ fn icon_picker_popover<V: SettingsPage>(
     )
 }
 
-/// The list after the listed row at `from` moves to `to`: the rows not listed (the status entries
-/// while grouping is off) keep their places and the listed ones change places among the rest.
-fn move_listed(
-    items: &[TagListItem],
-    listed: &[usize],
-    from: usize,
-    to: usize,
-) -> Vec<TagListItem> {
-    let moved: Vec<TagListItem> = listed.iter().map(|index| items[*index].clone()).collect();
-    let moved = super::reorder::move_index(&moved, from, to);
-    let mut next = items.to_vec();
-    for (slot, item) in listed.iter().zip(moved) {
-        next[*slot] = item;
-    }
-    next
-}
-
-/// A button of the handle panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HandleMove {
-    Up,
-    Down,
-    Top,
-}
-
-impl HandleMove {
-    /// The listed place an entry at `place` of `len` listed rows moves to.
-    fn target(self, place: usize, len: usize) -> usize {
-        match self {
-            Self::Up => place.saturating_sub(1),
-            Self::Down => (place + 1).min(len.saturating_sub(1)),
-            Self::Top => 0,
-        }
-    }
-}
-
 /// The handle panel after a click on the handle of entry `clicked`: the click a finished drag
 /// fires on the handle it lifted (`reorder_take_just_dragged`) leaves the panel as it is; any other
 /// click opens the panel on that entry, or closes it when it is open there already.
@@ -1039,23 +1008,6 @@ fn handle_menu_after_click(
 /// or a status entry while grouping is off).
 fn listed_place(items: &[TagListItem], listed: &[usize], id: &str) -> Option<usize> {
     listed.iter().position(|index| items[*index].id == id)
-}
-
-/// The list after the handle panel's `action` on the entry `id`, wherever that entry stands now;
-/// `None` when it is no longer listed.
-fn handle_menu_move(
-    items: &[TagListItem],
-    listed: &[usize],
-    id: &str,
-    action: HandleMove,
-) -> Option<Vec<TagListItem>> {
-    let place = listed_place(items, listed, id)?;
-    Some(move_listed(
-        items,
-        listed,
-        place,
-        action.target(place, listed.len()),
-    ))
 }
 
 /// `SidebarTagListSettingsField` (the whole Sidebar Tags card body). `grouping` is Group sessions
@@ -1411,7 +1363,6 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
             let move_listed_rows = listed.clone();
             let move_custom = custom_state.clone();
             let row = if menu_open == Some(place) {
-                let listed_count = listed.len();
                 let action = |id: &'static str,
                               label: &'static str,
                               motion: HandleMove,
@@ -1426,7 +1377,7 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                         label,
                         None,
                         ButtonVariant::Ghost,
-                        motion.target(place, listed_count) == place,
+                        handle_menu_move(&items, &listed, &entry, motion).is_none(),
                         None,
                         // The panel keeps its entry, so it can move it again.
                         move |page: &mut V, _window, cx| {
@@ -1502,8 +1453,9 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                 slot,
                 row,
                 move |page: &mut V, from, to, _window, cx| {
-                    let next = move_listed(&move_items, &move_listed_rows, from, to);
-                    save_items(page, &next, move_custom.as_ref(), cx);
+                    if let Some(next) = dropped(&move_items, &move_listed_rows, from, to) {
+                        save_items(page, &next, move_custom.as_ref(), cx);
+                    }
                 },
                 cx,
             ));

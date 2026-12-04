@@ -334,12 +334,41 @@ pub(crate) async fn handle_event_socket_scoped(
     });
     let thread_patches = super::chat_frame_dedupe::ThreadPatchOptIn::default();
     let sender_thread_patches = thread_patches.clone();
+    // A paired phone's socket is pinged and its end logged (phone_link_log.rs).
+    let phone = device_socket.is_some();
+    let opened_at = std::time::Instant::now();
+    let send_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sender_send_failed = send_failed.clone();
     let send_events = async move {
         // Unchanged heavy side fields stay out of state frames, and a client that asked gets thread
         // list patches (chat_frame_dedupe.rs).
         let mut chat_frames = super::chat_frame_dedupe::ChatFrameMemory::new(sender_thread_patches);
         let mut deflater = deflate.then(super::link_compression::FrameDeflater::new);
-        while let Some(event) = outbound_rx.recv().await {
+        let mut ping = phone.then(|| {
+            let every = super::phone_link_log::PHONE_PING_EVERY;
+            tokio::time::interval_at(tokio::time::Instant::now() + every, every)
+        });
+        loop {
+            let event = tokio::select! {
+                event = outbound_rx.recv() => match event {
+                    Some(event) => event,
+                    None => break,
+                },
+                _ = async {
+                    match ping.as_mut() {
+                        Some(ping) => {
+                            ping.tick().await;
+                        }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    if socket_sender.send(Message::Ping(Default::default())).await.is_err() {
+                        sender_send_failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                        break;
+                    }
+                    continue;
+                }
+            };
             let event = if cut_outputs {
                 crate::session_chat_tool_outputs::cut_frame(event)
             } else {
@@ -359,6 +388,7 @@ pub(crate) async fn handle_event_socket_scoped(
                 None => send_event_message(&mut socket_sender, event).await,
             };
             if sent.is_err() {
+                sender_send_failed.store(true, std::sync::atomic::Ordering::Relaxed);
                 break;
             }
         }
@@ -380,19 +410,39 @@ pub(crate) async fn handle_event_socket_scoped(
             icon_refs,
         )
     });
-    loop {
+    use super::phone_link_log::PhoneLinkEnd;
+    let mut last_heard_at = opened_at;
+    let mut phone_closed = false;
+    let end = loop {
+        let silent_until = tokio::time::Instant::from_std(
+            last_heard_at + super::phone_link_log::PHONE_SILENT_LIMIT,
+        );
         let message = tokio::select! {
             biased;
-            _ = DeviceSocket::revoked(device_socket.as_ref()) => break,
-            _ = outbound_tx.wait_for_overflow() => break,
+            _ = DeviceSocket::revoked(device_socket.as_ref()) => break PhoneLinkEnd::Revoked,
+            _ = outbound_tx.wait_for_overflow() => break PhoneLinkEnd::Overflow,
+            _ = tokio::time::sleep_until(silent_until), if phone => break PhoneLinkEnd::NoAnswer,
             message = socket_receiver.next() => message,
         };
         let Some(message) = message else {
-            break;
+            break if phone_closed {
+                PhoneLinkEnd::ClosedByPhone
+            } else {
+                PhoneLinkEnd::Cut { error: None }
+            };
         };
-        let Ok(message) = message else {
-            break;
+        let message = match message {
+            Ok(message) => message,
+            Err(error) => {
+                break PhoneLinkEnd::Cut {
+                    error: Some(error.to_string()),
+                }
+            }
         };
+        last_heard_at = std::time::Instant::now();
+        if matches!(message, Message::Close(_)) {
+            phone_closed = true;
+        }
         if mode == EventStreamMode::Notifications {
             continue;
         }
@@ -428,8 +478,26 @@ pub(crate) async fn handle_event_socket_scoped(
         )
         .await
         {
-            break;
+            break PhoneLinkEnd::Refused;
         }
+    };
+    if let Some(device) = device_socket.as_ref() {
+        let end = match end {
+            PhoneLinkEnd::NoAnswer | PhoneLinkEnd::Cut { .. }
+                if send_failed.load(std::sync::atomic::Ordering::Relaxed) =>
+            {
+                PhoneLinkEnd::SendFailed
+            }
+            end => end,
+        };
+        super::phone_link_log::record_phone_link_end(
+            &state,
+            device.device_id(),
+            mode,
+            &end,
+            opened_at,
+            last_heard_at,
+        );
     }
     sender_task.abort();
     if let Some(client_id) = renderer_client_id {

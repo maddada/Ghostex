@@ -56,23 +56,23 @@ pub(crate) fn project_session_sections(
                     && members.iter().any(|index| sessions[*index].is_focused),
                 working_count: members
                     .iter()
-                    .filter(|index| row(index).activity == "working")
+                    .filter(|index| row(index).counted_working())
                     .count(),
                 attention_count: members
                     .iter()
-                    .filter(|index| row(index).needs_you() == Some(NeedsYou::Attention))
+                    .filter(|index| row(index).counted_needs_you() == Some(NeedsYou::Attention))
                     .count(),
                 background_work_count: members
                     .iter()
-                    .filter(|index| row(index).shows_background_work())
+                    .filter(|index| row(index).counted_background_work())
                     .count(),
                 question_count: members
                     .iter()
-                    .filter(|index| row(index).needs_you() == Some(NeedsYou::Question))
+                    .filter(|index| row(index).counted_needs_you() == Some(NeedsYou::Question))
                     .count(),
                 approval_count: members
                     .iter()
-                    .filter(|index| row(index).needs_you() == Some(NeedsYou::Approval))
+                    .filter(|index| row(index).counted_needs_you() == Some(NeedsYou::Approval))
                     .count(),
                 session_ids: members
                     .iter()

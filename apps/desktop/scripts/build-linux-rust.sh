@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Builds the Rust binaries a Linux `cargo xtask start` stages: the app and its
-# CEF helper (plus the CEF bootstrap when GHOSTEX_ON_DEMAND_ASSETS=1). The start
+# CEF helper. The start
 # runs this in the background while server/package-remote-linux.mjs builds
 # gxserver, then hands the result to build-linux-app.sh through
 # GHOSTEX_GPUI_USE_PREBUILT_RUST=1; build-linux-app.sh also runs it itself when
@@ -30,9 +30,6 @@ source "$SCRIPT_DIR/cef-distribution.sh"
 ghostex_prepare_versioned_cef_path "$CEF_PATH" >/dev/null
 
 cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)
-if [[ "${GHOSTEX_ON_DEMAND_ASSETS:-0}" == "1" ]]; then
-	cargo_args+=(--bin ghostex-gpui-cef-bootstrap)
-fi
 cargo_args+=(--config 'profile.release.package.ghostex-gpui.incremental=true')
 # CDXC:Diagnostics 2026-11-19 SEE-ALSO: the dev-build freeze detector (src/freeze_detector/heartbeat.rs); only local starts turn the feature on, never `cargo xtask build` or a release.
 cargo_args+=(--features freeze-detector)

@@ -20,7 +20,7 @@ use crate::app_lifecycle::{AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECY
 use crate::sidebar_view::text::js_trim;
 use ghostex_settings_catalog::{built_in_extensions, hotkey_definitions, HotkeyDefinition, J};
 
-const GHOSTEX_CHANGELOG_URL: &str = "https://github.com/maddada/ghostex/releases";
+const GHOSTEX_CHANGELOG_URL: &str = "https://github.com/maddada/Ghostex/releases";
 const DEFAULT_SIDEBAR_COMMAND_ICON: &str = "playerPlay";
 
 const PANE_ACTION_COMMAND_IDS: &[&str] = &[

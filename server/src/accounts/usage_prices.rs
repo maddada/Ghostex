@@ -275,7 +275,14 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// The names to look a transcript's model up by, most specific first: as written, without a
-/// context suffix (`[1m]`) or a date (`-20251101`), and with the providers' prefixes.
+/// context suffix (`[1m]`), a date (`-20251101`) or Antigravity's thinking level (`-high`), and
+/// with the providers' prefixes.
+///
+/// CDXC:AgentProviders 2026-12-04 WHY:
+/// Antigravity's step log names the model with its thinking level (`gemini-4-neon-high`), which
+/// LiteLLM does not list; the level changes how many tokens are spent, not their price, so it is
+/// priced as the base model. LiteLLM keeps Google's own API prices (Google AI Studio) under
+/// `gemini/` (`gemini/gemini-4-neon`), so that prefix is tried with the others.
 fn candidates(model: &str) -> Vec<String> {
     let mut names = Vec::new();
     let lower = model.trim().to_ascii_lowercase();
@@ -291,11 +298,17 @@ fn candidates(model: &str) -> Vec<String> {
         .rsplit_once('-')
         .filter(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
         .map(|(name, _)| name.to_string());
+    let base_level = ["-minimal", "-low", "-medium", "-high"]
+        .iter()
+        .find_map(|level| bare.strip_suffix(level))
+        .filter(|name| name.starts_with("gemini-"))
+        .map(str::to_string);
     for name in [
         Some(lower.clone()),
         Some(without_suffix),
         Some(bare),
         undated,
+        base_level,
     ]
     .into_iter()
     .flatten()
@@ -304,6 +317,7 @@ fn candidates(model: &str) -> Vec<String> {
             name.clone(),
             format!("anthropic/{name}"),
             format!("openai/{name}"),
+            format!("gemini/{name}"),
         ] {
             if !names.contains(&prefixed) {
                 names.push(prefixed);

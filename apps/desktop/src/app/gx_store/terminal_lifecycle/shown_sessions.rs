@@ -4,8 +4,12 @@
 //! rendered pane (chat-mode sessions included, because the tab still owns its pane), the focused
 //! session, the sessions with one of this app's own Delayed Send timers or send-when-stopped
 //! watchers (CDXC:DelayedSend 2026-08-20: sleeping one kills the provider the send would type
-//! into), and the owner of each visible command pane split in the active project
-//! (CDXC:SessionSleep 2026-06-27).
+//! into), and the owner of each visible command pane split (CDXC:SessionSleep 2026-06-27).
+//!
+//! CDXC:SessionSleep 2026-12-04 WHY:
+//! A command tab is held by its own gxserver session (`gxserver_session_key`, or the remote Action's session),
+//! never by its `G{n}` tab id: gxserver refused that id as malformed and, with it, the whole report, so while a
+//! command pane was open no session on screen was held and Auto Sleep could put it to sleep (issue #1163).
 //!
 //! SEE-ALSO: apps/desktop/src/app/gx_store/terminal_lifecycle/shown_sessions_report.rs.
 
@@ -18,7 +22,6 @@ use super::shown_sessions_report::{
 };
 use crate::GhostexGpuiApp;
 use crate::app::helpers::GpuiWorkspaceTerminalSessionKey;
-use crate::app::model::gpui_command_session_external_id;
 
 /// The report and the lease holder this app run uses.
 #[derive(Default)]
@@ -145,16 +148,17 @@ impl GhostexGpuiApp {
                 add(None, &key.project_id, &key.session_id);
             }
         }
-        if let Some(project) = focus
-            .active_project
-            .as_ref()
-            .filter(|project| project.machine.is_local())
-        {
-            for (_, command_session_id) in self.command_pane.pane_owner_session_ids() {
+        for (_, command_session_id) in self.command_pane.pane_owner_session_ids() {
+            let Some(session) = self.command_pane.session(command_session_id) else {
+                continue;
+            };
+            if let Some(key) = session.gxserver_session_key.as_ref() {
+                add(None, &key.project_id, &key.session_id);
+            } else if let Some(reference) = session.remote_action_session.as_ref() {
                 add(
-                    None,
-                    &project.project_id,
-                    &gpui_command_session_external_id(command_session_id),
+                    Some(reference.remote_machine_id.clone()),
+                    &reference.project_id,
+                    &reference.session_id,
                 );
             }
         }

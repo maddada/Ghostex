@@ -708,10 +708,15 @@ impl TailcatRuntime {
     }
 
     fn set_token(&self, lane: TailcatLane, generation: u64, token: String) {
+        let mut served_by = None;
         if let Ok(mut inner) = self.inner.lock() {
+            let paths = inner.paths.clone();
             let state = inner.lane(lane);
             if state.generation != generation {
                 return;
+            }
+            if lane == TailcatLane::Public {
+                served_by = paths.zip(state.spec.as_ref().map(|spec| spec.binary_path.clone()));
             }
             // The door's address is kept for the address lists paired devices get (`door.rs`).
             if lane == TailcatLane::Door {
@@ -719,8 +724,12 @@ impl TailcatRuntime {
                     super::door::save_door_address(&spec.key_file, &token);
                 }
             }
-            state.token = Some(token);
+            state.token = Some(token.clone());
             state.last_error = None;
+        }
+        // Outside the lock: whether Ghostex's own helper kept the address (`helper_notice.rs`).
+        if let Some((paths, binary_path)) = served_by {
+            super::helper_notice::note_served_address(&paths, &binary_path, &token);
         }
     }
 }

@@ -40,8 +40,8 @@ export const TOOLCHAIN = Object.freeze({
   tailcatBridgeGomobile: 'v0.0.0-20260821190718-4776eadac327',
   /*
    * CDXC:CloudBoxes 2026-11-02 SEE-ALSO: the tailcat every gxserver Linux package
-   * carries in bin/ (and so every Linux desktop package, at
-   * /opt/ghostex/gxserver/bin/tailcat), built by server/package-remote-linux.mjs
+   * carries in bin/ (the Linux desktop packages drop it and seal it as the
+   * on-demand `tailcat` component, tooling/tailcat/build-component.sh), built by server/package-remote-linux.mjs
    * with `go install` of this module version (Go's checksum database verifies the
    * module) using the Go that release-gpui-gxserver.yml installs. Asserted against
    * that script, server/src/tailcat/install.rs and the workflows.
@@ -177,6 +177,8 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: '.dependencies/zed' },
   { pathspec: '.dependencies/cef-rs' },
   { pathspec: '.dependencies/gpui-component' },
+  /* The chat's Markdown parser with Ghostex's crash fixes (.dependencies/markdown-rs/GHOSTEX-PATCH.md). */
+  { pathspec: '.dependencies/markdown-rs/**' },
   { pathspec: 'tooling/release-gpui/prepare-references.sh' },
   { pathspec: 'tooling/release-gpui/create-deterministic-tar.sh' },
   { pathspec: 'tooling/release-gpui/publish-component.mjs' },
@@ -198,6 +200,8 @@ const GXSERVER_PATHSPECS = Object.freeze([
   /* The chat core's Files and links rules, which `readSessionFilesLinks` runs. */
   { pathspec: 'packages/gx-chat-core/**' },
   { pathspec: ':(exclude)packages/gx-chat-core/target' },
+  /* The Markdown parser the chat core runs, patched (.dependencies/markdown-rs/GHOSTEX-PATCH.md). */
+  { pathspec: '.dependencies/markdown-rs/**' },
   { pathspec: 'packages/gx-protocol/**' },
   { pathspec: ':(exclude)packages/gx-protocol/target' },
   { pathspec: '.dependencies/zmx' },
@@ -493,6 +497,8 @@ const PRODUCT_LIST = [
       { pathspec: ':(exclude)apps/mobile/tailcat-bridge/build' },
       { pathspec: 'packages/gx-chat-json/**' },
       { pathspec: 'packages/gx-chat-core/**' },
+      // The chat core's Markdown parser, patched (.dependencies/markdown-rs/GHOSTEX-PATCH.md).
+      { pathspec: '.dependencies/markdown-rs/**' },
       { pathspec: 'packages/gx-protocol/**' },
       { pathspec: 'packages/gx-visual/**' },
       { pathspec: 'packages/gx-core/**' },

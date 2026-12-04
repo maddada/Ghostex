@@ -1,8 +1,10 @@
-//! The Usage window: Claude and Codex usage from every connected computer, in tokens or in cost at
-//! API prices, with the accounts' limits. Opened from the rail's Usage button, Commands (Open
-//! Usage) and its hotkey (none by default, Q5951); the same three close it again.
+//! Usage: Claude, Codex and Antigravity usage from every connected computer, in tokens or in cost at API
+//! prices, with the accounts' limits. It takes the main window over the way the Agents Hub does
+//! from the rail (claude_web/place.rs `TakeoverPage::Usage`): the rail's Usage button, Commands
+//! (Open Usage) and its hotkey (none by default, Q5951) turn it on, and the same three, Escape,
+//! another rail page, showing the sidebar or opening a session turn it off again.
 //!
-//! CDXC:AgentProviders 2026-12-03 DECISION:
+//! CDXC:AgentProviders 2026-12-04 DECISION:
 //! User (Q5826 "window"): "See the one in [the other agent GUI] we need a button in the rail to show
 //! same thing basically with all the features there". Q5827 "api prices": Cost on a subscription is
 //! what the same tokens would cost at API prices, labelled so. Q5864, every part: "core" (periods
@@ -11,47 +13,40 @@
 //! filters), "totals" (processed tokens, cached and uncached input, output, cache savings, and
 //! cost or tokens by type), "breakdown" (by model, day or computer), "limits" (the Limits view),
 //! "model details" (a model's card on click), "own prices" (prices for a model the list lacks),
-//! "keys" (C, T and L switch Cost, Tokens and Limits; Q5951 "No shortcut by default" left the
-//! window's own hotkey unset until the user picks one in Hotkeys). Q5865 "same
-//! window": with CLIProxyAPI the same window opens; the hub's accounts show under Limits.
+//! "keys" (L, C and T switch Limits, Cost and Tokens; Q5951 "No shortcut by default" left the
+//! Open Usage hotkey unset until the user picks one in Hotkeys). User (Q393 Yes, 2026-12-04):
+//! "Limits should be first tab cuz ppl care about this most": the views read Limits, Cost,
+//! Tokens and Usage opens on Limits, as on the phone. User (Q397 "Hide them", Q442 "B, Cards,
+//! closest first"): while Limits is open the periods and the computer choice are hidden, and
+//! Limits shows every computer's accounts as cards (limits.rs). Q5865 "same window": with
+//! CLIProxyAPI the same Usage opens; the hub's accounts show under Limits. User (2026-12-04): "no
+//! fam i want usage to be a full screen thing like agents hub is please fix this": Usage fills the
+//! main window as the rail's takeover, like the Agents Hub, instead of the 1060x820 window of its
+//! own it opened on 2026-12-03, which is gone (no fallback to it); every part above stays.
 //! SEE-ALSO: server/src/accounts/usage_summary.rs (each computer's numbers),
-//! server/src/accounts/usage_prices.rs (API prices and the user's own), sidebar_rail (the button).
+//! server/src/accounts/usage_prices.rs (API prices and the user's own), sidebar_rail (the button),
+//! claude_web/takeover.rs (the takeover it shares with the Agents Hub).
 
 mod data;
+mod limits;
 mod render;
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use gpui::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, FocusHandle, KeyDownEvent, Pixels,
-    Styled as _, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, px, size,
-};
-use gpui_component::Root;
+use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, WeakEntity, Window};
 use gpui_component::input::InputState;
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::{
-    gpui_gxserver_rpc_result, gpui_remote_gxserver_rpc_result,
-    live_glass_window_creation_background, set_own_glass_window,
-};
+use crate::app::claude_web::TakeoverPage;
+use crate::app::helpers::{gpui_gxserver_rpc_result, gpui_remote_gxserver_rpc_result};
 use data::{Breakdown, Computer, ComputerState, Metric, Period};
 
-const USAGE_WINDOW_WIDTH: f32 = 1060.0;
-const USAGE_WINDOW_HEIGHT: f32 = 820.0;
-const USAGE_WINDOW_MIN_WIDTH: f32 = 760.0;
-const USAGE_WINDOW_MIN_HEIGHT: f32 = 520.0;
 /// The first ask of a computer waits for its first scan (usage_summary.rs `WAIT_FOR_SCAN`).
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(45);
 /// While a computer is still reading its records, it is asked again after this long.
 const RETRY_WHILE_SCANNING: Duration = Duration::from_secs(3);
-
-/// The window while it is open.
-#[derive(Default)]
-pub(crate) struct UsageWindowState {
-    window: Option<AnyWindowHandle>,
-}
 
 /// The prices editor: the model, its four fields and the computers it is saved to.
 pub(crate) struct PricesEditor {
@@ -61,7 +56,7 @@ pub(crate) struct PricesEditor {
     pub saving: bool,
 }
 
-/// The window's root: what it shows and what each computer answered.
+/// Usage's view in the takeover: what it shows and what each computer answered.
 pub(crate) struct UsageWindowRoot {
     app: WeakEntity<GhostexGpuiApp>,
     pub(crate) focus: FocusHandle,
@@ -80,8 +75,10 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) hovered_bucket: Option<usize>,
     /// Each ask carries this; an answer to an older ask is dropped.
     generation: u64,
-    /// The app's account limits, copied when the window draws.
+    /// The app's account limits, copied when Usage draws.
     pub(crate) accounts: Vec<Value>,
+    /// Accounts whose limits Try again is reading (their `titlebarKey`).
+    pub(crate) retrying: BTreeSet<String>,
 }
 
 impl UsageWindowRoot {
@@ -90,7 +87,7 @@ impl UsageWindowRoot {
             app,
             focus: cx.focus_handle(),
             period: Period::Month,
-            metric: Metric::Cost,
+            metric: Metric::Limits,
             breakdown: Breakdown::Model,
             computers: Vec::new(),
             chosen_computers: BTreeSet::new(),
@@ -102,6 +99,7 @@ impl UsageWindowRoot {
             hovered_bucket: None,
             generation: 0,
             accounts: Vec::new(),
+            retrying: BTreeSet::new(),
         }
     }
 
@@ -183,6 +181,8 @@ impl UsageWindowRoot {
             "days": self.period.days(),
             "utcOffsetMinutes": offset,
             "refresh": refresh,
+            // Only `totals`: the 12.9 `rows` are for older desktops.
+            "rows": false,
         });
         for (computer, target) in targets {
             self.ask(computer.id, target, params.clone(), generation, cx);
@@ -225,6 +225,11 @@ impl UsageWindowRoot {
                         return false;
                     }
                     let state = match result {
+                        // A 12.9.x computer answers without `totals`: it is counted only once it
+                        // adds up its own usage (see data.rs), never added up here instead.
+                        Ok(answer) if !answer.get("totals").is_some_and(Value::is_object) => {
+                            ComputerState::Outdated
+                        }
                         Ok(answer) => ComputerState::Ready(answer),
                         Err(error) if error.contains("Unknown account operation") => {
                             ComputerState::Outdated
@@ -265,11 +270,34 @@ impl UsageWindowRoot {
     pub(crate) fn set_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
         self.metric = metric;
         if metric == Metric::Limits {
+            // Its computer and agent choices are not shown on Limits.
+            self.computer_menu = false;
+            self.agent_menu = false;
             // The Limits view shows the app's last account readings; this asks for new ones.
             if let Some(app) = self.app.upgrade() {
                 app.update(cx, |app, cx| app.refresh_titlebar_accounts(cx));
             }
         }
+        cx.notify();
+    }
+
+    /// Try again on an account whose limits could not be read: reads that account again on the
+    /// computer it belongs to, then every account's limits.
+    pub(crate) fn read_account_again(&mut self, key: String, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        self.retrying.insert(key.clone());
+        let root = cx.weak_entity();
+        let done_key = key.clone();
+        app.update(cx, |app, cx| {
+            app.refresh_account_usage_now(&key, cx, move |cx| {
+                let _ = root.update(cx, |root, cx| {
+                    root.retrying.remove(&done_key);
+                    cx.notify();
+                });
+            })
+        });
         cx.notify();
     }
 
@@ -418,20 +446,36 @@ impl UsageWindowRoot {
         cx.notify();
     }
 
-    /// C, T and L switch the view; Escape closes a card or menu. Typing in the prices editor is left
-    /// to its fields.
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    /// L, C and T switch the view; Escape closes a card or menu, and with none open leaves Usage
+    /// the way the Agents Hub's Escape leaves its takeover. Typing in the prices editor is left to
+    /// its fields.
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         if keystroke.key == "escape" {
-            if self.prices.take().is_some()
-                || self.model_detail.take().is_some()
+            cx.stop_propagation();
+            if self.prices.take().is_some() {
+                // Its fields had the keyboard and are gone: Usage takes it back, so the next
+                // Escape or L, C and T work without a click.
+                window.focus(&self.focus, cx);
+                cx.notify();
+                return;
+            }
+            if self.model_detail.take().is_some()
                 || std::mem::take(&mut self.computer_menu)
                 || std::mem::take(&mut self.agent_menu)
             {
-                cx.stop_propagation();
                 cx.notify();
+                return;
             }
+            let app = self.app.clone();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    if app.takeover_page_on() == Some(TakeoverPage::Usage) {
+                        app.turn_claude_off(cx);
+                    }
+                });
+            });
             return;
         }
         if self.prices.is_some()
@@ -466,114 +510,55 @@ impl gpui::Focusable for UsageWindowRoot {
     }
 }
 
-fn usage_window_bounds(main: Bounds<Pixels>) -> Bounds<Pixels> {
-    let width = USAGE_WINDOW_WIDTH.min(f32::from(main.size.width).max(USAGE_WINDOW_MIN_WIDTH));
-    let height = USAGE_WINDOW_HEIGHT.min(f32::from(main.size.height).max(USAGE_WINDOW_MIN_HEIGHT));
-    Bounds::centered_at(main.center(), size(px(width), px(height)))
-}
-
 impl GhostexGpuiApp {
-    /// Whether the Usage window is open.
-    pub(crate) fn usage_window_open(&self) -> bool {
-        self.usage_window.window.is_some()
-    }
-
-    /// The rail's Usage button, Open Usage in Commands and the Usage hotkey: opens the window, or
-    /// closes it when it is open.
-    pub(crate) fn toggle_usage_window(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.usage_window.window.take() {
-            set_own_glass_window(handle.window_id(), false);
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-            });
-            cx.notify();
-            return;
+    /// The rail's Usage button, Open Usage in Commands and the Open Usage hotkey: Usage takes the
+    /// main window over, or leaves it when it is on (claude_web/takeover.rs).
+    pub(crate) fn toggle_usage_takeover(&mut self, cx: &mut Context<Self>) {
+        if self.takeover_page_on() == Some(TakeoverPage::Usage) {
+            self.turn_claude_off(cx);
+        } else {
+            self.show_takeover_page(TakeoverPage::Usage, cx);
         }
-        self.open_usage_window(cx);
     }
 
-    fn open_usage_window(&mut self, cx: &mut Context<Self>) {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(usage_window_bounds(
-                self.main_window_bounds,
-            ))),
-            display_id: self.main_window_display_id,
-            titlebar: Some(TitlebarOptions {
-                title: Some("Usage".into()),
-                appears_transparent: cfg!(target_os = "macos"),
-                traffic_light_position: cfg!(target_os = "macos")
-                    .then(|| gpui::point(px(11.0), px(11.5))),
-            }),
-            #[cfg(target_os = "macos")]
-            app_owns_titlebar_drag: true,
-            window_background: live_glass_window_creation_background(),
-            window_min_size: Some(size(
-                px(USAGE_WINDOW_MIN_WIDTH),
-                px(USAGE_WINDOW_MIN_HEIGHT),
-            )),
-            app_id: crate::gpui_platform_window_app_id(),
-            icon: crate::gpui_platform_window_icon(),
-            focus: crate::app::window_activation::may_take_keyboard(cx),
-            show: true,
-            ..Default::default()
-        };
+    /// Usage drawn in the sessions column while its takeover is on, made in the main window the
+    /// first time it draws (its prices fields belong to that window), and asking every computer.
+    pub(crate) fn usage_takeover_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<UsageWindowRoot> {
+        if let Some(view) = self.usage_takeover.clone() {
+            return view;
+        }
         let app = cx.entity();
-        // Deferred: the click arrives inside a window update, where opening a window is refused.
+        let weak = app.downgrade();
+        let view = cx.new(|cx: &mut Context<UsageWindowRoot>| {
+            let root = UsageWindowRoot::new(weak, cx);
+            // The Limits view follows the app's account readings.
+            cx.observe(&app, |root: &mut UsageWindowRoot, app, cx| {
+                if root.metric == Metric::Limits && root.accounts != app.read(cx).titlebar_accounts
+                {
+                    cx.notify();
+                }
+            })
+            .detach();
+            root
+        });
+        // Asked after this draw: listing the computers reads the app, which is drawing now.
+        let first_load = view.downgrade();
         cx.defer(move |cx| {
-            if app.read(cx).usage_window.window.is_some() {
-                return;
-            }
-            let weak = app.downgrade();
-            let on_close = app.downgrade();
-            let opened = cx.open_window(options, move |window, cx| {
-                window.set_window_title("Usage");
-                let root = cx.new(|cx: &mut Context<UsageWindowRoot>| {
-                    let mut root = UsageWindowRoot::new(weak.clone(), cx);
-                    root.load(false, cx);
-                    // The Limits view follows the app's account readings.
-                    if let Some(app) = weak.upgrade() {
-                        cx.observe(&app, |root: &mut UsageWindowRoot, app, cx| {
-                            if root.metric == Metric::Limits
-                                && root.accounts != app.read(cx).titlebar_accounts
-                            {
-                                cx.notify();
-                            }
-                        })
-                        .detach();
-                    }
-                    root
-                });
-                let focus = root.read(cx).focus.clone();
-                window.focus(&focus, cx);
-                let window_id = window.window_handle().window_id();
-                window.on_window_should_close(cx, move |_, cx| {
-                    set_own_glass_window(window_id, false);
-                    let on_close = on_close.clone();
-                    cx.defer(move |cx| {
-                        let _ = on_close.update(cx, |app, cx| {
-                            if app
-                                .usage_window
-                                .window
-                                .is_some_and(|w| w.window_id() == window_id)
-                            {
-                                app.usage_window.window = None;
-                                cx.notify();
-                            }
-                        });
-                    });
-                    true
-                });
-                cx.new(|cx| Root::new(root, window, cx).bg(gpui::transparent_black()))
-            });
-            let Ok(handle) = opened else {
-                return;
-            };
-            let handle: AnyWindowHandle = handle.into();
-            set_own_glass_window(handle.window_id(), true);
-            app.update(cx, |app, cx| {
-                app.usage_window.window = Some(handle);
-                cx.notify();
+            let _ = first_load.update(cx, |root, cx| {
+                root.load(false, cx);
+                // Usage opens on Limits: ask for fresh account readings as picking Limits does.
+                if root.metric == Metric::Limits {
+                    root.set_metric(Metric::Limits, cx);
+                }
             });
         });
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        self.usage_takeover = Some(view.clone());
+        view
     }
 }

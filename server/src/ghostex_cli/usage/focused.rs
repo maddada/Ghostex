@@ -49,6 +49,11 @@ Commands:
                                         session's). From an agent the user gets an Open toast
                                         first, unless they let agents open pages without
                                         asking; --background adds the tab without showing it
+  builtin [<id> [on|off]] [--computer <name>] [--json]
+                                        Read or turn on/off a computer's CLIProxyAPI and GBots
+                                        built-in extensions (on/off: the user only, from a
+                                        terminal outside Ghostex or over SSH;
+                                        ghostex extensions builtin --help)
 
 Only the user installs extensions, from Settings > Extensions, where Ghostex shows what each
 one may do before it is installed. The CLI, agents and other computers are refused: tell the

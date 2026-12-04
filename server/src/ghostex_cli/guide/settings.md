@@ -30,7 +30,6 @@ How to use this file:
 - **Your messages** `chatUserMessageStyle` (one of default | band; default default) [power user flag]: How your messages stand out from the agent's: Default keeps the bubble, Band puts them on a soft full-width strip. Band also left-aligns them. Option labels: default = Default, band = Band.
 - **Chat box matches transcript width** `chatComposerMatchesTranscriptWidth` (boolean, default false) [power user flag]: When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.
 - **Message spacing** `chatMessageSpacing` (one of default | compact; default default) [power user flag]: Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover. Option labels: default = Default, compact = Compact.
-- **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true) [advanced]: A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
 - **Other chats open in Quiet View** `chatQuietViewChats` (boolean, default true): Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.
 - **Expand the last turn in Quiet View** `chatQuietViewExpandLast` (boolean, default true): Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.
 - **Calm Quiet View** `chatQuietViewCalm` (boolean, default false): Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it. Experience's Chill turns it on.
@@ -52,9 +51,6 @@ How to use this file:
 - **Branch changed card** `chatBranchChangedCard` (boolean, default false) [power user flag]: When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.
 - **Open Live pages in** `chatPageOpenTarget` (one of popup | files | system-browser; default popup): Where a Live page an agent shows in chat, such as a mockup or a comparison, opens when you click its card: a popup over the chat, the Files view, or your default web browser. Answers you send from the page reach the agent the same way in all three. The phone always opens pages in its own viewer. Option labels: popup = Popup, files = Files, system-browser = System browser.
 - **Inbox reply arrow** `chatInboxReplyArrow` (one of form | chat; default form) [power user flag]: What the reply arrow on an Inbox row does: open the small reply form, or put what it asks in the chat box as a pill, as Reply in chat box does. The phone follows this too. Option labels: form = Open the reply form, chat = Reply in the chat.
-- **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
-- **Every effort level in coordinator pickers** `orchestratorAllEfforts` (boolean, default false) [advanced]: Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.
-- **Coordinator playbook** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.
 - **Read aloud voice** `readAloudVoice` (text: the id of a voice installed on this computer (on a Mac, for example `com.apple.voice.compact.en-US.Samantha`), easiest picked on its Settings row; default (empty), the system voice): The voice Read aloud speaks the agent's replies with: System voice, or one of the voices installed on this computer. Add voices in your computer's speech or accessibility settings. The phone has its own Voice in its Settings > Chat. Only on macOS.
 - **Read aloud speed** `readAloudRate` (number one of 0.75 | 1 | 1.25 | 1.5 | 2; default 1): How fast Read aloud speaks, from 0.75× to twice as fast. Ghostex in a browser uses it too; the phone has its own Speed. Option labels: 0.75 = 0.75×, 1 = 1×, 1.25 = 1.25×, 1.5 = 1.5×, 2 = 2×.
 - **Read aloud** `readAloudUnavailable` (Settings UI row without a settings key; use `ghostex settings open`): Read aloud can't speak on this computer, so it has no controls here. It works in the Ghostex phone app and in Ghostex in a browser connected to this computer. Only on Windows and Linux.
@@ -387,6 +383,9 @@ How to use this file:
 ### Up to date
 
 - **Up to date** `updatesUpToDate` (Settings UI row without a settings key; use `ghostex settings open`): Everything already current, and the agents Ghostex can't read the version of (such as Cursor), with a button that runs their own updater.
+### Release notes
+
+- **Release notes on GitHub** `updatesReleaseNotes` (Settings UI row without a settings key; use `ghostex settings open`): Opens the GitHub page where every version of Ghostex lists what changed (Open GitHub).
 ### Checking for updates
 
 - **Ghostex** `updatesCheckGhostex` (one of 15m | 30m | 1h | 1d | manual; default 1h): How often Ghostex looks for a new version of itself on its own: every 15 minutes, 30 minutes, hour or day, or Only on Check now. Option labels: 15m = Every 15 minutes, 30m = Every 30 minutes, 1h = Every hour, 1d = Every day, manual = Only on Check now.
@@ -461,6 +460,32 @@ How to use this file:
 - **Also use expiring Codex resets at a limit** `codexAutoRedeemResetsAtLimit` (boolean, default false) [power user flag, not agent-writable]: When you hit a Codex usage limit and a banked reset expires within 24 hours, Ghostex automatically uses it right away instead of waiting for its last 5 minutes. Needs Auto-redeem expiring Codex resets.
 - **Hide account emails** `hideAccountEmails` (boolean, default false) [power user flag, not agent-writable]: Hide account email addresses in the Accounts page and account switchers.
 - **Screenshot mode** `screenshotMode` (boolean, default false) [power user flag]: Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen shares. A Screenshot mode chip shows while it is on. Stays on this computer; it never syncs.
+## Coordinators (tab `coordinators`)
+
+### Thread models
+
+- **Large and complex work** `coordinatorWork-large` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large.
+- **Hard, focused work** `coordinatorWork-focused` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for hard, focused work, the usual kind. Also ghostex coordinator start-thread --work focused.
+- **Simple work** `coordinatorWork-simple` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for simple work. Also ghostex coordinator start-thread --work simple.
+### When usage runs low
+
+- **When an agent runs low** `coordinatorLowUsage` (Settings UI row without a settings key; use `ghostex settings open`): Switch agent, Ask me or Wait for reset: what new threads do once every account of the agent they use has little room left.
+- **Switch to** `coordinatorLowUsageAgent` (Settings UI row without a settings key; use `ghostex settings open`): With Switch agent: the agent new threads move to, on its model and effort for each kind of work.
+- **Keep every account under** `coordinatorWeeklyCap` (Settings UI row without a settings key; use `ghostex settings open`): No cap, or a share of the weekly limit no new thread starts above (85% of weekly and the like). Also ghostex coordinator setup weekly-cap.
+### Where threads run
+
+- **Computers threads may run on** `coordinatorComputers` (Settings UI row without a settings key; use `ghostex settings open`): This computer and every connected computer whose agents are shared, each with a switch.
+- **Accounts threads may use** `coordinatorAccounts` (Settings UI row without a settings key; use `ghostex settings open`): Set on each account in Settings > Accounts.
+### Playbook
+
+- **Coordinator playbook** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.
+- **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
+- **Every effort level in coordinator pickers** `orchestratorAllEfforts` (boolean, default false): Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers and in Thread models, where the agent has them. Coordinators work best on High or XHigh.
+- **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
+- **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true): A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
+### Your coordinators
+
+- **Your coordinators** `coordinatorRules` (Settings UI row without a settings key; use `ghostex settings open`): Each coordinator with its project and whether it follows the newest rules. Tell it to re-read sends one that is behind a message to read them again.
 ## Autopilot (tab `autopilot`)
 
 ### Autopilot

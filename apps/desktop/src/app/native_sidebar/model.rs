@@ -139,6 +139,10 @@ pub(crate) struct NativeSidebarSession {
     /// A thread started by a coordinator (`SessionRow::coordinator_parent.is_some() && !row.lead_linked`).
     #[serde(default)]
     pub(crate) is_coordinator_thread: bool,
+    /// A coordinator's worker, whose row draws no status dot (gx-core
+    /// `SessionRow::shows_status_dot`).
+    #[serde(default)]
+    pub(crate) hides_status: bool,
     pub(crate) display_title: Option<String>,
     pub(crate) alias: String,
     pub(crate) activity: String,
