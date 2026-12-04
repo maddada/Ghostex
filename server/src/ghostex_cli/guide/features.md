@@ -7335,6 +7335,23 @@ agents, a connection from either side is enough.
   in the Ghostex app (or on a paired phone) within a minute instead. In a
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
+  Server links link two computers' Ghostex servers directly, with no app
+  holding the link (two headless servers, say): run `ghostex computers add
+  <code>` on one with the code `ghostex computer-code` prints on the other. The
+  link is approved only in Ghostex on a computer or phone that owns the other
+  computer, never in a terminal, so a computer with no owner yet (no Ghostex
+  app enrolled and no phone paired) can't approve one: `ghostex computers add`
+  says so at once and points to the way that works, connecting it from your
+  other computer's Settings > Remote > Connect a Computer with its code (the
+  code isn't used up), or pairing your phone with it first. When the computer
+  you run it on has no owner yet, the link works one way only until it has one.
+  To approve a link on the phone, open Settings, tap the computer that asks,
+  then Approvals, and approve it there when its words match. `ghostex
+  computers` lists the links, `ghostex computers access <name> on|off` turns
+  their agents' access off or on, and `ghostex computers remove <name>` ends a
+  link on both computers; while a link still waits for your approval, remove
+  leaves it alone and says so, and `--force` cancels it (its code then stops
+  working).
   Only the Ghostex app on a computer, or a phone paired with it, makes its
   pairing codes, approves new phones and computers and removes a paired phone.
   Another of your computers' apps can do it too once you approved "Let <that
