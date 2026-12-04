@@ -1254,7 +1254,10 @@ another computer too) to where you want it, and a new session appears at the
 top until you move it. With Group working sessions on, a session still moves
 between Working and Sessions when it starts or stops working; the order within
 each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions are not
-affected. The phone's project list follows the same order.
+affected. The phone's project list follows the same order, and you can change
+it from the phone too (its Settings > Sidebar & Sessions, or Sort & Filter in
+its Ghostex menu), which changes it on your computers. A computer with an older
+Ghostex keeps recent activity, and the phone says to update it.
 
 **Hide projects without sessions** (same two places, off by default,
 `sidebarHideProjectsWithoutSessions`) leaves projects with no session in any state
