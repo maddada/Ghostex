@@ -1,0 +1,608 @@
+//! Settings > Coordinators: the one setup every coordinator shares (which agent, model and effort
+//! take large, focused and simple work, what happens when usage runs low, the weekly cap and the
+//! computers threads may run on), the lineup the page offers, and the list of coordinators with
+//! whether each follows the newest rules. gxserver keeps the setup where the setup interview kept
+//! the user's default (setup.rs, synced as `coordinator/setup/defaults`), so every client, `start-thread`
+//! and `setup show` read one copy.
+//!
+//! CDXC:Coordinators 2026-12-04 DECISION:
+//! The user answered the coordinator playbook page: Q401 "A Coordinators page in Settings, under Agents and accounts"; Q402 its rows are Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait, plus the weekly cap), which computers threads may run on, the playbook, effort level, board and Quiet View rows moved from the Chat page, and the list of coordinators showing whether each follows the newest rules; Q403 "One setup for every coordinator; one differs only when you tell it to ('Use Codex for this project' stays a note on that coordinator)"; Q404 a new coordinator does no setup steps: one line naming the models it uses and where to change them, then the user's request; Q405 How coordinators work stays a link on the page, never pushed into Needs you, and the feature ideas step is gone. Supersedes the 2026-11-26 decision in setup.rs that kept the answers in each coordinator's memory and changed them only by redoing the interview ("No Settings page").
+//! SEE-ALSO: server/src/coordinators/setup_lineup.rs (the lineup and picks), server/src/ghostex_cli/coordinator/threads.rs (`start-thread --work`), apps/desktop/src/app/window/settings_modal/tabs/coordinators.rs (the page), packages/settings-catalog/src/pages/coordinators.rs (its search rows).
+
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+
+use super::records::{
+    list_coordinators, now_iso, read_coordinator, sql_error, write_coordinator,
+    CoordinatorMemoryNote, SessionKey,
+};
+use super::setup_lineup::{
+    find_agent, lineup, matched_work, playbook_setup, rule_for, setup_from_json, setup_from_notes,
+    setup_notes, Agent, Pick, Setup, KINDS,
+};
+use super::{set_setup_default, setup_default, SETUP_NOTE_PREFIX};
+use crate::domain::{DomainRepository, DomainStateError};
+
+pub const COORDINATOR_SETTINGS_ENDPOINTS: &[&str] = &[
+    "/api/readCoordinatorSettings",
+    "/api/setCoordinatorSettings",
+    "/api/tellCoordinatorReread",
+];
+
+/// The When usage runs low choices the page offers, in its order.
+pub const LOW_USAGE_CHOICES: [&str; 3] = ["switch", "ask", "stay"];
+
+/// The note a coordinator kept once it had offered the old setup interview.
+const SETUP_OFFERED_PREFIX: &str = "Setup offered:";
+
+/// Set once every coordinator's old setup notes were moved into the shared setup.
+const MIGRATED_KEY: &str = "coordinatorSetupSharedMigration";
+
+/// `{ "<projectId>:<sessionId>": "<time>" }`: coordinators whose first reply line was handed out
+/// (or that existed before it), so `status` prints it only for a new coordinator's first reply.
+const HELLO_KEY: &str = "coordinatorFirstReplyLines";
+
+/// The message Tell it to re-read sends.
+pub const TELL_REREAD_MESSAGE: &str = "Your playbook changed since you last read it: run `ghostex coordinator guide --changes` now and follow it from here on.";
+
+fn read_json(db: &Connection, key: &str) -> Result<Option<Value>, DomainStateError> {
+    Ok(db
+        .query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(sql_error)?
+        .and_then(|text| serde_json::from_str(&text).ok()))
+}
+
+fn write_json(db: &Connection, key: &str, value: &Value) -> Result<(), DomainStateError> {
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        rusqlite::params![key, value.to_string(), now_iso()],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+/// The agents this computer can start threads on, with their current models.
+pub(crate) fn agents_here(
+    repository: &DomainRepository<'_>,
+) -> Result<Vec<Agent>, DomainStateError> {
+    let projects = repository.list_projects_without_session_history()?;
+    let hud = crate::sidebar_hud::read_sidebar_hud(&projects, None);
+    let paths = crate::paths::get_gxserver_paths(None);
+    Ok(lineup(&super::coordinator_options_from_hud(&hud, &paths)))
+}
+
+/// The setup before the user changes anything: Claude (else the first agent) on its main model,
+/// at High, Medium and Low effort for large, focused and simple work.
+fn base_setup(agents: &[Agent]) -> Setup {
+    let main = agents
+        .iter()
+        .find(|agent| agent.family == "claude")
+        .or_else(|| agents.first());
+    let own = main.map(|agent| {
+        (
+            agent.id.clone(),
+            agent
+                .main_model()
+                .map(|model| model.value.clone())
+                .unwrap_or_default(),
+        )
+    });
+    playbook_setup(agents, &own)
+}
+
+/// The shared setup in effect, and whether the user (or the migration) saved one.
+pub(crate) fn shared_setup(
+    db: &Connection,
+    agents: &[Agent],
+) -> Result<(Setup, Option<Value>), DomainStateError> {
+    let base = base_setup(agents);
+    Ok(match setup_default(db)? {
+        Some(stored) => (setup_from_json(&stored, agents, &base), Some(stored)),
+        None => (base, None),
+    })
+}
+
+/// This computer's name and the connected ones agents may use, each with whether threads may run
+/// there.
+fn computers_view(setup: &Setup) -> Vec<Value> {
+    let mut names = vec![(crate::connected_computers::this_computer_name(), true)];
+    for computer in crate::connected_computers::list() {
+        if computer.agent_access
+            && computer.waiting_message().is_none()
+            && !computer.name.is_empty()
+        {
+            names.push((computer.name.clone(), false));
+        }
+    }
+    names
+        .into_iter()
+        .map(|(name, local)| {
+            let allowed = setup
+                .computers
+                .as_ref()
+                .is_none_or(|list| list.iter().any(|picked| picked == &name));
+            json!({ "name": name, "local": local, "allowed": allowed })
+        })
+        .collect()
+}
+
+fn lineup_view(agents: &[Agent]) -> Vec<Value> {
+    agents
+        .iter()
+        .map(|agent| {
+            json!({
+                "agentId": agent.id,
+                "name": agent.name,
+                "family": agent.family,
+                "icon": agent.icon,
+                "defaultModel": agent.main_model().map(|model| model.value.clone()),
+                "models": agent.models.iter().map(|model| json!({
+                    "value": model.value,
+                    "label": model.label,
+                    "defaultEffort": model.default_effort,
+                    "efforts": model.efforts.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
+/// The setup as the page and `start-thread` read it.
+pub(crate) fn setup_view(setup: &Setup, stored: Option<&Value>) -> Value {
+    let mut view = setup.to_json();
+    view["weeklyCap"] = stored
+        .and_then(|stored| stored.get("weeklyCap"))
+        .filter(|cap| cap.is_number())
+        .cloned()
+        .unwrap_or(Value::Null);
+    view["saved"] = json!(stored.is_some());
+    view["firstReplyLine"] = json!(first_reply_line(setup));
+    view
+}
+
+/// "Claude Opus 5.5" for a pick, or the agent alone when it starts on its own model.
+fn runs_on(pick: &Pick) -> String {
+    let agent = pick
+        .agent_label
+        .strip_suffix(" CLI")
+        .unwrap_or(&pick.agent_label);
+    if pick.model_label.is_empty() {
+        agent.to_string()
+    } else {
+        format!("{agent} {}", pick.model_label)
+    }
+}
+
+/// The line a new coordinator starts its first reply with, written from the shared setup.
+///
+/// CDXC:Coordinators 2026-12-04 DECISION:
+/// User (Q404 "One-line hello"): no setup steps; one line naming the models threads use and where to change them, then the user's request. Ghostex writes it, so the coordinator reads nothing extra for it.
+pub(crate) fn first_reply_line(setup: &Setup) -> String {
+    let kinds = ["large", "focused", "simple"];
+    // Per model, its efforts in order, each with the kinds of work that use it.
+    let mut groups: Vec<(String, Vec<(String, Vec<&str>)>)> = Vec::new();
+    for (pick, kind) in setup.work.iter().zip(kinds) {
+        let model = runs_on(pick);
+        if groups.last().is_none_or(|(last, _)| *last != model) {
+            groups.push((model, Vec::new()));
+        }
+        let efforts = &mut groups.last_mut().expect("pushed above").1;
+        match efforts.last_mut() {
+            Some((effort, kinds)) if *effort == pick.effort_label => kinds.push(kind),
+            _ => efforts.push((pick.effort_label.clone(), vec![kind])),
+        }
+    }
+    let and = |items: Vec<String>| match items.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    // "Claude Opus 5.5 at High for large and focused work, Low for simple work".
+    let phrases: Vec<String> = groups
+        .into_iter()
+        .map(|(model, efforts)| {
+            let parts: Vec<String> = efforts
+                .into_iter()
+                .map(|(effort, kinds)| {
+                    let work = format!(
+                        "{} work",
+                        and(kinds.iter().map(|kind| kind.to_string()).collect())
+                    );
+                    if effort.is_empty() {
+                        format!("for {work}")
+                    } else {
+                        format!("{effort} for {work}")
+                    }
+                })
+                .collect();
+            let joiner = if parts[0].starts_with("for ") {
+                ""
+            } else {
+                "at "
+            };
+            format!("{model} {joiner}{}", parts.join(", "))
+        })
+        .collect();
+    let list = match phrases.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    };
+    format!("Hi, I'm the coordinator for this project. Tell me what you want done: I hand the work to agents, follow them and bring back the results.\n\nThreads use {list}. Change this in Settings › Coordinators.")
+}
+
+/// Every coordinator with its project and whether it follows the newest rules.
+fn coordinators_view(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+) -> Result<Vec<Value>, DomainStateError> {
+    let mut rows = Vec::new();
+    for coordinator in list_coordinators(db)? {
+        let Some(session) =
+            repository.get_session(&coordinator.project_id, &coordinator.session_id)?
+        else {
+            continue;
+        };
+        let project = repository
+            .get_project(&coordinator.project_id)?
+            .and_then(|project| {
+                project
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        rows.push(json!({
+            "projectId": coordinator.project_id,
+            "sessionId": coordinator.session_id,
+            "title": super::session_title_of(&session),
+            "project": project,
+            "rules": super::guide_read_state(db, repository, &coordinator.key())?,
+        }));
+    }
+    Ok(rows)
+}
+
+fn read_view(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+) -> Result<Value, DomainStateError> {
+    let agents = agents_here(repository)?;
+    let (setup, stored) = shared_setup(db, &agents)?;
+    Ok(json!({
+        "setup": setup_view(&setup, stored.as_ref()),
+        "agents": lineup_view(&agents),
+        "lowUsageChoices": LOW_USAGE_CHOICES,
+        "computers": computers_view(&setup),
+        "coordinators": coordinators_view(db, repository)?,
+        "flowPageSeen": super::flow_page_seen(db)?.is_some(),
+    }))
+}
+
+/// Saves `setup` as the shared setup, keeping what the page does not change (the weekly cap, the
+/// accounts the old interview named).
+fn save(
+    db: &Connection,
+    setup: &mut Setup,
+    stored: Option<&Value>,
+    weekly_cap: Option<Value>,
+) -> Result<(), DomainStateError> {
+    if setup.low != "own" {
+        setup.rule = rule_for(
+            &setup.low,
+            &setup.main_label(),
+            setup.other.as_ref(),
+            &setup.other_work,
+        );
+    }
+    let mut value = setup.to_json();
+    let cap = weekly_cap.unwrap_or_else(|| {
+        stored
+            .and_then(|stored| stored.get("weeklyCap"))
+            .cloned()
+            .unwrap_or(Value::Null)
+    });
+    if cap.is_number() {
+        value["weeklyCap"] = cap;
+    }
+    set_setup_default(db, Some(&value))
+}
+
+/// One change from the page: `{ work: { kind, agent?, model?, effort? } }`, `{ lowUsage }`,
+/// `{ otherAgent }`, `{ weeklyCap }` (a number, or null for none) or
+/// `{ computer: { name, allowed } }`.
+fn apply_change(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let agents = agents_here(repository)?;
+    let (mut setup, stored) = shared_setup(db, &agents)?;
+    let mut weekly_cap = None;
+    if let Some(work) = params.get("work") {
+        let kind = work["kind"].as_str().unwrap_or_default();
+        let kind = if kind == "focused" { "hard" } else { kind };
+        let index = KINDS
+            .iter()
+            .position(|(key, ..)| *key == kind)
+            .ok_or_else(|| {
+                DomainStateError::bad_request("work.kind is large, focused or simple.")
+            })?;
+        let current = setup.work[index].clone();
+        let agent_id = work["agent"].as_str().unwrap_or(&current.agent);
+        let agent = find_agent(&agents, agent_id).ok_or_else(|| {
+            DomainStateError::bad_request(format!(
+                "No agent \"{agent_id}\" can start threads here."
+            ))
+        })?;
+        let agent_changed = agent.id != current.agent;
+        let model = match work["model"].as_str() {
+            Some(model) => agent.model(model),
+            None if agent_changed => agent.main_model(),
+            None => agent.model(&current.model).or_else(|| agent.main_model()),
+        };
+        let effort = work["effort"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| (!agent_changed).then(|| current.effort.clone()))
+            .filter(|effort| !effort.is_empty())
+            .unwrap_or_else(|| KINDS[index].3.to_string());
+        setup.work[index] = Pick::of(agent, model, Some(&effort));
+    }
+    if let Some(choice) = params.get("lowUsage").and_then(Value::as_str) {
+        if !LOW_USAGE_CHOICES.contains(&choice) {
+            return Err(DomainStateError::bad_request(
+                "lowUsage is switch, ask or stay.",
+            ));
+        }
+        setup.low = choice.to_string();
+    }
+    if let Some(other) = params.get("otherAgent").and_then(Value::as_str) {
+        let agent = find_agent(&agents, other).ok_or_else(|| {
+            DomainStateError::bad_request(format!("No agent \"{other}\" can start threads here."))
+        })?;
+        setup.other = Some(agent.clone());
+        setup.other_work = matched_work(agent);
+    }
+    if let Some(cap) = params.get("weeklyCap") {
+        match cap {
+            Value::Null => weekly_cap = Some(Value::Null),
+            Value::Number(number)
+                if number.as_f64().is_some_and(|cap| cap > 0.0 && cap <= 100.0) =>
+            {
+                weekly_cap = Some(cap.clone())
+            }
+            _ => {
+                return Err(DomainStateError::bad_request(
+                    "weeklyCap is a percentage from 1 to 100, or null.",
+                ))
+            }
+        }
+    }
+    if let Some(computer) = params.get("computer") {
+        let name = computer["name"].as_str().unwrap_or_default().trim();
+        let allowed = computer["allowed"].as_bool().unwrap_or(true);
+        let all: Vec<String> = computers_view(&setup)
+            .iter()
+            .filter_map(|row| row["name"].as_str().map(str::to_string))
+            .collect();
+        let mut picked = setup.computers.clone().unwrap_or_else(|| all.clone());
+        picked.retain(|entry| entry != name);
+        if allowed {
+            picked.push(name.to_string());
+        }
+        setup.computers = all
+            .iter()
+            .all(|entry| picked.contains(entry))
+            .then_some(())
+            .map_or(Some(picked), |_| None);
+    }
+    save(db, &mut setup, stored.as_ref(), weekly_cap)
+}
+
+/// `/api/readCoordinatorSettings` `{}` answers `{ setup, agents, lowUsageChoices, computers,
+/// coordinators, flowPageSeen }` (`{ flowPage: true }` also writes the How coordinators work page
+/// and adds `flowPagePath`); `/api/setCoordinatorSettings` takes one change (see
+/// [`apply_change`]) and answers the same. `/api/tellCoordinatorReread` is routed with the chat
+/// queue (server/route_http/sessions.rs), which [`tell_coordinator_reread`] checks for.
+pub fn handle_coordinator_settings_endpoint(
+    endpoint_path: &str,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    migrate_shared_setup(db, repository)?;
+    if endpoint_path == "/api/setCoordinatorSettings" {
+        apply_change(db, repository, params)?;
+    }
+    let mut view = read_view(db, repository)?;
+    if params.get("flowPage").and_then(Value::as_bool) == Some(true) {
+        view["flowPagePath"] = json!(write_flow_page()?);
+    }
+    Ok(view)
+}
+
+/// Writes the How coordinators work page Ghostex ships where `ghostex coordinator setup explain`
+/// keeps it, for the Coordinators page's Open to show in the browser; answers its path.
+fn write_flow_page() -> Result<String, DomainStateError> {
+    let path = super::coordinator_flow_page_file(&crate::ghostex_cli::rpc::gxserver_root());
+    let failed = |error: std::io::Error| {
+        DomainStateError::bad_request(format!("Could not write {}: {error}", path.display()))
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(super::COORDINATOR_FLOW_PAGE_HTML) {
+        std::fs::write(&path, super::COORDINATOR_FLOW_PAGE_HTML).map_err(failed)?;
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// The coordinator Tell it to re-read sends [`TELL_REREAD_MESSAGE`] to, checked to be one.
+pub fn tell_coordinator_reread(
+    db: &Connection,
+    params: &Map<String, Value>,
+) -> Result<SessionKey, DomainStateError> {
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let (Some(project_id), Some(session_id)) = (text("projectId"), text("sessionId")) else {
+        return Err(DomainStateError::bad_request(
+            "projectId and sessionId name the coordinator.",
+        ));
+    };
+    if read_coordinator(db, &project_id, &session_id)?.is_none() {
+        return Err(DomainStateError::not_found(
+            "That session is not a coordinator any more.",
+        ));
+    }
+    Ok((project_id, session_id))
+}
+
+/// The line a new coordinator starts its first reply with, once: `None` for a coordinator that
+/// already got it (or existed before it).
+pub fn take_first_reply_line(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> Result<Option<String>, DomainStateError> {
+    migrate_shared_setup(db, repository)?;
+    let id = format!("{}:{}", key.0, key.1);
+    let mut shown = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
+    if shown.get(&id).is_some() {
+        return Ok(None);
+    }
+    let agents = agents_here(repository)?;
+    let (setup, _) = shared_setup(db, &agents)?;
+    shown[id.as_str()] = json!(now_iso());
+    write_json(db, HELLO_KEY, &shown)?;
+    Ok(Some(first_reply_line(&setup)))
+}
+
+/// Moves every coordinator's old setup into the shared one, once.
+///
+/// CDXC:Coordinators 2026-12-04 WHY:
+/// The setup interview saved each coordinator's answers twice: as the user's default and as that coordinator's "Setup:" memory notes. The shared setup is that default. So: when no default was saved, the newest coordinator's notes become it; a coordinator whose notes match it loses them (it follows Settings now); one whose notes differ keeps the difference as one ordinary memory note, so no choice the user made for it is lost and it keeps working as before (the user removes that note to follow the shared setup); "Setup offered:" notes go. A free-text or "split" low-usage rule the page has no choice for moves word for word into the playbook overrides, which reach every coordinator the same way. Coordinators that exist now never get the first reply line, except one started in the last hour that never met the old setup (its first status may be what runs this).
+pub fn migrate_shared_setup(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+) -> Result<(), DomainStateError> {
+    if read_json(db, MIGRATED_KEY)?.is_some() {
+        return Ok(());
+    }
+    let coordinators = list_coordinators(db)?;
+    let agents = agents_here(repository)?;
+    let with_notes: Vec<(SessionKey, Vec<String>, String)> = coordinators
+        .iter()
+        .filter_map(|coordinator| {
+            let notes =
+                setup_notes(&json!({ "coordinator": { "memory": coordinator.memory_value() } }));
+            (!notes.is_empty()).then(|| (coordinator.key(), notes, coordinator.updated_at.clone()))
+        })
+        .collect();
+    if setup_default(db)?.is_none() {
+        if let Some((_, notes, _)) = with_notes.iter().max_by(|a, b| a.2.cmp(&b.2)) {
+            let mut setup = setup_from_notes(notes, &agents, &base_setup(&agents));
+            save(db, &mut setup, None, None)?;
+        }
+    }
+    let (mut shared, stored) = shared_setup(db, &agents)?;
+    // A low-usage rule the page has no choice for becomes an override, word for word.
+    let mut moved_rule = None;
+    if matches!(shared.low.as_str(), "own" | "share") && !shared.rule.trim().is_empty() {
+        let rule = format!("When usage runs low: {}", shared.rule.trim());
+        let overrides = super::playbook_overrides(db)?;
+        if !overrides.contains(&rule) {
+            let text = if overrides.is_empty() {
+                rule
+            } else {
+                format!("{overrides}\n\n{rule}")
+            };
+            super::write_synced_playbook_overrides(db, Some(&json!({ "text": text })))?;
+        }
+        moved_rule = Some(format!("when usage runs low: {}", shared.rule.trim()));
+        shared.low = if shared.low == "share" {
+            "switch"
+        } else {
+            "ask"
+        }
+        .to_string();
+        save(db, &mut shared, stored.as_ref(), None)?;
+    }
+    let shared_notes = shared.notes();
+    let mut hello = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
+    // One started in the last hour that never met the old setup is new: its first status (which
+    // may be what runs this) still hands it the first reply line.
+    let new_since = (chrono::Utc::now() - chrono::Duration::hours(1))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    for coordinator in coordinators {
+        let met_old_setup = coordinator.memory.iter().any(|note| {
+            let text = note.text.trim_start();
+            text.starts_with(SETUP_NOTE_PREFIX) || text.starts_with(SETUP_OFFERED_PREFIX)
+        });
+        if met_old_setup || coordinator.created_at < new_since {
+            hello[format!("{}:{}", coordinator.project_id, coordinator.session_id).as_str()] =
+                json!("before");
+        }
+        let Some(mut record) =
+            read_coordinator(db, &coordinator.project_id, &coordinator.session_id)?
+        else {
+            continue;
+        };
+        let own: Vec<String> = record
+            .memory
+            .iter()
+            .map(|note| note.text.clone())
+            .filter(|text| text.trim_start().starts_with(SETUP_NOTE_PREFIX))
+            .filter(|text| !shared_notes.contains(text))
+            // Worded differently but the same picks (labels change with the agent's list).
+            .filter(|text| {
+                let picks = |setup: &Setup| {
+                    let mut value = setup.to_json();
+                    if let Some(map) = value.as_object_mut() {
+                        map.remove("updatedAt");
+                    }
+                    value
+                };
+                picks(&setup_from_notes(&[text.clone()], &agents, &shared)) != picks(&shared)
+            })
+            .map(|text| {
+                text.trim_start()[SETUP_NOTE_PREFIX.len()..]
+                    .trim()
+                    .to_string()
+            })
+            // Lines that only differ in what the page no longer holds stay out.
+            .filter(|text| !text.starts_with("accounts threads never use"))
+            // The rule that became an override reaches it that way already.
+            .filter(|text| moved_rule.as_deref() != Some(text.as_str()))
+            .collect();
+        let before = record.memory.len();
+        record.memory.retain(|note| {
+            let text = note.text.trim_start();
+            !text.starts_with(SETUP_NOTE_PREFIX) && !text.starts_with(SETUP_OFFERED_PREFIX)
+        });
+        if !own.is_empty() {
+            record.memory.push(CoordinatorMemoryNote {
+                text: format!(
+                    "This coordinator's own setup, kept from before Settings > Coordinators (the user's earlier choice; it outranks the shared setup until the user says otherwise, so pass these start-thread flags): {}",
+                    own.join("; ")
+                ),
+                created_at: now_iso(),
+            });
+        }
+        if record.memory.len() != before || !own.is_empty() {
+            write_coordinator(db, &record)?;
+        }
+    }
+    write_json(db, HELLO_KEY, &hello)?;
+    write_json(db, MIGRATED_KEY, &json!(now_iso()))
+}

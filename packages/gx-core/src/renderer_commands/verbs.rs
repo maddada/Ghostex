@@ -45,7 +45,7 @@ pub const DEBUG_SHOW_MODALS: [&str; 1] = ["native-mode-intro"];
 /// The tabs `ghostex settings open --tab` may name, each a `SettingsTabId` id
 /// (apps/desktop/src/app/window/settings_modal/model.rs). Keep in lockstep with
 /// `SETTINGS_MODAL_TABS` in server/src/ghostex_cli/settings.rs, which checks `--tab` first.
-pub const SETTINGS_MODAL_TABS: [&str; 36] = [
+pub const SETTINGS_MODAL_TABS: [&str; 37] = [
     "settings",
     "experience",
     "chat",
@@ -74,6 +74,7 @@ pub const SETTINGS_MODAL_TABS: [&str; 36] = [
     "projects",
     "agents",
     "accounts",
+    "coordinators",
     "secrets",
     "security",
     "actions",

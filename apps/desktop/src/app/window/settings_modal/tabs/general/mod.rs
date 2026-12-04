@@ -48,7 +48,6 @@ pub(crate) struct GeneralTab {
     /// The Marked sections style Preview dialog, while it is open (its focus, for Escape).
     marked_preview: Option<gpui::FocusHandle>,
     /// The playbook overrides and their editor.
-    orchestrator_playbook: super::orchestrator_playbook::OrchestratorPlaybookState,
     /// What the Experience page is trying before Apply.
     experience: experience::ExperienceDraft,
 }
@@ -57,7 +56,7 @@ impl GeneralTab {
     pub(crate) fn new(
         store: Entity<SettingsStore>,
         tab: SettingsTabId,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         debug_assert!(tab.is_general_page(), "{tab:?} is not a General page");
@@ -72,7 +71,6 @@ impl GeneralTab {
             // The preview binary's `marked-preview` state opens the Marked sections Preview.
             marked_preview: (chat && preview_state.as_deref() == Some("marked-preview"))
                 .then(|| cx.focus_handle()),
-            orchestrator_playbook: Default::default(),
             experience: Default::default(),
         };
         if tab == SettingsTabId::Terminal
@@ -84,33 +82,7 @@ impl GeneralTab {
         if tab == SettingsTabId::Browser {
             page.request_web_runtime_status_if_missing(cx);
         }
-        // The preview binary's `orchestrator-playbook…-edit` and `…-armed` states open its editor.
-        if let Some(state) = preview_state
-            .as_deref()
-            .filter(|_| chat)
-            .filter(|state| super::orchestrator_playbook::preview_opens_editor(state))
-            .filter(|state| !state.starts_with("projects"))
-        {
-            super::orchestrator_playbook::open_playbook_sheet(&mut page, window, cx);
-            if state.ends_with("-armed") {
-                super::orchestrator_playbook::preview_arm_switch(&mut page);
-            }
-        }
-        // `orchestrator-playbook…-view` opens the read-only playbook.
-        if preview_state.as_deref().is_some_and(|state| {
-            chat && state.starts_with("orchestrator-playbook") && state.ends_with("-view")
-        }) {
-            super::orchestrator_playbook::open_playbook_view(&mut page, window, cx);
-        }
         page
-    }
-}
-
-impl super::orchestrator_playbook::HasOrchestratorPlaybook for GeneralTab {
-    fn orchestrator_playbook(
-        &mut self,
-    ) -> &mut super::orchestrator_playbook::OrchestratorPlaybookState {
-        &mut self.orchestrator_playbook
     }
 }
 
@@ -566,15 +538,9 @@ impl Render for GeneralTab {
             }
         });
         let preview = self.marked_sections_preview(&g, window, cx);
-        let instructions =
-            super::orchestrator_playbook::render_playbook_sheet(self, &g.p, window, cx);
-        let playbook_view =
-            super::orchestrator_playbook::render_playbook_view_sheet(self, &g.p, window, cx);
         div()
             .size_full()
             .child(settings_page(&self.store, tab, &g.p, blocks, cx))
             .children(preview)
-            .children(instructions)
-            .children(playbook_view)
     }
 }

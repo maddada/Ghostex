@@ -11,6 +11,10 @@
 
 - **A new OpenCode chat starts on OpenCode's own default model and effort:** the model set in OpenCode's settings and the effort set for that model, instead of the newest model in the list on its middle level. A coordinator on OpenCode no longer loses levels such as High from its effort picker.
 
+### 🧭 Coordinators
+
+- **Settings > Coordinators:** pick the agent, model and effort threads use for large, focused and simple work, what happens when usage runs low, and which computers threads run on, once for every coordinator. A new coordinator skips the setup questions, and the page shows which coordinators missed a rules change, with Tell it to re-read.
+
 ### 🩹 Fixes and polish
 
 - **Sessions on screen no longer fall asleep while the command panel is open:** the computer turned down the app's whole list of sessions to keep awake because of the panel's own terminal, about once a minute.

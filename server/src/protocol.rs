@@ -639,6 +639,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The user's default coordinator setup (coordinators/setup.rs): a small JSON object.
         | "/api/readCoordinatorSetup"
         | "/api/setCoordinatorSetup"
+        // Settings > Coordinators (coordinators/settings.rs): the shared setup, its lineup, the
+        // coordinators' rules state, and Tell it to re-read; ids, picks and a percentage only.
+        | "/api/readCoordinatorSettings"
+        | "/api/setCoordinatorSettings"
+        | "/api/tellCoordinatorReread"
         | "/api/resolveCoordinatorThread"
         // CDXC:SessionChat 2026-10-14 WHY: `ghostex agents send` hands gxserver a message it left waiting so the sender's chat card can say when it arrived (agent_message_deliveries.rs); like `linkCoordinatorThread` it carries project/session ids, a send id and the message text.
         | "/api/watchAgentMessageDelivery"

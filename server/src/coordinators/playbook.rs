@@ -674,6 +674,57 @@ pub fn playbook_status_notice(
     })
 }
 
+/// `{ version: firstSeenAt }`: when each guide version in use was first seen, so Settings >
+/// Coordinators can say since when a coordinator is behind.
+const GUIDE_SINCE_METADATA_KEY: &str = "coordinatorGuideSince";
+
+/// Whether a coordinator follows the newest rules, for Settings > Coordinators:
+/// `{ state: "current" | "changed" | "unread", since? }` (`since`: when the guide it has not read
+/// yet first appeared).
+///
+/// CDXC:Coordinators 2026-12-04 DECISION:
+/// User (Q400 "Show you who is behind", Q402 "Coordinator list"): the Coordinators page lists every coordinator with "Rules up to date" or "Rules changed <date>, not read yet" and a Tell it to re-read button.
+pub fn guide_read_state(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> Result<Value, DomainStateError> {
+    let paths = crate::paths::get_gxserver_paths(None);
+    let (_, version, _) = guide_for(db, repository, &paths, Some(&key.0))?;
+    let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
+    let state = match recorded(&reads, key) {
+        Some(read) if read == version => return Ok(json!({ "state": "current" })),
+        Some(_) => "changed",
+        None => "unread",
+    };
+    let since = in_write_transaction(db, |db| {
+        let mut since = read_metadata(db, GUIDE_SINCE_METADATA_KEY)?;
+        if let Some(at) = since.get(&version).and_then(Value::as_str) {
+            return Ok(at.to_string());
+        }
+        let at = now_iso();
+        since[version.as_str()] = json!(at);
+        // Only a few versions are ever in use at once; keep the newest 20.
+        if let Some(map) = since.as_object_mut() {
+            while map.len() > 20 {
+                let oldest = map
+                    .iter()
+                    .min_by(|a, b| a.1.as_str().cmp(&b.1.as_str()))
+                    .map(|(version, _)| version.clone());
+                match oldest {
+                    Some(oldest) => {
+                        map.remove(&oldest);
+                    }
+                    None => break,
+                }
+            }
+        }
+        write_metadata(db, GUIDE_SINCE_METADATA_KEY, &since)?;
+        Ok(at)
+    })?;
+    Ok(json!({ "state": state, "since": since }))
+}
+
 /// Whether the next message to an orchestrator carries the note to re-read its guide: its last
 /// read is not this version, it was not told about this version yet, and it is not a new
 /// orchestrator still on its way to its first read (its first prompt sends it there).
