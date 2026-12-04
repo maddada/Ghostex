@@ -61,8 +61,9 @@ pub(crate) enum Breakdown {
 /// CDXC:AgentProviders 2026-12-04 DECISION:
 /// User approved Antigravity as a third agent in Usage's Cost and Tokens (Q264 "Computer and
 /// phone"): a row under Agents, a line on the chart, an entry in the agent filter and its own
-/// models in the breakdown, with its logo and #5bbf7a, here and on the phone
-/// (src/usage/costSummary.ts). Limits is unchanged: Antigravity accounts keep their limits there.
+/// models in the breakdown, with its logo as Limits draws it and its line in #5bbf7a, here and on
+/// the phone (src/usage/costSummary.ts). Limits is unchanged: Antigravity accounts keep their
+/// limits there.
 pub(crate) const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 pub(crate) fn agent_name(agent: &str) -> &'static str {

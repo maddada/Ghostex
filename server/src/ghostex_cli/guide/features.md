@@ -4162,9 +4162,13 @@ the sidebar, on the account's page, and under Other usage in a chat's Accounts &
 limits panel on the computer and the phone; clicking one in the sidebar opens
 Settings > Accounts. Their ⋯ menu holds Sign in again (Switch Google account for
 Antigravity), Turn off and Remove….
-**CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default; turn
-it on in Settings > Extensions > Built-in; nothing about it shows while it is
-off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its
+**CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default and
+switched per computer; turn it on in Settings > Extensions > Built-in, or from a
+terminal on that computer, over SSH too, with `ghostex extensions builtin
+cliproxyapi on`, or from a computer connected to it in Settings > Remote with
+`--computer <name>` (a link made with `ghostex computers add` can't switch it);
+only the user can, so an agent asked to turn it on gives the user the command;
+nothing about it shows while it is off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its
 address, one of its client keys (`api-keys` in its config) and, optionally, its
 management key and a name. Ghostex stays hands-off: it never installs, starts or
 reconfigures CLIProxyAPI, and never copies your Claude Swap or Codex Swap logins
@@ -4202,8 +4206,9 @@ and continues by itself. `ghostex accounts hub add --address <url>
 --client-key-file <path|->` adds a hub from a terminal on the computer that
 uses it, reading keys only from a file or standard input (for example piped
 over `ssh` from the hub), never from the command line; `ghostex accounts hub`
-lists hubs and their accounts, `update` and `remove` change them. Setting:
-`cliProxyApiEnabled`.
+lists hubs and their accounts, `update` and `remove` change them.
+`ghostex extensions builtin cliproxyapi off` turns it off again (saved hubs are
+kept). Setting: `cliProxyApiEnabled`.
 Each Codex login is its own account with its own name and settings, also when
 two people sign in to the same ChatGPT Business workspace or one person has
 several workspaces; this needs Codex Swap 0.3.2 or later (its Update is in the ⋯
@@ -5169,7 +5174,7 @@ version of the Projects features in Cursor and Claude Code.
   A project can have several coordinators, one per stream of work. In a
   coordinator's chat the effort picker offers the same Low, Medium, High and XHigh only.
   To pick from every level the agent has (Max, Ultra and the like), turn on
-  **Every effort level in coordinator pickers** (an advanced setting in Settings > Chat);
+  **Every effort level in coordinator pickers** (Settings > Coordinators > Playbook);
   a coordinator works best on High or XHigh. From a terminal: `ghostex coordinator
   create [--agent <id>] [--goal <text>] [--task <first request>]
   [--model <model>] [--effort <effort>]` (without `--model` or `--effort` it
@@ -5516,7 +5521,7 @@ version of the Projects features in Cursor and Claude Code.
   link's card) and **Drop** (**Restore** brings
   it back for 7 days). Drag a card onto another group to move it. The panel
   opens beside the chat (a floating card when the chat is narrow) or as columns
-  over the chat (Settings > Chat > **Coordinator board opens as**); in columns,
+  over the chat (Settings > Coordinators > **Coordinator board opens as**); in columns,
   click a column's header to fold it to a strip, and the row scrolls sideways
   when the open columns don't fit. The phone shows the panel as a sheet. From a
   terminal: `ghostex coordinator item list` prints the items, and `item add`,
@@ -5598,13 +5603,13 @@ version of the Projects features in Cursor and Claude Code.
   rules". Coordinators read them after Ghostex's playbook, and they take
   precedence over it: the playbook is written for everyone, the overrides are
   yours. Ghostex's playbook itself is never edited, so its updates keep
-  arriving. Edit them in **Settings > Chat > Coordinator playbook** (Edit
+  arriving. Edit them in **Settings > Coordinators > Coordinator playbook** (Edit
   overrides…), from the **Playbook overrides** row of the New Coordinator
   dialog (Edit), or by right-clicking a coordinator and choosing **Playbook
   overrides…**. To read the playbook a coordinator follows, right-click it in
   the sidebar (long-press on the phone) and choose **Coordinator > View Playbook**, or
   choose the same in its chat's More actions menu (…); it is also in
-  **Settings > Chat > Coordinator playbook**, in the New Coordinator dialog and
+  **Settings > Coordinators > Coordinator playbook**, in the New Coordinator dialog and
   in the overrides editor. It shows Ghostex's playbook with the reply format
   you chose, read-only, then your overrides in their own box marked as yours,
   with **Edit overrides** to change them (on the phone it is read-only; edit
@@ -5636,24 +5641,32 @@ version of the Projects features in Cursor and Claude Code.
   can save one too: give it a lasting rule for every coordinator and it proposes
   the wording, then saves it once you confirm. `ghostex coordinator set-playbook
   --use-ghostex` moves off an old copy.
-- **A new coordinator's first message**: a short welcome that offers a
-  one-minute setup (recommended), answered with one click. The setup is a Live
-  page, already filled in, that picks which signed-in agent, model and effort
-  does large, focused and simple work, what to do when usage runs low, which
-  accounts never to use and which computers threads may run on. Your answers
-  become the default for every new coordinator (synced to your other
-  computers), and each coordinator keeps its own copy; ask it to "redo the
-  setup" any time. To reuse another coordinator's choices instead, type **+**
-  in the chat box, pick that coordinator and ask to copy its setup. Or skip it
-  and just ask for something: until there is a setup, threads use the
-  coordinator's own agent and model, at High effort for large work, Medium for
-  focused work and Low for simple work.
-- **How coordinators work**: after the setup is saved, the coordinator sends a
-  page about working with it, waiting in Needs you. Once you've read it, press
-  **Archive** at the end of the page (or **Seen** in its Inbox row) and the
-  coordinator offers three features it could add to your project, each as a
-  short Live page of questions; pick the ones you want. After that, no other
-  coordinator sends the page again, on any of your computers.
+- **Settings > Coordinators**: one setup every coordinator shares. **Thread
+  models** picks the agent, model and effort a coordinator starts a thread on
+  for large and complex, hard and focused, and simple work. **When usage runs
+  low** picks what new threads do once every account of their agent has little
+  room left: **Switch agent** (to the agent you pick in **Switch to**, on its
+  model for each kind of work), **Ask me** (the coordinator asks you once) or
+  **Wait for reset**; **Keep every account under** sets the weekly cap no new
+  thread starts above. **Where threads run** turns each computer on or off for
+  threads (which accounts they may use is set on each account in Settings >
+  Accounts). **Playbook** holds the coordinator playbook, **How coordinators
+  work** (a short page about working with a coordinator, opened in your
+  browser), every effort level in pickers, how the board opens and Quiet View
+  for coordinators. **Your coordinators** lists each one with whether it
+  follows the newest rules; **Tell it to re-read** sends one that is behind a
+  message to read them again. A change reaches every coordinator at once. To
+  have one coordinator work differently ("use Codex for this project"), tell
+  it; it keeps that as a note. From a terminal: `ghostex coordinator setup
+  show` prints the setup and `ghostex coordinator start-thread --work
+  large|focused|simple` uses it.
+- **A new coordinator's first message**: one line naming the models its threads
+  use and where to change them, then it gets on with what you asked. There
+  are no setup steps.
+- **Rules that change**: when Ghostex's playbook, your overrides or a
+  coordinator's standing instructions change, a coordinator is reminded at
+  the end of each turn until it reads them again, and the coordinator's next
+  message to each running thread carries the lines that changed.
 - **Just ask**: "run these three as separate threads", "use worktrees", "give me
   a status of every thread", "use a cheaper model for threads", "don't merge
   anything without asking" all work in plain words.
@@ -7335,6 +7348,23 @@ agents, a connection from either side is enough.
   in the Ghostex app (or on a paired phone) within a minute instead. In a
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
+  Server links link two computers' Ghostex servers directly, with no app
+  holding the link (two headless servers, say): run `ghostex computers add
+  <code>` on one with the code `ghostex computer-code` prints on the other. The
+  link is approved only in Ghostex on a computer or phone that owns the other
+  computer, never in a terminal, so a computer with no owner yet (no Ghostex
+  app enrolled and no phone paired) can't approve one: `ghostex computers add`
+  says so at once and points to the way that works, connecting it from your
+  other computer's Settings > Remote > Connect a Computer with its code (the
+  code isn't used up), or pairing your phone with it first. When the computer
+  you run it on has no owner yet, the link works one way only until it has one.
+  To approve a link on the phone, open Settings, tap the computer that asks,
+  then Approvals, and approve it there when its words match. `ghostex
+  computers` lists the links, `ghostex computers access <name> on|off` turns
+  their agents' access off or on, and `ghostex computers remove <name>` ends a
+  link on both computers; while a link still waits for your approval, remove
+  leaves it alone and says so, and `--force` cancels it (its code then stops
+  working).
   Only the Ghostex app on a computer, or a phone paired with it, makes its
   pairing codes, approves new phones and computers and removes a paired phone.
   Another of your computers' apps can do it too once you approved "Let <that
@@ -9121,21 +9151,23 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   it from its right-click menu and pin it again from ⋯), **Open Usage** in
   Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
   default); the same opens and closes it, and so do Escape, another page from the
-  rail, showing the sidebar or opening a session. Pick Today (by hour), 7, 30 or 90 days
-  on the left, and Limits, Cost or Tokens at the top (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
+  rail, showing the sidebar or opening a session. Pick Limits, Cost or Tokens at the top, and for
+  Cost and Tokens, Today (by hour), 7, 30 or 90 days on the left (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
   the public API prices, also on a subscription. It shows the total and sessions,
   a row per agent and per computer, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
   breakdown by model, day or computer; click a model for its card (cost, tokens,
   price per million tokens, cache hit). A model the public price list lacks shows
   as Unpriced: set your own prices per million tokens under Set price, saved on
-  every computer. Filter by computer and by agent. Limits lists your accounts'
-  limits with a mark where even spending would be. With CLIProxyAPI the same
+  every computer. Filter Cost and Tokens by computer and by agent. Limits shows
+  every account on every computer as a card with how much is left of its closest
+  limit, the accounts closest to a limit first; a limit with 15% or less left turns
+  warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
   Usage opens, and the hub's accounts show under Limits. Usage counts the
   records Claude and Codex keep on each computer; Antigravity's cost and tokens
   come from its own files on each computer. A computer
-  with an older Ghostex says to update it. On the phone, a usage pane (and its
-  full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
+  with an older Ghostex says to update it. On the phone, the Usage button in the
+  bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
   every paired computer together. Press and drag on the chart to read a day, and
   tap a model to see its details and set its price. Each pane opens on the tab

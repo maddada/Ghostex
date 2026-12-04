@@ -58,6 +58,8 @@ const SETTINGS_MODAL_TABS: &[&str] = &[
     "projects",
     "agents",
     "accounts",
+    "coordinators",
+    "autopilot",
     "secrets",
     "security",
     "actions",
@@ -575,7 +577,8 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
     ))
 }
 
-fn parse_boolean(raw: &str) -> Option<bool> {
+/// A yes/no word (`on`, `false`, `1`…); `None` when it is neither.
+pub(crate) fn parse_boolean(raw: &str) -> Option<bool> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "true" | "on" | "yes" | "1" | "enabled" | "enable" => Some(true),
         "false" | "off" | "no" | "0" | "disabled" | "disable" => Some(false),

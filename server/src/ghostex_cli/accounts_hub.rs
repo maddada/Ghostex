@@ -25,9 +25,10 @@ pub(super) const HELP: &str = "Usage: ghostex accounts hub [list] [--json]
                                  --clear-management-key] [--json]
        ghostex accounts hub remove <hub> [--json]
 
-CLIProxyAPI hubs you run yourself (the CLIProxyAPI built-in extension; turn it on in
-Settings > Extensions > Built-in on each computer first). <hub> is a hub's name, host
-or id, as list shows them.
+CLIProxyAPI hubs you run yourself (the CLIProxyAPI built-in extension; turn it on on each
+computer first, in Settings > Extensions > Built-in or from a terminal there with
+`ghostex extensions builtin cliproxyapi on`, or from a connected computer with
+`--computer <name>`). <hub> is a hub's name, host or id, as list shows them.
 
 The client key is one of the hub's api-keys; the management key is optional and lets
 Ghostex list the hub's accounts and their usage. Keys are read only from a file or
@@ -181,18 +182,16 @@ fn call(params: Value, flags: &Flags) -> CliResult<Value> {
     call_gxserver_rpc("/api/agentAccounts", &params, flags)
 }
 
+/// What `hub` says when the CLIProxyAPI extension is off on the computer it asked.
+const TURNED_OFF: &str = "CLIProxyAPI is turned off on that computer. Turn it on with `ghostex extensions builtin cliproxyapi on` in a terminal there (from a computer connected to it, add `--computer <name>`), or in Settings > Extensions > Built-in.";
+
 /// The hubs of a `list` answer; an answer without `cliproxyHubs` means the extension is off.
 fn hubs(answer: &Value) -> CliResult<Vec<Value>> {
     answer
         .get("cliproxyHubs")
         .and_then(Value::as_array)
         .cloned()
-        .ok_or_else(|| {
-            CliError::Other(
-                "CLIProxyAPI is turned off on that computer. Turn it on in Settings > Extensions > Built-in."
-                    .to_string(),
-            )
-        })
+        .ok_or_else(|| CliError::Other(TURNED_OFF.to_string()))
 }
 
 /// The hub `wanted` names: its id, name or host (any case).

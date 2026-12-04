@@ -232,14 +232,15 @@ pub fn detect_session_chat_selection(
             break;
         }
     }
-    if agent == SessionChatOptionAgent::Claude
-        && claude_ultracode_on_lines(&scanned_lines) == Some(true)
-    {
-        found.effort = Some(SessionChatDetectedChoice {
-            value: "ultracode".to_string(),
-            label: "ultracode".to_string(),
-            source: SessionChatOptionEvidence::Terminal,
-        });
+    if agent == SessionChatOptionAgent::Claude {
+        found.claude_ultracode = claude_ultracode_on_lines(&scanned_lines);
+        if found.claude_ultracode == Some(true) {
+            found.effort = Some(SessionChatDetectedChoice {
+                value: "ultracode".to_string(),
+                label: "ultracode".to_string(),
+                source: SessionChatOptionEvidence::Terminal,
+            });
+        }
     }
     if agent == SessionChatOptionAgent::Codex {
         found.permissions = codex_permissions_on_screen(text);
@@ -248,6 +249,7 @@ pub fn detect_session_chat_selection(
         && found.effort.is_none()
         && found.mode.is_none()
         && found.permissions.is_none()
+        && found.claude_ultracode.is_none()
     {
         return None;
     }

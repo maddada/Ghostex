@@ -536,6 +536,27 @@ pub async fn run_gxserver_foreground(
     if let Ok(db) = open_gxserver_database(&paths) {
         crate::project_git_remote::seed_project_git_remote_cache_from_db(&db);
     }
+    // Every coordinator's old setup moves into the shared one before any request can read it
+    // (coordinators/settings.rs `migrate_shared_setup`, its only caller).
+    if let Err(error) = open_gxserver_database(&paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| {
+            let repository = DomainRepository::new(&db, metadata.server_id.as_str());
+            crate::coordinators::migrate_shared_setup(&db, &repository)
+                .map_err(|error| error.message)
+        })
+    {
+        let _ = logger.log(GxserverLogInput {
+            level: crate::logging::LogLevel::Warn,
+            event: "coordinatorSetupMigrationFailed".to_string(),
+            server_id: Some(metadata.server_id.clone()),
+            request_id: None,
+            client: None,
+            duration_ms: None,
+            error: Some(error),
+            details: None,
+        });
+    }
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
     startup_gate.step("starting its background runtimes");

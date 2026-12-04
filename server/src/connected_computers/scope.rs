@@ -103,6 +103,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // <path>` publishes a page file there (visual_pages/forward.rs). Reads only: a stored page, or
     // an absolute `.html` file prepared as `ghostex show` does.
     "/api/readVisualPage",
+    // CDXC:Extensions 2026-12-04 DECISION:
+    // User decision Q453 ("Keep --computer, add the owner check"): a linked computer may switch CLIProxyAPI and GBots here through --computer, only when relayed from its owner. `ghostex extensions builtin <id> [on|off] --computer <name>`: anyone the relay lets through reads the switches; a `set` changes one only when the relay vouches it came from the user there and the owner's app connected that computer here (`app_connected` in registry.rs, `may_switch_with` in machine_extensions.rs). A server link from `ghostex computers add` is refused: its card only asked to link the two computers' agents.
+    crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT,
 ];
 
 pub(crate) fn is_peer_allowed(path: &str) -> bool {

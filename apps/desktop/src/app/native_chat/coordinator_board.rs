@@ -16,7 +16,7 @@
 //! shown and we save that as default for them until they change it)". So the Board pill opens the
 //! view last picked: the list beside the chat (docked, or floating where the chat is narrow) or the
 //! columns over it. A switch in each view's header picks the other and saves it as the setting
-//! (Settings > Chat > Coordinator board opens as), shared by every chat and window of this Ghostex.
+//! (Settings > Coordinators > Coordinator board opens as), shared by every chat and window of this Ghostex.
 //! The web page cannot save settings, so there the switch lasts while the page is open. The phone
 //! shows the list as a sheet.
 //!

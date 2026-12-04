@@ -122,8 +122,20 @@ pub(crate) fn hold_sessions_awake(
         let Some(entry) = entry.as_object() else {
             continue;
         };
-        let project_id = read_project_id(entry)?;
-        let session_id = read_session_id(entry)?;
+        /*
+        CDXC:KeepAwake 2026-12-04 WHY:
+        A malformed id is `unknown` too, never a refusal of the whole list: desktops before this fix report an open command
+        pane by its `G{n}` tab id, and the 400 that answered it dropped every other session on screen from the hold,
+        once a minute, for as long as the pane stayed open (issue #1163).
+        */
+        let (Ok(project_id), Ok(session_id)) = (read_project_id(entry), read_session_id(entry))
+        else {
+            unknown.push(json!({
+                "projectId": entry.get("projectId").cloned().unwrap_or(Value::Null),
+                "sessionId": entry.get("sessionId").cloned().unwrap_or(Value::Null),
+            }));
+            continue;
+        };
         if repository.get_session(&project_id, &session_id)?.is_none() {
             unknown.push(json!({ "projectId": project_id, "sessionId": session_id }));
             continue;
