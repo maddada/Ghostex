@@ -726,12 +726,24 @@ fn codex_input_region(lines: &[StyledLine], cursor_row: Option<usize>) -> Option
             .and_then(|last| (start + 1..last).rfind(|&i| lines[i].text.trim().is_empty()))
     }
     .filter(|&foot| lines[foot].text.trim().is_empty());
-    let foot = match (padded, codex_footerless_end(lines, start, cursor_row)) {
+    let ruled = lines[start].chars[0]
+        .1
+        .background_rgb
+        .is_none()
+        .then(|| codex_bottom_rule(lines, start))
+        .flatten();
+    let foot = match (
+        ruled,
+        padded,
+        codex_footerless_end(lines, start, cursor_row),
+    ) {
+        // A blank line inside a ruled draft is draft text, never the padding row.
+        (Some(rule), _, _) => rule,
         // A blank line inside a draft that runs to the bottom is not the padding row.
-        (Some(foot), Some(end)) => foot.max(end),
-        (Some(foot), None) => foot,
-        (None, Some(end)) => end,
-        (None, None) => return None,
+        (None, Some(foot), Some(end)) => foot.max(end),
+        (None, Some(foot), None) => foot,
+        (None, None, Some(end)) => end,
+        (None, None, None) => return None,
     };
     // History/Vim searches keep the draft visible but route input into a separate footer editor.
     if lines
@@ -765,6 +777,20 @@ fn codex_input_region(lines: &[StyledLine], cursor_row: Option<usize>) -> Option
         return None;
     }
     Some(start..foot)
+}
+
+/// CDXC:AgentScreenDetection 2026-12-04 WHY:
+/// GitHub #1162: Codex 0.174.0 frames its composer between two grey `─` rules, with no background tint and no blank padding row, whenever the terminal has not told it its background colour. A Codex started in a zmx session with no client attached (a coordinator's thread, an agent created from the CLI) draws that frame. The padding row was how the composer's end was found, so every send and queued message waited on "The codex input box is not on screen yet", and the repaint, reload and watchdog steps could not help: the frame is Codex's real layout, not a damaged one. Measured on 0.174.0 under a client-less zmx: the rule sits directly under the last draft row (also when a long draft scrolls and the footer goes away), continuation rows stay indented, and a slash popup is drawn above the top rule. 0.173 in the same terminal still draws the blank padding row.
+fn codex_bottom_rule(lines: &[StyledLine], start: usize) -> Option<usize> {
+    let row = (start + 1..lines.len()).find(|&i| {
+        lines[i]
+            .text
+            .chars()
+            .next()
+            .is_some_and(|ch| !ch.is_whitespace())
+    })?;
+    let rule = lines[row].text.trim_end();
+    (rule.chars().count() >= 20 && rule.chars().all(|ch| ch == '\u{2500}')).then_some(row)
 }
 
 /// CDXC:SessionChat 2026-11-18 WHY:
