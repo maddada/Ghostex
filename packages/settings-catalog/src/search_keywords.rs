@@ -17,6 +17,9 @@ const INTERFACE_SCALE: &[&str] = &["interface scale"];
 const SIGN_INS: &[&str] = &["privacy", "tokens", "credentials", "keychain"];
 const OUTSIDE_CHATS: &[&str] = &["privacy", "history", "transcripts", "external sessions"];
 
+/// Settings > Updates > Release notes on GitHub (CDXC:Updates 2026-12-04).
+const RELEASE_NOTES: &[&str] = &["changelog", "release notes", "releases", "what's new"];
+
 /// The extra search words of a row key or hotkey id; empty for most.
 pub fn search_keywords(key: &str) -> &'static [&'static str] {
     match key {
@@ -27,6 +30,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        "updatesReleaseNotes" => RELEASE_NOTES,
         // Each language by its English name too, and the words people type for the row.
         "language" => &[
             "translate",

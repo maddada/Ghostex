@@ -1,4 +1,4 @@
-//! What the Usage window draws (mod.rs has the decisions): the periods down the left, the filters
+//! What Usage draws in its takeover (mod.rs has the decisions): the periods down the left, the filters
 //! and views along the top, then the Cost or Tokens dashboard or the Limits view, and the model
 //! card and prices editor over it.
 
@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::UsageWindowRoot;
 use super::data::{self, Breakdown, ComputerState, Metric, Period, Sum, View};
 use crate::app::helpers::{
-    chrome_color, chrome_ink, sync_own_window_glass, titlebar_svg_icon, workspace_column_background,
+    chrome_color, chrome_ink, titlebar_svg_icon, workspace_column_background,
 };
 use crate::app::window::resources_style::{resource_card_border, resource_card_fill};
 
@@ -23,13 +23,8 @@ const SIDE_WIDTH: f32 = 132.0;
 const LEFT_COLUMN: f32 = 250.0;
 const CHART_HEIGHT: f32 = 190.0;
 const CARD_RADIUS: f32 = 10.0;
-/// The titlebar row the window draws itself on macOS (`render_header`); none elsewhere.
-#[cfg(target_os = "macos")]
-const HEADER_HEIGHT: f32 = crate::app::consts::WORKAREA_HEADER_HEIGHT;
-#[cfg(not(target_os = "macos"))]
-const HEADER_HEIGHT: f32 = 0.0;
 
-/// The window's colours: the app's ink at the Notifications panel's strengths, and the agents'
+/// Usage's colours: the app's ink at the Notifications panel's strengths, and the agents'
 /// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel).
 #[derive(Clone, Copy)]
 struct Ink {
@@ -175,8 +170,7 @@ fn picker_button(
 }
 
 impl Render for UsageWindowRoot {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        sync_own_window_glass(window);
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_accounts(cx);
         let p = Ink::new();
         let view = data::build(
@@ -185,6 +179,11 @@ impl Render for UsageWindowRoot {
             &self.chosen_agents,
             self.metric,
         );
+        // With no chosen computer able to count (all outdated or not answering), the notes above
+        // say why and no figures show, rather than $0.
+        let counted = self.computers.iter().any(|c| {
+            self.chosen_computers.contains(&c.id) && matches!(c.state, ComputerState::Ready(_))
+        });
         let body = v_flex()
             .id("usage-window-body")
             .flex_1()
@@ -199,9 +198,12 @@ impl Render for UsageWindowRoot {
             .children(self.render_notes(&view, p))
             .child(match self.metric {
                 Metric::Limits => self.render_limits(p),
+                _ if !counted => div().into_any_element(),
                 _ => self.render_dashboard(&view, p, cx),
             });
-        let column = div()
+        // The takeover's column (claude_web/column.rs) already sits below the window's floating
+        // header and over the window's own art, so Usage draws no title row or backdrop of its own.
+        div()
             .relative()
             .size_full()
             .flex()
@@ -209,7 +211,6 @@ impl Render for UsageWindowRoot {
             .bg(workspace_column_background())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .children(render_header(p))
             .child(
                 h_flex()
                     .flex_1()
@@ -220,44 +221,8 @@ impl Render for UsageWindowRoot {
             )
             .children(self.render_menus(p, cx))
             .children(self.render_model_detail(&view, p, cx))
-            .children(self.render_prices(&view, p, cx));
-        match crate::app::helpers::window_art_backdrop(cx) {
-            Some(art) => div()
-                .relative()
-                .size_full()
-                .child(art)
-                .child(column)
-                .into_any_element(),
-            None => column.into_any_element(),
-        }
+            .children(self.render_prices(&view, p, cx))
     }
-}
-
-/// The macOS titlebar row the transparent titlebar leaves to the app (as the board's window).
-#[cfg(target_os = "macos")]
-fn render_header(p: Ink) -> Option<AnyElement> {
-    use crate::app::consts::{WINDOW_CONTROLS_LEADING_RESERVE, WORKAREA_HEADER_HEIGHT};
-    Some(
-        crate::app::render::window_drag_region::window_drag_region(div())
-            .h(px(WORKAREA_HEADER_HEIGHT))
-            .w_full()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .px(px(WINDOW_CONTROLS_LEADING_RESERVE))
-            .border_b_1()
-            .border_color(p.line)
-            .text_size(px(13.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.ink)
-            .child("Usage")
-            .into_any_element(),
-    )
-}
-
-#[cfg(not(target_os = "macos"))]
-fn render_header(_p: Ink) -> Option<AnyElement> {
-    None
 }
 
 impl UsageWindowRoot {
@@ -352,15 +317,15 @@ impl UsageWindowRoot {
             .child(div().flex_1())
             .child(segment(
                 vec![
+                    ("Limits", metric == Metric::Limits, "usage-metric-limits"),
                     ("Cost", metric == Metric::Cost, "usage-metric-cost"),
                     ("Tokens", metric == Metric::Tokens, "usage-metric-tokens"),
-                    ("Limits", metric == Metric::Limits, "usage-metric-limits"),
                 ],
                 p,
                 false,
                 cx,
                 |this, index, cx| {
-                    let metric = [Metric::Cost, Metric::Tokens, Metric::Limits][index];
+                    let metric = [Metric::Limits, Metric::Cost, Metric::Tokens][index];
                     this.set_metric(metric, cx);
                 },
             ))
@@ -452,18 +417,21 @@ impl UsageWindowRoot {
             .child(label(subtitle, 12.0, p.muted))
             .when(metric == Metric::Cost && unpriced > 0.0, |this| {
                 this.child(
+                    // Wraps inside the column, so all of "Set prices" is on the clickable row.
                     h_flex()
                         .id("usage-unpriced")
+                        .w_full()
+                        .flex_wrap()
                         .mt(px(2.0))
                         .gap(px(4.0))
                         .text_size(px(11.5))
                         .text_color(p.dim)
                         .cursor_pointer()
-                        .child(format!(
+                        .child(div().child(format!(
                             "{} of {} tokens have no known price.",
                             data::share(unpriced, view.total.tokens()),
                             data::tokens(view.total.tokens())
-                        ))
+                        )))
                         .child(div().text_color(p.muted).underline().child("Set prices"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             let view = this.view();
@@ -524,8 +492,11 @@ impl UsageWindowRoot {
                                 .into_any_element(),
                             computer.name.clone(),
                             sub,
-                            sum.map(|v| data::figure(v, metric))
-                                .unwrap_or_else(|| "…".into()),
+                            match (&computer.state, sum) {
+                                (ComputerState::Outdated, _) => "Update required".into(),
+                                (_, Some(v)) => data::figure(v, metric),
+                                (_, None) => "…".into(),
+                            },
                             p,
                         )
                     }),
@@ -1144,7 +1115,7 @@ impl UsageWindowRoot {
         let menu = |left: f32| {
             v_flex()
                 .absolute()
-                .top(px(HEADER_HEIGHT + 44.0))
+                .top(px(44.0))
                 .left(px(SIDE_WIDTH + 16.0 + left))
                 .w(px(240.0))
                 .p(px(4.0))

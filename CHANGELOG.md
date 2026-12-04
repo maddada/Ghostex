@@ -2,26 +2,101 @@
 
 ## Unreleased
 
-- **Ghostex in 10 more languages:** pick Bahasa Indonesia, Русский, 简体中文, 日本語, Français, Deutsch, Português (Brasil), Español, Polski or Türkçe in Settings > Experience > Language, on the computer, the browser build and the phone. Ghostex starts in English until you pick one; chats and what agents write stay as they are. Only English is built in: a language downloads when you pick it (about 150 to 200 KB), with a status line under the row and Try again if it fails.
+### 📊 Usage and accounts
+
+- **Usage now fills the main window, like the Agents Hub:** the Usage button in the rail, Open Usage in Commands and its hotkey show it in place of your sessions, and the same button, Escape or opening a session takes you back.
+- **Cost and Tokens on the phone:** a usage pane now has Limits, Cost and Tokens at the top. Cost and Tokens show the same numbers as Usage on your computer, for all your paired computers together; drag on the chart to read a day, and tap a model to see its details or set its price. A computer with an older Ghostex asks to be updated before its cost and tokens count.
 
 ### 💬 Chat
 
-- **History shows "Answered" cards for Live pages and question forms:** a message that answered a page reads Answered "Receipt layout" page with the Inbox's page or form icon instead of the raw answers, pressing it opens that page or form again, search finds it by its title, and every other card shows a gray chat bubble.
-
-### 🤖 Agents
-
-- Cursor CLI is no longer offered for new chats, because Cursor's terminal agent is now part of Grok Build. Open Cursor sessions keep working. It will be removed in the next release.
-- Sessions that report to a lead: a Native Codex that hides Ghostex's variables can tell which session it is again, the answer a background job brings back after the session said it was waiting now reaches the lead, and `ghostex agents unlink` works on a closed session (GitHub #985).
-- **A custom agent that works like OMP runs its own Command (#1091):** in Native mode too, and it starts on the model its command picks instead of the last one picked for OMP.
+- **A new OpenCode chat starts on OpenCode's own default model and effort:** the model set in OpenCode's settings and the effort set for that model, instead of the newest model in the list on its middle level. A coordinator on OpenCode no longer loses levels such as High from its effort picker.
 
 ### 🩹 Fixes and polish
 
+- **Release notes are one click from Settings > Updates,** on the computer and the phone, and the phone's Updates page now leads with the Ghostex version it really runs, so a phone that got the newest version over the air no longer looks out of date.
+- **Linux: smaller downloads, and Easy Connect is more secure:** the packages are about 15 MB smaller, with no separate setup program. Ghostex downloads its own checked Easy Connect helper when you first use Easy Connect. If that gives Easy Connect a new address, a one-time notice lists your devices with Reconnect for each.
+- **Moving the mouse over a terminal app no longer redraws the terminal when nothing changed,** so apps that track the mouse use less CPU, thanks to @ghulammuzz.
+- **Messages to Codex 0.174 arrive again:** Codex's newest version can draw its input box between two lines, and Ghostex now sees it there, so messages from other agents and coordinators, and anything waiting in the queue, go through instead of waiting forever.
+- **Typing into a chat that sat idle no longer loses the first letters:** the chat box keeps every key, and the agent starts again when you send.
+- **Windows: hovering the hidden sidebar no longer leaves a stuck grey panel:** clicking something in the sidebar that floats out from the left edge used to leave an empty grey panel on screen until you restarted Ghostex. It now goes away as it should.
+- **Live pages always show your artwork or wallpaper behind them:** a page that colours itself no longer covers the top of its window and leaves the artwork below. Colours stay on its cards and panels, and the page check tells agents.
+- **Escape skips the intro video when Ghostex first starts,** thanks to @TheOrcDev.
+- **Moving a Session Tag moves only that tag, and the others keep their places,** on the computer and the phone, thanks to @cagatay-io.
+- **The Inbox above the chat box opens and closes smoothly:** Snoozed, Recent, Show more, page groups, sources and command output slide open instead of jumping, on the computer and the phone.
+
+## 12.9.0 - 2026-12-03
+
+**Ghostex 12.9.0 is out.** Ghostex speaks 10 more languages, Themes gets separate Dark and Light setups, a new Usage window adds up cost and tokens from all your computers, the chat box suggests your next message and mentions models and pull requests, Grok Build usage shows in the sidebar, and a round of chat, terminal and Windows fixes.
+
+### 🌍 Languages
+
+- **Ghostex in 10 more languages:** pick Bahasa Indonesia, Русский, 简体中文, 日本語, Français, Deutsch, Português (Brasil), Español, Polski or Türkçe in Settings > Experience > Language, on the computer, the browser build and the phone. Ghostex starts in English until you pick one; chats and what agents write stay as they are. Only English is built in: a language downloads when you pick it (about 150 to 200 KB), with a status line under the row and Try again if it fails.
+
+### 🎨 Themes
+
+- **Themes has separate Dark and Light setups:** "Ghostex uses" (Dark, Light or Auto) sits at the top of Settings > Themes, and each setup keeps its own themes, colours, transparency and artwork, so a change to one no longer moves the other. With Auto, a sun or moon button switches which setup you edit and shows it live while you do.
+
+### 📊 Usage and accounts
+
+- **A new Usage window shows cost and tokens from all your computers:** what your agents used and what it would cost at API prices, for today, 7, 30 or 90 days, by computer and agent. Open it from the Usage button in the left rail or Open Usage in Commands.
+- **Grok Build usage shows in the sidebar meters,** the usage popup and Settings > Accounts > Add account > Grok Build, read from the sign-in the Grok Build CLI already has.
+- **Account warnings name each account by its short name and count only the model the chat uses,** and a signed-in account whose usage can't be read right now gets a Switch to it item.
+
+### 💬 Chat
+
+- **Native Claude chats suggest your next message:** after a reply, the empty chat box shows Claude's guess in faint text; Tab puts it in the box to edit or send, and Esc dismisses it. Turn it off with Suggested prompts in Claude Code's settings under Settings > Agents.
+- **Type @ to mention a model:** the @ list shows your project's files, then the models of every agent you turned on, and a pick adds a model pill that the agent reads as plain words.
+- **Type # to pick a pull request:** the chat box lists the project's open and recently closed pull requests, and the agent gets the pull request's link.
+- **Copy a table for chat apps or as a picture, and see maths typeset:** a ... button under a table copies it as lined-up columns for Slack, Discord or Teams, or as a picture, and LaTeX formulas in Native chats are typeset.
+- **History shows "Answered" cards for Live pages and question forms:** a message that answered a page reads Answered "Receipt layout" page with the Inbox's page or form icon instead of the raw answers, pressing it opens that page or form again, search finds it by its title, and every other card shows a gray chat bubble.
+- **Save as Boost shows only on your own words,** not when you select text in an agent's reply, on the computer and the phone.
+- **On the Regular experience, a Native chat no longer offers Switch to Terminal-based;** a Terminal-based chat still offers Switch to Native, on the computer and the phone.
+- **Videos and audio on Live pages and in Ghostex Apps never play on their own:** press play to start them.
+
+### 🗂️ Chat list and projects
+
+- **Chat list actions have Undo:** pinning, parking, snoozing or closing a chat shows an Undo toast.
+- **Idle chats park themselves:** Settings > Session parking gets Park idle sessions after (Never, 3, 7, 14 or 30 days, 7 by default) and Park a session when its pull request merges. Pinned, snoozed, working and coordinator chats are skipped.
+- **Drop files onto a chat in the list:** the row shows a drop ring, and letting go opens that chat with the files in its chat box.
+- **Snooze until a date and time you pick.**
+- **Session details has a Related card** listing the chats this one was forked from, its side chats and forks, and the chat it was handed over from.
+- **Collapsed project rows show overlapping status dots instead of counts,** as coordinator rows do, on the computer and the phone.
+- **New worktrees run the setup commands from a repo's Cursor or Conductor file,** after you trust that project once, and Conductor's archive script runs before a worktree is deleted.
+- **Code colouring for ten heavier languages downloads on first use:** SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir and PowerShell download in the background the first time a file, a chat or a diff needs one.
+
+### 🤖 Agents
+
+- **Cursor CLI is no longer offered for new chats,** because Cursor's terminal agent is now part of Grok Build. Open Cursor sessions keep working. It will be removed in the next release.
+- **A custom agent that works like OMP runs its own Command (#1091):** in Native mode too, and it starts on the model its command picks instead of the last one picked for OMP.
+- **Autopilot never approves changes to any Claude config folder on its own,** including Claude Swap account profiles and a `CLAUDE_CONFIG_DIR`, as it already did for `~/.claude`.
+- **A new Native Claude chat shows its reply** instead of a "Not confirmed" card with no answer.
+
+### 🧭 Coordinators
+
+- **Sessions that report to a lead (GitHub #985):** a Native Codex that hides Ghostex's variables can tell which session it is again, the answer a background job brings back after the session said it was waiting now reaches the lead, and `ghostex agents unlink` works on a closed session.
+- **Threads that another computer's coordinator starts on this computer sit under that coordinator** in the project list that shows every computer.
+- **A finished Grok Build turn no longer reads as "Approval needed"** to its coordinator and in the phone's inbox.
+
+### 🌐 Browser and Live pages
+
+- **The browser component downloads by itself:** when it is missing, Ghostex fetches it in the background at launch, while first-run setup is on screen, on macOS, Windows and Linux.
+- **Ghostex says when the browser component could not be downloaded:** the Browser, Live pages and other web views show "Couldn't download the browser component" (or that you're offline) with a Try again link instead of loading forever, and show how far the download is while it runs.
+- **Windows: a Live page opened in its pop-up window no longer flashes a grey box** before the page draws.
+
+### 📱 On the phone
+
+- **Dictate on the phone itself:** Settings > Voice > This phone > Dictate on this phone (off by default) uses the phone's own speech recognizer, and when the computer can't transcribe, the microphone offers a dictation app, the phone, or setting up Hex on the computer.
+
+### 🩹 Fixes and polish
+
+- **Paste in terminal types the command at the prompt without running it,** so you can edit it and press Enter yourself, and a terminal's right-click menu has Select All.
+- **Windows: clearing a PowerShell prompt line no longer types ^U or presses Escape:** Paste in terminal and messages sent to a plain PowerShell terminal clear the line cleanly first.
+- **Typing right after switching chats no longer loses letters:** keys typed while the chat you left still held the keyboard now land in the chat you switched to. Diagnostic logs also note once why they are empty when an area is on but Show debug UI controls is off.
+- **Quick Access never cuts off its footer tabs,** and its Sessions search reads "Search sessions and messages...".
 - **`ghostex sessions` works inside Codex's sandbox.** It printed "Access is denied" instead of the list when Codex ran it; now it lists the sessions as usual.
 - **Main Hub no longer shows another project's Git state:** the Git button in a chat in your home folder showed the branch, changes and behind count of projects inside it, and its Push failed. A home folder that is not a git checkout now shows no Git state ([#1103](https://github.com/maddada/Ghostex/issues/1103)).
-- **Typing right after switching chats no longer loses letters:** keys typed while the chat you left still held the keyboard now land in the chat you switched to. Diagnostic logs also note once why they are empty when an area is on but Show debug UI controls is off.
-- **Windows: clearing a PowerShell prompt line no longer types ^U or presses Escape:** Paste in terminal and messages sent to a plain PowerShell terminal clear the line cleanly first.
 - **A project on a network share comes back once the share is mounted (#1130):** its "drive isn't connected" mark used to stay until Ghostex's background service restarted; now it clears within about 15 seconds of the share being mounted.
-- **Ghostex says when the browser component could not be downloaded:** the Browser, Live pages and other web views show "Couldn't download the browser component" (or that you're offline) with a Try again link instead of loading forever, and show how far the download is while it runs.
+- **Linux: Update in Settings > Updates finds a pacman-installed Codex** instead of failing with "Could not detect the Codex installation method" when Ghostex was started from inside a session.
 - **Linking two computers from the terminal says what to do when one has no owner yet:** `ghostex computers add` says at once that a computer with no Ghostex app or phone yet can't approve a link and how to connect it instead, and `ghostex computers remove` leaves a link that still waits for your approval alone unless you add `--force`, thanks to @TheOrcDev.
 
 ## 12.8.0 - 2026-12-03

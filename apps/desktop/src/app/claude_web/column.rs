@@ -46,6 +46,15 @@ impl GhostexGpuiApp {
                     window,
                 );
             }
+            Some(super::place::TakeoverPage::Usage) => {
+                let usage = self.usage_takeover_view(window, cx);
+                return self.render_takeover_native_column(
+                    "ghostex-gpui-usage-takeover",
+                    gpui::AnyView::from(usage).into_any_element(),
+                    layout,
+                    window,
+                );
+            }
             Some(super::place::TakeoverPage::Web(_)) | None => {}
         }
         if let Some(place) = self.web_place_on() {
@@ -155,7 +164,7 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
-    /// A native page of the rail's (Agents Hub, All Automations) in the sessions column's place,
+    /// A native page of the rail's (Agents Hub, All Automations, Usage) in the sessions column's place,
     /// below the floating header like Claude's page, sized as Claude's column is.
     fn render_takeover_native_column(
         &self,

@@ -216,7 +216,7 @@ impl GhostexGpuiApp {
                 }
                 // Open Usage does what the rail's Usage button does (window/usage_window/).
                 if action_id == "toggleUsageWindow" {
-                    self.toggle_usage_window(cx);
+                    self.toggle_usage_takeover(cx);
                     return;
                 }
                 // Toggle Voice Agent does what the header's Voice button does.

@@ -40,8 +40,8 @@ export const TOOLCHAIN = Object.freeze({
   tailcatBridgeGomobile: 'v0.0.0-20260821190718-4776eadac327',
   /*
    * CDXC:CloudBoxes 2026-11-02 SEE-ALSO: the tailcat every gxserver Linux package
-   * carries in bin/ (and so every Linux desktop package, at
-   * /opt/ghostex/gxserver/bin/tailcat), built by server/package-remote-linux.mjs
+   * carries in bin/ (the Linux desktop packages drop it and seal it as the
+   * on-demand `tailcat` component, tooling/tailcat/build-component.sh), built by server/package-remote-linux.mjs
    * with `go install` of this module version (Go's checksum database verifies the
    * module) using the Go that release-gpui-gxserver.yml installs. Asserted against
    * that script, server/src/tailcat/install.rs and the workflows.

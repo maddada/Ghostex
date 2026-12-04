@@ -545,4 +545,14 @@ if (-not $OnDemandComponents -and $env:GHOSTEX_LOCAL_CODE_GRAMMARS -ne "0") {
         --library $CodeGrammarsLibrary --stage-only $CodeGrammarsDir | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not stage the code-grammars library" }
 }
+# A local build carries its own copy of every language file in resources/languages/<code>/strings.json,
+# since it has no sealed record to download one from (CDXC:Languages 2026-12-03 in
+# apps/desktop/scripts/build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.
+if (-not $OnDemandComponents -and $env:GHOSTEX_LOCAL_LANGUAGE_FILES -ne "0") {
+    $LanguageFilesDir = Join-Path $AppDir "resources/languages"
+    if (Test-Path -LiteralPath $LanguageFilesDir) { Remove-Item -LiteralPath $LanguageFilesDir -Recurse -Force }
+    & node (Join-Path $RepoRoot "tooling/i18n/build-language-files.mjs") --files-only --out $LanguageFilesDir | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not stage the language files" }
+    Remove-Item -LiteralPath (Join-Path $LanguageFilesDir "languages.json") -Force -ErrorAction SilentlyContinue
+}
 Write-Host "Staged $AppDir"

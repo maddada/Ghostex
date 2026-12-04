@@ -30,6 +30,7 @@
 mod card;
 mod checks;
 mod go_back;
+mod release_notes;
 
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
@@ -882,6 +883,9 @@ impl Render for UpdatesTab {
         }
         if let Some(section) = self.not_installed(&p, &shown, cx) {
             blocks.push(PageBlock::section("notInstalled", section));
+        }
+        if let Some(section) = self.release_notes_section(&p, cx) {
+            blocks.push(PageBlock::section("releaseNotes", section));
         }
         // How often this computer checks (only its own page: the settings are this computer's).
         if shown_id == THIS_COMPUTER

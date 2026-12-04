@@ -44,11 +44,28 @@ export function desktopTreeSitterVersion() {
   return version;
 }
 
+/**
+ * The bytes with every CRLF read as LF. Windows runners check the gpui-component submodule out
+ * with CRLF (it has no .gitattributes), so without this the Windows build named its archive
+ * differently from the identity job and 12.9.0's first desktop rebuild waited for an archive that
+ * was never published. On LF files this is a no-op, so the identity is unchanged on macOS and Linux.
+ */
+function withLfLineEndings(bytes) {
+  const out = Buffer.alloc(bytes.length);
+  let length = 0;
+  for (let i = 0; i < bytes.length; i += 1) {
+    if (bytes[i] === 0x0d && bytes[i + 1] === 0x0a) continue;
+    out[length] = bytes[i];
+    length += 1;
+  }
+  return out.subarray(0, length);
+}
+
 export function codeGrammarsComponentIdentity(platform) {
   const hash = createHash('sha256');
   for (const file of INPUTS.flatMap(files)) {
     hash.update(`${relative(root, join(root, file)).split('\\').join('/')}\0`);
-    hash.update(readFileSync(join(root, file)));
+    hash.update(withLfLineEndings(readFileSync(join(root, file))));
     hash.update('\0');
   }
   const cargo = readFileSync(join(here, 'Cargo.toml'), 'utf8');

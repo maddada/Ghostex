@@ -7068,7 +7068,13 @@ agents, a connection from either side is enough.
   65 MB) and builds the helper on this computer once, which takes a few
   minutes; the window shows each step (downloading with a percentage,
   unpacking, building, finishing) and the code appears in the same window when
-  it is done. The install keeps going if you close the window. A failed
+  it is done. On Linux, Ghostex downloads its own checked copy of the helper
+  instead of building one, and runs Easy Connect only with that copy, never
+  another `tailcat` on the computer. If that gives a computer that already
+  used Easy Connect a new address, Ghostex shows "Easy Connect is more secure"
+  once, listing the phones and computers that need to pair again, each with
+  Reconnect (it opens Connect a device with a new code); a row reads
+  Reconnected once that device has paired again. The install keeps going if you close the window. A failed
   install says why in plain words (for example that the computer seems
   offline) with Try again; meanwhile, phones on Tailscale or on your own
   network can still connect. Turning Easy Connect on any other way (its
@@ -7153,9 +7159,14 @@ agents, a connection from either side is enough.
   Sessions screen: it restarts into the update, or gets the new app (the
   GitHub APK downloads it and opens Android's installer; Google Play,
   TestFlight and the App Store open their page). The phone's Settings >
-  Updates shows the app's version and where it came from, the update it runs
-  (its date, id and what's new), Restart to update, and Check for updates,
-  which checks for a new update and a new app at once.
+  Updates starts with the Ghostex version the phone really runs (an update
+  can bring a newer Ghostex than the app's own version: a 12.5.0 app can run
+  12.9.0, and then needs no new app) and Check for updates, which checks for
+  a new update and a new app at once; while one waits, that card shows
+  Restart to update or the new app's download instead. Release notes on
+  GitHub, under it, opens https://github.com/maddada/Ghostex/releases.
+  Details lists the app's own version and where it came from, and the update
+  it runs (its date, id, commits and what's new).
   With Auto reconnect enabled in the phone's Settings > Connection, the phone
   checks the connection when you return to the app or its network changes and
   reconnects interrupted agent terminals. Choose Reconnect from the computer's
@@ -9120,13 +9131,15 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Claude and Codex histories stay separate. Switching account buttons changes
   the live limits; the shared history remains the same. Totals come from saved
   conversation logs, so they may omit usage whose logs are missing.
-- The **Usage window** shows Claude and Codex usage from this computer and every
-  connected computer together. Open it with the line chart at the rail's foot
+- **Usage** shows Claude and Codex usage from this computer and every
+  connected computer together, filling the main window the way the Agents Hub
+  does from the rail. Open it with the line chart at the rail's foot
   (third from the bottom, over the Account usage switch; pinned by default, unpin
   it from its right-click menu and pin it again from ⋯), **Open Usage** in
   Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
-  default); the same opens and closes it. Pick Today (by hour), 7, 30 or 90 days
-  on the left, and Cost, Tokens or Limits at the top (keys C, T and L). Cost is what the same tokens would cost at
+  default); the same opens and closes it, and so do Escape, another page from the
+  rail, showing the sidebar or opening a session. Pick Today (by hour), 7, 30 or 90 days
+  on the left, and Limits, Cost or Tokens at the top (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
   the public API prices, also on a subscription. It shows the total and sessions,
   a row per agent and per computer, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
@@ -9135,8 +9148,13 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   as Unpriced: set your own prices per million tokens under Set price, saved on
   every computer. Filter by computer and by agent. Limits lists your accounts'
   limits with a mark where even spending would be. With CLIProxyAPI the same
-  window counts the records Claude and Codex keep on each computer. A computer
-  with an older Ghostex says to update it.
+  Usage counts the records Claude and Codex keep on each computer. A computer
+  with an older Ghostex says to update it. On the phone, a usage pane (and its
+  full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
+  limits, and Cost and Tokens show the same numbers as the computer's Usage, for
+  every paired computer together. Press and drag on the chart to read a day, and
+  tap a model to see its details and set its price. Each pane opens on the tab
+  it showed last, and on Limits the first time.
 - An extension you install from Settings > Extensions opens where it says on its card. A view
   extension (Canvas, Tower) gets a view tab in the view picker. A terminal-pane
   extension, such as Lazygit, opens its command in a terminal split beside the
@@ -9692,7 +9710,9 @@ the page where you approve it. Everything already current, and the agents
 whose version Ghostex can't read (such as Cursor, with Run its updater), sit in
 one Up to date card below. The filter at the top shows only Ghostex, Agents,
 Tools or Extensions. Check now checks everything again, Ghostex included,
-whatever Checking for updates says.
+whatever Checking for updates says. **Release notes on GitHub** (Open GitHub)
+opens https://github.com/maddada/Ghostex/releases, where every version of
+Ghostex lists what changed.
 
 **Checking for updates**, a part closed by default under Up to date (its row
 shows the time when all four are the same), sets how often Ghostex checks on its

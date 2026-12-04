@@ -12,8 +12,8 @@ use super::stage::*;
 use super::{GpuiOnboardingWindow, OnboardingCommand, interact};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
-    Styled as _, StyledImage as _, Window, canvas, div, img,
+    AnyElement, Context, InteractiveElement as _, IntoElement, Modifiers, ObjectFit,
+    ParentElement as _, Styled as _, StyledImage as _, Window, canvas, div, img,
 };
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -50,6 +50,17 @@ fn embed_page_html() -> String {
         ),
         embed_url().replace('&', "&amp;")
     )
+}
+
+/// The page's Continue, which skips the video into setup.
+const CONTINUE_KEY: &str = "intro-video-continue";
+
+/// CDXC:Onboarding 2026-12-03 DECISION:
+/// User: "make the first-run 'See Ghostex in action' intro video modal close with the Escape key, and with the keyboard generally (focus a Close/Skip button)". On a new Omarchy (Hyprland) machine with no mouse yet the page covered the window and the user could not get past it. Escape now leaves the page exactly as Continue does (`leave_intro_video`: `introVideoSeen` is written and Welcome opens), as do Enter and the right arrow, and the page opens with keyboard focus, ring showing, on Continue (`request_initial_focus` in `start_intro_video`), so Tab, Enter and Space work from the first key.
+pub(super) fn leaves_intro_video(key: &str, modifiers: &Modifiers) -> bool {
+    // The arrows carry the function modifier on some keyboards, so only these four count.
+    let modified = modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift;
+    !modified && matches!(key, "escape" | "right")
 }
 
 fn watch_url() -> String {
@@ -92,6 +103,7 @@ impl GpuiOnboardingWindow {
             attempt: 0,
             changed_at: Instant::now(),
         });
+        self.focus.request_initial_focus(CONTINUE_KEY);
     }
 
     fn check_intro_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -151,6 +163,7 @@ impl GpuiOnboardingWindow {
         if self.intro.take().is_none() {
             return;
         }
+        self.focus.cancel_initial_focus();
         self.send(OnboardingCommand::IntroVideoSeen, cx);
         self.scene_started = Instant::now();
         self.mount_panel(self.scene_started, cx);
@@ -253,14 +266,14 @@ impl GpuiOnboardingWindow {
                 s,
                 cta(
                     s,
-                    "intro-video-continue",
+                    CONTINUE_KEY,
                     "Continue",
                     true,
                     true,
                     false,
                     CtaSize::Foot,
                 ),
-                "intro-video-continue",
+                CONTINUE_KEY,
                 interact::Ring::new(10.0, 1.0),
                 interact::Keys::EnterSpace,
                 cx,
@@ -532,4 +545,25 @@ fn youtube_answers() -> bool {
         .get(&embed_url())
         .call()
         .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_and_the_right_arrow_leave_the_intro_video() {
+        let none = Modifiers::default();
+        assert!(leaves_intro_video("escape", &none));
+        assert!(leaves_intro_video("right", &none));
+        assert!(!leaves_intro_video("left", &none));
+        assert!(!leaves_intro_video("a", &none));
+    }
+
+    #[test]
+    fn modified_escape_does_not_leave_the_intro_video() {
+        assert!(!leaves_intro_video("escape", &Modifiers::shift()));
+        assert!(!leaves_intro_video("escape", &Modifiers::command()));
+        assert!(!leaves_intro_video("right", &Modifiers::control()));
+    }
 }
