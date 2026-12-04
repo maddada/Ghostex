@@ -5,10 +5,10 @@
 //! into the alert's clear text through the relay. The names are meant to travel only inside `envelope`, which the
 //! computer is meant to encrypt for the phone's notification service extension. What else reaches Apple readable
 //! is held to the form of identifiers: `threadId` is `<machineId>:<sessionId>`, `data` carries the identifiers a
-//! tap needs and `sound` names a sound file of the app. The relay enforces form and size; that the envelope really
-//! is encrypted and that the identifiers carry no names only the computer that sends and the phone that receives
-//! can guarantee. A widget push carries no snapshot content: its fixed payload, the token, push type, topic,
-//! priority and expiry go to Apple.
+//! tap needs and an app link, and `sound` names a sound file of the app. The relay enforces form and size; that the
+//! envelope really is encrypted and that the identifiers carry no names only the computer that sends and the phone
+//! that receives can guarantee. A widget push carries no snapshot content: its fixed payload, the token, push type,
+//! topic, priority and expiry go to Apple.
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -49,6 +49,9 @@ const ENVELOPE_TAG_BYTES: usize = 16;
 /// phone app; not checked here).
 const IDENTIFIER_MAX: usize = 64;
 const NOTIFICATION_ID_MAX: usize = 128;
+/// The only links an alert carries open the phone app.
+const APP_LINK_PREFIX: &str = "ghostex://";
+const APP_LINK_MAX: usize = 128;
 /// The standard notification sound.
 const DEFAULT_SOUND: &str = "default";
 const SOUND_NAME_MAX: usize = 64;
@@ -89,9 +92,9 @@ pub struct AlertRequest {
     pub timestamp: i64,
 }
 
-/// The identifiers a tap needs, as gxserver's Expo push carries them in `data` (`server/src/push/message.rs`)
-/// except Expo's `url`, which has no field here and is refused. Meant to be identifiers only, never names or text;
-/// the relay checks only their form.
+/// The identifiers a tap needs and the app link it may follow, as gxserver's Expo push carries them in `data`
+/// (`server/src/push/message.rs`). Meant to be identifiers and app links only, never names or text; the relay
+/// checks only their form.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AlertData {
@@ -106,6 +109,10 @@ pub struct AlertData {
     /// where the card is relayed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_session_id: Option<String>,
+    /// A link into the phone app that a tap follows instead of opening a session: gxserver sends
+    /// `ghostex://accounts` when every account of a provider is out of usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// The body of `POST /push/v1/widgets`.
@@ -197,6 +204,12 @@ fn valid_data(data: &AlertData) -> bool {
             .open_session_id
             .as_deref()
             .is_none_or(|id| identifier(id, IDENTIFIER_MAX))
+        && data.url.as_deref().is_none_or(valid_app_link)
+}
+
+/// `ghostex://` and the rest of an identifier: printable ASCII without spaces, at most `APP_LINK_MAX` in all.
+fn valid_app_link(link: &str) -> bool {
+    link.starts_with(APP_LINK_PREFIX) && identifier(link, APP_LINK_MAX)
 }
 
 /// `default`, or a file name of letters, digits, `_` and `-` ending in `.caf`, `.wav` or `.aiff` (the formats iOS
@@ -310,7 +323,7 @@ pub fn prepare_alert(request: AlertRequest, now: i64) -> Result<NativePush, Refu
     if let Some(data) = request.data {
         if !valid_data(&data) {
             return Err(Refusal::bad(
-                "data holds kind, machineId and sessionId (1 to 64 printable characters without spaces), optional notificationId (up to 128), optional worker and optional openSessionId (up to 64).",
+                "data holds kind, machineId and sessionId (1 to 64 printable characters without spaces), optional notificationId (up to 128), optional worker, optional openSessionId (up to 64) and optional url (a ghostex:// link of up to 128).",
             ));
         }
         body.insert(
