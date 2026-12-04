@@ -62,10 +62,14 @@ pub(super) struct BoardRequest {
     pub(super) project_id: Option<String>,
     pub(super) project_path: Option<String>,
     pub(super) prompt: Option<String>,
+    /// `sendToCoordinator`: also make the coordinator the project's Start work default.
+    pub(super) remember_target: bool,
     pub(super) remote_machine_id: Option<String>,
     pub(super) request_id: String,
     pub(super) session_id: Option<String>,
     pub(super) start_location: Option<String>,
+    /// `setStartWorkTarget`: `coordinator` or `newSession`.
+    pub(super) target: Option<String>,
     pub(super) toast_description: Option<String>,
     pub(super) toast_level: Option<String>,
     pub(super) toast_title: Option<String>,
@@ -85,6 +89,8 @@ impl BoardRequest {
                 | "associateFocusedSession"
                 | "getState"
                 | "jumpToConversation"
+                | "sendToCoordinator"
+                | "setStartWorkTarget"
                 | "showToast"
                 | "startWork"
                 | "unlinkConversation"
@@ -99,10 +105,12 @@ impl BoardRequest {
             project_id: bounded(request, "projectId", 512),
             project_path: bounded(request, "projectPath", 4096),
             prompt: bounded(request, "prompt", 60_000),
+            remember_target: request.get("rememberTarget").and_then(Value::as_bool) == Some(true),
             remote_machine_id: bounded(request, "remoteMachineId", 256),
             request_id: bounded(request, "requestId", 256)?,
             session_id: bounded(request, "sessionId", 512),
             start_location: bounded(request, "startLocation", 32),
+            target: bounded(request, "target", 32),
             toast_description: bounded(request, "toastDescription", 2_000),
             toast_level: bounded(request, "toastLevel", 16),
             toast_title: bounded(request, "toastTitle", 300),
@@ -171,10 +179,16 @@ impl GhostexGpuiApp {
         }
         let context = self.gx_store_board_context(request.remote_machine_id.as_deref());
         cx.spawn(async move |this, cx| {
+            // What a send to the coordinator answered, handed back beside the state.
+            let mut last_send = None;
             let result = match request.action.as_str() {
                 "associateFocusedSession" => {
                     links::associate_focused(&this, cx, &request, &context).await
                 }
+                "sendToCoordinator" => send_to_coordinator(&request, &context)
+                    .await
+                    .map(|sent| last_send = Some(sent)),
+                "setStartWorkTarget" => set_start_work_target(&request, &context).await,
                 "startWork" => links::start_work(&this, cx, &request, &context).await,
                 "jumpToConversation" => links::jump(&this, cx, &request, &context).await,
                 "unlinkConversation" => links::unlink(&request, &context).await,
@@ -193,7 +207,12 @@ impl GhostexGpuiApp {
                     };
                     let (state, checks) = board_state(&request, &context).await;
                     let _ = this.update(cx, |this, _| this.gx_store_note_board_link_checks(checks));
-                    state.map(Some)
+                    state.map(|mut state| {
+                        if let (Some(sent), Some(state)) = (last_send, state.as_object_mut()) {
+                            state.insert("lastSend".into(), sent);
+                        }
+                        Some(state)
+                    })
                 }
                 Err(error) => Err(error),
             };
@@ -546,11 +565,66 @@ async fn board_state(
     }
     state.insert("links".into(), Value::Array(views));
     state.insert("projectId".into(), json!(board_id));
+    // The project's Start work default and its coordinator, from the computer that owns it. An
+    // older Ghostex there has no answer, and the board then offers only Start new session.
+    if let Ok(target) = context.gxserver_target()
+        && let Ok(start_work) = gx_rpc(
+            target,
+            "/api/boardStartWorkTarget",
+            json!({ "projectId": board_id }),
+        )
+        .await
+    {
+        state.insert("startWork".into(), start_work);
+    }
     state.insert(
         "sessions".into(),
         Value::Array(options.iter().map(|option| option.to_json()).collect()),
     );
     (Ok(Value::Object(state)), checks)
+}
+
+/// Sends the bead to the board project's main coordinator through the computer that owns it
+/// (server/src/board_start_work_target.rs builds the message and keeps the default).
+async fn send_to_coordinator(request: &BoardRequest, context: &BoardContext) -> BoardResult<Value> {
+    let bead_id = request
+        .bead_id
+        .clone()
+        .ok_or_else(|| "No bead to send.".to_string())?;
+    let (board, _, _) = resolve_scope(request, context).await?;
+    let project_id = board
+        .get("projectId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    gx_rpc(
+        context.gxserver_target()?,
+        "/api/sendBoardWorkToCoordinator",
+        json!({
+            "beadId": bead_id,
+            "projectId": project_id,
+            "rememberTarget": request.remember_target,
+        }),
+    )
+    .await
+    .map_err(|error| error.message)
+}
+
+/// Saves the board project's Start work default on the computer that owns it.
+async fn set_start_work_target(request: &BoardRequest, context: &BoardContext) -> BoardResult<()> {
+    let target = request
+        .target
+        .clone()
+        .ok_or_else(|| "No start-work target.".to_string())?;
+    let (board, _, _) = resolve_scope(request, context).await?;
+    gx_rpc(
+        context.gxserver_target()?,
+        "/api/boardStartWorkTarget",
+        json!({ "projectId": board.get("projectId"), "target": target }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| error.message)
 }
 
 /// `checkGpuiProjectBoardLinkAvailability`: the cached answer inside its TTL, else the daemon's.

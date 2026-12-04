@@ -126,8 +126,15 @@ not for an agent that is already doing the bead's work.
 To dispatch a bead through Ghostex, run:
 
 ```bash
-gx board start-work <bead-id> [--agent <agentId>] [--model <model>] [--effort <level>] [--project-path <path>|--project-id <id>] [--json]
+gx board start-work <bead-id> [--agent <agentId>] [--model <model>] [--effort <level>] [--project-path <path>|--project-id <id>] [--coordinator] [--json]
 ```
+
+- **`--coordinator` sends the bead to the project's main coordinator** instead of
+  starting a session (it needs `--project-id` or `--project-path`). The
+  coordinator gets the bead with the command that links the session it starts:
+  `gx board associate <bead-id> --project-id <id> --session-id <session>`. The
+  card moves to In Progress once that link is made. A project with no
+  coordinator refuses it; start a session instead.
 
 - **The command is the dispatch.** It creates and starts the visible worker
   session, sends the canonical bead work prompt, and links the conversation to

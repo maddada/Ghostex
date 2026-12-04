@@ -248,6 +248,28 @@ impl GpuiContextMenu {
         self
     }
 
+    /// A row with a leading icon and a tick: one of a few choices that each do something now (the
+    /// board's Start work menu, whose tick marks the project's default).
+    pub(crate) fn menu_with_icon_and_check(
+        mut self,
+        label: impl Into<SharedString>,
+        icon: &'static str,
+        checked: bool,
+        disabled: bool,
+        action: Box<dyn gpui::Action>,
+    ) -> Self {
+        self.entries.push(ContextMenuEntry::Row(ContextMenuRow {
+            label: label.into(),
+            icon: Some(icon),
+            checked,
+            disabled,
+            destructive: false,
+            action,
+            callback: None,
+        }));
+        self
+    }
+
     /// A row that can be both ticked and greyed out: the current choice of a list that cannot
     /// change right now.
     pub(crate) fn menu_with_check_and_disabled(

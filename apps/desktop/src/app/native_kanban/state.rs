@@ -114,6 +114,8 @@ pub(crate) enum KanbanPanel {
 pub(crate) enum KanbanConversationRequest {
     State,
     StartWork { ticket_id: String },
+    SendToCoordinator,
+    SetStartTarget,
     Jump,
 }
 
@@ -122,6 +124,8 @@ pub(crate) enum KanbanConversationRequest {
 pub(crate) struct KanbanMenuAnchors {
     pub(crate) filters: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) card_view: Rc<Cell<Bounds<Pixels>>>,
+    /// The ticket panel's Start work arrow.
+    pub(crate) start_target: Rc<Cell<Bounds<Pixels>>>,
 }
 
 /// The notice's Install Beads button: gxserver's managed Beads tool and the install it runs.

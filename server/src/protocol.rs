@@ -867,6 +867,15 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         daemon already owns; a session it does not know is rejected.
         */
         | "/api/associateBoardSession"
+        /*
+        CDXC:ProjectBoard 2026-12-05 WHY:
+        Remote-allowed like startBoardWork beside them: a board or a phone showing another
+        computer's project reads and saves that project's Start work default there, and sends a
+        bead to that computer's main coordinator. projectId and beadId are opaque selectors, target
+        is one of two words, and the message to the coordinator is built by this gxserver from bd.
+        */
+        | "/api/boardStartWorkTarget"
+        | "/api/sendBoardWorkToCoordinator"
         | "/api/previewRepositoryClone"
         | "/api/startRepositoryClone"
         | "/api/readRepositoryCloneJob"

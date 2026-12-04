@@ -139,6 +139,18 @@ impl GpuiContextMenu {
         self.row(label, Some(icon), false, disabled, action)
     }
 
+    /// The board's Start work arrow menu: an icon and a tick on the project's default.
+    pub(crate) fn menu_with_icon_and_check(
+        self,
+        label: impl Into<SharedString>,
+        icon: &'static str,
+        checked: bool,
+        disabled: bool,
+        action: Box<dyn Action>,
+    ) -> Self {
+        self.row(label, Some(icon), checked, disabled, action)
+    }
+
     pub(crate) fn separator(mut self) -> Self {
         if self
             .rows
@@ -180,9 +192,27 @@ impl GpuiContextMenu {
         while matches!(self.rows.last(), Some(WebMenuRow::Separator)) {
             self.rows.pop();
         }
+        // A button near the window's bottom (the ticket panel's Start work arrow) opens its menu
+        // above it, as the desktop's menus do, instead of under the edge.
+        let height = px(self
+            .rows
+            .iter()
+            .map(|row| match row {
+                WebMenuRow::Item { .. } => 28.0,
+                WebMenuRow::Separator => 9.0,
+            })
+            .sum::<f32>()
+            + 14.0);
+        let window_height = window.viewport_size().height;
         let state = state
             .filter(|_| !self.rows.is_empty())
             .map(|state| WebMenuState {
+                position: match state.trigger {
+                    Some(trigger) if state.position.y + height > window_height => {
+                        point(trigger.left(), trigger.top() - px(4.0) - height)
+                    }
+                    _ => state.position,
+                },
                 rows: self.rows,
                 ..state
             });
@@ -396,7 +426,9 @@ impl GhostexGpuiApp {
                         .flex()
                         .flex_col()
                         .rounded(px(8.0))
-                        .bg(p.panel)
+                        // The menus' own opaque fill: the board's glass panel colour let the
+                        // controls under the menu show through its rows.
+                        .bg(crate::app::helpers::titlebar_popup_menu_background())
                         .border_1()
                         .border_color(p.border_strong)
                         .font_family(p.font.clone())
