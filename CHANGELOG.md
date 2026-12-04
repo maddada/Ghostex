@@ -5,6 +5,7 @@
 ### 📊 Usage and accounts
 
 - **Usage now fills the main window, like the Agents Hub:** the Usage button in the rail, Open Usage in Commands and its hotkey show it in place of your sessions, and the same button, Escape or opening a session takes you back.
+- **Cost and Tokens on the phone:** a usage pane now has Limits, Cost and Tokens at the top. Cost and Tokens show the same numbers as Usage on your computer, for all your paired computers together; drag on the chart to read a day, and tap a model to see its details or set its price. A computer with an older Ghostex asks to be updated before its cost and tokens count.
 
 ### 🩹 Fixes and polish
 

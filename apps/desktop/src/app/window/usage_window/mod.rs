@@ -13,8 +13,10 @@
 //! filters), "totals" (processed tokens, cached and uncached input, output, cache savings, and
 //! cost or tokens by type), "breakdown" (by model, day or computer), "limits" (the Limits view),
 //! "model details" (a model's card on click), "own prices" (prices for a model the list lacks),
-//! "keys" (C, T and L switch Cost, Tokens and Limits; Q5951 "No shortcut by default" left the
-//! Open Usage hotkey unset until the user picks one in Hotkeys). Q5865 "same window": with
+//! "keys" (L, C and T switch Limits, Cost and Tokens; Q5951 "No shortcut by default" left the
+//! Open Usage hotkey unset until the user picks one in Hotkeys). User (Q393 Yes, 2026-12-04):
+//! "Limits should be first tab cuz ppl care about this most": the views read Limits, Cost,
+//! Tokens and Usage opens on Limits, as on the phone. Q5865 "same window": with
 //! CLIProxyAPI the same Usage opens; the hub's accounts show under Limits. User (2026-12-04): "no
 //! fam i want usage to be a full screen thing like agents hub is please fix this": Usage fills the
 //! main window as the rail's takeover, like the Agents Hub, instead of the 1060x820 window of its
@@ -80,7 +82,7 @@ impl UsageWindowRoot {
             app,
             focus: cx.focus_handle(),
             period: Period::Month,
-            metric: Metric::Cost,
+            metric: Metric::Limits,
             breakdown: Breakdown::Model,
             computers: Vec::new(),
             chosen_computers: BTreeSet::new(),
@@ -173,6 +175,8 @@ impl UsageWindowRoot {
             "days": self.period.days(),
             "utcOffsetMinutes": offset,
             "refresh": refresh,
+            // Only `totals`: the 12.9 `rows` are for older desktops.
+            "rows": false,
         });
         for (computer, target) in targets {
             self.ask(computer.id, target, params.clone(), generation, cx);
@@ -215,6 +219,11 @@ impl UsageWindowRoot {
                         return false;
                     }
                     let state = match result {
+                        // A 12.9.x computer answers without `totals`: it is counted only once it
+                        // adds up its own usage (see data.rs), never added up here instead.
+                        Ok(answer) if !answer.get("totals").is_some_and(Value::is_object) => {
+                            ComputerState::Outdated
+                        }
                         Ok(answer) => ComputerState::Ready(answer),
                         Err(error) if error.contains("Unknown account operation") => {
                             ComputerState::Outdated
@@ -510,7 +519,13 @@ impl GhostexGpuiApp {
         // Asked after this draw: listing the computers reads the app, which is drawing now.
         let first_load = view.downgrade();
         cx.defer(move |cx| {
-            let _ = first_load.update(cx, |root, cx| root.load(false, cx));
+            let _ = first_load.update(cx, |root, cx| {
+                root.load(false, cx);
+                // Usage opens on Limits: ask for fresh account readings as picking Limits does.
+                if root.metric == Metric::Limits {
+                    root.set_metric(Metric::Limits, cx);
+                }
+            });
         });
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);

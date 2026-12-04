@@ -179,6 +179,11 @@ impl Render for UsageWindowRoot {
             &self.chosen_agents,
             self.metric,
         );
+        // With no chosen computer able to count (all outdated or not answering), the notes above
+        // say why and no figures show, rather than $0.
+        let counted = self.computers.iter().any(|c| {
+            self.chosen_computers.contains(&c.id) && matches!(c.state, ComputerState::Ready(_))
+        });
         let body = v_flex()
             .id("usage-window-body")
             .flex_1()
@@ -193,6 +198,7 @@ impl Render for UsageWindowRoot {
             .children(self.render_notes(&view, p))
             .child(match self.metric {
                 Metric::Limits => self.render_limits(p),
+                _ if !counted => div().into_any_element(),
                 _ => self.render_dashboard(&view, p, cx),
             });
         // The takeover's column (claude_web/column.rs) already sits below the window's floating
@@ -311,15 +317,15 @@ impl UsageWindowRoot {
             .child(div().flex_1())
             .child(segment(
                 vec![
+                    ("Limits", metric == Metric::Limits, "usage-metric-limits"),
                     ("Cost", metric == Metric::Cost, "usage-metric-cost"),
                     ("Tokens", metric == Metric::Tokens, "usage-metric-tokens"),
-                    ("Limits", metric == Metric::Limits, "usage-metric-limits"),
                 ],
                 p,
                 false,
                 cx,
                 |this, index, cx| {
-                    let metric = [Metric::Cost, Metric::Tokens, Metric::Limits][index];
+                    let metric = [Metric::Limits, Metric::Cost, Metric::Tokens][index];
                     this.set_metric(metric, cx);
                 },
             ))
@@ -486,8 +492,11 @@ impl UsageWindowRoot {
                                 .into_any_element(),
                             computer.name.clone(),
                             sub,
-                            sum.map(|v| data::figure(v, metric))
-                                .unwrap_or_else(|| "…".into()),
+                            match (&computer.state, sum) {
+                                (ComputerState::Outdated, _) => "Update required".into(),
+                                (_, Some(v)) => data::figure(v, metric),
+                                (_, None) => "…".into(),
+                            },
                             p,
                         )
                     }),

@@ -9122,7 +9122,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
   default); the same opens and closes it, and so do Escape, another page from the
   rail, showing the sidebar or opening a session. Pick Today (by hour), 7, 30 or 90 days
-  on the left, and Cost, Tokens or Limits at the top (keys C, T and L). Cost is what the same tokens would cost at
+  on the left, and Limits, Cost or Tokens at the top (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
   the public API prices, also on a subscription. It shows the total and sessions,
   a row per agent and per computer, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
@@ -9132,7 +9132,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   every computer. Filter by computer and by agent. Limits lists your accounts'
   limits with a mark where even spending would be. With CLIProxyAPI the same
   Usage counts the records Claude and Codex keep on each computer. A computer
-  with an older Ghostex says to update it.
+  with an older Ghostex says to update it. On the phone, a usage pane (and its
+  full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
+  limits, and Cost and Tokens show the same numbers as the computer's Usage, for
+  every paired computer together. Press and drag on the chart to read a day, and
+  tap a model to see its details and set its price. Each pane opens on the tab
+  it showed last, and on Limits the first time.
 - An extension you install from Settings > Extensions opens where it says on its card. A view
   extension (Canvas, Tower) gets a view tab in the view picker. A terminal-pane
   extension, such as Lazygit, opens its command in a terminal split beside the
