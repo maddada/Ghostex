@@ -1,4 +1,4 @@
-//! What the Usage window draws (mod.rs has the decisions): the periods down the left, the filters
+//! What Usage draws in its takeover (mod.rs has the decisions): the periods down the left, the filters
 //! and views along the top, then the Cost or Tokens dashboard or the Limits view, and the model
 //! card and prices editor over it.
 
@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::UsageWindowRoot;
 use super::data::{self, Breakdown, ComputerState, Metric, Period, Sum, View};
 use crate::app::helpers::{
-    chrome_color, chrome_ink, sync_own_window_glass, titlebar_svg_icon, workspace_column_background,
+    chrome_color, chrome_ink, titlebar_svg_icon, workspace_column_background,
 };
 use crate::app::window::resources_style::{resource_card_border, resource_card_fill};
 
@@ -23,13 +23,8 @@ const SIDE_WIDTH: f32 = 132.0;
 const LEFT_COLUMN: f32 = 250.0;
 const CHART_HEIGHT: f32 = 190.0;
 const CARD_RADIUS: f32 = 10.0;
-/// The titlebar row the window draws itself on macOS (`render_header`); none elsewhere.
-#[cfg(target_os = "macos")]
-const HEADER_HEIGHT: f32 = crate::app::consts::WORKAREA_HEADER_HEIGHT;
-#[cfg(not(target_os = "macos"))]
-const HEADER_HEIGHT: f32 = 0.0;
 
-/// The window's colours: the app's ink at the Notifications panel's strengths, and the agents'
+/// Usage's colours: the app's ink at the Notifications panel's strengths, and the agents'
 /// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel).
 #[derive(Clone, Copy)]
 struct Ink {
@@ -175,8 +170,7 @@ fn picker_button(
 }
 
 impl Render for UsageWindowRoot {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        sync_own_window_glass(window);
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_accounts(cx);
         let p = Ink::new();
         let view = data::build(
@@ -201,7 +195,9 @@ impl Render for UsageWindowRoot {
                 Metric::Limits => self.render_limits(p),
                 _ => self.render_dashboard(&view, p, cx),
             });
-        let column = div()
+        // The takeover's column (claude_web/column.rs) already sits below the window's floating
+        // header and over the window's own art, so Usage draws no title row or backdrop of its own.
+        div()
             .relative()
             .size_full()
             .flex()
@@ -209,7 +205,6 @@ impl Render for UsageWindowRoot {
             .bg(workspace_column_background())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .children(render_header(p))
             .child(
                 h_flex()
                     .flex_1()
@@ -220,44 +215,8 @@ impl Render for UsageWindowRoot {
             )
             .children(self.render_menus(p, cx))
             .children(self.render_model_detail(&view, p, cx))
-            .children(self.render_prices(&view, p, cx));
-        match crate::app::helpers::window_art_backdrop(cx) {
-            Some(art) => div()
-                .relative()
-                .size_full()
-                .child(art)
-                .child(column)
-                .into_any_element(),
-            None => column.into_any_element(),
-        }
+            .children(self.render_prices(&view, p, cx))
     }
-}
-
-/// The macOS titlebar row the transparent titlebar leaves to the app (as the board's window).
-#[cfg(target_os = "macos")]
-fn render_header(p: Ink) -> Option<AnyElement> {
-    use crate::app::consts::{WINDOW_CONTROLS_LEADING_RESERVE, WORKAREA_HEADER_HEIGHT};
-    Some(
-        crate::app::render::window_drag_region::window_drag_region(div())
-            .h(px(WORKAREA_HEADER_HEIGHT))
-            .w_full()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .px(px(WINDOW_CONTROLS_LEADING_RESERVE))
-            .border_b_1()
-            .border_color(p.line)
-            .text_size(px(13.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.ink)
-            .child("Usage")
-            .into_any_element(),
-    )
-}
-
-#[cfg(not(target_os = "macos"))]
-fn render_header(_p: Ink) -> Option<AnyElement> {
-    None
 }
 
 impl UsageWindowRoot {
@@ -1144,7 +1103,7 @@ impl UsageWindowRoot {
         let menu = |left: f32| {
             v_flex()
                 .absolute()
-                .top(px(HEADER_HEIGHT + 44.0))
+                .top(px(44.0))
                 .left(px(SIDE_WIDTH + 16.0 + left))
                 .w(px(240.0))
                 .p(px(4.0))

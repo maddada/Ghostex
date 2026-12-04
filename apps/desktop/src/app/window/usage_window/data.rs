@@ -1,4 +1,4 @@
-//! The Usage window's numbers: every computer's answer (server/src/accounts/usage_summary.rs)
+//! Usage's numbers: every computer's answer (server/src/accounts/usage_summary.rs)
 //! added together for the chosen computers and agents. Pure, so the view only draws.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,7 +61,7 @@ pub(crate) fn agent_name(agent: &str) -> &'static str {
 pub(crate) enum ComputerState {
     Loading,
     Ready(Value),
-    /// Its Ghostex has no Usage window yet.
+    /// Its Ghostex has no Usage yet.
     Outdated,
     Failed(String),
 }

@@ -383,6 +383,9 @@ pub struct GhostexGpuiApp {
     /// The Agents Hub the rail's takeover draws in the sessions column, made the first time it shows
     /// (agents_hub_modal_lifecycle.rs `agents_hub_takeover_view`).
     pub(crate) agents_hub_takeover: Option<Entity<crate::app::window::GpuiAgentsHubModalWindow>>,
+    /// Usage while the rail's Usage takeover is on, made the first time it shows
+    /// (app/window/usage_window/ `usage_takeover_view`).
+    pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The picker's scroll position, so a long list is reachable in a short panel.
@@ -1036,8 +1039,6 @@ pub struct GhostexGpuiApp {
     /// The built-in Canvas view's drawings and dialog (app/canvas/).
     pub(crate) canvas: crate::app::canvas::CanvasState,
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
-    /// The Usage window while it is open; see app/window/usage_window/.
-    pub(crate) usage_window: crate::app::window::usage_window::UsageWindowState,
     /// The sessions in windows of their own; see app/session_popup/.
     pub(crate) session_popups: crate::app::session_popup::SessionPopups,
     /// The side panel in a window of its own; see app/side_panel_window/.
