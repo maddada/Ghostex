@@ -726,12 +726,7 @@ fn codex_input_region(lines: &[StyledLine], cursor_row: Option<usize>) -> Option
             .and_then(|last| (start + 1..last).rfind(|&i| lines[i].text.trim().is_empty()))
     }
     .filter(|&foot| lines[foot].text.trim().is_empty());
-    let ruled = lines[start].chars[0]
-        .1
-        .background_rgb
-        .is_none()
-        .then(|| codex_bottom_rule(lines, start))
-        .flatten();
+    let ruled = codex_ruled_end(lines, start);
     let foot = match (
         ruled,
         padded,
@@ -780,8 +775,17 @@ fn codex_input_region(lines: &[StyledLine], cursor_row: Option<usize>) -> Option
 }
 
 /// CDXC:AgentScreenDetection 2026-12-04 WHY:
-/// GitHub #1162: Codex 0.174.0 frames its composer between two grey `─` rules, with no background tint and no blank padding row, whenever the terminal has not told it its background colour. A Codex started in a zmx session with no client attached (a coordinator's thread, an agent created from the CLI) draws that frame. The padding row was how the composer's end was found, so every send and queued message waited on "The codex input box is not on screen yet", and the repaint, reload and watchdog steps could not help: the frame is Codex's real layout, not a damaged one. Measured on 0.174.0 under a client-less zmx: the rule sits directly under the last draft row (also when a long draft scrolls and the footer goes away), continuation rows stay indented, and a slash popup is drawn above the top rule. 0.173 in the same terminal still draws the blank padding row.
-fn codex_bottom_rule(lines: &[StyledLine], start: usize) -> Option<usize> {
+/// GitHub #1162: Codex 0.174.0 frames its composer between two grey `─` rules, with no background tint and no blank padding row, whenever the terminal has not told it its background colour. A Codex started in a zmx session with no client attached (a coordinator's thread, an agent created from the CLI) draws that frame. The padding row was how the composer's end was found, so every send and queued message waited on "The codex input box is not on screen yet", and the repaint, reload and watchdog steps could not help: the frame is Codex's real layout, not a damaged one. The rules are the top and bottom border of the whole composer block (`chat_composer.rs` and `composer_layout.rs` at rust-v0.174.0: `Borders::TOP | BOTTOM` on the rect whose one-row insets are the tinted layout's padding rows), so remote image rows and their blank separator sit inside the frame, under the top rule. Measured on 0.174.0 under a client-less zmx: the bottom rule sits directly under the last draft row (also when a long draft scrolls and the footer goes away), continuation rows stay indented, a pasted local image stays inline as `[Image #1]`, and a slash popup is drawn above the top rule. 0.173 in the same terminal still draws the blank padding row. Both rules must be there, of the same width, so an untinted box whose padding row is followed by a footer and some other `─` line, or a bold `›` row above a divider, is never read as framed.
+fn codex_ruled_end(lines: &[StyledLine], start: usize) -> Option<usize> {
+    if lines[start].chars[0].1.background_rgb.is_some() {
+        return None;
+    }
+    let images = codex_remote_images(lines, start).len();
+    let top = match images {
+        0 => start.checked_sub(1)?,
+        images => start.checked_sub(images + 2)?,
+    };
+    let width = codex_frame_rule(&lines[top])?;
     let row = (start + 1..lines.len()).find(|&i| {
         lines[i]
             .text
@@ -789,8 +793,14 @@ fn codex_bottom_rule(lines: &[StyledLine], start: usize) -> Option<usize> {
             .next()
             .is_some_and(|ch| !ch.is_whitespace())
     })?;
-    let rule = lines[row].text.trim_end();
-    (rule.chars().count() >= 20 && rule.chars().all(|ch| ch == '\u{2500}')).then_some(row)
+    (codex_frame_rule(&lines[row]) == Some(width)).then_some(row)
+}
+
+/// A frame rule's width: a row of only `─` from column zero.
+fn codex_frame_rule(line: &StyledLine) -> Option<usize> {
+    let rule = line.text.trim_end();
+    let width = rule.chars().count();
+    (width >= 20 && rule.chars().all(|ch| ch == '\u{2500}')).then_some(width)
 }
 
 /// CDXC:SessionChat 2026-11-18 WHY:
@@ -836,7 +846,8 @@ fn clear_codex_scroll_arrows(lines: &mut [StyledLine]) {
     }
 }
 
-/// Codex renders remote attachments above the marker, separated from its textarea by a blank row.
+/// Codex renders remote attachments above the marker, separated from its textarea by a blank row,
+/// inside the composer block (under the top rule of a ruled one, `codex_ruled_end`).
 /// They must count as a draft or clear verification skips Ctrl+C and attaches old images to the next message.
 fn codex_remote_images(lines: &[StyledLine], start: usize) -> Vec<String> {
     if start == 0 || !lines[start - 1].text.trim().is_empty() {
