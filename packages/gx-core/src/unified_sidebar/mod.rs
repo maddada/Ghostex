@@ -27,8 +27,8 @@ mod tree;
 
 pub use build::{
     build_unified_sidebar, build_unified_sidebar_folded, build_unified_sidebar_scoped,
-    came_back_ms, counted_unified_status, is_unified_draft, repo_of_project, space_filter_key,
-    unified_shelf, unified_space_of_project, unified_status, UnifiedFilter, UnifiedFilterOption,
+    came_back_ms, is_unified_draft, repo_of_project, space_filter_key, unified_shelf,
+    unified_space_of_project, unified_status, UnifiedFilter, UnifiedFilterOption,
     UnifiedFilterOptions, UnifiedMachineInput, UnifiedRow, UnifiedSettings, UnifiedShelf,
     UnifiedSidebarView, UnifiedStatus, UnifiedTreeLine,
 };
