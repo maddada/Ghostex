@@ -55,10 +55,22 @@ pub(crate) enum Breakdown {
     Computer,
 }
 
-pub(crate) const AGENTS: [&str; 2] = ["claude", "codex"];
+/// The agents Cost and Tokens show, in the order they are listed. A provider id a computer sends
+/// that is not here is left out (`agent_key`).
+///
+/// CDXC:AgentProviders 2026-12-04 DECISION:
+/// User approved Antigravity as a third agent in Usage's Cost and Tokens (Q264 "Computer and
+/// phone"): a row under Agents, a line on the chart, an entry in the agent filter and its own
+/// models in the breakdown, with its logo and #5bbf7a, here and on the phone
+/// (src/usage/costSummary.ts). Limits is unchanged: Antigravity accounts keep their limits there.
+pub(crate) const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 pub(crate) fn agent_name(agent: &str) -> &'static str {
-    if agent == "codex" { "Codex" } else { "Claude" }
+    match agent {
+        "codex" => "Codex",
+        "antigravity" => "Antigravity",
+        _ => "Claude",
+    }
 }
 
 /// One computer's answer, as the window keeps it.
@@ -174,8 +186,8 @@ pub(crate) struct View {
     pub total: Sum,
     pub sessions: u64,
     pub buckets: Vec<String>,
-    /// Per agent: its sum, its sessions and one sum per bucket.
-    pub agents: BTreeMap<&'static str, (Sum, u64, Vec<Sum>)>,
+    /// Per chosen agent in `AGENTS` order: its sum, its sessions and one sum per bucket.
+    pub agents: Vec<(&'static str, (Sum, u64, Vec<Sum>))>,
     /// Per computer id, in the computers' order.
     pub computers: Vec<(String, Sum)>,
     /// Per (agent, model), largest first in the current metric when sorted by the view.
@@ -202,6 +214,7 @@ fn agent_key(provider: &str) -> Option<&'static str> {
     match provider {
         "claude" => Some("claude"),
         "codex" => Some("codex"),
+        "antigravity" => Some("antigravity"),
         _ => None,
     }
 }
@@ -250,9 +263,9 @@ pub(crate) fn build(
         .map(|(i, b)| (b.as_str(), i))
         .collect();
     let slots = view.buckets.len();
-    for agent in chosen_agents {
+    for agent in AGENTS.into_iter().filter(|a| chosen_agents.contains(a)) {
         view.agents
-            .insert(*agent, (Sum::default(), 0, vec![Sum::default(); slots]));
+            .push((agent, (Sum::default(), 0, vec![Sum::default(); slots])));
     }
     let mut models: BTreeMap<(&'static str, String), ModelRow> = BTreeMap::new();
     for (computer, answer) in &answers {
@@ -284,7 +297,9 @@ pub(crate) fn build(
             view.total.add(&sum);
             view.sessions += sessions;
             computer_sum.add(&sum);
-            if let Some((agent_sum, count, per)) = view.agents.get_mut(agent) {
+            if let Some((_, (agent_sum, count, per))) =
+                view.agents.iter_mut().find(|(a, _)| *a == agent)
+            {
                 agent_sum.add(&sum);
                 *count += sessions;
                 add_buckets(per, &entry["perBucket"]);

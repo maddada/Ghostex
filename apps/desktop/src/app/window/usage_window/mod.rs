@@ -1,4 +1,4 @@
-//! Usage: Claude and Codex usage from every connected computer, in tokens or in cost at API
+//! Usage: Claude, Codex and Antigravity usage from every connected computer, in tokens or in cost at API
 //! prices, with the accounts' limits. It takes the main window over the way the Agents Hub does
 //! from the rail (claude_web/place.rs `TakeoverPage::Usage`): the rail's Usage button, Commands
 //! (Open Usage) and its hotkey (none by default, Q5951) turn it on, and the same three, Escape,

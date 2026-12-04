@@ -25,7 +25,8 @@ const CHART_HEIGHT: f32 = 190.0;
 const CARD_RADIUS: f32 = 10.0;
 
 /// Usage's colours: the app's ink at the Notifications panel's strengths, and the agents'
-/// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel).
+/// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel; Antigravity
+/// #5bbf7a, approved 2026-12-04 on the "Antigravity in Usage" page).
 #[derive(Clone, Copy)]
 struct Ink {
     ink: Hsla,
@@ -37,6 +38,7 @@ struct Ink {
     selected: Hsla,
     claude: Hsla,
     codex: Hsla,
+    antigravity: Hsla,
 }
 
 impl Ink {
@@ -52,6 +54,18 @@ impl Ink {
             selected: ink.opacity(0.11),
             claude: chrome_color(0xd97757, 0xb85a3a).into(),
             codex: chrome_color(0x8cbbe8, 0x285b8c).into(),
+            antigravity: chrome_color(0x5bbf7a, 0x2f8a4e).into(),
+        }
+    }
+
+    /// An agent's colour in Cost and Tokens (`data::AGENTS`); an id that is not one of them takes
+    /// the muted ink rather than another agent's colour.
+    fn agent_color(self, agent: &str) -> Hsla {
+        match agent {
+            "claude" => self.claude,
+            "codex" => self.codex,
+            "antigravity" => self.antigravity,
+            _ => self.muted,
         }
     }
 
@@ -62,6 +76,17 @@ impl Ink {
             self.claude
         }
     }
+}
+
+/// An agent's logo in Cost and Tokens, the shared agent logos the sidebar draws.
+fn agent_icon(agent: &str, size: f32, color: Hsla) -> AnyElement {
+    let path = match agent {
+        "claude" => "agent-icons/claude.svg",
+        "codex" => "agent-icons/codex.svg",
+        "antigravity" => "agent-icons/antigravity-cli.svg",
+        _ => "titlebar/terminal-2.svg",
+    };
+    titlebar_svg_icon(path, size, color).into_any_element()
 }
 
 fn agent_logo(agent: &str) -> &'static str {
@@ -269,12 +294,12 @@ impl UsageWindowRoot {
             format!("{} computers", self.chosen_computers.len())
         };
         let agents = match self.chosen_agents.len() {
-            2 => "Claude, Codex".to_string(),
             0 => "No agents".to_string(),
-            _ => self
-                .chosen_agents
-                .iter()
-                .map(|a| data::agent_name(a))
+            n if n == data::AGENTS.len() => "All agents".to_string(),
+            _ => data::AGENTS
+                .into_iter()
+                .filter(|a| self.chosen_agents.contains(a))
+                .map(data::agent_name)
                 .collect::<Vec<_>>()
                 .join(", "),
         };
@@ -454,7 +479,7 @@ impl UsageWindowRoot {
                     format!("{} tokens", data::tokens(sum.tokens()))
                 };
                 row(
-                    titlebar_svg_icon(agent_logo(agent), 15.0, p.agent(agent)).into_any_element(),
+                    agent_icon(agent, 15.0, p.agent_color(agent)),
                     data::agent_name(agent).to_string(),
                     format!(
                         "{} · {other} · {sessions} {}",
@@ -538,7 +563,7 @@ impl UsageWindowRoot {
             .iter()
             .map(|(agent, (_, _, per))| {
                 (
-                    p.agent(agent),
+                    p.agent_color(agent),
                     per.iter().map(|s| s.value(metric)).collect(),
                 )
             })
@@ -660,7 +685,7 @@ impl UsageWindowRoot {
                     total += value;
                     h_flex()
                         .gap(px(6.0))
-                        .child(div().size(px(7.0)).rounded_full().bg(p.agent(agent)))
+                        .child(div().size(px(7.0)).rounded_full().bg(p.agent_color(agent)))
                         .child(label(data::agent_name(agent), 11.5, p.muted))
                         .child(div().flex_1())
                         .child(label(data::figure(value, metric), 11.5, p.ink))
@@ -723,10 +748,10 @@ impl UsageWindowRoot {
                             .text_color(p.ink)
                             .child(title),
                     )
-                    .children(view.agents.keys().map(|agent| {
+                    .children(view.agents.iter().map(|(agent, _)| {
                         h_flex()
                             .gap(px(5.0))
-                            .child(div().size(px(8.0)).rounded_full().bg(p.agent(agent)))
+                            .child(div().size(px(8.0)).rounded_full().bg(p.agent_color(agent)))
                             .child(label(data::agent_name(agent), 11.5, p.muted))
                     })),
             )
@@ -805,7 +830,7 @@ impl UsageWindowRoot {
                     } else {
                         0.0
                     };
-                    let color = p.agent(model.agent);
+                    let color = p.agent_color(model.agent);
                     let key = (model.agent, model.model.clone());
                     let priced = model.priced || model.sum.cost() > 0.0;
                     h_flex()
@@ -822,7 +847,7 @@ impl UsageWindowRoot {
                             div().flex_1().min_w_0().child(
                                 h_flex()
                                     .gap(px(6.0))
-                                    .child(titlebar_svg_icon(agent_logo(model.agent), 13.0, color))
+                                    .child(agent_icon(model.agent, 13.0, color))
                                     .child(div().truncate().child(model.model.clone())),
                             ),
                         )
@@ -864,7 +889,7 @@ impl UsageWindowRoot {
                 rows
             }
             Breakdown::Day => {
-                let agents: Vec<&'static str> = view.agents.keys().copied().collect();
+                let agents: Vec<&'static str> = view.agents.iter().map(|(a, _)| *a).collect();
                 let mut cells: Vec<AnyElement> = vec![
                     cell(
                         false,
@@ -1250,7 +1275,7 @@ impl UsageWindowRoot {
             .iter()
             .map(|s| s.value(self.metric))
             .fold(0.0_f64, f64::max);
-        let color = p.agent(agent);
+        let color = p.agent_color(agent);
         let bars = h_flex()
             .mt(px(10.0))
             .h(px(70.0))
@@ -1282,7 +1307,7 @@ impl UsageWindowRoot {
             .child(
                 h_flex()
                     .gap(px(7.0))
-                    .child(titlebar_svg_icon(agent_logo(agent), 15.0, color))
+                    .child(agent_icon(agent, 15.0, color))
                     .child(
                         div()
                             .text_size(px(14.0))
