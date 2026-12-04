@@ -7800,6 +7800,21 @@ agents, a connection from either side is enough.
   never connect to each other still match (phone Settings > Sync > Carry
   settings between computers, on by default); a computer's Settings > Sync
   lists the phone, and Remove stops it there. Sign-ins and secrets never sync.
+  To have one computer decide, pick it under Settings > Sync > Primary
+  computer > Use settings from (No primary by default). The pick holds for
+  all your computers and phones, and you can make it on any computer. The Sync
+  switches then become the primary's on every computer (the section reads
+  What follows <name>), the primary's settings replace the others' for what is
+  on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows "From <name>" in Settings on the
+  other computers and on the phone (phone Settings > Sync shows the primary).
+  Changing such a setting on another computer changes it on the primary too.
+  While the primary is offline the others keep the settings they got from it
+  and can still change them; when it is back, a setting it changed in the
+  meantime wins. Settings that belong to one computer (the glass picture or
+  video, interface scale and zoom, keyboard shortcuts on another system) and
+  sign-ins stay on each computer, and a computer or phone with an older
+  Ghostex follows the primary through the switches it has on. With No primary,
+  sync works as described above.
   Settings:
   `syncSpaces` (Sidebar organization, on by default), `syncAppearance`, `syncAgentDefaults`,
   `syncSoundsAndNotifications`, `syncKeybindings`, `syncCoordinator`,

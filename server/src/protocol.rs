@@ -398,7 +398,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/undoSettingsSyncChange"
         | "/api/removeSettingsSyncComputer"
         | "/api/restoreSettingsSyncComputer"
-        | "/api/deleteSyncedProjectGroup" => remote_allowed(path),
+        | "/api/deleteSyncedProjectGroup"
+        | "/api/setSettingsSyncPrimary" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this

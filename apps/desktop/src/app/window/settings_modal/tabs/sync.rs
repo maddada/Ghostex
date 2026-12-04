@@ -1,10 +1,15 @@
 //! The Sync page: what this computer keeps the same on the user's other computers, which computers
 //! those are, and the recent changes two computers made apart (with Undo). It reads
 //! `/api/readSettingsSync` when it opens, on every `settingsSyncChanged` the app forwards, and after
-//! each action. The switches are this computer's own settings (`syncSpaces` and the rest).
+//! each action. The switches are this computer's own settings (`syncSpaces` and the rest); while
+//! a primary computer is set they are the same on every computer (gx-core settings_sync
+//! primary.rs), and the Primary computer section picks it (`/api/setSettingsSyncPrimary`).
 //! SEE-ALSO: server/src/settings_sync/ (the routes), gx-core settings_sync (`SYNC_CATEGORIES`, the
 //! rules and CDXC:SettingsSync 2026-11-06).
+use super::super::catalog::SettingOption;
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
+use super::super::fields::primary_line::remember_followed_settings;
+use super::super::fields::select::settings_select;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, setting_row,
     settings_button, settings_list_item, settings_section, short_id, static_note, switch_control,
@@ -119,6 +124,7 @@ impl SyncTab {
                     page.loading = false;
                     match result {
                         Ok(result) if result.get("computers").is_some() => {
+                            remember_followed_settings(&result, cx);
                             page.status = Some(result);
                             page.error = None;
                         }
@@ -171,12 +177,117 @@ impl SyncTab {
                 }
             })
             .collect();
+        match primary_name(self.status.as_ref()) {
+            Some(name) => settings_section(p, format!("What follows {name}"), None, None, rows),
+            None => settings_section(
+                p,
+                "What syncs",
+                Some("Each computer has its own switches: something syncs between two computers when it is on in both.".into()),
+                None,
+                rows,
+            ),
+        }
+    }
+
+    /// Primary computer: the computer whose settings the others and the phones use, picked here
+    /// for every computer and phone (CDXC:SettingsSync 2026-12-05 in gx-core settings_sync
+    /// primary.rs).
+    fn primary(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let status = self.status.clone()?;
+        let now = status.get("nowMs").and_then(Value::as_u64).unwrap_or(0);
+        let primary = status.get("primary").filter(|primary| !primary.is_null());
+        let mut options = vec![SettingOption {
+            label: "No primary".to_string(),
+            value: String::new(),
+        }];
+        for computer in list(&status, "computers") {
+            if flag(&computer, "phone") || flag(&computer, "removed") {
+                continue;
+            }
+            let name = short_id(&text(&computer, "name"));
+            options.push(SettingOption {
+                label: if flag(&computer, "thisComputer") {
+                    format!("{name} (this computer)")
+                } else {
+                    name
+                },
+                value: text(&computer, "serverId"),
+            });
+        }
+        let current = primary
+            .map(|primary| text(primary, "serverId"))
+            .unwrap_or_default();
+        let disabled = self.loading || !self.rpc_available(cx);
+        let select = settings_select(
+            self,
+            p,
+            "sync-primary-computer",
+            &options,
+            &current,
+            Some(240.0),
+            disabled,
+            None,
+            |page: &mut Self, value, _window, cx| {
+                page.call(
+                    "/api/setSettingsSyncPrimary",
+                    json!({ "serverId": value }),
+                    cx,
+                )
+            },
+            window,
+            cx,
+        );
+        let this_name = text(&status, "name");
+        let description = match primary {
+            None => {
+                "Pick a computer whose settings your other computers and phones use.".to_string()
+            }
+            Some(primary) if flag(primary, "thisComputer") => {
+                "Your other computers and phones use this computer's settings for what is on below."
+                    .to_string()
+            }
+            Some(primary) => {
+                let name = text(primary, "name");
+                let last_sync = primary.get("lastSyncMs").and_then(Value::as_u64);
+                let in_touch = matches!(
+                    sync_dot(flag(primary, "connected"), last_sync, now),
+                    ListItemStatus::Success
+                );
+                match (in_touch, last_sync) {
+                    (true, _) => format!(
+                        "This computer uses {name}'s settings for what is on below. A change here changes it on {name} too."
+                    ),
+                    (false, Some(at)) => format!(
+                        "{name} is offline. {this_name} keeps the settings it got from {name} {}.",
+                        ago(now, at)
+                    ),
+                    (false, None) => format!(
+                        "{name} is offline. {this_name} uses {name}'s settings once they meet."
+                    ),
+                }
+            }
+        };
+        let row = setting_row(
+            p,
+            "syncPrimaryComputer",
+            RowSpec::new("Use settings from").description(
+                "The primary computer. Picking it here picks it on all your computers and phones. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer.",
+            ),
+            None,
+            select,
+            cx,
+        );
         settings_section(
             p,
-            "What syncs",
-            Some("Each computer has its own switches: something syncs between two computers when it is on in both.".into()),
+            "Primary computer",
+            Some(description.into()),
             None,
-            rows,
+            vec![row],
         )
     }
 
@@ -221,27 +332,39 @@ impl SyncTab {
                     (dot, format!("Not connected · {synced}"))
                 }
             };
-            let control = (!this_computer).then(|| {
-                let (label, path) = if removed {
-                    ("Add back", "/api/restoreSettingsSyncComputer")
-                } else {
-                    ("Remove", "/api/removeSettingsSyncComputer")
-                };
-                let id = server_id.clone();
-                settings_button(
-                    p,
-                    SharedString::from(format!("sync-computer-{server_id}")),
-                    label,
-                    None,
-                    ButtonVariant::Outline,
-                    disabled,
-                    None,
-                    move |page: &mut Self, _window, cx| {
-                        page.call(path, json!({ "serverId": id }), cx)
-                    },
-                    cx,
+            let is_primary =
+                primary_server_id(self.status.as_ref()).as_deref() == Some(server_id.as_str());
+            let control = if is_primary {
+                Some(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(gpui::Hsla::from(p.muted))
+                        .child("Primary")
+                        .into_any_element(),
                 )
-            });
+            } else {
+                (!this_computer).then(|| {
+                    let (label, path) = if removed {
+                        ("Add back", "/api/restoreSettingsSyncComputer")
+                    } else {
+                        ("Remove", "/api/removeSettingsSyncComputer")
+                    };
+                    let id = server_id.clone();
+                    settings_button(
+                        p,
+                        SharedString::from(format!("sync-computer-{server_id}")),
+                        label,
+                        None,
+                        ButtonVariant::Outline,
+                        disabled,
+                        None,
+                        move |page: &mut Self, _window, cx| {
+                            page.call(path, json!({ "serverId": id }), cx)
+                        },
+                        cx,
+                    )
+                })
+            };
             rows.push(settings_list_item(
                 p,
                 Some(dot),
@@ -412,6 +535,11 @@ impl Render for SyncTab {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
+        if shown("syncPrimary")
+            && let Some(section) = self.primary(&p, window, cx)
+        {
+            blocks.push(PageBlock::section("syncPrimary", section));
+        }
         if shown("whatSyncs")
             && let Some(section) = self.what_syncs(&p, cx)
         {
@@ -507,6 +635,21 @@ fn ago(now: u64, at: u64) -> String {
         60..=1439 => format!("{} h ago", minutes / 60),
         _ => format!("{} d ago", minutes / 1440),
     }
+}
+
+/// The primary computer's name in a status answer, while one is set.
+fn primary_name(status: Option<&Value>) -> Option<String> {
+    status?
+        .get("primary")
+        .filter(|primary| !primary.is_null())
+        .map(|primary| short_id(&text(primary, "name")))
+}
+
+fn primary_server_id(status: Option<&Value>) -> Option<String> {
+    status?
+        .get("primary")
+        .filter(|primary| !primary.is_null())
+        .map(|primary| text(primary, "serverId"))
 }
 
 fn list(value: &Value, key: &str) -> Vec<Value> {

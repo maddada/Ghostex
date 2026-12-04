@@ -373,13 +373,16 @@ pub(crate) fn setting_row<V: SettingsPage>(
         .filter(|_| spec.modified)
         .map(|on_reset| bind_press_rc(cx, on_reset));
     let control = control.into();
+    let id = id.into();
+    let from_primary = super::primary_line::primary_line(&id, cx);
     setting_row_bound(
         p,
-        id.into(),
+        id,
         spec,
         on_reset,
         control.element,
         control.toggle,
+        from_primary,
     )
 }
 
@@ -390,6 +393,7 @@ fn setting_row_bound(
     on_reset: Option<BoundPress>,
     control: AnyElement,
     toggle: Option<super::super::super::native_modal_kit::RowToggle>,
+    from_primary: Option<SharedString>,
 ) -> AnyElement {
     let group: SharedString = format!("settings-row-{id}").into();
     let tooltip = spec.tooltip_text();
@@ -484,7 +488,42 @@ fn setting_row_bound(
             tooltip,
         ));
     }
-    let text = v_flex().flex_1().min_w_0().gap(px(4.0)).child(label_line);
+    // CDXC:SettingsSync 2026-12-05 DECISION: User (Q487, the picked mockup): a setting that follows the primary computer shows "From <primary>" with a computer icon under its label on the other computers. The one line a row shows besides its label, an exception to the 2026-09-09 rule of no subtitle text that the user approved with that mockup.
+    let from_primary = from_primary.map(|from| {
+        h_flex()
+            .items_center()
+            .gap(px(5.0))
+            .min_w_0()
+            // Under a `↳` label the line starts where the label's words do.
+            .when(spec.dependent, |line| {
+                line.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(14.0))
+                        .text_color(gpui::transparent_black())
+                        .child("    \u{21b3}"),
+                )
+            })
+            .child(settings_icon(
+                "modals/settings/device-desktop.svg",
+                13.0,
+                p.muted,
+            ))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(p.muted))
+                    .child(from),
+            )
+    });
+    let text = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(4.0))
+        .child(label_line)
+        .children(from_primary);
     let text = match spec.icon {
         Some(icon) => h_flex()
             .flex_1()
