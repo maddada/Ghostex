@@ -288,15 +288,17 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("toggleVoiceAgent")), ("kind", J::Str("toggleVoiceAgent"))]),
     },
-    // CDXC:AgentProviders 2026-12-03 DECISION:
-    // User (Q5951 "No shortcut by default" for the Usage window): the action has no key until the
-    // user sets one in Hotkeys; once set it opens the Usage window and closes it again. Commands
-    // lists it as Open Usage (Q5864 options page: "in Commands as Open Usage").
+    // CDXC:AgentProviders 2026-12-04 DECISION:
+    // User (Q5951 "No shortcut by default" for Usage): the action has no key until the user sets
+    // one in Hotkeys; once set it turns Usage on and off again. Commands lists it as Open Usage
+    // (Q5864 options page: "in Commands as Open Usage"). Usage fills the main window like the
+    // Agents Hub since 2026-12-04 (user: "i want usage to be a full screen thing like agents hub");
+    // the id keeps its old name so hotkeys people set still work.
     // SEE-ALSO: apps/desktop/src/app/window/usage_window/.
     HotkeyDefinition {
         id: "toggleUsageWindow",
         title: "Open Usage",
-        description: "Open the Usage window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to close the window.",
+        description: "Show Usage in the main window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to go back.",
         default_key: "",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

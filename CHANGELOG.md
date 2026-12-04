@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 📊 Usage and accounts
+
+- **Usage now fills the main window, like the Agents Hub:** the Usage button in the rail, Open Usage in Commands and its hotkey show it in place of your sessions, and the same button, Escape or opening a session takes you back.
+
 ### 🩹 Fixes and polish
 
 - **Linux: smaller downloads, and Easy Connect is more secure:** the packages are about 15 MB smaller, with no separate setup program. Ghostex downloads its own checked Easy Connect helper when you first use Easy Connect. If that gives Easy Connect a new address, a one-time notice lists your devices with Reconnect for each.

@@ -16412,7 +16412,7 @@
     {
       "id": "toggleUsageWindow",
       "title": "Open Usage",
-      "description": "Open the Usage window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to close the window.",
+      "description": "Show Usage in the main window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to go back.",
       "defaultKey": "",
       "terminalDefaultKey": ""
     },
