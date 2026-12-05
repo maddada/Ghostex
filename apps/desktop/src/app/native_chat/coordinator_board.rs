@@ -81,7 +81,7 @@ const MORE_HEIGHT: f32 = 28.0;
 const LIST_BOTTOM: f32 = 16.0;
 /// The chat's body text size (render.rs), which the board's titles use; its chips one step down.
 const TITLE_SIZE: f32 = 14.0;
-const CHIP_SIZE: f32 = 12.5;
+pub(super) const CHIP_SIZE: f32 = 12.5;
 /// A card's side padding and border, and the room a column keeps for the floating × badge.
 const CARD_PAD: f32 = 12.0;
 const BADGE_ROOM: f32 = 8.0;

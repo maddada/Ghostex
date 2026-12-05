@@ -744,13 +744,17 @@ pub(crate) fn dispatch(
                 );
             } else {
                 // `force` (accounts/cli.rs) lets the in-place restart interrupt the turn and continues it with ".".
-                let force = params.get("force").and_then(Value::as_bool) == Some(true);
-                if !force
-                    && crate::presentation::presentation_activity(
-                        &session,
-                        &chrono::Utc::now().to_rfc3339(),
-                    ) == "working"
-                {
+                let working = crate::presentation::presentation_activity(
+                    &session,
+                    &chrono::Utc::now().to_rfc3339(),
+                ) == "working";
+                // A turn stopped on a usage limit switches as forced: a Codex can sleep inside its
+                // turn on the provider's Retry-After with its hooks still saying working
+                // (CDXC:Coordinators 2026-11-17 in coordinators/state.rs), and switching is how it
+                // gets going again (its card's or its coordinator's "Use <account>").
+                let force = params.get("force").and_then(Value::as_bool) == Some(true)
+                    || working && super::reset_used::waits_at_usage_limit(state, &session);
+                if !force && working {
                     return Err(DomainStateError::bad_request(
                         "Stop the current turn before switching accounts.",
                     ));

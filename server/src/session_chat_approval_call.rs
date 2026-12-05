@@ -6,7 +6,7 @@
 //! permission prompt that timed out, a built-in safety check) fires no hook at all: no PostToolUse,
 //! no PostToolUseFailure. Its refusal only lands in the transcript, as that call's `tool_result`. The
 //! stored card therefore stood until the thread's next Stop while the thread worked on, and a
-//! coordinator's Approvals pill kept saying "1 thread waiting for you" for a prompt that was long
+//! coordinator's Needs you pill kept saying "1 thread waiting for you" for a prompt that was long
 //! gone (2026-11-08, a cleanup `rm` timed out and denied; the thread re-ran it and carried on). The
 //! PreToolUse that precedes the PermissionRequest carries the call's id, so the card takes it, and
 //! the next tool hook of another call retires the card once the transcript holds that call's
