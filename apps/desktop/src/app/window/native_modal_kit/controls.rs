@@ -403,6 +403,7 @@ pub(crate) fn modal_action_button<V: 'static>(
         disabled,
         bind_press(cx, on_click),
         None,
+        false,
     )
 }
 
@@ -411,7 +412,10 @@ pub(crate) fn modal_action_button<V: 'static>(
 /// where they are as soon as the dialog opens). With `keys_press`, GPUI presses it on Enter or
 /// Space while it is focused; without, Enter and Space do nothing on it and only a click (or an
 /// accessibility press) runs `on_click` (an approval's Approve, CDXC:AppModal 2026-12-06 in
-/// window/notice_modal.rs). The caller decides how focus moves between its buttons.
+/// window/notice_modal.rs). The caller decides how focus moves between its buttons. With
+/// `natural_width` it keeps its label's width (at least
+/// [`MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH`]) instead of sharing the row equally, to leave room
+/// for something else on the footer row.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn modal_focusable_action_button<V: 'static>(
     p: &ModalPalette,
@@ -420,6 +424,7 @@ pub(crate) fn modal_focusable_action_button<V: 'static>(
     tone: ModalButtonTone,
     focus: &gpui::FocusHandle,
     keys_press: bool,
+    natural_width: bool,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
@@ -432,9 +437,15 @@ pub(crate) fn modal_focusable_action_button<V: 'static>(
         false,
         bind_press(cx, on_click),
         Some((focus.clone(), keys_press)),
+        natural_width,
     )
 }
 
+/// The narrowest a natural-width footer button gets ([`modal_focusable_action_button`] with
+/// `natural_width`), so Deny and Approve still read as a pair of real buttons.
+pub(crate) const MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH: f32 = 112.0;
+
+#[allow(clippy::too_many_arguments)]
 fn modal_action_button_bound(
     p: &ModalPalette,
     id: &'static str,
@@ -444,6 +455,7 @@ fn modal_action_button_bound(
     disabled: bool,
     on_click: BoundPress,
     focus: Option<(gpui::FocusHandle, bool)>,
+    natural_width: bool,
 ) -> AnyElement {
     let p = *p;
     let (fills, text) = match tone {
@@ -459,9 +471,14 @@ fn modal_action_button_bound(
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .accessibility_id(id)
-        .flex_1()
-        .flex_basis(px(0.0))
-        .min_w_0()
+        .map(|this| {
+            if natural_width {
+                this.flex_none()
+                    .min_w(px(MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH))
+            } else {
+                this.flex_1().flex_basis(px(0.0)).min_w_0()
+            }
+        })
         .h(px(MODAL_FOOTER_BUTTON_HEIGHT))
         .px(px(12.0))
         .gap(px(6.0))
