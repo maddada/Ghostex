@@ -22,6 +22,7 @@ mod inline_input;
 pub(crate) mod logos;
 mod memory;
 mod model;
+mod never_stop_switch;
 mod panel;
 mod pi_messages;
 mod remote_hooks;
@@ -144,6 +145,8 @@ pub(crate) struct AgentsTab {
     confirming_bypass: bool,
     /// Trust project folders automatically while it is being turned on (folder_trust_switch.rs).
     folder_trust_switch: folder_trust_switch::FolderTrustSwitch,
+    /// Never stop for approvals while it is being turned on (never_stop_switch.rs).
+    never_stop_switch: never_stop_switch::NeverStopSwitch,
     /// Antigravity's private profile: its account row (antigravity_profile.rs).
     antigravity_profile: antigravity_profile::ProfileAccount,
     /// Claude's and Codex's memory on the picked computer (memory.rs).
@@ -226,6 +229,7 @@ impl AgentsTab {
             hooks_menu_trigger: Rc::new(Cell::new(None)),
             confirming_bypass: false,
             folder_trust_switch: Default::default(),
+            never_stop_switch: Default::default(),
             antigravity_profile: Default::default(),
             memory: Default::default(),
             confirming_uninstall_hooks: false,
@@ -276,6 +280,9 @@ impl AgentsTab {
             self.inline_committed.clear();
             self.confirming_bypass = false;
             self.confirming_uninstall_hooks = false;
+            if self.confirming_never_stop() {
+                self.never_stop_switch = Default::default();
+            }
             self.hooks_menu_open = false;
             // Read again on the next visit: a file may have changed meanwhile.
             self.reset_memory();
@@ -457,7 +464,10 @@ impl AgentsTab {
 impl super::HoldsUnsavedInput for AgentsTab {
     /// The Add custom agent form or the Skip permissions? confirmation is open.
     fn holds_unsaved_input(&self, _cx: &gpui::App) -> bool {
-        self.editor.is_some() || self.confirming_bypass || self.confirming_uninstall_hooks
+        self.editor.is_some()
+            || self.confirming_bypass
+            || self.confirming_uninstall_hooks
+            || self.confirming_never_stop()
     }
 }
 
@@ -645,6 +655,7 @@ impl Render for AgentsTab {
         }
         let dialog = self
             .render_bypass_dialog(&p, window, cx)
+            .or_else(|| self.render_never_stop_dialog(&p, window, cx))
             .or_else(|| self.render_uninstall_hooks_dialog(&p, window, cx));
         div()
             .size_full()

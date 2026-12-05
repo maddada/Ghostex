@@ -81,6 +81,9 @@ pub(crate) struct SessionDetailsView {
     /// Set where `to_card` is painted (`cards.rs`, `keep_card_at_top`) once the jump may end: the
     /// card sat at the top, the read had arrived and the panel's folds had settled.
     pub(super) to_card_done: Rc<Cell<bool>>,
+    /// When the Background tasks card's outline started flashing, set where the card first
+    /// sits at the top after the Background pill opened the panel (`cards.rs`).
+    pub(super) flash: Rc<Cell<Option<web_time::Instant>>>,
     /// The floating card's scroll.
     pub(super) menu_scroll: ScrollHandle,
     /// How wide the docked column was last drawn, sliding included; 0 while it is not docked.
@@ -105,6 +108,7 @@ impl NativeChatView {
             self.session_details.to_card.get_or_insert("context");
         } else {
             self.stop_session_details_jump();
+            self.session_details.flash.set(None);
         }
         if anchor.is_some() {
             self.session_details.anchor = anchor;
@@ -198,6 +202,7 @@ impl NativeChatView {
             self.invoke(action, cx);
         }
         self.stop_session_details_jump();
+        self.session_details.flash.set(None);
         self.session_details.to_card = Some("background");
         if !self.session_details.wanted {
             self.host("showSessionDetails", json!({}), cx);
@@ -393,6 +398,7 @@ impl NativeChatView {
         }
         // Otherwise the next open starts fresh: a ring asks for Context, the pill for Background.
         self.stop_session_details_jump();
+        self.session_details.flash.set(None);
         if self.pane_hidden {
             return;
         }
