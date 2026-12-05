@@ -349,7 +349,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(ask) => ask,
                 Err(error) => {
                     return RemoteAccessHttpError::bad_request(format!("Bad request: {error}"))
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -438,7 +438,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(params) => params,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             let own_server_id = state.metadata.server_id.clone();
@@ -447,14 +447,13 @@ pub(crate) async fn handle_remote_access_http(
                 let device_name = params.device_name.clone();
                 // What asks, in the log and in the push a waiting ask sends (CDXC:Security
                 // 2026-12-05 in audit/notify.rs): a computer used to read as "A new phone".
+                // The fixed summaries the push recognises (CDXC:Security 2026-12-06 in
+                // audit/notify.rs), never anything the asker sent.
+                let [phone_summary, computer_summary] = crate::audit::DEVICE_PAIRING_SUMMARIES;
                 let summary = match (params.kind, params.server_link.is_some()) {
-                    (_, true) => "A computer asked to link its agents with this computer",
-                    (super::pair_device::PairingDeviceKind::Computer, false) => {
-                        "A computer asked to pair with this computer"
-                    }
-                    (super::pair_device::PairingDeviceKind::Phone, false) => {
-                        "A new phone asked to pair with this computer"
-                    }
+                    (_, true) => crate::audit::SERVER_LINK_SUMMARY,
+                    (super::pair_device::PairingDeviceKind::Computer, false) => computer_summary,
+                    (super::pair_device::PairingDeviceKind::Phone, false) => phone_summary,
                 };
                 let started = begin_pairing(
                     &db,
@@ -527,7 +526,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(params) => params,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             // Read here: the address lives in this task, not on the blocking pool.
@@ -604,7 +603,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(ask) => ask,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -679,7 +678,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(code) => code,
                 Err(error) => {
                     return RemoteAccessHttpError::bad_request(format!("{error:#}"))
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -808,7 +807,7 @@ pub(crate) async fn handle_remote_access_http(
                     Ok(ask) => ask,
                     Err(error) => {
                         return RemoteAccessHttpError::bad_request(format!("Bad request: {error}"))
-                            .into_response(endpoint_path, request_id)
+                            .into_response(endpoint_path, request_id);
                     }
                 };
             let own_server_id = state.metadata.server_id.clone();
@@ -855,7 +854,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(ask) => ask,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
