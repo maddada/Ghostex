@@ -16,9 +16,16 @@ impl GhostexGpuiApp {
                 }
                 cx.notify();
             }
-            ImportChatsCommand::OpenAccounts => {
-                app.release_native_app_modal_window(GpuiAppModalKind::ImportChats, cx);
-                app.open_gpui_settings_accounts_page(None, cx);
+            // The setting-off card's Turn it on: saved like the Accounts page's switch.
+            ImportChatsCommand::TurnOnOutsideChats => {
+                app.handle_gpui_app_modal_update_settings_patch_message(
+                    &serde_json::json!({
+                        "patch": { "readChatsOutsideGhostex": true },
+                        "source": "importChats",
+                        "type": "updateSettingsPatch",
+                    }),
+                    cx,
+                );
             }
         });
         self.open_native_app_modal(

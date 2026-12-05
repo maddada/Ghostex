@@ -47,8 +47,9 @@ pub(crate) enum ImportChatsCommand {
     /// Closed (Cancel, Escape, the corner X, Open sidebar); `imported` once an import ran, so the
     /// host hides the sidebar's import card.
     Closed { imported: bool },
-    /// Read chats from outside Ghostex is off: open Settings > Accounts, where it is.
-    OpenAccounts,
+    /// Read chats from outside Ghostex is off and its card's Turn it on was pressed: save the
+    /// setting on. The window counts again until gxserver reads it as on.
+    TurnOnOutsideChats,
 }
 
 pub(crate) type ImportChatsHost = Rc<dyn Fn(ImportChatsCommand, &mut App)>;
@@ -117,6 +118,10 @@ pub(crate) struct GpuiImportChatsWindow {
     progress: Value,
     error: Option<String>,
     imported: bool,
+    /// Turn it on was pressed and the window is waiting for gxserver to read the setting as on.
+    turning_on: bool,
+    /// The setting still read as off after Turn it on.
+    turn_on_failed: bool,
     polling: Option<Task<()>>,
     fit: ModalScrollFit,
     focus_handle: FocusHandle,
@@ -142,6 +147,8 @@ impl GpuiImportChatsWindow {
             progress: Value::Null,
             error: None,
             imported: false,
+            turning_on: false,
+            turn_on_failed: false,
             polling: None,
             fit: ModalScrollFit::new(),
             focus_handle,
@@ -292,9 +299,47 @@ impl GpuiImportChatsWindow {
         );
     }
 
-    fn open_accounts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.remove_window();
-        (self.host)(ImportChatsCommand::OpenAccounts, cx);
+    /// The setting-off card's Turn it on: saves Read chats from outside Ghostex on, then counts
+    /// again until gxserver reads it as on (a few seconds at most), and shows the apps' chats.
+    fn turn_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.turning_on {
+            return;
+        }
+        self.turning_on = true;
+        self.turn_on_failed = false;
+        (self.host)(ImportChatsCommand::TurnOnOutsideChats, cx);
+        let mut params = self.filters.params();
+        params["refresh"] = json!(true);
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..12 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(400))
+                    .await;
+                let Ok(scan) = gx_rpc(None, SCAN, params.clone()).await else {
+                    continue;
+                };
+                if scan["allowed"] == false {
+                    continue;
+                }
+                let _ = this.update_in(cx, |this, _window, cx| {
+                    this.turning_on = false;
+                    this.generation += 1;
+                    this.counting = false;
+                    this.scan = scan;
+                    this.error = None;
+                    this.fit = ModalScrollFit::new();
+                    cx.notify();
+                });
+                return;
+            }
+            let _ = this.update_in(cx, |this, _window, cx| {
+                this.turning_on = false;
+                this.turn_on_failed = true;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -701,14 +746,33 @@ impl GpuiImportChatsWindow {
     fn picking_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let mut body = v_flex().w_full().gap(px(12.0));
+        // CDXC:ChatImport 2026-12-05 DECISION: the window's notices are the app's notice card
+        // (native_modal_kit/notice_card.rs), as on the phone (ImportChatsScreen.tsx), and the
+        // setting-off card's main button turns the setting on right there.
         if self.scan["allowed"] == false {
             return body
-                .child(modal_hint(
-                    &p,
-                    "Read chats from outside Ghostex is off (Settings > Accounts), so Ghostex \
-                     doesn't read Claude Code, the Claude desktop app or T3 Code. Turn it on to \
-                     import their chats.",
-                ))
+                .child(
+                    NoticeCard::new(
+                        "import-chats-off",
+                        "titlebar/eye-off.svg",
+                        "Read chats from outside Ghostex is off",
+                    )
+                    .body(
+                        "So Ghostex doesn't read Claude Code, the Claude desktop app or T3 Code. \
+                         Turn it on to import their chats.",
+                    )
+                    .detail(self.turn_on_failed.then_some(
+                        "It still reads as off. Try again, or turn it on in Settings > Accounts.",
+                    ))
+                    .action(
+                        NoticeAction::primary(
+                            "Turn it on",
+                            bind_press(cx, |this: &mut Self, window, cx| this.turn_on(window, cx)),
+                        )
+                        .busy(self.turning_on),
+                    )
+                    .render(&NoticeColors::modal(&p)),
+                )
                 .into_any_element();
         }
         body = body
@@ -740,21 +804,38 @@ impl GpuiImportChatsWindow {
             .is_some_and(|projects| !projects.is_empty())
         {
             body = body.child(self.projects_panel(cx));
+        } else if self.scan["detected"] == true && self.scan["hasImported"] == true {
+            body = body.child(
+                NoticeCard::new(
+                    "import-chats-nothing-new",
+                    "titlebar/circle-check.svg",
+                    "Nothing new to import",
+                )
+                .body("No new chats since your last import.")
+                .render(&NoticeColors::modal(&p)),
+            );
         } else if self.scan["detected"] == true {
-            body = body.child(modal_hint(
-                &p,
-                if self.scan["hasImported"] == true {
-                    "No new chats since your last import."
-                } else {
-                    "No chats match these filters."
-                },
-            ));
+            body = body.child(
+                NoticeCard::new(
+                    "import-chats-no-match",
+                    "titlebar/filter.svg",
+                    "No chats match these filters",
+                )
+                .render(&NoticeColors::modal(&p)),
+            );
         } else {
-            body = body.child(modal_hint(
-                &p,
-                "No chats from Claude Code, the Claude desktop app or T3 Code were found on this \
-                 computer.",
-            ));
+            body = body.child(
+                NoticeCard::new(
+                    "import-chats-none-found",
+                    "titlebar/file-search.svg",
+                    "No chats found",
+                )
+                .body(
+                    "No chats from Claude Code, the Claude desktop app or T3 Code were found on \
+                     this computer.",
+                )
+                .render(&NoticeColors::modal(&p)),
+            );
         }
         for error in self.scan["errors"].as_array().into_iter().flatten() {
             if let Some(error) = error.as_str() {
@@ -834,29 +915,18 @@ impl GpuiImportChatsWindow {
         let p = self.palette;
         match self.stage {
             Stage::Looking | Stage::Picking => {
+                // Off: the card's Turn it on is the window's one main button.
                 if self.scan["allowed"] == false {
-                    return modal_footer(vec![
-                        modal_action_button(
-                            &p,
-                            "import-chats-cancel",
-                            "Cancel",
-                            None,
-                            ModalButtonTone::Neutral,
-                            false,
-                            |this: &mut Self, window, cx| this.close(window, cx),
-                            cx,
-                        ),
-                        modal_action_button(
-                            &p,
-                            "import-chats-open-accounts",
-                            "Open Settings",
-                            None,
-                            ModalButtonTone::Primary,
-                            false,
-                            |this: &mut Self, window, cx| this.open_accounts(window, cx),
-                            cx,
-                        ),
-                    ]);
+                    return modal_footer(vec![modal_action_button(
+                        &p,
+                        "import-chats-cancel",
+                        "Cancel",
+                        None,
+                        ModalButtonTone::Neutral,
+                        false,
+                        |this: &mut Self, window, cx| this.close(window, cx),
+                        cx,
+                    )]);
                 }
                 let chats = self.chats();
                 let looking = matches!(self.stage, Stage::Looking);
