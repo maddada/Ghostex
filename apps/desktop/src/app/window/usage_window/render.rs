@@ -1464,6 +1464,10 @@ impl UsageWindowRoot {
                         "Priced with your own prices".to_string()
                     } else if view.list_prices.contains_key(&model) {
                         "Priced at the public API list".to_string()
+                    } else if sum.cost() == 0.0 {
+                        // A model the list lacks whose agent recorded a real 0 (only Empryo's
+                        // local models count a 0 as free, usage_summary.rs).
+                        "Free, as the agent recorded it".to_string()
                     } else {
                         // A model the list lacks, priced with the cost its agent recorded.
                         "Priced at the cost the agent recorded".to_string()
