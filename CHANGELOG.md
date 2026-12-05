@@ -29,6 +29,10 @@
 
 - **A warning when your computer is slowing the agents down:** a chip in the sidebar's top row says "Memory low" or "Disk almost full" (under 20 GB free), with the reason on hover; clicking it opens Resources, and it goes away by itself once there is room again.
 
+### 🔒 Security
+
+- **Approval cards work from the keyboard:** Tab and Shift+Tab move between Deny and Approve with a visible ring, Enter or Space on Deny denies, and Cmd+Enter (Ctrl+Enter on Windows and Linux) approves; plain Enter or Space never approves.
+
 ### 🩹 Fixes and polish
 
 - **Connecting a computer to a Windows PC running Ghostex in WSL finishes again:** after you approved the code on the PC, the Mac or iPad could wait on "Waiting for you to approve" forever, because WSL's network dropped Easy Connect's larger packets. Easy Connect now uses its relay on such a network, and if the other computer stops answering after approval the dialog says so and offers Use SSH details instead of waiting ([#1271](https://github.com/maddada/Ghostex/issues/1271)).

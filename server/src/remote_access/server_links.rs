@@ -965,3 +965,7 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
         _ => Err(refusal(400, "badRequest", "Unknown server link op.")),
     }
 }
+
+#[cfg(test)]
+#[path = "server_links_tests.rs"]
+mod tests;
