@@ -833,6 +833,23 @@ pub(crate) fn start(state: Arc<AppState>) {
     });
 }
 
+/// CDXC:AgentProviders 2026-12-05 WHY:
+/// The cards were only rebuilt by the minute tick, so after the user switched the Win PM coordinator off the account its "is at 75% of its week" card named, the card kept naming the old account until the next pass came round (and longer while the switch itself was still settling). A session that moves to another account now reruns the pass at once: the card goes, or updates to what is still true (a thread left on the old account keeps it, worded for that thread).
+pub(crate) fn refresh_now(state: &AppState) {
+    let state = state.clone();
+    std::thread::spawn(move || {
+        if let Err(error) = pass(&state) {
+            log(
+                &state,
+                LogLevel::Warn,
+                "accountUsageWarningFailed",
+                Some(error.message),
+                json!({}),
+            );
+        }
+    });
+}
+
 /// How close one account is to out, read off its shared windows.
 #[derive(Clone, Debug)]
 struct Low {

@@ -254,13 +254,13 @@ pub(crate) async fn wait_for_account_ready(
                         .get("childExited")
                         .and_then(serde_json::Value::as_bool)
                         == Some(true);
-                    let working =
-                        acp_snap.get("working").and_then(serde_json::Value::as_bool) == Some(true);
-                    if !exited && !working && !cancelled() {
+                    // CDXC:AgentProviders 2026-12-05 WHY:
+                    // A Native agent's `working` is set only by a turn it is running, so it proves the agent is up, not that it is still starting. The check used to wait for `working` to clear, and the Win PM coordinator, busy with a turn as soon as its new host came up, stayed busy past the 30 seconds: the switch failed with "waiting for the Native agent to finish initializing" (2026-12-05 00:32:46 UTC) while it already ran on the selected login, and only Retry finished it. A running host on the selected login is ready; an automatic switch's "." still waits for the input box (continuation.rs).
+                    if !exited && !cancelled() {
                         return Ok(());
                     }
-                    reason = "The selected account started; waiting for the Native agent to finish initializing."
-                        .to_string();
+                    reason =
+                        "The selected account started, but its Native agent stopped.".to_string();
                 }
                 Some(_) => {
                     return Err(
