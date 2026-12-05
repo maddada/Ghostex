@@ -8,8 +8,9 @@ use serde_json::{json, Map, Value};
 
 use crate::domain::DomainStateError;
 use crate::session_links::{
-    parse_link_input, presentation_session_links, session_link_entries, session_link_mentions,
-    session_repo, stored_session_links, write_session_links, SessionLinkKind, SessionLinkRef,
+    fix_checks_task, parse_link_input, presentation_session_links, resolve_conflicts_task,
+    run_pull_request_action, session_link_entries, session_link_mentions, session_repo,
+    stored_session_links, write_session_links, PullRequestAction, SessionLinkKind, SessionLinkRef,
     SessionLinkSource, StoredSessionLink,
 };
 
@@ -181,6 +182,137 @@ pub(super) async fn route_session_links_http(
                     "key": key,
                     "pinned": pinned,
                     "changed": changed,
+                }))
+            },
+        ),
+        // Watch switched on or off for one of the session's PRs (Q5405, opt in per PR;
+        // server/src/server/session_links_watch.rs). Switching it on records where the PR stands,
+        // so only later changes reach the agent.
+        "/api/watchSessionLink" => {
+            let asked = std::sync::Mutex::new(None);
+            let response = handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    let (project, session) = session_of(repository, params)?;
+                    let text = text_param(params, "key")?;
+                    let key = linked_key(&project, &session, &text)?;
+                    let link = pull_request_of(&key)?;
+                    let watched = params
+                        .get("watched")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    let (project_id, session_id) = ids_of(params)?;
+                    let mut stored = stored_session_links(&session);
+                    let changed = stored.set_watched(&key, watched);
+                    if changed {
+                        if watched {
+                            if let Some(snapshot) =
+                                super::super::session_links_watch::current_watch_snapshot(
+                                    &project, &session, &link,
+                                )
+                            {
+                                stored.watch_seen.insert(key.clone(), snapshot);
+                            }
+                        }
+                        write_session_links(db, &project_id, &session_id, &stored)?;
+                        schedule_presentation_session_delta(
+                            &state,
+                            db,
+                            repository,
+                            &project_id,
+                            &session_id,
+                        )?;
+                        if let Ok(mut asked) = asked.lock() {
+                            *asked = Some((project_id.clone(), session_id.clone()));
+                        }
+                    }
+                    Ok(json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "key": key,
+                        "watched": watched,
+                        "changed": changed,
+                    }))
+                },
+            );
+            if let Some((project_id, session_id)) = asked.into_inner().ok().flatten() {
+                want_session_links_now(&state, &project_id, &session_id);
+            }
+            response
+        }
+        // Merge, Ready for review or Close on one of the session's PRs, on a person's click
+        // (Q5404; server/src/session_links/pull_request_actions.rs). The PR is read again right
+        // after, so the row and the merged-PR cleanup follow at once.
+        "/api/sessionPullRequestAction" => {
+            let asked = std::sync::Mutex::new(None);
+            let response = handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, _, params, _| {
+                    let (project, session) = session_of(repository, params)?;
+                    let text = text_param(params, "key")?;
+                    let key = linked_key(&project, &session, &text)?;
+                    let link = pull_request_of(&key)?;
+                    let action = PullRequestAction::from_wire(&text_param(params, "action")?)
+                        .ok_or_else(|| {
+                            DomainStateError::bad_request("Pass action: merge, ready or close.")
+                        })?;
+                    let (url, repo) = pull_request_url(&link)?;
+                    let (project_id, session_id) = ids_of(params)?;
+                    let message = run_pull_request_action(action, &url, Some(&repo))
+                        .map_err(DomainStateError::bad_request)?;
+                    if let Ok(mut asked) = asked.lock() {
+                        *asked = Some((project_id.clone(), session_id.clone()));
+                    }
+                    Ok(json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "key": key,
+                        "message": message,
+                    }))
+                },
+            );
+            if let Some((project_id, session_id)) = asked.into_inner().ok().flatten() {
+                want_session_links_now(&state, &project_id, &session_id);
+            }
+            response
+        }
+        // The task Fix or Resolve puts in the chat box (Q5403): the failing checks with the end of
+        // their logs, or the files that conflict with the base branch. Nothing is sent here.
+        "/api/sessionPullRequestTask" => handle_domain_http(
+            &state,
+            endpoint.path,
+            request_id,
+            &body_json,
+            |repository, _, params, _| {
+                let (project, session) = session_of(repository, params)?;
+                let text = text_param(params, "key")?;
+                let key = linked_key(&project, &session, &text)?;
+                let link = pull_request_of(&key)?;
+                let (url, repo) = pull_request_url(&link)?;
+                let label = link.label(session_repo(&project, &session).as_deref());
+                let cwd =
+                    crate::session_git_status::effective_session_git_cwd(&session, Some(&project));
+                let task = match text_param(params, "kind")?.as_str() {
+                    "fix" => fix_checks_task(&label, &url, Some(&repo)),
+                    "resolve" => {
+                        let base = crate::session_links::pull_request_info(&link, cwd.as_deref())
+                            .and_then(|info| info.base_ref);
+                        resolve_conflicts_task(&label, &url, base.as_deref(), cwd.as_deref())
+                    }
+                    _ => return Err(DomainStateError::bad_request("Pass kind: fix or resolve.")),
+                };
+                let (project_id, session_id) = ids_of(params)?;
+                Ok(json!({
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                    "key": key,
+                    "text": task,
                 }))
             },
         ),
@@ -406,4 +538,21 @@ fn linked_key(project: &Value, session: &Value, text: &str) -> Result<String, Do
     .ok_or_else(|| {
         DomainStateError::bad_request(format!("\"{text}\" names none of this session's links."))
     })
+}
+
+/// The PR a key names; anything else is refused (Watch, Merge, Fix and Resolve are for PRs).
+fn pull_request_of(key: &str) -> Result<SessionLinkRef, DomainStateError> {
+    SessionLinkRef::from_key(key)
+        .filter(|link| link.kind() == SessionLinkKind::PullRequest)
+        .ok_or_else(|| DomainStateError::bad_request("That link is not a pull request."))
+}
+
+/// A GitHub PR's URL and `owner/repo`.
+fn pull_request_url(link: &SessionLinkRef) -> Result<(String, String), DomainStateError> {
+    match (link, link.github_url()) {
+        (SessionLinkRef::Github { repo, .. }, Some(url)) => Ok((url, repo.clone())),
+        _ => Err(DomainStateError::bad_request(
+            "Only GitHub pull requests can do this.",
+        )),
+    }
 }

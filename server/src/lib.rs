@@ -72,6 +72,7 @@ pub(crate) mod ghostex_apps;
 pub(crate) mod no_project;
 /// `gxserver __draw-ghostex-app-icon`, the child that draws an agent's SVG icon (ghostex_apps/icon.rs).
 pub use ghostex_apps::icon::{run_draw_icon_child, DRAW_ICON_COMMAND};
+pub(crate) mod computer_load;
 pub mod ghostex_cli;
 pub mod git_ship_workflow;
 pub mod global_project_defaults;
@@ -376,6 +377,7 @@ pub mod workspace_groups;
 pub mod workspaces;
 pub(crate) mod worktree_branch_name;
 pub mod worktree_sessions;
+pub(crate) mod worktree_setup_progress;
 pub(crate) mod zcode_turn_activity;
 pub mod zmx;
 

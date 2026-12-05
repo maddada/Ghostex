@@ -328,18 +328,61 @@ class GhostexChatChannel {
     const abort = () => controller.abort();
     signal?.addEventListener("abort", abort);
     try {
-      const response = await fetch(`${env.baseUrl}/api/agentChatChannel`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-          "x-gxserver-protocol-version": env.protocol,
-        },
-        body: JSON.stringify({ protocolVersion: Number(env.protocol) || 1, params: { sessionRef: env.sessionRef, ...params } }),
-        signal: controller.signal,
-      });
-      const body = chatRecord(await response.json().catch(() => ({})));
-      if (!response.ok || body.ok === false) throw new Error(firstString(body.message, body.error) ?? `gxserver answered ${response.status}`);
+      const payload = JSON.stringify({ protocolVersion: Number(env.protocol) || 1, params: { sessionRef: env.sessionRef, ...params } });
+      const headers = {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        "x-gxserver-protocol-version": env.protocol,
+      };
+      const url = `${env.baseUrl}/api/agentChatChannel`;
+      const target = new URL(url);
+      let status = 0;
+      let ok = false;
+      let text = "";
+      if (target.protocol === "http:") {
+        const http = await import("node:http");
+        ({ status, ok, text } = await new Promise<{ status: number; ok: boolean; text: string }>((resolve, reject) => {
+          const req = http.request(
+            target,
+            {
+              method: "POST",
+              headers: { ...headers, "content-length": String(Buffer.byteLength(payload)), connection: "close" },
+              agent: false,
+              signal: controller.signal,
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on("data", (chunk: Buffer) => chunks.push(chunk));
+              res.on("end", () => {
+                const code = res.statusCode ?? 0;
+                resolve({ status: code, ok: code >= 200 && code < 300, text: Buffer.concat(chunks).toString("utf8") });
+              });
+            },
+          );
+          req.on("socket", (socket) => {
+            socket.once("connect", () => {
+              if (socket.localAddress && socket.remoteAddress && socket.localAddress === socket.remoteAddress && socket.localPort === socket.remotePort) {
+                const err = new Error("TCP socket connected to itself on loopback");
+                const reset = (socket as { resetAndDestroy?: () => void }).resetAndDestroy;
+                if (typeof reset === "function") reset.call(socket);
+                else socket.destroy(err);
+                req.destroy(err);
+              }
+            });
+          });
+          req.on("error", reject);
+          req.end(payload);
+        }));
+      } else {
+        const response = await fetch(url, { method: "POST", headers, body: payload, signal: controller.signal });
+        status = response.status;
+        ok = response.ok;
+        text = await response.text().catch(() => "");
+      }
+      let parsed: unknown = {};
+      try { parsed = text ? JSON.parse(text) : {}; } catch (_) {}
+      const body = chatRecord(parsed);
+      if (!ok || body.ok === false) throw new Error(firstString(body.message, body.error) ?? `gxserver answered ${status}`);
       return chatRecord(body.result);
     } finally {
       clearTimeout(timer);

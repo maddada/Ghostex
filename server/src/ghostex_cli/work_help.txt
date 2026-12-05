@@ -37,7 +37,7 @@ Who has them:
 The commands act on the session you run them in; --session <ref> names
 another one (from your own terminal, for example).
 
-add starts an item: Later until something moves it, In progress with --now.
+add starts an item: Later until something moves it, In progress with --now or --thread (pass --later to keep it Later).
 now says where it stands, in one line that replaces the last: never append.
 step records a step (--done when it is; --chore keeps a test run out of sight).
 ask puts a question or a task before the user with a question tag: a short

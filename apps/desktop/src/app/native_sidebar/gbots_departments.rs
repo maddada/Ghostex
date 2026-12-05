@@ -1,10 +1,13 @@
 //! A department's sub-heading under Main Hub's GBots heading, and its bots under it: the
 //! department's name in the heading's quiet look, a click folds its bots, folded it shows their
 //! status and how many there are, and its right-click menu has Department Settings… (the lead's
-//! GBot Settings on its Department tab) and Remove Department….
+//! GBot Settings on its Department tab) and Remove Department, which asks in its row.
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
-//! User (plan piece 6, mockup Q2101 A): GBots in a department sit under the department's sub-heading in Main Hub, under the GBots heading; its lead is marked with a small crown (gbots_rows.rs). Removing a department keeps its GBots, so its confirmation says so.
+//! User (plan piece 6, mockup Q2101 A): GBots in a department sit under the department's sub-heading in Main Hub, under the GBots heading; its lead is marked with a small crown (gbots_rows.rs).
+//!
+//! CDXC:GBots 2026-12-06 DECISION:
+//! User (Q614): Remove Department asks "Are you sure?" in its own menu row, as the phone does (gx-core confirm_in_place.rs), instead of a dialog. That its GBots stay moves into the message shown once it is removed, in the phone's words: "<name> removed", "Its GBots stay, in no department." This replaces the 2026-11-09 rule that the confirmation dialog says the GBots stay.
 //! SEE-ALSO: packages/gx-core/src/sidebar_view/gbots.rs (`GbotsDepartmentView`, the order), apps/mobile/app/src/components/sessions/GbotsRows.tsx (the phone's same sub-headings).
 
 use gpui::prelude::FluentBuilder;
@@ -169,7 +172,8 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// Remove Department…: asks, then removes it on `machine`; its GBots stay, in no department.
+    /// Remove Department (confirmed in its menu row): removes it on `machine`, then says its GBots
+    /// stay, in no department.
     pub(super) fn remove_native_sidebar_gbots_department(
         &mut self,
         machine: String,
@@ -177,22 +181,18 @@ impl GhostexGpuiApp {
         name: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.gx_store_confirm_in_app(
-            ghostex_gx_core::CloseConfirmation {
-                title: format!("Remove the department {name}?"),
-                message: "Its GBots stay, in no department, with their chats and memory."
-                    .to_owned(),
-                confirm_label: "Remove Department".to_owned(),
-            },
-            Box::new(move |app, cx| {
-                app.call_native_sidebar_gbots(
-                    &machine,
-                    json!({ "op": "departmentRemove", "department": department_id }),
-                    "Department not removed",
-                    |_, _, _| {},
+        self.call_native_sidebar_gbots(
+            &machine,
+            json!({ "op": "departmentRemove", "department": department_id }),
+            "Department not removed",
+            move |app, _, cx| {
+                app.dispatch_gpui_app_modal_toast(
+                    "success",
+                    &format!("{name} removed"),
+                    "Its GBots stay, in no department.",
                     cx,
                 );
-            }),
+            },
             cx,
         );
     }
@@ -223,8 +223,9 @@ fn department_menu(
         items.push(json!({ "separator": true }));
     }
     items.push(json!({
-        "label": "Remove Department…",
+        "label": "Remove Department",
         "icon": "trash",
+        "confirm": true,
         "command": gbots_command("removeDepartment", json!({
             "departmentId": department.department_id,
             "name": department.name,

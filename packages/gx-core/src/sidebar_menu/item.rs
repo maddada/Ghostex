@@ -78,6 +78,8 @@ pub struct MenuItem {
     pub checked: bool,
     pub disabled: bool,
     pub danger: bool,
+    /// The row asks "Are you sure?" in its own place before it runs (crate::confirm_in_place).
+    pub confirm: bool,
     pub separator: bool,
     /// `presentation: 'page'`: the submenu replaces the panel rather than opening beside it.
     pub page: bool,
@@ -143,6 +145,13 @@ impl MenuItem {
 
     pub(crate) fn with_danger(mut self) -> Self {
         self.danger = true;
+        self
+    }
+
+    /// The row takes a second press, at least 200 ms after the first, before it runs
+    /// (crate::confirm_in_place): a destructive row that acted at once or asked a plain yes/no.
+    pub(crate) fn with_confirm(mut self) -> Self {
+        self.confirm = true;
         self
     }
 
@@ -220,6 +229,7 @@ impl MenuItem {
         flag("keepOpen", self.keep_open);
         flag("heading", self.heading);
         flag("danger", self.danger);
+        flag("confirm", self.confirm);
         flag("separator", self.separator);
         flag("primary", self.primary);
         flag("badge", self.badge);

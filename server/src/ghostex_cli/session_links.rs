@@ -1,4 +1,4 @@
-//! `ghostex link add|remove|restore|pin|unpin|refresh|list` (crate::session_links): the PRs, GitHub issues and Linear tickets
+//! `ghostex link add|remove|restore|pin|unpin|watch|unwatch|merge|ready|close|task|refresh|list` (crate::session_links): the PRs, GitHub issues and Linear tickets
 //! a session is linked to. An agent reports the PR or issue it is working on with `ghostex link
 //! add`; without `--session` it names the session the command runs in.
 //!
@@ -8,9 +8,22 @@
 use serde_json::{json, Map, Value};
 
 use super::actions::with_resolved_gxserver_session_params;
-use super::args::{parse_args, Flags};
+use super::args::{parse_args, FlagValue, Flags};
 use super::output::print_json;
 use super::rpc::{self, CliError, CliResult};
+
+/// A merge, or a Fix task that reads failing logs, runs `gh` a few times (the server allows each
+/// call 45 s), so these wait up to three minutes rather than the usual 15 s unless `--timeout`
+/// says otherwise.
+fn with_long_timeout(flags: &Flags) -> Flags {
+    let mut flags = flags.clone();
+    if !flags.contains("timeout") && !flags.contains("timeoutMs") {
+        flags
+            .0
+            .insert("timeout".to_string(), FlagValue::Text("180000".to_string()));
+    }
+    flags
+}
 
 pub(super) fn link_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
@@ -83,6 +96,61 @@ pub(super) fn link_command(args: &[String]) -> CliResult<()> {
             print_json(&result);
             Ok(())
         }
+        // Watch a PR (Q5405): its changes message the session's agent. The phone's links sheet
+        // sends these.
+        "watch" | "unwatch" => {
+            let key = target.ok_or_else(|| {
+                CliError::Other(format!("Pass the PR to {subcommand} (its key, URL or #123)."))
+            })?;
+            params.insert("key".to_string(), json!(key));
+            params.insert("watched".to_string(), json!(subcommand == "watch"));
+            let result =
+                rpc::call_gxserver_rpc("/api/watchSessionLink", &Value::Object(params), flags)?;
+            print_json(&result);
+            Ok(())
+        }
+        // Merge, Ready for review or Close (Q5404), with this computer's own gh; the phone's
+        // links sheet sends these after its own confirming tap.
+        "merge" | "ready" | "close" => {
+            let key = target.ok_or_else(|| {
+                CliError::Other(format!("Pass the PR to {subcommand} (its key, URL or #123)."))
+            })?;
+            params.insert("key".to_string(), json!(key));
+            params.insert("action".to_string(), json!(subcommand));
+            let result = rpc::call_gxserver_rpc(
+                "/api/sessionPullRequestAction",
+                &Value::Object(params),
+                &with_long_timeout(flags),
+            )?;
+            print_json(&result);
+            Ok(())
+        }
+        // The Fix or Resolve task (Q5403), printed for the caller to put in the chat box:
+        // `ghostex link task fix|resolve <pr>`.
+        "task" => {
+            let kind = target.filter(|kind| kind == "fix" || kind == "resolve").ok_or_else(|| {
+                CliError::Other("Pass fix or resolve, then the PR.".to_string())
+            })?;
+            let key = parsed.rest.get(2).cloned().ok_or_else(|| {
+                CliError::Other("Pass the PR (its key, URL or #123).".to_string())
+            })?;
+            params.insert("key".to_string(), json!(key));
+            params.insert("kind".to_string(), json!(kind));
+            let result = rpc::call_gxserver_rpc(
+                "/api/sessionPullRequestTask",
+                &Value::Object(params),
+                &with_long_timeout(flags),
+            )?;
+            if flags.truthy("json") {
+                print_json(&result);
+            } else {
+                println!(
+                    "{}",
+                    result.get("text").and_then(Value::as_str).unwrap_or_default()
+                );
+            }
+            Ok(())
+        }
         "list" => {
             let result =
                 rpc::call_gxserver_rpc("/api/readSessionLinks", &Value::Object(params), flags)?;
@@ -94,7 +162,7 @@ pub(super) fn link_command(args: &[String]) -> CliResult<()> {
             Ok(())
         }
         other => Err(CliError::Other(format!(
-            "Unknown link command \"{other}\". Use add, remove, restore, pin, unpin, refresh or list."
+            "Unknown link command \"{other}\". Use add, remove, restore, pin, unpin, watch, unwatch, merge, ready, close, task, refresh or list."
         ))),
     }
 }

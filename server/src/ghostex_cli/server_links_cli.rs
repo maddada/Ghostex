@@ -1,5 +1,5 @@
 //! `ghostex computers add|remove|access`: server links between two computers' gxservers, with no
-//! desktop app holding them (GitHub #674; CDXC:ServerLinks 2026-11-19 DECISION in
+//! desktop app holding them (GitHub #674; CDXC:ServerLinks 2026-12-05 DECISION in
 //! server/src/remote_access/server_links.rs). gxserver does the work (`/api/serverLinks`); this
 //! starts it and follows it, saying what to approve and where.
 

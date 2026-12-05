@@ -42,7 +42,10 @@ pub(crate) struct DetectedScale {
 /// CDXC:PlatformSupport 2026-10-01 WHY:
 /// Without `Xft.dpi`, GPUI's X11 client derives its scale from the monitor's physical size (RandR millimetres), so a 1920x1080 14-inch panel on Omarchy/Hyprland came out at 1.5x and the chat, sidebar and Settings were far larger than every other app. Under XWayland Ghostex therefore picks the scale itself: `Xft.dpi` when the desktop publishes one (GNOME, KDE; GPUI and Chromium both read it), otherwise Hyprland's focused-monitor scale when `xwayland:force_zero_scaling` hands X clients native pixels (1.0 when Hyprland scales X clients itself), otherwise (since 2026-11-08, below) the desktop's XSETTINGS, otherwise 1.0, and never the physical-size guess. `GDK_SCALE` is not a source (superseding the 2026-09-30 version): it is GTK's whole-number hint and Omarchy ships it at 2 regardless of the monitor, so a 1.25 monitor drew Ghostex at 2x whenever Hyprland's answer was missing. XWayland counts as detected from the X server's `XWAYLAND` extension, an inherited `WAYLAND_DISPLAY`, or a reachable Hyprland socket, because session launchers (uwsm, systemd units) can drop any one of them. An explicit `GPUI_X11_SCALE_FACTOR` still wins.
 /// SEE-ALSO: `append_platform_command_line_switches` in `cef/linux_x11.rs` gives Chromium the same scale.
-pub(crate) fn pin_gpui_x11_scale_factor() {
+pub(crate) fn pin_gpui_x11_scale_factor(
+    connection: &x11rb::rust_connection::RustConnection,
+    screen_index: usize,
+) {
     /*
     CDXC:PlatformSupport 2026-11-08 DECISION:
     User (issue #503, option B): COSMIC announces the scale X11 apps should draw at only through XSETTINGS (`Xft/DPI`, `Gdk/WindowScalingFactor`, `Gdk/UnscaledDPI`; its xrdb call writes only the cursor), so the picker fell back to 1.0 and the whole app, web pages included, drew at half size on a 200% desktop. XSETTINGS now comes after `Xft.dpi` and Hyprland, so those sessions keep exactly what they had, and before the 1.0 fallback, read the way GTK reads it. A fixed Display scale from Settings (`linuxDisplayScale`) wins over all of it except an explicit `GPUI_X11_SCALE_FACTOR`, and also applies on a plain X11 session. Chromium gets the same value (`pinned_scale_factor`).
@@ -66,7 +69,7 @@ pub(crate) fn pin_gpui_x11_scale_factor() {
         }
         return;
     }
-    let Some(server) = XServerScaleHints::read() else {
+    let Some(server) = XServerScaleHints::read_from(connection, screen_index) else {
         return;
     };
     let hyprland = HyprlandSocket::find();
@@ -143,11 +146,13 @@ struct XServerScaleHints {
 }
 
 impl XServerScaleHints {
-    fn read() -> Option<Self> {
+    fn read_from(
+        connection: &x11rb::rust_connection::RustConnection,
+        screen_index: usize,
+    ) -> Option<Self> {
         use x11rb::connection::{Connection as _, RequestConnection as _};
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
 
-        let (connection, screen_index) = x11rb::connect(None).ok()?;
         let root = connection.setup().roots.get(screen_index)?.root;
         let xwayland = connection
             .extension_information("XWAYLAND")

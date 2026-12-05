@@ -58,6 +58,7 @@ impl Render for BrowserTabDragPreview {
             .text_color(browser_tab_text_color(self.state, true))
             .child(browser_tab_icon_element(
                 self.profile_id,
+                self.profile_icon,
                 self.chrome_status,
                 self.runtime_favicon_image.as_ref(),
                 self.runtime_favicon_fetch.as_ref(),

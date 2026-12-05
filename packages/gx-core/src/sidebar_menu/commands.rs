@@ -166,10 +166,6 @@ impl MenuCommand {
         self.0.get("type").and_then(Value::as_str) == Some("renameProject")
     }
 
-    pub(crate) fn confirm_close_group(group_id: &str) -> Self {
-        Self(json!({ "type": "confirmCloseGroup", "groupId": group_id }))
-    }
-
     pub(crate) fn rename_collection(collection_id: &str) -> Self {
         Self(json!({ "type": "renameCollection", "collectionId": collection_id }))
     }

@@ -18,6 +18,7 @@ pub(crate) async fn run_git_action(
     match action.as_str() {
         "changesDiff" => return super::git_changes::changes_diff(params, context).await,
         "changesRevert" => return super::git_changes::changes_revert(params, context).await,
+        "changesRefs" => return super::git_changes::changes_refs(params, context).await,
         "repoStates" => {
             let cwd = context.cwd.clone();
             return tokio::task::spawn_blocking(move || {
@@ -574,6 +575,7 @@ pub(crate) fn normalize_git_action(input: Option<&Value>) -> Result<String, Type
         | "branch"
         | "changesDiff"
         | "changesRevert"
+        | "changesRefs"
         | "repoStates"
         | "commit"
         | "countFileLines"

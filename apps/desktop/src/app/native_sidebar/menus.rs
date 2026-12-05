@@ -8,6 +8,7 @@ use super::{
 };
 use crate::app::window::native_modal_kit::modal_typed_filter_field;
 use crate::{GhostexGpuiApp, app::helpers::*};
+use ghostex_gx_core::confirm_in_place::{CONFIRMED_IN_PLACE, ConfirmPress};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Bounds, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -617,19 +618,15 @@ impl GhostexGpuiApp {
         let Some(command) = item["secondary"].get("command").cloned() else {
             return;
         };
-        if !panel.row_is_armed(&item) && panel.arm_row(&item, arming) {
-            self.native_sidebar.next_menu_request = arming;
-            cx.spawn(async move |app, cx| {
-                cx.background_executor()
-                    .timer(SIDEBAR_MENU_ARM_TIMEOUT)
-                    .await;
-                let _ = app.update(cx, |app, cx| {
-                    app.disarm_native_sidebar_menu_row(panel_index, Some(arming), cx);
-                });
-            })
-            .detach();
-            cx.notify();
-            return;
+        match panel.press_confirm_secondary(&item, arming) {
+            Some(ConfirmPress::Arm) => {
+                self.native_sidebar.next_menu_request = arming;
+                self.disarm_native_sidebar_menu_row_later(panel_index, arming, cx);
+                cx.notify();
+                return;
+            }
+            Some(ConfirmPress::Ignore) => return,
+            Some(ConfirmPress::Run) | None => {}
         }
         panel.drop_confirmed_row(&item);
         self.dispatch_native_sidebar_ui(command, cx);
@@ -706,6 +703,25 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    /// Stands the row armed by `arming` down once `SIDEBAR_MENU_ARM_TIMEOUT` has passed, unless a
+    /// later arming took its place.
+    fn disarm_native_sidebar_menu_row_later(
+        &mut self,
+        panel_index: usize,
+        arming: u64,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(SIDEBAR_MENU_ARM_TIMEOUT)
+                .await;
+            let _ = app.update(cx, |app, cx| {
+                app.disarm_native_sidebar_menu_row(panel_index, Some(arming), cx);
+            });
+        })
+        .detach();
+    }
+
     /// Stands an armed row down. `only` keeps a later arming armed, for an earlier one's timer.
     fn disarm_native_sidebar_menu_row(
         &mut self,
@@ -776,6 +792,7 @@ impl GhostexGpuiApp {
         }
         let sidebar = self.native_sidebar.bounds;
         let submenu_room = self.native_sidebar_submenu_room(window);
+        let arming = self.native_sidebar.next_menu_request + 1;
         let Some(menu) = self.native_sidebar.menu.as_mut() else {
             return;
         };
@@ -789,6 +806,19 @@ impl GhostexGpuiApp {
         };
         if item["disabled"] == true || item["heading"] == true {
             return;
+        }
+        // A row that confirms in place (gx-core confirm_in_place.rs): the first click arms it and
+        // the menu stays open; a second under 200 ms counts for nothing. Any other row's click
+        // stands an armed row down.
+        match panel.press_confirm_row(&item, arming) {
+            Some(ConfirmPress::Arm) => {
+                self.native_sidebar.next_menu_request = arming;
+                self.disarm_native_sidebar_menu_row_later(panel_index, arming, cx);
+                cx.notify();
+                return;
+            }
+            Some(ConfirmPress::Ignore) => return,
+            Some(ConfirmPress::Run) | None => panel.armed = None,
         }
         // This row already owns the submenu on screen, so a click on it is a request to shut it.
         let owns_open_child = child_open && panel.child_item == Some(item_index);
@@ -866,9 +896,12 @@ impl GhostexGpuiApp {
                     ),
                 ));
             }
-            let action = NativeSidebarAction {
-                command: command.clone(),
-            };
+            // Confirmed in its row: a busy close does not ask its dialog as well.
+            let mut command = command.clone();
+            if item["confirm"] == true {
+                command[CONFIRMED_IN_PLACE] = true.into();
+            }
+            let action = NativeSidebarAction { command };
             if item["keepOpen"] != true {
                 self.close_native_sidebar_menu(window, cx);
             }
@@ -1321,7 +1354,13 @@ impl GhostexGpuiApp {
                     offset += strip_height;
                     continue;
                 }
-                let label = ghostex_i18n::tr(item["label"].as_str().unwrap_or_default()).to_owned();
+                // An armed row asks in its own place, its icon kept (gx-core confirm_in_place.rs).
+                let label = ghostex_i18n::tr(if panel.row_confirm_is_armed(item) {
+                    ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
+                } else {
+                    item["label"].as_str().unwrap_or_default()
+                })
+                .to_owned();
                 let icon = item["icon"]
                     .as_str()
                     .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string());

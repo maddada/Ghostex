@@ -60,6 +60,7 @@ pub(crate) fn section_menu(
                 "sectionCloseAll",
             )),
         )
-        .with_danger(),
+        .with_danger()
+        .with_confirm(),
     ])
 }

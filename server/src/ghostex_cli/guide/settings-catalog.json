@@ -472,7 +472,7 @@
     {
       "key": "chatEnterSends",
       "title": "Send with",
-      "subtitle": "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.",
+      "subtitle": "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -12915,6 +12915,28 @@
         }
       ],
       "agentWritable": true
+    },
+    {
+      "key": "browserProfilesList",
+      "title": "Browser profiles",
+      "subtitle": "Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.",
+      "tab": "browserProfiles",
+      "tabTitle": "Browser Profiles",
+      "section": "profiles",
+      "sectionTitle": "Profiles",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "browserProfileDelete",
+      "title": "Delete a profile",
+      "subtitle": "Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.",
+      "tab": "browserProfiles",
+      "tabTitle": "Browser Profiles",
+      "section": "profiles",
+      "sectionTitle": "Profiles",
+      "type": "ui",
+      "agentWritable": false
     },
     {
       "key": "cloudBoxesInstabox",
