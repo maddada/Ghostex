@@ -361,6 +361,9 @@ fn main() {
     // Move existing default-theme settings off the dark `#5581a9` accent to `#95d7f6` (and `#0c74a6`
     // in light mode) once (shared_settings/dark_look_default.rs).
     shared_settings::dark_look_default::migrate_default_theme_accent_once();
+    // A built-in theme's old solid Your messages and Chat box fills move to its see-through ones
+    // once (shared_settings/see_through_chat_fills.rs).
+    shared_settings::see_through_chat_fills::migrate_see_through_chat_fills_once();
     // The look settings that were one value for both appearances get a Light setup twin holding the
     // same value, once, after the steps above filled in old defaults (shared_settings/setups_split.rs).
     shared_settings::setups_split::split_setups_once();
