@@ -282,7 +282,7 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
-                // A server link to it ends both ways (CDXC:ServerLinks 2026-11-19 in server_links.rs).
+                // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).
                 super::server_links::on_device_removed(&paths, &device.id, link_pin, true);
                 // A revoke never needs approval, so it has no SensitiveAction; the log still says it.
                 crate::audit::record(
@@ -463,23 +463,28 @@ pub(crate) async fn handle_remote_access_http(
                     &paths,
                     &own_server_id,
                 );
-                // The phone asks with the code alone; the log names it.
-                crate::audit::record(
-                    crate::audit::Action::new("pairing.request", summary)
-                        .target(device_name.clone()),
-                    crate::audit::Actor::PairedDevice {
-                        id: None,
-                        name: device_name,
-                    },
-                    match &started {
-                        Ok(_) => crate::audit::Outcome::Pending,
-                        Err(error) => pair_device_error_outcome(error),
-                    },
-                    // The request's id, so how it ended reads against it (`approval.*` lines).
-                    started.as_ref().ok().and_then(|started| {
-                        pairing_request_ref(&pairing_runtime, &started.pending_id)
-                    }),
-                );
+                // The phone asks with the code alone; the log names it. A server link's way back
+                // that this computer's owner already approved with the same click is no waiting ask:
+                // its approval is logged as it was made (`approve_if_owner_approved` in
+                // server_link_back.rs), and it is paired when it asks for its status.
+                if !matches!(&started, Ok(started) if started.approved_now) {
+                    crate::audit::record(
+                        crate::audit::Action::new("pairing.request", summary)
+                            .target(device_name.clone()),
+                        crate::audit::Actor::PairedDevice {
+                            id: None,
+                            name: device_name,
+                        },
+                        match &started {
+                            Ok(_) => crate::audit::Outcome::Pending,
+                            Err(error) => pair_device_error_outcome(error),
+                        },
+                        // The request's id, so how it ended reads against it (`approval.*` lines).
+                        started.as_ref().ok().and_then(|started| {
+                            pairing_request_ref(&pairing_runtime, &started.pending_id)
+                        }),
+                    );
+                }
                 let started = started?;
                 // The phone waits through the tunnel; keep a locked Easy Connect open to it.
                 hold_tailcat_pairing_window_open(&paths, &tailcat_runtime);
@@ -828,6 +833,24 @@ pub(crate) async fn handle_remote_access_http(
                         message: refusal.message,
                     }
                 })
+            })
+            .await
+        }
+        super::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT => {
+            let state = state.clone();
+            let caller = caller.clone();
+            tokio::task::spawn_blocking(move || {
+                super::server_link_back::answer(&state, &caller, &params).map_err(
+                    |(status, message)| RemoteAccessHttpError {
+                        status: StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+                        code: match status {
+                            403 => "forbidden",
+                            404 => "notFound",
+                            _ => "badRequest",
+                        },
+                        message,
+                    },
+                )
             })
             .await
         }

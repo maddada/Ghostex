@@ -83,6 +83,8 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/pairedDevices",
     "/api/removePairedDevice",
     "/api/signComputerConnectBack",
+    // The owner's same-click Approve of a server link's way back (remote_access/server_link_back.rs).
+    crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT,
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,
