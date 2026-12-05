@@ -177,50 +177,19 @@ fn read_file(file: &Path) -> Result<Value, String> {
 /// CDXC:SessionChat 2026-10-14 WHY:
 /// The chat counts a question page as unanswered until its answers come back, and links its tags, but the card only knows what the block says; the page's HTML is not in the transcript. So the block names the tags it asks (`"questions": [...]`), read here from the file being published.
 pub(crate) fn page_question_tags(source: &str) -> Option<Vec<String>> {
-    // Only markup the browser parses asks: a script, style or comment that spells a tag does not.
-    let markup = super::questions::rendered_markup(source);
-    if !markup.contains("<gx-questions") && !source.contains("ghostex.submit(") {
+    // Only markup the browser parses asks: a script, style or comment that spells a tag does not,
+    // and only the questions of the form the kit reads (questions.rs `written_questions`).
+    if !super::markup::has_element(source, "gx-questions") && !source.contains("ghostex.submit(") {
         return None;
     }
     let mut tags: Vec<String> = Vec::new();
-    let form = super::questions::question_form(&markup);
-    for (at, _) in form.match_indices("<gx-question") {
-        let rest = &form[at + "<gx-question".len()..];
-        if !rest.starts_with(|character: char| character.is_whitespace() || character == '>') {
-            continue;
-        }
-        let head = &rest[..rest.find('>').unwrap_or(rest.len())];
-        if let Some(tag) = attribute(head, "tag").filter(|tag| !tag.is_empty()) {
-            if !tags.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
-                tags.push(tag);
-            }
+    for question in super::questions::written_questions(source) {
+        let tag = question.tag;
+        if !tag.is_empty() && !tags.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
+            tags.push(tag);
         }
     }
     Some(tags)
-}
-
-/// An attribute's value in a start tag's text (`tag="Q1"` or `tag='Q1'`).
-fn attribute(head: &str, name: &str) -> Option<String> {
-    let mut search = head;
-    while let Some(at) = search.find(name) {
-        let before = search[..at].chars().next_back();
-        let after = search[at + name.len()..].trim_start();
-        search = &search[at + name.len()..];
-        if !before.is_some_and(char::is_whitespace) {
-            continue;
-        }
-        let Some(value) = after.strip_prefix('=') else {
-            continue;
-        };
-        let value = value.trim_start();
-        let quote = value
-            .chars()
-            .next()
-            .filter(|quote| *quote == '"' || *quote == '\'')?;
-        let value = &value[1..];
-        return Some(value[..value.find(quote)?].trim().to_string());
-    }
-    None
 }
 
 /// One Live page block (`{"page": {...}}` in a ```visual fence) in an agent's reply.

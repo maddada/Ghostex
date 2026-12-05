@@ -76,8 +76,8 @@ fn show(args: &[String]) -> CliResult<()> {
     // Checked before publishing so the agent hears every problem from its own file.
     manifest::declared_powers(&source).map_err(CliError::Other)?;
     let (kind, icon_bytes) = read_icon(&source, base_dir)?;
-    // Markup only: a script, style or comment that spells the tag asks nothing (visual_pages::rendered_markup).
-    if crate::visual_pages::rendered_markup(&source).contains("<gx-questions")
+    // Markup only: a script, style or comment that spells the tag asks nothing (visual_pages/markup.rs).
+    if crate::visual_pages::has_element(&source, "gx-questions")
         || source.contains("ghostex.submit(")
     {
         return Err(CliError::Other(

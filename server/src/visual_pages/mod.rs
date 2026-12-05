@@ -15,6 +15,7 @@ mod images;
 mod import;
 mod kit;
 mod linked;
+mod markup;
 mod media;
 mod mentions;
 mod notice;
@@ -53,6 +54,7 @@ pub(crate) use import::{
     IMPORT_VISUAL_PAGE_ANSWERS_ENDPOINT,
 };
 pub(crate) use linked::{follow as follow_page_link, is_link_route};
+pub(crate) use markup::has_element;
 pub(crate) use mentions::{is_mentions_route, read as read_page_mentions};
 pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
@@ -62,8 +64,7 @@ pub(crate) use publish::{
     PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{
-    page_answered, page_overview, page_question_counts, page_questions, rendered_markup,
-    written_questions,
+    page_answered, page_overview, page_question_counts, page_questions, written_questions,
 };
 pub(crate) use retire::{
     handle_retire_visual_pages_http, page_id_of, read_retired_page_ids, take_back_retired_pages,

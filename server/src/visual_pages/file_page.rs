@@ -376,8 +376,7 @@ pub(crate) fn linked_page_summary(
 /// Whether a page's file asks nothing: no question kit (`<gx-questions>`) and no answers of its own
 /// (`ghostex.submit`), as `ghostex show` decides `awaitsSeen` (show.rs `page_question_tags`).
 fn asks_nothing(source: &str) -> bool {
-    !super::questions::rendered_markup(source).contains("<gx-questions")
-        && !source.contains("ghostex.submit(")
+    !super::markup::has_element(source, "gx-questions") && !source.contains("ghostex.submit(")
 }
 
 /// The cover a page was made for by a link (`page_for_cover_link`), if it was.
