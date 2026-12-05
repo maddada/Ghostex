@@ -4,7 +4,7 @@
 
 ### 📊 Usage and accounts
 
-- **Usage now fills the main window, like the Agents Hub:** the Usage button in the rail, Open Usage in Commands and its hotkey show it in place of your sessions, and the same button, Escape or opening a session takes you back.
+- **Usage opens in the main area, beside your sidebar:** the Usage button in the rail, Open Usage in Commands and its hotkey show it where your chat shows, with the side panel closed and the sidebar left as it was, and the same button, Escape or opening a session takes you back.
 - **Limits shows each account once:** an account your other computers also read is one card, with the newest reading any of them has, instead of a card per computer. A computer that couldn't read the limits no longer hides one that could.
 - **Limits is easier to read:** each account is a card that shows how much is left of its closest limit as a big number, with the accounts closest to a limit first. Bars now shrink as you use them, a limit with 15% or less left turns warm, an account whose limits couldn't be read has Try again, and Cursor, Copilot and Antigravity show their own logos. The days list and computer choice are hidden while Limits is open.
 - **Cost and Tokens on the phone:** a usage pane now has Limits, Cost and Tokens at the top. Cost and Tokens show the same numbers as Usage on your computer, for all your paired computers together; drag on the chart to read a day, and tap a model to see its details or set its price.

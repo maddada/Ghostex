@@ -120,6 +120,15 @@ impl TakeoverPage {
         }
     }
 
+    /// Whether the sessions sidebar stays as it was while this page is on, instead of stepping
+    /// aside with the side panel and the Commands pane.
+    ///
+    /// CDXC:Sidebar 2026-12-05 DECISION:
+    /// User: "when i click on usage in the rail please show it in the main chat area without a sidepanel there but keep the sidebar please dont hide the sidebar". Usage alone keeps the sidebar: the side panel and the Commands pane still step aside, the sidebar's toggle only shows or hides the sidebar, and turning Usage off puts the rest back as before. The other pages keep the 2026-11-20 decision above.
+    pub(crate) fn keeps_sidebar(self) -> bool {
+        matches!(self, Self::Usage)
+    }
+
     pub(crate) fn from_slug(slug: &str) -> Option<Self> {
         match slug {
             "agentsHub" => Some(Self::AgentsHub),

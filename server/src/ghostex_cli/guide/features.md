@@ -9276,13 +9276,13 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   the live limits; the shared history remains the same. Totals come from saved
   conversation logs, so they may omit usage whose logs are missing.
 - **Usage** shows Claude, Codex and Antigravity usage from this computer and every
-  connected computer together, filling the main window the way the Agents Hub
-  does from the rail. Open it with the line chart at the rail's foot
+  connected computer together, in the main area where the chat shows: the side
+  panel and the Commands pane step aside and the sidebar stays as it was. Open it with the line chart at the rail's foot
   (third from the bottom, over the Account usage switch; pinned by default, unpin
   it from its right-click menu and pin it again from ⋯), **Open Usage** in
   Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
   default); the same opens and closes it, and so do Escape, another page from the
-  rail, showing the sidebar or opening a session. Pick Limits, Cost or Tokens at the top, and for
+  rail or opening a session, which bring back what was there before. Pick Limits, Cost or Tokens at the top, and for
   Cost and Tokens, Today (by hour), 7, 30 or 90 days on the left (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
   the public API prices, also on a subscription. The Computers card at the top
   shows each computer's figure as it is counted ("1 of 3 computers counted"),
