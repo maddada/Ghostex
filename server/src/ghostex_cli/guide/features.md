@@ -5537,7 +5537,18 @@ version of the Projects features in Cursor and Claude Code.
   recommended one has a small star) or **Done**, and how long ago it was asked;
   below them, blocked work, plus collapsible **Snoozed** and **Recent**
   (recently handled questions, asks, approvals, to-dos, and work finished in the
-  latest turn, newest first; it clears itself) drawers at the bottom. At most four rows show (three on the phone),
+  latest turn, newest first; it clears itself) drawers at the bottom. Above them,
+  **Being built** with its count lists the Live pages you asked for that are not
+  ready yet: click it (tap it on the phone) for each page's title, what you asked
+  in your own words, which thread (or the coordinator itself) is making it, when
+  you asked and how far along it is (Being built, Almost ready once its thread
+  handed it in, or Stopped when its thread ended first, with **Restart**, which
+  asks the coordinator to start it again on the same brief, and **Drop**). A page
+  leaves the list when it is shown and then waits in the Inbox like any Live page.
+  A coordinator adds a thread's page with `ghostex coordinator start-thread
+  --page "<title>"` (a brief that asks for a Live page is listed too) and its own
+  with `ghostex coordinator page add "<title>"`; `ghostex coordinator page list`
+  and `page drop <id>` show and remove them. At most four rows show (three on the phone),
   then **N more need you**: on the computer it opens the rest right there, under
   the first rows, and **Show fewer** folds them back (a long list scrolls inside
   the dock); on the phone it opens the Work panel at Needs you. Something
@@ -5698,7 +5709,28 @@ version of the Projects features in Cursor and Claude Code.
   reusing a question tag that is already open or settled on another page, form,
   ask or to-do is refused (republishing the same unanswered file still works),
   and `item wait --on Q<n>` refuses questions that were never sent or are already
-  settled.
+  settled. Every wait must name a real target (`Q<n>`, `W<n>`, `release`, `ota`,
+  `rebuild`, or a due date with `--until YYYY-MM-DD`); plain-text waits such as
+  `"after 12.9.0"` are refused. Question waits unanswered for 24 hours move to
+  Needs you automatically, due dates fire on the day, `--every 7d` repeats
+  weekly chores when marked done (`--final` stops the repeat), and dropped items
+  clear their waits so they never come back as delivered. Marking an item done
+  from the CLI requires a summary line and where it landed (`--landed
+  main|app|release|phone|none`, or stated plainly in the line), refuses while an
+  attached thread is still active or a linked PR is open or draft (`--force`
+  overrides), and is safe to repeat; items finished on `main` show as "in your
+  app after the next rebuild" until Ghostex is rebuilt, and a follow-up thread
+  working on a finished item resurfaces it as In progress in `item list --check`.
+  Every real user message sent to a coordinator is recorded as a request (`R<n>`)
+  and stays in `item list --check` (and automatic system notes) until linked to
+  an item (`item add --from R<n>` or `item link W<m> --from R<n>`) or skipped
+  with a reason (`item skip R<n> "<why>"`). Linked requests sit as checklist rows
+  on the item (`item step --request R<n> --done`) and block `item done` until
+  every row is ticked; `item add` flags earlier matching live or archived items
+  (`Asked before:`), supports repeatable `--link`, compacts finished items older
+  than 14 days into a searchable one-line archive (`item list --search`, `item
+  restore`), moves real items on handover with `item transfer`, and blocks
+  coordinator threads from writing invisible items via `coordinator board` too.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as

@@ -90,6 +90,15 @@ pub fn handle_coordinator_endpoint(
         // The board: read it, or add, move, note, mark done or drop an item (board.rs).
         "/api/coordinatorBoard" => {
             let key = required_ids(params, "projectId", "sessionId")?;
+            // A coordinator's thread keeps none: an item it added here used to land under the
+            // thread's own session where no panel reads it (W32, work-items review Card 1).
+            if read_coordinator(db, &key.0, &key.1)?.is_none()
+                && read_thread(db, &key.0, &key.1)?.is_some()
+            {
+                return Err(DomainStateError::bad_request(
+                    super::session_work::THREAD_KEEPS_NONE,
+                ));
+            }
             // An ordinary session's Work panel answers, finishes and drops its own items too.
             if resolve_coordinator(db, &key).is_err() {
                 super::session_work::require_session_work(repository, &key)?;
@@ -103,6 +112,14 @@ pub fn handle_coordinator_endpoint(
                 let topic = super::session_work::write_topic(db, &key, words, true)?;
                 return Ok(CoordinatorEndpointOutput {
                     result: json!({ "topic": topic }),
+                    changed_sessions: Vec::new(),
+                });
+            }
+            // The Being built list: the coordinator adds its own coming page, lists them, or the
+            // user drops one (coming_pages.rs).
+            if let Some(result) = super::coming_pages::handle_coming_pages_op(db, &key, params) {
+                return Ok(CoordinatorEndpointOutput {
+                    result: result?,
                     changed_sessions: Vec::new(),
                 });
             }
@@ -159,9 +176,11 @@ pub fn handle_coordinator_endpoint(
             let ask_floor =
                 crate::session_chat_open_questions::highest_question_tag(&key.0, &key.1)
                     .max(crate::session_needs_you::highest_tag(db, &key));
-            // `fromThread` is gxserver's own mark (session_needs_you/thread.rs), never a caller's.
+            // `fromThread` (session_needs_you/thread.rs) and `byUser` (board.rs user card clicks)
+            // are gxserver's own marks, never a caller's.
             let mut params = params.clone();
             params.remove("fromThread");
+            params.remove("byUser");
             let (mut result, _) = super::work::handle_work_request(
                 db, &key, &threads, &params, ask_floor, &chat_tags,
             )?;
@@ -174,6 +193,14 @@ pub fn handle_coordinator_endpoint(
                 // still comes once.
                 if !ordinary {
                     super::work::attach_unpasted_pages(&mut result, db, &key);
+                    if let Ok(items) = super::work::list_work_items(db, &key) {
+                        super::work_requests::attach_unlinked_requests(
+                            &mut result,
+                            db,
+                            &key,
+                            &items,
+                        );
+                    }
                     result["playbookNotice"] = json!(super::playbook::playbook_status_notice(
                         db, repository, &key
                     )?);
@@ -399,6 +426,35 @@ pub fn handle_coordinator_endpoint(
                     ],
                 )
                 .map_err(super::records::sql_error)?;
+            }
+            // A thread started for a Live page puts it on the user's Being built list
+            // (coming_pages.rs): named by `--page`, or found in its brief. A session linked by
+            // `coordinator link` adds one only when `--page` names it.
+            let started = params
+                .get(STARTED_BY_COORDINATOR_KEY)
+                .and_then(Value::as_bool)
+                == Some(true);
+            let page = text(params, "page");
+            if started || page.is_some() {
+                let thread_title = text(params, "title")
+                    .or_else(|| {
+                        repository
+                            .get_session(&thread_key.0, &thread_key.1)
+                            .ok()
+                            .flatten()
+                            .map(|session| session_title_of(&session))
+                    })
+                    .unwrap_or_default();
+                super::coming_pages::note_thread_page(
+                    db,
+                    &coordinator_key,
+                    None,
+                    &thread_key,
+                    &task,
+                    page.as_deref(),
+                    text(params, "pageAsk").as_deref(),
+                    &thread_title,
+                );
             }
             let watching = watch_pending_message(db, &thread_key, params)?;
             Ok(CoordinatorEndpointOutput {

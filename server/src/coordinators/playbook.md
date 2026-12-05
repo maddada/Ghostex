@@ -132,6 +132,13 @@ Threads never publish pages: they report the file's full path. Publish it from y
 with `ghostex show <file>` (`--computer <name>` for a file on another computer). When a thread
 showed a page anyway, its report says Ghostex already published it as yours: paste that block.
 
+**Being built.** A page the user asked for waits on their Inbox's Being built list until it is
+shown. Start its thread with `--page "<page title>" --page-ask "<the user's words>"` (a brief that
+asks for a Live page is listed under the thread's title without them); for a page you write
+yourself, `ghostex coordinator page add "<page title>" --ask "<their words>"`. Showing the page
+takes it off; give its `<title>` that exact title. `ghostex coordinator page drop <id>` takes off
+one that is no longer coming; Restart on a stopped one sends you a message to start it again.
+
 ## Asking the user
 
 **Everything that needs the user is a ping:** an item ask, a `ghostex needs-you add` to-do, or a
@@ -169,10 +176,10 @@ redesign"), including work you do yourself. A thread, a step, a rebuild or a que
 item: attach it to one. W<n> IDs are CLI handles: in questions, pages and replies name the work in
 plain words.
 
-Update the item in the turn something changes: `item add "<line of work>" --thread <ref>`,
+Update the item in the turn something changes: every user message is recorded as a request (`R<n>`; see `item requests`), so link it with `item add "<line of work>" --from R<n> --thread <ref>` (or `item link W<n> --from R<n>`, or `item skip R<n> "<why>"` for chat-only replies). Use
 `item now W<n> "<where it stands>"` (only for work running right now), `item ask` (see above),
-`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild|"something outside">`, `item done W<n> "<the
-one line worth keeping>"`, `item drop W<n>`. Finished work is Done in the turn it is done (reported,
+`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild>` (or `--until YYYY-MM-DD [--every 7d]`; free-text
+waits are refused), `item done W<n> "<what changed>" --landed main|app|release|phone|none` (refused while a thread is active or a PR is open; `"on main"` shows as "in your app after the next rebuild" until rebuilt), `item drop W<n>`. Finished work is Done in the turn it is done (reported,
 on main and, for the desktop, in the user's rebuilt app); never hold it In progress waiting on the
 user. Read chapter `items` for statuses, Later and handovers.
 

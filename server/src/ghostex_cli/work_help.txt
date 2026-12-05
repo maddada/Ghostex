@@ -1,15 +1,20 @@
 Usage:
-  ghostex work list [<W7>] [--all] [--json] [--session <ref>]
-  ghostex work item add "<line of work>" [--now "<line>"] [--later next|held|parked|backlog]
-                        [--thread <session-ref>]... [--link <url|path>] [--release <name>] [--json]
+  ghostex work list [<W7>] [--all] [--search "<words>"] [--json] [--session <ref>]
+  ghostex work item add "<line of work>" [--from <R12|last>]... [--now "<line>"] [--later next|held|parked|backlog]
+                        [--thread <session-ref>]... [--link <url|path>]... [--release <name>] [--json]
+  ghostex work item requests [--all] [--json]
+  ghostex work item skip <R12> "<why>" [--json]
+  ghostex work item link <W7> --from <R12|last>... [--json]
+  ghostex work item transfer <from-coordinator-ref> (<W1>... | --all-open) [--json]
   ghostex work item now <W7> "<where it stands>" [--thread <session-ref>]... [--json]
-  ghostex work item step <W7> "<step>" [--done] [--chore] [--json]
+  ghostex work item step <W7> ("<step>" [--done] [--chore] | --request <R12> [--done | --undone]) [--json]
   ghostex work item ask <W7> "<title>" [--detail "<the rest>"] [--command "<ghostex ...>"]
                         [--answers "A,B" | --answer "A" --answer "B"] [--recommended B]
                         [--free-text] [--holds] [--steps <file|url>] [--tag Q12] [--json]
   ghostex work item ask <W7> (--done <Q12> | --withdraw <Q12>) [--json]
-  ghostex work item wait <W7> --on <W8|Q12|release|ota|rebuild|"words">... [--until <when>] ["<line>"] [--json]
-  ghostex work item done <W7> ["<the one line worth keeping>"] [--json]
+  ghostex work item wait <W7> [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
+  ghostex work item done <W7> "<what changed>" [--landed main|app|release|phone|none]
+                         [--release <name>] [--link <url|path>] [--final] [--force] [--json]
   ghostex work item drop <W7> [--json]
   ghostex work item restore <W7> [--json]
   ghostex work item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]
@@ -47,7 +52,8 @@ then shows Details), one-click answers with --answers and
 answers, or add --free-text for a question answered in words), --holds when
 the work stops until they answer. next-tag prints
 the next free tag and takes it, so no one else gets it. wait says what it waits on: another item, a question, an
-event or words. done finishes it with the one line worth keeping; drop takes
+event or a due date (free-text waits are refused). done finishes it with a summary line and where
+it landed (--landed main|app|release|phone|none, refused while a thread is active or a PR is open); drop takes
 it off (restore brings it back for 7 days).
 --thread names another session working on it (one you lead with ghostex
 agents send); in an ordinary session's Work panel the item lists it by name.

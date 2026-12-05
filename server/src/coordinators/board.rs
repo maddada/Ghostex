@@ -853,7 +853,7 @@ pub fn handle_board_request(
                     .ok_or_else(|| bad("Say which group to move it to."))?;
                 let (status, reason) = group_status(&word)?;
                 if status == "finished" {
-                    work(json!({ "op": "done", "item": name, "text": params.get("note") }))?
+                    work(json!({ "op": "done", "item": name, "text": params.get("note"), "byUser": true }))?
                 } else {
                     work(json!({
                         "op": "edit",
@@ -872,7 +872,7 @@ pub fn handle_board_request(
                 "link": params.get("link"),
                 "release": params.get("release"),
             }))?,
-            "done" => work(json!({ "op": "done", "item": name }))?,
+            "done" => work(json!({ "op": "done", "item": name, "byUser": true }))?,
             "drop" | "restore" | "tag" => work(json!({
                 "op": op,
                 "item": name,

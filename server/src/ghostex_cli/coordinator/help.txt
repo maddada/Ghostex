@@ -19,7 +19,11 @@ USAGE
                               [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
                               [--worktree [--base-branch <branch>]]
                               [--project-id <id> | --path <folder>] [--computer <name>]
-                              [--read-only] [--chrome] [--coordinator <ref>] [--json]
+                              [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--coordinator <ref>] [--json]
+  ghostex coordinator page add "<page title>" [--ask "<the user's words>"] [--json]
+  ghostex coordinator page list [--json]
+  ghostex coordinator page drop <id> [--json]
   ghostex coordinator link <session-ref> [--task <text>] [--coordinator <ref>]
   ghostex coordinator unlink <thread-ref> [--coordinator <ref>] [--json]
   ghostex coordinator rename-self "<title>" [--json]
@@ -34,15 +38,21 @@ USAGE
   ghostex coordinator item add "<line of work>" [--thread <thread-ref>]... [--now "<line>"]
                               [--later next|held|parked|backlog] [--link <url|path>]
                               [--release <name>] [--json]
+  ghostex coordinator item requests [--all] [--json]
+  ghostex coordinator item skip <R12> "<why>" [--json]
+  ghostex coordinator item link <W7> --from <R12|last>... [--json]
+  ghostex coordinator item search "<words>" [--json]
+  ghostex coordinator item transfer <from-coordinator-ref> (<W1>... | --all-open) [--json]
   ghostex coordinator item now <W7> "<where it stands>" [--thread <thread-ref>]... [--json]
-  ghostex coordinator item step <W7> "<step>" [--done] [--chore] [--json]
+  ghostex coordinator item step <W7> ("<step>" [--done] [--chore] | --request <R12> [--done | --undone]) [--json]
   ghostex coordinator item ask <W7> "<title>" --detail "<what and why>" [--command "<ghostex ...>"]
                               [--answers "A,B" | --answer "A" --answer "B"] [--recommended B]
                               [--multiple [--recommended A,B]] [--free-text] [--holds] [--steps <file|url>] [--tag Q12] [--json]
   ghostex coordinator item ask <W7> (--done <Q12> | --withdraw <Q12>) [--json]
-  ghostex coordinator item wait <W7> --on <W8|Q12|release|ota|rebuild|"words">... [--until <when>] ["<line>"] [--json]
+  ghostex coordinator item wait <W7> [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
   ghostex coordinator item delivered <release|ota|rebuild> [<name>] [--json]
-  ghostex coordinator item done <W7> ["<the one line worth keeping>"] [--json]
+  ghostex coordinator item done <W7> "<what changed>" [--landed main|app|release|phone|none]
+                              [--release <name>] [--link <url|path>] [--final] [--force] [--json]
   ghostex coordinator item drop <W7> [--json]
   ghostex coordinator item restore <W7> [--json]
   ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]
@@ -308,6 +318,19 @@ THREADS
   opening the coordinator does: their blue dot clears, while a thread waiting
   on a question or approval keeps its dot.
 
+BEING BUILT
+  The Live pages the user asked for that are not shown yet are listed under
+  "Being built" in the coordinator's Inbox, in the user's words, so they can see
+  what is still coming. A thread's page goes on it when start-thread's brief asks
+  for a Live page (titled after the thread) or with --page "<page title>"
+  (--page-ask "<the user's words>" quotes them; without it the brief's first
+  quoted passage is used). page add puts a page you write yourself on it.
+  A page leaves the list when it is shown: a thread's ghostex show of it, or
+  yours of a page with that exact <title> or whose file its thread's report
+  names. Tell the thread the title, so the shown page matches. If its thread
+  ends before the page is done the row says Stopped, with Restart (asks you to
+  start it again on the same brief) and Drop; page drop <id> takes one off.
+
 WORK ITEMS
   A coordinator tracks each line of work as one work item, named the way the
   user would name it ("iPhone voice calls"), as W<number> (never reused). A
@@ -340,7 +363,8 @@ WORK ITEMS
     Waiting    on another item, a question, an event (release, ota,
                rebuild) or something outside
     Later      nobody is on it yet (next, held for a release, parked, backlog)
-    Finished   done; today's show, older ones leave after 14 days
+    Finished   done; today's show, older ones compact into a searchable
+               one-line archive after 14 days (`item list --search`, `item restore`)
   Ghostex works the status out: a working thread makes its item In progress, a
   thread waiting on a question or approval makes it Needs you, and a wait on
   another item, a question (an ask, or a tag a page or form asked in the
@@ -409,9 +433,14 @@ WORK ITEMS
   item), Q12 (an open ask, to-do, chat form/page question, or active published
   Live page; tags never sent or already settled are refused), release (the next
   release of this project), ota (the next phone update), rebuild (the next
-  rebuild or update of Ghostex on this computer) or words for something
-  outside (never the user: that is an ask), with --until for when it's
-  expected; repeat --on for each thing. ghostex show refuses pages whose
+  rebuild or update of Ghostex on this computer), or a due date (--until
+  YYYY-MM-DD, with optional --every 7d|1w|14d|30d|daily|weekly|monthly for
+  repeating chores); plain free-text waits like "after 12.9.0" are refused.
+  repeat --on for each thing. A question wait unanswered for 24 hours moves to
+  Needs you. Due dates fire on the day (listed first in item list --check), and
+  item done re-arms a repeating chore to its next due date (pass --final to stop
+  repeating). Dropped items clear their waits and never return as delivered.
+  ghostex show refuses pages whose
   question tags collide with another ask, to-do, or open/settled page or form
   (republishing the same unanswered file keeps working), and puts any unpasted
   published page into Needs you automatically.
@@ -420,9 +449,17 @@ WORK ITEMS
   flow runs `item delivered release v11.7.1` (it can't be seen from here).
   The item then comes back as delivered: check it shipped and finish it.
   delivered records that an event happened now, for every coordinator of this
-  project, and lists the items it delivered. done finishes it with the one line worth keeping; its open
-  questions and tasks for the user stay under Needs you until they answer or
-  mark them done, or you withdraw them. drop takes it off with everything it asks
+  project, and lists the items it delivered (for rebuild, also any `--landed main`
+  items now in your app). done requires a summary line and where the change landed
+  (`--landed main|app|release|phone|none`, or inferred from phrases like "on main",
+  "in your app", "in release v12.9", "on the phone", or "no code change"); it refuses
+  while an attached thread is still working/waiting or a linked PR is open/draft
+  (pass --force to override), and `item edit --status finished` directs to `item done`.
+  Items finished on `main` show as "in your app after the next rebuild" until rebuilt.
+  Re-running done on an already-finished item is idempotent, and a follow-up thread
+  that becomes active after done resurfaces the item as In progress (flagged in
+  `item list --check`). Its open questions and tasks for the user stay under Needs you
+  until they answer or mark them done, or you withdraw them. drop takes it off with everything it asks
   (restore brings it back for 7 days). edit renames it, attaches or detaches threads, or sets its status
   (needs-you, blocked, moving, waiting, later, next, held, parked, backlog,
   finished). list prints the items by status with their asks, waits and
