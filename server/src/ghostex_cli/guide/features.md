@@ -8266,8 +8266,9 @@ When an agent needs a password, an API key or a token from you, it asks in a
 private card above the chat box instead of in the chat: the card says what it
 needs and why, and has a hidden field with Save privately and Decline. What you
 type never shows in the chat, the transcript or the agent's context: Ghostex
-writes it to a private file that only that agent's commands can read, and
-deletes the file after 24 hours. This works for every agent Ghostex runs
+writes it to a private file that only that agent's commands can read. The
+card's Keep menu sets how long that file is kept: No expiry (the default), 1
+week or 1 month. This works for every agent Ghostex runs
 (Claude, Codex, OpenCode and the rest), in the chat on the computer and on the
 phone, and covers a sudo password too. The card closes on its own when the
 agent stops waiting (10 minutes unless it asked for longer). Once saved, its
