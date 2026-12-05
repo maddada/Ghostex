@@ -175,6 +175,18 @@ impl GhostexGpuiApp {
                     })
                     .detach();
                 }
+                QuickAccessEffect::RepublishAfter { delay_ms } => {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(delay_ms))
+                            .await;
+                        let _ = this.update(cx, |app, cx| {
+                            let effects = app.quick_access.controller.store_changed();
+                            app.perform_quick_access_effects(effects, cx);
+                        });
+                    })
+                    .detach();
+                }
             }
         }
     }

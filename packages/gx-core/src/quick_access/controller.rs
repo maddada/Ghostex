@@ -84,6 +84,9 @@ pub enum QuickAccessEffect {
     /// Call [`QuickAccessController::sessions_timer_fired`] with this token after the delay. A newer
     /// token replaces an older one; a stale one does nothing.
     ScheduleSessionsRequest { token: u64, delay_ms: u64 },
+    /// Call [`QuickAccessController::store_changed`] after the delay, so a Commands row armed by
+    /// its first press (`armed_command`) reads its own label again once its wait is over.
+    RepublishAfter { delay_ms: u64 },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -124,6 +127,9 @@ pub struct QuickAccessController {
     prompt_request_ids: PromptRequestIds,
     pending_tag_application: Option<(String, Option<String>)>,
     request_counter: u64,
+    /// The Commands row (its key) that took its first press and reads "Are you sure?", and when
+    /// (epoch ms; crate::confirm_in_place, CDXC:ContextMenus 2026-12-06 in commands.rs).
+    pub(crate) armed_command: Option<(String, i64)>,
 }
 
 /// The borrowed context every entry point is given.
@@ -163,6 +169,7 @@ impl QuickAccessController {
             prompt_request_ids: PromptRequestIds::default(),
             pending_tag_application: None,
             request_counter: 0,
+            armed_command: None,
         }
     }
 
@@ -182,6 +189,7 @@ impl QuickAccessController {
 
     pub(crate) fn close(&mut self, effects: &mut Vec<QuickAccessEffect>) {
         self.open = false;
+        self.armed_command = None;
         effects.push(QuickAccessEffect::Update(QuickAccessUpdate::Close));
     }
 
@@ -529,6 +537,7 @@ impl QuickAccessController {
                     return effects;
                 };
                 self.open = true;
+                self.armed_command = None;
                 self.tab = tab;
                 self.query = command["query"].as_str().unwrap_or("").to_string();
                 self.query_revision += 1;
@@ -586,6 +595,7 @@ impl QuickAccessController {
             }
             "closed" => {
                 self.open = false;
+                self.armed_command = None;
                 self.menu_row_key = None;
                 self.menu_prompt_key = None;
                 return effects;
@@ -599,6 +609,7 @@ impl QuickAccessController {
                     return effects;
                 };
                 if self.tab != tab {
+                    self.armed_command = None;
                     self.tab = tab;
                     self.query.clear();
                     self.query_revision += 1;
@@ -607,7 +618,11 @@ impl QuickAccessController {
                 }
             }
             "query" => {
-                self.query = str_field("query");
+                let query = str_field("query");
+                if query != self.query {
+                    self.armed_command = None;
+                }
+                self.query = query;
                 self.selected_key.clear();
                 if self.tab == QuickAccessTab::RecentSessions {
                     self.schedule_sessions_request(false, &mut effects);
@@ -617,6 +632,13 @@ impl QuickAccessController {
             }
             "select" => {
                 self.selected_key = str_field("key");
+                if self
+                    .armed_command
+                    .as_ref()
+                    .is_some_and(|(armed, _)| *armed != self.selected_key)
+                {
+                    self.armed_command = None;
+                }
                 self.selection_seq = command["seq"].as_u64().unwrap_or(0);
             }
             "activate" => {
