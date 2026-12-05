@@ -179,6 +179,13 @@ pub(super) async fn route_sessions_http(
                 );
                 let project_id = value_text(&session, "projectId")?;
                 let session_id = value_text(&session, "sessionId")?;
+                if crate::session_chat_opencode::queue_start_model(db, &project, &session) {
+                    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                        &state,
+                        &project_id,
+                        &session_id,
+                    );
+                }
                 let saved_standing_role = if let Some(role) = standing_role.as_deref() {
                     Some(
                         crate::agents::standing_role::write_standing_role(

@@ -682,6 +682,9 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_primary_agent_launcher_id: Option<String>,
     /// The open native GPUI app modal, if any; see app/native_app_modal_lifecycle.rs.
     pub(crate) native_app_modal: Option<NativeAppModal>,
+    /// The Settings window, in a slot of its own: opening another modal never closes it
+    /// (CDXC:Settings 2026-12-05 in app/window/settings_modal/shell.rs).
+    pub(crate) settings_window: Option<NativeAppModal>,
     /// Ghostex pages put aside, still running, oldest first; see app/visual_page_hidden.rs.
     pub(crate) hidden_visual_pages: Vec<crate::app::visual_page_hidden::HiddenVisualPage>,
     /// The native Automate view, created the first time the view panel shows Automate; see app/native_automate/.

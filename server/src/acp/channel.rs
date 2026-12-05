@@ -1553,7 +1553,8 @@ pub(crate) async fn switch_to_cli(
                 crate::agent_model_pins::SESSION_PIN_KEY.to_string(),
                 Value::Object(pin_json),
             );
-            if fam != "hermes" {
+            // OpenCode's terminal app takes no model option (its conversation keeps the model).
+            if fam != "hermes" && fam != "opencode" {
                 if let Some(existing_cmd) = runtime_settings
                     .get("agentCommand")
                     .and_then(Value::as_str)

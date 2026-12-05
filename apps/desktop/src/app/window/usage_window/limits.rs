@@ -20,15 +20,11 @@ use crate::app::helpers::titlebar_svg_icon;
 const COLUMNS: u16 = 3;
 
 impl UsageWindowRoot {
-    /// The Limits view: every account the sidebar's usage strip shows, on every computer.
+    /// The Limits view: every account the sidebar's usage strip shows, once across every
+    /// computer (limits_accounts.rs).
     pub(super) fn render_limits(&self, p: Ink, cx: &mut Context<Self>) -> AnyElement {
-        let mut seen = std::collections::BTreeSet::new();
-        let accounts: Vec<Value> = self
-            .accounts
-            .iter()
-            .filter(|a| seen.insert(text(a, "titlebarKey").to_string()))
-            .cloned()
-            .collect();
+        let now = chrono::Utc::now().timestamp_millis();
+        let accounts = super::limits_accounts::limits_accounts(&self.accounts, now);
         if accounts.is_empty() {
             use crate::app::window::native_modal_kit::{
                 NoticeAction, NoticeCard, NoticeColors, bind_press,
@@ -59,7 +55,6 @@ impl UsageWindowRoot {
                 )
                 .into_any_element();
         }
-        let now = chrono::Utc::now().timestamp_millis();
         div()
             .mt(px(14.0))
             .grid()
@@ -87,7 +82,10 @@ impl UsageWindowRoot {
         if !plan.is_empty() {
             sub = format!("{sub} · {plan}");
         }
-        if !matches!(machine, "" | "local") {
+        // An account on several computers is one card and names none of them.
+        if !matches!(machine, "" | "local")
+            && account[super::limits_accounts::ON_COMPUTERS].as_u64() <= Some(1)
+        {
             sub = format!(
                 "{sub} · {}",
                 crate::app::titlebar::account_usage::machine_label(machine)

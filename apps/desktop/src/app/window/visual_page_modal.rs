@@ -478,6 +478,28 @@ impl GpuiVisualPageModalWindow {
                             .detach();
                         return;
                     }
+                    /*
+                    CDXC:ContextMenus 2026-12-05 WHY:
+                    User: "when i right click on an image inside the live page pop up and click on copy image that doesn't work ... make sure all copy actions in menu work in the live page pop up". The menu's Copy image, Copy link address and Copy image address rows hand what they copy to the page's owner (`run_browser_context_menu_command` in cef/shell/browser_handlers.rs), and this window dropped it, so they did nothing while the picture's own copy button, which copies inside the page, worked. It goes on the clipboard here the way every Browser page's does.
+                    */
+                    cef::BrowserPageMetadataEvent::CopyToClipboard(item) => {
+                        let async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                async_cx.update(|cx| gpui_copy_to_clipboard(item, cx));
+                            })
+                            .detach();
+                        return;
+                    }
+                    cef::BrowserPageMetadataEvent::CopyFailed(message) => {
+                        let async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                async_cx.update(|cx| gpui_copy_failed_feedback(message, cx));
+                            })
+                            .detach();
+                        return;
+                    }
                     _ => return,
                 };
                 let modal = modal.clone();
@@ -651,56 +673,14 @@ impl GpuiVisualPageModalWindow {
     /// CDXC:SessionChat 2026-11-19 WHY:
     /// User: "im not able to close the inline html that's on top of ghostex pls fix". A window hidden while it was still settling (a click away right after a drag or a minimise) was shown again by the move back: Windows' move (`set_window_frame`) shows the window it moves. The app still counted the page as hidden, so its ×, – and ⋯ were ignored (`handle_gpui_visual_page_modal_command` acts only for the shown page) and it stayed over Ghostex until a restart. A hidden window is neither kept nor moved back; only the app shows it again (`show_hidden_visual_page`).
     fn keep_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A minimised window (Windows) reports where Windows parks it, far off every display;
-        // keeping that or "putting it back" would move the window it is restored to.
-        if self.hidden || minimized(window) {
+        if self.hidden {
             return;
         }
-        let frame = frame::shared_frame(window);
-        let Some(main) = main_window_frame(cx) else {
-            return;
-        };
-        if !frame::keep(main, frame) {
-            return;
+        if let Some(save) =
+            frame::keep_moved_frame(&frame::PAGE_WINDOW, window, cx, |this: &Self| !this.hidden)
+        {
+            self._frame_save = Some(save);
         }
-        self._frame_save = Some(cx.spawn_in(window, async move |this, cx| {
-            // Still while the button is held is a pause in the drag, not its end.
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(500))
-                    .await;
-                if !crate::app::ghostex_capture::platform::primary_mouse_button_down() {
-                    break;
-                }
-            }
-            let back = this
-                .update_in(cx, |this, window, cx| {
-                    if this.hidden || minimized(window) {
-                        return None;
-                    }
-                    let main = main_window_frame(cx)?;
-                    let native = crate::app::helpers::cef_parent_native_view(window).ok()?;
-                    // Left on another display, it is a window of its own there and stays
-                    // (CDXC:SessionChat 2026-12-01 in frame.rs).
-                    let held_by_main =
-                        crate::app::ghostex_capture::platform::has_parent(native as usize);
-                    let to = frame::settle(
-                        main,
-                        frame::shared_frame(window),
-                        &frame::Screens::now(main, held_by_main, cx),
-                    )?;
-                    Some((native as usize, to, window.scale_factor()))
-                })
-                .ok()
-                .flatten();
-            // Moved outside any update: AppKit reports the new frame to GPUI synchronously, and
-            // GPUI drops that report while the app is borrowed. The move is seen and kept as any
-            // other move is.
-            if let Some((native, to, scale)) = back {
-                crate::app::ghostex_capture::platform::set_window_frame(native, to, scale);
-            }
-            frame::save();
-        }));
     }
 
     /// A click away hides the window (CDXC:SessionChat 2026-11-11 DECISION above), unless the Keep
@@ -1080,25 +1060,11 @@ impl Render for GpuiVisualPageModalWindow {
     }
 }
 
-/// Whether the page window is minimised (only Windows minimises it on its own).
-fn minimized(window: &Window) -> bool {
-    cef_parent_native_view(window).is_ok_and(|native| {
-        crate::app::ghostex_capture::platform::window_minimized(native as usize)
-    })
-}
-
-/// The main window's frame in the space all displays share (`frame::shared_frame`).
-fn main_window_frame(cx: &mut App) -> Option<gpui::Bounds<gpui::Pixels>> {
-    crate::app::helpers::main_window_handle(cx)?
-        .update(cx, |_, window, _| frame::shared_frame(window))
-        .ok()
-}
-
 impl Drop for GpuiVisualPageModalWindow {
     /// A window closed right after it was moved or resized still leaves its frame for the next one.
     fn drop(&mut self) {
         if self._frame_save.take().is_some() {
-            frame::save();
+            frame::PAGE_WINDOW.save();
         }
     }
 }

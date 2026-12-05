@@ -369,8 +369,9 @@ pub(crate) fn window_art_floating_frost() -> Option<(FrostedArt, gpui::Hsla)> {
 
 /// A dark, blurred glass backdrop for a surface over the artwork, rounded by `radius`: the frosted
 /// artwork lined up with the original, its dimming, black smoke (dark mode) and the work area
-/// colour over it. `None` without an artwork. Put it first in the surface (`relative`). The floating
-/// sidebar card and Settings use it; the chat box no longer does (CDXC:SessionChat 2026-11-25 below).
+/// colour over it. `None` without an ASCII or Dither artwork. Put it first in the surface
+/// (`relative`). The floating sidebar card uses it (Settings takes [`art_window_glass_backdrop`]);
+/// the chat box no longer does (CDXC:SessionChat 2026-11-25 below).
 ///
 /// CDXC:SessionChat 2026-11-25 DECISION:
 /// User, after PR 757: "pls revert the chat box to look similar to the inbox above it: 1- wider pills bar that doesn't end before end of the chat box itself 2- bg color. also please make the scrolling in the chat transcript not bring the chat transcript behind my inbox and chat box (like we used to have before i merged this from jay)". The chat box's frosted glass, its pills tray and its floating over the transcript are gone (native_chat/composer.rs, render.rs); the box has its own solid fill with the pills along its top again, and the transcript ends above the Inbox and the box. This backdrop stays for the sidebar card and Settings.
@@ -383,29 +384,57 @@ pub(crate) fn frosted_glass_backdrop(
 ) -> Option<AnyElement> {
     let frost = window_art_frosted()?;
     let base = crate::app::helpers::workspace_background_color().opacity(1.0);
+    Some(dark_frost(frost, base, radii, light))
+}
+
+/// [`frosted_glass_backdrop`] for a window of its own laid over the artwork (Settings, GBot
+/// Settings, the theme editor), in every artwork style, Picture included: the frosted artwork, the
+/// dimming the main window lays over the artwork itself (black or white for a Picture, the theme's
+/// colour for ASCII and Dither), black smoke (dark mode) and the work area colour. `None` without
+/// an artwork or while it loads.
+pub(crate) fn art_window_glass_backdrop(
+    radii: gpui::Corners<gpui::Pixels>,
+    light: bool,
+) -> Option<AnyElement> {
+    let (frost, wash) = window_art_floating_frost()?;
+    Some(dark_frost(frost, wash, radii, light))
+}
+
+/// Whether [`art_window_glass_backdrop`] draws now.
+pub(crate) fn art_window_glass_ready() -> bool {
+    window_art_floating_frost().is_some()
+}
+
+/// The frosted artwork filling the surface it is the first child of, lined up with the artwork,
+/// under its dimming toward `wash`, black smoke (dark mode) and the work area colour.
+fn dark_frost(
+    frost: FrostedArt,
+    wash: gpui::Hsla,
+    radii: gpui::Corners<gpui::Pixels>,
+    light: bool,
+) -> AnyElement {
+    let base = crate::app::helpers::workspace_background_color().opacity(1.0);
     let smoke = gpui::black().opacity(if light { 0.0 } else { 0.6 });
     let tint = base.opacity(0.6);
-    Some(
-        gpui::canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let whole = gpui::Bounds {
-                    origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
-                    size: window.viewport_size(),
-                };
-                let placed = ObjectFit::Cover.get_bounds(whole, frost.image.size(0));
-                let _ = window.paint_image(bounds, placed, radii, frost.image.clone(), 0, false);
-                for fill in [base.opacity(frost.dim), smoke, tint] {
-                    window.paint_quad(gpui::fill(bounds, fill).corner_radii(radii));
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .into_any_element(),
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let whole = gpui::Bounds {
+                origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+                size: window.viewport_size(),
+            };
+            let placed = ObjectFit::Cover.get_bounds(whole, frost.image.size(0));
+            let _ = window.paint_image(bounds, placed, radii, frost.image.clone(), 0, false);
+            for fill in [wash.opacity(frost.dim), smoke, tint] {
+                window.paint_quad(gpui::fill(bounds, fill).corner_radii(radii));
+            }
+        },
     )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
 }
 
 /// The artwork's bytes from gxserver, which downloads it the first time (server/src/theme/art.rs):

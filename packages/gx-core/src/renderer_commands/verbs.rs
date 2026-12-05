@@ -571,6 +571,15 @@ pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
                         && matches!(mode.as_str(), Some("agent-cli" | "non-cli"))
                 })
         }
+        Value::Object(efforts) if key == "agentDefaultEfforts" => {
+            efforts.len() <= SETTINGS_PATCH_MAX_AGENT_OVERRIDES
+                && efforts.iter().all(|(family, effort)| {
+                    !family.trim().is_empty()
+                        && effort
+                            .as_str()
+                            .is_some_and(|value| !value.trim().is_empty() && value.len() <= 64)
+                })
+        }
         Value::Object(models) if key == "agentDefaultModels" => {
             models.len() <= SETTINGS_PATCH_MAX_AGENT_OVERRIDES
                 && models.iter().all(|(family, model)| {

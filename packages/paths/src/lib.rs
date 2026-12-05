@@ -159,6 +159,14 @@ impl GhostexPaths {
             .join("default-theme-accent-2026-11-24-migrated")
     }
 
+    /// Written once the built-in themes' old solid Your messages and Chat box fills have moved to
+    /// the see-through ones in an existing settings file (`migrate_see_through_chat_fills_once` in
+    /// the desktop app).
+    pub fn see_through_chat_fills_marker_file(&self) -> PathBuf {
+        self.state_dir
+            .join("see-through-chat-fills-2026-12-05-migrated")
+    }
+
     /// Written once an existing settings file has been split into the Dark and Light setups
     /// (`split_setups_once` in the desktop app).
     pub fn theme_setups_split_marker_file(&self) -> PathBuf {

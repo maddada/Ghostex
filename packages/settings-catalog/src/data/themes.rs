@@ -17,16 +17,20 @@ use crate::theme_roles::THEME_ROLES;
 use crate::Platform;
 
 /// The clean fills every theme takes for the colours it does not set itself (`fill_roles`): faint
-/// borders and dividers, opaque card, control, menu and chat box fills a small step off the window
-/// colour, and quiet hover and selection washes (PR 757's clean look).
+/// borders and dividers, opaque card, control and menu fills a small step off the window colour,
+/// see-through Your messages and Chat box fills, and quiet hover and selection washes (PR 757's
+/// clean look).
+///
+/// CDXC:Theming 2026-12-05 DECISION:
+/// User, of their own message and the chat box drawn solid over a built-in theme's artwork: "why 0 transparency for the messages here when i'm using the built in themes. also same for the chat box and inbox 0 transparency for it please fix these i want nice transparency please." Every built-in theme's Your messages and Chat box (which the Inbox card above it takes) are see-through: 45% opaque in dark mode and 60% in light mode, each a step further off the window colour than before so it still stands apart from the chat (dark base+10% and base+5%, light base+7%); Default's are 45% in dark mode and its cream bubble 60% in light mode (`themeRoles` in defaults.rs). Picked from screenshots over Inkstone, Aurora Fjord and Morning Tide: the work area tint already sits between the artwork and the text, so at these values the artwork shows through and text stays clearly readable, where 60% in dark mode still looked solid. A colour the user set keeps its own opacity. Supersedes the solid fills of the 2026-11-25 clean pass for these two colours.
 const CLEAN_THEME_FILLS: &[(&str, &[(&str, &str)])] = &[
     (
         "dark",
         &[
             ("border", "8%"),
             ("divider", "6%"),
-            ("userMessage", "base+6%"),
-            ("chatBox", "base+3%"),
+            ("userMessage", "base+10%/45%"),
+            ("chatBox", "base+5%/45%"),
             ("surface", "base+3%"),
             ("control", "base+5%"),
             ("menu", "base+4%"),
@@ -39,8 +43,8 @@ const CLEAN_THEME_FILLS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("border", "9%"),
             ("divider", "7%"),
-            ("userMessage", "base+4%"),
-            ("chatBox", "base-60%"),
+            ("userMessage", "base+7%/60%"),
+            ("chatBox", "base-60%/60%"),
             ("surface", "base-60%"),
             ("control", "base+3%"),
             ("menu", "base-60%"),
