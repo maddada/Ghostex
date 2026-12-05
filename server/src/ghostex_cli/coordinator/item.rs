@@ -113,6 +113,7 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     for (key, flag) in [
         ("link", "link"),
         ("release", "release"),
+        ("landed", "landed"),
         ("title", "title"),
         ("status", "status"),
         ("until", "until"),
@@ -221,9 +222,11 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                 }
             );
             let items = answer["items"].as_array().cloned().unwrap_or_default();
-            if items.is_empty() {
+            let rebuilt = answer["rebuilt"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() && rebuilt.is_empty() {
                 println!("No item of this coordinator was waiting on it.");
-            } else {
+            }
+            if !items.is_empty() {
                 println!("Delivered now ({}):", items.len());
                 for item in &items {
                     println!(
@@ -232,7 +235,17 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                         agents::text(item, "title")
                     );
                 }
-                println!("Check each is in what shipped and finish it: ghostex coordinator item done <W> \"<what was done; where it shipped>\".");
+                println!("Check each is in what shipped and finish it: ghostex coordinator item done <W> \"<what was done>\" --landed app|release|phone.");
+            }
+            if !rebuilt.is_empty() {
+                println!("Now in your app after rebuild ({}):", rebuilt.len());
+                for item in &rebuilt {
+                    println!(
+                        "  {}  {}",
+                        agents::text(item, "ref"),
+                        agents::text(item, "title")
+                    );
+                }
             }
             return Ok(());
         }
@@ -348,6 +361,10 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     if final_done {
                         params.insert("final".into(), json!(true));
                     }
+                    let force = switch(parsed, "force", &mut words);
+                    if force {
+                        params.insert("force".into(), json!(true));
+                    }
                     let line = words.get(1).cloned().or(line);
                     if let Some(line) = line {
                         params.insert("text".into(), json!(line));
@@ -423,6 +440,24 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             println!("  {}", one_line(&item));
         }
         "settle" => println!("{name}: ask settled. {}", one_line(&item)),
+        "done" if item["alreadyDone"] == true => {
+            let when = local_time(agents::text(&item, "finishedAt"));
+            let landed = agents::text(&item, "landedLabel");
+            let now_line = agents::text(&item, "now");
+            println!(
+                "{name} was already done on {when}{}{}",
+                if landed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({landed})")
+                },
+                if now_line.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {now_line}")
+                }
+            );
+        }
         "done" if !agents::text(&item, "rearmedUntil").is_empty() => {
             println!(
                 "{name} occurrence done; next due {} (every {}). Pass --final to end the repeat.",
@@ -492,6 +527,10 @@ fn one_line(item: &Value) -> String {
     if !owner.is_empty() {
         parts.push(owner);
     }
+    let landed = agents::text(item, "landedLabel");
+    if !landed.is_empty() {
+        parts.push(landed.to_string());
+    }
     let total = item["steps"]["total"].as_u64().unwrap_or(0);
     if total > 0 {
         parts.push(format!(
@@ -541,6 +580,10 @@ fn print_item(item: &Value, full: bool) {
     let flag = agents::text(item, "flag");
     if !flag.is_empty() {
         tags.push(flag.to_string());
+    }
+    let landed = agents::text(item, "landedLabel");
+    if !landed.is_empty() {
+        tags.push(landed.to_string());
     }
     if item["untested"] == true {
         tags.push("untested".to_string());
@@ -645,6 +688,10 @@ fn print_item(item: &Value, full: bool) {
     let delivered = agents::text(item, "delivered");
     if !delivered.is_empty() {
         println!("      delivered ({delivered}): check it shipped and finish it");
+    }
+    let reopened = agents::text(item, "reopenedByThread");
+    if !reopened.is_empty() {
+        println!("      marked done, but thread active again: {reopened}");
     }
     let escalated = agents::text(item, "escalatedAsk");
     if !escalated.is_empty() {

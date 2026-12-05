@@ -206,8 +206,14 @@ what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has ever
   `item list --check`); `--every 7d` (or `daily`, `weekly`, `14d`, `monthly`) re-arms automatically
   when `item done` runs (`--final` ends the repeat). After a release or phone update,
   `item delivered release v<x>` (or `ota`) brings back the items it delivered: check each and finish it.
-- `item done W<n> "<the one line worth keeping>"`: its open asks stay under Needs you until answered
-  or withdrawn. Asking on a finished item moves it back to Needs you.
+- `item done W<n> "<what changed>" --landed main|app|release|phone|none`: requires a summary line and
+  where it landed (`--landed`, or stated in the line as `"on main"`, `"in your app"`, `"in release v..."`,
+  `"on the phone"`, `"no code change"`). Refused while an attached thread is still active or a linked PR
+  is open/draft (`--force` overrides). Items marked `--landed main` show as `"in your app after the next
+  rebuild"` until Ghostex is rebuilt (or `item delivered rebuild` runs). Running `item done` twice on an
+  already-finished item is safe (returns `alreadyDone`). Open asks stay under Needs you until answered or
+  withdrawn, and if a thread works on a finished item again it resurfaces as In progress and flags in
+  `item list --check`. Asking on a finished item moves it back to Needs you.
 - `item drop W<n>` for abandoned work (withdraws its asks); `item edit W<n> --status parked` for work
   set aside (Later).
 
