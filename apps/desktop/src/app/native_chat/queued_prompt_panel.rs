@@ -61,7 +61,15 @@ impl NativeChatView {
             words if words.is_empty() => text(&row, "text"),
             words => words,
         };
-        let images: Vec<Value> = row["images"].as_array().cloned().unwrap_or_default();
+        // The words marked as a sent prompt's bubble is, so a picture written into them draws as
+        // its thumbnail (gx-chat-core `queue_row_detail_markdown`); the tiles are the pictures
+        // they do not already draw.
+        let marked = text(&row, "detailMarkdown");
+        let images: Vec<Value> = if marked.is_empty() {
+            row["images"].as_array().cloned().unwrap_or_default()
+        } else {
+            row["detailImages"].as_array().cloned().unwrap_or_default()
+        };
         // Where the message stands, where the to-do panel shows its age.
         let status = if row["state"] == "failed" {
             "Not sent".to_string()
@@ -112,7 +120,18 @@ impl NativeChatView {
             .gap(px(10.0 * s))
             .text_size(px(PROSE_SIZE * s))
             .line_height(px(PROSE_LINE_HEIGHT * s));
-        if !words.trim().is_empty() {
+        if !marked.is_empty() {
+            // In the panel's quieter colour, as its plain words were.
+            let mut toned = p.clone();
+            toned.prose = p.card_muted;
+            column = column.child(self.prompt_markdown(
+                format!("queued-prompt:{prompt_id}"),
+                marked,
+                &row["detailReferences"],
+                &toned,
+                cx,
+            ));
+        } else if !words.trim().is_empty() {
             column = column.child(self.ask_markdown(
                 &format!("queued-prompt:{prompt_id}"),
                 &words,
