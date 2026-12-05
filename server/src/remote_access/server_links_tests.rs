@@ -2,13 +2,20 @@
 //! Ghostex app (its owner session) or a paired phone, from a card that words the ask as a link.
 //! An Approve from a terminal (the token file the `ghostex` CLI and agents read), an agent's own
 //! session token, another computer or anything else is refused. The desktop card's keyboard
-//! (CDXC:AppModal 2026-12-03 in apps/desktop/src/app/window/notice_modal.rs) sends the same
+//! (CDXC:AppModal 2026-12-06 in apps/desktop/src/app/window/notice_modal.rs) sends the same
 //! approval as a click, so it lands in the first group and changes nothing here.
 
 use super::*;
 use crate::security::{ActionRequest, ApprovalStore, Principal, SessionRole};
 use ghostex_gx_protocol::approval::{
     ApprovalRequest, ApprovalRequester, SensitiveAction, UNDERSTANDS_SERVER_LINK,
+};
+
+/// This computer, with an owner, asked by m7-arch.
+const SIDES: LinkSides<'static> = LinkSides {
+    here: "M7-Desktop",
+    asking: "m7-arch",
+    here_has_owner: true,
 };
 
 const NOW: u64 = 1_000_000;
@@ -52,7 +59,7 @@ fn the_app_and_a_paired_phone_let_a_link_in() {
         },
     ] {
         assert_eq!(
-            link_approval(&approved_by(&by, &[UNDERSTANDS_SERVER_LINK])),
+            link_approval(&approved_by(&by, &[UNDERSTANDS_SERVER_LINK]), &SIDES),
             Ok(()),
             "{by:?}"
         );
@@ -81,9 +88,9 @@ fn a_terminal_an_agent_or_another_computer_never_does() {
         },
         Principal::Anonymous,
     ] {
-        let verdict = link_approval(&approved_by(&by, &[UNDERSTANDS_SERVER_LINK]));
+        let verdict = link_approval(&approved_by(&by, &[UNDERSTANDS_SERVER_LINK]), &SIDES);
         assert!(
-            verdict.is_err_and(|why| why.starts_with("It was approved in a terminal")),
+            verdict.is_err_and(|why| why.starts_with("It was approved in M7-Desktop's terminal")),
             "{by:?} must not let a link in"
         );
     }
@@ -94,5 +101,5 @@ fn an_app_that_shows_it_as_a_plain_connection_does_not_either() {
     let owner = Principal::Owner {
         device_id: "dev_mac".to_string(),
     };
-    assert!(link_approval(&approved_by(&owner, &[])).is_err());
+    assert!(link_approval(&approved_by(&owner, &[]), &SIDES).is_err());
 }
