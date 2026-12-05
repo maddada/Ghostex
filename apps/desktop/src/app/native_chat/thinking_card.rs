@@ -218,7 +218,7 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-11-24 DECISION: User (Q4839 A, Q4840 "working only", Q4841 "build"):
     /// "when thought is collapsed just show single line truncated. when i expand fade out that line
     /// that's truncated and show full thoughts inside the card below the header". Inside an opened
-    /// Working line, collapsed shows the 44px card header (brain tile, title, one truncated preview
+    /// Working line, collapsed shows the one-line card header (brain tile, title, one truncated preview
     /// line, and "N tool calls" pill on the right); expanding fades out that truncated preview line
     /// with the disclosure motion and reveals the full wrapped thought inside the card below the
     /// header hairline, followed by its tool calls when present. Phone matches (`BoxedThinkingCard`
@@ -349,12 +349,10 @@ impl NativeChatView {
                 None
             };
             let card_body = div()
-                .w_full()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .border_t_1()
-                .border_color(shape.hairline(p))
+                .map(|body| shape.open_body(body, p))
                 .child(thought)
                 .children(tool_rows)
                 .into_any_element();

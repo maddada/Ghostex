@@ -190,7 +190,6 @@ impl NativeChatView {
         let key = format!("autopilot-run:{id}");
         let expanded = self.expanded.contains(&key);
         let motion = self.disclosure_frame(&key, expanded, cx);
-        let hairline = p.foreground.opacity(if p.light { 0.08 } else { 0.05 });
         let rows: Vec<Value> = card["rows"].as_array().cloned().unwrap_or_default();
         // One action wears its own glyph; a run of them the plane.
         let glyph = match rows.as_slice() {
@@ -323,8 +322,7 @@ impl NativeChatView {
                 })
                 .collect::<Vec<_>>();
             let body = div()
-                .border_t_1()
-                .border_color(hairline)
+                .map(|body| shape.open_body(body, p))
                 .px(px(12.0 * s))
                 .pt(px(10.0 * s))
                 .pb(px(10.0 * s))
