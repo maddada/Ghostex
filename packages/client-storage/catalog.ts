@@ -656,6 +656,14 @@ export const storageCatalog = Object.freeze({
     'ghostex.work.groupBy',
     enumCodec(['none', 'status', 'repo', 'project', 'assignee', 'type', 'pullRequest', 'updated'])
   ),
+  usageLastAnswer: define(
+    'usageLastAnswer',
+    "Usage's last figures per computer",
+    desktop + 'src/app/window/usage_window/saved.rs',
+    'ghostex.usage.lastAnswer.',
+    objectCodec,
+    { ...cache, maxEntries: 64 }
+  ),
 } as const);
 
 export type StoreId = keyof typeof storageCatalog;

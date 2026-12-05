@@ -399,6 +399,12 @@ pub const CATALOG: &[CatalogStore] = &[
     ),
     store("agentationModes", "agentation-", true, Local),
     store("workGroupBy", "ghostex.work.groupBy", false, Local),
+    cache_store(
+        "usageLastAnswer",
+        "ghostex.usage.lastAnswer.",
+        true,
+        Records,
+    ),
 ];
 
 /// `definitionForKey`: the first definition that owns `key`.

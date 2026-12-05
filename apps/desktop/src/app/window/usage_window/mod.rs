@@ -31,8 +31,9 @@
 mod data;
 mod limits;
 mod render;
+mod saved;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, WeakEntity, Window};
@@ -42,7 +43,15 @@ use serde_json::{Value, json};
 use crate::GhostexGpuiApp;
 use crate::app::claude_web::TakeoverPage;
 use crate::app::helpers::{gpui_gxserver_rpc_result, gpui_remote_gxserver_rpc_result};
-use data::{Breakdown, Computer, ComputerState, Metric, Period};
+use data::{Breakdown, Computer, ComputerState, Metric, Period, Phase, Saved};
+
+/// A Computers card row's Update button for a computer whose Ghostex is too old to count: its
+/// label, the `remoteAppUpdate` op it sends, and whether an update or a check runs there now.
+pub(crate) struct UpdateButton {
+    pub label: String,
+    pub op: &'static str,
+    pub busy: bool,
+}
 
 /// The first ask of a computer waits for its first scan (usage_summary.rs `WAIT_FOR_SCAN`).
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(45);
@@ -82,6 +91,11 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) accounts: Vec<Value>,
     /// Accounts whose limits Try again is reading (their `titlebarKey`).
     pub(crate) retrying: BTreeSet<String>,
+    /// The Computers card opened or folded by hand; None follows the reading (open until every
+    /// chosen computer is counted, then folded).
+    pub(crate) computers_card_open: Option<bool>,
+    /// Each computer's last counted answer per period (its id and the days), as saved.rs keeps it.
+    last_answers: BTreeMap<(String, i64), Saved>,
 }
 
 impl UsageWindowRoot {
@@ -103,6 +117,8 @@ impl UsageWindowRoot {
             generation: 0,
             accounts: Vec::new(),
             retrying: BTreeSet::new(),
+            computers_card_open: None,
+            last_answers: BTreeMap::new(),
         }
     }
 
@@ -117,8 +133,8 @@ impl UsageWindowRoot {
                 id: "local".into(),
                 name: crate::host_name::local_computer_name(),
                 this_computer: true,
-                platform: std::env::consts::OS,
                 state: ComputerState::Loading,
+                saved: None,
             },
             None,
         )];
@@ -134,13 +150,8 @@ impl UsageWindowRoot {
                             id: id.clone(),
                             name: crate::app::titlebar::account_usage::machine_label(id),
                             this_computer: false,
-                            platform: match connection.execution_target {
-                                crate::app::helpers::GpuiRemoteExecutionTarget::WindowsPowerShell => {
-                                    "windows"
-                                }
-                                _ => "",
-                            },
                             state: ComputerState::Loading,
+                            saved: None,
                         },
                         Some(connection.request_target()),
                     )
@@ -165,19 +176,25 @@ impl UsageWindowRoot {
                 self.chosen_computers.insert(computer.id.clone());
             }
         }
+        // Every computer is read again; until it answers, its last counted answer for this period
+        // (this run's, else the one saved before) shows with a note that it is not the latest.
+        let days = self.period.days();
         self.computers = targets
             .iter()
             .map(|(computer, _)| {
                 let mut computer = computer.clone();
-                // The last answer stays on screen until the new one arrives.
-                if let Some(old) = previous.iter().find(|c| c.id == computer.id) {
-                    if matches!(old.state, ComputerState::Ready(_)) {
-                        computer.state = old.state.clone();
+                let key = (computer.id.clone(), days);
+                if !self.last_answers.contains_key(&key) {
+                    if let Some(saved) = saved::read(&computer.id, days) {
+                        self.last_answers.insert(key.clone(), saved);
                     }
                 }
+                computer.saved = self.last_answers.get(&key).cloned();
                 computer
             })
             .collect();
+        // The card opens while computers are read and folds once they are counted.
+        self.computers_card_open = None;
         let offset = chrono::Local::now().offset().local_minus_utc() / 60;
         let params = json!({
             "operation": "usageSummary",
@@ -241,8 +258,23 @@ impl UsageWindowRoot {
                     };
                     let scanning = matches!(&state, ComputerState::Ready(answer)
                         if matches!(answer["status"].as_str(), Some("scanning" | "refreshing")));
+                    let days = params["days"].as_i64().unwrap_or(30);
                     if let Some(computer) = this.computers.iter_mut().find(|c| c.id == id) {
                         computer.state = state;
+                        // A counted answer is the one shown next time while this computer is read.
+                        if let (Phase::Counted, ComputerState::Ready(answer)) =
+                            (computer.phase(), &computer.state)
+                        {
+                            let saved = Saved {
+                                answer: answer.clone(),
+                                at_ms: saved::now_ms(),
+                            };
+                            this.last_answers.insert((id.clone(), days), saved.clone());
+                            let id = id.clone();
+                            cx.background_executor()
+                                .spawn(async move { saved::write(&id, days, &saved) })
+                                .detach();
+                        }
                     }
                     cx.notify();
                     scanning
@@ -321,6 +353,76 @@ impl UsageWindowRoot {
             self.hidden_agents.insert(agent.to_owned());
         }
         cx.notify();
+    }
+
+    /// The Computers card's first line: folds or opens the card.
+    pub(crate) fn toggle_computers_card(&mut self, open_now: bool, cx: &mut Context<Self>) {
+        self.computers_card_open = Some(!open_now);
+        cx.notify();
+    }
+
+    /// Try again on a computer that did not answer: asks that one computer again.
+    pub(crate) fn retry_computer(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((_, target)) = self
+            .current_computers(cx)
+            .into_iter()
+            .find(|(computer, _)| computer.id == id)
+        else {
+            return;
+        };
+        if let Some(computer) = self.computers.iter_mut().find(|c| c.id == id) {
+            computer.state = ComputerState::Loading;
+        }
+        let params = json!({
+            "operation": "usageSummary",
+            "days": self.period.days(),
+            "utcOffsetMinutes": chrono::Local::now().offset().local_minus_utc() / 60,
+            "refresh": false,
+            "rows": false,
+        });
+        self.ask(id.to_string(), target, params, self.generation, cx);
+        cx.notify();
+    }
+
+    /// The Update button of a connected computer whose Ghostex is too old to count, from the same
+    /// answer Settings > Remote's Update button reads; none for this computer, or when that
+    /// computer cannot be updated from here.
+    pub(crate) fn update_button(&self, computer: &Computer) -> Option<UpdateButton> {
+        if computer.this_computer {
+            return None;
+        }
+        let button =
+            crate::app::remote_conn::app_update::remote_update_notice_button(&computer.id, "");
+        let busy = button.busy;
+        match button.action {
+            Some((_, op)) => Some(UpdateButton {
+                label: match op {
+                    "install" => "Update",
+                    "check" => "Check for updates",
+                    _ => "Try again",
+                }
+                .into(),
+                op,
+                busy,
+            }),
+            None if busy => Some(UpdateButton {
+                label: "Updating…".into(),
+                op: "refresh",
+                busy,
+            }),
+            None => None,
+        }
+    }
+
+    /// Update on a computer whose Ghostex is too old: checks for or installs its update as
+    /// Settings > Remote does; the row shows the progress, and Refresh counts it once updated.
+    pub(crate) fn update_computer(&mut self, id: &str, op: &'static str, cx: &mut Context<Self>) {
+        let mut command = serde_json::Map::new();
+        command.insert("op".into(), json!(op));
+        command.insert("remoteMachineId".into(), json!(id));
+        let _ = self.app.update(cx, |app, cx| {
+            app.handle_remote_app_update_command(&command, cx)
+        });
     }
 
     /// Opens the prices editor on `model`, filled with its own prices (or the list's, or empty).
@@ -545,10 +647,14 @@ impl GhostexGpuiApp {
         let weak = app.downgrade();
         let view = cx.new(|cx: &mut Context<UsageWindowRoot>| {
             let root = UsageWindowRoot::new(weak, cx);
-            // The Limits view follows the app's account readings.
+            // The Limits view follows the app's account readings, and a Computers card row's
+            // Update button the computer's update as it checks, downloads and installs.
             cx.observe(&app, |root: &mut UsageWindowRoot, app, cx| {
-                if root.metric == Metric::Limits && root.accounts != app.read(cx).titlebar_accounts
-                {
+                let limits_changed = root.metric == Metric::Limits
+                    && root.accounts != app.read(cx).titlebar_accounts;
+                let updating = root.metric != Metric::Limits
+                    && root.computers.iter().any(|c| c.phase() == Phase::Outdated);
+                if limits_changed || updating {
                     cx.notify();
                 }
             })

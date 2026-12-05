@@ -3,9 +3,9 @@
 //! card and prices editor over it.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, point, prelude::FluentBuilder as _, px, relative,
+    AnimationExt as _, AnyElement, ClickEvent, Context, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::input::Input;
 use gpui_component::tooltip::Tooltip;
@@ -13,7 +13,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
 use super::UsageWindowRoot;
-use super::data::{self, Breakdown, ComputerState, Metric, Period, Sum, View};
+use super::data::{self, Breakdown, ComputerState, Metric, Period, Phase, Sum, View};
 use crate::app::helpers::{
     chrome_agent_icon_color, chrome_color, chrome_ink, titlebar_svg_icon,
     workspace_column_background, workspace_tab_agent_icon_path,
@@ -21,7 +21,7 @@ use crate::app::helpers::{
 use crate::app::window::resources_style::{resource_card_border, resource_card_fill};
 
 const SIDE_WIDTH: f32 = 132.0;
-const LEFT_COLUMN: f32 = 250.0;
+const LEFT_COLUMN: f32 = 272.0;
 const CHART_HEIGHT: f32 = 190.0;
 const CARD_RADIUS: f32 = 10.0;
 
@@ -43,6 +43,8 @@ pub(super) struct Ink {
     codex: Hsla,
     antigravity: Hsla,
     pub(super) warm: Hsla,
+    /// A counted computer's check in the Computers card.
+    good: Hsla,
 }
 
 impl Ink {
@@ -60,6 +62,7 @@ impl Ink {
             codex: chrome_color(0x8cbbe8, 0x285b8c).into(),
             antigravity: chrome_color(0x749bff, 0x3d62c4).into(),
             warm: chrome_color(0xe2a03f, 0xa8650f).into(),
+            good: chrome_color(0x5bbf7a, 0x2f8a4e).into(),
         }
     }
 
@@ -217,11 +220,6 @@ impl Render for UsageWindowRoot {
             &self.hidden_agents,
             self.metric,
         );
-        // With no chosen computer able to count (all outdated or not answering), the notes above
-        // say why and no figures show, rather than $0.
-        let counted = self.computers.iter().any(|c| {
-            self.chosen_computers.contains(&c.id) && matches!(c.state, ComputerState::Ready(_))
-        });
         let body = v_flex()
             .id("usage-window-body")
             .flex_1()
@@ -233,10 +231,8 @@ impl Render for UsageWindowRoot {
             .pt(px(12.0))
             .pb(px(18.0))
             .child(self.render_top(&view, p, cx))
-            .children(self.render_notes(&view, p))
             .child(match self.metric {
                 Metric::Limits => self.render_limits(p, cx),
-                _ if !counted => div().into_any_element(),
                 _ => self.render_dashboard(&view, p, cx),
             });
         // The takeover's column (claude_web/column.rs) already sits below the window's floating
@@ -398,47 +394,232 @@ impl UsageWindowRoot {
             .into_any_element()
     }
 
-    /// One quiet line per computer that is still reading, out of date or did not answer.
-    fn render_notes(&self, _view: &View, p: Ink) -> Vec<AnyElement> {
-        if self.metric == Metric::Limits {
-            return Vec::new();
-        }
-        self.computers
+    /// The Computers card at the top of Cost and Tokens: the one place each chosen computer's state
+    /// shows (a spinner while it is read, its figure once counted, Update or Try again when it can't
+    /// be counted), under a first line that sums them up. It folds once all are counted.
+    ///
+    /// CDXC:AgentProviders 2026-12-05 DECISION:
+    /// User picked option C of the Usage loading mockups ("Computers card at the top"): the
+    /// Computers list moves to the top and replaces the notes above the figures; its first line says
+    /// "Reading <computer>…", "1 of 3 computers counted" or "All 3 computers counted"; grey
+    /// placeholders shaped like the figures show until a computer answers; nothing shows twice, so
+    /// the computer picker lists no state. Same on the phone (src/usage/CostView.tsx).
+    fn render_computers_card(&self, view: &View, p: Ink, cx: &mut Context<Self>) -> AnyElement {
+        let metric = self.metric;
+        let chosen: Vec<&data::Computer> = self
+            .computers
             .iter()
             .filter(|c| self.chosen_computers.contains(&c.id))
-            .filter_map(|c| {
-                let text = match &c.state {
-                    ComputerState::Loading => format!("Reading {}'s usage…", c.name),
-                    ComputerState::Outdated => {
-                        format!("Update Ghostex on {} to count its usage.", c.name)
-                    }
-                    ComputerState::Failed(error) => format!(
-                        "{} did not answer ({}). Its usage is not counted.",
-                        c.name,
-                        error.trim().trim_end_matches('.')
-                    ),
-                    ComputerState::Ready(answer) => match answer["status"].as_str() {
-                        Some("scanning") => format!("Reading {}'s usage…", c.name),
-                        Some("partial") => format!(
-                            "Some of {}'s records could not be read. Totals may be incomplete.",
-                            c.name
-                        ),
-                        _ => return None,
-                    },
-                };
-                Some(
-                    div()
-                        .mt(px(8.0))
-                        .text_size(px(12.0))
-                        .text_color(p.muted)
-                        .child(text)
+            .collect();
+        let reading: Vec<&data::Computer> = chosen
+            .iter()
+            .copied()
+            .filter(|c| c.phase() == Phase::Reading)
+            .collect();
+        let counted = chosen
+            .iter()
+            .filter(|c| c.phase() == Phase::Counted)
+            .count();
+        let all_counted = counted == chosen.len();
+        let open = self.computers_card_open.unwrap_or(!all_counted);
+        let (summary_icon, summary) = match (reading.as_slice(), chosen.as_slice()) {
+            ([one], _) => (
+                spinner("usage-card-reading", 14.0, p.muted),
+                format!("Reading {}…", one.name),
+            ),
+            ([_, _, ..], _) => (
+                spinner("usage-card-reading", 14.0, p.muted),
+                format!("Reading {} computers…", reading.len()),
+            ),
+            ([], [one]) if all_counted => (
+                state_icon(Phase::Counted, p),
+                format!("{} counted", one.name),
+            ),
+            ([], _) if all_counted => (
+                state_icon(Phase::Counted, p),
+                format!("All {} computers counted", chosen.len()),
+            ),
+            ([], _) => (
+                state_icon(Phase::Outdated, p),
+                format!("{counted} of {} computers counted", chosen.len()),
+            ),
+        };
+        let now = super::saved::now_ms();
+        let rows = chosen.iter().enumerate().map(|(index, computer)| {
+            let phase = computer.phase();
+            let figure = view
+                .computers
+                .iter()
+                .find(|(id, _)| *id == computer.id)
+                .map(|(_, sum)| data::figure(sum.value(metric), metric));
+            let partial = matches!(&computer.state, ComputerState::Ready(answer)
+                if answer["status"] == "partial");
+            let icon = match phase {
+                Phase::Reading => spinner(("usage-card-row-spinner", index), 14.0, p.muted),
+                other => state_icon(other, p),
+            };
+            let right: AnyElement = match phase {
+                Phase::Counted => label(figure.unwrap_or_default(), 12.5, p.ink)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .into_any_element(),
+                Phase::Reading => match (&computer.saved, figure) {
+                    // Its last saved figure, said to be not the latest.
+                    (Some(saved), Some(figure)) => h_flex()
+                        .gap(px(6.0))
+                        .child(label(data::saved_ago(saved.at_ms, now), 11.0, p.dim))
+                        .child(label(figure, 12.5, p.muted))
                         .into_any_element(),
+                    _ => label("Reading…", 11.5, p.muted).into_any_element(),
+                },
+                Phase::Outdated => {
+                    let id = computer.id.clone();
+                    h_flex()
+                        .gap(px(8.0))
+                        .child(label("Needs an update", 11.5, p.warm))
+                        .when_some(self.update_button(computer), |this, update| {
+                            let op = update.op;
+                            this.child(
+                                button_owned(
+                                    ("usage-card-update", index),
+                                    update.label,
+                                    update.busy,
+                                    p,
+                                )
+                                .when(!update.busy, |this| {
+                                    this.on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _, cx| {
+                                            this.update_computer(&id, op, cx)
+                                        },
+                                    ))
+                                }),
+                            )
+                        })
+                        .into_any_element()
+                }
+                Phase::Failed => {
+                    let id = computer.id.clone();
+                    let reason = match &computer.state {
+                        ComputerState::Failed(error) => error.trim().to_string(),
+                        _ => String::new(),
+                    };
+                    h_flex()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .id(("usage-card-failed", index))
+                                .child(label("Didn't answer", 11.5, p.warm))
+                                // The raw reason stays behind a hover, as details.
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(reason.clone()).build(window, cx)
+                                }),
+                        )
+                        .child(
+                            button_owned(("usage-card-retry", index), "Try again".into(), false, p)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.retry_computer(&id, cx)
+                                })),
+                        )
+                        .into_any_element()
+                }
+            };
+            v_flex()
+                .px(px(12.0))
+                .py(px(7.0))
+                .border_t_1()
+                .border_color(p.line)
+                .child(
+                    h_flex()
+                        .gap(px(8.0))
+                        .child(div().w(px(14.0)).flex_shrink_0().child(icon))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .text_color(p.ink)
+                                .child(computer.name.clone()),
+                        )
+                        .child(right),
                 )
-            })
-            .collect()
+                .when(partial, |this| {
+                    this.child(
+                        div()
+                            .pl(px(22.0))
+                            .text_size(px(11.0))
+                            .text_color(p.muted)
+                            .child("Some records couldn't be read. Its figure may be low."),
+                    )
+                })
+                .into_any_element()
+        });
+        card(p)
+            .w_full()
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .id("usage-computers-card-head")
+                    .gap(px(8.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .cursor_pointer()
+                    .hover(move |this| this.bg(p.raised))
+                    .child(div().w(px(14.0)).flex_shrink_0().child(summary_icon))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child(summary),
+                    )
+                    .child(titlebar_svg_icon(
+                        if open {
+                            "titlebar/chevron-up.svg"
+                        } else {
+                            "titlebar/chevron-down.svg"
+                        },
+                        12.0,
+                        p.muted,
+                    ))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_computers_card(open, cx)
+                    })),
+            )
+            .when(open, |this| this.children(rows))
+            .into_any_element()
     }
 
     fn render_dashboard(&self, view: &View, p: Ink, cx: &mut Context<Self>) -> AnyElement {
+        let computers_card = self.render_computers_card(view, p, cx);
+        let has_figures = self
+            .computers
+            .iter()
+            .any(|c| self.chosen_computers.contains(&c.id) && c.figures().is_some());
+        if !has_figures {
+            // Nothing to count yet: grey shapes of the figures while a computer is read; with none
+            // left to read (all out of date or not answering), the card alone says why, never $0.
+            let reading = self
+                .computers
+                .iter()
+                .any(|c| self.chosen_computers.contains(&c.id) && c.phase() == Phase::Reading);
+            return h_flex()
+                .mt(px(14.0))
+                .w_full()
+                .items_start()
+                .gap(px(18.0))
+                .child(
+                    v_flex()
+                        .w(px(LEFT_COLUMN))
+                        .flex_shrink_0()
+                        .child(computers_card)
+                        .when(reading, |this| this.child(placeholder_left(p))),
+                )
+                .when(reading, |this| this.child(placeholder_chart(p)))
+                .into_any_element();
+        }
         let metric = self.metric;
         let total = view.total.value(metric);
         let mut subtitle = format!(
@@ -453,14 +634,26 @@ impl UsageWindowRoot {
         let left = v_flex()
             .w(px(LEFT_COLUMN))
             .flex_shrink_0()
+            .child(computers_card)
             .child(
                 div()
+                    .mt(px(14.0))
                     .text_size(px(28.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(p.ink)
                     .child(data::figure(total, metric)),
             )
             .child(label(subtitle, 12.0, p.muted))
+            .when(view.includes_saved, |this| {
+                this.child(
+                    label(
+                        "Not the latest yet. Saved figures show until every computer is read.",
+                        11.5,
+                        p.dim,
+                    )
+                    .mt(px(2.0)),
+                )
+            })
             .when(metric == Metric::Cost && unpriced > 0.0, |this| {
                 this.child(
                     // Wraps inside the column, so all of "Set prices" is on the clickable row.
@@ -514,39 +707,7 @@ impl UsageWindowRoot {
                     data::figure(value, metric),
                     p,
                 )
-            }))
-            .child(section_label("Computers", p))
-            .children(
-                self.computers
-                    .iter()
-                    .filter(|c| self.chosen_computers.contains(&c.id))
-                    .map(|computer| {
-                        let sum = view
-                            .computers
-                            .iter()
-                            .find(|(id, _)| *id == computer.id)
-                            .map(|(_, sum)| sum.value(metric));
-                        let sub = if computer.this_computer {
-                            "This computer".to_string()
-                        } else if computer.platform == "windows" {
-                            "Windows".to_string()
-                        } else {
-                            "Connected computer".to_string()
-                        };
-                        row(
-                            titlebar_svg_icon("titlebar/device-desktop.svg", 15.0, p.muted)
-                                .into_any_element(),
-                            computer.name.clone(),
-                            sub,
-                            match (&computer.state, sum) {
-                                (ComputerState::Outdated, _) => "Update required".into(),
-                                (_, Some(v)) => data::figure(v, metric),
-                                (_, None) => "…".into(),
-                            },
-                            p,
-                        )
-                    }),
-            );
+            }));
         let chart = self.render_chart(view, p, cx);
         v_flex()
             .w_full()
@@ -1105,23 +1266,15 @@ impl UsageWindowRoot {
                     )
                     .into_any_element(),
             ];
+            // Only the names: each computer's state shows once, in the Computers card.
             for (index, computer) in self.computers.iter().enumerate() {
                 let id = computer.id.clone();
-                let status = match &computer.state {
-                    ComputerState::Loading => "Reading…",
-                    ComputerState::Ready(answer) => match answer["status"].as_str() {
-                        Some("scanning" | "refreshing") => "Reading…",
-                        _ => "Ready",
-                    },
-                    ComputerState::Outdated => "Update required",
-                    ComputerState::Failed(_) => "Unavailable",
-                };
                 rows.push(
                     menu_row(
                         ("usage-menu-computer", index).into(),
                         self.chosen_computers.contains(&computer.id),
                         computer.name.clone(),
-                        Some(status.to_string()),
+                        None,
                     )
                     .on_click(
                         cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1787,6 +1940,111 @@ fn overlay(
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(panel),
         )
+        .into_any_element()
+}
+
+/// The turning loader a computer that is being read shows.
+fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: Hsla) -> AnyElement {
+    gpui::svg()
+        .path("titlebar/loader2.svg")
+        .flex_shrink_0()
+        .size(px(size))
+        .text_color(color)
+        .with_animation(
+            id,
+            gpui::Animation::new(std::time::Duration::from_millis(900))
+                .repeat()
+                .with_max_fps(crate::app::helpers::INDICATOR_MAX_FPS),
+            |svg, delta| {
+                svg.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                    delta * std::f32::consts::TAU,
+                )))
+            },
+        )
+        .into_any_element()
+}
+
+/// A counted computer's check, an outdated one's warning, a silent one's cross.
+fn state_icon(phase: Phase, p: Ink) -> AnyElement {
+    let (icon, color) = match phase {
+        Phase::Counted => ("titlebar/check.svg", p.good),
+        Phase::Outdated => ("titlebar/alert-circle.svg", p.warm),
+        _ => ("titlebar/x.svg", p.muted),
+    };
+    titlebar_svg_icon(icon, 14.0, color).into_any_element()
+}
+
+/// A small row button whose label is worked out at draw time (Update, Check for updates).
+fn button_owned(
+    id: impl Into<gpui::ElementId>,
+    text: String,
+    busy: bool,
+    p: Ink,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .px(px(9.0))
+        .py(px(3.0))
+        .rounded(px(7.0))
+        .text_size(px(12.0))
+        .bg(p.raised)
+        .border_1()
+        .border_color(p.line)
+        .text_color(if busy { p.muted } else { p.ink })
+        .when(!busy, |this| {
+            this.cursor_pointer().hover(move |this| this.bg(p.selected))
+        })
+        .child(text)
+}
+
+/// A grey block where a figure will be.
+fn placeholder(width: gpui::DefiniteLength, height: f32, p: Ink) -> gpui::Div {
+    div().w(width).h(px(height)).rounded(px(5.0)).bg(p.raised)
+}
+
+/// The total, its line and the Agents list, as grey shapes until a computer answers.
+fn placeholder_left(p: Ink) -> AnyElement {
+    v_flex()
+        .mt(px(16.0))
+        .gap(px(8.0))
+        .child(placeholder(px(130.0).into(), 28.0, p))
+        .child(placeholder(px(150.0).into(), 11.0, p))
+        .child(
+            div()
+                .mt(px(10.0))
+                .child(placeholder(px(60.0).into(), 9.0, p)),
+        )
+        .child(card(p).children((0..3).map(|index| {
+            h_flex()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .py(px(10.0))
+                .when(index > 0, |this| this.border_t_1().border_color(p.line))
+                .child(placeholder(px(16.0).into(), 16.0, p))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .gap(px(6.0))
+                        .child(placeholder(relative(0.45), 10.0, p))
+                        .child(placeholder(relative(0.8), 8.0, p)),
+                )
+                .child(placeholder(px(44.0).into(), 12.0, p))
+        })))
+        .into_any_element()
+}
+
+/// The chart, as a grey shape until a computer answers.
+fn placeholder_chart(p: Ink) -> AnyElement {
+    card(p)
+        .flex_1()
+        .min_w_0()
+        .px(px(12.0))
+        .pt(px(12.0))
+        .pb(px(12.0))
+        .gap(px(10.0))
+        .child(placeholder(px(90.0).into(), 12.0, p))
+        .child(placeholder(relative(1.0), CHART_HEIGHT, p))
         .into_any_element()
 }
 
