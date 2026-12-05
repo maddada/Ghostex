@@ -1,7 +1,9 @@
 //! Remote screen: watch and control this computer from another computer or a phone. The screen
 //! itself is streamed by the separate `ghostex-screen` helper (apps/screen-helper); gxserver
-//! starts it, stops it and carries its page and stream through the link the viewer already has.
+//! starts it, stops it, enforces per-device ask-once consent and carries its page and stream
+//! through the link the viewer already has.
 
+pub(crate) mod approvals;
 mod endpoint;
 mod gate;
 mod helper;
