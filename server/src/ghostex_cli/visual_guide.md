@@ -410,7 +410,9 @@ carry the area, as in the skeleton). `ghostex show --title "…"` overrides
 
 - Everything goes in `<gx-page>`, which centres its children in one 720px
   column. Text, notes, mockups up to 720px wide and question cards all sit
-  there.
+  there. If a page skips `<gx-page>` and `<gx-questions>`, Ghostex still gives
+  it the same 720px column automatically (and `ghostex visual check` notes it),
+  so never add your own page-width wrapper.
 - Use `<gx-wide>` only for something wider than the column: a mockup of a
   whole window, or variants side by side. It is a centred band up to 1120px,
   and what it holds is centred as a group, so a heading lines up with the

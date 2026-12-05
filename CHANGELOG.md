@@ -48,6 +48,7 @@
 - **Use SSH details straight from a failed connect:** when connecting a computer was approved but couldn't finish ("Can't reach" or "Lost touch"), the message now has a Use SSH details button that opens the SSH details form directly. On the computer and the phone.
 - **Shorter built-in rules for coordinator threads:** threads start with trimmed reporting and handover rules (dropping the retired Parked marker) while keeping every rule intact.
 - **Icon and project dropdowns in Settings open downward, on your current choice:** the Icon list of a Browser profile or an action, and the Projects page's project list, now open below the field whenever they fit there (they opened upward over the page whenever the field sat in the lower half of the window), and open scrolled to the current icon or project with it highlighted.
+- **Live pages always show at the reading column width:** a Live page written with `<main>` or another wrapper instead of `<gx-page>` or `<gx-questions>` no longer stretches across the whole window; Ghostex gives it the same 720px centred column, gutters and header layout automatically (while keeping `<gx-wide>` sections wide), including for pages already published and older phone apps.
 
 ## 12.11.0 - 2026-12-05
 

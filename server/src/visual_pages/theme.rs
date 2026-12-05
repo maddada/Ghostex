@@ -137,6 +137,8 @@ pub(super) const THEME_STYLE: &str = concat!(
     // captures use the same compact top padding so card previews show content instead of a blank top band.
     "html[data-gx-floating] gx-page,html[data-gx-floating] gx-questions{padding-top:20px}",
     "html[data-gx-thumbnail] gx-page,html[data-gx-thumbnail] gx-questions{padding-top:20px}",
+    "html[data-gx-floating]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:20px}",
+    "html[data-gx-thumbnail]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:20px}",
     // macOS pulls a page past its ends with a rubber band, and what that shows is the browser's
     // own solid colour, never the page's picture (CDXC:SessionChat 2026-11-05 DECISION below).
     "html[data-gx-floating]{overscroll-behavior:none}",

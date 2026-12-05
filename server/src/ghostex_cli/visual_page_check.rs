@@ -240,6 +240,14 @@ pub(crate) fn check_page_command(
             println!("  - {warning}");
         }
     }
+    if results
+        .first()
+        .is_some_and(|result| auto_column(&result.report))
+    {
+        println!(
+            "Layout: no <gx-page> or <gx-questions>; Ghostex gave this page its 720px column automatically (wrap the page in <gx-page> or <gx-questions> next time)."
+        );
+    }
     println!("Look at each screenshot before sending the page.");
     if cards > 0 {
         return Err(CliError::Other(format!(
@@ -679,6 +687,12 @@ pub(crate) fn page_findings(width: u32, report: &Value) -> Vec<String> {
         ));
     }
     findings
+}
+
+/// Whether the page had no `<gx-page>` or `<gx-questions>`, so Ghostex gave it the 720px column
+/// itself (`window.__ghostexFit.autoColumn`, visual_pages/fit.rs).
+pub(crate) fn auto_column(report: &Value) -> bool {
+    report.pointer("/fit/autoColumn").and_then(Value::as_bool) == Some(true)
 }
 
 /// What the kit adjusted that needs no fix (`ghostex visual check` says it; `ghostex show` does
