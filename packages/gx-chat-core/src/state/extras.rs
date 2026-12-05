@@ -103,6 +103,9 @@ pub struct PanelsState {
     /// last refusal of each card by its id. Never the typed value.
     pub secret_request_calls: std::collections::BTreeMap<u64, String>,
     pub secret_request_errors: std::collections::BTreeMap<String, String>,
+    /// How long each open card's answer is to be kept (`extras::secret_requests::KEEP_CHOICES`),
+    /// by request id, once the user picked something other than the default.
+    pub secret_request_keep: std::collections::BTreeMap<String, String>,
     /// The cards above the chat box the core makes itself (`extras::composer_cards`): Agent not
     /// responding and Branch changed.
     pub composer_cards: crate::extras::composer_cards::ComposerCardsState,
@@ -187,6 +190,7 @@ impl Default for PanelsState {
             side_chat_request: None,
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),
+            secret_request_keep: Default::default(),
             composer_cards: Default::default(),
             background_tasks_open: false,
             board_toggled: Default::default(),

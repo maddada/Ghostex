@@ -16,6 +16,7 @@
 
 ### 🩹 Fixes and polish
 
+- **Pick how long a secret is kept:** the private secret card now has a Keep menu. Secrets you give an agent are kept with no expiry by default, or for 1 week or 1 month if you pick it, instead of being deleted after 24 hours.
 - **No "finished" notice after `/compact`:** compacting or clearing a chat, or running a Claude Code command that gets no model reply (such as `/context`), no longer marks it as finished with a dot, sound or notification. Real replies notify as before.
 
 ## 12.10.0 - 2026-12-05
