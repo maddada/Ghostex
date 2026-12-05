@@ -18,25 +18,11 @@
 
 <p align="center">macOS · Windows · Linux · iOS · Android<br />Free and open source · MIT</p>
 
-[![A coordinator chat with the Work panel open: pings to answer, a blocked question, and work in progress](media/readme/gx-readme-coordinator.png)](media/readme/gx-readme-coordinator.png)
-
 **One coordinator runs the whole project.**
 
 Give it the goal once. It keeps every piece of work in the Work panel, sorted by what needs you, what is blocked and what is moving.
 
 ![A coordinator starting a thread for each piece of work and reporting back](media/readme/gx-readme-delegate.png)
-
-**It hands the work to threads and reports back.**
-
-Each piece gets its own thread in its own worktree, on any agent and any of your computers. Their reports land in the coordinator's chat, so you read one chat, not five.
-
-![The Inbox under the chat with pages, questions and to-dos](media/readme/gx-readme-inbox.png)
-
-**Everything that needs you, in one Inbox.**
-
-Pages to answer, questions with a recommended answer, blocked work and to-dos. Answer most of them in one click, right from the list.
-
-![A Live page with three invite designs in tabs, each drawn as the app's real Members page](media/readme/gx-readme-page-invite.png)
 
 **Choices come as Live pages.**
 
@@ -49,6 +35,18 @@ Three options, the recommended one marked. Pick one and the agent gets your answ
 "Show me options" gets you three designs drawn at the phone's real size, with how many taps each takes and how long it takes to build.
 
 ![A Live page with three plans for splitting work across agents and computers](media/readme/gx-readme-page-offline.png)
+
+**It hands the work to threads and reports back.**
+
+Each piece gets its own thread in its own worktree, on any agent and any of your computers. Their reports land in the coordinator's chat, so you read one chat, not five.
+
+![The Inbox under the chat with pages, questions and to-dos](media/readme/gx-readme-inbox.png)
+
+**Everything that needs you, in one Inbox.**
+
+Pages to answer, questions with a recommended answer, blocked work and to-dos. Answer most of them in one click, right from the list.
+
+![A Live page with three invite designs in tabs, each drawn as the app's real Members page](media/readme/gx-readme-page-invite.png)
 
 **Plans you can see before they run.**
 
