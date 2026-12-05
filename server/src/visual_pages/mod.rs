@@ -68,7 +68,7 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub(crate) use prepare::{page_too_large, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
+    handle_publish_visual_page_http, published_page_summary, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
     PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{

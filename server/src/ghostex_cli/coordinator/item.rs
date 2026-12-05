@@ -417,7 +417,13 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         "drop" => {
             println!("{name} dropped. ghostex work item restore {name} brings it back.")
         }
-        _ => println!("{name} {}", one_line(&item)),
+        _ => {
+            println!("{name} {}", one_line(&item));
+            let warning = agents::text(&item, "warning");
+            if !warning.is_empty() {
+                eprintln!("Warning: {warning}");
+            }
+        }
     }
     Ok(())
 }
