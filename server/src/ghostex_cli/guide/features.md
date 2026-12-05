@@ -374,7 +374,9 @@ view from the strip.
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
   Project, a group's Close and Close All, Delete in the Files list and on a
-  Kanban card, Close Other Tabs, Quick Access's Delete Session) asks instead:
+  Kanban card, Close Other Tabs, Quick Access's Delete Session, a department's
+  Remove Department, and Restart, Quit and Quit & BG Service in the sidebar's
+  menu) asks instead:
   it changes to "Are you sure?" in the same spot on the first click and acts on
   the second. A second click faster than a fifth of a second is ignored, and
   the row goes back after about 4 seconds or when the menu closes.
@@ -6647,8 +6649,8 @@ you turn them back on.
   department can have one lead, marked with a small crown, who hands the
   others work and may change their instructions (nothing else). Under Ghostex AI a
   department is a small heading under GBots that folds its bots; right-click
-  it for Department Settings… or Remove Department… (its GBots stay, in no
-  department). Set a GBot's department, whether it leads, and the department's
+  it for Department Settings… or Remove Department (it asks "Are you sure?" in
+  its row; its GBots stay, in no department). Set a GBot's department, whether it leads, and the department's
   name and shared instructions in the Department tab of GBot Settings (on the
   phone too), where you can also add a new department. Only you and Ghostex
   AI change departments. From a terminal: `ghostex gbots department
