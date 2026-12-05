@@ -240,6 +240,11 @@ pub fn document_with_board(
         .as_deref()
         .filter(|_| !unreachable)
         .and_then(loading_notice);
+    into.saved_copy = into
+        .loading_stage
+        .is_none()
+        .then(|| crate::extras::saved_copy::notice(state, context))
+        .flatten();
 }
 
 /// A notice or a question card is on screen, which is what the welcome gives its headline up for.
