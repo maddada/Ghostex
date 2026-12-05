@@ -578,6 +578,15 @@ pub(crate) fn range_label(buckets: &[String]) -> String {
     }
 }
 
+/// The dates `period` covers ending today, as `range_label` writes them, for before any computer
+/// has answered with its buckets: the top bar then shows its dates at once, so the reading status
+/// after them is already where it stays.
+pub(crate) fn period_range_label(period: Period) -> String {
+    let today = chrono::Local::now().date_naive();
+    let first = today - chrono::Duration::days(period.days() - 1);
+    range_label(&[first.to_string(), today.to_string()])
+}
+
 /// "Saved just now", "Saved 5 min ago", "Saved 3 hours ago", "Saved 2 days ago": how old a
 /// computer's saved figures are (the phone's `savedAgo` in src/copy.ts says the same).
 pub(crate) fn saved_ago(at_ms: i64, now_ms: i64) -> String {

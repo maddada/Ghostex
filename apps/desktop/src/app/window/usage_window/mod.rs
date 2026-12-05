@@ -97,9 +97,10 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) accounts: Vec<Value>,
     /// Accounts whose limits Try again is reading (their `titlebarKey`).
     pub(crate) retrying: BTreeSet<String>,
-    /// The Computers card opened or folded by hand; None follows the reading (open until every
-    /// chosen computer is counted, then folded).
-    pub(crate) computers_card_open: Option<bool>,
+    /// The pointer is over the top bar's reading status, or over the list of computers that floats
+    /// under it (render/computers_card.rs); either keeps the list open.
+    pub(crate) reading_status_hovered: bool,
+    pub(crate) reading_list_hovered: bool,
     /// Each computer's last counted answer per period (its id and the days), as saved.rs keeps it.
     last_answers: BTreeMap<(String, i64), Saved>,
     /// The Update buttons as last drawn (`update_buttons_shown`).
@@ -125,7 +126,8 @@ impl UsageWindowRoot {
             generation: 0,
             accounts: Vec::new(),
             retrying: BTreeSet::new(),
-            computers_card_open: None,
+            reading_status_hovered: false,
+            reading_list_hovered: false,
             last_answers: BTreeMap::new(),
             update_buttons_seen: Vec::new(),
         }
@@ -206,8 +208,9 @@ impl UsageWindowRoot {
         if !unread.is_empty() {
             self.read_saved(unread, days, generation, cx);
         }
-        // The card opens while computers are read and folds once they are counted.
-        self.computers_card_open = None;
+        // The status line under the pointer may go away with a new reading, before the pointer leaves it.
+        self.reading_status_hovered = false;
+        self.reading_list_hovered = false;
         let offset = chrono::Local::now().offset().local_minus_utc() / 60;
         let params = json!({
             "operation": "usageSummary",
@@ -400,12 +403,6 @@ impl UsageWindowRoot {
         if !self.hidden_agents.remove(agent) {
             self.hidden_agents.insert(agent.to_owned());
         }
-        cx.notify();
-    }
-
-    /// The Computers card's first line: folds or opens the card.
-    pub(crate) fn toggle_computers_card(&mut self, open_now: bool, cx: &mut Context<Self>) {
-        self.computers_card_open = Some(!open_now);
         cx.notify();
     }
 
