@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 📊 Accounts and usage
+
+- **Switching a Native chat to another account works in one click:** the switch no longer fails with "The new account isn't ready yet" while the agent is already busy on the new account.
+- **The "running low" card goes away as soon as a coordinator moves to another account,** or updates when one of its threads still uses the old one.
+
 ## 12.8.0 - 2026-12-03
 
 **Ghostex 12.8.0 is out.** The side panel pops out into its own window, Settings gets an icon rail with a page list, hotkeys step through the Session Inbox, Claude Code and Codex get a Memory switch, merged worktrees move into the coordinator's Links pop-out, and a batch of crash, chat and Linux fixes.

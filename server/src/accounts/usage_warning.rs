@@ -131,7 +131,8 @@ fn cards() -> &'static Mutex<HashMap<(String, String), Card>> {
 }
 
 /// Serializes read-modify-write updates to `accounts.usageWarnings.v1` across the 60s tick,
-/// `answer_dismiss` and to-do settlement hooks. Never held while acquiring `cards()`.
+/// `answer_dismiss` and to-do settlement hooks. When both are needed it is taken before `cards()`
+/// (never the other way round), so a pass swaps in its cards before another pass can start.
 fn state_lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(Mutex::default)
@@ -755,16 +756,17 @@ pub(crate) async fn answer_dismiss(
         crate::server::republish_session_chat(state, &project_id, &session_id);
         return Ok(());
     }
-    let Some(card) = cards()
-        .lock()
-        .ok()
-        .and_then(|mut cards| cards.remove(&(project_id.clone(), session_id.clone())))
-    else {
-        return Ok(());
-    };
     let item_key = format!("{project_id}/{session_id}");
     {
+        // `state_lock` before `cards()`, the order `pass_with_snapshot` takes them in.
         let _guard = state_lock();
+        let Some(card) = cards()
+            .lock()
+            .ok()
+            .and_then(|mut cards| cards.remove(&(project_id.clone(), session_id.clone())))
+        else {
+            return Ok(());
+        };
         let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
         let mut saved = read_saved(&db);
         migrate_saved(&mut saved, Utc::now());
@@ -835,9 +837,16 @@ pub(crate) fn start(state: Arc<AppState>) {
 
 /// CDXC:AgentProviders 2026-12-05 WHY:
 /// The cards were only rebuilt by the minute tick, so after the user switched the Win PM coordinator off the account its "is at 75% of its week" card named, the card kept naming the old account until the next pass came round (and longer while the switch itself was still settling). A session that moves to another account now reruns the pass at once: the card goes, or updates to what is still true (a thread left on the old account keeps it, worded for that thread).
+/// At most one refresh waits at a time: one asked for while another waits is served by it.
 pub(crate) fn refresh_now(state: &AppState) {
+    static QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if QUEUED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let state = state.clone();
     std::thread::spawn(move || {
+        // Cleared before the pass reads anything, so a move made while it runs queues another.
+        QUEUED.store(false, std::sync::atomic::Ordering::SeqCst);
         if let Err(error) = pass(&state) {
             log(
                 &state,
@@ -1218,8 +1227,10 @@ fn pass_with_snapshot(
     let mut next_cards: HashMap<(String, String), Card> = HashMap::new();
     let mut kept_cards: HashSet<(String, String)> = HashSet::new();
 
+    // Held until the cards are swapped in: a pass that read an account a session has since left
+    // must not overwrite the cards of the pass `refresh_now` ran after the move.
+    let guard = state_lock();
     {
-        let _guard = state_lock();
         let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
         let repository = DomainRepository::new(&db, &state.metadata.server_id);
         let registry = store::read(&db)?;
@@ -1721,6 +1732,7 @@ fn pass_with_snapshot(
         *cards = next_cards;
         changed
     };
+    drop(guard);
     for (project_id, session_id) in changed {
         crate::server::republish_session_chat(state, &project_id, &session_id);
     }
