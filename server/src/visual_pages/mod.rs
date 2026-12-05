@@ -5,6 +5,7 @@
 
 mod answers;
 mod builtin;
+mod delivery;
 mod drafts;
 mod exported;
 mod file_page;
@@ -38,6 +39,10 @@ pub(crate) use answers::{
     ANSWERS_BODY_MAX_BYTES as VISUAL_PAGE_ANSWERS_BODY_MAX_BYTES,
 };
 pub(crate) use builtin::with_app_block;
+pub(crate) use delivery::{
+    is_retried_answer_send, resume as resume_answer_deliveries, retry as retry_answer_delivery,
+    shared_status as shared_answer_status,
+};
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub(crate) use exported::{
     download as download_exported_page, handle_export_http as handle_export_visual_page_http,
@@ -48,7 +53,9 @@ pub(crate) use forward::{
     forward_thread_pages, forwarded_note, handle_read_http as handle_read_visual_page_http,
     has_page_blocks, page_question_tags, stored_page, ForwardPage, READ_VISUAL_PAGE_ENDPOINT,
 };
-pub(crate) use guest::{guest_file_page, guest_page, guest_page_answers_message};
+pub(crate) use guest::{
+    guest_file_page, guest_page, guest_page_answers_message, save_guest_answers,
+};
 pub(crate) use images::{is_image_route, read as read_page_image, save as save_page_image};
 pub(crate) use import::{
     handle_import_http as handle_import_visual_page_answers_http,
