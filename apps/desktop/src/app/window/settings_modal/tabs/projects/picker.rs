@@ -150,6 +150,11 @@ pub(super) fn project_picker(
     } else {
         Vec::new()
     };
+    list.reveal_chosen(
+        results
+            .iter()
+            .position(|row| projects[row.index].project_id == selected.project_id),
+    );
     let (open, highlight, focus, trigger_bounds) = (
         list.open,
         list.highlight,

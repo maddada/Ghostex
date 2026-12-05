@@ -285,7 +285,7 @@ impl ProjectsTab {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        let picker = SearchableList::new("Search project paths", window, cx);
+        let picker = SearchableList::new("Search project paths", window, cx).with_heading();
         // The opening window's project (or the one the opener named); the first project when the
         // page does not list it.
         let selected_project_id = store
