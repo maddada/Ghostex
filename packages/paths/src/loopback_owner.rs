@@ -258,7 +258,7 @@ fn is_loopback_host(host: &str) -> bool {
 /// Something accepts connections on 127.0.0.1:`port`. Nothing is sent.
 #[cfg(target_os = "macos")]
 fn something_listens(port: u16) -> bool {
-    std::net::TcpStream::connect_timeout(
+    crate::loopback_connect::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
         std::time::Duration::from_millis(300),
     )

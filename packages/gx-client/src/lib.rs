@@ -25,6 +25,7 @@ mod config;
 mod http;
 mod output;
 mod socket;
+mod ureq_loopback;
 mod worker;
 
 pub use crate::client::{GxClient, StartError};
@@ -35,3 +36,4 @@ pub use crate::config::{
 pub use crate::output::{
     redact_quoted_values, ClientDiagnostic, ClientOutput, ClientStats, ClientStatsSnapshot,
 };
+pub use crate::ureq_loopback::loopback_safe_agent;

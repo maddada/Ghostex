@@ -17,6 +17,7 @@
 ### 🐧 Linux
 
 - **Ghostex no longer crashes on Linux when no X11 display answers:** starting Ghostex with an unreachable `DISPLAY` (such as a stale `:0` after XWayland stopped) now prints a clear message and exits cleanly instead of crashing with a panic on startup ([#1246](https://github.com/maddada/Ghostex/issues/1246), [#1262](https://github.com/maddada/Ghostex/issues/1262)).
+- **Clients no longer hold port 58744 by connecting to themselves:** while Ghostex's background service is stopped, clients retrying the local port on Linux could be assigned port 58744 as their own local port and connect to themselves, blocking the service from starting until a reboot. Every Ghostex client now detects and resets a self-connected socket immediately before retrying, and the background service explains that case plainly if another program holds the port that way ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
 
 ### 🩹 Fixes and polish
 

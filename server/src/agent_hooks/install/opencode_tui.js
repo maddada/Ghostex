@@ -142,14 +142,46 @@ export default {
       const timer = setTimeout(() => controller.abort(), ms);
       signal?.addEventListener("abort", () => controller.abort(), { once: true });
       try {
-        const response = await fetch(`${env.GHOSTEX_GXSERVER_BASE_URL.replace(/\/+$/, "")}/api/agentChatChannel`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-gxserver-protocol-version": env.GHOSTEX_GXSERVER_PROTOCOL_VERSION || "1" },
-          body: JSON.stringify({ protocolVersion: Number(env.GHOSTEX_GXSERVER_PROTOCOL_VERSION) || 1, params: { sessionRef: env.GHOSTEX_GLOBAL_SESSION_REF, ...params } }),
-          signal: controller.signal,
-        });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok || body.ok === false) throw new Error(body.message || `gxserver answered ${response.status}`);
+        const payload = JSON.stringify({ protocolVersion: Number(env.GHOSTEX_GXSERVER_PROTOCOL_VERSION) || 1, params: { sessionRef: env.GHOSTEX_GLOBAL_SESSION_REF, ...params } });
+        const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", "x-gxserver-protocol-version": env.GHOSTEX_GXSERVER_PROTOCOL_VERSION || "1" };
+        const url = `${env.GHOSTEX_GXSERVER_BASE_URL.replace(/\/+$/, "")}/api/agentChatChannel`;
+        const target = new URL(url);
+        let status = 0;
+        let ok = false;
+        let text = "";
+        if (target.protocol === "http:") {
+          const http = await import("node:http");
+          ({ status, ok, text } = await new Promise((resolve, reject) => {
+            const req = http.request(target, { method: "POST", headers: { ...headers, "content-length": String(Buffer.byteLength(payload)), connection: "close" }, agent: false, signal: controller.signal }, (res) => {
+              const chunks = [];
+              res.on("data", (chunk) => chunks.push(chunk));
+              res.on("end", () => {
+                const code = res.statusCode || 0;
+                resolve({ status: code, ok: code >= 200 && code < 300, text: Buffer.concat(chunks).toString("utf8") });
+              });
+            });
+            req.on("socket", (socket) => {
+              socket.once("connect", () => {
+                if (socket.localAddress && socket.remoteAddress && socket.localAddress === socket.remoteAddress && socket.localPort === socket.remotePort) {
+                  const err = new Error("TCP socket connected to itself on loopback");
+                  if (typeof socket.resetAndDestroy === "function") socket.resetAndDestroy();
+                  else socket.destroy(err);
+                  req.destroy(err);
+                }
+              });
+            });
+            req.on("error", reject);
+            req.end(payload);
+          }));
+        } else {
+          const response = await fetch(url, { method: "POST", headers, body: payload, signal: controller.signal });
+          status = response.status;
+          ok = response.ok;
+          text = await response.text().catch(() => "");
+        }
+        let body = {};
+        try { body = text ? JSON.parse(text) : {}; } catch {}
+        if (!ok || body.ok === false) throw new Error(body.message || `gxserver answered ${status}`);
         return body.result || {};
       } finally { clearTimeout(timer); }
     };

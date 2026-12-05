@@ -217,6 +217,18 @@ async fn serve_from_this_computer(mut browser: TcpStream, host: &str, port: u16)
     Ok(())
 }
 
+/// Connects to `127.0.0.1:port` and immediately drops any TCP self-connection.
+async fn connect_loopback(port: u16) -> io::Result<TcpStream> {
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
+    if matches!((stream.local_addr(), stream.peer_addr()), (Ok(local), Ok(peer)) if local == peer) {
+        if let Ok(std_stream) = stream.into_std() {
+            ghostex_paths::loopback_connect::abort_and_close(std_stream);
+        }
+        return Err(ghostex_paths::loopback_connect::self_connect_error());
+    }
+    Ok(stream)
+}
+
 /// Opens `host:port` through the SOCKS5 server on this computer's `socks_port` (SSH's dynamic
 /// forward to the remote computer, which resolves the name there) and relays the bytes.
 async fn serve_through_socks(
@@ -226,7 +238,7 @@ async fn serve_through_socks(
     socks_port: u16,
 ) -> Result<()> {
     let connect = async {
-        let mut remote = TcpStream::connect((Ipv4Addr::LOCALHOST, socks_port)).await?;
+        let mut remote = connect_loopback(socks_port).await?;
         remote.set_nodelay(true)?;
         remote.write_all(&[5, 1, 0]).await?;
         let mut choice = [0; 2];
@@ -308,7 +320,7 @@ async fn serve_through_gxserver(
             "authorization",
             HeaderValue::from_str(&format!("Bearer {}", target.token))?,
         );
-        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, target.local_port)).await?;
+        let stream = connect_loopback(target.local_port).await?;
         stream.set_nodelay(true)?;
         let config = WebSocketConfig::default()
             .max_message_size(Some(FRAME_BYTES))
