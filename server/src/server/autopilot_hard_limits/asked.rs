@@ -298,14 +298,16 @@ pub(in crate::server) fn asked(
     });
     let project = project.as_deref().filter(|path| !path.is_empty());
     // A tool call's fields arrive as JSON, which is no command; one field alone may be.
-    let fields = tool.starts_with("mcp") && text.trim_start().starts_with('{');
+    let connector_call = super::connector::is_connector_or_mcp(tool);
+    let fields = connector_call && tool != "connector" && text.trim_start().starts_with('{');
     let shell = !NOT_SHELL.contains(&tool) && !fields && !changes_files(tool);
+    let limit_raw = super::connector::strip_free_text(tool, text);
     // A tool whose text is a path, a pattern or an edit is not read as a command line: the
     // limits its text names are found by the text tests below.
     let mut reading = if NOT_SHELL.contains(&tool) || changes_files(tool) {
         Default::default()
     } else {
-        read_knowing(text, known_word, ruled_word)
+        read_knowing(limit_raw.as_ref(), known_word, ruled_word)
     };
     // What the text holds that the grammar Autopilot reads does not (as written, before it is
     // lowercased). Only a shell command is held to it: an edit's card is no command line.
@@ -506,10 +508,12 @@ pub(in crate::server) fn asked(
     let raw_text = text;
     let text = text.to_ascii_lowercase();
     let text = text.as_str();
+    let limit_text_owned = connector_call.then(|| limit_raw.to_ascii_lowercase());
+    let limit_text = limit_text_owned.as_deref().unwrap_or(text);
     // The same text with its quotes dropped and nothing else understood: what a shell with
     // other rules (PowerShell, cmd) may make of it, and what a comment or an open quote hides
     // from the reader. Backslashes dropped, and kept for a Windows path.
-    let loose = [loose(text, false), loose(text, true)];
+    let loose = [loose(limit_text, false), loose(limit_text, true)];
     // A Windows path, whose backslashes the reader above took for escapes.
     for command in &loose[1] {
         let windows = written_by(command)
@@ -525,15 +529,16 @@ pub(in crate::server) fn asked(
         }
     }
     let all = format!("{tool} {text}");
+    let limit_all_owned = connector_call.then(|| format!("{tool} {limit_text}"));
+    let limit_all = limit_all_owned.as_deref().unwrap_or(all.as_str());
     // The sign-in, payment and posting words. A shell command is judged by its words
     // (autopilot_command_phrases.rs); a tool whose text is a path or a pattern names none; an
-    // MCP or connector call's free-text JSON arguments are not searched for NEVER words
-    // (CDXC:Autopilot 2026-12-05 DECISION in connector.rs: "fix auto pilot blocking u from
-    // sending pls i think its wrong"); any other tool's name and text are searched as they
-    // always were.
+    // MCP or connector call's free-text JSON arguments are not searched for NEVER words or
+    // shell/git/GitHub hard-limit phrases (CDXC:Autopilot 2026-12-05 DECISION in connector.rs:
+    // "fix auto pilot blocking u from sending pls i think its wrong"); any other tool's name
+    // and text are searched as they always were.
     let shell_tool = tool.is_empty() || matches!(tool, "bash" | "shell" | "exec");
     let names_files = PATH_TOOLS.contains(&tool) || changes_files(tool);
-    let connector_call = super::connector::is_connector_or_mcp(tool);
     let floor = MAIN_TEXT_CHECKS_ARE_A_FLOOR && shell_tool;
     let searched = (!shell_tool && !names_files) || floor;
     let mut never = false;
@@ -548,8 +553,11 @@ pub(in crate::server) fn asked(
             }
         }
     };
-    named(&all, &mut found.limits);
-    written_limits(&all, text, project, &mut found.limits);
+    named(limit_all, &mut found.limits);
+    if connector_call && searched && contains_any(&all, &POSTS) {
+        found.limits.add(Limit::PostPublicly);
+    }
+    written_limits(limit_all, limit_text, project, &mut found.limits);
     // The words joined by one space, for what a second space, a quote or a new line split.
     // No space before the first word: the text as written was just tested with one, and a
     // command read out of a quoted word may come first here.
@@ -565,7 +573,7 @@ pub(in crate::server) fn asked(
             found.limits.add(Limit::PostPublicly);
         }
     }
-    found.git_env = sets_git_variable(text);
+    found.git_env = sets_git_variable(limit_text);
     for command in reading.commands.iter().chain(loose.iter().flatten()) {
         word_limits(command, project, project_path, &mut found);
     }

@@ -1,11 +1,13 @@
 //! Whether an MCP or connector tool call asks for what only a person does (a sign-in, an OAuth or
-//! connection setup, an identity check, or a payment), without treating free-text message content
-//! inside its JSON arguments as one.
+//! connection setup, an identity check, or a payment), and stripping free-text prose fields from
+//! its JSON arguments before hard-limit checks run.
 //!
 //! CDXC:Autopilot 2026-12-05 DECISION:
-//! User, after Autopilot declined posting the 12.10.1 Discord release announcement through `DISCORDBOT_CREATE_MESSAGE` because its body said "holds the port after login": "fix auto pilot blocking u from sending pls i think its wrong". Free-text values inside an MCP or connector call's JSON arguments (`content`, `body`, `text`, `title`, `description` and similar prose fields) are not searched for `NEVER` sign-in/identity/payment words. The tool's name, slugs, actions, URLs, non-prose values and every argument key are still checked (so a sign-in, OAuth/connection setup, payment or checkout tool stays `Never`), `POSTS` still maps public-posting calls to `Limit::PostPublicly`, and shell commands are unchanged.
+//! User, after Autopilot declined posting the 12.10.1 Discord release announcement through `DISCORDBOT_CREATE_MESSAGE` because its body said "holds the port after login": "fix auto pilot blocking u from sending pls i think its wrong". Free-text values inside an MCP or connector call's JSON arguments (`content`, `body`, `text`, `title`, `description` and similar prose fields) are not searched for `NEVER` sign-in/identity/payment words or shell/git/GitHub hard-limit phrases (`written_limits`, `word_limits`, `named_limits`). The tool's name, slugs, actions, URLs, non-prose values and every argument key are still checked (so a sign-in, OAuth/connection setup, payment or checkout tool stays `Never`, and merge/release slugs still hit their limits), `POSTS` still maps public-posting calls to `Limit::PostPublicly`, and shell commands are unchanged.
 //!
 //! SEE-ALSO: server/src/server/autopilot_hard_limits/asked.rs (`asked`, `NEVER`), server/src/server/autopilot_command_phrases.rs (`PERSON_WORDS`, `parts`), server/src/connectors/agent/calls.rs (`card_question`, `card_input`).
+
+use std::borrow::Cow;
 
 use serde_json::Value;
 
@@ -125,6 +127,120 @@ pub(super) fn is_connector_or_mcp(tool: &str) -> bool {
         || tool.starts_with("executor_")
 }
 
+/// Returns `raw_text` with free-text prose string values inside parsed JSON arguments blanked out
+/// so hard-limit checks (`written_limits`, `word_limits`, `named_limits`) do not trigger on
+/// commands or phrases quoted inside a Discord, Slack, email, issue or doc message body.
+/// Tool names, slugs, actions, URLs, non-prose values, argument keys, non-JSON blocks (such as
+/// Connectors card headers and Executor programs) and cut/invalid JSON stay intact.
+pub(super) fn strip_free_text<'a>(tool: &str, raw_text: &'a str) -> Cow<'a, str> {
+    if !is_connector_or_mcp(tool) {
+        return Cow::Borrowed(raw_text);
+    }
+    if tool == "connector" {
+        let mut changed = false;
+        let blocks: Vec<Cow<'a, str>> = raw_text
+            .split("\n\n")
+            .map(|block| {
+                let candidate = block
+                    .trim()
+                    .strip_suffix(SHORTENED_INPUT_NOTE)
+                    .unwrap_or(block.trim());
+                if let Some(mut value) = parse_json_container(candidate) {
+                    if strip_value(&mut value, false) {
+                        changed = true;
+                        if let Ok(serialized) = serde_json::to_string(&value) {
+                            return Cow::Owned(serialized);
+                        }
+                    }
+                }
+                Cow::Borrowed(block)
+            })
+            .collect();
+        return if changed {
+            Cow::Owned(blocks.join("\n\n"))
+        } else {
+            Cow::Borrowed(raw_text)
+        };
+    }
+    let Some(mut value) = parse_json_container(raw_text) else {
+        return Cow::Borrowed(raw_text);
+    };
+    if !strip_value(&mut value, false) {
+        return Cow::Borrowed(raw_text);
+    }
+    serde_json::to_string(&value)
+        .map(Cow::Owned)
+        .unwrap_or(Cow::Borrowed(raw_text))
+}
+
+fn parse_json_container(text: &str) -> Option<Value> {
+    let trimmed = text.trim();
+    if !(trimmed.starts_with('{') || trimmed.starts_with('[')) {
+        return None;
+    }
+    serde_json::from_str::<Value>(trimmed)
+        .ok()
+        .filter(|value| value.is_object() || value.is_array())
+}
+
+/// Blanks free-text string values inside `value`, returning whether anything changed.
+fn strip_value(value: &mut Value, in_display_container: bool) -> bool {
+    match value {
+        Value::Object(map) => {
+            let mut changed = false;
+            for (key, val) in map.iter_mut() {
+                let norm = normalize_key(key);
+                if is_free_text_key(&norm, in_display_container) {
+                    changed |= strip_free_text_value(val);
+                    continue;
+                }
+                let child_display = in_display_container || is_display_container_key(&norm);
+                if NESTED_ARGS_KEYS.contains(&norm.as_str()) {
+                    if let Value::String(text) = val {
+                        if let Some(mut parsed) = parse_json_container(text) {
+                            if strip_value(&mut parsed, child_display) {
+                                if let Ok(serialized) = serde_json::to_string(&parsed) {
+                                    *text = serialized;
+                                    changed = true;
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
+                changed |= strip_value(val, child_display);
+            }
+            changed
+        }
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items.iter_mut() {
+                changed |= strip_value(item, in_display_container);
+            }
+            changed
+        }
+        Value::String(_) | Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+fn strip_free_text_value(value: &mut Value) -> bool {
+    match value {
+        Value::String(text) if !text.is_empty() => {
+            text.clear();
+            true
+        }
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items.iter_mut() {
+                changed |= strip_free_text_value(item);
+            }
+            changed
+        }
+        Value::Object(_) => strip_value(value, true),
+        Value::String(_) | Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
 /// Whether this MCP or connector tool call asks for a sign-in, OAuth/connection setup, identity
 /// check or payment, ignoring free-text string values inside parsed JSON arguments.
 ///
@@ -134,14 +250,7 @@ pub(super) fn asks_never(tool: &str, raw_text: &str) -> bool {
     if tool == "connector" {
         return connector_card_asks_never(raw_text);
     }
-    let trimmed = raw_text.trim();
-    let parsed = if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        serde_json::from_str::<Value>(trimmed)
-            .ok()
-            .filter(|value| value.is_object() || value.is_array())
-    } else {
-        None
-    };
+    let parsed = parse_json_container(raw_text);
     let list_only_manage =
         is_manage_connections_name(tool) && parsed.as_ref().is_some_and(lists_connections_only);
     if !list_only_manage && text_asks_never(tool) {
@@ -161,17 +270,12 @@ fn connector_card_asks_never(raw_text: &str) -> bool {
         let candidate = block
             .trim()
             .strip_suffix(SHORTENED_INPUT_NOTE)
-            .unwrap_or(block.trim())
-            .trim();
-        if candidate.starts_with('{') || candidate.starts_with('[') {
-            if let Ok(value) = serde_json::from_str::<Value>(candidate) {
-                if value.is_object() || value.is_array() {
-                    if value_asks_never(&value, false) {
-                        return true;
-                    }
-                    continue;
-                }
+            .unwrap_or(block.trim());
+        if let Some(value) = parse_json_container(candidate) {
+            if value_asks_never(&value, false) {
+                return true;
             }
+            continue;
         }
         if text_asks_never(block) {
             return true;
