@@ -67,6 +67,9 @@ pub struct HomeHeaderView {
     pub machine_id: String,
     /// The computer's name, which the header shows with the computers combined.
     pub machine_label: String,
+    /// Its short name (computer_short_names.rs), which its "Start here" row reads before the
+    /// Chief's first open, the full name in the tooltip.
+    pub machine_short_label: String,
     pub is_local: bool,
     /// That computer's Chief; `None` before its first open.
     pub chief: Option<ChiefRowView>,
@@ -98,9 +101,11 @@ pub(crate) fn home_headers(
                 .map(|remote| MachineId::Remote(remote.machine_id.clone()))
                 .unwrap_or(MachineId::Local);
             let machine_id = machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string();
+            let machine_label = machine_label(inputs, &machine_id);
             HomeHeaderView {
                 group_id: group.core.group_id.clone(),
-                machine_label: machine_label(inputs, &machine_id),
+                machine_short_label: machine_short_label(inputs, &machine_id, &machine_label),
+                machine_label,
                 is_local: machine.is_local(),
                 chief: chief_row_for(store, inputs, &machine, focus, context),
                 machine_id,
@@ -166,6 +171,18 @@ fn machine_label(inputs: &SidebarInputs, machine_id: &str) -> String {
         .map(|tab| tab.label.trim().to_string())
         .filter(|label| !label.is_empty())
         .unwrap_or_else(|| "Local".to_string())
+}
+
+/// The short name picked for that computer, else one made from its name
+/// (CDXC:RemoteMachines 2026-12-05 in computer_short_names.rs).
+fn machine_short_label(inputs: &SidebarInputs, machine_id: &str, full_name: &str) -> String {
+    crate::computer_short_names::computer_short_name(
+        full_name,
+        inputs
+            .host
+            .machine(machine_id)
+            .and_then(|tab| tab.picked_short_name.as_deref()),
+    )
 }
 
 /// `machine`'s Chief, when it has one.
@@ -463,16 +480,8 @@ pub(crate) fn name_home_chief_rows(plans: &mut [super::groups::GroupPlan], input
             let row = &mut plan.rows[index];
             let machine_id = row_machine_id(&row.row);
             let full_name = machine_label(inputs, &machine_id);
-            // The short name picked for that computer, else one made from its name
-            // (CDXC:RemoteMachines 2026-12-05 in computer_short_names.rs); the full name stays in
-            // the tooltip.
-            let label = crate::computer_short_names::computer_short_name(
-                &full_name,
-                inputs
-                    .host
-                    .machine(&machine_id)
-                    .and_then(|tab| tab.picked_short_name.as_deref()),
-            );
+            // Its short name; the full name stays in the tooltip.
+            let label = machine_short_label(inputs, &machine_id, &full_name);
             let what = if row.row.is_chief {
                 CHIEF_TITLE
             } else {

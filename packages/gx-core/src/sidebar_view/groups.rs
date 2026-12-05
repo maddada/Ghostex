@@ -392,12 +392,17 @@ pub(crate) fn lay_out_group_rows(
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);
-    let section_collapse = ui
+    let mut section_collapse = ui
         .collapse
         .section_collapse
         .get(storage_id)
         .copied()
         .unwrap_or_default();
+    // Autopilot's rows reach the home group only in Autopilot's own list, which draws no heading
+    // to unfold them by (CDXC:Autopilot 2026-12-05 in chief.rs `split_autopilot_rows`).
+    if is_home {
+        section_collapse.autopilot = false;
+    }
     let layout =
         project_session_sections(&sessions, &section_by_session, is_active, section_collapse);
     GroupLayout {
