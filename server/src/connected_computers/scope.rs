@@ -76,6 +76,10 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // coordinator on the calling computer started there, named by the session's own
     // `remoteCoordinatorThreadOf` (coordinators/rename.rs `peer_may_rename`), never by itself.
     "/api/renameCoordinatorThread",
+    // CDXC:Coordinators 2026-12-05 FIX: Q504, a coordinator answers its thread on another computer.
+    // That coordinator's gxserver reads the thread's card and wait here; this computer answers only
+    // for a session a coordinator on the calling computer started (coordinators/remote_relay.rs).
+    "/api/readRemoteThreadWait",
     // `ghostex coordinator note` from a thread there, sent by that computer's gxserver for the
     // thread itself (server/coordinator_remote_note.rs) and taken here only for a thread a
     // coordinator here started on that very computer. Never relayed (relay.rs `relay_forwards`).

@@ -439,9 +439,9 @@ pub(super) fn tick_at(
             .unwrap_or_default();
         for thread in threads {
             let key = thread.key();
-            if guard.in_flight.contains(&key) {
-                continue;
-            }
+            // A report about it is still on its way (a busy coordinator takes it once idle): only
+            // its card is read meanwhile, so the card in the coordinator's chat stays current.
+            let delivering = guard.in_flight.contains(&key);
             let session = sessions
                 .iter()
                 .find(|session| {
@@ -463,6 +463,9 @@ pub(super) fn tick_at(
             // A row missing from the snapshot is closed only once its computer's session list
             // says so (stopped, or gone); a snapshot can leave out a running session.
             if session.is_none() {
+                if delivering {
+                    continue;
+                }
                 observation = match confirm_missing_session(&computer, &thread) {
                     Some(observation) => observation,
                     None => continue,
@@ -470,7 +473,7 @@ pub(super) fn tick_at(
             }
             // A working thread's output clock reads its chat and screen there; a turn its
             // transcript ended and that was reported is finished until its rows move.
-            if observation == RemoteObservation::Working {
+            if !delivering && observation == RemoteObservation::Working {
                 let mut watch = guard
                     .stalls
                     .remove(&key)
@@ -483,8 +486,72 @@ pub(super) fn tick_at(
                     observation = RemoteObservation::Idle;
                 }
                 guard.stalls.insert(key.clone(), watch);
-            } else {
+            } else if !delivering {
                 guard.stalls.remove(&key);
+            }
+            // The thread's card and wait as its own computer reads them (coordinators/
+            // remote_relay.rs): a thread that computer reads as waiting (a usage limit or a
+            // sign-in its hooks call idle) waits here too, and its card reaches the coordinator's
+            // chat. A computer that answers no read keeps today's "answer it there".
+            // A working agent that asks only on its screen (and Antigravity) is read too, as the
+            // coordinator's own pass probes such a thread here (coordinator_runtime.rs
+            // `refresh_thread_screen_waits`).
+            let agent = session
+                .as_ref()
+                .and_then(|session| session.get("agentId"))
+                .and_then(Value::as_str);
+            let asks_on_screen = observation == RemoteObservation::Working
+                && (crate::session_chat_options::session_chat_questions_only_on_screen(agent)
+                    || agent == Some("antigravity"));
+            if (asks_on_screen
+                || matches!(
+                    observation,
+                    RemoteObservation::Waiting | RemoteObservation::Idle
+                ))
+                && !crate::coordinators::remote_relay_paused(&key)
+                && crate::coordinators::remote_read_due(
+                    &key,
+                    observation == RemoteObservation::Idle,
+                )
+            {
+                let (coordinator_project, coordinator_session) = thread.coordinator_key();
+                // The read goes over the network: deliveries may take the lock meanwhile.
+                drop(guard);
+                let read = remote_rpc(
+                    &computer,
+                    crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
+                    json!({
+                        "projectId": thread.project_id,
+                        "sessionId": thread.session_id,
+                        "coordinatorProjectId": coordinator_project,
+                        "coordinatorSessionId": coordinator_session,
+                    }),
+                );
+                guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+                if read
+                    .clone()
+                    .or_else(|| crate::coordinators::remote_thread_read(&key))
+                    .is_some_and(|read| read["state"] == "waiting")
+                {
+                    observation = RemoteObservation::Waiting;
+                }
+                match read {
+                    Some(read) => crate::coordinators::note_remote_thread_read(&key, Some(read)),
+                    // A failed read keeps the card it last showed (remote_relay.rs `HOLD_MS`); one
+                    // that never answered is an older computer.
+                    None if crate::coordinators::hold_remote_thread_read(&key) => {}
+                    None => crate::coordinators::pause_remote_relay(&key),
+                }
+            } else if !asks_on_screen
+                && !matches!(
+                    observation,
+                    RemoteObservation::Waiting | RemoteObservation::Idle
+                )
+            {
+                crate::coordinators::note_remote_thread_read(&key, None);
+            }
+            if delivering {
+                continue;
             }
             let marker = session.as_ref().and_then(activity_marker_ms);
             // A thread linked as it was (or reported before 0053) has no time of the other
@@ -1004,17 +1071,40 @@ async fn deliver(
                 .as_ref()
                 .map(waiting_prompt)
                 .unwrap_or_else(|| waiting_prompt(&Value::Null));
+            // A screen wait its computer read (a usage limit, a sign-in, a screen question) has no
+            // chat prompt: the report names that wait, keyed by its card, as a local thread's does.
+            let read = crate::coordinators::remote_thread_read(&key);
+            let card_key = read
+                .as_ref()
+                .and_then(|read| read["card"]["key"].as_str())
+                .map(str::to_string);
+            let has_chat_prompt = chat
+                .as_ref()
+                .is_some_and(|chat| chat.get("prompt").is_some_and(|prompt| !prompt.is_null()));
+            let (prompt_key, summary) = match (&card_key, has_chat_prompt) {
+                (Some(card_key), false) => (
+                    format!("relay:{card_key}"),
+                    read.as_ref()
+                        .and_then(|read| read["wait"]["summary"].as_str())
+                        .map(str::trim)
+                        .filter(|summary| !summary.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or(summary),
+                ),
+                _ => (prompt_key, summary),
+            };
             if report.thread.reported_prompt_key.as_deref() == Some(prompt_key.as_str()) {
                 if let Ok(mut memory) = memory.lock() {
                     memory.in_flight.remove(&key);
                 }
                 return;
             }
-            (
-                report_body(&ThreadReport::Waiting { prompt: &summary }, &thread_ref),
-                Some(prompt_key),
-                summary,
-            )
+            let mut body = report_body(&ThreadReport::Waiting { prompt: &summary }, &thread_ref);
+            if card_key.is_some() {
+                body.push_str("\n\n");
+                body.push_str(crate::coordinators::RELAYED_REPORT_NOTE);
+            }
+            (body, Some(prompt_key), summary)
         }
         RemoteReport::Closed => (
             report_body(&ThreadReport::Closed, &thread_ref),

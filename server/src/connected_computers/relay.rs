@@ -50,11 +50,16 @@ pub(crate) fn parse_relay_path(path: &str) -> Option<(&str, &str)> {
 /// `/api/sendCoordinatorThreadNote` names the thread sending the note by its ids, which only the
 /// gxserver of the computer it runs on vouches for (server/coordinator_remote_note.rs), so it is
 /// never relayed either.
+/// `/api/readRemoteThreadWait` hands back a thread's card (its question, screen notice and the
+/// saved account names it offers) and makes the other computer watch that thread's screen; only
+/// the coordinator's own gxserver reads it, for the coordinator's chat
+/// (server/coordinator_remote_runtime.rs), so an agent here never may.
 pub(crate) fn relay_forwards(forwarded: &str) -> bool {
     !forwarded.starts_with(RELAY_ROUTE_PREFIX)
         && forwarded != crate::gbots::GBOTS_REMOTE_ENDPOINT
         && forwarded != crate::settings_sync::EXCHANGE_ENDPOINT
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
+        && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
         && super::scope::is_peer_allowed(forwarded)
 }
 
