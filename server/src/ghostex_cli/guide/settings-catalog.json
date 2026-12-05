@@ -10692,6 +10692,18 @@
       "agentWritable": false
     },
     {
+      "key": "nativeNeverStopApprovalsConfirmedAt",
+      "title": "nativeNeverStopApprovalsConfirmedAt",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "string",
+      "default": "",
+      "agentWritable": false
+    },
+    {
       "key": "agentsTidyUpOfferDismissed",
       "title": "agentsTidyUpOfferDismissed",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -12250,6 +12262,18 @@
       "sectionTitle": "Defaults",
       "type": "ui",
       "agentWritable": false
+    },
+    {
+      "key": "nativeNeverStopApprovals",
+      "title": "Never stop for approvals",
+      "subtitle": "Native chats in Full permissions run every command and edit right away, with no approval cards, as Terminal-based chats do. Your Claude ask rules and Claude's own safety checks are skipped. Removing a whole home, system or project folder is still refused, and the chat goes on without it. At your own risk.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "config",
+      "sectionTitle": "Defaults",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
     },
     {
       "key": "trustProjectFoldersAutomatically",
