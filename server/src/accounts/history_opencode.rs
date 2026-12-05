@@ -74,11 +74,11 @@ fn number(value: &Value, key: &str) -> u64 {
     value[key].as_u64().unwrap_or(0)
 }
 
-/// Every answer (and compaction) written since `oldest` (Unix seconds).
-pub(super) fn read(path: &std::path::Path, oldest: i64) -> io::Result<Vec<Entry>> {
+/// Another agent's SQLite database, opened read only (OpenCode's, ZCode's, Hermes').
+pub(super) fn open_read_only(path: &std::path::Path) -> io::Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     // As session_chat_antigravity_turn_error.rs does: a log without its shared-memory file would
-    // make SQLite write one next to OpenCode's database, so that read is left for later.
+    // make SQLite write one next to the agent's database, so that read is left for later.
     let open = || -> rusqlite::Result<Connection> {
         if side_file(path, "-shm").exists() {
             Connection::open_with_flags(path, flags)
@@ -89,9 +89,18 @@ pub(super) fn read(path: &std::path::Path, oldest: i64) -> io::Result<Vec<Entry>
             Connection::open_with_flags(uri, flags | OpenFlags::SQLITE_OPEN_URI)
         }
     };
-    let failed = |error: rusqlite::Error| io::Error::other(error.to_string());
     let connection = open().map_err(failed)?;
     let _ = connection.busy_timeout(Duration::from_millis(500));
+    Ok(connection)
+}
+
+pub(super) fn failed(error: rusqlite::Error) -> io::Error {
+    io::Error::other(error.to_string())
+}
+
+/// Every answer (and compaction) written since `oldest` (Unix seconds).
+pub(super) fn read(path: &std::path::Path, oldest: i64) -> io::Result<Vec<Entry>> {
+    let connection = open_read_only(path)?;
     let mut statement = connection
         .prepare(
             "SELECT id, session_id, time_created, data FROM session_message \

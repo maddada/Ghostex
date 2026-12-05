@@ -1,6 +1,6 @@
 //! The Usage window's numbers for this computer: every usage record of the last 90 days of each
-//! agent it reads (Claude, Codex, Antigravity, OpenCode, Grok Build, OpenClaude, Pi and OMP;
-//! `agent_files`), added up per hour or day, agent and model, with tokens by type and the cost at API prices
+//! agent it reads (Claude, Codex, Antigravity, OpenCode, Grok Build, OpenClaude, Pi, OMP, Kimi
+//! Code, Command Code, CodeBuddy, DeepSeek Harness, ZCode, Hermes and Empryo; `agent_files`), added up per hour or day, agent and model, with tokens by type and the cost at API prices
 //! (usage_prices.rs). The desktop asks each connected computer and adds their answers together.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
@@ -43,9 +43,10 @@ use ghostex_find::scan::SessionScope;
 
 use super::{
     history::{jsonl_files, merge, transcript_files, update_file, CachedFile},
-    history_antigravity, history_grok, history_opencode,
+    history_antigravity, history_codebuddy, history_commandcode, history_dsh, history_empryo,
+    history_grok, history_hermes, history_kimi, history_opencode,
     history_parser::{Entry, Source},
-    history_pi,
+    history_pi, history_zcode,
     model::Provider,
     usage_prices,
 };
@@ -59,7 +60,12 @@ use super::{
 /// Only files the agents keep on this computer are read (never a provider's server or quota
 /// endpoint, never an agent program), and Cost stays Ghostex's API-price estimate for every
 /// agent; an agent's own recorded cost counts only for a model with no price (usage_prices.rs).
-/// SEE-ALSO: history_opencode.rs, history_grok.rs, history_pi.rs.
+/// User, 2026-12-05 (through the coordinator, part 2 of the same research order): also Kimi Code,
+/// Command Code, CodeBuddy, DeepSeek Harness, ZCode, Hermes and Empryo, the same way, with the
+/// colours the user approved (history_parser.rs `Source::colors`).
+/// SEE-ALSO: history_opencode.rs, history_grok.rs, history_pi.rs, history_kimi.rs,
+/// history_commandcode.rs, history_codebuddy.rs, history_dsh.rs, history_zcode.rs,
+/// history_hermes.rs, history_empryo.rs.
 fn agent_files(
     source: Source,
     scope: &SessionScope,
@@ -82,6 +88,26 @@ fn agent_files(
             )
         }
         Source::Pi | Source::Omp => history_pi::session_files(source, scope, first),
+        Source::Kimi => history_kimi::wire_files(scope, first),
+        Source::CommandCode => history_commandcode::log_files(scope, first),
+        Source::CodeBuddy => history_codebuddy::log_files(scope, first),
+        Source::Dsh => history_dsh::session_logs(scope, first),
+        Source::ZCode => history_zcode::database_files(),
+        Source::Hermes => history_hermes::database_files(),
+        Source::Empryo => history_empryo::ledger_files(scope, first),
+    }
+}
+
+/// A file of an agent whose files are read whole (`Source::read_whole`): every record in it.
+fn read_whole(source: Source, path: &std::path::Path, oldest: i64) -> std::io::Result<Vec<Entry>> {
+    match source {
+        Source::OpenCode => history_opencode::read(path, oldest),
+        Source::Grok => history_grok::read(path),
+        Source::CommandCode => history_commandcode::read(path),
+        Source::Dsh => history_dsh::read(path),
+        Source::ZCode => history_zcode::read(path, oldest),
+        Source::Hermes => history_hermes::read(path, oldest),
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -150,32 +176,29 @@ impl UsageSummaryRuntime {
                 let mut unique: HashMap<String, Entry> = HashMap::new();
                 for (path, metadata) in found {
                     let cached = files.entry((source, path.clone())).or_default();
-                    let (size, modified) = match source {
-                        Source::OpenCode => history_opencode::stamp(&path, &metadata),
-                        _ => (metadata.len(), metadata.modified().ok()),
+                    let (size, modified) = if source.shared_store() {
+                        history_opencode::stamp(&path, &metadata)
+                    } else {
+                        (metadata.len(), metadata.modified().ok())
                     };
                     if cached.size != size || cached.modified != modified {
-                        let read = match source {
-                            // Rewritten or a database: read whole, in place of what was read.
-                            Source::OpenCode | Source::Grok => {
-                                let read = match source {
-                                    Source::OpenCode => history_opencode::read(&path, oldest),
-                                    _ => history_grok::read(&path),
-                                };
-                                read.map(|read| {
-                                    *cached = CachedFile::default();
-                                    for entry in read {
-                                        merge(&mut cached.entries, entry);
-                                    }
-                                })
-                            }
-                            // Logs that only grow go on from where the last read stopped.
-                            _ => {
-                                if size <= cached.size {
+                        let read = if source.read_whole() {
+                            // Rewritten or a database: read whole, in place of what was read
+                            // (added to it where the agent deletes old usage).
+                            read_whole(source, &path, oldest).map(|read| {
+                                if !source.keeps_pruned() {
                                     *cached = CachedFile::default();
                                 }
-                                update_file(source, &path, size, cached)
+                                for entry in read {
+                                    merge(&mut cached.entries, entry);
+                                }
+                            })
+                        } else {
+                            // Logs that only grow go on from where the last read stopped.
+                            if size <= cached.size {
+                                *cached = CachedFile::default();
                             }
+                            update_file(source, &path, size, cached)
                         };
                         if read.is_err() {
                             partial = true;
@@ -187,11 +210,9 @@ impl UsageSummaryRuntime {
                     partial |= cached.partial;
                     cached.entries.retain(|_, entry| entry.at >= oldest);
                     for entry in cached.entries.values() {
-                        // OpenCode's one database holds every conversation; the others' files
-                        // were already chosen by conversation.
-                        if source == Source::OpenCode
-                            && !scope.is_all()
-                            && !scope.allows(&entry.session)
+                        // A shared store holds every conversation; the others' files were
+                        // already chosen by conversation.
+                        if source.shared_store() && !scope.is_all() && !scope.allows(&entry.session)
                         {
                             continue;
                         }

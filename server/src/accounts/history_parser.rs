@@ -17,11 +17,18 @@ pub(super) enum Source {
     OpenClaude,
     Pi,
     Omp,
+    Kimi,
+    CommandCode,
+    CodeBuddy,
+    Dsh,
+    ZCode,
+    Hermes,
+    Empryo,
 }
 
 impl Source {
     /// Every agent the Usage window reads, in its order (usage_summary.rs).
-    pub const ALL: [Source; 8] = [
+    pub const ALL: [Source; 15] = [
         Source::Claude,
         Source::Codex,
         Source::Antigravity,
@@ -30,6 +37,13 @@ impl Source {
         Source::OpenClaude,
         Source::Pi,
         Source::Omp,
+        Source::Kimi,
+        Source::CommandCode,
+        Source::CodeBuddy,
+        Source::Dsh,
+        Source::ZCode,
+        Source::Hermes,
+        Source::Empryo,
     ];
 
     /// The provider id clients see; for the newer agents, the agent id Ghostex launches them by.
@@ -43,6 +57,13 @@ impl Source {
             Self::OpenClaude => "openclaude",
             Self::Pi => "pi",
             Self::Omp => "omp",
+            Self::Kimi => "kimi",
+            Self::CommandCode => "command-code",
+            Self::CodeBuddy => "codebuddy",
+            Self::Dsh => "dsh",
+            Self::ZCode => "zcode",
+            Self::Hermes => "hermes-agent",
+            Self::Empryo => "empryo",
         }
     }
 
@@ -57,6 +78,13 @@ impl Source {
             Self::OpenClaude => "OpenClaude",
             Self::Pi => "Pi",
             Self::Omp => "OMP",
+            Self::Kimi => "Kimi Code",
+            Self::CommandCode => "Command Code",
+            Self::CodeBuddy => "CodeBuddy",
+            Self::Dsh => "DeepSeek Harness",
+            Self::ZCode => "ZCode",
+            Self::Hermes => "Hermes",
+            Self::Empryo => "Empryo",
         }
     }
 
@@ -68,6 +96,32 @@ impl Source {
     /// Whether its records are Pi session lines (OMP is a Pi fork with the same format).
     pub fn pi_format(self) -> bool {
         matches!(self, Self::Pi | Self::Omp)
+    }
+
+    /// Whether its files are read whole whenever they change (a database, a file rewritten in
+    /// place, or a log whose rewound answers are known only from its end), not line by line.
+    pub fn read_whole(self) -> bool {
+        matches!(
+            self,
+            Self::OpenCode
+                | Self::Grok
+                | Self::CommandCode
+                | Self::Dsh
+                | Self::ZCode
+                | Self::Hermes
+        )
+    }
+
+    /// Whether its records sit in one store for every conversation, so a scoped answer keeps
+    /// only the records of conversations it counts (usage_summary.rs).
+    pub fn shared_store(self) -> bool {
+        matches!(self, Self::OpenCode | Self::ZCode | Self::Hermes)
+    }
+
+    /// Whether what was read stays when the files no longer hold it: ZCode and Hermes delete old
+    /// usage, so gxserver keeps what it read while it runs.
+    pub fn keeps_pruned(self) -> bool {
+        matches!(self, Self::ZCode | Self::Hermes)
     }
 
     /// The agent's line, dot and bar colour in Usage's Cost and Tokens: (dark theme, light theme).
@@ -90,6 +144,13 @@ impl Source {
             Self::OpenClaude => ("#e06c9f", "#a8336a"),
             Self::Pi => ("#56c8d8", "#1d7f91"),
             Self::Omp => ("#b5d65a", "#5f7f12"),
+            Self::Kimi => ("#8f7bff", "#5a45d6"),
+            Self::CommandCode => ("#3cc7a8", "#16806a"),
+            Self::CodeBuddy => ("#5b8cff", "#2b5cc9"),
+            Self::Dsh => ("#ef6b6b", "#b33a3a"),
+            Self::ZCode => ("#c8ccd4", "#5b6170"),
+            Self::Hermes => ("#e879f9", "#a21caf"),
+            Self::Empryo => ("#d4a373", "#8a5a2b"),
         }
     }
 
@@ -104,6 +165,13 @@ impl Source {
             Self::OpenClaude => "openclaude",
             Self::Pi => "pi",
             Self::Omp => "omp",
+            Self::Kimi => "kimi",
+            Self::CommandCode => "command-code",
+            Self::CodeBuddy => "codebuddy",
+            Self::Dsh => "dsh",
+            Self::ZCode => "zcode",
+            Self::Hermes => "hermes-agent",
+            Self::Empryo => "empryo",
         }
     }
 }
@@ -155,6 +223,10 @@ pub(super) struct Parser {
     detailed: bool,
     /// Codex names the model in each turn's `turn_context`; its usage records don't.
     model: String,
+    /// Kimi Code names the real model on the request line before each usage line.
+    kimi: super::history_kimi::State,
+    /// Empryo's ledger lines read so far, which key its id-less lines.
+    ledger_lines: u64,
 }
 
 fn stamp(value: &Value) -> Option<DateTime<chrono::FixedOffset>> {
@@ -202,8 +274,16 @@ impl Parser {
                 }
             }
             Source::Antigravity => super::history_antigravity::relevant(line),
-            // Read whole (history_opencode.rs, history_grok.rs), never line by line.
-            Source::OpenCode | Source::Grok => false,
+            Source::Kimi => super::history_kimi::relevant(line),
+            Source::CodeBuddy => super::history_codebuddy::relevant(line),
+            Source::Empryo => super::history_empryo::relevant(line),
+            // Read whole (`Source::read_whole`), never line by line.
+            Source::OpenCode
+            | Source::Grok
+            | Source::CommandCode
+            | Source::Dsh
+            | Source::ZCode
+            | Source::Hermes => false,
             Source::Codex => [
                 b"session_meta".as_slice(),
                 b"turn_context",
@@ -229,6 +309,15 @@ impl Parser {
         }
         if source.pi_format() {
             return super::history_pi::observe(line, file);
+        }
+        match source {
+            Source::Kimi => return super::history_kimi::observe(&mut self.kimi, line, file),
+            Source::CodeBuddy => return super::history_codebuddy::observe(line, file),
+            Source::Empryo => {
+                self.ledger_lines += 1;
+                return super::history_empryo::observe(line, file, self.ledger_lines);
+            }
+            _ => {}
         }
         let record: Value = serde_json::from_slice(line).ok()?;
         let timestamp = stamp(&record["timestamp"]);
