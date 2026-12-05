@@ -19,7 +19,7 @@ pub(super) struct Asks {
 }
 
 /// The same words as [`NEVER`], as whole words in a row.
-const PERSON_WORDS: [&[&str]; 15] = [
+pub(in crate::server) const PERSON_WORDS: [&[&str]; 15] = [
     &["login"],
     &["signin"],
     &["sign", "in"],
@@ -245,7 +245,7 @@ fn written(text: &str, asks: &mut Asks) {
 /// The words a program's name, a plain word or an option is made of: split where a capital
 /// starts a new word, then at anything that is no letter or digit (`send-email`,
 /// `usageSignInStart`).
-fn parts(text: &str) -> Vec<String> {
+pub(in crate::server) fn parts(text: &str) -> Vec<String> {
     let mut spaced = String::with_capacity(text.len() + 8);
     let mut before = ' ';
     for c in text.chars() {

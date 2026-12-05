@@ -503,6 +503,7 @@ pub(in crate::server) fn asked(
             word.text.make_ascii_lowercase();
         }
     }
+    let raw_text = text;
     let text = text.to_ascii_lowercase();
     let text = text.as_str();
     // The same text with its quotes dropped and nothing else understood: what a shell with
@@ -525,17 +526,23 @@ pub(in crate::server) fn asked(
     }
     let all = format!("{tool} {text}");
     // The sign-in, payment and posting words. A shell command is judged by its words
-    // (autopilot_command_phrases.rs); a tool whose text is a path or a pattern names none; any
-    // other tool's name and text are searched as they always were.
+    // (autopilot_command_phrases.rs); a tool whose text is a path or a pattern names none; an
+    // MCP or connector call's free-text JSON arguments are not searched for NEVER words
+    // (CDXC:Autopilot 2026-12-05 DECISION in connector.rs: "fix auto pilot blocking u from
+    // sending pls i think its wrong"); any other tool's name and text are searched as they
+    // always were.
     let shell_tool = tool.is_empty() || matches!(tool, "bash" | "shell" | "exec");
     let names_files = PATH_TOOLS.contains(&tool) || changes_files(tool);
+    let connector_call = super::connector::is_connector_or_mcp(tool);
     let floor = MAIN_TEXT_CHECKS_ARE_A_FLOOR && shell_tool;
     let searched = (!shell_tool && !names_files) || floor;
     let mut never = false;
     let mut named = |all: &str, limits: &mut Limits| {
         named_limits(all, limits);
         if searched {
-            never |= contains_any(all, &NEVER);
+            if !connector_call {
+                never |= contains_any(all, &NEVER);
+            }
             if contains_any(all, &POSTS) {
                 limits.add(Limit::PostPublicly);
             }
@@ -548,6 +555,9 @@ pub(in crate::server) fn asked(
     // command read out of a quoted word may come first here.
     for words in [plain(&reading.commands), plain(&loose[0]), plain(&loose[1])] {
         named(&format!("{tool};{words}"), &mut found.limits);
+    }
+    if connector_call {
+        never = super::connector::asks_never(tool, raw_text);
     }
     if shell_tool {
         never = (floor && never) || asked_by_words.person;
