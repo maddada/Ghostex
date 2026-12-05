@@ -191,6 +191,22 @@ impl NativeChatView {
         }
         let busy = card["busy"] == true;
         let footer_end = self.relayed_buttons(card, place, busy, p, cx);
+        // Autopilot's line, as on the thread's own card, takes the card's buttons on its row
+        // (`autopilot_card_line`), pinned at the card's bottom as the buttons were.
+        let (autopilot, footer_end) = if Self::has_autopilot_line(&card["autopilot"]) {
+            (
+                self.autopilot_card_line(
+                    &format!("relay:{place}:{key}"),
+                    &card["autopilot"],
+                    footer_end,
+                    p,
+                    cx,
+                ),
+                Vec::new(),
+            )
+        } else {
+            (None, footer_end)
+        };
         // The answer on its way: the card dims and holds with "Sending…" until gxserver applied
         // it, then reads as answered here (CDXC:SessionChat 2026-11-08 in the chat core's
         // questions/pending_approval.rs).
@@ -200,7 +216,9 @@ impl NativeChatView {
             "projectId": text(card, "projectId"),
             "sessionId": text(card, "sessionId"),
         });
-        let mut footer_start = vec![
+        let note = text(card, "note");
+        let mut footer_start = Vec::new();
+        footer_start.extend((!note.is_empty()).then(|| {
             div()
                 .id(gpui::SharedString::from(format!(
                     "relay-open:{place}:{key}"
@@ -213,13 +231,13 @@ impl NativeChatView {
                 .tooltip(|window, cx| {
                     gpui_component::tooltip::Tooltip::new("Open the thread").build(window, cx)
                 })
-                .child(text(card, "note"))
+                .child(note)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.invoke(open_thread.clone(), cx);
                 }))
-                .into_any_element(),
-        ];
+                .into_any_element()
+        }));
         if busy {
             footer_start = vec![super::tone_card::pending_answer_note(
                 "relay-pending",
@@ -227,6 +245,7 @@ impl NativeChatView {
                 p,
             )];
         }
+        footer_start.extend(autopilot);
         self.tone_card_with_displays(
             ToneCardParts {
                 look: super::tone_card::ToneLook {
@@ -487,6 +506,14 @@ impl NativeChatView {
         };
         height += wrapped(text(&card["reason"], "text"));
         height += wrapped(text(card, "error"));
+        // Autopilot's line takes the footer's row with the buttons; long words wrap beside them.
+        if !text(&card["autopilot"], "text").is_empty() {
+            height += (text(&card["autopilot"], "text").chars().count() as f32 / 40.0)
+                .ceil()
+                .max(1.0)
+                * 21.0
+                - 21.0;
+        }
         if card["autoBlockAt"]
             .as_str()
             .is_some_and(|at| !at.is_empty())

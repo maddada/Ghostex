@@ -1727,6 +1727,12 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .chain(needs.into_iter().map(|(_, _, row)| row))
         .chain(later.into_iter().map(|(_, row)| row))
         .collect();
+    // Autopilot's line on the approval it is looking at (`autopilot_card::line`).
+    if let Some(line) = crate::extras::autopilot_card::line(state, context) {
+        for row in rows.iter_mut().filter(|row| row["kind"] == "approval") {
+            row["autopilot"] = line.clone();
+        }
+    }
     // Q4684 A: mark unread vs opened rows consistently for every renderer.
     for row in &mut rows {
         let unread = row["needs"] == true && row["opened"] != true && row["settled"] != true;

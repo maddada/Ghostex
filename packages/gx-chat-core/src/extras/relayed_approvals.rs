@@ -32,6 +32,11 @@ pub struct RelayedApprovalsState {
     /// words, and until when its settled dock row shows (`extras::dock_approvals`).
     pub line_key: Option<String>,
     pub line_until: Option<f64>,
+    /// Cards whose Autopilot line the user took back here ("Leave it"), by key, so the line
+    /// goes before the next frame says so.
+    pub autopilot_left: std::collections::BTreeSet<String>,
+    /// Those "Leave it" calls in flight: RPC id to the card's key.
+    pub autopilot_leave_calls: BTreeMap<u64, String>,
 }
 
 /// The button of a card whose approval is answered only in the thread's terminal.
@@ -862,6 +867,19 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 .as_ref()
                 .map_or(0, |display| display.omitted_chars);
             let busy = local.calls.values().any(|(pending, _)| pending == key);
+            // Autopilot's line on the thread's card (extras/autopilot_card.rs), while it is open.
+            // "Only you can answer this" goes while it shows: Autopilot may answer it too.
+            let autopilot = (status == "open" && !local.autopilot_left.contains(key))
+                .then(|| {
+                    crate::extras::autopilot_card::relayed_line(
+                        card,
+                        context,
+                        text(card, "projectId"),
+                        text(card, "sessionId"),
+                        key,
+                    )
+                })
+                .flatten();
             let (settled_tone, settled_lead, settled_text) = if status == "open" {
                 ("", String::new(), String::new())
             } else {
@@ -905,7 +923,8 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                         "tooltip": crate::questions::approval_text::plain_visible(&choice.tooltip),
                     }))
                     .collect::<Vec<_>>(),
-                "note": ONLY_YOU,
+                "note": if autopilot.is_some() { "" } else { ONLY_YOU },
+                "autopilot": autopilot,
                 "busy": busy,
                 "error": local.errors.get(key).cloned().unwrap_or_default(),
                 "settledTone": settled_tone,
@@ -1046,6 +1065,7 @@ pub fn receive(state: &mut ChatState) {
     let local = &mut state.extras.relayed_approvals;
     local.sent.retain(|key, _| open.contains(key));
     local.errors.retain(|key, _| open.contains(key));
+    local.autopilot_left.retain(|key| open.contains(key));
 }
 
 /// What a thread's line says was picked from its coordinator: "Approved" / "Denied" only for the
