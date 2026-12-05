@@ -174,6 +174,16 @@ pub(super) async fn route_control_http(
         crate::languages::LANGUAGES_ENDPOINT => {
             crate::languages::handle_http(endpoint.path, request_id, &body_json).await
         }
+        path if crate::remote_screen::REMOTE_SCREEN_ENDPOINTS.contains(&path) => {
+            crate::remote_screen::handle_remote_screen_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         crate::boosts::BOOSTS_ENDPOINT => {
             super::handle_boosts_http(&state, endpoint.path, request_id, &body_json).await
         }
