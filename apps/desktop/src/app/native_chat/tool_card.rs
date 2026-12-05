@@ -194,7 +194,7 @@ impl NativeChatView {
         let open = self.is_expanded(&key, card["waiting"] == true || (line && p.work_open));
         let motion = self.disclosure_frame(&key, open, cx);
         let animate = (running || live) && !cx.reduce_motion();
-        let (surface, border, hairline, _, _, _) = card_colors(p);
+        let (surface, border, _, _, _, _) = card_colors(p);
         let entries = card["entries"].as_array().map_or(&[][..], Vec::as_slice);
 
         // Settings > Extensions > Experimental > Tool call lines: the card's header without its
@@ -252,14 +252,12 @@ impl NativeChatView {
                 })
                 .collect();
             let body = div()
-                .w_full()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(1.0 * s))
                 .p(px(4.0 * s))
-                .border_t_1()
-                .border_color(hairline)
+                .map(|body| super::cards::SINGLE_LINE_CARD.open_body(body, p))
                 .children(rows)
                 .into_any_element();
             column = column.child(self.disclosure_body_motion(&key, motion, 0.0, body));

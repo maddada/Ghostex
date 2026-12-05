@@ -5956,9 +5956,8 @@ the others, that holds every chat that doesn't belong to a project. Its chats
 work in your home folder (`~`), with your secret folders kept out of reach as
 for every agent Ghostex starts there (Settings > Agents > Home folder). It is
 made by Ghostex in its own empty folder, so it has no Git, branches or
-worktrees. It is always in the list, even with no chats, and ends with a quiet
-**New Chat** row; its header's menu is New Chat and Hide (on the phone, New
-Chat). Terminals and coordinators started in your home folder go there too.
+worktrees. It is always in the list, even with no chats; its header's menu is
+New Chat and Hide (on the phone, New Chat). Terminals and coordinators started in your home folder go there too.
 When you update, the chats, terminals and coordinators that were under Main Hub
 move into it once, with their history (a session that is running then moves at
 a later start, once it is idle; a coordinator is never moved during a turn).
@@ -8280,8 +8279,9 @@ When an agent needs a password, an API key or a token from you, it asks in a
 private card above the chat box instead of in the chat: the card says what it
 needs and why, and has a hidden field with Save privately and Decline. What you
 type never shows in the chat, the transcript or the agent's context: Ghostex
-writes it to a private file that only that agent's commands can read, and
-deletes the file after 24 hours. This works for every agent Ghostex runs
+writes it to a private file that only that agent's commands can read. The
+card's Keep menu sets how long that file is kept: No expiry (the default), 1
+week or 1 month. This works for every agent Ghostex runs
 (Claude, Codex, OpenCode and the rest), in the chat on the computer and on the
 phone, and covers a sudo password too. The card closes on its own when the
 agent stops waiting (10 minutes unless it asked for longer). Once saved, its
@@ -9322,12 +9322,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   default); the same opens and closes it, and so do Escape, another page from the
   rail or opening a session, which bring back what was there before. Pick Limits, Cost or Tokens at the top, and for
   Cost and Tokens, Today (by hour), 7, 30 or 90 days on the left (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
-  the public API prices, also on a subscription. The Computers card at the top
-  shows each computer's figure as it is counted ("1 of 3 computers counted"),
-  with Update for a computer whose Ghostex is too old and Try again for one that
-  didn't answer, and folds away once every computer is counted. While a computer
-  is still being read, its figures from last time show with a note that they
-  aren't the latest yet. Below it are the total and sessions,
+  the public API prices, also on a subscription. While computers are read, the top
+  bar says so after the dates ("Reading 2 computers…", then "1 computer not read"
+  if one couldn't be counted); hover it for each computer's figure as it is
+  counted, with Update for a computer whose Ghostex is too old and Try again for
+  one that didn't answer. While a computer is still being read, its figures from
+  last time show with a note that they aren't the latest yet. Below are the total and sessions,
   a row per agent, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
   breakdown by model, day or computer; click a model for its card (cost, tokens,
@@ -9350,7 +9350,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   days count only from what Ghostex read while it was running. On the phone, the Usage button in the
   bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
-  every paired computer together, with the same Computers card. Press and drag on the chart to read a day, and
+  every paired computer together, with a Computers card at the top that shows each computer as it is read. Press and drag on the chart to read a day, and
   tap a model to see its details and set its price. Each pane opens on the tab
   it showed last, and on Limits the first time.
 - An extension you install from Settings > Extensions opens where it says on its card. A view

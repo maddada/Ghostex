@@ -5,6 +5,10 @@
 ### 💬 Chat
 
 - **Show a line of your own in a Claude chat's status line:** turn on Run a status line command in Settings > Agents > Claude Code > Chat (with Experience > Advanced and the Chat Status Line extension on), type the command and press Save, then pin Status command in Customize session details. It runs beside Claude's own status, at most every 5 seconds per chat, and only you can turn it on. Thanks to @roypadina ([#1047](https://github.com/maddada/Ghostex/issues/1047)).
+### 🩹 Fixes and polish
+
+- **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update` there, and only switches an older build to the unified channel.
+- **Live page answers send without the wait:** Ghostex saves your answers right away and keeps trying in the background. If the answers still cannot reach the chat, Ghostex tells you why and lets you send the saved answers again.
 
 ## 12.10.1 - 2026-12-05
 
@@ -14,9 +18,16 @@
 
 - **Ghostex gets past a taken port on Linux:** when its own stuck background service holds the port after login, the next start ends it and takes over, and when another program holds it, the message now names that program and its process number ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
 
+### 📊 Usage and accounts
+
+- **Usage's chart fills its column:** in Cost and Tokens the chart now reaches down to the last agent beside it instead of leaving an empty area under it, and "Reading 2 computers…" moved to the top bar after the dates, where hovering it shows each computer's progress without moving anything else.
+
 ### 🩹 Fixes and polish
 
+- **Pick how long a secret is kept:** the private secret card now has a Keep menu. Secrets you give an agent are kept with no expiry by default, or for 1 week or 1 month if you pick it, instead of being deleted after 24 hours.
 - **No "finished" notice after `/compact`:** compacting or clearing a chat, or running a Claude Code command that gets no model reply (such as `/context`), no longer marks it as finished with a dot, sound or notification. Real replies notify as before.
+- **No project no longer ends with a New Chat row:** the sidebar's No project list shows only its chats, on the computer and the phone. Start a chat there from its header's New Chat, the New session button or the sidebar menu.
+- **Slimmer cards in the chat:** the one-line cards (edited files, tool call groups, messages to other agents, the "Worked for" fold and the like) are as compact as the tool calls inside them, with no background; an opened card's contents sit indented under a thin line. The phone matches.
 
 ## 12.10.0 - 2026-12-05
 

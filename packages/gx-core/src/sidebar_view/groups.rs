@@ -63,8 +63,8 @@ pub(crate) struct ProjectContextInput {
     /// Ask Ghostex AI's project (`PresentationProject::is_help_home`): its chats are listed in
     /// Main Hub (`chief.rs` `lift_into_home`) and its own group is never drawn empty.
     pub(crate) is_help_home: bool,
-    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, with
-    /// its New Chat row, and its menu offers only New Chat and Hide (Q5282 A).
+    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, and
+    /// its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own

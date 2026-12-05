@@ -15474,7 +15474,7 @@
     {
       "key": "secretRequests",
       "title": "Private secret requests",
-      "subtitle": "When an agent needs a password, API key or token, it asks in a private card above the chat box instead of in the chat. What you type goes to a private file only that agent's commands can read, deleted after 24 hours; it never appears in the chat or reaches the model. With a 1Password account added, you can answer with an op:// reference instead.",
+      "subtitle": "When an agent needs a password, API key or token, it asks in a private card above the chat box instead of in the chat. What you type goes to a private file only that agent's commands can read; it never appears in the chat or reaches the model. The card's Keep menu sets how long the file is kept: no expiry (the default), 1 week or 1 month. With a 1Password account added, you can answer with an op:// reference instead.",
       "tab": "secrets",
       "tabTitle": "Secrets",
       "section": "requests",

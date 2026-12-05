@@ -12,16 +12,17 @@
 //! User: "keep the chat box usable while a secret card is open. Typed text goes to the chat as normal; the secret is only ever taken from the card's own field." Supersedes the part of the 2026-11-18 fix that locked the chat box for as long as a card was open. Keystrokes still go only where the user put focus: the card's field has the keyboard by default, and the chat box takes typing only after the user clicks into it (`composer_chosen`). A focus the user did not click into the box for (a hotkey, a handoff, a queued focus, a dropped file) still moves on to the card, and a key that reaches the box before that move is typed into the card. A second card opening while the user types in the chat box they clicked into leaves the keyboard there. Text in the chat box that looks like a key gets a warning and a second Send instead (`secret_send_warning.rs`).
 //! SEE-ALSO: apps/mobile/app/src/chat/native/cards/SecretRequestCard.tsx (the phone's card), packages/gx-chat-core/src/extras/secret_requests.rs.
 
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use super::tone_card::{ToneButton, ToneCardParts, ToneLook, tone_look};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px,
+    AnyElement, AppContext as _, Bounds, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
+use gpui_component::ElementExt as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value, json};
 
@@ -41,7 +42,14 @@ pub(super) struct SecretRequestInputs {
     /// The last press on the chat box, kept after `composer_pressed_at` is spent: a window that
     /// becomes active through a click on the chat box is the user choosing it.
     last_composer_press: Option<web_time::Instant>,
+    /// Where each open card's Keep button was drawn, for its menu.
+    keep_triggers: HashMap<String, Rc<Cell<Bounds<Pixels>>>>,
 }
+
+/// The chat menu trigger of every card's Keep button: one chat menu shows at a time.
+const KEEP_MENU_TRIGGER: &str = "secret-request-keep";
+/// The Keep menu's width (unscaled).
+const KEEP_MENU_WIDTH: f32 = 180.0;
 
 /// Cmd+C while a card's masked field has the keyboard copies the text selected in the window (the
 /// card's reason, a message) instead.
@@ -258,6 +266,22 @@ impl NativeChatView {
         );
     }
 
+    /// Opens (or, pressed again, closes) the card's Keep menu: the core's `keepMenu` rows, whose
+    /// commands pick the choice (CDXC:Secrets 2026-12-05 in the chat core's secret_requests.rs).
+    fn toggle_secret_keep_menu(
+        &mut self,
+        rows: Vec<Value>,
+        trigger: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.chat_menu_toggled_shut(KEEP_MENU_TRIGGER, cx) {
+            return;
+        }
+        self.menu_side = Some(super::option_menu::MenuSide::Left);
+        self.show_chat_menu(rows, trigger, KEEP_MENU_WIDTH, window, cx);
+    }
+
     fn dismiss_secret_request(&mut self, id: &str, cx: &mut Context<Self>) {
         self.invoke(
             json!({"type":"answerSecretRequest","requestId":id,"dismiss":true}),
@@ -284,6 +308,9 @@ impl NativeChatView {
             .collect();
         self.secret_request_inputs
             .fields
+            .retain(|id, _| open.contains(id));
+        self.secret_request_inputs
+            .keep_triggers
             .retain(|id, _| open.contains(id));
         if open.is_empty() {
             self.secret_request_inputs.composer_chosen = false;
@@ -439,6 +466,54 @@ impl NativeChatView {
                 .child(text(card, "note"))
                 .into_any_element(),
         );
+        // The Keep menu, when gxserver keeps the file for the time picked.
+        let mut footer_start = Vec::new();
+        if card["keepChoice"] == true
+            && let Some(rows) = card["keepMenu"].as_array().cloned()
+        {
+            let bounds = self
+                .secret_request_inputs
+                .keep_triggers
+                .entry(id.clone())
+                .or_default()
+                .clone();
+            let painted = bounds.clone();
+            let label = format!(
+                "{}: {}",
+                text(card, "keepLabel"),
+                text(card, "keepValueLabel")
+            );
+            let pressed = self.chat_menu_is_open(KEEP_MENU_TRIGGER);
+            footer_start.push(
+                div()
+                    .on_prepaint(move |at, _, _| painted.set(at))
+                    .child(
+                        self.tone_button(
+                            gpui::SharedString::from(format!("secret-request-keep:{id}")),
+                            &label,
+                            None,
+                            ToneButton::Secondary,
+                            None,
+                            busy,
+                            p,
+                        )
+                        .aria_expanded(pressed)
+                        .child(
+                            gpui::svg()
+                                .path("titlebar/chevron-down.svg")
+                                .size(px(13.0 * s))
+                                .text_color(p.muted)
+                                .flex_shrink_0(),
+                        )
+                        .when(!busy, |button| {
+                            button.on_click(cx.listener(move |this, _, window, cx| {
+                                this.toggle_secret_keep_menu(rows.clone(), bounds.get(), window, cx)
+                            }))
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
         let decline_id = id.clone();
         let save_id = id.clone();
         let decline = self
@@ -480,7 +555,7 @@ impl NativeChatView {
                 detail: text(card, "title"),
                 trailing: Vec::new(),
                 body,
-                footer_start: Vec::new(),
+                footer_start,
                 footer_note: None,
                 footer_end: vec![decline, save],
             },

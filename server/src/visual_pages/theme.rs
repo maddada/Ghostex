@@ -242,7 +242,7 @@ pub(crate) const PAGE_STATE_MARKER: &str = "<!--gx-page-state-->";
 /// SEE-ALSO: apps/mobile/app/modules/ghostex-native/android/src/main/java/expo/modules/ghostexnative/GhostexPortForward.kt (the forward keeps its phone port across reconnects, so the page's address works again once the link is back), apps/mobile/app/src/chat/native/cards/PageSheet.tsx (reads `ghostex.__pending()`, the draft not yet saved, when the sheet closes or the page has to move to a new port, and keeps it until it can be posted: apps/mobile/app/src/chat/native/cards/pageDrafts.ts).
 pub(super) const PAGE_API: &str = r#"<script>(function(){var st=null,draft={},edited=0,servedAt=0,dirty=false,timer=0,posting=false,changes=0,pause=0,previewing=false,base=location.pathname.replace(/\/+$/,""),ex=window.__gxExported||null,sh=window.__gxShared||null,exKey=ex?"gx-exported:"+ex.page:sh?"gx-shared:"+sh.page:"",shNameKey="gx-shared-name";
 function later(wait){return Math.min(wait?wait*2:1000,10000);}
-function note(){if(!st||!st.answered||!document.body||document.getElementById("gx-answered"))return;var b=document.createElement("div");b.id="gx-answered";b.setAttribute("role","status");b.setAttribute("style","margin:0 0 12px;padding:8px 12px;border-radius:8px;font:500 12.5px/1.4 var(--font-sans);color:var(--success);background:color-mix(in srgb,var(--success) 12%,transparent);border:1px solid color-mix(in srgb,var(--success) 32%,transparent)");var when="";try{when=st.answeredAt?" on "+new Date(st.answeredAt).toLocaleString():"";}catch(e){}b.textContent=sh&&st.by?"Thanks, "+st.by+"! Your answers were sent"+when+".":st.answers&&st.answers.seen===true?(typeof st.answers.reply==="string"&&st.answers.reply.trim()?"Sent to the agent and archived"+when+".":"Archived"+when+". The agent was told."):"Answered"+when+". The agent has your answers.";var slot=document.querySelector("[data-gx-answered]"),kit=document.querySelector("gx-questions");if(slot)slot.appendChild(b);else if(kit){b.style.margin="0";kit.insertBefore(b,kit.firstChild);}else document.body.insertBefore(b,document.body.firstChild);}
+function note(){if(!st||!st.answered||(st.deliveryFailures&&st.deliveryFailures.owner)||!document.body||document.getElementById("gx-answered"))return;var b=document.createElement("div");b.id="gx-answered";b.setAttribute("role","status");b.setAttribute("style","margin:0 0 12px;padding:8px 12px;border-radius:8px;font:500 12.5px/1.4 var(--font-sans);color:var(--success);background:color-mix(in srgb,var(--success) 12%,transparent);border:1px solid color-mix(in srgb,var(--success) 32%,transparent)");var when="";try{when=st.answeredAt?" on "+new Date(st.answeredAt).toLocaleString():"";}catch(e){}b.textContent=st.deliveryPending?"Your answers are saved and on their way.":sh&&st.by?"Thanks, "+st.by+"! Your answers were sent"+when+".":st.answers&&st.answers.seen===true?(typeof st.answers.reply==="string"&&st.answers.reply.trim()?"Sent to the agent and archived"+when+".":"Archived"+when+". The agent was told."):"Answered"+when+". The agent has your answers.";var slot=document.querySelector("[data-gx-answered]"),kit=document.querySelector("gx-questions");if(slot)slot.appendChild(b);else if(kit){b.style.margin="0";kit.insertBefore(b,kit.firstChild);}else document.body.insertBefore(b,document.body.firstChild);}
 function mountSharedName(){if(!sh||!sh.answerable||!document.body||document.getElementById("gx-shared-name-wrap"))return;if(!document.getElementById("gx-shared-style")){var css=document.createElement("style");css.id="gx-shared-style";css.textContent="\x23gx-shared-name-wrap{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px;margin:16px 0 10px;border-radius:12px;background:var(--gx-card);border:1px solid var(--gx-card-border);color:var(--gx-fg);font:13.5px/1.4 var(--font-sans);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}\x23gx-shared-name-wrap label{font-weight:600;color:var(--gx-fg);white-space:nowrap}\x23gx-shared-name{flex:1;min-width:180px;height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--gx-line-strong);background:var(--gx-option);color:var(--gx-fg);font:13.5px var(--font-sans);outline:none;box-sizing:border-box}\x23gx-shared-name:focus{border-color:var(--gx-pick)}\x23gx-shared-name-hint{flex-basis:100%;font-size:12px;color:var(--gx-muted)}";document.head.appendChild(css);}var w=document.createElement("div");w.id="gx-shared-name-wrap";w.setAttribute("data-gx-nodraft","1");var lbl=document.createElement("label");lbl.htmlFor="gx-shared-name";lbl.textContent="Your name";var inp=document.createElement("input");inp.id="gx-shared-name";inp.type="text";inp.maxLength=60;inp.required=true;inp.placeholder="Enter your name (required to send)";inp.autocomplete="name";try{var saved=localStorage.getItem(shNameKey);if(saved)inp.value=saved;}catch(e){}inp.addEventListener("input",function(){try{localStorage.setItem(shNameKey,inp.value.trim());}catch(e){}});var hint=document.createElement("div");hint.id="gx-shared-name-hint";hint.textContent="Your answers go back to the person who shared this page, labeled with your name.";w.append(lbl,inp,hint);var sendBar=document.querySelector("gx-questions .gx-send");if(sendBar&&sendBar.parentNode){sendBar.parentNode.insertBefore(w,sendBar);}else{var kit=document.querySelector("gx-questions");if(kit)kit.appendChild(w);else document.body.appendChild(w);}}
 function layoutNotice(){if(ex||sh||!st||!st.oldLayout||st.noticeDismissed||!document.body||document.getElementById("gx-layout-notice"))return;var b=document.createElement("div");b.id="gx-layout-notice";b.setAttribute("role","status");var t=document.createElement("span");t.innerHTML="<b>Made with an older Ghostex visuals guide.</b> This page uses the old layout. Agents read the current guide from Ghostex, so the agent&#39;s next page gets the new look.";var x=document.createElement("button");x.type="button";x.textContent="\u00d7";x.setAttribute("aria-label","Close this notice");x.setAttribute("data-gx-tip","Close");x.addEventListener("click",function(){b.remove();st.noticeDismissed=true;fetch(base+"/notice",{method:"POST",body:"{}",keepalive:true}).catch(function(){});});b.append(t,x);document.body.insertBefore(b,document.body.firstChild);}
 function body(){return JSON.stringify({draft:draft,editedAt:edited});}
@@ -278,17 +278,64 @@ w.addEventListener("click",function(e){if(e.target===w)close();});w.querySelecto
 w.querySelector(".gx-export-copy").addEventListener("click",function(){function done(){status.textContent="Copied.";}function by(){ta.focus();ta.select();try{if(!document.execCommand("copy"))throw 0;done();}catch(e){status.textContent="Select the text and copy it.";}}if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done,by);else by();});
 w.querySelector(".gx-export-save").addEventListener("click",function(){var url=URL.createObjectURL(new Blob([text],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},4000);status.textContent="Saved as "+name+".";});
 document.body.appendChild(w);w.querySelector(".gx-export-save").focus();}
+function sharedPost(payload){return fetch("/__gx_share/answers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});}
+function retryDelivery(id){
+  var payload={retryDeliveryId:id};
+  var request=sh?sharedPost(payload):fetch(base+"/answers",{method:"POST",body:JSON.stringify(payload)});
+  return request.then(function(r){return r.json().then(function(j){
+    if(!r.ok||!j.ok)throw new Error(j.error||"Could not send the saved answers again.");
+    if(st&&st.deliveryFailures)delete st.deliveryFailures[sh?"owner":id];
+    if(st&&(sh||id==="owner")){st.deliveryPending=true;note();}
+  });});
+}
+function sharedReceipt(){
+  if(!sh)return;
+  var id;try{id=localStorage.getItem(exKey+":receipt");}catch(e){}
+  if(!id)return;
+  sharedPost({checkDeliveryId:id}).then(function(r){return r.ok?r.json():null;}).then(function(j){
+    if(!j||!j.ok||(st&&st.answered))return;
+    st={answered:true,answers:j.answers,answeredAt:j.answeredAt,by:j.by,deliveryPending:j.deliveryPending,
+      deliveryFailures:j.failure?{owner:j.failure}:{},receipt:id};
+    var name=document.getElementById("gx-shared-name");if(name)name.disabled=true;
+    note();
+    document.dispatchEvent(new Event("gx-answers-restored"));
+  }).catch(function(){});
+}
 window.ghostex={get exported(){return ex;},get shared(){return sh;},get answered(){return!!(st&&st.answered);},get awaitsSeen(){return!!(st&&st.awaitsSeen);},get answers(){return st&&st.answered?st.answers:null;},get outsideAnswers(){return st&&Array.isArray(st.outsideAnswers)?st.outsideAnswers:[];},
+get deliveryPending(){return !!(st&&st.deliveryPending);},
+deliveryFailure:function(id){return st&&st.deliveryFailures&&st.deliveryFailures[id]||"";},
+retryDelivery:function(id){return retryDelivery(sh&&id==="owner"?st.receipt:id);},
 get draft(){return draft.page===undefined?null:draft.page;},saveDraft:function(value){save("page",value===undefined?null:value);},
 submit:function(answers,retrying){var body=JSON.stringify({answers:answers===undefined?null:answers}),tries=0,wait=0;return new Promise(function(resolve,reject){if(previewing){reject(new Error("You are previewing someone else's answers. Press Back to return to your page."));return;}if(window.__gxReadOnly){reject(new Error(window.__gxReadOnlyWhy||"This page was posted by a Worker, so it is read-only here. Nothing was sent: answer through your coordinator."));return;}
 if(ex){exportAnswers(answers);resolve({exported:true});return;}
-if(sh){if(!sh.answerable){reject(new Error("This shared page has no open questions to answer."));return;}var inp=document.getElementById("gx-shared-name");var name=(inp?inp.value:"").trim();if(!name){try{name=(localStorage.getItem(shNameKey)||"").trim();}catch(e){}}if(!name){if(inp){inp.focus();inp.scrollIntoView({behavior:"smooth",block:"center"});}reject(new Error("Please enter your name before sending your answers."));return;}try{localStorage.setItem(shNameKey,name);}catch(e){}fetch("/__gx_share/answers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name,answers:answers===undefined?null:answers})}).then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok){st={answered:true,answers:answers,answeredAt:j.answeredAt,by:j.by||name};draft={};dirty=false;clearTimeout(timer);try{localStorage.removeItem(exKey);}catch(e){}if(inp)inp.disabled=true;note();resolve(j);}else{reject(new Error(j.error||"Your answers were not sent."));}});},function(){reject(new Error("Could not reach the shared page. It may have expired or stopped."));});return;}
-function sent(j){st={answered:true,answers:answers,answeredAt:j.answeredAt};draft={};dirty=false;clearTimeout(timer);note();if(document.documentElement.hasAttribute("data-gx-floating"))setTimeout(function(){window.close();},700);resolve(j);}
+if(sh){
+  if(!sh.answerable){reject(new Error("This shared page has no open questions to answer."));return;}
+  var inp=document.getElementById("gx-shared-name"),name=(inp?inp.value:"").trim();
+  if(!name){try{name=(localStorage.getItem(shNameKey)||"").trim();}catch(e){}}
+  if(!name){if(inp){inp.focus();inp.scrollIntoView({behavior:"smooth",block:"center"});}reject(new Error("Please enter your name before sending your answers."));return;}
+  var id=crypto.randomUUID?crypto.randomUUID():null;
+  try{localStorage.setItem(shNameKey,name);if(id)localStorage.setItem(exKey+":receipt",id);}catch(e){}
+  var payload={name:name,answers:answers===undefined?null:answers,submissionId:id};
+  function sharedAttempt(){
+    sharedPost(payload).then(function(r){return r.json().catch(function(){return{};}).then(function(j){
+      if(r.ok&&j.ok){if(inp)inp.disabled=true;sent(j);}
+      else if(r.status>=500&&id){laterShared();}
+      else{reject(new Error(j.error||"Your answers were not sent."));}
+    });},function(){if(id)laterShared();else reject(new Error("Could not reach the shared page. Your answers are kept."));});
+  }
+  function laterShared(){
+    if(typeof retrying==="function")try{retrying("The shared page can't be reached. Trying again… Your answers are kept.");}catch(e){}
+    wait=later(wait);setTimeout(sharedAttempt,wait);
+  }
+  sharedAttempt();return;
+}
+
+function sent(j){st={answered:true,answers:answers,answeredAt:j.answeredAt,deliveryPending:!!j.deliveryPending,by:j.by};draft={};dirty=false;clearTimeout(timer);if(sh)try{localStorage.removeItem(exKey);}catch(e){}note();if(!sh&&document.documentElement.hasAttribute("data-gx-floating"))setTimeout(function(){window.close();},700);resolve(j);}
 function again(){if(typeof retrying==="function")try{retrying("Not sent yet: Ghostex can't be reached. Trying again… Your answers are kept.");}catch(e){}wait=later(wait);setTimeout(attempt,wait);}
 function attempt(){tries++;fetch(base+"/answers",{method:"POST",body:body}).then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok)sent(j);else if(r.status===409&&(tries>1||document.documentElement.hasAttribute("data-gx-floating")))sent(j);else if(r.status===409)location.reload();else if(r.status>=500)again();else reject(new Error(j.error||"Your answers were not sent."));});},again);}
 attempt();});},
 __draft:function(part){return draft[part]===undefined?null:draft[part];},__saveDraft:save,__pending:function(){return dirty&&!(st&&st.answered)?draft:null;},__pendingAt:function(){return dirty&&!(st&&st.answered)?edited:null;},__flush:flush,__setPreview:function(on){previewing=!!on;},
-__state:function(s){st=s;draft=s&&!s.answered&&s.draft&&typeof s.draft==="object"?s.draft:{};edited=servedAt=s&&typeof s.draftEditedAt==="number"?s.draftEditedAt:0;if(ex||sh){try{var kept=JSON.parse(localStorage.getItem(exKey)||"null");if(kept&&kept.draft&&typeof kept.draft==="object"){draft=kept.draft;edited=servedAt=+kept.editedAt||0;}}catch(e){}}var ready=function(){note();restoreFields();layoutNotice();if(sh){mountSharedName();setTimeout(mountSharedName,120);}if(!(st&&st.answered))setTimeout(newer,600);};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",ready);else ready();}};})();</script>"#;
+__state:function(s){st=s;draft=s&&!s.answered&&s.draft&&typeof s.draft==="object"?s.draft:{};edited=servedAt=s&&typeof s.draftEditedAt==="number"?s.draftEditedAt:0;if(ex||sh){try{var kept=JSON.parse(localStorage.getItem(exKey)||"null");if(kept&&kept.draft&&typeof kept.draft==="object"){draft=kept.draft;edited=servedAt=+kept.editedAt||0;}}catch(e){}}var ready=function(){note();restoreFields();layoutNotice();if(sh){mountSharedName();setTimeout(mountSharedName,120);sharedReceipt();}if(!(st&&st.answered))setTimeout(newer,600);};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",ready);else ready();}};})();</script>"#;
 
 #[cfg(test)]
 mod tests {

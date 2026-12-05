@@ -679,7 +679,7 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// An answered form: one 44px line (its question tile, title and a green "Answered" pill, the shared
+    /// An answered form: one line (its question tile, title and a green "Answered" pill, the shared
     /// one-line card of cards.rs, with no chevron) that opens the read-only form below it and closes it again.
     /// Whether it is open is the core's (`collapsed`, see the SessionChat 2026-10-12 DECISION in
     /// packages/gx-chat-core/src/questions/forms.rs).
