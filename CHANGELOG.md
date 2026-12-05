@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🔗 Links and changes
+
+- **Act on a chat's pull request from its link row, and compare Changes with any branch or one commit:** a PR link row now has Fix (puts a task for the failing checks in the chat box), Resolve (the files that conflict with the base), Merge (Ready on a draft) and a menu with Watch this PR and Close PR; a watched PR tells the chat's agent when its checks, reviews or conflicts change. Changes can now show a branch against any branch you pick, or what a single commit changed. On the computer and the phone.
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.
