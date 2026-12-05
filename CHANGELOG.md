@@ -8,6 +8,7 @@
 
 ### 🩹 Fixes and polish
 
+- **Queued messages show their pictures:** opening a queued message shows each picture you pasted into it as a thumbnail, as your sent messages do, instead of an "Image #1" link, on the computer and the phone. Click a thumbnail to see it full size.
 - **No "finished" notice after `/compact`:** compacting or clearing a chat, or running a Claude Code command that gets no model reply (such as `/context`), no longer marks it as finished with a dot, sound or notification. Real replies notify as before.
 
 ## 12.10.0 - 2026-12-05

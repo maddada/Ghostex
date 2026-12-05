@@ -185,6 +185,50 @@ pub fn queue_row_detail(text: &str) -> (String, String) {
     }
 }
 
+/// CDXC:SessionChat 2026-12-05 DECISION:
+/// User: "please show thumbnail here for image when i look at queued message". The popup showed a
+/// picture written into the message (`[Image #1](path)`, how the chat box sends a pasted picture)
+/// as a blue "Image #1" link. Its words are now marked exactly as a sent prompt's bubble marks them
+/// (`transcript/presentation.rs`), so both renderers draw each such picture as the sent message's
+/// own thumbnail, in place of the link, opening the viewer on a click. Returns the marked text and
+/// its reference pills (`markdownReferences`).
+pub fn queue_row_detail_markdown(detail_text: &str) -> (String, Vec<Value>) {
+    if detail_text.trim().is_empty() {
+        return (String::new(), Vec::new());
+    }
+    let marked = crate::transcript::native_markdown::without_question_forms(
+        crate::transcript::native_markdown::native_markdown_with_mentions(
+            &crate::transcript::line_breaks::user_line_breaks(detail_text),
+            true,
+            &[],
+        ),
+    );
+    let references = crate::transcript::markdown_links::markdown_references(&marked);
+    (marked, references)
+}
+
+/// `images` without the pictures the marked words already draw: a tile whose file the text names
+/// (the queue's copy keeps the original's name after its `<n>-`, `queue_row_pictures`) would show
+/// the same picture twice.
+pub fn queue_row_pictures_not_in_text(images: Vec<Value>, marked: &str) -> Vec<Value> {
+    let written: Vec<String> = crate::transcript::pictures::marked_pictures(marked)
+        .iter()
+        .filter_map(|picture| picture.get("path").and_then(Value::as_str))
+        .map(|path| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if written.is_empty() {
+        return images;
+    }
+    images
+        .into_iter()
+        .filter(|image| {
+            let label = image.get("label").and_then(Value::as_str).unwrap_or("");
+            !written.iter().any(|name| name == label)
+        })
+        .collect()
+}
+
 fn first_content_line(text: &str) -> String {
     for line in text.split('\n') {
         let trimmed = line.trim();
