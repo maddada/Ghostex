@@ -10838,7 +10838,9 @@ for the full table):
   `project_opened`, `first_session`, `first_prompt`, `completed`, `skipped`)
   and closed reliability failure categories (`reliability.error`, such as
   `cli_not_found`, `session_launch_failed`, `zmx_attach_failed`, or
-  `provider_auth_failed`, never error messages, paths, or stack traces).
+  `provider_auth_failed`, and for a failed agent start which step failed:
+  `launch_refused`, `start_command` or `agent_not_started`; never error
+  messages, paths, or stack traces).
 - Session modes: whether Antigravity, Claude Code, and Codex are set to Native
   or Terminal mode (`session_mode.state`), switches between them
   (`session_mode.switched`), and a daily active rollup

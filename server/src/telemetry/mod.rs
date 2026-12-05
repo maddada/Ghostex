@@ -53,9 +53,10 @@ pub use capture::{
     boosts_used, client_connected, extension_installed, extension_toggled, extension_uninstalled,
     feature_client_for, feature_used, install_weekly_count, mobile_keep_awake_connected,
     onboarding_milestone, onboarding_step, project_added, prompt_sent,
-    prompt_source_for_diagnostic_input_source, reliability_error, reliability_error_for_session,
-    resolve_install_session_modes, session_mode_state, session_mode_switched, session_started,
-    ClientPlatform, InstallSessionModes, LiveSessionModeCounts,
+    prompt_source_for_diagnostic_input_source, reliability_error, reliability_error_at,
+    reliability_error_for_session, reliability_error_for_session_at, resolve_install_session_modes,
+    session_mode_state, session_mode_switched, session_started, ClientPlatform,
+    InstallSessionModes, LiveSessionModeCounts,
 };
 pub use client_events::record_client_event;
 pub use gate::{

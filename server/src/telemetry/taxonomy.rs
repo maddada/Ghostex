@@ -416,6 +416,14 @@ pub const RELIABILITY_ERROR_CATEGORIES: &[&str] = &[
     "zmx_attach_failed",
 ];
 
+/// Where an agent launch failed, for `session_launch_failed`, `wmx_start_failed` and
+/// `cli_not_found`: `launch_refused` (the launch was refused before any session existed, its CLI
+/// missing), `start_command` (the zmx/wmx daemon that hosts the terminal did not start), or
+/// `agent_not_started` (the terminal started, but the agent's command ended back at a shell
+/// prompt; the failed-start card). Older gxservers send no `stage`.
+pub const RELIABILITY_ERROR_STAGES: &[&str] =
+    &["agent_not_started", "launch_refused", "start_command"];
+
 /*
 CDXC:Telemetry 2026-12-06:
 Why a phone could not reach its computer, sent with `reliability.error`
@@ -491,9 +499,10 @@ pub const PERSON_SET_KEY: &str = "$set";
 /// so the minimal weekly active install count never creates or updates a person profile.
 pub const PROCESS_PERSON_PROFILE_KEY: &str = "$process_person_profile";
 
-/// The events a client process is allowed to push over the loopback API: the
-/// desktop's two pings, plus the mobile hello that `ghostex client-hello`
-/// forwards. Everything else is dropped by `/api/recordClientEvent`.
+/// The events a client process (the desktop, the web build, or the phone through
+/// `ghostex client-hello`, `client-view` and `client-error`) may push over the
+/// loopback API; `client_events.rs` re-checks each one's properties. Everything
+/// else is dropped by `/api/recordClientEvent`.
 pub const CLIENT_PING_EVENTS: &[&str] = &[
     EVENT_APP_LAUNCHED,
     EVENT_SURFACE_OPENED,
@@ -783,6 +792,7 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
         (EVENT_RELIABILITY_ERROR, "reason") => {
             Some(PropertySpec::Enum(MOBILE_CONNECT_FAILURE_REASONS))
         }
+        (EVENT_RELIABILITY_ERROR, "stage") => Some(PropertySpec::Enum(RELIABILITY_ERROR_STAGES)),
         (EVENT_SESSION_MODE_STATE, "trigger") => {
             Some(PropertySpec::Enum(SESSION_MODE_STATE_TRIGGERS))
         }

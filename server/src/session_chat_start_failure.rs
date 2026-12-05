@@ -2,7 +2,7 @@
 //! waiting at "starting".
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicU64, Ordering},
         LazyLock, Mutex,
@@ -24,6 +24,52 @@ const START_FAILURE_SETTLE: Duration = Duration::from_secs(8);
 /// When each session was first seen in the failed-start state, keyed `project:session`.
 static FIRST_SEEN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
+/// Sessions whose current failed start was already counted in telemetry, keyed `project:session`.
+/// Cleared only when the session's agent is launched again ([`forget_start_failure_report`]).
+static REPORTED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+/// More failed sessions than any computer keeps; past it the set starts over rather than grow.
+const REPORTED_CAP: usize = 4096;
+
+/// CDXC:Telemetry 2026-12-06 WHY:
+/// The December 2026 PostHog audit showed 6,630 `session_launch_failed` and 954 `cli_not_found`
+/// events in 30 days, 81% of them from seven installs, each one exactly 300 s apart for days: the
+/// 5-minute throttle's cap. Nothing was relaunching. The chat's screen probe (and the self-heal
+/// probe for sessions nobody watches) reads this card about every second for as long as a failed
+/// session sits in the sidebar, and every read past the settle time counted the failure again. A
+/// failed start is counted once now, and again only after the agent is launched anew, so the
+/// numbers say how many launches failed instead of how long a failed session was left open. A
+/// gxserver restart counts a still-failed session once more.
+/// SEE-ALSO: zmx/provider.rs (calls `forget_start_failure_report` at the launch boundary).
+fn report_start_failure_once(key: &str, category: &'static str, session: Option<&Value>) {
+    {
+        let mut reported = REPORTED.lock().unwrap_or_else(|error| error.into_inner());
+        if reported.len() >= REPORTED_CAP && !reported.contains(key) {
+            reported.clear();
+        }
+        if !reported.insert(key.to_string()) {
+            return;
+        }
+    }
+    match session {
+        Some(session) => crate::telemetry::reliability_error_for_session_at(
+            category,
+            session,
+            Some("agent_not_started"),
+        ),
+        None => crate::telemetry::reliability_error_at(category, None, Some("agent_not_started")),
+    }
+}
+
+/// The session's agent is being launched again: a failed start after this is a new failure, and is
+/// counted again.
+pub(crate) fn forget_start_failure_report(project_id: &str, session_id: &str) {
+    REPORTED
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&format!("{project_id}:{session_id}"));
+}
+
 /// CDXC:SessionChat 2026-10-16 WHY:
 /// A customer's Claude account session ran `cswap run 3 --share-history -- …` on Windows, cswap printed "--share-history is not supported on Windows yet" and exited, and PowerShell stayed open at its prompt. Every screen rule matches a known agent's own words, so nothing classified cswap's, the chat sat at "starting" with "hello" held as a startup send for good, and the send heal could not restart a session that had no conversation. Any start command can end that way (a missing CLI, a wrapper's error, a bad flag) on every platform, so the card does not read the error: the screen is back at a shell prompt, no agent process runs in the session (the snapshot the send heal trusts), and the session has no written conversation, so nothing ever came up. The card shows the terminal's last lines, holds the queue, and offers Try again; restarting on its own would fail the same way. A session that has a conversation keeps the send heal's restart (session_chat_queue_runtime/send_heal.rs).
 /// SEE-ALSO: session_chat_notice/start_failure.rs (`agent_start_failure_notice`, `start_failed`), session_chat_queue_runtime/scheduler.rs (holds rows behind the card), session_chat_agent_restart.rs (Try again).
@@ -38,7 +84,7 @@ pub(crate) fn detect_agent_start_failure(
     let mut first_seen = FIRST_SEEN.lock().unwrap_or_else(|error| error.into_inner());
     match failure {
         Some(notice) => {
-            let since = *first_seen.entry(key).or_insert_with(Instant::now);
+            let since = *first_seen.entry(key.clone()).or_insert_with(Instant::now);
             if since.elapsed() >= START_FAILURE_SETTLE {
                 let category = if notice
                     .error_lines
@@ -50,11 +96,12 @@ pub(crate) fn detect_agent_start_failure(
                 } else {
                     "session_launch_failed"
                 };
-                if let Ok(Some(session)) = repository.get_session(project_id, session_id) {
-                    crate::telemetry::reliability_error_for_session(category, &session);
-                } else {
-                    crate::telemetry::reliability_error(category, None);
-                }
+                drop(first_seen);
+                let session = repository
+                    .get_session(project_id, session_id)
+                    .ok()
+                    .flatten();
+                report_start_failure_once(&key, category, session.as_ref());
                 Some(notice)
             } else {
                 None

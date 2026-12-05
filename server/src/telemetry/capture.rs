@@ -332,7 +332,7 @@ pub fn feature_client_for(caller: &crate::security::Principal) -> Option<&'stati
 /// Zero-PII reliability failure counter (`taxonomy::RELIABILITY_ERROR_CATEGORIES`).
 /// Throttled per `(category, agent_id)` so a retry loop never floods the queue.
 pub fn reliability_error(category: &'static str, agent_id: Option<&str>) {
-    reliability_error_with_reason(category, agent_id, None);
+    reliability_error_properties(category, agent_id, None, None);
 }
 
 /// [`reliability_error`] with the closed `reason` a phone gives for `mobile_connect_failed`
@@ -340,6 +340,25 @@ pub fn reliability_error(category: &'static str, agent_id: Option<&str>) {
 pub fn reliability_error_with_reason(
     category: &'static str,
     agent_id: Option<&str>,
+    reason: Option<&'static str>,
+) {
+    reliability_error_properties(category, agent_id, None, reason);
+}
+
+/// [`reliability_error`] naming where an agent launch failed
+/// (`taxonomy::RELIABILITY_ERROR_STAGES`).
+pub fn reliability_error_at(
+    category: &'static str,
+    agent_id: Option<&str>,
+    stage: Option<&'static str>,
+) {
+    reliability_error_properties(category, agent_id, stage, None);
+}
+
+fn reliability_error_properties(
+    category: &'static str,
+    agent_id: Option<&str>,
+    stage: Option<&'static str>,
     reason: Option<&'static str>,
 ) {
     let normalized_agent = agent_id
@@ -350,13 +369,18 @@ pub fn reliability_error_with_reason(
     if let Some(agent) = normalized_agent {
         properties.push(("agent_id", PropertyValue::Enum(agent)));
     }
+    if let Some(stage) = stage {
+        properties.push(("stage", PropertyValue::Enum(stage)));
+    }
     if let Some(reason) = reason {
         properties.push(("reason", PropertyValue::Enum(reason)));
     }
-    let throttle_key = match reason {
-        Some(reason) => format!("{category}:{}:{reason}", normalized_agent.unwrap_or("none")),
-        None => format!("{category}:{}", normalized_agent.unwrap_or("none")),
-    };
+    let throttle_key = format!(
+        "{category}:{}:{}:{}",
+        normalized_agent.unwrap_or("none"),
+        stage.unwrap_or("none"),
+        reason.unwrap_or("none")
+    );
     capture_throttled(
         taxonomy::EVENT_RELIABILITY_ERROR,
         &throttle_key,
@@ -368,6 +392,15 @@ pub fn reliability_error_with_reason(
 /// [`reliability_error`] resolving the agent id from a session row, omitting
 /// `agent_id` for plain terminal sessions.
 pub fn reliability_error_for_session(category: &'static str, session: &Value) {
+    reliability_error_for_session_at(category, session, None);
+}
+
+/// [`reliability_error_for_session`] naming where an agent launch failed.
+pub fn reliability_error_for_session_at(
+    category: &'static str,
+    session: &Value,
+    stage: Option<&'static str>,
+) {
     let has_agent = session
         .get("agentId")
         .and_then(Value::as_str)
@@ -377,7 +410,7 @@ pub fn reliability_error_for_session(category: &'static str, session: &Value) {
             .and_then(Value::as_str)
             .is_some_and(|value| !value.trim().is_empty());
     let agent = has_agent.then(|| session_agent_id(session));
-    reliability_error(category, agent);
+    reliability_error_at(category, agent, stage);
 }
 
 /*

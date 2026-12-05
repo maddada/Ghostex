@@ -1,6 +1,6 @@
 //! A chat message sent to a session whose agent is asleep or still starting.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
 use axum::http::StatusCode;
@@ -418,17 +418,87 @@ pub(crate) fn wake_session_holding_startup_send(
             &outcome,
             "A message was held for the session while its zmx daemon was not running.",
         );
-        let (WakeOutcome::Blocked(reason), Some(prompt_id)) = (outcome, prompt_id) else {
+        let Some(prompt_id) = prompt_id else {
             return;
         };
-        fail_held_message(
-            &state,
-            &project_id,
-            &session_id,
-            &prompt_id,
-            &format!("The session cannot be woken: {reason}."),
-        );
+        let reason = match outcome {
+            WakeOutcome::Blocked(reason) => format!("The session cannot be woken: {reason}."),
+            WakeOutcome::Failed(detail) => {
+                if !held_wake_failures_exhausted(&project_id, &session_id) {
+                    return;
+                }
+                forget_held_wake_failures(&project_id, &session_id);
+                // Every message it holds stops waiting, or the next one would start the count
+                // over and launch it again.
+                let mut held = held_startup_send_ids(&state, &project_id, &session_id);
+                if !held.contains(&prompt_id) {
+                    held.push(prompt_id);
+                }
+                fail_held_messages_batch(
+                    &state,
+                    &project_id,
+                    &session_id,
+                    &held,
+                    &format!(
+                        "The session could not be started after {MAX_FAILED_HELD_MESSAGE_WAKES} tries: {detail}"
+                    ),
+                    None,
+                    true,
+                );
+                return;
+            }
+            WakeOutcome::Woke => {
+                forget_held_wake_failures(&project_id, &session_id);
+                return;
+            }
+            WakeOutcome::AlreadyWaking => return,
+        };
+        forget_held_wake_failures(&project_id, &session_id);
+        fail_held_message(&state, &project_id, &session_id, &prompt_id, &reason);
     });
+}
+
+/// CDXC:SessionChat 2026-12-06 WHY:
+/// The held-message wake above retried a wake that failed (a daemon that would not start) every 10 to 60 seconds for as long as the message was younger than a day: up to about 1,400 launch attempts per message, each one counted as `session_launch_failed`, while the chat only showed the message waiting. The December 2026 PostHog audit found macOS installs failing a launch every 5 minutes (the telemetry throttle) for days. Now a session gets this many failed wakes in a row for its held messages; the next failure marks the message Not sent with the error and Retry, which tells an agent sender through the queue's undelivered report, and no more launches are tried until the user retries or sends again. A successful wake starts the count over. Supersedes "for as long as the row waits" in the 2026-10-12 comment on `wake_session_holding_startup_send`.
+const MAX_FAILED_HELD_MESSAGE_WAKES: u32 = 5;
+
+/// Failed held-message wakes in a row per session, keyed like [`WAKING`].
+static FAILED_HELD_WAKES: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+
+/// Counts one more failed held-message wake of the session: true once it reached
+/// [`MAX_FAILED_HELD_MESSAGE_WAKES`].
+fn held_wake_failures_exhausted(project_id: &str, session_id: &str) -> bool {
+    let mut failures = FAILED_HELD_WAKES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let count = failures
+        .entry(format!("{project_id}\u{1f}{session_id}"))
+        .or_insert(0);
+    *count += 1;
+    *count >= MAX_FAILED_HELD_MESSAGE_WAKES
+}
+
+/// The session's messages still held for its agent to start.
+fn held_startup_send_ids(state: &AppState, project_id: &str, session_id: &str) -> Vec<String> {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return Vec::new();
+    };
+    crate::session_chat_queue::read_session_chat_queue_snapshot_with(&db, project_id, session_id)
+        .queue
+        .into_iter()
+        .filter(|prompt| {
+            prompt.startup_send
+                && prompt.state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_QUEUED
+        })
+        .map(|prompt| prompt.id)
+        .collect()
+}
+
+fn forget_held_wake_failures(project_id: &str, session_id: &str) {
+    FAILED_HELD_WAKES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&format!("{project_id}\u{1f}{session_id}"));
 }
 
 /// CDXC:SessionChat 2026-10-12 WHY:

@@ -157,7 +157,11 @@ pub(crate) fn create_agent_session_params_for_project(
         if let Some(family) = family.as_deref() {
             let home_dir = super::agent_probe_home();
             if super::launch_cli_missing(family, configured_command.as_deref(), &home_dir) {
-                crate::telemetry::reliability_error("cli_not_found", Some(family));
+                crate::telemetry::reliability_error_at(
+                    "cli_not_found",
+                    Some(family),
+                    Some("launch_refused"),
+                );
                 let name = read_text_from_map(&agent_config, "name")
                     .or_else(|| crate::sidebar_hud::default_agent_name(family).map(str::to_string))
                     .unwrap_or_else(|| family.to_string());

@@ -198,13 +198,14 @@ pub(crate) fn create_started_workspace_terminal(
         session_token: crate::security::session_token_for_launch(&project_id, &session_id, &[]),
     });
     if let Err(error) = run_zmx_start_command(&zmx_name, &zmx.executable_path, start_command) {
-        crate::telemetry::reliability_error(
+        crate::telemetry::reliability_error_at(
             if cfg!(windows) {
                 "wmx_start_failed"
             } else {
                 "session_launch_failed"
             },
             None,
+            Some("start_command"),
         );
         return Err(workspace_terminal_failure_with_cleanup(
             error,
