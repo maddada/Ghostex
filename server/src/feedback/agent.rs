@@ -175,6 +175,7 @@ fn start_feedback_agent(
     let session = apply_created_session_identity(&repository, &created, &normalized)?;
     let project_id = text_of(&session, "projectId")?;
     let session_id = text_of(&session, "sessionId")?;
+    crate::session_chat_opencode::queue_start_model(&db, &project, &session);
     schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id)?;
 
     let mut result = json!({
