@@ -182,6 +182,8 @@ mod project_picker;
 mod route_http;
 mod security_gates;
 pub(crate) use security_gates::may_write_acp_agent_command;
+#[cfg(target_os = "linux")]
+mod port_takeover_linux;
 mod security_http;
 mod session_auto_sleep_sweep;
 mod session_clear_http;
