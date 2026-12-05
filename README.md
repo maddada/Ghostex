@@ -36,7 +36,7 @@ Three options, the recommended one marked. Pick one and the agent gets your answ
 
 ![A Live page with three plans for splitting work across agents and computers](media/readme/gx-readme-page-offline.png)
 
-**It hands the work to threads and reports back.**
+**The coordinator hands the work to threads and reports back.**
 
 Each piece gets its own thread in its own worktree, on any agent and any of your computers. Their reports land in the coordinator's chat, so you read one chat, not five.
 
