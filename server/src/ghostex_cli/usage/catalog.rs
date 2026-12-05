@@ -295,7 +295,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "secret request --label text --reason text [--placeholder text] [--timeout-minutes N]",
-            "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (deleted after 24 hours) to read inside the command that needs it. Use it instead of asking for a secret in chat, and for a sudo password",
+            "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (kept as long as the user picked on the card: no expiry, 1 week or 1 month) to read inside the command that needs it. Use it instead of asking for a secret in chat, and for a sudo password",
         ),
         format_help_command(
             "grokbot [status] | connect [<url>] [--key-stdin] | notify [--kind ask|blocked|done|report|info] \"<text>\" | test | disconnect | brief | instructions",

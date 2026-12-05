@@ -2,14 +2,28 @@
 
 ## Unreleased
 
+### 🩹 Fixes and polish
+
+- **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update` there, and only switches an older build to the unified channel.
+
+## 12.10.1 - 2026-12-05
+
+**Ghostex 12.10.1 is out.** Ghostex gets past a taken port on Linux, and `/compact` no longer rings as a finished reply.
+
 ### 🐧 Linux
 
 - **Ghostex gets past a taken port on Linux:** when its own stuck background service holds the port after login, the next start ends it and takes over, and when another program holds it, the message now names that program and its process number ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
 
+### 📊 Usage and accounts
+
+- **Usage's chart fills its column:** in Cost and Tokens the chart now reaches down to the last agent beside it instead of leaving an empty area under it, and "Reading 2 computers…" moved to the top bar after the dates, where hovering it shows each computer's progress without moving anything else.
+
 ### 🩹 Fixes and polish
 
+- **Pick how long a secret is kept:** the private secret card now has a Keep menu. Secrets you give an agent are kept with no expiry by default, or for 1 week or 1 month if you pick it, instead of being deleted after 24 hours.
 - **No "finished" notice after `/compact`:** compacting or clearing a chat, or running a Claude Code command that gets no model reply (such as `/context`), no longer marks it as finished with a dot, sound or notification. Real replies notify as before.
 - **No project no longer ends with a New Chat row:** the sidebar's No project list shows only its chats, on the computer and the phone. Start a chat there from its header's New Chat, the New session button or the sidebar menu.
+- **Slimmer cards in the chat:** the one-line cards (edited files, tool call groups, messages to other agents, the "Worked for" fold and the like) are as compact as the tool calls inside them, with no background; an opened card's contents sit indented under a thin line. The phone matches.
 
 ## 12.10.0 - 2026-12-05
 

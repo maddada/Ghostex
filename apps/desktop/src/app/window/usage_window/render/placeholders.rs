@@ -11,7 +11,6 @@ fn placeholder(width: gpui::DefiniteLength, height: f32, p: Ink) -> gpui::Div {
 /// The total, its line and the Agents list, as grey shapes until a computer answers.
 pub(super) fn placeholder_left(p: Ink) -> AnyElement {
     v_flex()
-        .mt(px(16.0))
         .gap(px(8.0))
         .child(placeholder(px(130.0).into(), 28.0, p))
         .child(placeholder(px(150.0).into(), 11.0, p))
@@ -114,7 +113,9 @@ pub(super) fn placeholder_chart(p: Ink) -> AnyElement {
         .child(
             h_flex()
                 .mt(px(8.0))
-                .h(px(CHART_HEIGHT))
+                .flex_1()
+                .min_h(px(CHART_HEIGHT))
+                .items_stretch()
                 .gap(px(8.0))
                 .child(
                     v_flex()

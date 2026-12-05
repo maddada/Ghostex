@@ -35,8 +35,8 @@ const LINE_OUTPUT_LINES: usize = 12;
 /// amount so the line still runs down from the middle of the tile.
 pub(super) const ROW_PAD_X: f32 = 8.0;
 /// The space above and below the plain rows in an opened Quiet View line's card, so one call is
-/// the "Message to" card's 44px with its border.
-const BOXED_PAD_Y: f32 = 5.0;
+/// the "Message to" card's height (36px) with its border.
+const BOXED_PAD_Y: f32 = 0.5;
 /// Around the rows under a Quiet View card's header, as the tool card's rows have (tool_card.rs).
 const BOXED_BODY_PAD: f32 = 4.0;
 
@@ -64,14 +64,12 @@ pub(super) fn boxed_header_corners<E: gpui::Styled>(
 /// thought's calls, the "Edited N files" card's files).
 pub(super) fn boxed_card_body(rows: Vec<AnyElement>, p: &ChatAppearance) -> AnyElement {
     div()
-        .w_full()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(px(ROW_GAP * p.scale))
         .p(px(BOXED_BODY_PAD * p.scale))
-        .border_t_1()
-        .border_color(super::cards::SINGLE_LINE_CARD.hairline(p))
+        .map(|body| super::cards::SINGLE_LINE_CARD.open_body(body, p))
         .children(rows)
         .into_any_element()
 }
@@ -1096,7 +1094,7 @@ impl NativeChatView {
                 let body = if flush {
                     // Under a header that fills the card, the detail keeps the rows' inset;
                     // keeping the bottom pad on the detail body (not the closed row) lets the
-                    // collapsed card stay 44px tall and its hover fill reach the bottom border.
+                    // collapsed card stay one card tall and its hover fill reach the bottom border.
                     div()
                         .px(px((shape.padding_x - ROW_PAD_X) * s))
                         .pb(px(BOXED_BODY_PAD * s))

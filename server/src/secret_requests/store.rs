@@ -16,7 +16,7 @@ use std::{
 };
 
 use rand::Rng;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::paths::GxserverPaths;
 
@@ -24,8 +24,13 @@ use crate::paths::GxserverPaths;
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 pub(crate) const MAX_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 pub(crate) const MIN_TIMEOUT: Duration = Duration::from_secs(10);
-/// A saved file is deleted this long after it was written.
-const FILE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// A saved file with no keep record (written by a gxserver older than [`SecretKeep`], which promised
+/// a day) is deleted this long after it was written.
+const LEGACY_FILE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// A keep record whose secret file never appeared (a write that failed half way) is dropped after
+/// this long; younger ones may belong to a save still being written.
+const ORPHAN_RECORD_TTL: Duration = Duration::from_secs(60 * 60);
+const KEEP_RECORD_SUFFIX: &str = ".keep";
 /// The waiting CLI asks again at least this often; a request nobody has asked about for longer
 /// belongs to an agent that was interrupted or killed, and its card closes.
 pub(crate) const HEARTBEAT_GRACE: Duration = Duration::from_secs(75);
@@ -38,6 +43,55 @@ const MAX_PLACEHOLDER_CHARS: usize = 120;
 pub(crate) const MAX_SECRET_BYTES: usize = 64 * 1024;
 const MAX_PENDING_PER_SESSION: usize = 4;
 const FILES_DIR: &str = "secret-requests";
+
+/// How long a saved secret's file is kept, picked on the card.
+///
+/// CDXC:Secrets 2026-12-05 DECISION:
+/// User: "lets please make it not save for 24h by default. let the user pick, but by default make it save without expiry but user can pick to save for 1 week or 1 month if they want from dropdown in the card". Supersedes the fixed 24 hour lifetime. The card's Keep dropdown sends `answer.keep` (`always`, `week` or `month`); an answer without it (an older phone or app) keeps the file with no expiry. The lifetime is recorded next to the file (`<id>.keep`) and the sweep deletes the file only when that record says it expired; a file with no record came from an older gxserver and keeps its day.
+/// SEE-ALSO: packages/gx-chat-core/src/extras/secret_requests.rs (the choices and their words), apps/desktop/src/app/native_chat/secret_request.rs and apps/mobile/app/src/chat/native/cards/SecretRequestCard.tsx (the two dropdowns).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SecretKeep {
+    #[default]
+    Always,
+    Week,
+    Month,
+}
+
+impl SecretKeep {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "always" => Some(Self::Always),
+            "week" => Some(Self::Week),
+            "month" => Some(Self::Month),
+            _ => None,
+        }
+    }
+
+    fn lifetime(self) -> Option<Duration> {
+        match self {
+            Self::Always => None,
+            Self::Week => Some(Duration::from_secs(7 * 24 * 60 * 60)),
+            Self::Month => Some(Duration::from_secs(30 * 24 * 60 * 60)),
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Week => "week",
+            Self::Month => "month",
+        }
+    }
+}
+
+/// What `<id>.keep` records beside a saved file: the choice and when the file goes (`None`: never).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KeepRecord {
+    pub(crate) keep: SecretKeep,
+    pub(crate) expires_at_ms: Option<i64>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,6 +118,8 @@ struct SecretRequest {
     status: SecretRequestStatus,
     answered_at_ms: Option<i64>,
     file: Option<PathBuf>,
+    /// How long the saved file is kept, once saved.
+    kept: Option<KeepRecord>,
     /// The user closed the saved card: no chat lists it any more, though the waiting CLI can
     /// still collect its file.
     dismissed: bool,
@@ -89,6 +145,12 @@ pub(crate) struct SecretRequestView {
     /// gxserver cannot close one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) dismissible: bool,
+    /// This gxserver keeps the file for the time the card picks (`answer.keep`); a client that sees
+    /// no field is talking to an older gxserver that deletes it after a day, and shows no choice.
+    pub(crate) keep_choice: bool,
+    /// A saved request's choice, so the card can say how long it is kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) keep: Option<SecretKeep>,
 }
 
 /// What the waiting CLI gets back.
@@ -96,6 +158,7 @@ pub(crate) struct SecretRequestView {
 pub(crate) struct WaitOutcome {
     pub(crate) status: SecretRequestStatus,
     pub(crate) file: Option<PathBuf>,
+    pub(crate) kept: Option<KeepRecord>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -132,7 +195,7 @@ pub(crate) struct NewSecretRequest {
 }
 
 pub(crate) enum SecretAnswer {
-    Save(String),
+    Save(String, SecretKeep),
     Decline,
     /// Closes a saved card on every client.
     Dismiss,
@@ -259,6 +322,7 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<String, SecretRequestErr
             status: SecretRequestStatus::Pending,
             answered_at_ms: None,
             file: None,
+            kept: None,
             dismissed: false,
         },
     );
@@ -297,6 +361,8 @@ pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<Secret
             expires_at_ms: request.expires_at_ms,
             accepts_reference: request.accepts_reference,
             dismissible: request.status == SecretRequestStatus::Saved,
+            keep_choice: true,
+            keep: request.kept.map(|kept| kept.keep),
         })
         .collect();
     views.sort_by(|left, right| {
@@ -347,7 +413,7 @@ pub(crate) fn answer(
         SecretAnswer::Decline => {
             request.status = SecretRequestStatus::Declined;
         }
-        SecretAnswer::Save(value) => {
+        SecretAnswer::Save(value, keep) => {
             if value.trim().is_empty() {
                 return Err(SecretRequestError::Invalid("Enter the secret, or decline."));
             }
@@ -356,9 +422,16 @@ pub(crate) fn answer(
                     "That is too long for a key or a token.",
                 ));
             }
-            let file = write_private_file(&files_dir(paths), &request.id, &value)
+            let kept = KeepRecord {
+                keep,
+                expires_at_ms: keep
+                    .lifetime()
+                    .map(|lifetime| now + lifetime.as_millis() as i64),
+            };
+            let file = write_private_file(&files_dir(paths), &request.id, &value, &kept)
                 .map_err(|_| SecretRequestError::StoreFailed)?;
             request.file = Some(file);
+            request.kept = Some(kept);
             request.status = SecretRequestStatus::Saved;
         }
         SecretAnswer::Dismiss => {}
@@ -387,6 +460,7 @@ pub(crate) fn wait(
         let pending = WaitOutcome {
             status: SecretRequestStatus::Pending,
             file: None,
+            kept: None,
         };
         if !caller_waiting.load(Ordering::SeqCst) {
             return Ok(pending);
@@ -409,6 +483,7 @@ pub(crate) fn wait(
             return Ok(WaitOutcome {
                 status: request.status,
                 file: request.file.clone(),
+                kept: request.kept,
             });
         }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -449,9 +524,15 @@ pub(crate) fn files_dir(paths: &GxserverPaths) -> PathBuf {
     paths.app_state_dir.join(FILES_DIR)
 }
 
-/// Writes `value` to `<dir>/<id>`: the folder is 0700, the file 0600 and created fresh, never
-/// through an existing path. Old files are swept first.
-fn write_private_file(dir: &Path, id: &str, value: &str) -> std::io::Result<PathBuf> {
+/// Writes `value` to `<dir>/<id>` and how long it is kept to `<dir>/<id>.keep`: the folder is 0700,
+/// the files 0600 and created fresh, never through an existing path. Expired files are swept first.
+/// The record goes first, so the sweep never finds the secret without it.
+fn write_private_file(
+    dir: &Path,
+    id: &str,
+    value: &str,
+    kept: &KeepRecord,
+) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -460,8 +541,21 @@ fn write_private_file(dir: &Path, id: &str, value: &str) -> std::io::Result<Path
     }
     crate::platform::owner_only::restrict_dir(dir);
     sweep_expired_files(dir);
+    let record = serde_json::to_vec(kept).map_err(std::io::Error::other)?;
+    let record_file = dir.join(format!("{id}{KEEP_RECORD_SUFFIX}"));
+    write_fresh(dir, &format!("{id}{KEEP_RECORD_SUFFIX}"), &record)?;
     let file = dir.join(id);
-    let partial = dir.join(format!("{id}.partial"));
+    if let Err(error) = write_fresh(dir, id, value.as_bytes()) {
+        let _ = fs::remove_file(&record_file);
+        return Err(error);
+    }
+    Ok(file)
+}
+
+/// Writes `bytes` to `<dir>/<name>` through a fresh owner-only `<name>.partial`.
+fn write_fresh(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let file = dir.join(name);
+    let partial = dir.join(format!("{name}.partial"));
     let _ = fs::remove_file(&partial);
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -473,7 +567,7 @@ fn write_private_file(dir: &Path, id: &str, value: &str) -> std::io::Result<Path
     let written = (|| {
         let mut handle = options.open(&partial)?;
         crate::platform::owner_only::restrict_file(&partial);
-        handle.write_all(value.as_bytes())?;
+        handle.write_all(bytes)?;
         handle.sync_all()?;
         fs::rename(&partial, &file)
     })();
@@ -481,33 +575,78 @@ fn write_private_file(dir: &Path, id: &str, value: &str) -> std::io::Result<Path
         let _ = fs::remove_file(&partial);
         return Err(error);
     }
-    Ok(file)
+    Ok(())
 }
 
-fn is_request_file_name(name: &str) -> bool {
-    let id = name.strip_suffix(".partial").unwrap_or(name);
+/// The kinds of file the folder holds, by name; anything else is left alone.
+enum SweptName<'a> {
+    /// `<id>`: a saved secret.
+    Secret(&'a str),
+    /// `<id>.keep`: how long that secret is kept.
+    Record(&'a str),
+    /// `<id>.partial` or `<id>.keep.partial`: a write that never finished.
+    Partial,
+}
+
+fn is_request_id(id: &str) -> bool {
     id.len() == 32 && id.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
-/// Deletes saved files older than a day. Runs before every write and when gxserver starts.
+fn swept_name(name: &str) -> Option<SweptName<'_>> {
+    if let Some(rest) = name.strip_suffix(".partial") {
+        let id = rest.strip_suffix(KEEP_RECORD_SUFFIX).unwrap_or(rest);
+        return is_request_id(id).then_some(SweptName::Partial);
+    }
+    if let Some(id) = name.strip_suffix(KEEP_RECORD_SUFFIX) {
+        return is_request_id(id).then_some(SweptName::Record(id));
+    }
+    is_request_id(name).then_some(SweptName::Secret(name))
+}
+
+fn older_than(path: &Path, age: Duration) -> bool {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_none_or(|elapsed| elapsed > age)
+}
+
+/// The keep record of the saved file `<dir>/<id>`, if it has a readable one.
+pub(crate) fn read_keep_record(dir: &Path, id: &str) -> Option<KeepRecord> {
+    let bytes = fs::read(dir.join(format!("{id}{KEEP_RECORD_SUFFIX}"))).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Deletes saved files whose keep record says they expired (a file kept with no expiry stays), and
+/// files with no record once they are a day old (an older gxserver wrote them and promised a day).
+/// Runs before every write and when gxserver starts.
 pub(crate) fn sweep_expired_files(dir: &Path) -> usize {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
+    let now = now_ms();
     let mut removed = 0;
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if !is_request_file_name(&name.to_string_lossy()) {
+        let name = name.to_string_lossy();
+        let path = entry.path();
+        let expired = match swept_name(&name) {
+            None => continue,
+            Some(SweptName::Secret(id)) => match read_keep_record(dir, id) {
+                Some(record) => record.expires_at_ms.is_some_and(|at| now >= at),
+                None => older_than(&path, LEGACY_FILE_TTL),
+            },
+            Some(SweptName::Record(id)) => {
+                !dir.join(id).exists() && older_than(&path, ORPHAN_RECORD_TTL)
+            }
+            Some(SweptName::Partial) => older_than(&path, LEGACY_FILE_TTL),
+        };
+        if !expired || fs::remove_file(&path).is_err() {
             continue;
         }
-        let old = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_none_or(|age| age > FILE_TTL);
-        if old && fs::remove_file(entry.path()).is_ok() {
-            removed += 1;
+        removed += 1;
+        if let Some(SweptName::Secret(id)) = swept_name(&name) {
+            let _ = fs::remove_file(dir.join(format!("{id}{KEEP_RECORD_SUFFIX}")));
         }
     }
     removed
