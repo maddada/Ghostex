@@ -110,8 +110,17 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     if !threads.is_empty() {
         params.insert("threads".into(), json!(threads));
     }
+    let links = repeated(args, "link");
+    if links.len() > 1 {
+        params.insert("links".into(), json!(links));
+    } else if let Some(first) = links.first() {
+        params.insert("link".into(), json!(first));
+    }
+    let from_refs = repeated(args, "from");
+    if !from_refs.is_empty() {
+        params.insert("from".into(), json!(from_refs));
+    }
     for (key, flag) in [
-        ("link", "link"),
         ("release", "release"),
         ("landed", "landed"),
         ("title", "title"),
@@ -122,6 +131,8 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         ("tag", "tag"),
         ("detail", "detail"),
         ("command", "command"),
+        ("request", "request"),
+        ("search", "search"),
     ] {
         if let Some(value) = flag_text(&parsed.flags, flag) {
             params.insert(key.into(), json!(value));
@@ -136,6 +147,150 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     let all = switch(parsed, "all", &mut words);
     let check = switch(parsed, "check", &mut words);
     match verb {
+        "requests" => {
+            params.insert("op".into(), json!("requests"));
+            params.insert("all".into(), json!(all));
+            let res = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
+            if json_out {
+                print_json(&res);
+                return Ok(());
+            }
+            let rows = res["requests"].as_array().cloned().unwrap_or_default();
+            if rows.is_empty() {
+                if all {
+                    println!("No recorded user requests yet.");
+                } else {
+                    println!("All recorded user requests are linked or skipped.");
+                }
+                return Ok(());
+            }
+            let label = if all {
+                "User requests"
+            } else {
+                "Unlinked user requests"
+            };
+            println!("{label} ({}):", rows.len());
+            for row in rows {
+                let rref = agents::text(&row, "ref");
+                let text = agents::text(&row, "text");
+                let linked: Vec<&str> = row["linkedTo"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let skipped = agents::text(&row, "skippedReason");
+                let suffix = if !linked.is_empty() {
+                    format!("  [linked: {}]", linked.join(", "))
+                } else if !skipped.is_empty() {
+                    format!("  [skipped: {skipped}]")
+                } else {
+                    String::new()
+                };
+                println!("  {rref}  {text}{suffix}");
+            }
+            return Ok(());
+        }
+        "skip" => {
+            let req_ref = words
+                .first()
+                .cloned()
+                .ok_or_else(|| usage_error("skip needs a request reference (R12) and a reason."))?;
+            let reason = words
+                .get(1)
+                .cloned()
+                .ok_or_else(|| usage_error("skip needs a reason: item skip R12 \"<why>\"."))?;
+            params.insert("op".into(), json!("skip"));
+            params.insert("request".into(), json!(req_ref));
+            params.insert("reason".into(), json!(reason));
+            let res = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
+            if json_out {
+                print_json(&res);
+            } else {
+                println!(
+                    "{} skipped ({}): {}",
+                    agents::text(&res, "ref"),
+                    agents::text(&res, "skippedReason"),
+                    agents::text(&res, "text")
+                );
+            }
+            return Ok(());
+        }
+        "search" => {
+            let query = words.join(" ");
+            if query.trim().is_empty() {
+                return Err(usage_error("search needs words to look for."));
+            }
+            params.insert("op".into(), json!("search"));
+            params.insert("search".into(), json!(query));
+            let res = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
+            if json_out {
+                print_json(&res);
+            } else {
+                print_search(&res);
+            }
+            return Ok(());
+        }
+        "transfer" => {
+            let all_open = switch(parsed, "allOpen", &mut words);
+            let from_ref = words.first().cloned().ok_or_else(|| {
+                usage_error(
+                    "transfer needs the source coordinator ref: item transfer <from-ref> (--all-open | W1 W2 ...).",
+                )
+            })?;
+            let (source, _) = resolve_thread_session(&from_ref, &server_flags(&parsed.flags))?;
+            params.insert("op".into(), json!("transfer"));
+            params.insert("fromProjectId".into(), source["projectId"].clone());
+            params.insert("fromSessionId".into(), source["sessionId"].clone());
+            if all_open {
+                params.insert("allOpen".into(), json!(true));
+            } else {
+                let item_refs: Vec<String> = words.into_iter().skip(1).collect();
+                if item_refs.is_empty() {
+                    return Err(usage_error(
+                        "Name the items to transfer (W1 W2 ...) or pass --all-open.",
+                    ));
+                }
+                params.insert("items".into(), json!(item_refs));
+            }
+            let res = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
+            if json_out {
+                print_json(&res);
+                return Ok(());
+            }
+            let rows = res["transferred"].as_array().cloned().unwrap_or_default();
+            if rows.is_empty() {
+                println!(
+                    "No matching items to transfer from {}.",
+                    agents::text(&res, "from")
+                );
+            } else {
+                println!(
+                    "Transferred {} item(s) from {}:",
+                    rows.len(),
+                    agents::text(&res, "from")
+                );
+                for row in rows {
+                    println!(
+                        "  {} -> {}  {}",
+                        agents::text(&row, "from"),
+                        agents::text(&row, "to"),
+                        agents::text(&row, "title")
+                    );
+                }
+            }
+            return Ok(());
+        }
+        "list" | "show" if params.contains_key("search") => {
+            params.insert("op".into(), json!("search"));
+            let res = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
+            if json_out {
+                print_json(&res);
+            } else {
+                print_search(&res);
+            }
+            return Ok(());
+        }
         "list" | "show" if check => {
             params.insert("op".into(), json!("list"));
             params.insert("all".into(), json!(false));
@@ -264,7 +419,7 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                 params.insert("status".into(), json!("later"));
             }
         }
-        "now" | "step" | "ask" | "wait" | "done" | "drop" | "restore" | "edit" => {
+        "now" | "step" | "ask" | "wait" | "done" | "drop" | "restore" | "edit" | "link" => {
             let reference = words
                 .first()
                 .cloned()
@@ -287,12 +442,31 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     );
                 }
                 "step" => {
-                    params.insert(
-                        "text".into(),
-                        json!(line.ok_or_else(|| usage_error("step needs the step's words."))?),
-                    );
-                    params.insert("done".into(), json!(done));
-                    params.insert("chore".into(), json!(chore));
+                    let undone = switch(parsed, "undone", &mut words);
+                    if params.contains_key("request") {
+                        if undone {
+                            params.insert("undone".into(), json!(true));
+                            params.insert("done".into(), json!(false));
+                        } else {
+                            params.insert("done".into(), json!(true));
+                        }
+                    } else {
+                        params.insert(
+                            "text".into(),
+                            json!(line.ok_or_else(|| usage_error(
+                                "step needs the step's words (or --request R<n> --done)."
+                            ))?),
+                        );
+                        params.insert("done".into(), json!(done));
+                        params.insert("chore".into(), json!(chore));
+                    }
+                }
+                "link" => {
+                    if !params.contains_key("from") {
+                        return Err(usage_error(
+                            "link needs --from R<n> (or --from last), repeatable.",
+                        ));
+                    }
                 }
                 "ask" => {
                     // `ask W7 --done Q12` (the user did it) or `--withdraw Q12` settles an ask.
@@ -395,7 +569,22 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     }
     let name = agents::text(&item, "ref");
     match params.get("op").and_then(Value::as_str).unwrap_or(verb) {
-        "add" => println!("{name} added: {}", one_line(&item)),
+        "add" => {
+            println!("{name} added: {}", one_line(&item));
+            if let Some(matches) = item["earlierMatches"].as_array().filter(|m| !m.is_empty()) {
+                let labels: Vec<&str> = matches
+                    .iter()
+                    .filter_map(|m| m.get("label").and_then(Value::as_str))
+                    .collect();
+                if !labels.is_empty() {
+                    println!("  Asked before: {}", labels.join("; "));
+                }
+            }
+            let warning = agents::text(&item, "warning");
+            if !warning.is_empty() {
+                eprintln!("Warning: {warning}");
+            }
+        }
         "ask" => {
             // The same question was still open on the item (issue #971): its tag, not a new ask.
             let already = agents::text(&item, "alreadyOpen").to_string();
@@ -585,6 +774,18 @@ fn print_item(item: &Value, full: bool) {
     if !landed.is_empty() {
         tags.push(landed.to_string());
     }
+    let asked_before = agents::text(item, "askedBefore");
+    if !asked_before.is_empty() {
+        tags.push(format!("asked before: {asked_before}"));
+    }
+    let req_total = item["requests"]["total"].as_u64().unwrap_or(0);
+    if req_total > 0 {
+        tags.push(format!(
+            "{} of {}",
+            item["requests"]["done"].as_u64().unwrap_or(0),
+            ghostex_gx_protocol::plural(req_total, "ask", "asks")
+        ));
+    }
     if item["untested"] == true {
         tags.push("untested".to_string());
     }
@@ -598,6 +799,30 @@ fn print_item(item: &Value, full: bool) {
     let now = agents::text(item, "now");
     if !now.is_empty() {
         println!("      {now}");
+    }
+    for req in item["requests"]["rows"].as_array().into_iter().flatten() {
+        let rid = agents::text(req, "id");
+        let mark = if req["done"] == true { "x" } else { " " };
+        if rid.is_empty() {
+            println!("      [{mark}] {}", agents::text(req, "text"));
+        } else {
+            println!("      [{mark}] {rid}: {}", agents::text(req, "text"));
+        }
+    }
+    if let Some(links) = item["links"].as_array() {
+        if full || links.len() > 1 {
+            for link in links {
+                let url = agents::text(link, "url");
+                let label = agents::text(link, "label");
+                if !url.is_empty() {
+                    if !label.is_empty() && label != url {
+                        println!("      link {label}: {url}");
+                    } else {
+                        println!("      link {url}");
+                    }
+                }
+            }
+        }
     }
     for ask in item["asks"].as_array().into_iter().flatten() {
         if ask["open"] != true && !full {
@@ -758,6 +983,58 @@ fn print_item(item: &Value, full: bool) {
                     } else {
                         format!(": {words}")
                     }
+                );
+            }
+        }
+    }
+}
+
+fn print_search(res: &Value) {
+    let query = agents::text(res, "query");
+    let live = res["items"].as_array().cloned().unwrap_or_default();
+    let archived = res["archived"].as_array().cloned().unwrap_or_default();
+    if live.is_empty() && archived.is_empty() {
+        println!("No work items matched \"{query}\".");
+        return;
+    }
+    if !live.is_empty() {
+        println!("Current and recent ({}):", live.len());
+        for item in &live {
+            println!("  {}  {}", agents::text(item, "ref"), one_line(item));
+        }
+    }
+    if !archived.is_empty() {
+        println!("Archived ({}):", archived.len());
+        for row in &archived {
+            let summary = agents::text(row, "summary");
+            let date = agents::text(row, "date");
+            let landed = agents::text(row, "landed");
+            let mut meta = Vec::new();
+            if !date.is_empty() {
+                meta.push(format!("done {date}"));
+            }
+            if !landed.is_empty() {
+                meta.push(landed.to_string());
+            }
+            let suffix = if meta.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", meta.join(", "))
+            };
+            if summary.is_empty() {
+                println!(
+                    "  {}  {}{}",
+                    agents::text(row, "ref"),
+                    agents::text(row, "title"),
+                    suffix
+                );
+            } else {
+                println!(
+                    "  {}  {}{}: {}",
+                    agents::text(row, "ref"),
+                    agents::text(row, "title"),
+                    suffix,
+                    summary
                 );
             }
         }

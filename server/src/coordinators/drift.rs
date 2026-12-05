@@ -408,6 +408,32 @@ fn worked_itself(messages: &[SessionChatMessage], session: &Value) -> bool {
     worked
 }
 
+/// Whether the newest turn started a thread (`start-thread`) without touching any work item in the
+/// same turn (`item add`, `item now`, `item edit`), risking an untracked ask (Card 1).
+fn started_thread_without_item(messages: &[SessionChatMessage]) -> bool {
+    let Some(calls) = turn_tool_calls(messages) else {
+        return false;
+    };
+    let mut started = false;
+    let mut touched_item = false;
+    for (name, input) in calls {
+        let Some(command) = shell_command(name, input) else {
+            continue;
+        };
+        if command.contains("start-thread") {
+            started = true;
+        }
+        if command.contains("item add")
+            || command.contains("item now")
+            || command.contains("item edit")
+            || command.contains("item link")
+        {
+            touched_item = true;
+        }
+    }
+    started && !touched_item
+}
+
 /// The coordinator made an item ask in its current turn (since its last recorded turn start), or,
 /// with no turn start known, has any ask open.
 fn asked_this_turn(db: &Connection, key: &SessionKey) -> bool {
@@ -618,6 +644,12 @@ pub fn coordinator_drift_delivery(
                 if paced {
                     record.reminded_at_turn = Some(record.turns);
                 }
+            }
+            if due && started_thread_without_item(&messages) {
+                notes.push(
+                    "Reminder: your last turn ran start-thread without attaching it to a work item (`ghostex coordinator item add \"<title>\" --thread <ref>` or `item edit W<n> --thread <ref>`).".to_string(),
+                );
+                record.reminded_at_turn = Some(record.turns);
             }
         }
     }

@@ -176,7 +176,7 @@ redesign"), including work you do yourself. A thread, a step, a rebuild or a que
 item: attach it to one. W<n> IDs are CLI handles: in questions, pages and replies name the work in
 plain words.
 
-Update the item in the turn something changes: `item add "<line of work>" --thread <ref>`,
+Update the item in the turn something changes: every user message is recorded as a request (`R<n>`; see `item requests`), so link it with `item add "<line of work>" --from R<n> --thread <ref>` (or `item link W<n> --from R<n>`, or `item skip R<n> "<why>"` for chat-only replies). Use
 `item now W<n> "<where it stands>"` (only for work running right now), `item ask` (see above),
 `item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild>` (or `--until YYYY-MM-DD [--every 7d]`; free-text
 waits are refused), `item done W<n> "<what changed>" --landed main|app|release|phone|none` (refused while a thread is active or a PR is open; `"on main"` shows as "in your app after the next rebuild" until rebuilt), `item drop W<n>`. Finished work is Done in the turn it is done (reported,

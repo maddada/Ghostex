@@ -5717,6 +5717,16 @@ version of the Projects features in Cursor and Claude Code.
   overrides), and is safe to repeat; items finished on `main` show as "in your
   app after the next rebuild" until Ghostex is rebuilt, and a follow-up thread
   working on a finished item resurfaces it as In progress in `item list --check`.
+  Every real user message sent to a coordinator is recorded as a request (`R<n>`)
+  and stays in `item list --check` (and automatic system notes) until linked to
+  an item (`item add --from R<n>` or `item link W<m> --from R<n>`) or skipped
+  with a reason (`item skip R<n> "<why>"`). Linked requests sit as checklist rows
+  on the item (`item step --request R<n> --done`) and block `item done` until
+  every row is ticked; `item add` flags earlier matching live or archived items
+  (`Asked before:`), supports repeatable `--link`, compacts finished items older
+  than 14 days into a searchable one-line archive (`item list --search`, `item
+  restore`), moves real items on handover with `item transfer`, and blocks
+  coordinator threads from writing invisible items via `coordinator board` too.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
