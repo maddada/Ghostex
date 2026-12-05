@@ -57,6 +57,7 @@ mod title;
 mod turn_work;
 mod turns;
 mod user_handoff;
+mod user_lists;
 mod work;
 
 pub use ask_guard::*;
@@ -112,4 +113,5 @@ pub(crate) use thread_reads::*;
 pub use thread_rules::*;
 pub use thread_shelves::*;
 pub use title::*;
+pub use user_lists::*;
 pub use work::*;

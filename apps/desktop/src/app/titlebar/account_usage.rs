@@ -56,7 +56,7 @@ fn distinct_accounts(accounts: &[Value]) -> Vec<&Value> {
 /// its icon's dot says it is signed out on another computer only, so the card has to know every
 /// computer's copy, not only the one it shows. Since 2026-11-21 the mark is a dot on the icon's
 /// top-right corner, not amber letters and numbers (`render_account_usage_meter`).
-fn distinct_account_copies(accounts: &[Value]) -> Vec<Vec<&Value>> {
+pub(crate) fn distinct_account_copies(accounts: &[Value]) -> Vec<Vec<&Value>> {
     let saved = swap_logins();
     let swap_login = |hub: &Value| {
         HUB_COPY_YIELDS_TO_SWAP
@@ -346,7 +346,7 @@ fn remember_swap_logins(machine: &str, logins: Vec<Value>) -> bool {
 
 /// A Swap login and a hub account are one login: same provider and email, and the same Codex
 /// workspace when both name one.
-fn same_login(login: &Value, hub: &Value) -> bool {
+pub(crate) fn same_login(login: &Value, hub: &Value) -> bool {
     let email = text(hub, "email");
     let (left, right) = (text(login, "workspace"), text(hub, "workspace"));
     !email.is_empty()

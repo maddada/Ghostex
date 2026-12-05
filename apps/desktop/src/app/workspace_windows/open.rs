@@ -315,9 +315,9 @@ pub(crate) fn open_workspace_window(
                 app.offer_interface_scale_reset_for_display_scale(cx);
             }
             cx.on_app_quit(move |this, cx| {
-                this.flush_gpui_quit_persistence(cx);
+                let wait = this.flush_gpui_quit_persistence(cx);
                 persist_workspace_window_slot_frame(slot);
-                async {}
+                wait
             })
             .detach();
         });

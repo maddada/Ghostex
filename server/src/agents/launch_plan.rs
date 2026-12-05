@@ -1561,6 +1561,18 @@ fn pin_remembered_agent_model(
         );
         return Ok(command);
     }
+    // OpenCode's terminal app has no launch model option: its command stays as it is, and the
+    // marker carries the start model, which a Native start hands its host and a Terminal-based
+    // start gets as a `/model` line ahead of its first message
+    // (`session_chat_opencode::start_model_line`).
+    if family == "opencode" {
+        let marker = match resolve_launch_default(family, Some(settings)) {
+            Some(pin) => session_marker(ORIGIN_DEFAULT, Some(&pin)),
+            None => session_marker(ORIGIN_LEARN, None),
+        };
+        runtime_settings.insert(SESSION_PIN_KEY.to_string(), marker);
+        return Ok(command);
+    }
     let pinned = resolve_launch_default(family, Some(settings)).and_then(|pin| {
         let effort = pin.effort.as_deref().filter(|_| family != "cursor");
         with_agent_model_options(&base, family, Some(&pin.model), effort)

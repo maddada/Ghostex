@@ -558,6 +558,10 @@ pub(crate) struct NativeDocsState {
     /// The microphone the open page's text boxes dictate with (app/page_dictation.rs), for the
     /// browser that shows pages.
     pub(crate) page_dictation: Option<crate::app::page_dictation::PageDictation>,
+    /// Pages whose copy kept from before is being sent; their browser waits (page_kept_draft.rs).
+    pub(crate) page_drafts_sending: std::collections::HashSet<String>,
+    /// Reads what the page browser's page has not saved yet (page_kept_draft.rs).
+    pub(crate) page_draft_watch: Option<gpui::Task<()>>,
     /// Open File was asked for before Files drew; its next draw shows the search box.
     pub(crate) open_file_prompt: bool,
     /// The Rename item dialog, while open.

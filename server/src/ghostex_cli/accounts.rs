@@ -9,6 +9,10 @@ const HELP: &str = "Usage: ghostex accounts [--all] [--refresh] [--json] [--serv
        ghostex accounts status [--refresh] [--json]   One line per account: its room, window reset
                                                       times, available limit resets with expiries,
                                                       and whether an agent may move a thread to it
+       ghostex accounts use-reset <number|email> [--agent claude|codex] [--reset <n>] [--json]
+                                                      Spend one available limit reset on a saved
+                                                      Claude or Codex account (agents: only when the
+                                                      user explicitly asks for it)
 
 Lists every saved Claude (Claude Swap) and Codex (Codex Swap) account: its number, email,
 state (ready, limitReached, needsSignIn, disabled when turned off in Settings; a ready account
@@ -22,8 +26,11 @@ an agent's session doesn't read it sooner (only the user's own Refresh does).
 `accounts status` prints one line per account with its 5h/7d window reset times, any available
 limit resets and when each expires (local time), and whether an agent may switch a thread to it.
 With --json, each account includes structured `windows` (with `resetsAt`) and `limitResets`
-(`count` and `resets` with `expiresAt`). Limit resets are read-only here and are the user's to
-use: no CLI command spends them.
+(`count` and `resets` with `id` and `expiresAt`).
+
+`accounts use-reset` spends one available limit reset (the soonest expiring by default, or
+`--reset <n>` in `accounts status` order) and prints the outcome and updated usage reading.
+Never spend a limit reset on your own; agents may run `use-reset` only when the user asks for it.
 
 Then the accounts Ghostex reads only for their usage (Settings > Accounts): Antigravity (the
 Antigravity CLI signed in on this computer, read from its own status line), Grok Build (the Grok
@@ -33,13 +40,33 @@ unavailable, disabled, loading in --json as status) and usage per window with re
 --json lists them under usageAccounts.
 
 CLIProxyAPI hubs and their accounts: ghostex accounts hub --help
+Use a limit reset (when asked):      ghostex accounts use-reset --help
 Move a session to another account:   ghostex agents switch-account <session-ref> --account <number|email>
 Restart a stuck session's agent:     ghostex agents reload <session-ref>";
+
+const USE_RESET_HELP: &str = "Usage: ghostex accounts use-reset <number|email> [--agent claude|codex] [--reset <n>] [--json] [--server <profile>]
+
+Spends one available limit reset on a saved Claude or Codex account and prints the outcome
+(used, nothing to reset, no reset left, or failed) along with the account's updated usage reading.
+
+Never spend a limit reset on your own: agents may run this command only when the user explicitly
+asks to use a limit reset.
+
+Arguments:
+  <number|email>           Account number (with or without #), email, or account id
+  --agent <claude|codex>   Disambiguate when both Claude and Codex have a matching account
+  --reset <n>              1-based index of the reset to spend in soonest-expiry order
+                           (default: soonest expiring available reset)
+  --json                   Print structured JSON output
+  --server <profile>       Target a named gxserver profile";
 
 /// `ghostex accounts`: the `/api/agentAccounts` `roster` (server/src/accounts/cli.rs).
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
     if args.first().map(String::as_str) == Some("hub") {
         return super::accounts_hub::run(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("use-reset") {
+        return run_use_reset(&args[1..]);
     }
     let status = args.first().map(String::as_str) == Some("status");
     let args = if status { &args[1..] } else { args };
@@ -318,9 +345,14 @@ fn resets_line(row: &Value) -> Option<String> {
 /// to. `accounts status` prints one line per account with its room, window reset times, available
 /// limit resets with each expiry, and that answer, from the roster's `autoSwitchable` (Ghostex's
 /// own automatic switching rule, `SavedAccount::auto_switchable`): manual only is the user's to
-/// name, turned off or signed out is never. Limit resets are read-only and are the user's to use.
+/// name, turned off or signed out is never.
+/// CDXC:AgentProviders 2026-12-05 DECISION:
+/// User: "Add the command to do this then use it :) I'm not on my pc. I want this command in the
+/// app for agents to be able to reset for claude and Codex when user asks for it". `accounts
+/// use-reset` spends one available reset when the user explicitly asks; agents never spend one on
+/// their own.
 /// SEE-ALSO: server/src/accounts/cli.rs (`roster`, `resolve_ready_account`),
-/// server/src/ghostex_cli/coordinator/usage_room.rs, server/src/coordinators/playbook.md.
+/// server/src/ghostex_cli/coordinator/usage_room.rs, server/src/coordinators/playbook_chapters.md.
 fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
     let rows = roster["accounts"].as_array().cloned().unwrap_or_default();
     let usage_rows = roster["usageAccounts"]
@@ -431,6 +463,7 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                 let windows = account_windows_json(row);
                 let resets = limit_resets(row, now).to_json();
                 json!({
+                    "id": row["id"],
                     "provider": row["provider"],
                     "number": row["number"],
                     "email": row["email"],
@@ -546,7 +579,7 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
         }
     }
     println!(
-        "Sessions per account: ghostex accounts. Limit resets are the user's to use: never spend them."
+        "Sessions per account: ghostex accounts. Limit resets: never spend one on your own; only run ghostex accounts use-reset when the user asks."
     );
     Ok(())
 }
@@ -560,11 +593,20 @@ fn label(row: &Value) -> &str {
 
 /// One available limit reset as reported by `accounts status` and `coordinator status usage`.
 pub(crate) struct LimitResetItem {
+    pub(crate) id: Option<String>,
     pub(crate) expires_at: Option<String>,
     pub(crate) note: Option<String>,
 }
 
-/// Summary of an account's available limit resets, read-only.
+impl LimitResetItem {
+    fn is_paused(&self) -> bool {
+        self.note
+            .as_deref()
+            .is_some_and(|note| note.to_ascii_lowercase().contains("paused"))
+    }
+}
+
+/// Summary of an account's available limit resets.
 pub(crate) struct LimitResetSummary {
     pub(crate) count: u64,
     pub(crate) resets: Vec<LimitResetItem>,
@@ -578,6 +620,9 @@ impl LimitResetSummary {
             .iter()
             .map(|item| {
                 let mut entry = json!({ "expiresAt": item.expires_at });
+                if let Some(id) = &item.id {
+                    entry["id"] = json!(id);
+                }
                 if let Some(note) = &item.note {
                     entry["note"] = json!(note);
                 }
@@ -608,6 +653,10 @@ pub(crate) fn limit_resets(row: &Value, now: chrono::DateTime<chrono::Utc>) -> L
     if let Some(details) = row["resetCreditDetails"].as_array() {
         let mut items: Vec<(Option<chrono::DateTime<chrono::Utc>>, LimitResetItem)> = Vec::new();
         for credit in details {
+            let id = credit["id"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
             let expires_at = credit["expiresAt"]
                 .as_str()
                 .filter(|value| !value.is_empty())
@@ -623,7 +672,14 @@ pub(crate) fn limit_resets(row: &Value, now: chrono::DateTime<chrono::Utc>) -> L
                 .as_str()
                 .filter(|note| !note.is_empty())
                 .map(str::to_string);
-            items.push((parsed, LimitResetItem { expires_at, note }));
+            items.push((
+                parsed,
+                LimitResetItem {
+                    id,
+                    expires_at,
+                    note,
+                },
+            ));
         }
         items.sort_by(|a, b| match (a.0, b.0) {
             (Some(a), Some(b)) => a.cmp(&b),
@@ -747,4 +803,415 @@ pub(crate) fn format_windows_json(windows: &[Value]) -> String {
 /// Account-wide windows with each window's local reset time.
 pub(crate) fn account_windows_text(row: &Value) -> String {
     format_windows_json(&account_windows_json(row))
+}
+
+/// CDXC:AgentProviders 2026-12-05 DECISION:
+/// User (2026-12-05): "Add the command to do this then use it :) I'm not on my pc. I want this
+/// command in the app for agents to be able to reset for claude and Codex when user asks for it".
+/// `ghostex accounts use-reset` spends one available limit reset on a saved Claude or Codex
+/// account through the same `/api/agentAccounts` `redeemReset` operation the Usage panel's Use
+/// button calls (server/src/accounts/reset_claim.rs), defaulting to the soonest-expiring reset
+/// (or `--reset <n>` in `accounts status` order), then reads and prints the account's new usage
+/// reading. Agents must only run it when the user explicitly asks for it.
+fn run_use_reset(args: &[String]) -> CliResult<()> {
+    let mut account_arg: Option<String> = None;
+    let mut agent_filter: Option<&'static str> = None;
+    let mut reset_index: Option<usize> = None;
+    let mut json_output = false;
+    let mut flags = Flags::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                println!("{USE_RESET_HELP}");
+                return Ok(());
+            }
+            "--json" => json_output = true,
+            "--agent" => {
+                let value = rest
+                    .next()
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| CliError::Other("--agent requires claude or codex.".into()))?;
+                agent_filter = Some(parse_agent_filter(value)?);
+            }
+            "--reset" => {
+                let value = rest
+                    .next()
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| CliError::Other("--reset requires a positive number.".into()))?;
+                reset_index = Some(parse_reset_index(value)?);
+            }
+            "--server" => {
+                let profile = rest
+                    .next()
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| CliError::Other("--server requires a value.".into()))?;
+                flags.insert_text("server", profile);
+            }
+            other if other.starts_with("--agent=") => {
+                agent_filter = Some(parse_agent_filter(&other["--agent=".len()..])?);
+            }
+            other if other.starts_with("--reset=") => {
+                reset_index = Some(parse_reset_index(&other["--reset=".len()..])?);
+            }
+            other if other.starts_with("--server=") => {
+                let profile = &other["--server=".len()..];
+                if profile.is_empty() {
+                    return Err(CliError::Other("--server requires a value.".into()));
+                }
+                flags.insert_text("server", profile);
+            }
+            other if other.starts_with('-') => {
+                return Err(CliError::Other(format!(
+                    "Unknown argument: {other}. See ghostex accounts use-reset --help."
+                )));
+            }
+            positional => {
+                if account_arg.is_some() {
+                    return Err(CliError::Other(format!(
+                        "Unexpected argument: {positional}. See ghostex accounts use-reset --help."
+                    )));
+                }
+                account_arg = Some(positional.to_string());
+            }
+        }
+    }
+    let wanted = account_arg
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            CliError::Other(
+                "Account number or email is required. See ghostex accounts use-reset --help."
+                    .into(),
+            )
+        })?;
+
+    // Refresh account usage and reset credits before picking a reset to spend.
+    flags.insert_text("timeout", "90000");
+    let roster = call_gxserver_rpc(
+        "/api/agentAccounts",
+        &json!({ "operation": "roster", "refresh": true, "allSessions": false }),
+        &flags,
+    )?;
+    let rows = roster["accounts"].as_array().cloned().unwrap_or_default();
+    let row = resolve_reset_account(&rows, wanted, agent_filter)?;
+    let account_name = format_account_name(row);
+
+    if row["registered"] != true {
+        return Err(CliError::Other(format!(
+            "{account_name} is not added in Settings > Accounts. Add it there before using a reset."
+        )));
+    }
+    if row["userDisabled"] == true || row["status"] == "disabled" {
+        return Err(CliError::Other(format!(
+            "{account_name} is turned off in Settings > Accounts. Turn it on there before using a reset."
+        )));
+    }
+    if row["state"] == "needsSignIn" || row["status"] != "ready" {
+        return Err(CliError::Other(format!(
+            "{account_name} needs to be signed in on this computer before using a reset."
+        )));
+    }
+
+    let now = chrono::Utc::now();
+    let summary = limit_resets(row, now);
+    if summary.resets.is_empty() {
+        let (outcome, message) = if let Some(error) = summary.error {
+            ("failed", error)
+        } else if summary.count > 0 {
+            (
+                "failed",
+                "Reset details are unavailable. Refresh usage and try again.".to_string(),
+            )
+        } else {
+            (
+                "noCredit",
+                format!("{account_name} has no available limit resets."),
+            )
+        };
+        finish_use_reset(outcome, &message, row, None, json_output);
+        return Ok(());
+    }
+
+    let (chosen_number, chosen_reset) = match reset_index {
+        Some(n) => {
+            let Some(item) = summary.resets.get(n - 1) else {
+                return Err(CliError::Other(format!(
+                    "{account_name} has {} available limit reset{}; --reset {n} is out of range.",
+                    summary.resets.len(),
+                    if summary.resets.len() == 1 { "" } else { "s" }
+                )));
+            };
+            (n, item)
+        }
+        None => {
+            let picked = summary
+                .resets
+                .iter()
+                .enumerate()
+                .find(|(_, item)| item.id.is_some() && !item.is_paused())
+                .or_else(|| {
+                    summary
+                        .resets
+                        .iter()
+                        .enumerate()
+                        .find(|(_, item)| item.id.is_some())
+                })
+                .or_else(|| summary.resets.first().map(|item| (0, item)));
+            match picked {
+                Some((index, item)) => (index + 1, item),
+                None => {
+                    finish_use_reset(
+                        "noCredit",
+                        &format!("{account_name} has no available limit resets."),
+                        row,
+                        None,
+                        json_output,
+                    );
+                    return Ok(());
+                }
+            }
+        }
+    };
+
+    let Some(credit_id) = chosen_reset.id.as_deref() else {
+        finish_use_reset(
+            "failed",
+            "Reset identifier is unavailable. Refresh usage and try again.",
+            row,
+            None,
+            json_output,
+        );
+        return Ok(());
+    };
+    let account_id = row["id"].as_str().unwrap_or_default();
+    if account_id.is_empty() {
+        return Err(CliError::Other(format!(
+            "{account_name} has no account identifier."
+        )));
+    }
+
+    let chosen_meta = json!({
+        "index": chosen_number,
+        "id": credit_id,
+        "expiresAt": chosen_reset.expires_at,
+    });
+    let request_id = format!("cli-{}", uuid::Uuid::new_v4());
+    // Claiming may wait up to 40s for a post-claim Claude usage screen read plus provider network
+    // latency, so give the RPC 120 seconds.
+    flags.insert_text("timeout", "120000");
+    let (outcome, message) = match call_gxserver_rpc(
+        "/api/agentAccounts",
+        &json!({
+            "operation": "redeemReset",
+            "id": account_id,
+            "creditId": credit_id,
+            "requestId": request_id,
+        }),
+        &flags,
+    ) {
+        Ok(answer) => (
+            answer["outcome"].as_str().unwrap_or("failed").to_string(),
+            answer["message"].as_str().unwrap_or_default().to_string(),
+        ),
+        Err(CliError::Rpc { message, .. }) => ("failed".to_string(), message),
+        Err(error) => return Err(error),
+    };
+
+    // `redeemReset` refreshes account usage before returning, so reading the cached roster
+    // picks up the new reading immediately without polling every other account again.
+    flags.insert_text("timeout", "30000");
+    let updated_row = call_gxserver_rpc(
+        "/api/agentAccounts",
+        &json!({ "operation": "roster", "cachedOnly": true, "allSessions": false }),
+        &flags,
+    )
+    .ok()
+    .and_then(|after| {
+        after["accounts"]
+            .as_array()
+            .and_then(|accounts| {
+                accounts
+                    .iter()
+                    .find(|a| a["id"].as_str() == Some(account_id))
+            })
+            .cloned()
+    });
+    let after = updated_row.as_ref().unwrap_or(row);
+    finish_use_reset(&outcome, &message, after, Some(chosen_meta), json_output);
+    Ok(())
+}
+
+fn parse_agent_filter(value: &str) -> CliResult<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "claude" => Ok("claude"),
+        "codex" => Ok("codex"),
+        _ => Err(CliError::Other("--agent must be claude or codex.".into())),
+    }
+}
+
+fn parse_reset_index(value: &str) -> CliResult<usize> {
+    let parsed = value.trim().parse::<usize>().map_err(|_| {
+        CliError::Other("--reset must be a positive number (1 is the soonest expiring).".into())
+    })?;
+    if parsed == 0 {
+        return Err(CliError::Other(
+            "--reset must be a positive number (1 is the soonest expiring).".into(),
+        ));
+    }
+    Ok(parsed)
+}
+
+fn provider_title(provider: &str) -> &str {
+    match provider {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        other => other,
+    }
+}
+
+fn format_account_name(row: &Value) -> String {
+    let provider = provider_title(row["provider"].as_str().unwrap_or_default());
+    let number = row["number"].as_str().unwrap_or_default();
+    let display = label(row);
+    match (number.is_empty(), display.is_empty()) {
+        (false, false) => format!("{provider} #{number} ({display})"),
+        (false, true) => format!("{provider} #{number}"),
+        (true, false) => format!("{provider} ({display})"),
+        (true, true) => provider.to_string(),
+    }
+}
+
+fn resolve_reset_account<'a>(
+    rows: &'a [Value],
+    wanted: &str,
+    agent_filter: Option<&str>,
+) -> CliResult<&'a Value> {
+    let wanted_number = wanted.strip_prefix('#').unwrap_or(wanted);
+    let scoped: Vec<&Value> = rows
+        .iter()
+        .filter(|row| agent_filter.is_none_or(|agent| row["provider"].as_str() == Some(agent)))
+        .collect();
+    let matches_row = |row: &&Value| -> bool {
+        row["id"].as_str() == Some(wanted)
+            || row["number"]
+                .as_str()
+                .is_some_and(|number| !number.is_empty() && number == wanted_number)
+            || row["email"]
+                .as_str()
+                .is_some_and(|email| !email.is_empty() && email.eq_ignore_ascii_case(wanted))
+    };
+    let mut matches: Vec<&Value> = scoped
+        .iter()
+        .copied()
+        .filter(|row| row["registered"] == true && matches_row(row))
+        .collect();
+    if matches.is_empty() {
+        matches = scoped.iter().copied().filter(matches_row).collect();
+    }
+    if matches.is_empty() {
+        let saved: Vec<String> = scoped
+            .iter()
+            .filter(|row| row["registered"] == true)
+            .map(|row| format_account_name(row))
+            .collect();
+        let detail = if saved.is_empty() {
+            match agent_filter {
+                Some(agent) => format!(
+                    "No saved {} accounts found. Add one in Settings > Accounts.",
+                    provider_title(agent)
+                ),
+                None => "No accounts are saved. Add one in Settings > Accounts.".to_string(),
+            }
+        } else {
+            format!("Saved accounts: {}.", saved.join(", "))
+        };
+        return Err(CliError::Other(format!(
+            "No saved account matches \"{wanted}\". {detail}"
+        )));
+    }
+    if matches.len() > 1 {
+        let names: Vec<String> = matches.iter().map(|row| format_account_name(row)).collect();
+        return Err(CliError::Other(format!(
+            "\"{wanted}\" matches more than one account: {}. Pass --agent claude or --agent codex to choose one.",
+            names.join(", ")
+        )));
+    }
+    Ok(matches[0])
+}
+
+fn finish_use_reset(
+    outcome: &str,
+    message: &str,
+    row: &Value,
+    reset: Option<Value>,
+    json_output: bool,
+) {
+    let ok = outcome == "success";
+    let (plain_label, status_code) = match outcome {
+        "success" => ("Used", "used"),
+        "nothingToReset" => ("Nothing to reset", "nothingToReset"),
+        "noCredit" => ("No reset left", "noResetLeft"),
+        _ => ("Failed", "failed"),
+    };
+    let fallback_message = match outcome {
+        "success" => "Reset used. Your limits are fresh again.",
+        "nothingToReset" => "Nothing to reset. No reset was used.",
+        "noCredit" => "No limit reset is available.",
+        _ => "The reset could not be completed.",
+    };
+    let message = if message.trim().is_empty() {
+        fallback_message
+    } else {
+        message.trim()
+    };
+    let windows = account_windows_json(row);
+    let usage = usage_text(row);
+    let stale = row["usageStale"] == true;
+    let resets = limit_resets(row, chrono::Utc::now());
+    if json_output {
+        let mut payload = json!({
+            "ok": ok,
+            "outcome": outcome,
+            "status": status_code,
+            "message": message,
+            "account": {
+                "id": row["id"],
+                "provider": row["provider"],
+                "number": row["number"],
+                "email": row["email"],
+                "name": row["name"],
+                "state": row["state"],
+            },
+            "usage": usage,
+            "usageStale": stale,
+            "windows": windows,
+            "limitResets": resets.to_json(),
+        });
+        if let Some(reset) = reset {
+            payload["reset"] = reset;
+        }
+        print_json(&payload);
+    } else {
+        let account_name = format_account_name(row);
+        println!("{plain_label} ({account_name}): {message}");
+        if usage.is_empty() {
+            println!("Usage: no usage reading");
+        } else if stale {
+            println!("Usage: {usage} [last known]");
+        } else {
+            println!("Usage: {usage}");
+        }
+        if let Some(error) = &resets.error {
+            println!("Limit resets: {error}");
+        } else if let Some(text) = resets.text() {
+            println!("Limit resets: {text}");
+        } else {
+            println!("Limit resets: none left");
+        }
+    }
+    if !ok {
+        crate::ghostex_cli::set_exit_code(1);
+    }
 }

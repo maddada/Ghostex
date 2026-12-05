@@ -30,6 +30,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Per-agent explicit default model map (`{ "<family>": "<modelValue>" }`). Overrides the last
     // model picked in chat for new sessions and threads of that agent.
     ("agentDefaultModels", J::Obj(&[])),
+    // Per-agent explicit default effort map (`{ "<family>": "<effort>" }`), used with that agent's
+    // `agentDefaultModels` choice when the model has the level. Settings offers it for OpenCode.
+    ("agentDefaultEfforts", J::Obj(&[])),
     // Per-agent dismissals of the chat strip's "Switch to Native" offer (Q4770), comma-separated
     // canonical families (e.g. `"claude,codex"`).
     ("nativeSwitchOfferDismissedAgents", J::Str("")),
@@ -37,6 +40,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // beside it (folder_trust.rs).
     ("trustProjectFoldersAutomatically", J::Bool(false)),
     ("trustProjectFoldersConfirmedAt", J::Str("")),
+    // CDXC:NativeApprovals 2026-12-05 SEE-ALSO: off by default, and on only with its confirmation
+    // beside it (never_stop.rs, where the user's decision is).
+    ("nativeNeverStopApprovals", J::Bool(false)),
+    ("nativeNeverStopApprovalsConfirmedAt", J::Str("")),
     ("agentHooksAutoInstall", J::Bool(false)),
     ("useAgentHooks", J::Bool(false)),
     // CDXC:Updates 2026-11-19 SEE-ALSO: Settings > Updates > Checking for updates, every hour by default (update_checks.rs, where the user's decision is).

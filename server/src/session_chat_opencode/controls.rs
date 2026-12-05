@@ -2,6 +2,11 @@ use super::{error, invalidate, snapshot, Client};
 use crate::domain::DomainStateError;
 use serde_json::{json, Map, Value};
 
+/// Applies a model, variant and mode pick to one OpenCode conversation through OpenCode's service.
+///
+/// CDXC:AgentProviders 2026-12-05 DECISION:
+/// User (Q584, "Stop writing it", GitHub #1189): a model picked in an OpenCode chat, Native or Terminal-based, never changes OpenCode's own config file again. It set the root `model` of `opencode.jsonc`, so OpenCode's default (and every new chat) followed whatever was picked last in any chat. A pick for new chats is remembered by Ghostex as OpenCode's last picked default, as for Claude and Codex (`agent_model_pins::record_default`), and Settings > Agents' Default model and Default effort win over it.
+/// SEE-ALSO: server/src/session_chat_codex_picker.rs (both pick paths record the pins), server/src/agent_model_pins.rs (`resolve_launch_default`), server/src/agents/launch_plan.rs (`pin_remembered_agent_model`), server/src/server/route_http/sessions.rs (a Terminal-based chat's start model).
 pub(crate) fn select(id: &str, params: &Map<String, Value>) -> Result<Value, DomainStateError> {
     let client = Client::discover()?;
     let model = params.get("model").and_then(Value::as_str).unwrap_or("");
@@ -18,13 +23,6 @@ pub(crate) fn select(id: &str, params: &Map<String, Value>) -> Result<Value, Dom
             reference["variant"] = json!(effort);
         }
         client.session(id, "/model", "POST", Some(json!({"model":reference})))?;
-        if scope == "default" {
-            let mut saved = json!({"providerID":provider,"model":name});
-            if !effort.is_empty() {
-                saved["variant"] = json!(effort);
-            }
-            super::save_default_model(saved)?;
-        }
     }
     if let Some(mode) = options.mode {
         client.session(id, "/agent", "POST", Some(json!({"agent":mode})))?;
@@ -206,4 +204,52 @@ fn configured_variant(model: &Value) -> Option<&str> {
                 .find(|variant| variant["settings"]["reasoningEffort"].as_str() == Some(effort))
                 .and_then(|variant| variant["id"].as_str())
         })
+}
+
+/// The `/model provider/model [variant]` line a new Terminal-based OpenCode chat started on its
+/// default (Settings > Agents, else the last pick for new chats) gets ahead of its first message.
+/// OpenCode's terminal app has no launch model option, so the line sets the model for that chat
+/// only through OpenCode's service (`Client::send`), as a coordinator's thread's does. A Native
+/// chat hands the model to its host instead, and a chat started on OpenCode's own default (no
+/// model in its marker) gets nothing.
+pub(crate) fn start_model_line(project: &Value, session: &Value) -> Option<String> {
+    if crate::agents::session_agent_family_id(project, session).as_deref() != Some("opencode")
+        || session
+            .pointer(&format!(
+                "/runtimeSettings/{}",
+                crate::acp::SESSION_NON_CLI_ACTIVE_KEY
+            ))
+            .and_then(Value::as_bool)
+            == Some(true)
+    {
+        return None;
+    }
+    let marker = session.pointer(&format!(
+        "/runtimeSettings/{}",
+        crate::agent_model_pins::SESSION_PIN_KEY
+    ))?;
+    if marker.get("origin").and_then(Value::as_str) != Some(crate::agent_model_pins::ORIGIN_DEFAULT)
+    {
+        return None;
+    }
+    let model = marker
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| {
+            model
+                .split_once('/')
+                .is_some_and(|(p, n)| !p.is_empty() && !n.is_empty())
+        })?;
+    Some(
+        match marker
+            .get("effort")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|effort| !effort.is_empty() && !effort.contains(char::is_whitespace))
+        {
+            Some(effort) => format!("/model {model} {effort}"),
+            None => format!("/model {model}"),
+        },
+    )
 }

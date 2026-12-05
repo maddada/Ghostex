@@ -1,9 +1,10 @@
 //! Usage: each agent's usage (Claude, Codex and the others gxserver counts) from every connected
 //! computer, in tokens or in cost at API
-//! prices, with the accounts' limits. It takes the main window over the way the Agents Hub does
-//! from the rail (claude_web/place.rs `TakeoverPage::Usage`): the rail's Usage button, Commands
-//! (Open Usage) and its hotkey (none by default, Q5951) turn it on, and the same three, Escape,
-//! another rail page, showing the sidebar or opening a session turn it off again.
+//! prices, with the accounts' limits. It is the rail's takeover in the sessions column's place
+//! (claude_web/place.rs `TakeoverPage::Usage`), with the sidebar kept as it was
+//! (`TakeoverPage::keeps_sidebar`): the rail's Usage button, Commands (Open Usage) and its hotkey
+//! (none by default, Q5951) turn it on, and the same three, Escape, another rail page or opening
+//! a session turn it off again.
 //!
 //! CDXC:AgentProviders 2026-12-04 DECISION:
 //! User (Q5826 "window"): "See the one in [the other agent GUI] we need a button in the rail to show
@@ -23,13 +24,18 @@
 //! CLIProxyAPI the same Usage opens; the hub's accounts show under Limits. User (2026-12-04): "no
 //! fam i want usage to be a full screen thing like agents hub is please fix this": Usage fills the
 //! main window as the rail's takeover, like the Agents Hub, instead of the 1060x820 window of its
-//! own it opened on 2026-12-03, which is gone (no fallback to it); every part above stays.
+//! own it opened on 2026-12-03, which is gone (no fallback to it); every part above stays. User
+//! (2026-12-05): "when i click on usage in the rail please show it in the main chat area without a
+//! sidepanel there but keep the sidebar please dont hide the sidebar": the takeover keeps the
+//! sidebar for Usage (claude_web/place.rs `keeps_sidebar`), superseding the sidebar stepping aside.
+//! User (2026-12-05) on Limits: "show only once latest one pls" (limits_accounts.rs).
 //! SEE-ALSO: server/src/accounts/usage_summary.rs (each computer's numbers),
 //! server/src/accounts/usage_prices.rs (API prices and the user's own), sidebar_rail (the button),
 //! claude_web/takeover.rs (the takeover it shares with the Agents Hub).
 
 mod data;
 mod limits;
+mod limits_accounts;
 mod render;
 mod saved;
 
