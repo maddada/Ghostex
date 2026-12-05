@@ -325,6 +325,47 @@ pub(crate) mod helpers {
         theme.border = theme_role_or("border", light, ink.opacity(0.12));
     }
 
+    /// app/helpers/chrome_palette.rs, in the preview's light or dark mode.
+    pub(crate) fn chrome_color(dark: u32, light: u32) -> gpui::Rgba {
+        rgb(if real_system_uses_light_appearance() {
+            light
+        } else {
+            dark
+        })
+    }
+
+    pub(crate) fn chrome_ink() -> gpui::Rgba {
+        chrome_color(0xffffff, 0x000000)
+    }
+
+    pub(crate) fn chrome_uses_light_appearance() -> bool {
+        real_system_uses_light_appearance()
+    }
+
+    /// app/helpers/agents_hub/workspace_tab_visuals.rs: the preview's Usage figures only carry
+    /// Claude, Codex and Antigravity, which Usage draws by their own logos.
+    pub(crate) fn workspace_tab_agent_icon_path(_agent_icon: &str) -> Option<&'static str> {
+        None
+    }
+
+    pub(crate) fn chrome_agent_icon_color(_agent_icon: &str) -> gpui::Rgba {
+        chrome_ink()
+    }
+
+    /// app/helpers/titlebar/tooltips_and_popup_geometry.rs.
+    pub(crate) fn titlebar_svg_icon(
+        path: &'static str,
+        icon_size: f32,
+        color: Hsla,
+    ) -> impl IntoElement {
+        gpui::svg().size(px(icon_size)).path(path).text_color(color)
+    }
+
+    /// app/helpers/window_glass.rs without window glass: the work area's dark colour.
+    pub(crate) fn workspace_column_background() -> Hsla {
+        chrome_color(0x0d0d0d, 0xffffff).into()
+    }
+
     pub(crate) fn titlebar_active_text_color() -> Hsla {
         rgb(0xffffff).into()
     }
@@ -540,6 +581,25 @@ pub(crate) mod window_activation {
 pub(crate) mod window {
     pub(crate) use crate::native_modal_kit;
     pub(crate) use crate::round_close_button;
+
+    /// app/window/resources_style.rs's card colours without window glass or a Borders role.
+    pub(crate) mod resources_style {
+        use crate::app::helpers::{chrome_ink, chrome_uses_light_appearance};
+
+        pub(crate) fn resource_card_border() -> gpui::Rgba {
+            let mut border = chrome_ink();
+            border.a = 0.10;
+            border
+        }
+
+        pub(crate) fn resource_card_fill() -> gpui::Hsla {
+            gpui::Hsla::from(chrome_ink()).opacity(if chrome_uses_light_appearance() {
+                0.05
+            } else {
+                0.025
+            })
+        }
+    }
 
     /// The Agents Hub's key interceptor asks the app's text-field menu (app/window/text_field_menu.rs)
     /// whether a key is the menu's. The demo draws no such menu, so no key is.

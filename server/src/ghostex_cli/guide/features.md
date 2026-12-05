@@ -9266,8 +9266,13 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   default); the same opens and closes it, and so do Escape, another page from the
   rail, showing the sidebar or opening a session. Pick Limits, Cost or Tokens at the top, and for
   Cost and Tokens, Today (by hour), 7, 30 or 90 days on the left (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
-  the public API prices, also on a subscription. It shows the total and sessions,
-  a row per agent and per computer, a line per agent on the chart (hover for each
+  the public API prices, also on a subscription. The Computers card at the top
+  shows each computer's figure as it is counted ("1 of 3 computers counted"),
+  with Update for a computer whose Ghostex is too old and Try again for one that
+  didn't answer, and folds away once every computer is counted. While a computer
+  is still being read, its figures from last time show with a note that they
+  aren't the latest yet. Below it are the total and sessions,
+  a row per agent, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
   breakdown by model, day or computer; click a model for its card (cost, tokens,
   price per million tokens, cache hit). A model the public price list lacks shows
@@ -9286,11 +9291,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   cost of 0 counts as $0 only for a local model Empryo runs, such as LM Studio or
   Ollama, since the other agents also write 0 when they have no price), and a model
   with neither shows as Unpriced. ZCode and Hermes delete old records themselves, so their older
-  days count only from what Ghostex read while it was running. A computer
-  with an older Ghostex says to update it. On the phone, the Usage button in the
+  days count only from what Ghostex read while it was running. On the phone, the Usage button in the
   bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
-  every paired computer together. Press and drag on the chart to read a day, and
+  every paired computer together, with the same Computers card. Press and drag on the chart to read a day, and
   tap a model to see its details and set its price. Each pane opens on the tab
   it showed last, and on Limits the first time.
 - An extension you install from Settings > Extensions opens where it says on its card. A view

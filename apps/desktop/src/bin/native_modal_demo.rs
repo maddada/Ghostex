@@ -226,6 +226,10 @@ mod app;
 mod update_available_modal;
 #[path = "native_modal_demo/updates_menu.rs"]
 mod updates_menu_demo;
+/// Usage's Cost view while its computers are read, drawn from the app's own render.rs and data.rs.
+#[allow(dead_code)]
+#[path = "native_modal_demo/usage_loading.rs"]
+mod usage_loading_demo;
 /// The voice panel's confirm card reads `super::controls` and `super::rows`, as in the panel.
 #[path = "../app/voice_agent/panel_confirm_card.rs"]
 mod voice_confirm_card;
@@ -972,6 +976,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "update-available" => update_available_demo::open(&demo, cx),
         "notice-modal" => notice_modal_demo::open(&demo, cx),
         "updates-menu" => updates_menu_demo::open(&demo, cx),
+        "usage-loading" => usage_loading_demo::open(&demo, cx),
         "share-popover" => share_popover_demo::open(&demo, cx),
         "share-link-popover" => share_link_popover_demo::open(&demo, cx),
         "share-inbox-ping" => share_link_popover_demo::open_inbox_ping(&demo, cx),
