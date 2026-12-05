@@ -341,6 +341,14 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
     }
 }
 
+/// Whether `id` is a published Live page auto-surfaced into Needs you because its card was never
+/// pasted into the chat (`linkedFrom: "published"`, work-items review Card 2 & Q637).
+pub fn is_unpasted_published(index: &ResourceIndex, id: &str) -> bool {
+    index.view().records.iter().any(|entry| {
+        entry.kind == "page" && entry.id == id && entry.linked_from.as_deref() == Some("published")
+    })
+}
+
 /// Whether the index records the form's answers in the transcript itself (where its answers
 /// message starts), not only in the queue: the answers can be read back by
 /// `readSessionChatResource` and stay given whatever happens to the queue.

@@ -35,14 +35,15 @@ USAGE
   ghostex coordinator sleep-inactive-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator acknowledge-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator item list [<W7>] [--all | --check] [--json] [--coordinator <ref>]
-  ghostex coordinator item add "<line of work>" [--thread <thread-ref>]... [--now "<line>"]
-                              [--later next|held|parked|backlog] [--link <url|path>]
-                              [--release <name>] [--json]
+  ghostex coordinator item add "<line of work>" [--from <R12|last>]... [--thread <thread-ref>]... [--now "<line>"]
+                              [--later next|held|parked|backlog] [--link <url|path>]...
+                              [--parent <W10>] [--release <name>] [--json]
   ghostex coordinator item requests [--all] [--json]
   ghostex coordinator item skip <R12> "<why>" [--json]
   ghostex coordinator item link <W7> --from <R12|last>... [--json]
   ghostex coordinator item search "<words>" [--json]
   ghostex coordinator item transfer <from-coordinator-ref> (<W1>... | --all-open) [--json]
+  ghostex coordinator item mark-seen [<W1>... | --all] [--json]
   ghostex coordinator item now <W7> "<where it stands>" [--thread <thread-ref>]... [--json]
   ghostex coordinator item step <W7> ("<step>" [--done] [--chore] | --request <R12> [--done | --undone]) [--json]
   ghostex coordinator item ask <W7> "<title>" --detail "<what and why>" [--command "<ghostex ...>"]
@@ -55,8 +56,9 @@ USAGE
                               [--release <name>] [--link <url|path>] [--final] [--force] [--json]
   ghostex coordinator item drop <W7> [--json]
   ghostex coordinator item restore <W7> [--json]
-  ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]
-                              [--release <name>] [--thread <ref>]... [--detach <ref>]...
+  ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]...
+                              [--release <name>] [--parent <W10> | --clear-parent]
+                              [--thread <ref>]... [--detach <ref>]...
                               [--untested | --tested] [--json]
   ghostex coordinator board [--all] [--json] [--coordinator <ref>]
   ghostex coordinator board add "<title>" [--group <group>] [--note "<line>"] [--link <url|path>]

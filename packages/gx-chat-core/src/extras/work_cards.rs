@@ -1560,13 +1560,19 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             .filter_map(|event| at_ms(text(event, "at")))
             .max()
             .unwrap_or(at);
+        let escalated_tag = text(item, "escalatedAsk");
+        let detail_line = if !escalated_tag.is_empty() {
+            format!("Waiting on your pick on question {escalated_tag} for over 24 hours.")
+        } else {
+            card["line"].as_str().unwrap_or_default().to_string()
+        };
         let mut row = json!({
             "key": key,
             "kind": "item",
             "status": "needs",
             "title": card["title"],
             "age": card["age"],
-            "detail": [card["line"]],
+            "detail": [detail_line],
             "buttons": [done_button(item, &key, picked)],
             "busy": picked && item["saidDone"] != true,
             "reply": { "item": text(item, "ref"), "key": key, "tag": "", "name": reply_name(text(item, "title")) },
@@ -1575,6 +1581,11 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "chips": card["chips"],
             "needs": true,
         });
+        if !escalated_tag.is_empty() {
+            row["preview"] = json!(format!(
+                "Waiting on your pick on question {escalated_tag} for over 24 hours."
+            ));
+        }
         row["showInChat"] = show_in_chat(&turns, changed_at, &key);
         needs.push((now_ms - at > DAY_MS, at, row));
     }
@@ -2659,13 +2670,30 @@ fn question_rows_of(
                 // that only waits to be seen (`details_fields`' decision).
                 row["openLabel"] = json!(if asker.seen_only { "Open" } else { "Answer" });
                 row["buttons"] = json!([]);
+                let unpasted = !form
+                    && crate::questions::resource_index::is_unpasted_published(
+                        &state.session.resource_index,
+                        &asker.id,
+                    );
                 // A page that asks nothing waits to be marked seen (`Asker::seen_only`), unlabelled.
-                let detail = if asker.seen_only {
+                let detail = if unpasted {
+                    if asker.seen_only {
+                        "Live page \u{b7} added automatically because the card was not pasted in chat".to_string()
+                    } else {
+                        format!(
+                            "Live page \u{b7} {open} {noun} \u{b7} added automatically because the card was not pasted in chat"
+                        )
+                    }
+                } else if asker.seen_only {
                     "Page".to_string()
                 } else {
                     format!("{open} {noun} open \u{b7} {}", if form { "Form" } else { "Page" })
                 };
                 row["detail"] = json!([detail]);
+                if unpasted {
+                    row["preview"] = json!(detail);
+                    row["unpastedPage"] = json!(true);
+                }
                 row["open"] = open_resource(state, &asker);
                 // Reply beside Open: the reader's own words on the whole form or page, sent to the
                 // agent after its name and the questions it still asks as one range ("Triage (Q12

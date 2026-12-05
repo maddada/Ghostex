@@ -206,6 +206,10 @@ what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has ever
   `item restore W<n>` reopens a dropped, finished, or archived item to Later).
 - `item transfer <from-coordinator-ref> (--all-open | W1 W2 ...)`: moves real items (waits, steps,
   links, user requests, threads) during a coordinator handover and retires the copies on the old one.
+- `item add --parent W<n>` / `item edit W<m> --parent W<n>` (`--clear-parent` removes it): optional
+  one-level grouping so a release or multi-part item nests its children under one card.
+- `item mark-seen [W1 ... | --all]`: marks finished items as seen to clear the Work panel's "N finished
+  since you looked" summary bar.
 - `item now W<n> "<where it stands>"`: one line that replaces the last, only for work a thread or you
   are doing right now. Never park the user's part of a task in a `now` or `wait` line ("waiting on
   your try" is refused): use `item ask`.

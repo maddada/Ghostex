@@ -528,6 +528,10 @@ pub struct WorkItem {
     pub updated_at: String,
     pub finished_at: Option<String>,
     pub dropped_at: Option<String>,
+    /// When the user marked this finished item seen (`userSeenAt`, migration 0097, Q637).
+    pub user_seen_at: Option<String>,
+    /// Optional one-level parent item number (`parentNumber`, migration 0097, Q638).
+    pub parent_number: Option<i64>,
 }
 
 impl WorkItem {
@@ -620,6 +624,8 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<WorkItem> {
         updated_at: row.get("updatedAt")?,
         finished_at: row.get("finishedAt")?,
         dropped_at: row.get("droppedAt")?,
+        user_seen_at: row.get::<_, Option<String>>("userSeenAt").unwrap_or(None),
+        parent_number: row.get::<_, Option<i64>>("parentNumber").unwrap_or(None),
     })
 }
 
@@ -885,8 +891,8 @@ pub(crate) fn write_work_item(
           coordinatorProjectId, coordinatorSessionId, itemNumber, title, status, reason, nowLine,
           link, release, landed, untested, tag, forThread, threadsJson, asksJson, waitsJson,
           stepsJson, requestsJson, linksJson, askedBefore, historyJson, createdAt, updatedAt,
-          finishedAt, droppedAt
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+          finishedAt, droppedAt, userSeenAt, parentNumber
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
         ON CONFLICT (coordinatorProjectId, coordinatorSessionId, itemNumber) DO UPDATE SET
           title = excluded.title, status = excluded.status, reason = excluded.reason,
           nowLine = excluded.nowLine, link = excluded.link, release = excluded.release,
@@ -896,7 +902,8 @@ pub(crate) fn write_work_item(
           stepsJson = excluded.stepsJson, requestsJson = excluded.requestsJson,
           linksJson = excluded.linksJson, askedBefore = excluded.askedBefore,
           historyJson = excluded.historyJson, updatedAt = excluded.updatedAt,
-          finishedAt = excluded.finishedAt, droppedAt = excluded.droppedAt
+          finishedAt = excluded.finishedAt, droppedAt = excluded.droppedAt,
+          userSeenAt = excluded.userSeenAt, parentNumber = excluded.parentNumber
         "#,
         params![
             key.0,
@@ -924,6 +931,8 @@ pub(crate) fn write_work_item(
             item.updated_at,
             item.finished_at,
             item.dropped_at,
+            item.user_seen_at,
+            item.parent_number,
         ],
     )
     .map_err(sql_error)?;
@@ -2021,6 +2030,73 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
             }
         }
     }
+    if let Some(pnum) = item.parent_number {
+        out["parent"] = json!(format!("W{pnum}"));
+        if let Some(parent) = context.items.iter().find(|other| other.number == pnum) {
+            out["parentTitle"] = json!(parent.title);
+        }
+    }
+    let child_rows: Vec<Value> = context
+        .items
+        .iter()
+        .filter(|other| other.parent_number == Some(item.number) && other.dropped_at.is_none())
+        .map(|child| {
+            let (child_status, _) = derive(child, context);
+            let landed_info = effective_landed(child, context);
+            let short_status = if child_status == "finished" {
+                match landed_info.as_ref().map(|(kind, ..)| *kind) {
+                    Some("main") => "On main".to_string(),
+                    Some("app") => "In app".to_string(),
+                    Some("release") => {
+                        if child.release.is_empty() {
+                            "Released".to_string()
+                        } else {
+                            format!("In {}", child.release)
+                        }
+                    }
+                    Some("phone") => "On phone".to_string(),
+                    _ => "Finished".to_string(),
+                }
+            } else {
+                status_heading(child_status).to_string()
+            };
+            let mut row = json!({
+                "ref": child.reference(),
+                "title": child.title,
+                "status": child_status,
+                "statusLabel": short_status,
+            });
+            if let Some((kind, label, awaiting, _)) = landed_info {
+                row["landed"] = json!(kind);
+                row["landedLabel"] = json!(label);
+                if awaiting {
+                    row["awaitingRebuild"] = json!(true);
+                }
+            }
+            row
+        })
+        .collect();
+    if !child_rows.is_empty() {
+        let done = child_rows
+            .iter()
+            .filter(|row| row["status"] == "finished")
+            .count();
+        out["children"] = json!({
+            "done": done,
+            "total": child_rows.len(),
+            "rows": child_rows,
+        });
+    }
+    if let Some(at) = &item.user_seen_at {
+        out["userSeenAt"] = json!(at);
+    }
+    if status == "finished"
+        && item.finished_at.is_some()
+        && item.user_seen_at.is_none()
+        && !item.for_thread
+    {
+        out["unseenFinished"] = json!(true);
+    }
     if let Some(at) = &item.dropped_at {
         out["droppedAt"] = json!(at);
     }
@@ -2359,7 +2435,24 @@ pub fn work_value(
             })
         })
         .collect();
-    json!({ "items": rows, "asks": asks, "counts": counts })
+    let unseen_finished: Vec<Value> = rows
+        .iter()
+        .filter(|row| row["kind"] == "item" && row["unseenFinished"] == true)
+        .map(|row| {
+            json!({
+                "ref": row["ref"],
+                "title": row["title"],
+                "landedLabel": row.get("landedLabel").cloned().unwrap_or(Value::Null),
+                "finishedAt": row.get("finishedAt").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect();
+    let mut payload = json!({ "items": rows, "asks": asks, "counts": counts });
+    if !unseen_finished.is_empty() {
+        payload["unseenFinishedCount"] = json!(unseen_finished.len());
+        payload["unseenFinished"] = json!(unseen_finished);
+    }
+    payload
 }
 
 /// What `item list` and `status` tell the coordinator about its items: the delivered ones (what
@@ -3028,6 +3121,30 @@ pub fn handle_work_request(
     if op == "delivered" {
         return delivered_request(db, key, threads, params, &now);
     }
+    if op == "markSeen" {
+        let wanted: Vec<i64> = param_list(params, "items")
+            .iter()
+            .filter_map(|raw| item_number_of(raw))
+            .collect();
+        let items = list_work_items(db, key)?;
+        let mut marked = 0usize;
+        for mut item in items {
+            if item.dropped_at.is_some()
+                || item.finished_at.is_none()
+                || item.user_seen_at.is_some()
+                || item.for_thread
+            {
+                continue;
+            }
+            if !wanted.is_empty() && !wanted.contains(&item.number) {
+                continue;
+            }
+            item.user_seen_at = Some(now.clone());
+            write_work_item(db, key, &item)?;
+            marked += 1;
+        }
+        return Ok((json!({ "markedCount": marked, "seenAt": now }), marked > 0));
+    }
     if op == "requests" {
         let all = params.get("all").and_then(Value::as_bool) == Some(true);
         let items = list_work_items(db, key)?;
@@ -3175,6 +3292,10 @@ pub fn handle_work_request(
                 }
             })
             .unwrap_or_default();
+        let parent_number = match param_text(params, "parent") {
+            Some(raw) => Some(validate_parent_ref(&existing_items, None, &raw)?),
+            None => None,
+        };
         let mut item = WorkItem {
             number: next_item_number(db, key)?,
             title,
@@ -3190,6 +3311,7 @@ pub fn handle_work_request(
             },
             requests: linked_requests,
             asked_before,
+            parent_number,
             created_at: now.clone(),
             updated_at: now.clone(),
             ..WorkItem::default()
@@ -3265,6 +3387,7 @@ pub fn handle_work_request(
             item.status = "moving".to_string();
             item.finished_at = None;
             item.landed.clear();
+            item.user_seen_at = None;
             // Drop one-off waits; keep any repeating-chore template so `item done` still re-arms it.
             item.waits.retain(|wait| !wait.every.is_empty());
             attach_threads(&mut item, param_threads(params), &now);
@@ -3651,6 +3774,7 @@ pub fn handle_work_request(
             item.status = "waiting".to_string();
             item.finished_at = None;
             item.landed.clear();
+            item.user_seen_at = None;
             if let Some(line) = param_text(params, "text") {
                 item.now = line;
             }
@@ -3861,6 +3985,7 @@ pub fn handle_work_request(
             }
             item.status = "finished".to_string();
             item.finished_at = Some(now.clone());
+            item.user_seen_at = None;
             item.waits.clear();
             // Its open asks stay the user's (`withdraw_open_asks`).
             let words = item.now.clone();
@@ -3883,6 +4008,7 @@ pub fn handle_work_request(
             } else if let Some(finished_at) = item.finished_at.take() {
                 item.status = "later".to_string();
                 item.landed.clear();
+                item.user_seen_at = None;
                 if item.asked_before.is_empty() {
                     item.asked_before = format!(
                         "done {}",
@@ -3903,6 +4029,12 @@ pub fn handle_work_request(
         }
         "edit" => {
             let explicit_status = param_text(params, "status").is_some();
+            if params.get("clearParent").and_then(Value::as_bool) == Some(true) {
+                item.parent_number = None;
+            } else if let Some(raw_parent) = param_text(params, "parent") {
+                let all_items = list_work_items(db, key)?;
+                item.parent_number = Some(validate_parent_ref(&all_items, Some(item.number), &raw_parent)?);
+            }
             apply_edit(&mut item, params, &now)?;
             let threads_before = item.threads.len();
             attach_threads(&mut item, param_threads(params), &now);
@@ -4160,6 +4292,45 @@ pub fn handle_work_request(
     Ok((answer(&item, threads, db, key), true))
 }
 
+/// Validates an optional `--parent W<n>` reference: must exist, not be dropped, not be self, and
+/// stay one level deep (neither targeting a child item nor nesting an existing parent).
+fn validate_parent_ref(
+    items: &[WorkItem],
+    self_number: Option<i64>,
+    raw: &str,
+) -> Result<i64, DomainStateError> {
+    let target_num = item_number_of(raw)
+        .ok_or_else(|| bad(format!("{raw} is not a work item reference (use W<n>).")))?;
+    if self_number == Some(target_num) {
+        return Err(bad(format!("W{target_num} cannot be its own parent.")));
+    }
+    let target = items
+        .iter()
+        .find(|other| other.number == target_num)
+        .ok_or_else(|| bad(format!("This session has no item W{target_num}.")))?;
+    if target.dropped_at.is_some() {
+        return Err(bad(format!(
+            "W{target_num} was dropped and cannot be a parent."
+        )));
+    }
+    if target.parent_number.is_some() {
+        return Err(bad(format!(
+            "W{target_num} is already nested under another item (parent grouping is one level deep)."
+        )));
+    }
+    if let Some(me) = self_number {
+        if items
+            .iter()
+            .any(|other| other.parent_number == Some(me) && other.dropped_at.is_none())
+        {
+            return Err(bad(format!(
+                "W{me} already has child items, so it cannot be nested under W{target_num}."
+            )));
+        }
+    }
+    Ok(target_num)
+}
+
 /// The fields `add` and `edit` set: title, link, release, untested, status and its Later kind.
 fn apply_edit(
     item: &mut WorkItem,
@@ -4193,6 +4364,7 @@ fn apply_edit(
         } else {
             item.finished_at = None;
             item.landed.clear();
+            item.user_seen_at = None;
         }
         if status != item.status || reason != item.reason {
             item.status = status.to_string();

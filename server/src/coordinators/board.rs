@@ -809,6 +809,14 @@ pub fn handle_board_request(
             "work": work,
         })
     };
+    if op == "markSeen" {
+        let marked = work(json!({
+            "op": "markSeen",
+            "items": params.get("items"),
+            "all": params.get("all"),
+        }))?;
+        return Ok((marked, true));
+    }
     let item = param_text(params, "item").and_then(|item| item_number_of(&item));
     if op == "tag" && item.is_none() {
         return tag_thread(db, params);
