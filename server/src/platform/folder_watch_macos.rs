@@ -301,7 +301,7 @@ pub(super) struct FolderWatch {
     signal: Arc<Signal>,
 }
 
-// SAFETY: the stream is only started, stopped and released through this value, under the cache's lock.
+// SAFETY: the stream is only started, stopped and released through this value, which has one owner at a time (the cache's entry, its starter, or the thread stopping it).
 unsafe impl Send for FolderWatch {}
 
 impl FolderWatch {
