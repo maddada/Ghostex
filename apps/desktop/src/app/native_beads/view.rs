@@ -209,6 +209,9 @@ pub(crate) struct BeadsView {
     pub(crate) tree: BeadsTreeModel,
     pub(crate) items: Vec<TreeItem>,
     pub(crate) list: ListState,
+    /// The details column's and the New bead form's scroll positions, for their scrollbars.
+    pub(crate) details_scroll: gpui::ScrollHandle,
+    pub(crate) create_scroll: gpui::ScrollHandle,
     pub(crate) search: Entity<InputState>,
     pub(crate) details: Option<Details>,
     pub(crate) create: Option<CreateForm>,
@@ -284,6 +287,8 @@ impl BeadsView {
             tree: BeadsTreeModel::default(),
             items: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            details_scroll: gpui::ScrollHandle::new(),
+            create_scroll: gpui::ScrollHandle::new(),
             search,
             details: None,
             create: None,

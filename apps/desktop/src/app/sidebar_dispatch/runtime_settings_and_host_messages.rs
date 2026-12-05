@@ -82,6 +82,8 @@ impl GhostexGpuiApp {
                 "terminalGhosttyLightTheme",
                 "terminalGhosttyTheme",
                 ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING,
+                // Scrollbars set from the CLI or by Settings Sync applies without a restart.
+                crate::app::window::native_modal_kit::SCROLLBARS_SETTING,
             ]
             .iter()
             .any(|key| {

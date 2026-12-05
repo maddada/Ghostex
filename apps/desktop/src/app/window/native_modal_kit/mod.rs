@@ -10,6 +10,7 @@
 //!
 //! This module depends only on gpui and gpui-component so the preview binaries can include it with `#[path]`.
 
+pub(crate) mod app_scrollbar;
 pub(crate) mod controls;
 pub(crate) mod legacy;
 pub(crate) mod notice_card;
@@ -23,6 +24,7 @@ pub(crate) mod skinned;
 pub(crate) mod strip_wheel;
 pub(crate) mod words;
 
+pub(crate) use app_scrollbar::*;
 pub(crate) use controls::*;
 pub(crate) use legacy::*;
 pub(crate) use notice_card::*;

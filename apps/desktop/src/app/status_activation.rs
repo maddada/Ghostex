@@ -168,6 +168,28 @@ impl GhostexGpuiApp {
         )
     }
 
+    /// Same as [`Self::dispatch_gpui_command_palette_session_focus_in_chat`], in the Terminal view
+    /// (a coordinator's Open terminal on a relayed card, session_chat_fork_branches.rs).
+    pub(crate) fn dispatch_gpui_command_palette_session_focus_in_terminal(
+        &mut self,
+        session_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(session) = crate::app::gx_store::palette_session_focus_id(session_id.trim())
+            .and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id)
+        else {
+            return false;
+        };
+        self.gx_store_show_session_on_its_machine(
+            &session,
+            crate::app::gx_store::RowFocusOptions {
+                preferred_interface: Some(GpuiPreferredAgentInterface::Terminal),
+                ..Default::default()
+            },
+            cx,
+        )
+    }
+
     pub(crate) fn dispatch_gpui_command_palette_run_sidebar_command(
         &mut self,
         command_id: &str,

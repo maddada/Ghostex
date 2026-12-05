@@ -10,10 +10,10 @@ use crate::shared_settings::{
 };
 
 /// Where a file opens when clicked in chat or a terminal or picked in Quick Access, by its kind
-/// and Settings > File opening: HTML, Markdown and pictures follow `documentFileOpenTarget`, video
-/// and audio their own settings, Excalidraw drawings always Files, pictures and media Files cannot
-/// show the system app, and everything else (PDFs, fonts and SQLite databases included)
-/// `otherFileOpenTarget`.
+/// and Settings > File opening: HTML, SVG and PDF follow `browserFileOpenTarget`, Markdown and
+/// pictures `documentFileOpenTarget`, video and audio their own settings, Excalidraw drawings
+/// always Files, pictures and media Files cannot show the system app, and everything else (fonts
+/// and SQLite databases included) `otherFileOpenTarget`.
 ///
 /// CDXC:Navigation 2026-10-17 DECISION:
 /// User: a picked file "should always open that file in the files app not in code (unless the user picks open files in "Code" (setting)". This supersedes the rule that sent every file other than Markdown, HTML, Excalidraw and media to Code; the dropdowns themselves are in packages/settings-catalog/src/file_opening.rs.
@@ -22,6 +22,19 @@ pub(crate) fn file_open_target_for_path(path: &std::path::Path) -> SharedFileOpe
     let path = path.to_string_lossy();
     let settings = shared_settings::shared_sidebar_settings_snapshot();
     let files_cannot_show = DocsFileKind::for_path(&path) == DocsFileKind::SystemApp;
+    // HTML, SVG and PDF have their own row (CDXC:SessionChat 2026-12-05 in
+    // server/src/project_docs/browser_link.rs); a PDF Files can't show keeps the system app.
+    if matches!(
+        super::state::file_extension(&path).as_str(),
+        "html" | "htm" | "svg" | "pdf"
+    ) {
+        let target = settings.browser_file_open_target();
+        return if target == SharedFileOpenTarget::Files && files_cannot_show {
+            SharedFileOpenTarget::SystemApp
+        } else {
+            target
+        };
+    }
     match DocsMediaKind::for_path(&path) {
         Some(DocsMediaKind::Image) => {
             let target = settings.document_file_open_target(SharedDocumentFileKind::Image);
@@ -47,7 +60,6 @@ pub(crate) fn file_open_target_for_path(path: &std::path::Path) -> SharedFileOpe
             "md" | "markdown" | "mdown" | "mkdn" | "mdx" => {
                 settings.document_file_open_target(SharedDocumentFileKind::Markdown)
             }
-            "html" | "htm" => settings.document_file_open_target(SharedDocumentFileKind::Html),
             "excalidraw" => SharedFileOpenTarget::Files,
             // CDXC:Docs 2026-10-17 DECISION:
             // User (Q224): notebooks get the "code view": an `.ipynb` opens in the Code view, which shows it as cells, wherever other files would open in Files; an editor app picked under Settings > File opening keeps it. A remote notebook takes the remote Code route the same way, and when the Code view is missing the open falls back to Files.

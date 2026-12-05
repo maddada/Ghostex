@@ -673,6 +673,9 @@ pub(crate) struct NativeChatView {
     /// The transcript starts at the window's top edge under the floating work area header, so its
     /// first row reserves the header's height (`set_under_workarea_header`).
     pub(crate) under_workarea_header: bool,
+    /// How far a resize rail's grab strip on the pane's right reaches into it; the pane keeps
+    /// that much room so the strip never covers the scrollbar (`set_right_rail_reach`).
+    pub(crate) right_rail_reach: f32,
     /// The where pill is on screen in the chat box's strip and shows the project, not cut down to
     /// the computer's icon (`set_where_pill_shows_project`, read by the work area header).
     pub(crate) where_pill_shows_project: bool,
@@ -1023,6 +1026,7 @@ impl NativeChatView {
             api_error_tick: std::cell::Cell::new(false),
             tool_clock_tick: std::cell::Cell::new(false),
             under_workarea_header: false,
+            right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,
         }

@@ -1,4 +1,5 @@
-//! Usage: Claude, Codex and Antigravity usage from every connected computer, in tokens or in cost at API
+//! Usage: each agent's usage (Claude, Codex and the others gxserver counts) from every connected
+//! computer, in tokens or in cost at API
 //! prices, with the accounts' limits. It takes the main window over the way the Agents Hub does
 //! from the rail (claude_web/place.rs `TakeoverPage::Usage`): the rail's Usage button, Commands
 //! (Open Usage) and its hotkey (none by default, Q5951) turn it on, and the same three, Escape,
@@ -65,11 +66,13 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) breakdown: Breakdown,
     pub(crate) computers: Vec<Computer>,
     pub(crate) chosen_computers: BTreeSet<String>,
-    pub(crate) chosen_agents: BTreeSet<&'static str>,
+    /// The agents turned off in the agent filter; every other agent a computer sends is counted,
+    /// so an agent new to this window shows without being picked.
+    pub(crate) hidden_agents: BTreeSet<String>,
     pub(crate) computer_menu: bool,
     pub(crate) agent_menu: bool,
-    /// The model whose card is open: (agent, model).
-    pub(crate) model_detail: Option<(&'static str, String)>,
+    /// The model whose card is open: (agent id, model).
+    pub(crate) model_detail: Option<(String, String)>,
     pub(crate) prices: Option<PricesEditor>,
     /// The chart's hovered bucket.
     pub(crate) hovered_bucket: Option<usize>,
@@ -91,7 +94,7 @@ impl UsageWindowRoot {
             breakdown: Breakdown::Model,
             computers: Vec::new(),
             chosen_computers: BTreeSet::new(),
-            chosen_agents: data::AGENTS.into_iter().collect(),
+            hidden_agents: BTreeSet::new(),
             computer_menu: false,
             agent_menu: false,
             model_detail: None,
@@ -313,9 +316,9 @@ impl UsageWindowRoot {
         cx.notify();
     }
 
-    pub(crate) fn toggle_agent(&mut self, agent: &'static str, cx: &mut Context<Self>) {
-        if !self.chosen_agents.remove(agent) {
-            self.chosen_agents.insert(agent);
+    pub(crate) fn toggle_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
+        if !self.hidden_agents.remove(agent) {
+            self.hidden_agents.insert(agent.to_owned());
         }
         cx.notify();
     }

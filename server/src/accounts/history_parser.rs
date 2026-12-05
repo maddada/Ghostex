@@ -4,21 +4,106 @@ use sha2::{Digest, Sha256};
 
 use super::model::Provider;
 
-/// Which agent's log a record came from. Antigravity is not a `Provider` (accounts run, switch and
-/// pick sessions only for Claude and Codex); the Usage window counts its tokens beside them.
+/// Which agent's log a record came from, in the order Usage lists the agents. Only Claude and
+/// Codex are a `Provider` (accounts run, switch and pick sessions only for them); the Usage window
+/// counts the others' tokens beside them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Source {
     Claude,
     Codex,
     Antigravity,
+    OpenCode,
+    Grok,
+    OpenClaude,
+    Pi,
+    Omp,
 }
 
 impl Source {
+    /// Every agent the Usage window reads, in its order (usage_summary.rs).
+    pub const ALL: [Source; 8] = [
+        Source::Claude,
+        Source::Codex,
+        Source::Antigravity,
+        Source::OpenCode,
+        Source::Grok,
+        Source::OpenClaude,
+        Source::Pi,
+        Source::Omp,
+    ];
+
+    /// The provider id clients see; for the newer agents, the agent id Ghostex launches them by.
     pub fn id(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
+            Self::OpenCode => "opencode",
+            Self::Grok => "grok",
+            Self::OpenClaude => "openclaude",
+            Self::Pi => "pi",
+            Self::Omp => "omp",
+        }
+    }
+
+    /// The name Usage shows for the agent.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
+            Self::OpenCode => "OpenCode",
+            Self::Grok => "Grok Build",
+            Self::OpenClaude => "OpenClaude",
+            Self::Pi => "Pi",
+            Self::Omp => "OMP",
+        }
+    }
+
+    /// Whether its records are Claude Code transcript lines (OpenClaude writes Claude's format).
+    pub fn claude_format(self) -> bool {
+        matches!(self, Self::Claude | Self::OpenClaude)
+    }
+
+    /// Whether its records are Pi session lines (OMP is a Pi fork with the same format).
+    pub fn pi_format(self) -> bool {
+        matches!(self, Self::Pi | Self::Omp)
+    }
+
+    /// The agent's line, dot and bar colour in Usage's Cost and Tokens: (dark theme, light theme).
+    ///
+    /// CDXC:AgentProviders 2026-12-05 WHY:
+    /// The computer's Usage window and the phone used to hard-code each agent's name and colour, so
+    /// every new agent also needed a phone update. The server now sends them with each agent
+    /// (`name`, `color`, `colorLight`, `icon` in `totals.agents`), and both clients list the agents
+    /// it sends, in its order. Claude #d97757, Codex #8cbbe8 (2026-09-12) and Antigravity #5bbf7a
+    /// (2026-12-04) keep the colours the clients drew them with.
+    /// SEE-ALSO: apps/desktop/src/app/window/usage_window/data.rs (`agents`), the phone's
+    /// src/usage/costSummary.ts (`usageAgents`).
+    pub fn colors(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Claude => ("#d97757", "#b85a3a"),
+            Self::Codex => ("#8cbbe8", "#285b8c"),
+            Self::Antigravity => ("#5bbf7a", "#2f8a4e"),
+            Self::OpenCode => ("#c792ea", "#7e4fa6"),
+            Self::Grok => ("#e5c07b", "#9a7413"),
+            Self::OpenClaude => ("#e06c9f", "#a8336a"),
+            Self::Pi => ("#56c8d8", "#1d7f91"),
+            Self::Omp => ("#b5d65a", "#5f7f12"),
+        }
+    }
+
+    /// The agent's logo, as the apps' agent icon ids name it (`agent-icons/<icon>.svg`).
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity-cli",
+            Self::OpenCode => "opencode",
+            Self::Grok => "grok-build",
+            Self::OpenClaude => "openclaude",
+            Self::Pi => "pi",
+            Self::Omp => "omp",
         }
     }
 }
@@ -45,6 +130,9 @@ pub(super) struct Entry {
     /// The conversation the record belongs to, for the Usage window's session counts.
     pub session: String,
     pub parts: Parts,
+    /// The dollars the agent itself recorded for the answer, where it records one; Usage uses it
+    /// only for a model with no known price (usage_summary.rs `aggregate`).
+    pub own_cost: Option<f64>,
 }
 
 /// One record's tokens by type, priced separately (usage_summary.rs). Codex counts its cached input
@@ -107,11 +195,15 @@ impl Parser {
             // line (tool output lines run to megabytes) was most of gxserver's first minute after a
             // start, about 27 of 38 CPU-seconds (measured 2026-11-05, issues-1027/macos-perf); the
             // standard library's substring search finds the same answer many times faster.
-            Source::Claude => match std::str::from_utf8(line) {
-                Ok(text) => text.contains("\"usage\""),
-                Err(_) => line.windows(7).any(|w| w == b"\"usage\""),
-            },
+            Source::Claude | Source::OpenClaude | Source::Pi | Source::Omp => {
+                match std::str::from_utf8(line) {
+                    Ok(text) => text.contains("\"usage\""),
+                    Err(_) => line.windows(7).any(|w| w == b"\"usage\""),
+                }
+            }
             Source::Antigravity => super::history_antigravity::relevant(line),
+            // Read whole (history_opencode.rs, history_grok.rs), never line by line.
+            Source::OpenCode | Source::Grok => false,
             Source::Codex => [
                 b"session_meta".as_slice(),
                 b"turn_context",
@@ -135,9 +227,12 @@ impl Parser {
         if source == Source::Antigravity {
             return super::history_antigravity::observe(line, file);
         }
+        if source.pi_format() {
+            return super::history_pi::observe(line, file);
+        }
         let record: Value = serde_json::from_slice(line).ok()?;
         let timestamp = stamp(&record["timestamp"]);
-        if source == Source::Claude {
+        if source.claude_format() {
             if record["type"] != "assistant" || record["message"]["model"] == "<synthetic>" {
                 return None;
             }
@@ -179,6 +274,7 @@ impl Parser {
                     cache_write: number(usage, "cache_creation_input_tokens"),
                     output: number(usage, "output_tokens"),
                 },
+                own_cost: None,
             });
         }
         let payload = &record["payload"];
@@ -272,6 +368,7 @@ impl Parser {
             model: self.model.clone(),
             session: self.session.clone().unwrap_or_else(|| file.to_owned()),
             parts,
+            own_cost: None,
         })
     }
 }

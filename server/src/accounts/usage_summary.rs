@@ -1,5 +1,6 @@
-//! The Usage window's numbers for this computer: every Claude, Codex and Antigravity usage record of
-//! the last 90 days, added up per hour or day, agent and model, with tokens by type and the cost at API prices
+//! The Usage window's numbers for this computer: every usage record of the last 90 days of each
+//! agent it reads (Claude, Codex, Antigravity, OpenCode, Grok Build, OpenClaude, Pi and OMP;
+//! `agent_files`), added up per hour or day, agent and model, with tokens by type and the cost at API prices
 //! (usage_prices.rs). The desktop asks each connected computer and adds their answers together.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
@@ -21,7 +22,9 @@
 //! 12.9 desktops and are left out when the client asks with `rows: false`. Antigravity
 //! (history_antigravity.rs) is one more `provider` id, "antigravity", listed only on a computer that
 //! has its records; clients that know only "claude" and "codex" (12.9, and the desktop and phone of
-//! 2026-12-04) skip ids they do not know.
+//! 2026-12-04) skip ids they do not know. Each `totals.agents` entry also carries the agent's
+//! `name`, `color`, `colorLight` and `icon` (history_parser.rs `Source::colors`), so clients since
+//! 2026-12-05 list whatever agents a computer sends without knowing them.
 //! SEE-ALSO: apps/desktop/src/app/window/usage_window/ (the window), history.rs (the walk and the
 //! parser this shares; its 30-day calendar keeps its own cache), the phone's
 //! src/usage/costSummary.ts.
@@ -39,12 +42,48 @@ use serde_json::{json, Map, Value};
 use ghostex_find::scan::SessionScope;
 
 use super::{
-    history::{merge, transcript_files, update_file, CachedFile},
-    history_antigravity,
+    history::{jsonl_files, merge, transcript_files, update_file, CachedFile},
+    history_antigravity, history_grok, history_opencode,
     history_parser::{Entry, Source},
+    history_pi,
     model::Provider,
     usage_prices,
 };
+
+/// Each agent's usage files on this computer that `scope` counts and that changed on or after
+/// `first`, with whether some folder could not be read.
+///
+/// CDXC:AgentProviders 2026-12-05 DECISION:
+/// User, picking the research page's recommended set ("do the 6 u recommend"): Usage's Cost and
+/// Tokens also count OpenCode, Grok Build, OpenClaude, Pi and OMP, on the computer and the phone.
+/// Only files the agents keep on this computer are read (never a provider's server or quota
+/// endpoint, never an agent program), and Cost stays Ghostex's API-price estimate for every
+/// agent; an agent's own recorded cost counts only for a model with no price (usage_prices.rs).
+/// SEE-ALSO: history_opencode.rs, history_grok.rs, history_pi.rs.
+fn agent_files(
+    source: Source,
+    scope: &SessionScope,
+    first: chrono::NaiveDate,
+) -> (BTreeMap<PathBuf, std::fs::Metadata>, bool) {
+    match source {
+        Source::Claude => transcript_files(Provider::Claude, scope, first),
+        Source::Codex => transcript_files(Provider::Codex, scope, first),
+        Source::Antigravity => history_antigravity::transcript_files(scope, first),
+        Source::OpenCode => history_opencode::database_files(),
+        Source::Grok => history_grok::usage_files(scope, first),
+        // OpenClaude writes Claude's transcripts under its own folder (agent_hooks/resolution.rs).
+        Source::OpenClaude => {
+            let home = crate::resume_lookup::home_dir();
+            jsonl_files(
+                vec![home.join(".openclaude").join("projects")],
+                false,
+                scope,
+                first,
+            )
+        }
+        Source::Pi | Source::Omp => history_pi::session_files(source, scope, first),
+    }
+}
 
 /// How far back the window can look (its longest period).
 const WINDOW_DAYS: i64 = 90;
@@ -104,32 +143,58 @@ impl UsageSummaryRuntime {
             let oldest = (Utc::now() - chrono::Duration::days(WINDOW_DAYS + 2)).timestamp();
             let mut entries = Vec::new();
             let mut partial = false;
-            for source in [Source::Claude, Source::Codex, Source::Antigravity] {
-                let (found, walk_partial) = match source {
-                    Source::Claude => transcript_files(Provider::Claude, &scope, first),
-                    Source::Codex => transcript_files(Provider::Codex, &scope, first),
-                    Source::Antigravity => history_antigravity::transcript_files(&scope, first),
-                };
+            for source in Source::ALL {
+                let (found, walk_partial) = agent_files(source, &scope, first);
                 partial |= walk_partial;
                 files.retain(|(s, path), _| *s != source || found.contains_key(path));
                 let mut unique: HashMap<String, Entry> = HashMap::new();
                 for (path, metadata) in found {
                     let cached = files.entry((source, path.clone())).or_default();
-                    if cached.size != metadata.len() || cached.modified != metadata.modified().ok()
-                    {
-                        if metadata.len() <= cached.size {
-                            *cached = CachedFile::default();
-                        }
-                        if update_file(source, &path, metadata.len(), cached).is_err() {
+                    let (size, modified) = match source {
+                        Source::OpenCode => history_opencode::stamp(&path, &metadata),
+                        _ => (metadata.len(), metadata.modified().ok()),
+                    };
+                    if cached.size != size || cached.modified != modified {
+                        let read = match source {
+                            // Rewritten or a database: read whole, in place of what was read.
+                            Source::OpenCode | Source::Grok => {
+                                let read = match source {
+                                    Source::OpenCode => history_opencode::read(&path, oldest),
+                                    _ => history_grok::read(&path),
+                                };
+                                read.map(|read| {
+                                    *cached = CachedFile::default();
+                                    for entry in read {
+                                        merge(&mut cached.entries, entry);
+                                    }
+                                })
+                            }
+                            // Logs that only grow go on from where the last read stopped.
+                            _ => {
+                                if size <= cached.size {
+                                    *cached = CachedFile::default();
+                                }
+                                update_file(source, &path, size, cached)
+                            }
+                        };
+                        if read.is_err() {
                             partial = true;
                         } else {
-                            cached.size = metadata.len();
-                            cached.modified = metadata.modified().ok();
+                            cached.size = size;
+                            cached.modified = modified;
                         }
                     }
                     partial |= cached.partial;
                     cached.entries.retain(|_, entry| entry.at >= oldest);
                     for entry in cached.entries.values() {
+                        // OpenCode's one database holds every conversation; the others' files
+                        // were already chosen by conversation.
+                        if source == Source::OpenCode
+                            && !scope.is_all()
+                            && !scope.allows(&entry.session)
+                        {
+                            continue;
+                        }
                         merge(&mut unique, entry.clone());
                     }
                 }
@@ -283,6 +348,28 @@ impl Row {
     }
 }
 
+/// An answer's own cost (one figure, from the agent) split over its token types as
+/// [input, cache read, cache write, output], so Cost by type still adds up to it.
+///
+/// CDXC:AgentProviders 2026-12-05 WHY:
+/// Agents that record a cost record one figure per answer, not one per token type. Split by token
+/// count, cache reads (most of the tokens, the cheapest) would take most of it; so each type is
+/// weighted by how API prices usually relate (cache read 0.1, input 1, cache write 1.25, output
+/// 5). The total is the agent's own; only the split is an estimate.
+fn split_own_cost(cost: f64, parts: &super::history_parser::Parts) -> [f64; 4] {
+    let weights = [
+        parts.input as f64,
+        parts.cache_read as f64 * 0.1,
+        parts.cache_write as f64 * 1.25,
+        parts.output as f64 * 5.0,
+    ];
+    let total: f64 = weights.iter().sum();
+    if total <= 0.0 {
+        return [0.0, 0.0, 0.0, cost];
+    }
+    weights.map(|weight| cost * weight / total)
+}
+
 fn aggregate(
     records: &Records,
     prices: &usage_prices::PriceBook,
@@ -360,9 +447,22 @@ fn aggregate(
                 row.cost_output += parts.output as f64 * rates.output;
                 row.savings += parts.cache_read as f64 * (rates.input - rates.cache_read).max(0.0);
             }
-            None => {
-                row.unpriced += parts.input + parts.cache_read + parts.cache_write + parts.output;
-            }
+            None => match entry
+                .own_cost
+                .filter(|cost| cost.is_finite() && *cost > 0.0)
+            {
+                Some(cost) => {
+                    let [input, cache_read, cache_write, output] = split_own_cost(cost, &parts);
+                    row.cost_input += input;
+                    row.cost_cache_read += cache_read;
+                    row.cost_cache_write += cache_write;
+                    row.cost_output += output;
+                }
+                None => {
+                    row.unpriced +=
+                        parts.input + parts.cache_read + parts.cache_write + parts.output;
+                }
+            },
         }
     }
     let slot: HashMap<&str, usize> = buckets
@@ -407,6 +507,10 @@ fn aggregate(
             .iter()
             .map(|(provider, (sum, buckets))| json!({
                 "provider": provider.id(),
+                "name": provider.name(),
+                "color": provider.colors().0,
+                "colorLight": provider.colors().1,
+                "icon": provider.icon(),
                 "sessions": session_count(*provider),
                 "sum": sum.sum_json(),
                 "perBucket": per_bucket(buckets),
@@ -416,6 +520,10 @@ fn aggregate(
             .iter()
             .map(|((provider, model), (sum, buckets))| {
                 let mut entry = model_json(*provider, model);
+                // A model the agent's own cost covered counts as priced.
+                if sum.unpriced == 0 {
+                    entry["priced"] = json!(true);
+                }
                 entry["sum"] = sum.sum_json();
                 entry["perBucket"] = json!(per_bucket(buckets));
                 entry
@@ -432,8 +540,9 @@ fn aggregate(
         },
         "totals": totals,
     });
-    if sessions.contains_key(&Source::Antigravity) {
-        answer["sessions"]["antigravity"] = json!(session_count(Source::Antigravity));
+    // Other agents only where this computer has their records.
+    for source in sessions.keys() {
+        answer["sessions"][source.id()] = json!(session_count(*source));
     }
     if with_rows {
         answer["rows"] = rows

@@ -8,7 +8,7 @@ use super::{
     transcript::text,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
-use crate::app::window::native_modal_kit::app_vertical_scrollbar;
+use crate::app::window::native_modal_kit::app_vertical_scrollbar_for;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -199,7 +199,10 @@ impl NativeChatView {
                         }
                         block
                     })
-                    .child(app_vertical_scrollbar(&question_scroll).id("question-text-scrollbar")),
+                    .child(
+                        app_vertical_scrollbar_for(&question_scroll, self.scrollbar_light())
+                            .id("question-text-scrollbar"),
+                    ),
             )
             .when(multiple, |body| {
                 body.child(
@@ -220,7 +223,8 @@ impl NativeChatView {
                     .min_w_0()
                     .child(options)
                     .child(
-                        app_vertical_scrollbar(&options_scroll).id("question-options-scrollbar"),
+                        app_vertical_scrollbar_for(&options_scroll, self.scrollbar_light())
+                            .id("question-options-scrollbar"),
                     ),
             )
             .when(

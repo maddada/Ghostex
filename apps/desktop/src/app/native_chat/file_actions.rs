@@ -41,9 +41,12 @@ impl NativeChatView {
         if !self.file_locate_available() {
             rows.retain(|row| row["command"]["action"] != "locateFile");
         }
-        // CDXC:SessionChat 2026-11-09 WHY: Open in Browser loads the file's `file://` address in this app's Browser, which only finds a file of a chat on this computer; a remote session's file is on the other computer (GitHub #515).
-        if self.config.machine_id != "local" {
-            rows.retain(|row| row["command"]["action"] != "openInBrowser");
+        // Ghostex web has no Browser of its own: Open in External Browser opens a tab of the
+        // browser it runs in, so the Embedded row would only repeat it.
+        if cfg!(ghostex_web) {
+            rows.retain(|row| {
+                row["command"]["action"] != "openInBrowser" || row["command"]["external"] == true
+            });
         }
     }
 

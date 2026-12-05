@@ -1,6 +1,6 @@
-//! Settings > File opening: the choices of its two dropdowns (`documentFileOpenTarget` for HTML,
-//! Markdown and images, `otherFileOpenTarget` for every other file) and what the settings that came
-//! before them still choose.
+//! Settings > File opening: the choices of its dropdowns (`browserFileOpenTarget` for HTML, SVG and
+//! PDF, `documentFileOpenTarget` for Markdown and images, `otherFileOpenTarget` for every other
+//! file) and what the settings that came before them still choose.
 //!
 //! CDXC:Navigation 2026-10-17 DECISION:
 //! User: Settings > File opening gets two dropdowns, one for HTML, Markdown and images and one for every other file (code and text), both defaulting to Files. Their choices are Files, the built-in Code view, VS Code and the other editors the app already knows; an editor that isn't installed on this computer shows but can't be picked. Existing users' Markdown, HTML and Images choices must not silently change, so until the first dropdown is saved each kind keeps following its old key.
@@ -47,6 +47,14 @@ pub fn file_open_target_options() -> Vec<SettingOption> {
                 }
             }),
     );
+    options
+}
+
+/// `browserFileOpenTarget`'s choices (HTML, SVG and PDF): Browser first, which opens where
+/// Settings > Browser > Open links in says, then [`file_open_target_options`].
+pub fn browser_file_open_target_options() -> Vec<SettingOption> {
+    let mut options = vec![option("Browser", "browser")];
+    options.extend(file_open_target_options());
     options
 }
 

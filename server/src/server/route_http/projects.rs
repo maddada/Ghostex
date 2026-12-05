@@ -516,7 +516,8 @@ pub(super) async fn route_projects_http(
             .await
         }
         "/api/runProjectDocsAction" => {
-            project_docs_http::handle(state.clone(), endpoint.path, request_id, body_json).await
+            project_docs_http::handle(state.clone(), &caller, endpoint.path, request_id, body_json)
+                .await
         }
         "/api/searchProjectFiles" => {
             crate::project_file_search::handle_search_project_files_http(

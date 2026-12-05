@@ -55,8 +55,18 @@ pub(crate) enum Breakdown {
     Computer,
 }
 
-/// The agents Cost and Tokens show, in the order they are listed. A provider id a computer sends
-/// that is not here is left out (`agent_key`).
+/// An agent Cost and Tokens show: its provider id and what the computer says to draw it with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Agent {
+    pub id: String,
+    pub name: String,
+    /// Its line, dot and bar colour: (dark theme, light theme); None draws it in the muted ink.
+    pub line: Option<(u32, u32)>,
+    /// Its logo, as the agent icon ids name it (`agent-icons/<icon>.svg`).
+    pub icon: String,
+}
+
+/// What a computer from before 2026-12-05 (which sends only the provider id) is drawn with.
 ///
 /// CDXC:AgentProviders 2026-12-04 DECISION:
 /// User approved Antigravity as a third agent in Usage's Cost and Tokens (Q264 "Computer and
@@ -64,14 +74,87 @@ pub(crate) enum Breakdown {
 /// models in the breakdown, with its logo as Limits draws it and its line in #5bbf7a, here and on
 /// the phone (src/usage/costSummary.ts). Limits is unchanged: Antigravity accounts keep their
 /// limits there.
-pub(crate) const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
-
-pub(crate) fn agent_name(agent: &str) -> &'static str {
-    match agent {
-        "codex" => "Codex",
-        "antigravity" => "Antigravity",
-        _ => "Claude",
+fn known_agent(id: &str) -> Option<(&'static str, (u32, u32), &'static str)> {
+    match id {
+        "claude" => Some(("Claude", (0xd97757, 0xb85a3a), "claude")),
+        "codex" => Some(("Codex", (0x8cbbe8, 0x285b8c), "codex")),
+        "antigravity" => Some(("Antigravity", (0x5bbf7a, 0x2f8a4e), "antigravity-cli")),
+        _ => None,
     }
+}
+
+fn hex_color(value: &Value) -> Option<u32> {
+    let text = value.as_str()?.strip_prefix('#')?;
+    (text.len() == 6)
+        .then(|| u32::from_str_radix(text, 16).ok())
+        .flatten()
+}
+
+/// One `totals.agents` entry as an agent, with the name, colours and logo the computer sent
+/// (2026-12-05 on), or the ones this app knows for an older computer's ids.
+fn agent_from(entry: &Value) -> Option<Agent> {
+    let id = entry["provider"].as_str().filter(|id| !id.is_empty())?;
+    let known = known_agent(id);
+    let name = entry["name"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| known.map(|(name, _, _)| name.to_owned()))
+        .unwrap_or_else(|| {
+            let mut chars = id.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        });
+    let line = match (hex_color(&entry["color"]), hex_color(&entry["colorLight"])) {
+        (Some(dark), light) => Some((dark, light.unwrap_or(dark))),
+        _ => known.map(|(_, line, _)| line),
+    };
+    let icon = entry["icon"]
+        .as_str()
+        .filter(|icon| !icon.is_empty())
+        .map(str::to_owned)
+        .or_else(|| known.map(|(_, _, icon)| icon.to_owned()))
+        .unwrap_or_else(|| id.to_owned());
+    Some(Agent {
+        id: id.to_owned(),
+        name,
+        line,
+        icon,
+    })
+}
+
+/// Every agent the computers that answered sent, in the computers' own order (each sends its
+/// agents in gxserver's order; one only another computer has slots in after the agent before it).
+///
+/// CDXC:AgentProviders 2026-12-05 WHY:
+/// The agents are not a list in this app any more: the computers send theirs, with names and
+/// colours, so a new agent gxserver counts shows here without an app change.
+pub(crate) fn agents(computers: &[Computer]) -> Vec<Agent> {
+    let mut list: Vec<Agent> = Vec::new();
+    for computer in computers {
+        let ComputerState::Ready(answer) = &computer.state else {
+            continue;
+        };
+        let mut after: Option<usize> = None;
+        for agent in answer["totals"]["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(agent_from)
+        {
+            match list.iter().position(|known| known.id == agent.id) {
+                Some(at) => after = Some(at),
+                None => {
+                    let at = after.map_or(0, |at| at + 1);
+                    list.insert(at, agent);
+                    after = Some(at);
+                }
+            }
+        }
+    }
+    list
 }
 
 /// One computer's answer, as the window keeps it.
@@ -187,14 +270,16 @@ pub(crate) struct View {
     pub total: Sum,
     pub sessions: u64,
     pub buckets: Vec<String>,
-    /// Per chosen agent in `AGENTS` order: its sum, its sessions and one sum per bucket.
-    pub agents: Vec<(&'static str, (Sum, u64, Vec<Sum>))>,
+    /// Every agent the computers sent (`agents`), shown or not, for the agent filter.
+    pub catalog: Vec<Agent>,
+    /// Per shown agent in `catalog` order: its sum, its sessions and one sum per bucket.
+    pub agents: Vec<(Agent, (Sum, u64, Vec<Sum>))>,
     /// Per computer id, in the computers' order.
     pub computers: Vec<(String, Sum)>,
     /// Per (agent, model), largest first in the current metric when sorted by the view.
     pub models: Vec<ModelRow>,
-    /// Per bucket and agent.
-    pub days: Vec<(String, BTreeMap<&'static str, Sum>)>,
+    /// Per bucket and agent id.
+    pub days: Vec<(String, BTreeMap<String, Sum>)>,
     /// Models with no known price and the user's own prices, for the prices editor.
     pub own_prices: BTreeMap<String, Value>,
     pub list_prices: BTreeMap<String, Value>,
@@ -203,7 +288,7 @@ pub(crate) struct View {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ModelRow {
-    pub agent: &'static str,
+    pub agent: Agent,
     pub model: String,
     pub sum: Sum,
     pub sessions: u64,
@@ -211,24 +296,19 @@ pub(crate) struct ModelRow {
     pub priced: bool,
 }
 
-fn agent_key(provider: &str) -> Option<&'static str> {
-    match provider {
-        "claude" => Some("claude"),
-        "codex" => Some("codex"),
-        "antigravity" => Some("antigravity"),
-        _ => None,
-    }
-}
-
-/// Adds up the chosen computers' answers for the chosen agents. `buckets` come from the first
-/// answer (every computer is asked with the same days and time zone, so they agree).
+/// Adds up the chosen computers' answers for every agent but the hidden ones. `buckets` come from
+/// the first answer (every computer is asked with the same days and time zone, so they agree).
 pub(crate) fn build(
     computers: &[Computer],
     chosen_computers: &BTreeSet<String>,
-    chosen_agents: &BTreeSet<&'static str>,
+    hidden_agents: &BTreeSet<String>,
     metric: Metric,
 ) -> View {
-    let mut view = View::default();
+    let mut view = View {
+        catalog: agents(computers),
+        ..View::default()
+    };
+    let shown = |id: &str| !hidden_agents.contains(id);
     let answers: Vec<(&Computer, &Value)> = computers
         .iter()
         .filter(|c| chosen_computers.contains(&c.id))
@@ -264,11 +344,23 @@ pub(crate) fn build(
         .map(|(i, b)| (b.as_str(), i))
         .collect();
     let slots = view.buckets.len();
-    for agent in AGENTS.into_iter().filter(|a| chosen_agents.contains(a)) {
-        view.agents
-            .push((agent, (Sum::default(), 0, vec![Sum::default(); slots])));
-    }
-    let mut models: BTreeMap<(&'static str, String), ModelRow> = BTreeMap::new();
+    view.agents = view
+        .catalog
+        .iter()
+        .filter(|agent| shown(&agent.id))
+        .map(|agent| {
+            (
+                agent.clone(),
+                (Sum::default(), 0, vec![Sum::default(); slots]),
+            )
+        })
+        .collect();
+    let catalog = view.catalog.clone();
+    let agent_of = |entry: &Value| {
+        let id = entry["provider"].as_str()?;
+        catalog.iter().find(|agent| agent.id == id).cloned()
+    };
+    let mut models: BTreeMap<(String, String), ModelRow> = BTreeMap::new();
     for (computer, answer) in &answers {
         let totals = &answer["totals"];
         // A computer's per-bucket sums line up with its own `buckets`.
@@ -287,10 +379,10 @@ pub(crate) fn build(
         };
         let mut computer_sum = Sum::default();
         for entry in totals["agents"].as_array().into_iter().flatten() {
-            let Some(agent) = agent_key(entry["provider"].as_str().unwrap_or("")) else {
+            let Some(agent) = agent_of(entry) else {
                 continue;
             };
-            if !chosen_agents.contains(agent) {
+            if !shown(&agent.id) {
                 continue;
             }
             let sum = Sum::from_json(&entry["sum"]);
@@ -299,7 +391,7 @@ pub(crate) fn build(
             view.sessions += sessions;
             computer_sum.add(&sum);
             if let Some((_, (agent_sum, count, per))) =
-                view.agents.iter_mut().find(|(a, _)| *a == agent)
+                view.agents.iter_mut().find(|(a, _)| a.id == agent.id)
             {
                 agent_sum.add(&sum);
                 *count += sessions;
@@ -307,7 +399,7 @@ pub(crate) fn build(
             }
         }
         for entry in totals["models"].as_array().into_iter().flatten() {
-            let Some(agent) = agent_key(entry["provider"].as_str().unwrap_or("")) else {
+            let Some(agent) = agent_of(entry) else {
                 continue;
             };
             let name = entry["model"].as_str().unwrap_or("unknown").to_string();
@@ -315,11 +407,11 @@ pub(crate) fn build(
                 view.list_prices
                     .insert(name.clone(), entry["listPrice"].clone());
             }
-            if !chosen_agents.contains(agent) {
+            if !shown(&agent.id) {
                 continue;
             }
             let row = models
-                .entry((agent, name.clone()))
+                .entry((agent.id.clone(), name.clone()))
                 .or_insert_with(|| ModelRow {
                     agent,
                     model: name,
@@ -345,10 +437,10 @@ pub(crate) fn build(
         .iter()
         .enumerate()
         .filter_map(|(slot, bucket)| {
-            let by_agent: BTreeMap<&'static str, Sum> = view
+            let by_agent: BTreeMap<String, Sum> = view
                 .agents
                 .iter()
-                .map(|(agent, (_, _, per))| (*agent, per[slot]))
+                .map(|(agent, (_, _, per))| (agent.id.clone(), per[slot]))
                 .filter(|(_, sum)| sum.tokens() > 0.0)
                 .collect();
             (!by_agent.is_empty()).then(|| (bucket.clone(), by_agent))

@@ -428,6 +428,7 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 "PANEL_ANIMATION_SPEED_OPTIONS",
                 PANEL_ANIMATION_SPEED_OPTIONS.to_json(),
             ),
+            ("SCROLLBARS_OPTIONS", SCROLLBARS_OPTIONS.to_json()),
             (
                 "PREFERRED_AGENT_INTERFACE_INHERIT_VALUE",
                 PREFERRED_AGENT_INTERFACE_INHERIT_VALUE.to_json(),
