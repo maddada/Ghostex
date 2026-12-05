@@ -9,12 +9,22 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, OnceLock, RwLock,
+        Arc, Mutex, OnceLock, RwLock, Weak,
     },
 };
 
-/// How long FSEvents gathers events before it calls back, in seconds.
-const LATENCY: f64 = 0.1;
+/// How long FSEvents gathers events before it calls back, in seconds. With
+/// `kFSEventStreamCreateFlagNoDefer` the first event after a quiet second is delivered at once, so
+/// an edit still shows on the next poll; a burst (a build, a checkout) costs one callback a second
+/// instead of ten.
+const LATENCY: f64 = 1.0;
+
+/// Folders FSEvents can leave out of one stream (`FSEventStreamSetExclusionPaths`).
+const MAX_EXCLUDED: usize = 8;
+
+/// How long the stream a new skip list replaces keeps running beside its successor
+/// (`Stream::exclude`), as long as a new stream may still miss a change (`folder_watch::WATCH_SETTLE`).
+const SWAP_OVERLAP: std::time::Duration = std::time::Duration::from_millis(500);
 // No `kFSEventStreamCreateFlagWatchRoot`: it opens every folder above each watched path to notice
 // the path moving, about eight descriptors per watch, which ran gxserver out of its 256 descriptors
 // with a few dozen projects and sessions watched (no process could start; rebuild 111, 2026-11-05).
@@ -60,6 +70,7 @@ unsafe extern "C" {
         flags: u32,
     ) -> FSEventStreamRef;
     fn FSEventStreamSetDispatchQueue(stream: FSEventStreamRef, queue: DispatchQueue);
+    fn FSEventStreamSetExclusionPaths(stream: FSEventStreamRef, paths: CFArrayRef) -> u8;
     fn FSEventStreamStart(stream: FSEventStreamRef) -> u8;
     fn FSEventStreamStop(stream: FSEventStreamRef);
     fn FSEventStreamInvalidate(stream: FSEventStreamRef);
@@ -212,6 +223,8 @@ impl Signal {
 /// The right to ask git for one watch's skip list, held by one probe at a time.
 pub(super) struct SkipProbe {
     signal: Arc<Signal>,
+    /// The stream to leave the skipped folders out of (`Stream::exclude`), while it runs.
+    stream: Weak<Stream>,
     generation: u64,
 }
 
@@ -219,6 +232,11 @@ impl SkipProbe {
     /// Installs `ignored` (real paths) as the skipped folders; the list counts as current only when
     /// nothing made it stale since the probe began.
     pub(super) fn install(self, ignored: Vec<PathBuf>) {
+        let excluded = self.stream.upgrade().map(|stream| {
+            let excluded: Vec<PathBuf> =
+                stream.git_objects.iter().chain(&ignored).cloned().collect();
+            (excluded, stream)
+        });
         self.signal.unanswered.store(0, Ordering::Release);
         if let Ok(mut asked_at) = self.signal.asked_at.lock() {
             *asked_at = Some(std::time::Instant::now());
@@ -243,6 +261,9 @@ impl SkipProbe {
         self.signal
             .installed
             .store(self.generation, Ordering::Release);
+        if let Some((excluded, stream)) = excluded {
+            stream.exclude(excluded);
+        }
     }
 
     /// Git did not answer: the list stays as it was, and the next probe waits `RETRY_AFTER`.
@@ -295,14 +316,179 @@ extern "C" fn changed(
 
 extern "C" fn nothing(_: *mut c_void) {}
 
-/// An FSEvents stream over the folders one answer depends on.
-pub(super) struct FolderWatch {
-    stream: FSEventStreamRef,
+/// A started FSEvents stream.
+struct StreamRef(FSEventStreamRef);
+
+// SAFETY: a stream is started, swapped and stopped only through its `Stream`'s lock or by its last owner.
+unsafe impl Send for StreamRef {}
+
+/// One watch's FSEvents stream, replaced by `exclude` when the folders it leaves out change.
+///
+/// CDXC:Git 2026-12-05 WHY:
+/// The skip list (`Signal`) dropped the writes git never sees only after fseventsd had recorded and delivered them to gxserver, file by file: a build writing `target/` or `node_modules/` still cost fseventsd one event per file for every stream over the project (5 Dec check of a MacBook whose fseventsd had run at 54 GB and a full core for 19 days). A repository's stream now leaves its Git object store out from the start (objects only matter once a ref or the index names them, and those writes are seen) and, once git has named the ignored folders, the first `MAX_EXCLUDED` of them (`BUILD_FOLDERS` first): fseventsd drops their events before they reach gxserver. FSEvents takes exclusions only when a stream is created, so a changed list starts a new stream beside the running one, and the old one stops `SWAP_OVERLAP` later, when the new one has settled. A folder dropped from the list (a `git add -f` into it) was unwatched until then, so its tree is read again once. The skip list still drops what is past the first eight. File events stay: the skip list needs the file's name to see an ignore rule or an index written.
+struct Stream {
+    current: Mutex<StreamRef>,
+    /// What `current` leaves out.
+    excluded: Mutex<Vec<PathBuf>>,
+    /// The watched folders, as real paths.
+    folders: Vec<PathBuf>,
+    /// The Git object stores under them, left out from the start.
+    git_objects: Vec<PathBuf>,
+    create_flags: u32,
     signal: Arc<Signal>,
 }
 
-// SAFETY: the stream is only started, stopped and released through this value, which has one owner at a time (the cache's entry, its starter, or the thread stopping it).
-unsafe impl Send for FolderWatch {}
+impl Stream {
+    /// Leaves the first `MAX_EXCLUDED` of `excluded` out of the stream, starting a new one when
+    /// that differs from what the running one leaves out. BLOCKING (`SWAP_OVERLAP`): it runs on the
+    /// skip probe's thread.
+    fn exclude(&self, mut excluded: Vec<PathBuf>) {
+        excluded.truncate(MAX_EXCLUDED);
+        let Ok(previous) = self.excluded.lock().map(|previous| previous.clone()) else {
+            return;
+        };
+        if previous == excluded {
+            return;
+        }
+        let Some(next) = open_stream(&self.folders, self.create_flags, &self.signal, &excluded)
+        else {
+            return;
+        };
+        let replaced = match self.current.lock() {
+            Ok(mut current) => std::mem::replace(&mut *current, next),
+            Err(_) => {
+                close_stream(next);
+                return;
+            }
+        };
+        if let Ok(mut now_excluded) = self.excluded.lock() {
+            now_excluded.clone_from(&excluded);
+        }
+        std::thread::sleep(SWAP_OVERLAP);
+        close_stream(replaced);
+        if previous.iter().any(|folder| !excluded.contains(folder)) {
+            self.signal.changed.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let current = self
+            .current
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        close_stream(StreamRef(current.0));
+        // SAFETY: draining the queue after the stream is invalidated lets a callback already
+        // running finish before `signal` is freed.
+        unsafe { dispatch_sync_f(queue(), std::ptr::null_mut(), nothing) };
+    }
+}
+
+/// A CFArray of `paths` as CFStrings, or null. The caller releases it.
+///
+/// SAFETY: plain CoreFoundation calls; every string is released once the array holds it.
+unsafe fn path_array(paths: &[PathBuf]) -> CFArrayRef {
+    unsafe {
+        let strings: Vec<CFStringRef> = paths
+            .iter()
+            .map(|path| {
+                let bytes = path.as_os_str().as_bytes();
+                CFStringCreateWithBytes(
+                    std::ptr::null(),
+                    bytes.as_ptr(),
+                    bytes.len() as isize,
+                    K_CF_STRING_ENCODING_UTF8,
+                    0,
+                )
+            })
+            .collect();
+        if strings.iter().any(|string| string.is_null()) {
+            strings
+                .iter()
+                .filter(|string| !string.is_null())
+                .for_each(|string| CFRelease(*string));
+            return std::ptr::null();
+        }
+        let array = CFArrayCreate(
+            std::ptr::null(),
+            strings.as_ptr(),
+            strings.len() as isize,
+            &kCFTypeArrayCallBacks as *const c_void,
+        );
+        strings.iter().for_each(|string| CFRelease(*string));
+        array
+    }
+}
+
+/// Starts a stream over `folders` that leaves `excluded` out and raises `signal`.
+fn open_stream(
+    folders: &[PathBuf],
+    create_flags: u32,
+    signal: &Arc<Signal>,
+    excluded: &[PathBuf],
+) -> Option<StreamRef> {
+    // SAFETY: CoreFoundation objects are created here and released once the stream holds them;
+    // `signal` outlives the stream (`Stream`'s `Drop`, and `exclude` closes a replaced stream
+    // while the `Stream` holding `signal` lives).
+    unsafe {
+        let paths = path_array(folders);
+        if paths.is_null() {
+            return None;
+        }
+        let context = FSEventStreamContext {
+            version: 0,
+            info: Arc::as_ptr(signal) as *mut c_void,
+            retain: std::ptr::null(),
+            release: std::ptr::null(),
+            copy_description: std::ptr::null(),
+        };
+        let stream = FSEventStreamCreate(
+            std::ptr::null(),
+            changed_callback(),
+            &context,
+            paths,
+            K_FS_EVENT_STREAM_EVENT_ID_SINCE_NOW,
+            LATENCY,
+            create_flags,
+        );
+        CFRelease(paths);
+        if stream.is_null() {
+            return None;
+        }
+        if !excluded.is_empty() {
+            let excluded = path_array(excluded);
+            if !excluded.is_null() {
+                // Refused (more than eight, or a path outside the stream): the events arrive and
+                // the skip list drops them, as before.
+                FSEventStreamSetExclusionPaths(stream, excluded);
+                CFRelease(excluded);
+            }
+        }
+        FSEventStreamSetDispatchQueue(stream, queue());
+        if FSEventStreamStart(stream) == 0 {
+            FSEventStreamInvalidate(stream);
+            FSEventStreamRelease(stream);
+            return None;
+        }
+        Some(StreamRef(stream))
+    }
+}
+
+/// Stops and releases a started stream.
+fn close_stream(stream: StreamRef) {
+    // SAFETY: the stream came from `open_stream` and is closed once.
+    unsafe {
+        FSEventStreamStop(stream.0);
+        FSEventStreamInvalidate(stream.0);
+        FSEventStreamRelease(stream.0);
+    }
+}
+
+/// An FSEvents stream over the folders one tree's answers depend on.
+pub(super) struct FolderWatch {
+    stream: Arc<Stream>,
+}
 
 impl FolderWatch {
     /// Watches every folder with everything under it, or `None` when there are none or the stream cannot start.
@@ -320,13 +506,26 @@ impl FolderWatch {
         if folders.is_empty() {
             return None;
         }
-        let real =
-            |folder: &PathBuf| std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
+        // FSEvents reports real paths; a folder reached through a symlink (`/var` is
+        // `/private/var`) is watched where it really is.
+        let folders: Vec<PathBuf> = folders
+            .iter()
+            .map(|folder| std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone()))
+            .collect();
         // The project's own `.git` folder, or the Git folders named after it.
         let git_folders: Vec<PathBuf> = if folders.len() == 1 {
-            vec![real(&folders[0]).join(".git")]
+            vec![folders[0].join(".git")]
         } else {
-            folders[1..].iter().map(real).collect()
+            folders[1..].to_vec()
+        };
+        let git_objects: Vec<PathBuf> = if file_events {
+            git_folders
+                .iter()
+                .map(|folder| folder.join("objects"))
+                .filter(|objects| objects.is_dir())
+                .collect()
+        } else {
+            Vec::new()
         };
         let signal = Arc::new(Signal {
             changed: AtomicBool::new(false),
@@ -354,105 +553,52 @@ impl FolderWatch {
         } else {
             K_FS_EVENT_STREAM_CREATE_FLAG_NO_DEFER
         };
-        // SAFETY: CoreFoundation objects are created here and released once the stream holds them.
-        unsafe {
-            // FSEvents reports real paths; a folder reached through a symlink (`/var` is
-            // `/private/var`) is watched where it really is.
-            let folders: Vec<PathBuf> = folders
-                .iter()
-                .map(|folder| std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone()))
-                .collect();
-            let strings: Vec<CFStringRef> = folders
-                .iter()
-                .map(|folder| {
-                    let bytes = folder.as_os_str().as_bytes();
-                    CFStringCreateWithBytes(
-                        std::ptr::null(),
-                        bytes.as_ptr(),
-                        bytes.len() as isize,
-                        K_CF_STRING_ENCODING_UTF8,
-                        0,
-                    )
-                })
-                .collect();
-            if strings.iter().any(|string| string.is_null()) {
-                strings
-                    .iter()
-                    .filter(|string| !string.is_null())
-                    .for_each(|string| CFRelease(*string));
-                return None;
-            }
-            let paths = CFArrayCreate(
-                std::ptr::null(),
-                strings.as_ptr(),
-                strings.len() as isize,
-                &kCFTypeArrayCallBacks as *const c_void,
-            );
-            strings.iter().for_each(|string| CFRelease(*string));
-            if paths.is_null() {
-                return None;
-            }
-            let context = FSEventStreamContext {
-                version: 0,
-                info: Arc::as_ptr(&signal) as *mut c_void,
-                retain: std::ptr::null(),
-                release: std::ptr::null(),
-                copy_description: std::ptr::null(),
-            };
-            let stream = FSEventStreamCreate(
-                std::ptr::null(),
-                changed_callback(),
-                &context,
-                paths,
-                K_FS_EVENT_STREAM_EVENT_ID_SINCE_NOW,
-                LATENCY,
+        let current = open_stream(&folders, create_flags, &signal, &git_objects)?;
+        Some(Self {
+            stream: Arc::new(Stream {
+                current: Mutex::new(current),
+                excluded: Mutex::new(git_objects.clone()),
+                folders,
+                git_objects,
                 create_flags,
-            );
-            CFRelease(paths);
-            if stream.is_null() {
-                return None;
-            }
-            FSEventStreamSetDispatchQueue(stream, queue());
-            if FSEventStreamStart(stream) == 0 {
-                FSEventStreamInvalidate(stream);
-                FSEventStreamRelease(stream);
-                return None;
-            }
-            Some(Self { stream, signal })
-        }
+                signal,
+            }),
+        })
     }
 
     /// Whether anything changed since the watch started or since the last call.
     pub(super) fn take_changed(&self) -> bool {
-        self.signal.changed.swap(false, Ordering::AcqRel)
+        self.stream.signal.changed.swap(false, Ordering::AcqRel)
     }
 
     /// The right to ask git for the skip list, when it is not current and no probe runs.
     pub(super) fn skip_probe(&self) -> Option<SkipProbe> {
-        if !self.signal.skips {
+        let signal = &self.stream.signal;
+        if !signal.skips {
             return None;
         }
-        let asked_at = self.signal.asked_at.lock().ok().and_then(|at| *at);
+        let asked_at = signal.asked_at.lock().ok().and_then(|at| *at);
         let since_asked = asked_at.map(|at| at.elapsed());
-        let unanswered = self.signal.unanswered.load(Ordering::Acquire) as usize;
+        let unanswered = signal.unanswered.load(Ordering::Acquire) as usize;
         let due = if unanswered > 0 {
             let wait = RETRY_AFTER[(unanswered - 1).min(RETRY_AFTER.len() - 1)];
             since_asked.is_none_or(|since| since >= wait)
         } else {
-            !self.signal.current()
-                || since_asked.is_none_or(|since| since >= REASK_AFTER + self.signal.reask_jitter)
+            !signal.current()
+                || since_asked.is_none_or(|since| since >= REASK_AFTER + signal.reask_jitter)
         };
         if !due {
             return None;
         }
         // Read before the probe starts: a change after this makes its answer stale again.
-        let generation = self.signal.generation.load(Ordering::Acquire);
-        self.signal
+        let generation = signal.generation.load(Ordering::Acquire);
+        signal
             .probing
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()?;
         Some(SkipProbe {
-            signal: self.signal.clone(),
+            signal: signal.clone(),
+            stream: Arc::downgrade(&self.stream),
             generation,
         })
     }
@@ -460,19 +606,6 @@ impl FolderWatch {
 
 fn changed_callback() -> FSEventStreamCallback {
     changed
-}
-
-impl Drop for FolderWatch {
-    fn drop(&mut self) {
-        // SAFETY: the stream came from FSEventStreamCreate and is released once. Draining the queue
-        // after invalidating it lets a callback already running finish before `signal` is freed.
-        unsafe {
-            FSEventStreamStop(self.stream);
-            FSEventStreamInvalidate(self.stream);
-            FSEventStreamRelease(self.stream);
-            dispatch_sync_f(queue(), std::ptr::null_mut(), nothing);
-        }
-    }
 }
 
 #[cfg(test)]
