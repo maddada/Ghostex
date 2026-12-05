@@ -282,7 +282,7 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
-                // A server link to it ends both ways (CDXC:ServerLinks 2026-11-19 in server_links.rs).
+                // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).
                 super::server_links::on_device_removed(&paths, &device.id, link_pin, true);
                 // A revoke never needs approval, so it has no SensitiveAction; the log still says it.
                 crate::audit::record(
@@ -349,7 +349,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(ask) => ask,
                 Err(error) => {
                     return RemoteAccessHttpError::bad_request(format!("Bad request: {error}"))
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -438,13 +438,23 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(params) => params,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             let own_server_id = state.metadata.server_id.clone();
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
                 let device_name = params.device_name.clone();
+                // What asks, in the log and in the push a waiting ask sends (CDXC:Security
+                // 2026-12-05 in audit/notify.rs): a computer used to read as "A new phone".
+                // The fixed summaries the push recognises (CDXC:Security 2026-12-06 in
+                // audit/notify.rs), never anything the asker sent.
+                let [phone_summary, computer_summary] = crate::audit::DEVICE_PAIRING_SUMMARIES;
+                let summary = match (params.kind, params.server_link.is_some()) {
+                    (_, true) => crate::audit::SERVER_LINK_SUMMARY,
+                    (super::pair_device::PairingDeviceKind::Computer, false) => computer_summary,
+                    (super::pair_device::PairingDeviceKind::Phone, false) => phone_summary,
+                };
                 let started = begin_pairing(
                     &db,
                     &pairing_runtime,
@@ -453,26 +463,28 @@ pub(crate) async fn handle_remote_access_http(
                     &paths,
                     &own_server_id,
                 );
-                // The phone asks with the code alone; the log names it.
-                crate::audit::record(
-                    crate::audit::Action::new(
-                        "pairing.request",
-                        "A new phone asked to pair with this computer",
-                    )
-                    .target(device_name.clone()),
-                    crate::audit::Actor::PairedDevice {
-                        id: None,
-                        name: device_name,
-                    },
-                    match &started {
-                        Ok(_) => crate::audit::Outcome::Pending,
-                        Err(error) => pair_device_error_outcome(error),
-                    },
-                    // The request's id, so how it ended reads against it (`approval.*` lines).
-                    started.as_ref().ok().and_then(|started| {
-                        pairing_request_ref(&pairing_runtime, &started.pending_id)
-                    }),
-                );
+                // The phone asks with the code alone; the log names it. A server link's way back
+                // that this computer's owner already approved with the same click is no waiting ask:
+                // its approval is logged as it was made (`approve_if_owner_approved` in
+                // server_link_back.rs), and it is paired when it asks for its status.
+                if !matches!(&started, Ok(started) if started.approved_now) {
+                    crate::audit::record(
+                        crate::audit::Action::new("pairing.request", summary)
+                            .target(device_name.clone()),
+                        crate::audit::Actor::PairedDevice {
+                            id: None,
+                            name: device_name,
+                        },
+                        match &started {
+                            Ok(_) => crate::audit::Outcome::Pending,
+                            Err(error) => pair_device_error_outcome(error),
+                        },
+                        // The request's id, so how it ended reads against it (`approval.*` lines).
+                        started.as_ref().ok().and_then(|started| {
+                            pairing_request_ref(&pairing_runtime, &started.pending_id)
+                        }),
+                    );
+                }
                 let started = started?;
                 // The phone waits through the tunnel; keep a locked Easy Connect open to it.
                 hold_tailcat_pairing_window_open(&paths, &tailcat_runtime);
@@ -519,7 +531,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(params) => params,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             // Read here: the address lives in this task, not on the blocking pool.
@@ -596,7 +608,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(ask) => ask,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -671,7 +683,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(code) => code,
                 Err(error) => {
                     return RemoteAccessHttpError::bad_request(format!("{error:#}"))
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -800,7 +812,7 @@ pub(crate) async fn handle_remote_access_http(
                     Ok(ask) => ask,
                     Err(error) => {
                         return RemoteAccessHttpError::bad_request(format!("Bad request: {error}"))
-                            .into_response(endpoint_path, request_id)
+                            .into_response(endpoint_path, request_id);
                     }
                 };
             let own_server_id = state.metadata.server_id.clone();
@@ -821,6 +833,24 @@ pub(crate) async fn handle_remote_access_http(
                         message: refusal.message,
                     }
                 })
+            })
+            .await
+        }
+        super::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT => {
+            let state = state.clone();
+            let caller = caller.clone();
+            tokio::task::spawn_blocking(move || {
+                super::server_link_back::answer(&state, &caller, &params).map_err(
+                    |(status, message)| RemoteAccessHttpError {
+                        status: StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+                        code: match status {
+                            403 => "forbidden",
+                            404 => "notFound",
+                            _ => "badRequest",
+                        },
+                        message,
+                    },
+                )
             })
             .await
         }
@@ -847,7 +877,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(ask) => ask,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {

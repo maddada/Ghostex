@@ -202,6 +202,8 @@ pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;
 pub(crate) use http_dispatch::{blocking_section, request_client_address};
+pub(crate) use security_http::approvals_require_presence;
+pub(crate) use security_http::approved_on;
 pub(crate) use security_http::require_owner_presence;
 pub(crate) use security_http::{presence_outcome, presence_outcome_response};
 pub mod beads_view_http;

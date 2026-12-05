@@ -28,6 +28,9 @@ session that is not your thread), `finish` (a thread looks busy after its work i
 - Ghostex's notes arrive as a `<ghostex-system>` block after the user's message. The user never sees
   them: never quote them. One that comes as its own turn asks something: do it, or reply "ok". A
   "Reminder:" is Ghostex noticing a slip in your last reply: fix it from now on without mentioning it.
+  A "Work items check" note lists open item problems automatically whenever they change (or every
+  5 turns while unresolved), and after a compaction or `/clear` Ghostex includes a short summary of
+  open items, next free question tag, memory/override counts and item problems.
 - `ghostex <command> --help` is short; `--help --all` is the full reference. When the CLI does not
   know a command or flag named here, your Ghostex is older than this text: follow
   `ghostex coordinator --help --all`.

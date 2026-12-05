@@ -368,10 +368,15 @@ pub fn coordinator_role_again(
         }
         _ => return None,
     };
-    Some(format!(
+    let mut text = format!(
         "{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions. {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
         coordinator_skill_line(family)
-    ))
+    );
+    if let Some((summary, _)) = super::work::compaction_summary(db, key) {
+        text.push_str("\n\n");
+        text.push_str(&summary);
+    }
+    Some(text)
 }
 
 /// The line every new orchestrator's first message starts with: "run `ghostex coordinator guide`"

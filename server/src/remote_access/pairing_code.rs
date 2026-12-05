@@ -637,6 +637,13 @@ impl RemotePairingRuntime {
     the code the Connect a Computer window shows is untouched. Single use, five minutes, and the
     usual pairing attempt limit, like any code.
     */
+    /*
+    CDXC:ServerLinks 2026-12-05 WHY:
+    Spending this code is also what marks a card as that server's link back (`linkBackOf` in
+    `begin_pairing`), the only card this computer's owner may approve with the same click as the
+    link's first card (the user's "One approval if I own both" in server_links.rs;
+    server_link_back.rs). A card made with any other code waits for its own Approve.
+    */
     /// A new code that pairs only `device_public_key`, for five minutes, once.
     pub fn bind_secret(&self, device_public_key: &str, now_ms: u64) -> String {
         let fresh = mint_remote_pairing_secret(Utc::now() + REMOTE_PAIRING_SECRET_TTL);
@@ -673,6 +680,24 @@ impl RemotePairingRuntime {
             }
             Some(_) => BoundSecret::OtherKey,
         }
+    }
+
+    /// The approval ids of the waiting cards marked as `server_id`'s link back
+    /// (`server_link_back::LINK_BACK_OF`).
+    pub fn waiting_link_back(&self, server_id: &str, now_ms: u64) -> Vec<String> {
+        self.pending_map()
+            .values()
+            .filter(|pending| pending.is_live(now_ms) && pending.state == PendingState::Waiting)
+            .filter(|pending| {
+                pending
+                    .action
+                    .params
+                    .get(super::server_link_back::LINK_BACK_OF)
+                    .and_then(serde_json::Value::as_str)
+                    == Some(server_id)
+            })
+            .map(|pending| pending.approval_id.clone())
+            .collect()
     }
 
     /// Whether `secret_hash` is a live bound code for `device_public_key`, without spending it.
