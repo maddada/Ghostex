@@ -362,7 +362,9 @@ fn gpui_app_modal_open_message_allowed_fields(
             "file",
             "remoteMachineId",
             "remoteProjectId",
-            "sourceSessionId",
+            "ownerMachineId",
+            "ownerProjectId",
+            "ownerSessionId",
         ]),
         GpuiAppModalKind::RecentProjects => Some(&["machineId", "machineName"]),
         GpuiAppModalKind::SidebarSpaceEditor => Some(&[

@@ -40,6 +40,7 @@ use crate::app::helpers::web_runtime::{
     web_runtime_loading_message, web_runtime_state,
 };
 use crate::app::helpers::*;
+use crate::app::native_chat::minimized_pages::PageOwnerChat;
 use crate::*;
 use gpui::{
     App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -105,10 +106,7 @@ pub(crate) enum VisualPageModalCommand {
     TryWebRuntimeDownloadAgain,
     /// The page's link for the chat box (Reference in chat in its ⋯ menu), for the chat whose card
     /// opened it.
-    ReferenceInChat {
-        session: TerminalSessionId,
-        text: String,
-    },
+    ReferenceInChat { owner: PageOwnerChat, text: String },
     /// Closes the window and opens the page in the reader's browser.
     OpenInBrowser { url: String },
     /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
@@ -149,8 +147,9 @@ pub(crate) struct GpuiVisualPageModalWindow {
     host: VisualPageModalHost,
     /// Which page window this is, for the app to tell a hidden one's commands from the shown one's.
     key: u64,
-    /// The chat whose card opened the page, whose pills bar shows its pill while it is hidden.
-    source_session: Option<TerminalSessionId>,
+    /// The chat whose card opened the page, whose pills bar shows its pill while it is hidden
+    /// (CDXC:SessionChat 2026-12-05 in app/native_chat/minimized_pages.rs).
+    owner_chat: Option<PageOwnerChat>,
     /// gxserver says a question on the page has no answer yet (`source.rs`).
     questions_left: bool,
     /// Whether gxserver last said the page was answered (`answered`, from 2026-11-26 on), so a
@@ -238,7 +237,7 @@ impl GpuiVisualPageModalWindow {
         palette: ModalPalette,
         host: VisualPageModalHost,
         key: u64,
-        source_session: Option<TerminalSessionId>,
+        owner_chat: Option<PageOwnerChat>,
         remote: Option<GpuiRemoteGxserverRequestTarget>,
         web_runtime_ready: bool,
         window: &mut Window,
@@ -292,7 +291,7 @@ impl GpuiVisualPageModalWindow {
         let mut modal = Self {
             host,
             key,
-            source_session,
+            owner_chat,
             questions_left: false,
             page_answered: None,
             question_counts: None,
@@ -716,8 +715,8 @@ impl GpuiVisualPageModalWindow {
         self.key
     }
 
-    pub(crate) fn source_session(&self) -> Option<TerminalSessionId> {
-        self.source_session
+    pub(crate) fn owner_chat(&self) -> Option<&PageOwnerChat> {
+        self.owner_chat.as_ref()
     }
 
     pub(crate) fn url(&self) -> &str {
