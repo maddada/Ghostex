@@ -133,6 +133,7 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         ("command", "command"),
         ("request", "request"),
         ("search", "search"),
+        ("parent", "parent"),
     ] {
         if let Some(value) = flag_text(&parsed.flags, flag) {
             params.insert(key.into(), json!(value));
@@ -147,6 +148,22 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     let all = switch(parsed, "all", &mut words);
     let check = switch(parsed, "check", &mut words);
     match verb {
+        "mark-seen" => {
+            params.insert("op".into(), json!("markSeen"));
+            if all || words.is_empty() {
+                params.insert("all".into(), json!(true));
+            } else {
+                params.insert("items".into(), json!(words));
+            }
+            let res = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
+            if json_out {
+                print_json(&res);
+            } else {
+                let count = res["markedCount"].as_u64().unwrap_or(0);
+                println!("Marked {count} finished item(s) as seen.");
+            }
+            return Ok(());
+        }
         "requests" => {
             params.insert("op".into(), json!("requests"));
             params.insert("all".into(), json!(all));
@@ -545,6 +562,9 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     }
                 }
                 "edit" => {
+                    if switch(parsed, "clearParent", &mut words) {
+                        params.insert("clearParent".into(), json!(true));
+                    }
                     let detach = repeated(args, "detach");
                     if !detach.is_empty() {
                         params.insert("detach".into(), json!(detach));
@@ -786,6 +806,22 @@ fn print_item(item: &Value, full: bool) {
             ghostex_gx_protocol::plural(req_total, "ask", "asks")
         ));
     }
+    let parent_ref = agents::text(item, "parent");
+    if !parent_ref.is_empty() {
+        let ptitle = agents::text(item, "parentTitle");
+        if ptitle.is_empty() {
+            tags.push(format!("in {parent_ref}"));
+        } else {
+            tags.push(format!("in {parent_ref} {ptitle}"));
+        }
+    }
+    let child_total = item["children"]["total"].as_u64().unwrap_or(0);
+    if child_total > 0 {
+        tags.push(format!(
+            "{} of {child_total} items done",
+            item["children"]["done"].as_u64().unwrap_or(0)
+        ));
+    }
     if item["untested"] == true {
         tags.push("untested".to_string());
     }
@@ -808,6 +844,14 @@ fn print_item(item: &Value, full: bool) {
         } else {
             println!("      [{mark}] {rid}: {}", agents::text(req, "text"));
         }
+    }
+    for child in item["children"]["rows"].as_array().into_iter().flatten() {
+        println!(
+            "      |- {} {} [{}]",
+            agents::text(child, "ref"),
+            agents::text(child, "title"),
+            agents::text(child, "statusLabel")
+        );
     }
     if let Some(links) = item["links"].as_array() {
         if full || links.len() > 1 {

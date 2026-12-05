@@ -5727,6 +5727,16 @@ version of the Projects features in Cursor and Claude Code.
   than 14 days into a searchable one-line archive (`item list --search`, `item
   restore`), moves real items on handover with `item transfer`, and blocks
   coordinator threads from writing invisible items via `coordinator board` too.
+  The Work panel shows neutral pills for wait targets, due/overdue dates, repeat
+  cadence and stale rechecks (with 24h unanswered question waits promoted to
+  Pings), a plain subtitle line under finished item titles saying where they
+  landed (with merged fixes staying visible as "In your app after the next
+  rebuild" until rebuilt), compact ask cards that expand to reveal your quoted
+  request and per-ask checklist rows, a single top "N finished since you looked"
+  bar with Mark seen (`item mark-seen`), optional one-level parent grouping
+  (`--parent W<n>`) nested inside expanded parent cards, and a Playbook switch
+  in Settings > Coordinators (**Answers as Live pages**) that reminds
+  coordinators when a reply is long with no Live page.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
