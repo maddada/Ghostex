@@ -70,6 +70,11 @@ pub(crate) struct SessionDetailsView {
     /// The card the next frame scrolls the panel to: Context when a ring opened it, Background
     /// tasks for the Background pill. It waits while the card is not drawn yet.
     pub(super) to_card: Option<&'static str>,
+    /// When the panel was first scrolled to `to_card`; it keeps the card at its top from then
+    /// while the panel fills in (`scroll_session_details_to_card`).
+    to_card_since: Option<web_time::Instant>,
+    /// Where `to_card` was painted last frame (`cards.rs` measures it).
+    pub(super) to_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The floating card's scroll.
     pub(super) menu_scroll: ScrollHandle,
     /// How wide the docked column was last drawn, sliding included; 0 while it is not docked.
@@ -93,7 +98,7 @@ impl NativeChatView {
         if wanted {
             self.session_details.to_card.get_or_insert("context");
         } else {
-            self.session_details.to_card = None;
+            self.stop_session_details_jump();
         }
         if anchor.is_some() {
             self.session_details.anchor = anchor;
@@ -186,6 +191,7 @@ impl NativeChatView {
         for action in unfold {
             self.invoke(action, cx);
         }
+        self.stop_session_details_jump();
         self.session_details.to_card = Some("background");
         if !self.session_details.wanted {
             self.host("showSessionDetails", json!({}), cx);
@@ -194,23 +200,68 @@ impl NativeChatView {
         true
     }
 
-    /// Scrolls the panel to the card a ring or a pill asked for, once it is drawn.
-    fn scroll_session_details_to_card(&mut self, scale: f32) {
+    /// Ends a jump to a card: the reader scrolled or clicked in the panel, closed it, or it
+    /// settled.
+    pub(super) fn stop_session_details_jump(&mut self) {
+        self.session_details.to_card = None;
+        self.session_details.to_card_since = None;
+        self.session_details.to_card_bounds.set(None);
+    }
+
+    /// Scrolls the panel to the card a ring or a pill asked for, once it is drawn, and keeps it
+    /// at the top while the panel fills in.
+    ///
+    /// CDXC:SessionDetails 2026-12-05 WHY:
+    /// The user clicked the Background pill and the panel opened "without highlighting the part that i care about". The one scroll from the estimated card heights was made on the panel's first frame, before its read arrived, and rows and cards above Background tasks (the Environment card's RAM row, Changes, Related, Connectors, Skills, Memory) appear after it, so the card was pushed down out of view. The first frame still scrolls by the estimate; later frames correct it from where the card was really painted, until the read has arrived and folds have settled (`JUMP_SETTLE`, at most `JUMP_LIMIT`). Scrolling or clicking in the panel ends it.
+    fn scroll_session_details_to_card(&mut self, scale: f32, window: &mut Window) {
+        /// How long a jump keeps its card in place once the panel's read has arrived.
+        const JUMP_SETTLE: std::time::Duration = std::time::Duration::from_millis(1200);
+        /// The longest a jump waits for a read that does not arrive.
+        const JUMP_LIMIT: std::time::Duration = std::time::Duration::from_secs(8);
         let Some(card) = self.session_details.to_card else {
             return;
         };
-        let mut motions = self.disclosure_motion.borrow_mut();
-        let Some(offset) =
-            cards::card_offset(&self.snapshot["sessionDetails"], card, &mut |key, open| {
-                motions.open_factor(key, open)
-            })
-        else {
+        let now = web_time::Instant::now();
+        let Some(since) = self.session_details.to_card_since else {
+            let offset = {
+                let mut motions = self.disclosure_motion.borrow_mut();
+                cards::card_offset(&self.snapshot["sessionDetails"], card, &mut |key, open| {
+                    motions.open_factor(key, open)
+                })
+            };
+            let Some(offset) = offset else {
+                return;
+            };
+            let point = gpui::point(px(0.0), px(-offset * scale));
+            self.session_details.scroll.set_offset(point);
+            self.session_details.menu_scroll.set_offset(point);
+            self.session_details.to_card_since = Some(now);
+            self.session_details.to_card_bounds.set(None);
+            window.request_animation_frame();
             return;
         };
-        self.session_details.to_card = None;
-        let point = gpui::point(px(0.0), px(-offset * scale));
-        self.session_details.scroll.set_offset(point);
-        self.session_details.menu_scroll.set_offset(point);
+        let handle = if self.session_details.docked {
+            &self.session_details.scroll
+        } else {
+            &self.session_details.menu_scroll
+        };
+        if let Some(bounds) = self.session_details.to_card_bounds.get() {
+            // The card's top sits one card gap under the panel's top edge.
+            let gap = px(cards::CARD_GAP * scale);
+            let delta = bounds.top() - handle.bounds().top() - gap;
+            if delta.abs() > px(0.5) {
+                let offset = handle.offset();
+                handle.set_offset(gpui::point(offset.x, (offset.y - delta).min(px(0.0))));
+            }
+        }
+        let elapsed = now.saturating_duration_since(since);
+        let reading = self.snapshot["sessionDetails"]["loading"] == true;
+        let folding = self.disclosure_motion.borrow().running();
+        if elapsed >= JUMP_LIMIT || (elapsed >= JUMP_SETTLE && !reading && !folding) {
+            self.stop_session_details_jump();
+        } else {
+            window.request_animation_frame();
+        }
     }
 
     fn session_details_menu_open(&self, cx: &Context<Self>) -> bool {
@@ -357,7 +408,7 @@ impl NativeChatView {
         // take over window glass, since the chat's own solid fill draws them as black slabs.
         let p = p.clone().on_window_glass(true);
         let body = self.session_details_cards(&p, window, cx);
-        self.scroll_session_details_to_card(p.scale);
+        self.scroll_session_details_to_card(p.scale, window);
         Some(
             div()
                 .id("chat-session-details-menu")
@@ -374,6 +425,12 @@ impl NativeChatView {
                         .min_h_0()
                         .overflow_y_scroll()
                         .track_scroll(&self.session_details.menu_scroll)
+                        .on_scroll_wheel(cx.listener(|this, _, _, _| {
+                            this.stop_session_details_jump();
+                        }))
+                        .on_any_mouse_down(cx.listener(|this, _, _, _| {
+                            this.stop_session_details_jump();
+                        }))
                         .child(body),
                 )
                 .into_any_element(),
@@ -400,7 +457,7 @@ impl NativeChatView {
             PANEL_WIDTH * s
         };
         let body = self.session_details_cards(p, window, cx);
-        self.scroll_session_details_to_card(s);
+        self.scroll_session_details_to_card(s, window);
         let column = div()
             .id("chat-session-details-dock")
             .role(gpui::Role::Group)
@@ -431,6 +488,12 @@ impl NativeChatView {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.session_details.scroll)
+                            .on_scroll_wheel(cx.listener(|this, _, _, _| {
+                                this.stop_session_details_jump();
+                            }))
+                            .on_any_mouse_down(cx.listener(|this, _, _, _| {
+                                this.stop_session_details_jump();
+                            }))
                             .child(div().p(px(10.0 * s)).child(body)),
                     ),
             )

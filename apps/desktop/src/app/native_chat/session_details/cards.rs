@@ -693,6 +693,17 @@ impl NativeChatView {
             };
             self.disclosure_body_motion(&key, motion, 0.0, body)
         });
+        // The card a jump keeps at the panel's top says where it was painted (mod.rs,
+        // `scroll_session_details_to_card`).
+        let measure = (self.session_details.to_card == Some(id.as_str())).then(|| {
+            let painted = self.session_details.to_card_bounds.clone();
+            gpui::canvas(
+                move |bounds, _, _| painted.set(Some(bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        });
         div()
             .id(SharedString::from(format!("session-details-card-{id}")))
             .role(gpui::Role::Group)
@@ -711,6 +722,7 @@ impl NativeChatView {
             .children(summary)
             .children(body)
             .children(compact)
+            .children(measure)
             .into_any_element()
     }
 
