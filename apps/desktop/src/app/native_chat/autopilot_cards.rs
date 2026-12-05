@@ -157,11 +157,16 @@ impl NativeChatView {
                         ),
                 )
                 .when(!actions.is_empty(), |row| {
+                    // One row at the right end, never wider than the card: many long choices
+                    // (a relayed card's) wrap onto more rows, still right aligned.
                     row.child(
                         div()
-                            .flex_none()
+                            .flex_shrink_0()
+                            .max_w_full()
                             .ml_auto()
                             .flex()
+                            .flex_wrap()
+                            .justify_end()
                             .items_center()
                             .gap(px(6.0 * s))
                             .children(actions),
