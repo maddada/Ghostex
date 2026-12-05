@@ -1614,7 +1614,7 @@
  "Enter the report directory.": "レポートのディレクトリを入力してください。",
  "Enter the username and password you sign in with there.": "そこでサインインに使うユーザー名とパスワードを入力してください。",
  "Enter this code on GitHub to list your repositories here.": "このコードを GitHub に入力すると、リポジトリがここに一覧表示されます。",
- "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.": "Enter: Enter でメッセージを送信し、Shift+Enter で改行します。Cmd+Enter(Linux と Windows では Ctrl+Enter): Cmd+Enter で送信し、Enter で改行します。",
+ "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.": "Enter: Enter でメッセージを送信し、Shift+Enter で改行します。Cmd+Enter(Linux と Windows では Ctrl+Enter): Cmd+Enter で送信し、Enter で改行します。スマートフォンのハードウェアキーボードにも適用されます。",
  "Entry page": "エントリページ",
  "Error": "エラー",
  "Errors, and buttons that remove or delete.": "エラーと、削除や取り除きのボタン。",
