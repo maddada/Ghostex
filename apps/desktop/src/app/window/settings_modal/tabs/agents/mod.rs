@@ -14,6 +14,7 @@ mod chips;
 mod claude_context;
 mod cli;
 mod config;
+mod default_effort;
 mod editor;
 mod folder_trust_switch;
 mod hooks_card;
@@ -523,7 +524,10 @@ impl Render for AgentsTab {
             && (agent_list_search.visible_keys.contains("agentSessionMode")
                 || agent_list_search
                     .visible_keys
-                    .contains("agentDefaultModels"));
+                    .contains("agentDefaultModels")
+                || agent_list_search
+                    .visible_keys
+                    .contains("agentDefaultEfforts"));
         let mut blocks: Vec<PageBlock> = Vec::new();
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();

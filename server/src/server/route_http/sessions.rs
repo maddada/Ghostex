@@ -170,6 +170,19 @@ pub(super) async fn route_sessions_http(
                     apply_created_session_identity(repository, &created_session, &create_params)?;
                 let is_coordinator =
                     crate::coordinators::register_created_coordinator(db, params, &session)?;
+                // A Terminal-based OpenCode chat's start model goes ahead of anything queued next
+                // (CDXC:AgentProviders 2026-12-05 in session_chat_opencode/controls.rs).
+                if let Some(line) =
+                    crate::session_chat_opencode::start_model_line(&project, &session)
+                {
+                    let _ = coordinator_runtime::queue_session_chat_prompt(
+                        &state,
+                        &value_text(&session, "projectId")?,
+                        &value_text(&session, "sessionId")?,
+                        &line,
+                        true,
+                    );
+                }
                 // Another computer's GBot chat gets the playbook its first message names.
                 crate::gbots::install_gbots_skill_for_visiting_chat(
                     &state.paths,
