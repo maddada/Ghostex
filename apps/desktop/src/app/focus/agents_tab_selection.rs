@@ -103,7 +103,9 @@ impl GhostexGpuiApp {
                 .is_some_and(|session| {
                     session.presentation_state == TerminalSessionPresentationState::Sleeping
                 });
-        let is_native_chat = self.agents_session_is_native_chat(session_id);
+        let is_native_chat = (selected_local_was_sleeping
+            || !self.agents_chat_mode_sessions.contains(&session_id))
+            && self.agents_session_is_native_chat(session_id);
         let wake_on_tab_selection =
             !gpui_click_to_wake_sleeping_sessions_from_shared_settings(&settings_snapshot)
                 && selected_local_was_sleeping
@@ -113,7 +115,7 @@ impl GhostexGpuiApp {
             .session(session_id)
             .is_some_and(|session| session.activity == AgentTerminalActivity::Attention);
         self.agents_workspace.select_tab(pane_id, session_id);
-        if is_native_chat && self.promote_native_chat_sessions_to_chat_mode() {
+        if is_native_chat && self.promote_native_chat_session_to_chat_mode(session_id) {
             self.reconcile_agents_pane_surfaces(cx);
         }
         self.dispatch_gpui_workspace_session_attention_acknowledge(session_id, cx);

@@ -237,13 +237,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.sidebar_gxserver_presentation_focus_state == next_state {
-            let native_promoted = self.promote_native_chat_sessions_to_chat_mode();
             self.attach_surfaced_local_workspace_terminals(&next_state, cx);
-            if native_promoted {
-                self.reconcile_agents_chat_surfaces(cx);
-                self.persist_shell_layout_state();
-                cx.notify();
-            }
             return;
         }
         let session_selection_changed = self
@@ -255,14 +249,13 @@ impl GhostexGpuiApp {
                 .focused_session_id
                 != next_state.focused_session_id;
         let workspace_changed = self.reconcile_local_workspace_tabs_with_sidebar(&next_state, cx);
-        let native_promoted = self.promote_native_chat_sessions_to_chat_mode();
         self.sidebar_gxserver_presentation_focus_state = next_state;
         self.sync_gpui_engine_first_prompt_input_suppression(cx);
         self.gx_store_persist_focus_state_file();
         let _ = session_selection_changed;
         self.refresh_sidebar_gxserver_bootstrap_if_changed(cx);
         self.reconcile_preferred_agents_chat_launch_intents(cx);
-        if workspace_changed || native_promoted {
+        if workspace_changed {
             // A sidebar projection that adds or removes tabs can change which chat-mode session a pane shows; its page has to exist before the next render, not after the next click (see the matching reconcile in sync_agents_gpui_engine_terminals).
             self.reconcile_agents_chat_surfaces(cx);
             self.persist_shell_layout_state();

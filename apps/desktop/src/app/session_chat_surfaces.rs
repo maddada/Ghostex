@@ -144,6 +144,22 @@ impl GhostexGpuiApp {
             .is_some_and(|row| row.non_cli_mode)
     }
 
+    /// Promotes a single Native chat session into `agents_chat_mode_sessions` when it is not
+    /// already in Chat mode and has a transcript agent.
+    pub(crate) fn promote_native_chat_session_to_chat_mode(
+        &mut self,
+        session_id: TerminalSessionId,
+    ) -> bool {
+        if self.agents_chat_mode_sessions.contains(&session_id)
+            || self
+                .agents_session_chat_transcript_agent(session_id)
+                .is_none()
+        {
+            return false;
+        }
+        self.agents_chat_mode_sessions.insert(session_id)
+    }
+
     /// Ensures every mapped Native chat tab in the active workspace is in
     /// `agents_chat_mode_sessions`, including sleeping ones (untouched imported chats and idle
     /// released Native chats) and ones whose `nonCliMode` flag arrives after the first frame.
@@ -154,31 +170,47 @@ impl GhostexGpuiApp {
     /// sweeps sessions with a live terminal runtime. An untouched imported chat (or any sleeping
     /// Native chat) selected at launch therefore fell through to `render_terminal_body_slot`'s
     /// sleeping Resume card until the user clicked away and back. Promoting every Native chat tab
-    /// into Chat mode on reconcile, focus-state updates and project switches keeps the Resume
-    /// screen from ever showing for a Native chat.
+    /// into Chat mode on reconcile and project switches keeps the Resume screen from ever showing
+    /// for a Native chat.
     pub(crate) fn promote_native_chat_sessions_to_chat_mode(&mut self) -> bool {
-        let mut promoted = false;
-        let session_ids = self
-            .agents_workspace
-            .terminal_sessions
-            .iter()
-            .map(|session| session.id)
-            .collect::<Vec<_>>();
-        for session_id in session_ids {
+        let presentation = self.gx_store.core.presentation();
+        let mut candidates = Vec::new();
+        for (key, &session_id) in &self.local_workspace_session_mappings {
             if self.agents_chat_mode_sessions.contains(&session_id) {
                 continue;
             }
-            if !self.agents_session_is_native_chat(session_id) {
-                continue;
+            if presentation.is_native_chat_local_session(&key.project_id, &key.session_id) {
+                candidates.push(session_id);
             }
-            if self
-                .agents_session_chat_transcript_agent(session_id)
-                .is_none()
-            {
-                continue;
+        }
+        if let Some(remote_project) = self
+            .agents_workspace_project_id
+            .as_deref()
+            .and_then(gpui_remote_project_reference_from_project_id)
+            && let Some(machine) = presentation.machine(&ghostex_gx_core::MachineId::Remote(
+                remote_project.remote_machine_id.clone(),
+            ))
+        {
+            for (key, &session_id) in &self.remote_attach_sessions {
+                if key.remote_machine_id != remote_project.remote_machine_id
+                    || key.project_id != remote_project.project_id
+                    || self.agents_chat_mode_sessions.contains(&session_id)
+                {
+                    continue;
+                }
+                if machine
+                    .effective_session(&key.project_id, &key.session_id)
+                    .is_some_and(|row| row.non_cli_mode)
+                {
+                    candidates.push(session_id);
+                }
             }
-            self.agents_chat_mode_sessions.insert(session_id);
-            promoted = true;
+        }
+        let mut promoted = false;
+        for session_id in candidates {
+            if self.promote_native_chat_session_to_chat_mode(session_id) {
+                promoted = true;
+            }
         }
         promoted
     }
