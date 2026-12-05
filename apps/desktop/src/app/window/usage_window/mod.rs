@@ -1,4 +1,5 @@
-//! Usage: Claude and Codex usage from every connected computer, in tokens or in cost at API
+//! Usage: each agent's usage (Claude, Codex and the others gxserver counts) from every connected
+//! computer, in tokens or in cost at API
 //! prices, with the accounts' limits. It takes the main window over the way the Agents Hub does
 //! from the rail (claude_web/place.rs `TakeoverPage::Usage`): the rail's Usage button, Commands
 //! (Open Usage) and its hotkey (none by default, Q5951) turn it on, and the same three, Escape,
@@ -16,7 +17,9 @@
 //! "keys" (L, C and T switch Limits, Cost and Tokens; Q5951 "No shortcut by default" left the
 //! Open Usage hotkey unset until the user picks one in Hotkeys). User (Q393 Yes, 2026-12-04):
 //! "Limits should be first tab cuz ppl care about this most": the views read Limits, Cost,
-//! Tokens and Usage opens on Limits, as on the phone. Q5865 "same window": with
+//! Tokens and Usage opens on Limits, as on the phone. User (Q397 "Hide them", Q442 "B, Cards,
+//! closest first"): while Limits is open the periods and the computer choice are hidden, and
+//! Limits shows every computer's accounts as cards (limits.rs). Q5865 "same window": with
 //! CLIProxyAPI the same Usage opens; the hub's accounts show under Limits. User (2026-12-04): "no
 //! fam i want usage to be a full screen thing like agents hub is please fix this": Usage fills the
 //! main window as the rail's takeover, like the Agents Hub, instead of the 1060x820 window of its
@@ -26,9 +29,11 @@
 //! claude_web/takeover.rs (the takeover it shares with the Agents Hub).
 
 mod data;
+mod limits;
 mod render;
+mod saved;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, WeakEntity, Window};
@@ -38,7 +43,15 @@ use serde_json::{Value, json};
 use crate::GhostexGpuiApp;
 use crate::app::claude_web::TakeoverPage;
 use crate::app::helpers::{gpui_gxserver_rpc_result, gpui_remote_gxserver_rpc_result};
-use data::{Breakdown, Computer, ComputerState, Metric, Period};
+use data::{Breakdown, Computer, ComputerState, Metric, Period, Phase, Saved};
+
+/// A Computers card row's Update button for a computer whose Ghostex is too old to count: its
+/// label, the `remoteAppUpdate` op it sends, and whether an update or a check runs there now.
+pub(crate) struct UpdateButton {
+    pub label: String,
+    pub op: &'static str,
+    pub busy: bool,
+}
 
 /// The first ask of a computer waits for its first scan (usage_summary.rs `WAIT_FOR_SCAN`).
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(45);
@@ -62,11 +75,13 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) breakdown: Breakdown,
     pub(crate) computers: Vec<Computer>,
     pub(crate) chosen_computers: BTreeSet<String>,
-    pub(crate) chosen_agents: BTreeSet<&'static str>,
+    /// The agents turned off in the agent filter; every other agent a computer sends is counted,
+    /// so an agent new to this window shows without being picked.
+    pub(crate) hidden_agents: BTreeSet<String>,
     pub(crate) computer_menu: bool,
     pub(crate) agent_menu: bool,
-    /// The model whose card is open: (agent, model).
-    pub(crate) model_detail: Option<(&'static str, String)>,
+    /// The model whose card is open: (agent id, model).
+    pub(crate) model_detail: Option<(String, String)>,
     pub(crate) prices: Option<PricesEditor>,
     /// The chart's hovered bucket.
     pub(crate) hovered_bucket: Option<usize>,
@@ -74,6 +89,15 @@ pub(crate) struct UsageWindowRoot {
     generation: u64,
     /// The app's account limits, copied when Usage draws.
     pub(crate) accounts: Vec<Value>,
+    /// Accounts whose limits Try again is reading (their `titlebarKey`).
+    pub(crate) retrying: BTreeSet<String>,
+    /// The Computers card opened or folded by hand; None follows the reading (open until every
+    /// chosen computer is counted, then folded).
+    pub(crate) computers_card_open: Option<bool>,
+    /// Each computer's last counted answer per period (its id and the days), as saved.rs keeps it.
+    last_answers: BTreeMap<(String, i64), Saved>,
+    /// The Update buttons as last drawn (`update_buttons_shown`).
+    update_buttons_seen: Vec<(String, String, bool)>,
 }
 
 impl UsageWindowRoot {
@@ -86,7 +110,7 @@ impl UsageWindowRoot {
             breakdown: Breakdown::Model,
             computers: Vec::new(),
             chosen_computers: BTreeSet::new(),
-            chosen_agents: data::AGENTS.into_iter().collect(),
+            hidden_agents: BTreeSet::new(),
             computer_menu: false,
             agent_menu: false,
             model_detail: None,
@@ -94,6 +118,10 @@ impl UsageWindowRoot {
             hovered_bucket: None,
             generation: 0,
             accounts: Vec::new(),
+            retrying: BTreeSet::new(),
+            computers_card_open: None,
+            last_answers: BTreeMap::new(),
+            update_buttons_seen: Vec::new(),
         }
     }
 
@@ -108,8 +136,8 @@ impl UsageWindowRoot {
                 id: "local".into(),
                 name: crate::host_name::local_computer_name(),
                 this_computer: true,
-                platform: std::env::consts::OS,
                 state: ComputerState::Loading,
+                saved: None,
             },
             None,
         )];
@@ -125,13 +153,8 @@ impl UsageWindowRoot {
                             id: id.clone(),
                             name: crate::app::titlebar::account_usage::machine_label(id),
                             this_computer: false,
-                            platform: match connection.execution_target {
-                                crate::app::helpers::GpuiRemoteExecutionTarget::WindowsPowerShell => {
-                                    "windows"
-                                }
-                                _ => "",
-                            },
                             state: ComputerState::Loading,
+                            saved: None,
                         },
                         Some(connection.request_target()),
                     )
@@ -156,19 +179,29 @@ impl UsageWindowRoot {
                 self.chosen_computers.insert(computer.id.clone());
             }
         }
+        // Every computer is read again; until it answers, its last counted answer for this period
+        // (this run's, else the one saved before) shows with a note that it is not the latest.
+        let days = self.period.days();
+        self.last_answers.retain(|_, saved| saved::fresh(saved));
         self.computers = targets
             .iter()
             .map(|(computer, _)| {
                 let mut computer = computer.clone();
-                // The last answer stays on screen until the new one arrives.
-                if let Some(old) = previous.iter().find(|c| c.id == computer.id) {
-                    if matches!(old.state, ComputerState::Ready(_)) {
-                        computer.state = old.state.clone();
-                    }
-                }
+                computer.saved = self.last_answers.get(&(computer.id.clone(), days)).cloned();
                 computer
             })
             .collect();
+        let unread: Vec<String> = self
+            .computers
+            .iter()
+            .filter(|c| c.saved.is_none())
+            .map(|c| c.id.clone())
+            .collect();
+        if !unread.is_empty() {
+            self.read_saved(unread, days, generation, cx);
+        }
+        // The card opens while computers are read and folds once they are counted.
+        self.computers_card_open = None;
         let offset = chrono::Local::now().offset().local_minus_utc() / 60;
         let params = json!({
             "operation": "usageSummary",
@@ -182,6 +215,41 @@ impl UsageWindowRoot {
             self.ask(computer.id, target, params.clone(), generation, cx);
         }
         cx.notify();
+    }
+
+    /// Reads the saved answers this run does not hold yet off the UI thread (the storage file can be
+    /// busy with another write), then shows each on its computer while that one is still read. An
+    /// answer counted meanwhile is newer and stays.
+    fn read_saved(&mut self, ids: Vec<String>, days: i64, generation: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found: Vec<(String, Saved)> = cx
+                .background_executor()
+                .spawn(async move {
+                    ids.into_iter()
+                        .filter_map(|id| saved::read(&id, days).map(|saved| (id, saved)))
+                        .collect()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                for (id, saved) in found {
+                    let saved = this
+                        .last_answers
+                        .entry((id.clone(), days))
+                        .or_insert(saved)
+                        .clone();
+                    if this.generation != generation {
+                        continue;
+                    }
+                    if let Some(computer) = this.computers.iter_mut().find(|c| c.id == id) {
+                        if computer.saved.is_none() {
+                            computer.saved = Some(saved);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn ask(
@@ -232,8 +300,23 @@ impl UsageWindowRoot {
                     };
                     let scanning = matches!(&state, ComputerState::Ready(answer)
                         if matches!(answer["status"].as_str(), Some("scanning" | "refreshing")));
+                    let days = params["days"].as_i64().unwrap_or(30);
                     if let Some(computer) = this.computers.iter_mut().find(|c| c.id == id) {
                         computer.state = state;
+                        // A counted answer is the one shown next time while this computer is read.
+                        if let (Phase::Counted, ComputerState::Ready(answer)) =
+                            (computer.phase(), &computer.state)
+                        {
+                            let saved = Saved {
+                                answer: answer.clone(),
+                                at_ms: saved::now_ms(),
+                            };
+                            this.last_answers.insert((id.clone(), days), saved.clone());
+                            let id = id.clone();
+                            cx.background_executor()
+                                .spawn(async move { saved::write(&id, days, &saved) })
+                                .detach();
+                        }
                     }
                     cx.notify();
                     scanning
@@ -264,11 +347,34 @@ impl UsageWindowRoot {
     pub(crate) fn set_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
         self.metric = metric;
         if metric == Metric::Limits {
+            // Its computer and agent choices are not shown on Limits.
+            self.computer_menu = false;
+            self.agent_menu = false;
             // The Limits view shows the app's last account readings; this asks for new ones.
             if let Some(app) = self.app.upgrade() {
                 app.update(cx, |app, cx| app.refresh_titlebar_accounts(cx));
             }
         }
+        cx.notify();
+    }
+
+    /// Try again on an account whose limits could not be read: reads that account again on the
+    /// computer it belongs to, then every account's limits.
+    pub(crate) fn read_account_again(&mut self, key: String, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        self.retrying.insert(key.clone());
+        let root = cx.weak_entity();
+        let done_key = key.clone();
+        app.update(cx, |app, cx| {
+            app.refresh_account_usage_now(&key, cx, move |cx| {
+                let _ = root.update(cx, |root, cx| {
+                    root.retrying.remove(&done_key);
+                    cx.notify();
+                });
+            })
+        });
         cx.notify();
     }
 
@@ -284,11 +390,94 @@ impl UsageWindowRoot {
         cx.notify();
     }
 
-    pub(crate) fn toggle_agent(&mut self, agent: &'static str, cx: &mut Context<Self>) {
-        if !self.chosen_agents.remove(agent) {
-            self.chosen_agents.insert(agent);
+    pub(crate) fn toggle_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
+        if !self.hidden_agents.remove(agent) {
+            self.hidden_agents.insert(agent.to_owned());
         }
         cx.notify();
+    }
+
+    /// The Computers card's first line: folds or opens the card.
+    pub(crate) fn toggle_computers_card(&mut self, open_now: bool, cx: &mut Context<Self>) {
+        self.computers_card_open = Some(!open_now);
+        cx.notify();
+    }
+
+    /// Try again on a computer that did not answer: asks that one computer again.
+    pub(crate) fn retry_computer(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((_, target)) = self
+            .current_computers(cx)
+            .into_iter()
+            .find(|(computer, _)| computer.id == id)
+        else {
+            return;
+        };
+        if let Some(computer) = self.computers.iter_mut().find(|c| c.id == id) {
+            computer.state = ComputerState::Loading;
+        }
+        let params = json!({
+            "operation": "usageSummary",
+            "days": self.period.days(),
+            "utcOffsetMinutes": chrono::Local::now().offset().local_minus_utc() / 60,
+            "refresh": false,
+            "rows": false,
+        });
+        self.ask(id.to_string(), target, params, self.generation, cx);
+        cx.notify();
+    }
+
+    /// The Update button of a connected computer whose Ghostex is too old to count, from the same
+    /// answer Settings > Remote's Update button reads; none for this computer, or when that
+    /// computer cannot be updated from here.
+    pub(crate) fn update_button(&self, computer: &Computer) -> Option<UpdateButton> {
+        if computer.this_computer {
+            return None;
+        }
+        let button =
+            crate::app::remote_conn::app_update::remote_update_notice_button(&computer.id, "");
+        let busy = button.busy;
+        match button.action {
+            Some((_, op)) => Some(UpdateButton {
+                label: match op {
+                    "install" => "Update",
+                    "check" => "Check for updates",
+                    _ => "Try again",
+                }
+                .into(),
+                op,
+                busy,
+            }),
+            None if busy => Some(UpdateButton {
+                label: "Updating…".into(),
+                op: "refresh",
+                busy,
+            }),
+            None => None,
+        }
+    }
+
+    /// What the Computers card's Update buttons say now (computer, label, busy), so the app's
+    /// changes redraw Usage only when one of them changed.
+    fn update_buttons_shown(&self) -> Vec<(String, String, bool)> {
+        self.computers
+            .iter()
+            .filter(|c| c.phase() == Phase::Outdated)
+            .filter_map(|c| {
+                self.update_button(c)
+                    .map(|button| (c.id.clone(), button.label, button.busy))
+            })
+            .collect()
+    }
+
+    /// Update on a computer whose Ghostex is too old: checks for or installs its update as
+    /// Settings > Remote does; the row shows the progress, and Refresh counts it once updated.
+    pub(crate) fn update_computer(&mut self, id: &str, op: &'static str, cx: &mut Context<Self>) {
+        let mut command = serde_json::Map::new();
+        command.insert("op".into(), json!(op));
+        command.insert("remoteMachineId".into(), json!(id));
+        let _ = self.app.update(cx, |app, cx| {
+            app.handle_remote_app_update_command(&command, cx)
+        });
     }
 
     /// Opens the prices editor on `model`, filled with its own prices (or the list's, or empty).
@@ -473,6 +662,13 @@ impl UsageWindowRoot {
             self.accounts = app.read(cx).titlebar_accounts.clone();
         }
     }
+
+    /// Limits' empty card: Settings > Accounts, where an account is added.
+    pub(crate) fn open_accounts_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.app.update(cx, |app, cx| {
+            app.open_gpui_settings_accounts_page(Some(window), cx);
+        });
+    }
 }
 
 impl gpui::Focusable for UsageWindowRoot {
@@ -506,10 +702,22 @@ impl GhostexGpuiApp {
         let weak = app.downgrade();
         let view = cx.new(|cx: &mut Context<UsageWindowRoot>| {
             let root = UsageWindowRoot::new(weak, cx);
-            // The Limits view follows the app's account readings.
+            // The Limits view follows the app's account readings, and a Computers card row's
+            // Update button the computer's update as it checks, downloads and installs.
             cx.observe(&app, |root: &mut UsageWindowRoot, app, cx| {
-                if root.metric == Metric::Limits && root.accounts != app.read(cx).titlebar_accounts
-                {
+                if app.read(cx).takeover_page_on() != Some(TakeoverPage::Usage) {
+                    return;
+                }
+                let limits_changed = root.metric == Metric::Limits
+                    && root.accounts != app.read(cx).titlebar_accounts;
+                let buttons = if root.metric == Metric::Limits {
+                    Vec::new()
+                } else {
+                    root.update_buttons_shown()
+                };
+                let updating = buttons != root.update_buttons_seen;
+                root.update_buttons_seen = buttons;
+                if limits_changed || updating {
                     cx.notify();
                 }
             })

@@ -119,6 +119,7 @@ impl GhostexGpuiApp {
         // The live terminal already accepts that prompt, so chat must be able to open before a transcript exists, just as it does for sidebar-created drafts.
         // Command Code writes its conversation file only with the first message (session_chat_commandcode.rs), so it takes the same path.
         session.is_draft
+            || session.is_native_chat
             || (session.presentation_state.is_running()
                 && matches!(session.agent_icon, Some("codex" | "command-code")))
             // A Claude cloud session's chat is its claude.ai page (claude_cloud_chat_page.rs).
@@ -127,6 +128,91 @@ impl GhostexGpuiApp {
                 .agent_session_id
                 .as_deref()
                 .is_some_and(|agent_session_id| !agent_session_id.trim().is_empty())
+    }
+
+    /// Whether `session_id` is presented by gxserver as a Native chat (`nonCliMode`), on this
+    /// computer or a remote one. A Native chat (including an untouched imported chat) has no
+    /// terminal view and never shows the sleeping Resume screen.
+    pub(crate) fn agents_session_is_native_chat(&self, session_id: TerminalSessionId) -> bool {
+        let Some(key) = self.agents_session_store_key(session_id) else {
+            return false;
+        };
+        self.gx_store
+            .core
+            .presentation()
+            .session(&key)
+            .is_some_and(|row| row.non_cli_mode)
+    }
+
+    /// Promotes a single Native chat session into `agents_chat_mode_sessions` when it is not
+    /// already in Chat mode and has a transcript agent.
+    pub(crate) fn promote_native_chat_session_to_chat_mode(
+        &mut self,
+        session_id: TerminalSessionId,
+    ) -> bool {
+        if self.agents_chat_mode_sessions.contains(&session_id)
+            || self
+                .agents_session_chat_transcript_agent(session_id)
+                .is_none()
+        {
+            return false;
+        }
+        self.agents_chat_mode_sessions.insert(session_id)
+    }
+
+    /// Ensures every mapped Native chat tab in the active workspace is in
+    /// `agents_chat_mode_sessions`, including sleeping ones (untouched imported chats and idle
+    /// released Native chats) and ones whose `nonCliMode` flag arrives after the first frame.
+    ///
+    /// CDXC:ChatImport 2026-12-05 WHY:
+    /// At startup, `reconcile_with_sidebar_tab_sessions` materializes sleeping rows as workspace
+    /// tabs without adding them to `agents_chat_mode_sessions`, and the automatic Chat switch only
+    /// sweeps sessions with a live terminal runtime. An untouched imported chat (or any sleeping
+    /// Native chat) selected at launch therefore fell through to `render_terminal_body_slot`'s
+    /// sleeping Resume card until the user clicked away and back. Promoting every Native chat tab
+    /// into Chat mode on reconcile and project switches keeps the Resume screen from ever showing
+    /// for a Native chat.
+    pub(crate) fn promote_native_chat_sessions_to_chat_mode(&mut self) -> bool {
+        let presentation = self.gx_store.core.presentation();
+        let mut candidates = Vec::new();
+        for (key, &session_id) in &self.local_workspace_session_mappings {
+            if self.agents_chat_mode_sessions.contains(&session_id) {
+                continue;
+            }
+            if presentation.is_native_chat_local_session(&key.project_id, &key.session_id) {
+                candidates.push(session_id);
+            }
+        }
+        if let Some(remote_project) = self
+            .agents_workspace_project_id
+            .as_deref()
+            .and_then(gpui_remote_project_reference_from_project_id)
+            && let Some(machine) = presentation.machine(&ghostex_gx_core::MachineId::Remote(
+                remote_project.remote_machine_id.clone(),
+            ))
+        {
+            for (key, &session_id) in &self.remote_attach_sessions {
+                if key.remote_machine_id != remote_project.remote_machine_id
+                    || key.project_id != remote_project.project_id
+                    || self.agents_chat_mode_sessions.contains(&session_id)
+                {
+                    continue;
+                }
+                if machine
+                    .effective_session(&key.project_id, &key.session_id)
+                    .is_some_and(|row| row.non_cli_mode)
+                {
+                    candidates.push(session_id);
+                }
+            }
+        }
+        let mut promoted = false;
+        for session_id in candidates {
+            if self.promote_native_chat_session_to_chat_mode(session_id) {
+                promoted = true;
+            }
+        }
+        promoted
     }
 
     pub(crate) fn agents_session_chat_eligible(&self, session_id: TerminalSessionId) -> bool {
@@ -147,7 +233,19 @@ impl GhostexGpuiApp {
                     })
                 })
             {
-                return Self::gpui_projected_tab_session_is_chat_eligible(projected);
+                // CDXC:ChatImport 2026-12-05: a Native chat opens on its chat even before its
+                // agent has a conversation, as the presentation-store path below already allows:
+                // an imported chat whose history is gone is presented that way and has no agent
+                // until its first message (server/src/chat_import/continued.rs).
+                let session_key =
+                    ghostex_gx_core::SessionKey::local(&key.project_id, &key.session_id);
+                return Self::gpui_projected_tab_session_is_chat_eligible(projected)
+                    || self
+                        .gx_store
+                        .core
+                        .presentation()
+                        .session(&session_key)
+                        .is_some_and(|session| session.non_cli_mode);
             }
             // Right after a cross-project sidebar click `active_project_tab_sessions` still
             // holds the outgoing project until the deferred publish runs, while the presentation
@@ -574,10 +672,16 @@ impl GhostexGpuiApp {
         session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.agents_chat_mode_sessions.contains(&session_id)
-            || self
-                .agents_chat_auto_switch_observed_sessions
-                .contains_key(&session_id)
+        if self.agents_chat_mode_sessions.contains(&session_id) {
+            return;
+        }
+        if self.agents_session_is_native_chat(session_id) {
+            let _ = self.show_agents_session_chat_mode(session_id, cx);
+            return;
+        }
+        if self
+            .agents_chat_auto_switch_observed_sessions
+            .contains_key(&session_id)
         {
             return;
         }

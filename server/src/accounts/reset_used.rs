@@ -77,7 +77,7 @@ fn login_of(
 }
 
 /// Resolves the saved-account provider (`claude` or `codex`) directly from a session row.
-fn session_provider(session: &Value) -> Option<Provider> {
+pub(crate) fn session_provider(session: &Value) -> Option<Provider> {
     if let Some(provider) = session
         .pointer("/runtimeSettings/accountProvider")
         .and_then(Value::as_str)

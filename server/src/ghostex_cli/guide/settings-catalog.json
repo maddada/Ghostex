@@ -322,19 +322,6 @@
       "agentWritable": true
     },
     {
-      "key": "chatQuietViewCoordinators",
-      "title": "Coordinators open in Quiet View",
-      "subtitle": "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "boolean",
-      "default": true,
-      "advanced": true,
-      "agentWritable": true
-    },
-    {
       "key": "chatQuietViewChats",
       "title": "Other chats open in Quiet View",
       "subtitle": "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.",
@@ -617,52 +604,6 @@
       ],
       "powerUserFlag": true,
       "agentWritable": true
-    },
-    {
-      "key": "coordinatorBoardView",
-      "title": "Coordinator board opens as",
-      "subtitle": "What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "enum",
-      "default": "list",
-      "options": [
-        {
-          "label": "Side list",
-          "value": "list"
-        },
-        {
-          "label": "Columns",
-          "value": "columns"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "orchestratorAllEfforts",
-      "title": "Every effort level in coordinator pickers",
-      "subtitle": "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "boolean",
-      "default": false,
-      "advanced": true,
-      "agentWritable": true
-    },
-    {
-      "key": "orchestratorPlaybook",
-      "title": "Coordinator playbook",
-      "subtitle": "How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "ui",
-      "agentWritable": false
     },
     {
       "key": "readAloudVoice",
@@ -966,6 +907,36 @@
         {
           "label": "Created (newest first)",
           "value": "created"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "projectSessionOrder",
+      "title": "Session order (Project sidebar)",
+      "subtitle": "Order the Project sidebar's Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Project sidebar is selected.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "enum",
+      "default": "recent",
+      "options": [
+        {
+          "label": "Recent activity",
+          "value": "recent"
+        },
+        {
+          "label": "Alphabetical",
+          "value": "alphabetical"
+        },
+        {
+          "label": "Created (newest first)",
+          "value": "created"
+        },
+        {
+          "label": "Manual (drag to rearrange)",
+          "value": "manual"
         }
       ],
       "agentWritable": true
@@ -2354,7 +2325,7 @@
     {
       "key": "terminalScrollbar",
       "title": "Scrollbar",
-      "subtitle": "Control whether Ghostty shows its native scrollback scrollbar.",
+      "subtitle": "System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminalBehavior",
@@ -3010,9 +2981,119 @@
       "agentWritable": true
     },
     {
+      "key": "browserFileOpenTarget",
+      "title": "HTML, SVG and PDF",
+      "subtitle": "Choose where .html, .svg and .pdf files open from Quick Access, agent chat, the terminal and `ghostex open`: the browser (where Settings > Browser > Open links in says), Files, VS Code, the system app (your computer's default app for that file type), or an editor app installed on this computer.",
+      "tab": "tools",
+      "tabTitle": "Files & Links",
+      "section": "fileOpening",
+      "sectionTitle": "File opening",
+      "type": "enum",
+      "default": "browser",
+      "options": [
+        {
+          "label": "Browser",
+          "value": "browser"
+        },
+        {
+          "label": "Files",
+          "value": "files"
+        },
+        {
+          "label": "VS Code",
+          "value": "code"
+        },
+        {
+          "label": "System App",
+          "value": "system-app"
+        },
+        {
+          "label": "VS Code app",
+          "value": "vscode"
+        },
+        {
+          "label": "Cursor",
+          "value": "cursor"
+        },
+        {
+          "label": "Trae",
+          "value": "trae"
+        },
+        {
+          "label": "Kiro",
+          "value": "kiro"
+        },
+        {
+          "label": "VS Code Insiders",
+          "value": "vscode-insiders"
+        },
+        {
+          "label": "VSCodium",
+          "value": "vscodium"
+        },
+        {
+          "label": "Zed",
+          "value": "zed"
+        },
+        {
+          "label": "Antigravity",
+          "value": "antigravity"
+        },
+        {
+          "label": "IntelliJ IDEA",
+          "value": "idea"
+        },
+        {
+          "label": "Aqua",
+          "value": "aqua"
+        },
+        {
+          "label": "CLion",
+          "value": "clion"
+        },
+        {
+          "label": "DataGrip",
+          "value": "datagrip"
+        },
+        {
+          "label": "DataSpell",
+          "value": "dataspell"
+        },
+        {
+          "label": "GoLand",
+          "value": "goland"
+        },
+        {
+          "label": "PhpStorm",
+          "value": "phpstorm"
+        },
+        {
+          "label": "PyCharm",
+          "value": "pycharm"
+        },
+        {
+          "label": "Rider",
+          "value": "rider"
+        },
+        {
+          "label": "RubyMine",
+          "value": "rubymine"
+        },
+        {
+          "label": "RustRover",
+          "value": "rustrover"
+        },
+        {
+          "label": "WebStorm",
+          "value": "webstorm"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "documentFileOpenTarget",
-      "title": "HTML, Markdown and images",
-      "subtitle": "Choose where HTML, Markdown and picture files open from Quick Access, agent chat, the terminal and `ghostex open`: Files, VS Code, the system app (your computer's default app for that file type), or an editor app installed on this computer.",
+      "title": "Markdown and images",
+      "subtitle": "Choose where Markdown and picture files open from Quick Access, agent chat, the terminal and `ghostex open`: Files, VS Code, the system app (your computer's default app for that file type), or an editor app installed on this computer.",
       "tab": "tools",
       "tabTitle": "Files & Links",
       "section": "fileOpening",
@@ -10059,6 +10140,34 @@
       "availability": "Only on macOS."
     },
     {
+      "key": "scrollbars",
+      "title": "Scrollbars",
+      "subtitle": "When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them.",
+      "tab": "windowLayout",
+      "tabTitle": "Window & Layout",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "enum",
+      "default": "system",
+      "options": [
+        {
+          "label": "System",
+          "value": "system"
+        },
+        {
+          "label": "Always",
+          "value": "always"
+        },
+        {
+          "label": "While scrolling",
+          "value": "scrolling"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "showActivePaneOutline",
       "title": "Show active pane outline",
       "subtitle": "Show an outline around the currently focused pane.",
@@ -11054,7 +11163,7 @@
     {
       "key": "readChatsOutsideGhostex",
       "title": "Read chats from outside Ghostex",
-      "subtitle": "Search by Prompt, Import Sessions, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.",
+      "subtitle": "Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "agentReads",
@@ -11174,9 +11283,176 @@
       "agentWritable": true
     },
     {
+      "key": "coordinatorWork-large",
+      "title": "Large and complex work",
+      "subtitle": "The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "models",
+      "sectionTitle": "Thread models",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorWork-focused",
+      "title": "Hard, focused work",
+      "subtitle": "The agent, model and effort for hard, focused work, the usual kind. Also ghostex coordinator start-thread --work focused.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "models",
+      "sectionTitle": "Thread models",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorWork-simple",
+      "title": "Simple work",
+      "subtitle": "The agent, model and effort for simple work. Also ghostex coordinator start-thread --work simple.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "models",
+      "sectionTitle": "Thread models",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorLowUsage",
+      "title": "When an agent runs low",
+      "subtitle": "Switch agent, Ask me or Wait for reset: what new threads do once every account of the agent they use has little room left.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "lowUsage",
+      "sectionTitle": "When usage runs low",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorLowUsageAgent",
+      "title": "Switch to",
+      "subtitle": "With Switch agent: the agent new threads move to, on its model and effort for each kind of work.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "lowUsage",
+      "sectionTitle": "When usage runs low",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorWeeklyCap",
+      "title": "Keep every account under",
+      "subtitle": "No cap, or a share of the weekly limit no new thread starts above (85% of weekly and the like). Also ghostex coordinator setup weekly-cap.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "lowUsage",
+      "sectionTitle": "When usage runs low",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorComputers",
+      "title": "Computers threads may run on",
+      "subtitle": "This computer and every connected computer whose agents are shared, each with a switch.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorAccounts",
+      "title": "Accounts threads may use",
+      "subtitle": "Set on each account in Settings > Accounts.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "orchestratorPlaybook",
+      "title": "Coordinator playbook",
+      "subtitle": "How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorFlowPage",
+      "title": "How coordinators work",
+      "subtitle": "A short page on what a coordinator does for you, in your browser.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "orchestratorAllEfforts",
+      "title": "Every effort level in coordinator pickers",
+      "subtitle": "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers and in Thread models, where the agent has them. Coordinators work best on High or XHigh.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "coordinatorBoardView",
+      "title": "Coordinator board opens as",
+      "subtitle": "What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "enum",
+      "default": "list",
+      "options": [
+        {
+          "label": "Side list",
+          "value": "list"
+        },
+        {
+          "label": "Columns",
+          "value": "columns"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "chatQuietViewCoordinators",
+      "title": "Coordinators open in Quiet View",
+      "subtitle": "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "coordinatorRules",
+      "title": "Your coordinators",
+      "subtitle": "Each coordinator with its project and whether it follows the newest rules. Tell it to re-read sends one that is behind a message to read them again.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "coordinators",
+      "sectionTitle": "Your coordinators",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "autopilotEnabled",
       "title": "Autopilot",
-      "subtitle": "Off, Careful, Full or Custom. It keeps sessions going while you are away: carries on a session that stopped mid-task or while its background job finished, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, restarts one whose terminal ended. Careful also answers questions after 15 minutes and approves safe steps; Full answers questions after 10 minutes and approves anything that is not a hard limit. Stays on until you turn it off. Also from a coordinator's chat (its Autopilot pill) and ghostex autopilot on|off.",
+      "subtitle": "Off, Careful, Full or Custom. It keeps sessions going while you are away: carries on a session that stopped mid-task or while its background job finished, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, restarts one whose terminal ended. Careful also answers questions after 15 minutes and approves safe steps at once; Full answers questions after 10 minutes and approves anything that is not a hard limit at once. While it looks at a card, the card says so, with Leave it to keep that one card for yourself. Stays on until you turn it off. Also from a coordinator's chat (its Autopilot pill) and ghostex autopilot on|off.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "switch",
@@ -11198,7 +11474,7 @@
     {
       "key": "autopilotAnswerQuestions",
       "title": "When it asks a question",
-      "subtitle": "Wait for me, or after 5, 10 or 15 minutes without your answer pick each question's recommended choice (a question with none goes to the supervisor).",
+      "subtitle": "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each question's recommended choice (a question with none goes to the supervisor).",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -11209,7 +11485,7 @@
     {
       "key": "autopilotApprovals",
       "title": "When it asks permission",
-      "subtitle": "Permission prompts, Connectors cards and folder trust: Wait for me, Safe steps (after a minute, approve reads, builds, tests, edits and local commits inside the project; anything else waits for you) or All but limits (after a minute, approve anything that is not a hard limit). A read-only thread stays in plan mode: its reads are approved, a request to stop planning gets \"No, keep planning\", and its edits and commands are declined.",
+      "subtitle": "Permission prompts, Connectors cards and folder trust: Wait for me, Safe steps (as soon as one shows, approve reads, builds, tests, edits and local commits inside the project; anything else waits for you) or All but limits (as soon as one shows, approve anything that is not a hard limit). A read-only thread stays in plan mode: its reads are approved, a request to stop planning gets \"No, keep planning\", and its edits and commands are declined.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -11231,7 +11507,7 @@
     {
       "key": "autopilotFlaggedRemovals",
       "title": "Removals Claude flags as dangerous",
-      "subtitle": "Leave for me (the default) or Approve dangerous commands after checking with supervisor model. Commands like rm -rf . that Claude's own safety check stops are never approved by Autopilot's rules. With the supervisor option, after a minute without your answer the supervisor checks the whole command, the folder it runs in and Claude's warning, then approves it or declines it and tells the agent to do it another way; if the supervisor can't answer, the card waits for you. Hard limits are still declined first. Only you can turn the supervisor option on, and only you or the supervisor can approve these cards. Shows on All but limits; on Safe steps these always wait for you. Also ghostex autopilot flagged-removals leave|supervisor.",
+      "subtitle": "Leave for me (the default) or Approve dangerous commands after checking with supervisor model. Commands like rm -rf . that Claude's own safety check stops are never approved by Autopilot's rules. With the supervisor option, the supervisor checks the whole command, the folder it runs in and Claude's warning, then approves it or declines it and tells the agent to do it another way; if the supervisor can't answer, the card waits for you. Hard limits are still declined first. Only you can turn the supervisor option on, and only you or the supervisor can approve these cards. Shows on All but limits; on Safe steps these always wait for you. Also ghostex autopilot flagged-removals leave|supervisor.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -11264,7 +11540,7 @@
     {
       "key": "autopilotGhCommands",
       "title": "GitHub commands",
-      "subtitle": "With All but limits only. What Autopilot does with the GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor (after a minute without your answer the supervisor checks each one, approves it or declines it and tells the agent what to do instead; if it can't answer, the card waits for you; Native chats only) or Hold the risky ones (deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out; the rest are approved). A held command is declined and the agent carries on without it. Merging, creating pull requests and comments, releases and running workflows are hard limits of their own. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.",
+      "subtitle": "With All but limits only. What Autopilot does with the GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor (the supervisor checks each one, approves it or declines it and tells the agent what to do instead; if it can't answer, the card waits for you; Native chats only) or Hold the risky ones (deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out; the rest are approved). A held command is declined and the agent carries on without it. Merging, creating pull requests and comments, releases and running workflows are hard limits of their own. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -13734,7 +14010,7 @@
     {
       "key": "sessionTagsEnabled",
       "title": "Session Tags",
-      "subtitle": "Turn Session Tags on or off: Tag As in a session's menus and hover buttons, a tag's icon on its card, Show only sessions tagged in the sidebar's menu, the All tags filter in Quick Access and the Session Tags section of Settings > Sidebar & Sessions, here and in the phone app. Off by default; Favorites keep working, and tags you set are kept.",
+      "subtitle": "Turn Session Tags on or off: Tag As in a session's menus and hover buttons, a tag's icon on its card, Show only tagged in the sidebar's Sort & Filter menu, the All tags filter in Quick Access and the Session Tags section of Settings > Sidebar & Sessions, here and in the phone app. Off by default; Favorites keep working, and tags you set are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14880,6 +15156,17 @@
       "sectionTitle": "Power User Flags",
       "type": "ui",
       "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "syncPrimaryComputer",
+      "title": "Use settings from",
+      "subtitle": "Pick one of your computers as the primary: your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them. A followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No primary by default.",
+      "tab": "sync",
+      "tabTitle": "Sync",
+      "section": "syncPrimary",
+      "sectionTitle": "Primary computer",
+      "type": "ui",
       "agentWritable": false
     },
     {

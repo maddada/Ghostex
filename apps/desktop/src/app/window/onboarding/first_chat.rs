@@ -55,7 +55,17 @@ impl GpuiOnboardingWindow {
         let has_projects = self.has_projects;
 
         let mut out = Vec::new();
-        out.push(eyebrow(s, 46.0, 114.0, None, "Step 3 · Start chatting").into_any_element());
+        let step = self.step_number(START_PANEL);
+        out.push(
+            eyebrow(
+                s,
+                46.0,
+                114.0,
+                None,
+                &format!("Step {step} · Start chatting"),
+            )
+            .into_any_element(),
+        );
         out.push(
             heading(
                 s,
@@ -185,7 +195,7 @@ impl GpuiOnboardingWindow {
             "Add a project"
         };
         out.push(
-            foot_actions(s, 3)
+            foot_actions(s, START_PANEL)
                 .child(self.control(
                     s,
                     cta(

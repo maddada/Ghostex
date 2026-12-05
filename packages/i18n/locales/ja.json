@@ -4586,6 +4586,7 @@
  "Show on All Spaces": "すべてのスペースに表示",
  "Show on the project's sidebar row": "プロジェクトのサイドバー行に表示",
  "Show only sessions tagged": "次のタグのセッションのみ表示",
+ "Show only tagged": "タグ付きのみ表示",
  "Show only the first and last address characters and obscure the domain.": "アドレスの最初と最後の文字のみを表示し、ドメインを隠します。",
  "Show only the focused pane of the Agents view, or bring the other panes back.": "エージェントビューのフォーカス中のペインのみを表示するか、他のペインを元に戻します。",
  "Show or hide the files and links mentioned in the chat session you are in.": "現在のチャットセッションで言及されたファイルとリンクを表示または非表示にします。",

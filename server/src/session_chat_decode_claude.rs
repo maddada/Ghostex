@@ -191,6 +191,124 @@ fn attach_claude_tool_pictures(
     }
 }
 
+/// Shows a picture pasted straight into Claude Code the way a picture pasted in Ghostex shows:
+/// its base64 block is kept once as a file (`pasted_picture_path`) and its bare `[Image #N]` marker
+/// becomes `[Image #N](path)`, the reference a Ghostex paste puts in the prompt, in place of the
+/// nameless "Pasted image" chip. A picture with no marker left gets one after the words; one that
+/// cannot be kept stays the chip.
+///
+/// CDXC:ChatImport 2026-12-03 DECISION:
+/// User (Q6015 A "everywhere"): "we alreayd show the image or pasted screenshot in the chat
+/// transcript as a small thumbnail ... i like how things are now, so dont want to change them if
+/// possible". A picture pasted in Ghostex reaches Claude as a saved file named in the prompt, and
+/// already shows as that thumbnail; one pasted into Claude Code outside Ghostex, which imported
+/// chats are mostly made of, was the chip. Writing it as the same reference draws it with the same
+/// code on every client, so it looks and opens exactly like a Ghostex paste. Only user rows change,
+/// after `claude_content_blocks`, so queue and successor matching read the transcript as before;
+/// the bytes stay on this machine and only the path rides the chat's frames.
+fn keep_claude_pasted_pictures(content: Option<&Value>, blocks: &mut Vec<SessionChatBlock>) {
+    let Some(Value::Array(items)) = content else {
+        return;
+    };
+    let is_chip = |block: &SessionChatBlock| {
+        matches!(
+            block,
+            SessionChatBlock::ImageRef {
+                path: None,
+                url: None,
+                ..
+            }
+        )
+    };
+    // Each chip's kept file, in the order the chips were decoded.
+    let mut kept = items
+        .iter()
+        .filter_map(Value::as_object)
+        .filter(|record| {
+            matches!(
+                record.get("type").and_then(Value::as_str),
+                Some("image" | "input_image")
+            ) && image_ref_block(record).as_ref().is_some_and(is_chip)
+        })
+        .map(|record| {
+            inline_picture_data(record)
+                .and_then(crate::session_chat_files::pasted_picture_path)
+                .map(|path| path.to_string_lossy().into_owned())
+        })
+        .collect::<std::collections::VecDeque<_>>();
+    if kept.iter().all(Option::is_none) {
+        return;
+    }
+    let mut paths = std::collections::VecDeque::new();
+    blocks.retain(|block| {
+        if !is_chip(block) {
+            return true;
+        }
+        match kept.pop_front().flatten() {
+            Some(path) => {
+                paths.push_back(path);
+                false
+            }
+            None => true,
+        }
+    });
+    let mut highest = 0;
+    for block in blocks.iter_mut() {
+        let SessionChatBlock::Text { text } = block else {
+            continue;
+        };
+        let mut filled = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some((_, end)) =
+            crate::session_chat_send::claude_queue_pull::next_bare_image_marker(rest)
+        {
+            let Some(path) = paths.pop_front() else {
+                break;
+            };
+            filled.push_str(&rest[..end]);
+            filled.push_str(&format!("({path})"));
+            rest = &rest[end..];
+        }
+        filled.push_str(rest);
+        highest = highest.max(highest_image_number(&filled));
+        *text = filled;
+    }
+    if paths.is_empty() {
+        return;
+    }
+    let extra = paths
+        .into_iter()
+        .enumerate()
+        .map(|(index, path)| format!("[Image #{}]({path})", highest + 1 + index))
+        .collect::<Vec<_>>()
+        .join(" ");
+    match blocks.iter_mut().rev().find_map(|block| match block {
+        SessionChatBlock::Text { text } => Some(text),
+        _ => None,
+    }) {
+        Some(text) => {
+            text.push(' ');
+            text.push_str(&extra);
+        }
+        None => blocks.push(text_block(extra)),
+    }
+}
+
+/// The highest `N` among the `[Image #N` markers in `text`.
+fn highest_image_number(text: &str) -> usize {
+    text.match_indices("[Image #")
+        .filter_map(|(at, open)| {
+            let digits = &text[at + open.len()..];
+            let end = digits
+                .bytes()
+                .position(|byte| !byte.is_ascii_digit())
+                .unwrap_or(digits.len());
+            digits[..end].parse::<usize>().ok()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// Hands an edit result the patch Claude recorded beside it (`toolUseResult`), so the chat's file
 /// change card can show the file's own line numbers and surrounding lines. The record holds one
 /// `toolUseResult`, so it is attached only when the row answers a single call.
@@ -827,7 +945,38 @@ fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatComp
     SessionChatCompaction::from_counts(tokens_before, tokens_after)
 }
 
+/// A Claude Code transcript line as a chat row; a continued import's first message shows without
+/// its handover lead-in (chat_import/continued.rs).
 pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<SessionChatMessage> {
+    decode_claude_transcript_line_raw(line, fallback_id)
+        .map(crate::chat_import::continued::hide_lead_in)
+}
+
+/// [`decode_claude_transcript_line`] with the lead-in left in, for reading which history a
+/// transcript continues (session_chat_fork_stitch.rs).
+pub(crate) fn decode_claude_transcript_line_raw(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_claude_line(line, fallback_id, true)
+}
+
+/// A Claude Code transcript line as Claude itself shows it: no handover lead-in hidden and a
+/// picture pasted straight into Claude Code left as its bare `[Image #N]` marker. For matching rows
+/// on Claude's own screens (the rewind picker, session_chat_rewind.rs), which show the prompt as
+/// typed.
+pub(crate) fn decode_claude_transcript_line_as_typed(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_claude_line(line, fallback_id, false)
+}
+
+fn decode_claude_line(
+    line: &str,
+    fallback_id: &str,
+    keep_pasted_pictures: bool,
+) -> Option<SessionChatMessage> {
     let record = parse_json_object(line)?;
     let role = record.get("type").and_then(Value::as_str)?;
     if role == CLAUDE_ATTACHMENT_RECORD_TYPE {
@@ -923,6 +1072,9 @@ pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<Se
             .into_iter()
             .map(unwrap_claude_pasted_content_block)
             .collect();
+        if keep_pasted_pictures {
+            keep_claude_pasted_pictures(content, &mut decoded_blocks);
+        }
     }
     if decoded_blocks.is_empty() {
         return None;

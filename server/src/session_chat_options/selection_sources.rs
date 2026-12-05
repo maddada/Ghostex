@@ -196,6 +196,7 @@ pub(super) fn detect_session_chat_transcript_selection(
                     checkout_status: None,
                     model_catalog: None,
                     prompt_suggestion: None,
+                    claude_ultracode: None,
                 }
             }
             _ => continue,
@@ -370,6 +371,7 @@ pub(crate) fn read_claude_statusline_reading(
         checkout_status: None,
         model_catalog: None,
         prompt_suggestion: None,
+        claude_ultracode: None,
     };
     // CDXC:AgentProviders 2026-09-09 WHY:
     // Claude's reported usage is useful before model or effort detection succeeds; do not discard the statusline stats with an unrecognized choice.
@@ -804,6 +806,9 @@ fn overlay_session_chat_option_selection(
     }
     if layer.model_catalog.is_some() {
         merged.model_catalog = layer.model_catalog;
+    }
+    if layer.claude_ultracode.is_some() {
+        merged.claude_ultracode = layer.claude_ultracode;
     }
 }
 

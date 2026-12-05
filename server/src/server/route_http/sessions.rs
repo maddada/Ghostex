@@ -861,7 +861,8 @@ pub(super) async fn route_sessions_http(
         | "/api/coordinatorBoard"
         | "/api/coordinatorWork"
         | "/api/setMainCoordinator"
-        | "/api/checkAgentSessionWrite" => {
+        | "/api/checkAgentSessionWrite"
+        | crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT => {
             let path = endpoint.path.clone();
             // Which computer a check came from, said by gxserver, never by the caller: a thread on
             // another computer is found by it (coordinators/thread_messages.rs, GitHub #554), and a
@@ -869,6 +870,7 @@ pub(super) async fn route_sessions_http(
             let mut body_json = body_json;
             if path == "/api/checkAgentSessionWrite"
                 || path == crate::coordinators::RENAME_THREAD_ENDPOINT
+                || path == crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
             {
                 if let Some(params) = body_json.get_mut("params").and_then(Value::as_object_mut) {
                     params.remove(crate::coordinators::SENDER_SERVER_ID_PARAM);
@@ -957,6 +959,40 @@ pub(super) async fn route_sessions_http(
                 },
             )
         }
+        "/api/readCoordinatorSettings" | "/api/setCoordinatorSettings" => {
+            let path = endpoint.path.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    crate::coordinators::handle_coordinator_settings_endpoint(
+                        &path, db, repository, params,
+                    )
+                },
+            )
+        }
+        // Settings > Coordinators' Tell it to re-read: the note goes in the coordinator's chat
+        // queue, so a busy coordinator reads it after its turn instead of being interrupted.
+        "/api/tellCoordinatorReread" => handle_domain_http(
+            &state,
+            endpoint.path,
+            request_id,
+            &body_json,
+            |_, db, params, _| {
+                let (project_id, session_id) =
+                    crate::coordinators::tell_coordinator_reread(db, params)?;
+                coordinator_runtime::queue_session_chat_prompt(
+                    &state,
+                    &project_id,
+                    &session_id,
+                    crate::coordinators::TELL_REREAD_MESSAGE,
+                    false,
+                )?;
+                Ok(json!({ "ok": true }))
+            },
+        ),
         "/api/readCoordinatorPlaybook"
         | "/api/setCoordinatorPlaybook"
         | "/api/readCoordinatorGuide" => {
@@ -1087,6 +1123,12 @@ pub(super) async fn route_sessions_http(
                 body_json,
             )
             .await
+        }
+        chat_import_http::SCAN_IMPORTABLE_CHATS
+        | chat_import_http::START_CHAT_IMPORT
+        | chat_import_http::READ_CHAT_IMPORT_PROGRESS => {
+            chat_import_http::handle_chat_import_http(&state, endpoint.path, request_id, body_json)
+                .await
         }
         "/api/restorePreviousSession" => {
             previous_session_restore_http::handle_restore_previous_session_http(

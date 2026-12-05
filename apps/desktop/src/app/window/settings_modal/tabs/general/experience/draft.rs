@@ -141,14 +141,23 @@ impl ExperienceDraft {
     ) {
         let before = parts(&|key| self.value(saved, key));
         for (key, value) in writes {
-            if value == saved.value(key) {
-                self.pending.remove(key);
-            } else {
-                self.pending.insert(key, value);
-            }
+            self.set_pending(saved, key, value);
+        }
+        // Once every area matches one preset, that preset is the level too (CDXC:Settings
+        // 2026-12-05 in the settings catalog's experience.rs `writes_all`).
+        if let Some((key, level)) = experience::level_after_pick(&|key| self.value(saved, key)) {
+            self.set_pending(saved, key, level);
         }
         self.saved = false;
         self.moved(before, saved, animate);
+    }
+
+    fn set_pending(&mut self, saved: &SettingsValues, key: &'static str, value: Value) {
+        if value == saved.value(key) {
+            self.pending.remove(key);
+        } else {
+            self.pending.insert(key, value);
+        }
     }
 
     /// Drops what was tried; the preview moves back to the saved settings.

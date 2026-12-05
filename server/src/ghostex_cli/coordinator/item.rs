@@ -139,10 +139,12 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             params.insert("all".into(), json!(false));
             let work = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
             let problems = turn_problems(&work);
+            let playbook_notice = agents::text(&work, "playbookNotice");
             if json_out {
                 print_json(&json!({
                     "ok": true,
-                    "clear": problems.is_empty(),
+                    "clear": problems.is_empty() && playbook_notice.is_empty(),
+                    "playbookNotice": Some(playbook_notice).filter(|notice| !notice.is_empty()),
                     "problems": problems.iter().map(|problem| json!({
                         "ref": problem.reference,
                         "title": problem.title,
@@ -156,6 +158,10 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     "counts": work["counts"],
                 }));
             } else {
+                // Repeated at every turn's end until the coordinator re-reads (Q400).
+                if !playbook_notice.is_empty() {
+                    println!("{playbook_notice}");
+                }
                 print_check(&work, &problems);
             }
             return Ok(());

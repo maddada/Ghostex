@@ -88,6 +88,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("cleanUpMergedThreads", J::Bool(false)),
     // CDXC:Navigation 2026-10-17 SEE-ALSO: these replace markdownFileOpenView, htmlFileOpenView and imageFileOpenTarget, which still decide until documentFileOpenTarget is saved (file_opening.rs).
     ("documentFileOpenTarget", J::Str("files")),
+    // CDXC:SessionChat 2026-12-05 SEE-ALSO: HTML, SVG and PDF open in the browser by default for everyone, existing users included (the user's pick, server/src/project_docs/browser_link.rs); documentFileOpenTarget keeps Markdown and pictures.
+    ("browserFileOpenTarget", J::Str("browser")),
     ("fileChangesOpenTarget", J::Str("changes")),
     ("changesHideTestFiles", J::Bool(false)),
     ("beadsViewLayout", J::Str("board")),
@@ -522,6 +524,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("closeEmptySessionsOnNew", J::Bool(false)),
     ("sidebarCollapseAnimationDurationMs", J::Num(400.0)),
     ("panelAnimationSpeed", J::Str("normal")),
+    // CDXC:DesignSystem 2026-12-05 DECISION in the desktop's native_modal_kit/app_scrollbar.rs: starts on System.
+    ("scrollbars", J::Str("system")),
     ("closeSidePanelWithLastTab", J::Bool(true)),
     ("sidebarTooltipDelayMs", J::Num(600.0)),
     // CDXC:Sidebar 2026-06-05-04:40:
@@ -554,6 +558,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("unifiedWorkingSection", J::Bool(true)),
     ("unifiedGroupByProject", J::Bool(false)),
     ("unifiedSessionOrder", J::Str("recent")),
+    ("projectSessionOrder", J::Str("recent")),
     // Off by default, so people who use tags as they are see no change (gx-core unified_sidebar/status_groups.rs).
     ("groupSessionsByTags", J::Bool(false)),
     // CDXC:Sidebar 2026-10-31 SEE-ALSO: gx-core unified_sidebar/grouping.rs; repository keys in the order the user dragged the project groups into. No Settings row: the drag is how it is set.

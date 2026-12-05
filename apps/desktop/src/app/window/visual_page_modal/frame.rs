@@ -198,11 +198,18 @@ fn place(
     reachable(main, frame, screens)
 }
 
-/// `frame`, at least `MIN_SIZE`, when its top band lies whole on a display it can be shown on, made
-/// to fit that display when it is larger; else centred on the main window on its display.
+/// How much of the top band's width has to be on a display for the reader to grab it there.
+const GRAB_WIDTH: f32 = 160.0;
+
+/// `frame`, at least `MIN_SIZE`, when enough of its top band to grab lies on a display it can be
+/// shown on (`grabbable_on`), made to fit that display when it is larger; else centred on the main
+/// window on its display.
 ///
 /// CDXC:SessionChat 2026-11-19 WHY:
 /// User: "i have a stuck inline html on windows ghostex pls fix". On Windows the page window ended up a 133×23 strip (Windows' minimised-window size, not minimised) showing only its header's ⋯, – and × over the chat. A drag that ended there was "put back" at that size, and the size was kept for the next page. A frame smaller than `MIN_SIZE` is now grown back to it wherever it comes from, so such a strip turns back into a usable page window once it stops moving.
+///
+/// CDXC:SessionChat 2026-12-05 DECISION:
+/// User (Windows): "i opened a live page. i dragged it away from my ghostex main window. scrolling in ghostex main window (not sure if related) and the live page pop up went back centered on the main window of ghostex. I don't like this. i want live page pop ups to stay where i put them PLEASE. also if i open another live page should open in the position i put that last live page on. if it's off screen then bring it back to be on top of ghostex main window thats fine but we need to keep the last position if it's available basically". A page window stays where it was dropped, and the next one opens there, as long as the reader can still grab its header on a display; only a frame with no such piece left on any display goes back over the main window. Until now the whole width of the header had to lie on one display (the 2026-11-11 rule above), so a page pushed partly past a screen edge, which is the only way to put it beside a main window that fills most of the screen, went back to the middle of the main window half a second after the drop, and that middle became the spot the next page opened at.
 fn reachable(main: Bounds<Pixels>, frame: Bounds<Pixels>, screens: &Screens) -> Bounds<Pixels> {
     let frame = Bounds::new(frame.origin, frame.size.max(&MIN_SIZE));
     let band = Bounds::new(
@@ -212,23 +219,25 @@ fn reachable(main: Bounds<Pixels>, frame: Bounds<Pixels>, screens: &Screens) -> 
     match screens
         .shown_on(frame)
         .into_iter()
-        .find(|display| lies_on(*display, band))
+        .find(|display| grabbable_on(*display, band))
     {
         Some(display) => fit(frame, display),
         None => centred(main, frame.size, screens.home),
     }
 }
 
-/// Whether `inner` lies whole on `outer`, with half a point to spare.
+/// Whether the top `band` can be grabbed on `display`: its whole height lies on it, with half a
+/// point to spare, and at least `GRAB_WIDTH` of its width (all of it when it is narrower), so a
+/// header that runs past a side of the display still counts while enough of it is left to drag.
 ///
 /// CDXC:SessionChat 2026-11-26 WHY:
 /// On Windows at 175% every page window jumped back to the middle of the main window half a second after it was moved or resized, and a page never reopened where it was left. Frames there are not whole points (1024 device pixels is 585.142857 points), and `Bounds::intersect` rebuilds the size as `(origin + size) - origin`, which in f32 came back 1023.99994 wide, so a band lying on the display never equalled its intersection with it and every frame counted as unreachable. The test compares edges instead, with a margin far below anything a reader could see.
-fn lies_on(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
+fn grabbable_on(display: Bounds<Pixels>, band: Bounds<Pixels>) -> bool {
     let slack = px(0.5);
-    inner.left() >= outer.left() - slack
-        && inner.top() >= outer.top() - slack
-        && inner.right() <= outer.right() + slack
-        && inner.bottom() <= outer.bottom() + slack
+    let shown_width = band.right().min(display.right()) - band.left().max(display.left());
+    band.top() >= display.top() - slack
+        && band.bottom() <= display.bottom() + slack
+        && shown_width + slack >= band.size.width.min(px(GRAB_WIDTH))
 }
 
 /// `size` (clamped to `display`) centred on the main window, moved onto `display` where it would

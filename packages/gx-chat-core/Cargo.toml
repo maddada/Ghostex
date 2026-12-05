@@ -31,3 +31,7 @@ serde = { version = "1", features = ["derive", "rc"] }
 # object's keys in insertion order; without this they would come out alphabetised and every tool row
 # whose arguments are not already sorted would differ from the shipped rules.
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[patch.crates-io]
+# The chat's Markdown parser with its crash fixes (.dependencies/markdown-rs/GHOSTEX-PATCH.md).
+markdown = { path = "../../.dependencies/markdown-rs" }

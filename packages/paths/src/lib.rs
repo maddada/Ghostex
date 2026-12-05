@@ -219,10 +219,17 @@ impl GhostexPaths {
         self.state_dir.join("heavy-views-default-migrated")
     }
 
-    /// Written once the saved Experience level step (`mark_existing_advanced_once` in the desktop
-    /// app) has run, so someone already on Advanced keeps seeing the Power User Flags.
+    /// Written by the 2026-11-27 saved Experience level step (removed 2026-12-05), which saved
+    /// Advanced for everyone whose Experience matched it; read by `restore_untouched_level_once`
+    /// in the desktop app.
     pub fn experience_level_marker_file(&self) -> PathBuf {
         self.state_dir.join("experience-level-advanced-migrated")
+    }
+
+    /// Written once `restore_untouched_level_once` in the desktop app has run, so someone the
+    /// 2026-11-27 step set to Advanced from untouched settings goes back to Regular only once.
+    pub fn experience_level_restore_marker_file(&self) -> PathBuf {
+        self.state_dir.join("experience-level-untouched-restored")
     }
 
     /// Written once the Cloud Boxes default step (`keep_cloud_boxes_once` in the desktop app) has

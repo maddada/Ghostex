@@ -356,7 +356,7 @@ pub struct Document {
     /// from" cards, a guest's waiting rows and chat box note; `null` while not shared. Family f.
     pub collab: Tri<Value>,
     /// A coordinator's relayed thread approval cards (`extras::relayed_approvals::project`), an
-    /// array, empty when none: drawn under each thread's report, in the Approvals pill's menu and
+    /// array, empty when none: drawn under each thread's report, in the Needs you pill's menu and
     /// on the board's Needs you row. Family f.
     pub relayed_approvals: Tri<Value>,
     /// Which card the approval the agent waits on would be, `"notice"` or `"prompt"`, while it

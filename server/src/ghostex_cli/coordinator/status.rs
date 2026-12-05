@@ -231,21 +231,12 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
             lines => format!("{lines} lines of standing instructions (status memory)"),
         }
     );
-    // The setup (setup.rs, the playbook's First turn): a new coordinator first sends the welcome,
-    // which offers the interview; until a setup is saved, its threads use its own agent and model.
-    if !crate::coordinators::has_setup_notes(&coordinator["memory"]) {
-        let offered = coordinator["memory"].as_array().is_some_and(|notes| {
-            notes.iter().any(|note| {
-                note.get("text")
-                    .and_then(Value::as_str)
-                    .or_else(|| note.as_str())
-                    .is_some_and(|text| text.trim_start().starts_with("Setup offered:"))
-            })
-        });
-        if offered || !view["threads"].as_array().is_none_or(Vec::is_empty) {
-            println!("Setup: none saved; threads use your own agent and model (`ghostex coordinator setup show`). Run the interview, `ghostex coordinator setup page`, when the user asks.");
-        } else {
-            println!("Setup: not done. On this first turn, run `ghostex coordinator setup welcome` and send what it prints, before anything else.");
+    // A new coordinator's first reply line (settings.rs `first_reply_line`, Q404).
+    let first_reply = agents::text(view, "firstReplyLine");
+    if !first_reply.is_empty() {
+        println!("First reply: start your first reply with these lines, word for word, then do what the user asked:");
+        for line in first_reply.lines() {
+            println!("  {line}");
         }
     }
     let work = read_work(view, flags);

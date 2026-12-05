@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::filters::{CARD_VIEW_FIELDS, KanbanCardStatusColors, KanbanSort, tag_options};
 use super::host::GpuiContextMenu;
-use super::model::{PRIORITY_OPTIONS, TSHIRT_OPTIONS};
+use super::model::{KanbanStartTarget, PRIORITY_OPTIONS, TSHIRT_OPTIONS};
 use crate::GhostexGpuiApp;
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
@@ -56,7 +56,14 @@ impl GhostexGpuiApp {
                 self.native_kanban_set_card_status_colors(style, cx);
                 return;
             }
-            "startWork" => self.native_kanban_start_work(&text("ticketId"), cx),
+            "startWork" => self.native_kanban_start_default(&text("ticketId"), cx),
+            "pickStartTarget" => {
+                let target = match text("target").as_str() {
+                    "coordinator" => KanbanStartTarget::Coordinator,
+                    _ => KanbanStartTarget::NewSession,
+                };
+                self.native_kanban_pick_start_target(&text("ticketId"), target, cx);
+            }
             "jumpToSession" => self.native_kanban_jump_to_session(&text("ticketId"), cx),
             "openTicket" => self.native_kanban_open_ticket(&text("ticketId"), window, cx),
             "deleteTicket" => self.native_kanban_confirm_delete(&text("ticketId"), window, cx),
@@ -245,16 +252,26 @@ impl GhostexGpuiApp {
         let state = &self.native_kanban;
         let busy = state.busy_ticket.is_some();
         let link = state.conversation.primary_link_for(ticket_id);
-        let (label, command) = match link {
-            Some(link) if link.openable => ("Go to Session", "jumpToSession"),
-            Some(_) => ("Resume Session", "jumpToSession"),
-            None => ("Start work", "startWork"),
+        let target = state.conversation.start_target;
+        let (label, icon, command) = match link {
+            Some(link) if link.openable => {
+                ("Go to Session", "titlebar/player-play.svg", "jumpToSession")
+            }
+            Some(_) => (
+                "Resume Session",
+                "titlebar/player-play.svg",
+                "jumpToSession",
+            ),
+            None => (target.label(), target.icon(), "startWork"),
         };
-        let start_disabled = busy || (link.is_none() && state.conversation.agents.is_empty());
+        let start_disabled = busy
+            || (link.is_none()
+                && target == KanbanStartTarget::NewSession
+                && state.conversation.agents.is_empty());
         GpuiContextMenu::new()
             .menu_with_icon(
                 label,
-                "titlebar/player-play.svg",
+                icon,
                 start_disabled,
                 action(json!({ "type": command, "ticketId": ticket_id })),
             )
@@ -272,5 +289,48 @@ impl GhostexGpuiApp {
                 action(json!({ "type": "deleteTicket", "ticketId": ticket_id })),
             )
             .show(position, window, cx);
+    }
+
+    /// The ticket panel's Start work arrow: the coordinator or a new session, the project's default
+    /// ticked. Picking a row sends the bead that way now and makes it the default (Q497).
+    pub(crate) fn show_native_kanban_start_target_menu(
+        &mut self,
+        ticket_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.native_kanban_focus(window, cx);
+        let state = &self.native_kanban;
+        let Some(coordinator) = state.conversation.coordinator.as_deref() else {
+            return;
+        };
+        let current = state.conversation.start_target;
+        // The coordinator's name goes on the row's dimmed second line (CDXC:ProjectBoard
+        // 2026-12-05 in context_menu.rs, `subtitle`).
+        let coordinator = coordinator.trim().to_string();
+        let row = |target: KanbanStartTarget| {
+            action(json!({
+                "type": "pickStartTarget",
+                "ticketId": ticket_id,
+                "target": target.wire(),
+            }))
+        };
+        GpuiContextMenu::new()
+            .menu_with_icon_and_check(
+                KanbanStartTarget::Coordinator.label(),
+                KanbanStartTarget::Coordinator.icon(),
+                current == KanbanStartTarget::Coordinator,
+                false,
+                row(KanbanStartTarget::Coordinator),
+            )
+            .subtitle(coordinator)
+            .menu_with_icon_and_check(
+                KanbanStartTarget::NewSession.label(),
+                KanbanStartTarget::NewSession.icon(),
+                current == KanbanStartTarget::NewSession,
+                state.conversation.agents.is_empty(),
+                row(KanbanStartTarget::NewSession),
+            )
+            .toggle_below(self.native_kanban.anchors.start_target.get(), window, cx);
     }
 }

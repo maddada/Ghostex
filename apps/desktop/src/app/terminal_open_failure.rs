@@ -50,6 +50,16 @@ pub(crate) fn terminal_open_failure_words(
             },
         };
     }
+    // CDXC:ChatImport 2026-12-05 DECISION:
+    // An imported chat whose agent no longer has its transcript gets its terminal after its first
+    // message (the user's pick "chat first"): that message hands it over to a new conversation of
+    // its agent (server/src/chat_import/continued.rs). So the refusal says to send in the chat.
+    if code == Some(RESTORE_BLOCKED_READ_ONLY_IMPORT) {
+        return TerminalOpenFailureWords {
+            title: "Send a message first",
+            message: "This imported chat continues in Ghostex once you send it a message in its chat. Its terminal opens after that.".to_string(),
+        };
+    }
     if code == Some("notFound") {
         return TerminalOpenFailureWords {
             title: "This terminal no longer exists",
@@ -64,8 +74,10 @@ pub(crate) fn terminal_open_failure_words(
             message: "Its background service didn't answer. Wait a moment and open the terminal again, or restart Ghostex.".to_string(),
         };
     }
-    let lower = message.to_ascii_lowercase();
-    if lower.contains("timed out") || lower.contains("timeout") {
+    // CDXC:AppModal 2026-12-05 WHY: only a call that really timed out gets this card: gxserver's
+    // `timeout` code, or a message saying something "timed out". Matching the word "timeout" put it
+    // on "Could not configure gxserver read timeout.", a dropped connection where nothing waited.
+    if code == Some("timeout") || message.to_ascii_lowercase().contains("timed out") {
         return TerminalOpenFailureWords {
             title: "Terminal took too long to open",
             message: "Ghostex didn't answer in time. Open the terminal again.".to_string(),
@@ -105,6 +117,11 @@ impl GhostexGpuiApp {
             if opened_by_user {
                 self.open_folder_popover_for_local_project(&key.project_id, cx);
             }
+            return;
+        }
+        // An imported chat that continues on its first message: opening it shows its chat, where
+        // that message goes, and no notice.
+        if error.code.as_deref() == Some(RESTORE_BLOCKED_READ_ONLY_IMPORT) {
             return;
         }
         let words = terminal_open_failure_words(

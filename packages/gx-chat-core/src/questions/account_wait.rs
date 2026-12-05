@@ -339,12 +339,16 @@ fn decorate_usage_warning(object: &mut Map<String, Value>, hide_account_emails: 
     let unread = |fix: &AccountFix| {
         fix.kind == "accountUse" && entry_for(fix).is_some_and(|entry| entry["why"] == "unread")
     };
-    // CDXC:AgentProviders 2026-12-03 DECISION:
-    // User, of the warning on m7-arch: it "didn't offer switching to those accounts that were
-    // signed in". A signed-in account Ghostex can't pick by itself comes first as "Switch to 70",
-    // the account panel's own switch (`accountUse`, which shows the Switching Claude account
-    // card). It switches the card's session, so it is offered only on the coordinator's own
-    // account.
+    // CDXC:AgentProviders 2026-12-05 DECISION:
+    // User, of the warning on m7-arch (2026-12-03): it "didn't offer switching to those accounts
+    // that were signed in". A signed-in account Ghostex can't pick by itself comes first as
+    // "Switch to 70", the account panel's own switch (`accountUse`, which shows the Switching
+    // Claude account card). It switches the card's session, so it is offered only on the
+    // coordinator's own account. Narrowed 2026-12-05 after the card offered an account whose
+    // last reading was already out: skip accounts out on the model you actually use. gxserver
+    // names such an account `full` by that window (server/src/accounts/limit_wait.rs), so only
+    // an account with no last reading, or one whose last reading has room, is offered here; a
+    // window of another model (Fable for an Opus session) never takes the offer away.
     let mut items: Vec<Value> = if coordinator {
         fixes
             .iter()

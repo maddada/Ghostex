@@ -69,6 +69,9 @@ pub(crate) enum GpuiAppModalKind {
     CoordinatorDetails,
     /// Send Bug / Feedback, from the More options menu (feedback_modal_lifecycle.rs).
     Feedback,
+    /// Import Chats, from the More options menu and the sidebar's import card
+    /// (import_chats_lifecycle.rs).
+    ImportChats,
     /// "Ghostex closed unexpectedly", opened by the app at the open after a crash
     /// (crash_report_modal_lifecycle.rs), never by a bridge message.
     CrashReport,
@@ -148,6 +151,7 @@ impl GpuiAppModalKind {
             "makeCoordinator" => Some(Self::MakeCoordinator),
             "coordinatorDetails" => Some(Self::CoordinatorDetails),
             "feedback" => Some(Self::Feedback),
+            "importChats" => Some(Self::ImportChats),
             "crashReport" => Some(Self::CrashReport),
             "createLinearTicket" => Some(Self::CreateLinearTicket),
             "workLinkPicker" => Some(Self::WorkLinkPicker),
@@ -208,6 +212,7 @@ impl GpuiAppModalKind {
             Self::MakeCoordinator => "makeCoordinator",
             Self::CoordinatorDetails => "coordinatorDetails",
             Self::Feedback => "feedback",
+            Self::ImportChats => "importChats",
             Self::CrashReport => "crashReport",
             Self::CreateLinearTicket => "createLinearTicket",
             Self::WorkLinkPicker => "workLinkPicker",
@@ -265,6 +270,7 @@ impl GpuiAppModalKind {
             Self::MakeCoordinator => "Ghostex Make Coordinator",
             Self::CoordinatorDetails => "Ghostex Coordinator",
             Self::Feedback => "Ghostex Send Bug / Feedback",
+            Self::ImportChats => "Ghostex Import Chats",
             Self::CrashReport => "Ghostex Crash Report",
             Self::CreateLinearTicket => "Ghostex Create Linear Ticket",
             Self::WorkLinkPicker => "Ghostex Link Session",
@@ -470,6 +476,9 @@ impl GpuiAppModalKind {
                 px(crate::app::window::FEEDBACK_MODAL_WIDTH),
                 px(crate::app::window::FEEDBACK_MODAL_INITIAL_HEIGHT),
             ),
+            // `IMPORT_CHATS_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/import_chats_modal.rs (the
+            // web build has no such window).
+            Self::ImportChats => size(px(560.0), px(660.0)),
             Self::CrashReport => size(
                 px(crate::app::window::CRASH_REPORT_MODAL_WIDTH),
                 px(crate::app::window::CRASH_REPORT_MODAL_INITIAL_HEIGHT),
@@ -616,6 +625,7 @@ impl GpuiAppModalKind {
             | Self::SnoozeUntil
             | Self::RemoteSetup
             | Self::Feedback
+            | Self::ImportChats
             | Self::NewGbot
             | Self::NewBot
             | Self::NativeModeIntro

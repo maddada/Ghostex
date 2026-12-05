@@ -832,7 +832,7 @@ fn hide_machines(plan: &mut GroupPlan, hidden: &BTreeSet<String>) {
         let Some((_, needs_you)) = hidden_ids.iter_mut().find(|(id, _)| id == machine_id) else {
             return true;
         };
-        if let Some(wait) = row.row.needs_you() {
+        if let Some(wait) = row.row.counted_needs_you() {
             if needs_you.is_none_or(|held| urgency(wait) > urgency(held)) {
                 *needs_you = Some(wait);
             }

@@ -1587,7 +1587,7 @@ pub fn closed_rows(
     if !state.transcript_view.quiet_view_on {
         return Vec::new();
     }
-    let approvals = crate::extras::relayed_approvals::project(state);
+    let approvals = crate::extras::relayed_approvals::project(state, context);
     let items = crate::transcript::rows::rows_shared(state, context);
     let inputs = Inputs {
         coordinator: coordinator(state),

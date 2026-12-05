@@ -8,6 +8,7 @@
 //! User: "i want to have a history area at the bototm of the settings voice page that lets you see all that you transcribed and be able to recover stuff you dismissed and be able to play old recordings or download them or transcribe them and get text into your clipboard. recover basically sends that voice recording to the api to get you the text basically (wasn't send because u dismissed)". The look follows Wispr Flow's history (rows grouped by day, the time on the left, actions on hover, a search field). Recordings stay until the user deletes them.
 
 use super::super::super::native_modal_kit::*;
+use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
     ButtonSize, ButtonVariant, settings_button_sized, settings_note_row, settings_text_input,
 };
@@ -574,6 +575,19 @@ impl Render for DictationHistory {
             list = list.child(self.render_row(&p, item, cx));
         }
         let more = self.items.len() > self.shown;
+        let error_card = self.error.clone().map(|error| {
+            NoticeCard::new(
+                "dictation-history-error",
+                "titlebar/alert-circle.svg",
+                "Couldn't read the dictation history",
+            )
+            .detail(Some(error))
+            .action(NoticeAction::primary(
+                "Try again",
+                bind_press(cx, |page: &mut Self, _window, cx| page.load(cx)),
+            ))
+            .render(&settings_notice_colors(&p))
+        });
         v_flex()
             .w_full()
             .gap(px(4.0))
@@ -601,14 +615,8 @@ impl Render for DictationHistory {
                         cx,
                     ))),
             )
-            .when_some(self.error.clone(), |this, error| {
-                this.child(
-                    div()
-                        .px(px(16.0))
-                        .text_size(px(12.5))
-                        .text_color(hsla(p.destructive))
-                        .child(format!("Couldn't read the dictation history: {error}")),
-                )
+            .when_some(error_card, |this, card| {
+                this.child(div().px(px(16.0)).pt(px(8.0)).child(card))
             })
             .when(
                 self.loaded && self.items.is_empty() && self.error.is_none(),

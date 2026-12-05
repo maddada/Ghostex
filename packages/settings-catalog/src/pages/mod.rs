@@ -8,6 +8,7 @@ mod beads;
 mod cloud_boxes;
 mod collab;
 mod connectors;
+mod coordinators;
 mod debugging;
 mod dictation;
 mod extensions;
@@ -35,6 +36,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         about::page(),
         actions::page(),
         accounts::page(),
+        coordinators::page(),
         autopilot::page(),
         collab::page(),
         agents::page(),

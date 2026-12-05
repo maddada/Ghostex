@@ -218,7 +218,7 @@ pub(crate) fn post_on_x_url() -> String {
 }
 
 /// The card's fill: a step off the sidebar, see-through on glass so it never sits on it as a slab.
-fn card_fill(appearance: &SidebarAppearance) -> Hsla {
+pub(super) fn card_fill(appearance: &SidebarAppearance) -> Hsla {
     match (appearance.light, appearance.glass) {
         (true, true) => gpui::white().opacity(0.6),
         (true, false) => rgb(0xffffff).into(),
@@ -227,7 +227,7 @@ fn card_fill(appearance: &SidebarAppearance) -> Hsla {
     }
 }
 
-fn card_button(
+pub(super) fn card_button(
     id: &'static str,
     label: &'static str,
     icon: Option<&'static str>,

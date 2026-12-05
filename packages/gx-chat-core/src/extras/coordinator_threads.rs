@@ -554,6 +554,7 @@ pub fn open_thread(
         return None;
     }
     panels.threads_open_request = Some(request_id);
+    panels.threads_open_terminal = false;
     let mut params = json!({
         "threadProjectId": project_id,
         "threadSessionId": session_id,
@@ -566,6 +567,19 @@ pub fn open_thread(
         method: ChatRpcMethod::OpenCoordinatorThread,
         params: Box::new(params),
     })
+}
+
+/// [`open_thread`] for a relayed card's Open terminal: the host opens the thread on its terminal
+/// (`view: "terminal"`), where an approval its chat cannot answer is typed.
+pub fn open_thread_terminal(
+    panels: &mut PanelsState,
+    project_id: &str,
+    session_id: &str,
+    request_id: u64,
+) -> Option<Effect> {
+    let effect = open_thread(panels, "", project_id, session_id, request_id)?;
+    panels.threads_open_terminal = true;
+    Some(effect)
 }
 
 /// Takes the answer to [`open_thread`]: the host's focus, or a toast when the thread could not be
@@ -589,6 +603,9 @@ pub fn settle_open(
             let server_id = text(result, "serverId");
             if !server_id.is_empty() {
                 params["serverId"] = json!(server_id);
+            }
+            if std::mem::take(&mut panels.threads_open_terminal) {
+                params["view"] = json!("terminal");
             }
             Effect::HostAction {
                 action: "openCoordinatorThread".to_string(),

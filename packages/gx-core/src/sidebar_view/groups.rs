@@ -355,10 +355,12 @@ pub(crate) fn lay_out_group_rows(
     let ordered = order_rows_for_display(
         &rows,
         settings.sort_mode,
+        settings.project_session_order,
         settings.pinned_session_order,
         settings.enable_session_parking,
         settings.group_working_sessions,
         &held,
+        crate::keys::parse_workspace_subgroup_id(storage_id).is_none(),
         now_ms,
     );
     let sessions: Vec<SessionView> = ordered
@@ -411,16 +413,17 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     let mut summary = GroupSummary::default();
     for session in sessions {
         let row = &session.row;
-        if row.activity == "working" {
+        // A worker adds only its red dot (CDXC:Coordinators 2026-12-04 in view.rs `is_worker`).
+        if row.counted_working() {
             summary.working_count += 1;
         }
-        match row.needs_you() {
+        match row.counted_needs_you() {
             Some(NeedsYou::Approval) => summary.approval_count += 1,
             Some(NeedsYou::Question) => summary.question_count += 1,
             Some(NeedsYou::Attention) => summary.attention_count += 1,
             None => {}
         }
-        if row.shows_background_work() {
+        if row.counted_background_work() {
             summary.background_work_count += 1;
         }
         let is_terminal_or_browser = row.is_browser
@@ -436,8 +439,8 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     summary
 }
 
-/// The project header tooltip: title, kind, path, git numbers, and the session and worktree
-/// counts. A bot's has no git or worktree line, because a bot is not a repo, and names its
+/// The project header tooltip: title, kind (with the repo count of a project that spans several
+/// repos), path, git numbers, and the session and worktree counts. A bot's has no git or worktree line, because a bot is not a repo, and names its
 /// gateway state, which its row's dot shows.
 fn project_title_tooltip(
     plan: &GroupPlan,
@@ -461,6 +464,12 @@ fn project_title_tooltip(
         "Worktree project"
     } else {
         "Repository project"
+    };
+    // CDXC:MultiRepo 2026-12-05 DECISION:
+    // User: "let's please not show 12 repos here, show it in the tooltip when i hover on this project instead". A project that spans several repos names its repo count on the header tooltip's kind line ("Repository project · 12 repos"); the header row no longer draws it after the name. Supersedes the 2026-11-27 count beside the name.
+    let kind = match project.repos.len() {
+        0 => kind.to_string(),
+        repos => format!("{kind} · {repos} {}", count_label(repos as i64, "repo")),
     };
     format!(
         "{}\n{kind}\n{}\n{}\n{session_count} {} · {} {}",

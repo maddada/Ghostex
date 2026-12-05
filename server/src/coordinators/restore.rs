@@ -51,6 +51,17 @@ pub fn carry_coordinator_to_restored_session(
             params![from.0, from.1, to.0, to.1, timestamp],
         )
         .map_err(sql_error)?;
+    // CDXC:Coordinators 2026-12-05 FIX: its threads on other computers come along too; they stayed
+    // on the deleted id, so a restored coordinator lost them (and its restore could not wake them).
+    transaction
+        .execute(
+            r#"
+            UPDATE coordinator_remote_threads SET coordinatorProjectId = ?3, coordinatorSessionId = ?4
+            WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
+            "#,
+            params![from.0, from.1, to.0, to.1],
+        )
+        .map_err(sql_error)?;
     if coordinator_moved > 0 {
         super::playbook::carry_guide_records(&transaction, from, to)?;
     }

@@ -31,7 +31,7 @@ pub enum SharedChatFileOpenView {
 }
 
 /// Where a file opens from Quick Access, a chat link or a terminal link
-/// (`documentFileOpenTarget`, `otherFileOpenTarget`).
+/// (`browserFileOpenTarget`, `documentFileOpenTarget`, `otherFileOpenTarget`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SharedFileOpenTarget {
     /// The Files view.
@@ -42,6 +42,9 @@ pub enum SharedFileOpenTarget {
     Editor(String),
     /// The operating system's own app for the file.
     SystemApp,
+    /// A browser: Ghostex's Browser or the computer's default browser, where Settings > Browser >
+    /// Open links in says (`browserFileOpenTarget` only).
+    Browser,
 }
 
 impl SharedFileOpenTarget {
@@ -49,6 +52,7 @@ impl SharedFileOpenTarget {
         match value.map(str::trim) {
             Some("code") => Self::Code,
             Some("system-app") => Self::SystemApp,
+            Some("browser") => Self::Browser,
             Some(id)
                 if !id.is_empty()
                     && id != "files"

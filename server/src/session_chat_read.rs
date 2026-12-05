@@ -179,7 +179,12 @@ pub(crate) fn resolve_session_chat_read_state(
         .ok()
         .flatten()
         .is_some();
-    let native_mode_switch_capable = crate::acp::channel::session_is_switch_eligible(&session);
+    // An imported chat whose agent history is gone has no agent until its first message hands it
+    // over (chat_import/continued.rs), so until then it offers no switch to Native (or Terminal).
+    let native_mode_switch_capable = !crate::chat_import::is_read_only_import(&session)
+        && crate::acp::channel::session_is_switch_eligible(&session);
+    // A continued import between its first message and the agent's first record shows its history.
+    let starting_history = crate::chat_import::continued::history_while_starting(&session);
     drop(session);
     drop(repository);
     drop(db);
@@ -204,7 +209,8 @@ pub(crate) fn resolve_session_chat_read_state(
                         transcript_agent,
                         agent_session_id.as_deref(),
                         agent_session_path.as_deref(),
-                    ),
+                    )
+                    .or(starting_history),
                 }
             }
         };
@@ -282,6 +288,8 @@ pub(crate) fn resolve_session_chat_read_state(
     crate::secret_requests::secret_requests_identity(project_id, session_id).hash(&mut hasher);
     // A Needs you to-do opening or closing too (session_needs_you/).
     crate::session_needs_you::needs_you_identity(project_id, session_id).hash(&mut hasher);
+    // Autopilot's line on the waiting card and its "Autopilot did" rows (autopilot/card.rs).
+    crate::autopilot::card::identity(project_id, session_id).hash(&mut hasher);
     /*
     CDXC:AgentScreenDetection 2026-08-22:
     The progress row DOES hash its numbers, unlike the notice above. A notice
@@ -485,11 +493,17 @@ pub(crate) async fn handle_read_session_chat_http(
         .and_then(Value::as_str)
         .map(str::to_string);
 
-    let mut resolution =
-        match resolve_session_chat_read_state(state, &project_id, &session_id, None) {
-            Ok(resolution) => resolution,
-            Err(error) => return domain_error_response(endpoint_path, request_id, error),
-        };
+    // CDXC:SessionChat 2026-12-05 WHY:
+    // The session's rows are read off the async threads (`blocking_section`), here, in the long
+    // poll below and for `current_working`: SQLite waits up to seconds on a locked database, and
+    // after a restart every open chat reads at once, which with a slow Git read beside it left
+    // gxserver answering nothing for 30 s and more on a MacBook short on memory (2026-12-05).
+    let mut resolution = match crate::server::blocking_section(|| {
+        resolve_session_chat_read_state(state, &project_id, &session_id, None)
+    }) {
+        Ok(resolution) => resolution,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
     // CDXC:SessionChat 2026-09-16 WHY:
     // A live read collapses older turns (see `collapse_snapshot_messages`); `historyMode: "detail"` without a cursor keeps the verbatim tail for the CLI and agents that read a transcript's rows.
     let history_mode = params.get("historyMode").and_then(Value::as_str);
@@ -581,12 +595,14 @@ pub(crate) async fn handle_read_session_chat_http(
             while resolution.fingerprint == last_fingerprint && std::time::Instant::now() < deadline
             {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                resolution = match resolve_session_chat_read_state(
-                    state,
-                    &project_id,
-                    &session_id,
-                    Some(&resolution),
-                ) {
+                resolution = match crate::server::blocking_section(|| {
+                    resolve_session_chat_read_state(
+                        state,
+                        &project_id,
+                        &session_id,
+                        Some(&resolution),
+                    )
+                }) {
                     Ok(resolution) => resolution,
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 };
@@ -997,12 +1013,14 @@ pub(crate) async fn handle_read_session_chat_http(
                 cached
             }
         };
-        let current_working = open_gxserver_database(&state.paths).ok().and_then(|db| {
-            DomainRepository::new(&db, state.metadata.server_id.as_str())
-                .get_session(&project_id, &session_id)
-                .ok()
-                .flatten()
-                .map(|session| session_chat_hook_working(&session))
+        let current_working = crate::server::blocking_section(|| {
+            open_gxserver_database(&state.paths).ok().and_then(|db| {
+                DomainRepository::new(&db, state.metadata.server_id.as_str())
+                    .get_session(&project_id, &session_id)
+                    .ok()
+                    .flatten()
+                    .map(|session| session_chat_hook_working(&session))
+            })
         });
         if let Some(current_working) = current_working {
             working = current_working;

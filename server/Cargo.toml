@@ -123,3 +123,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_WindowsProgramming",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[patch.crates-io]
+# The chat's Markdown parser with its crash fixes (.dependencies/markdown-rs/GHOSTEX-PATCH.md).
+markdown = { path = "../.dependencies/markdown-rs" }
