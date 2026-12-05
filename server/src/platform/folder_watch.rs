@@ -42,7 +42,13 @@ pub(crate) struct ChangeGatedCache<V> {
     entries: Mutex<HashMap<String, Entry<V>>>,
     /// Keys whose watch one thread is starting now (`WatchClaim`).
     starting: Mutex<HashSet<String>>,
+    /// Which reads the cache serves, for the watch start log line (`log_watch_start`).
+    kind: &'static str,
 }
+
+/// The longest a read waits for its folder's watch to start before it reads without keeping its
+/// answer (`WatchClaim::start_within`, and `start_watch` in project_git_state/diff_stats_cache.rs).
+pub(crate) const MAX_WATCH_START_WAIT: Duration = Duration::from_secs(2);
 
 struct Entry<V> {
     watch: Option<FolderWatch>,
@@ -89,6 +95,8 @@ pub(crate) struct WatchClaim<'a, V> {
     key: String,
     project: PathBuf,
     git: GitFolders,
+    /// The project the watch is for, when the reader knows it (the log line only).
+    project_id: Option<String>,
 }
 
 /// How long the answer for a folder in no repository is kept (macOS).
@@ -107,18 +115,28 @@ const WATCH_SETTLE: Duration = Duration::from_millis(500);
 
 impl<V: Clone + Send + 'static> ChangeGatedCache<V> {
     pub(crate) fn new() -> Self {
+        Self::named("unnamed")
+    }
+
+    /// A cache whose watch starts are logged as `kind`'s (`log_watch_start`).
+    pub(crate) fn named(kind: &'static str) -> Self {
         Self {
             entries: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashSet::new()),
+            kind,
         }
     }
 
-    /// `look` for a caller that may block: a watch this caller is to start is started here.
-    pub(crate) fn lookup(&self, key: &str, project: &Path, git: GitFolders) -> Lookup<V> {
+    /// `look` for a caller on a blocking thread: a watch this caller is to start is started on a
+    /// thread of its own and waited for at most `MAX_WATCH_START_WAIT`.
+    ///
+    /// CDXC:Git 2026-12-05 WHY:
+    /// The session reads (`/api/readSessionWhere`, the session details' changes and the background session Git status) started a missing watch right here and waited for the whole start: on a MacBook short on memory a read sat 11.7 s, and 90 s when the system's file-event service was slow (Mac check of 892d11221). They now wait as long as the project Git reads do; past that the read runs git without keeping its answer, and the start goes on to serve later reads.
+    pub(crate) fn lookup(&'static self, key: &str, project: &Path, git: GitFolders) -> Lookup<V> {
         match self.look(key, project, git) {
             Look::Kept(answer) => Lookup::Kept(answer),
             Look::Read(ticket) => Lookup::Read(Some(ticket)),
-            Look::Start(claim) => Lookup::Read(claim.start()),
+            Look::Start(claim) => Lookup::Read(claim.start_within(MAX_WATCH_START_WAIT)),
             Look::Starting => Lookup::Read(None),
         }
     }
@@ -196,6 +214,7 @@ impl<V: Clone + Send + 'static> ChangeGatedCache<V> {
             key: key.to_string(),
             project: project.to_path_buf(),
             git,
+            project_id: None,
         })
     }
 
@@ -234,7 +253,15 @@ impl<V> WatchClaim<'_, V> {
     /// Starts the watch (this blocks) and puts it in the cache, when the slot is still empty. The
     /// ticket is for a read that starts after this returns.
     pub(crate) fn start(self) -> Option<ReadTicket> {
-        let started = new_entry(&self.project, self.git, Instant::now());
+        let began = Instant::now();
+        let started = new_entry(&self.project, self.git, began);
+        log_watch_start(
+            self.cache.kind,
+            self.project_id.as_deref(),
+            &self.key,
+            started.watch.is_some(),
+            began.elapsed(),
+        );
         let ticket = ReadTicket(started.serial);
         let unused = {
             let mut entries = self.cache.entries.lock().ok()?;
@@ -254,6 +281,68 @@ impl<V> WatchClaim<'_, V> {
             None => Some(ticket),
         }
     }
+}
+
+impl<V> WatchClaim<'_, V> {
+    /// Names the project the watch is for, in its start's log line.
+    pub(crate) fn for_project(mut self, project_id: Option<&str>) -> Self {
+        self.project_id = project_id.map(str::to_string);
+        self
+    }
+}
+
+impl<V: Send + 'static> WatchClaim<'static, V> {
+    /// `start` on a thread of its own, waited for at most `wait`: the ticket, or `None` when it
+    /// did not finish in time (it goes on there, holding the claim) or no thread could start.
+    pub(crate) fn start_within(self, wait: Duration) -> Option<ReadTicket> {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("folder-watch-start".to_string())
+            .spawn(move || {
+                let _ = sender.send(self.start());
+            })
+            .ok()?;
+        receiver.recv_timeout(wait).ok().flatten()
+    }
+}
+
+/// One line per watch start: which reads, the project when known (else a short hash of the
+/// folder, as logs carry no paths), how long it took and whether it outran `MAX_WATCH_START_WAIT`,
+/// so the read that waited for it gave up. A start that outran it is a warning, kept whatever the
+/// diagnostics switches say; the others are written while Server requests logging is on.
+fn log_watch_start(kind: &str, project_id: Option<&str>, key: &str, watched: bool, took: Duration) {
+    use crate::logging::{DiagnosticLogScenario, GxserverLogInput, GxserverLogger, LogLevel};
+    use std::hash::{Hash, Hasher};
+    static LOGGER: std::sync::OnceLock<GxserverLogger> = std::sync::OnceLock::new();
+    let logger = LOGGER.get_or_init(|| GxserverLogger::new(crate::paths::get_gxserver_paths(None)));
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.split('\n').next().unwrap_or(key).hash(&mut hasher);
+    let timed_out = took >= MAX_WATCH_START_WAIT;
+    let input = GxserverLogInput {
+        level: if timed_out {
+            LogLevel::Warn
+        } else {
+            LogLevel::Info
+        },
+        event: "folderWatch.start".to_string(),
+        server_id: None,
+        request_id: None,
+        client: None,
+        duration_ms: Some(took.as_millis()),
+        error: None,
+        details: Some(serde_json::json!({
+            "cache": kind,
+            "projectId": project_id,
+            "folder": format!("{:08x}", hasher.finish() as u32),
+            "watched": watched,
+            "timedOut": timed_out,
+        })),
+    };
+    let _ = if timed_out {
+        logger.log(input)
+    } else {
+        logger.log_routine(DiagnosticLogScenario::FolderWatchStarts, input)
+    };
 }
 
 impl<V> Drop for WatchClaim<'_, V> {
@@ -541,7 +630,13 @@ mod tests {
 
     impl<V: Clone + Send + 'static> Unchanged<V> for ChangeGatedCache<V> {
         fn unchanged(&self, key: &str, project: &Path, git: GitFolders) -> Option<V> {
-            match self.lookup(key, project, git) {
+            let looked = match self.look(key, project, git) {
+                Look::Kept(answer) => Lookup::Kept(answer),
+                Look::Read(ticket) => Lookup::Read(Some(ticket)),
+                Look::Start(claim) => Lookup::Read(claim.start()),
+                Look::Starting => Lookup::Read(None),
+            };
+            match looked {
                 Lookup::Kept(answer) => Some(answer),
                 Lookup::Read(ticket) => {
                     if let Some(ticket) = ticket {

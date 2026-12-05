@@ -22,6 +22,7 @@ where
 {
     static CACHE: Cache<Value> = new_cache();
     read_change_gated(
+        "projectDiffStats",
         &CACHE,
         projects,
         &count_untracked_when_clean.to_string(),
@@ -41,7 +42,7 @@ where
     Fut: Future<Output = Result<Option<Value>, TypedOperationError>>,
 {
     static CACHE: Cache<Option<Value>> = new_cache();
-    read_change_gated(&CACHE, projects, "", true, read).await
+    read_change_gated("projectGitState", &CACHE, projects, "", true, read).await
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -62,6 +63,7 @@ const fn new_cache<V>() -> Cache<V> {
 /// read every time.
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
 async fn read_change_gated<V, F, Fut>(
+    kind: &'static str,
     cache: &'static Cache<V>,
     projects: &[Value],
     key: &str,
@@ -81,7 +83,12 @@ where
             .and_then(|project| project.get("path"))
             .and_then(Value::as_str);
         if let Some(path) = path {
-            let cache: &'static ChangeGatedCache<V> = cache.get_or_init(ChangeGatedCache::new);
+            let cache: &'static ChangeGatedCache<V> =
+                cache.get_or_init(|| ChangeGatedCache::named(kind));
+            let project_id = projects
+                .first()
+                .and_then(|project| project.get("projectId"))
+                .and_then(Value::as_str);
             let key = format!("{path}\n{key}");
             let folders = if shared_refs {
                 GitFolders::WithSharedRefs
@@ -103,7 +110,7 @@ where
             let ticket = match cache.look(&key, std::path::Path::new(path), folders) {
                 Look::Kept(answer) => return Ok(answer),
                 Look::Read(ticket) => Some(ticket),
-                Look::Start(claim) => start_watch(claim).await,
+                Look::Start(claim) => start_watch(claim.for_project(project_id)).await,
                 Look::Starting => None,
             };
             let Some(ticket) = ticket else {
@@ -173,10 +180,6 @@ where
     read.await
 }
 
-/// The longest a request waits for its project's folder watch to start (`start_watch`).
-#[cfg(any(windows, target_os = "macos"))]
-const MAX_WATCH_START_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-
 /// Starts the project's folder watch on a blocking thread and waits at most
 /// `MAX_WATCH_START_WAIT`: the ticket for a read that keeps its answer, or `None` when the watch
 /// was not started in time (it goes on there, holding the claim, and serves later reads).
@@ -195,7 +198,7 @@ async fn start_watch<V: Clone + Send + 'static>(
     claim: crate::platform::folder_watch::WatchClaim<'static, V>,
 ) -> Option<crate::platform::folder_watch::ReadTicket> {
     let start = tokio::task::spawn_blocking(move || claim.start());
-    tokio::time::timeout(MAX_WATCH_START_WAIT, start)
+    tokio::time::timeout(crate::platform::folder_watch::MAX_WATCH_START_WAIT, start)
         .await
         .ok()
         .and_then(Result::ok)
