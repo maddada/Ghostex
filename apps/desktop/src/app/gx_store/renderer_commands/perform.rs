@@ -175,7 +175,9 @@ impl GhostexGpuiApp {
                 viewer_url,
             } => match self.open_remote_screen_window(machine_id, viewer_url, cx) {
                 Ok(()) => Ok(json!({ "accepted": true, "action": action, "ok": true })),
-                Err(error) => Ok(json!({ "accepted": false, "action": action, "ok": false, "error": error })),
+                Err(error) => {
+                    Ok(json!({ "accepted": false, "action": action, "ok": false, "error": error }))
+                }
             },
             RendererVerb::ReadFocusedSession => {
                 // This computer's sessions in `focused`/`onScreen`; a connected machine's go in
