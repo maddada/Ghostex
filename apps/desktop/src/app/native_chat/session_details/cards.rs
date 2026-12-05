@@ -37,6 +37,8 @@ const COMPACT_HEIGHT: f32 = 6.0 + 24.0;
 const MESSAGES_KEY: &str = "session-details:context:messages";
 const SKILLS_ALL_KEY: &str = "session-details:skills:all";
 const BACKGROUND_FINISHED_KEY: &str = "session-details:background:finished";
+/// What every one of the panel's disclosure keys starts with.
+pub(super) const CARD_KEY_PREFIX: &str = "session-details:";
 
 fn card_key(id: &str) -> String {
     format!("session-details:{id}")
@@ -693,6 +695,9 @@ impl NativeChatView {
             };
             self.disclosure_body_motion(&key, motion, 0.0, body)
         });
+        let keep_at_top = (self.session_details.to_card == Some(id.as_str())
+            && self.session_details.to_card_since.is_some())
+        .then(|| self.keep_card_at_top(s));
         div()
             .id(SharedString::from(format!("session-details-card-{id}")))
             .role(gpui::Role::Group)
@@ -711,7 +716,42 @@ impl NativeChatView {
             .children(summary)
             .children(body)
             .children(compact)
+            .children(keep_at_top)
             .into_any_element()
+    }
+
+    /// Drawn inside the card a jump keeps at the panel's top (mod.rs,
+    /// `scroll_session_details_to_card`): where the card is painted, it moves the panel's scroll
+    /// to put the card one card gap under the top and asks for the next frame only while it is
+    /// not there yet. Once it is there (or the panel can scroll no further) and the jump may
+    /// settle, it marks the jump done.
+    fn keep_card_at_top(&self, scale: f32) -> AnyElement {
+        let handle = if self.session_details.docked {
+            self.session_details.scroll.clone()
+        } else {
+            self.session_details.menu_scroll.clone()
+        };
+        let done = self.session_details.to_card_done.clone();
+        let may_settle = self.session_details_jump_may_settle();
+        let gap = px(CARD_GAP * scale);
+        gpui::canvas(
+            move |bounds, window, _| {
+                let delta = bounds.top() - handle.bounds().top() - gap;
+                let offset = handle.offset();
+                let wanted = (offset.y - delta).min(px(0.0)).max(-handle.max_offset().y);
+                if (wanted - offset.y).abs() > px(0.5) {
+                    handle.set_offset(gpui::point(offset.x, wanted));
+                    window.request_animation_frame();
+                } else if may_settle && !done.replace(true) {
+                    // One more draw lets the view end the jump.
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
     }
 
     /// The title folds the card; the trailing bit is the section's own (a count, Manage, refresh).
