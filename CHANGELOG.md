@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🧭 Coordinators
+
+- **Shorter built-in rules for coordinator threads:** threads start with trimmed reporting and handover rules (dropping the retired Parked marker) while keeping every rule intact.
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.
