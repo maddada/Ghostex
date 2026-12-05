@@ -1327,13 +1327,15 @@ impl SettingsStore {
     }
 
     /// Whether page `tab` shows its Power User Flags section: on Experience > Advanced, or while
-    /// one of its flags differs from its default (CDXC:Settings 2026-11-27 in the settings
-    /// catalog's power_user_flags.rs).
+    /// one of its flags this platform shows differs from its default (CDXC:Settings 2026-12-05 in
+    /// the settings catalog's power_user_flags.rs).
     pub(crate) fn power_user_flags_shown(&self, tab: SettingsTabId) -> bool {
         ghostex_settings_catalog::power_user_flags::page_shown(
             tab.id(),
             self.power_user_flags_on(),
+            ghostex_settings_catalog::Platform::current(),
             &|key| self.is_modified(key),
+            &|key| Some(self.string(key)),
         )
     }
 
@@ -1341,7 +1343,9 @@ impl SettingsStore {
     pub(crate) fn hidden_power_user_flags(&self) -> Vec<&'static str> {
         ghostex_settings_catalog::power_user_flags::hidden_keys(
             self.power_user_flags_on(),
+            ghostex_settings_catalog::Platform::current(),
             &|key| self.is_modified(key),
+            &|key| Some(self.string(key)),
         )
     }
 
