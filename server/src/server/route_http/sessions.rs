@@ -1124,6 +1124,12 @@ pub(super) async fn route_sessions_http(
             )
             .await
         }
+        chat_import_http::SCAN_IMPORTABLE_CHATS
+        | chat_import_http::START_CHAT_IMPORT
+        | chat_import_http::READ_CHAT_IMPORT_PROGRESS => {
+            chat_import_http::handle_chat_import_http(&state, endpoint.path, request_id, body_json)
+                .await
+        }
         "/api/restorePreviousSession" => {
             previous_session_restore_http::handle_restore_previous_session_http(
                 &state,

@@ -550,11 +550,82 @@ pub(crate) mod window {
     }
 }
 
+/// gxserver's calls (app/gx_store): the demo has no gxserver. Only the onboarding's Import step
+/// asks, and gets the made-up count its drawing shows (24 Claude Code chats in 8 projects, 8 T3
+/// Code chats in 5); every other call goes unanswered.
+pub(crate) mod gx_store {
+    pub(crate) struct GxRpcError {
+        pub(crate) message: String,
+    }
+
+    pub(crate) async fn gx_rpc(
+        _machine_id: Option<&str>,
+        path: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, GxRpcError> {
+        if path != "/api/scanImportableChats" {
+            return Err(GxRpcError {
+                message: format!("{path}: the demo has no gxserver"),
+            });
+        }
+        let asked = |id: &str| {
+            params["sources"]
+                .as_array()
+                .is_some_and(|sources| sources.iter().any(|source| source == id))
+        };
+        let (claude, t3) = (asked("claudeCode"), asked("t3Code"));
+        let chats = if claude { 24 } else { 0 } + if t3 { 8 } else { 0 };
+        let projects = if claude && t3 {
+            10
+        } else if claude {
+            8
+        } else if t3 {
+            5
+        } else {
+            0
+        };
+        Ok(serde_json::json!({
+            "allowed": true,
+            "detected": true,
+            "chats": chats,
+            "projects": (0..projects).map(|index| serde_json::json!({ "key": index })).collect::<Vec<_>>(),
+            "sources": [
+                { "id": "claudeCode", "detected": claude },
+                { "id": "t3Code", "detected": t3 },
+            ],
+        }))
+    }
+
+    /// Settings > General's language download line (app/gx_store/language_files.rs): the demo
+    /// downloads no language files, so the line never shows.
+    pub(crate) mod language_files {
+        pub(crate) enum LanguageFileStatus {
+            Failed,
+        }
+
+        pub(crate) fn status() -> Option<LanguageFileStatus> {
+            None
+        }
+
+        pub(crate) fn status_text(_status: &LanguageFileStatus) -> String {
+            String::new()
+        }
+
+        pub(crate) fn try_again() {}
+    }
+}
+
 /// The sidebar items Settings reads (app/native_sidebar): the Ask Ghostex AI flower icon
 /// (Settings > Extensions) and the 4pt corner dot an account with an issue wears (Settings >
 /// Accounts). The demo already compiles the chief row's own file, so that one is the app's.
 pub(crate) mod native_sidebar {
     pub(crate) use crate::chief_row_view;
+
+    /// The import card's note that an import ran (app/native_sidebar/import_card.rs), which the
+    /// onboarding's Import step sends; the demo has no sidebar card to hide.
+    pub(crate) mod import_card {
+        pub(crate) fn note_imported() {}
+    }
 
     pub(crate) mod status {
         use gpui::{Hsla, ParentElement as _, SharedString, Styled as _, div, px};

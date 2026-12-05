@@ -1190,9 +1190,9 @@ Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
 Top chrome holds tag filters, Spaces, and the sidebar's menu (More Options, the
 three-lines button at the top of the sidebar): Sort & Filter and Collapse All;
 then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
-Connect a Computer and Keep Awake (while it is switched on); then, between lines,
-Join Discord and Send Bug / Feedback; then two submenus: Tools (Import Sessions,
-Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
+Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (while it is
+switched on); then, between lines, Join Discord and Send Bug / Feedback; then two
+submenus: Tools (Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
 for Updates, Restart Ghostex and the Quit rows); and Settings as the last row
 (there is no Settings gear at the bottom of the sidebar). Add Project is
 the folder button right of Search; it is the menu's first row only while the
@@ -2016,8 +2016,8 @@ first, and repeats send only turns added since the last Bring back:
   same thing, and Settings is the sidebar menu's last row
   (Cmd+, opens it too).
   The Search button at the top of the sidebar opens Quick Access > Sessions,
-  which lists past conversations from every agent CLI with resume and fork;
-  Import Sessions (Tools in the sidebar's menu) opens it on External. History in a project's menu (its ⋯ button or a
+  which lists past conversations from every agent CLI with resume and fork,
+  with the ones from outside Ghostex on its External tab. History in a project's menu (its ⋯ button or a
   right-click on the project) opens Quick Access > Sessions with that project
   selected and Closed active, ready to search sessions you closed. Enter or a
   click on a closed session brings it back and keeps Quick Access open, so you
@@ -2045,6 +2045,52 @@ first, and repeats send only turns added since the last Bring back:
   and replies there do not reach the chat app. Other chat apps, cron, empty
   sessions, Discord threads only bots wrote in, and scripted one-shot runs
   (`hermes chat -q`) are left out.
+- Import Chats brings chats from Claude Code (the CLI and the Claude desktop
+  app's Code tab) and T3 Code into the sidebar, each inside its project folder
+  as a sleeping chat with its original title and date. In the desktop app it is
+  Import Chats... in the sidebar's menu (More Options, the three-lines button):
+  one window lists each app with its new chats and the ones already in Ghostex,
+  a date range (Last 7 days, Last 30 days, All time), Skip duplicates, Active
+  folders and the projects to bring in, then imports with live progress.
+  Onboarding offers the same as its Import chats step (right after Agents, only
+  when one of those apps has chats on this computer), and while you have fewer
+  than three chats a "Bring your chats over" card under Add Project offers it
+  until you import or dismiss it. Imported chats sit in their project like any
+  other chat, with no tag. On the phone, Import from computer in the ☰ menu (after
+  Recent Projects, while a computer is picked) runs the same import on that
+  computer with these defaults (last 30 days, folders that still exist, new
+  chats only): it lists each app's new chats, imports them with live progress,
+  and asks to update Ghostex on a computer whose Ghostex has no Import Chats
+  yet; imported chats show in the phone's list like any other. Opening one resumes it
+  with the agent it was made with (`claude --resume <id>`, or `codex resume
+  <id>` for a T3 Code Codex chat), in Native chat when that is on. A chat whose
+  agent transcript is gone (a T3 Code thread whose Claude or Codex history was
+  cleaned up) shows its messages and pictures in its chat like any other and
+  continues when you send it a message: Ghostex writes the old chat as a
+  handover and hands it, with your message, to a new conversation of the same
+  agent in the same chat (same title, same place). The chat reads as one: the
+  old messages, a line "Imported from <app>. Continuing it here in Ghostex.",
+  then the new ones. Its terminal opens after that first message. Chats whose
+  project folder no longer exists are left out unless you include them, and
+  then come in as read-only history (sending to one says its folder no longer
+  exists). Only local Claude desktop app sessions are listed: cloud
+  sessions live only on Anthropic's servers, and Cowork sessions are not
+  imported. Subagent side-threads and T3 Code chats with other agents (such as
+  Cursor) are skipped. A chat is never imported twice: running the import again
+  lists only chats that are new since, and a chat already in Ghostex (one you
+  started here, or found through Quick Access) is counted as already there.
+  It reads `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`), the Claude desktop
+  app's `claude-code-sessions` folder (`~/Library/Application Support/Claude`
+  on macOS, `%APPDATA%\Claude` or the Microsoft Store app's
+  `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude` on
+  Windows, `~/.config/Claude` on Linux) and T3 Code's `~/.t3/userdata` (or
+  `T3CODE_HOME`), and changes none of them. It needs Read chats from outside
+  Ghostex on (Settings > Accounts). From a terminal, `ghostex import-chats
+  [scan]` lists what it would import, `ghostex import-chats run` imports it and
+  `ghostex import-chats progress` shows the last import; `--range 7d|30d|all`
+  (default 30d), `--source claudeCode|claudeDesktop|t3Code`, `--project
+  <folder>`, `--include-missing-folders` and `--no-skip-duplicates` (refresh
+  titles and read-only copies) narrow or widen it, and `--json` prints JSON.
 - The Sessions search also finds a chat by what was said in it: type words from
   a chat (yours or the agent's) in Quick Access > Sessions, and every open or
   closed chat whose title or messages contain all the words is listed in one
@@ -2262,6 +2308,9 @@ On the computer, Ghostex saves pasted images at up to 32 MiB; it converts BMP
 and TIFF to PNG and reduces very large pictures when needed. OpenCode reduces large
 images further when sending them to its service. If an image still cannot fit,
 the chat box shows its size and the limit.
+A picture pasted straight into Claude Code outside Ghostex (as in a chat brought
+in with Import Chats...) shows in its message the same way as one pasted in
+Ghostex: Ghostex keeps one copy of it on this computer and shows its thumbnail.
 Press Enter while a pasted, dropped or attached picture is still being saved and
 the message is sent at once: it moves into the chat with a loading tile where the
 picture will be, and goes to the agent the moment the picture is in. When saving
@@ -4068,8 +4117,8 @@ copy they have), and hides your Claude and Codex
 accounts (Cursor, Copilot and Antigravity stay); the rest of Ghostex keeps working, and Allow
 on the same row turns them back on. Until you choose, Ghostex reads them as
 before. **Read chats from outside
-Ghostex** (on by default) lets Search by Prompt, Import Sessions (Quick Access >
-Sessions > External), session search and the Last 30 days chart also use the
+Ghostex** (on by default) lets Search by Prompt, Import Chats, Quick Access >
+Sessions > External, session search and the Last 30 days chart also use the
 chats you had outside Ghostex. Turned off, they use only chats started in
 Ghostex, and chats imported earlier are hidden. Both reach your other computers
 on this version, even with Settings > Sync off, and both keep your choice when you reset all

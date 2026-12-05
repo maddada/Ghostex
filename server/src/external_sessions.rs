@@ -28,15 +28,17 @@ use scan_cache::ScanCache;
 #[cfg(test)]
 mod tests;
 
+/// An outside conversation found on disk. Import Chats (crate::chat_import) reads the Claude Code
+/// ones through [`scan_claude_conversations`], so both share one reader and one scan cache.
 #[derive(Deserialize, Serialize)]
-struct Conversation {
-    agent: String,
-    id: String,
-    cwd: String,
-    title: String,
-    path: PathBuf,
-    agent_home: PathBuf,
-    updated: String,
+pub(crate) struct Conversation {
+    pub(crate) agent: String,
+    pub(crate) id: String,
+    pub(crate) cwd: String,
+    pub(crate) title: String,
+    pub(crate) path: PathBuf,
+    pub(crate) agent_home: PathBuf,
+    pub(crate) updated: String,
 }
 
 fn error(error: impl std::fmt::Display) -> DomainStateError {
@@ -289,19 +291,51 @@ fn directories(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Claude Code's own folders for `home`: `~/.claude`, every `~/.claude-profiles/*`, and
+/// `CLAUDE_CONFIG_DIR` when `use_environment`.
+fn claude_roots(home: &Path, use_environment: bool) -> Vec<PathBuf> {
+    let mut roots = vec![ghostex_paths::agent_homes::claude_default_home(home)];
+    roots.extend(directories(&home.join(".claude-profiles")));
+    if use_environment {
+        if let Some(root) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+            roots.push(root.into());
+        }
+    }
+    roots
+}
+
+/// Every top-level Claude Code conversation under `home`'s Claude folders (subagent side-threads
+/// and Ghostex's own background jobs left out), read through the discovery scan cache.
+pub(crate) fn scan_claude_conversations(
+    db: &Connection,
+    home: &Path,
+    use_environment: bool,
+) -> Result<Vec<Conversation>, DomainStateError> {
+    let mut cache = ScanCache::load(db)?;
+    let mut conversations = HashMap::new();
+    let mut visited = HashSet::new();
+    scan_roots(
+        "claude",
+        claude_roots(home, use_environment),
+        &mut cache,
+        &mut conversations,
+        &mut visited,
+    )?;
+    cache.save(db)?;
+    Ok(conversations.into_values().flatten().collect())
+}
+
+type ScannedConversations = HashMap<(&'static str, String), Option<Conversation>>;
+
 fn scan(
     home: &Path,
     use_environment: bool,
     cache: &mut ScanCache,
 ) -> Result<Vec<Conversation>, DomainStateError> {
-    let mut claude_roots = vec![ghostex_paths::agent_homes::claude_default_home(home)];
-    claude_roots.extend(directories(&home.join(".claude-profiles")));
+    let claude_roots = claude_roots(home, use_environment);
     let mut codex_roots = vec![ghostex_paths::agent_homes::codex_default_home(home)];
     codex_roots.extend(directories(&home.join(".codex-profiles")));
     if use_environment {
-        if let Some(root) = std::env::var_os("CLAUDE_CONFIG_DIR") {
-            claude_roots.push(root.into());
-        }
         if let Some(root) = std::env::var_os("CODEX_HOME") {
             codex_roots.push(root.into());
         }
@@ -309,57 +343,7 @@ fn scan(
     let mut conversations = HashMap::new();
     let mut visited = HashSet::new();
     for (agent, roots) in [("claude", claude_roots), ("codex", codex_roots)] {
-        for root in roots {
-            let Ok(root) = fs::canonicalize(root) else {
-                continue;
-            };
-            if !visited.insert((agent, root.clone())) {
-                continue;
-            }
-            let mut files = Vec::new();
-            let mut titles = HashMap::new();
-            if agent == "codex" {
-                let index = root.join("session_index.jsonl");
-                titles = cache
-                    .read(&index, || read_codex_titles(&index))?
-                    .unwrap_or_default();
-            }
-            if agent == "claude" {
-                for base in ["projects", "projects2"] {
-                    for project in directories(&root.join(base)) {
-                        collect_files(&project, 0, &mut files);
-                    }
-                }
-            } else {
-                collect_files(&root.join("sessions"), 3, &mut files);
-                collect_files(&root.join("archived_sessions"), 3, &mut files);
-            }
-            for path in files {
-                if let Some(mut conversation) = cache.read(&path, || {
-                    read_conversation(agent, path.clone(), root.clone())
-                })? {
-                    if is_ghostex_job_prompt(&conversation.title) {
-                        continue;
-                    }
-                    if let Some(title) = titles
-                        .get(&conversation.id)
-                        .filter(|title| !title.trim().is_empty())
-                    {
-                        conversation.title = title.chars().take(180).collect();
-                    }
-                    let key = (agent, conversation.id.clone());
-                    let entry = conversations
-                        .entry(key)
-                        .or_insert_with(|| None::<Conversation>);
-                    if entry
-                        .as_ref()
-                        .is_none_or(|previous| previous.updated < conversation.updated)
-                    {
-                        *entry = Some(conversation);
-                    }
-                }
-            }
-        }
+        scan_roots(agent, roots, cache, &mut conversations, &mut visited)?;
     }
     let mut result: Vec<_> = conversations.into_values().flatten().collect();
     result.extend(
@@ -372,6 +356,67 @@ fn scan(
         result.extend(opencode::read_opencode_conversations(home));
     }
     Ok(result)
+}
+
+fn scan_roots(
+    agent: &'static str,
+    roots: Vec<PathBuf>,
+    cache: &mut ScanCache,
+    conversations: &mut ScannedConversations,
+    visited: &mut HashSet<(&'static str, PathBuf)>,
+) -> Result<(), DomainStateError> {
+    for root in roots {
+        let Ok(root) = fs::canonicalize(root) else {
+            continue;
+        };
+        if !visited.insert((agent, root.clone())) {
+            continue;
+        }
+        let mut files = Vec::new();
+        let mut titles = HashMap::new();
+        if agent == "codex" {
+            let index = root.join("session_index.jsonl");
+            titles = cache
+                .read(&index, || read_codex_titles(&index))?
+                .unwrap_or_default();
+        }
+        if agent == "claude" {
+            for base in ["projects", "projects2"] {
+                for project in directories(&root.join(base)) {
+                    collect_files(&project, 0, &mut files);
+                }
+            }
+        } else {
+            collect_files(&root.join("sessions"), 3, &mut files);
+            collect_files(&root.join("archived_sessions"), 3, &mut files);
+        }
+        for path in files {
+            if let Some(mut conversation) = cache.read(&path, || {
+                read_conversation(agent, path.clone(), root.clone())
+            })? {
+                if is_ghostex_job_prompt(&conversation.title) {
+                    continue;
+                }
+                if let Some(title) = titles
+                    .get(&conversation.id)
+                    .filter(|title| !title.trim().is_empty())
+                {
+                    conversation.title = title.chars().take(180).collect();
+                }
+                let key = (agent, conversation.id.clone());
+                let entry = conversations
+                    .entry(key)
+                    .or_insert_with(|| None::<Conversation>);
+                if entry
+                    .as_ref()
+                    .is_none_or(|previous| previous.updated < conversation.updated)
+                {
+                    *entry = Some(conversation);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_codex_titles(path: &Path) -> io::Result<Option<HashMap<String, String>>> {

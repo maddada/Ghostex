@@ -1356,6 +1356,16 @@ pub(crate) async fn switch_to_cli(
         if let Some(reason) = super::antigravity_profile::terminal_refusal(&session) {
             return Ok(Some(reason.to_string()));
         }
+        // CDXC:ChatImport 2026-12-05: an imported chat whose history is gone is presented as a
+        // Native chat so it opens on its chat (the user's pick "chat first"), which makes the
+        // phone offer Switch to Terminal-based on it. It has no agent to switch until its first
+        // message hands it over (chat_import/continued.rs), so the switch says so.
+        if crate::chat_import::is_read_only_import(&session) {
+            return Ok(Some(
+                "This imported chat continues here once you send it a message in its chat. Its terminal opens after that."
+                    .to_string(),
+            ));
+        }
         Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
             &paths, &session,
         ))

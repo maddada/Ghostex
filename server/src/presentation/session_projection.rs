@@ -376,7 +376,10 @@ pub(crate) fn project_presentation_session(
     {
         output.insert("cloudBox".to_string(), cloud_box);
     }
-    if crate::acp::session_is_non_cli(session) {
+    // CDXC:ChatImport 2026-12-05: an imported chat whose agent history is gone opens on its chat,
+    // like a Native chat, on every client (the user's pick "chat first"): it has no terminal until
+    // its first message hands it over (chat_import/continued.rs).
+    if crate::acp::session_is_non_cli(session) || crate::chat_import::is_read_only_import(session) {
         output.insert("nonCliMode".to_string(), Value::Bool(true));
     }
     if let (Some(pid), Some(sid)) = (

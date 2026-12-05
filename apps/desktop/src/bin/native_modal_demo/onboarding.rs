@@ -380,7 +380,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             "get-started" | "preferences" | "get-started-light" | "get-started-glass"
             | "get-started-ascii" | "get-started-dither" | "get-started-light-ascii"
             | "get-started-light-dither" | "get-started-mono-tint" => (
-                InitialPanel::Panel(2),
+                InitialPanel::Panel(3),
                 three,
                 false,
                 "none",
@@ -390,7 +390,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 false,
             ),
             "get-started-with-projects" => (
-                InitialPanel::Panel(2),
+                InitialPanel::Panel(3),
                 three,
                 false,
                 "none",
@@ -399,8 +399,19 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 true,
                 false,
             ),
+            // The Import chats step, with the demo's made-up chats (updates_menu_app.rs `gx_rpc`).
+            "import-chats" => (
+                InitialPanel::Panel(2),
+                three,
+                false,
+                "none",
+                "off",
+                true,
+                false,
+                false,
+            ),
             "first-chat" => (
-                InitialPanel::Panel(3),
+                InitialPanel::Panel(4),
                 three,
                 false,
                 "none",
@@ -410,7 +421,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 false,
             ),
             "first-chat-with-projects" => (
-                InitialPanel::Panel(3),
+                InitialPanel::Panel(4),
                 three,
                 false,
                 "none",
