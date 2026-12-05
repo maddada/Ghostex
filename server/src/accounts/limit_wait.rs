@@ -330,7 +330,26 @@ fn describe_counting(
                 }));
             }
             let read = reading(&a.id);
-            let windows = read.map(full).unwrap_or_default();
+            // CDXC:AgentProviders 2026-12-05 WHY:
+            // A signed-in account with no fresh reading still carries its last one (Claude Swap's `lastGoodUsage`), and usage only grows inside a window, so a window the session's own model counts against that read 100% stays full until its reset. Such an account is named full by that window instead of "no usage reading right now" with a Switch to it; a window of another model (Fable for an Opus session) never counts here, as with a fresh reading.
+            let last_known_full = || -> Vec<UsageWindow> {
+                snapshot
+                    .accounts
+                    .iter()
+                    .find(|d| {
+                        endpoint::account_id(d) == a.id
+                            && d.status == "ready"
+                            && d.usage_error.is_some()
+                    })
+                    .map(|d| {
+                        full(d)
+                            .into_iter()
+                            .filter(|w| resets(w).is_some_and(|at| at > now))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let windows = read.map(full).unwrap_or_else(last_known_full);
             if let Some(window) = windows
                 .iter()
                 .find(|w| w.model.is_some())
@@ -363,7 +382,9 @@ fn describe_counting(
             // A signed-in automatic account whose usage can't be read right now (70 on m7-arch,
             // its token renewing) can't be picked automatically, since a switch needs a trusted
             // reading, yet it fell through every branch here, so the card named neither it nor a
-            // way to move to it. It is named (`unread`), with Switch to it by hand.
+            // way to move to it. It is named (`unread`), with Switch to it by hand, unless its last
+            // reading shows it out on the session's own model (named `full` above; user,
+            // 2026-12-05, CDXC:AgentProviders in packages/gx-chat-core/src/questions/account_wait.rs).
             let signed_in = snapshot
                 .accounts
                 .iter()

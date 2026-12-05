@@ -31,6 +31,36 @@ pub(crate) fn update_snapshot<T>(change: impl FnOnce(&mut Snapshot) -> T) -> Opt
         &mut SNAPSHOT.write().unwrap_or_else(|e| e.into_inner()),
     ))
 }
+/// CDXC:AgentProviders 2026-12-05 WHY:
+/// Claude Swap reads an account's usage with the token in the account's own Claude profile, and while that token has expired it answers `token_expired` and never renews it itself: a Claude running on that account renews it the next time it works, and only then can the usage be read again. On 2026-12-05 the user's third account read so for hours (its profile's token was renewed at 00:32:18 UTC, the moment a switch started Claude on it), and the coordinator's warning offered "Switch to" it as "no usage reading right now". Each account read this way has its profile's login file watched, and the next accounts read after that file changes goes to Claude Swap at once instead of waiting out the two-minute cache: one read per renewal, never a new schedule, and Claude Swap still fetches only what its own plan says is due.
+fn renewal_watch() -> &'static Mutex<BTreeMap<String, (std::path::PathBuf, std::time::SystemTime)>>
+{
+    static WATCH: std::sync::OnceLock<
+        Mutex<BTreeMap<String, (std::path::PathBuf, std::time::SystemTime)>>,
+    > = std::sync::OnceLock::new();
+    WATCH.get_or_init(Default::default)
+}
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+/// Watches the login file of a Claude account Claude Swap could not read because its token expired.
+pub(crate) fn watch_token_renewal(selector: &str, login_file: std::path::PathBuf) {
+    let Some(at) = modified(&login_file) else {
+        return;
+    };
+    renewal_watch()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(selector.to_string(), (login_file, at));
+}
+/// Whether a watched login file changed since the account was last read.
+fn token_renewed() -> bool {
+    renewal_watch()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .any(|(path, at)| modified(path).is_some_and(|now| now != *at))
+}
 /// Makes the next accounts read discover again, for callers without an `AccountRuntime`.
 pub(crate) fn invalidate_snapshot() {
     SNAPSHOT
@@ -69,6 +99,7 @@ impl AccountRuntime {
         if cached
             .fetched_at
             .is_some_and(|t| t.elapsed() < Duration::from_secs(age))
+            && !token_renewed()
         {
             return cached;
         }
@@ -77,6 +108,7 @@ impl AccountRuntime {
         if cached
             .fetched_at
             .is_some_and(|t| t.elapsed() < Duration::from_secs(age))
+            && !token_renewed()
         {
             return cached;
         }
@@ -97,6 +129,11 @@ impl AccountRuntime {
         // Don't allow on Settings › Accounts: no account is read, so nothing shows usage, claims a
         // reset or switches on it (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
         let allowed = crate::agent_data_access::sign_ins_allowed();
+        // This read decides again which accounts wait on a renewal (`watch_token_renewal`).
+        renewal_watch()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         std::thread::scope(|scope| {
             if !allowed {
                 return;

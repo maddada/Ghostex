@@ -356,6 +356,21 @@ fn reread_signed_out_default_account(home: &Path, data: &mut Value) {
         *row = saved_row.clone();
     }
 }
+/// The login file a Claude account's token renews in (`runtime::watch_token_renewal`): its own
+/// Claude Swap profile, or the default profile for the account `claude` starts on by default.
+fn watch_claude_login(home: &Path, selector: &str, active: bool) {
+    let profile = super::claude_resets::ClaudeSlot::read(home, selector)
+        .ok()
+        .map(|slot| PathBuf::from(slot.session_dir()).join(".credentials.json"))
+        .filter(|path| path.is_file());
+    let default = || {
+        let path = ghostex_paths::agent_homes::claude_default_home(home).join(".credentials.json");
+        (active && path.is_file()).then_some(path)
+    };
+    if let Some(path) = profile.or_else(default) {
+        super::runtime::watch_token_renewal(selector, path);
+    }
+}
 fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<DiscoveredAccount> {
     let number = row.get("number").and_then(Value::as_u64)?;
     let email = text(row, "email");
@@ -420,6 +435,9 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         } else {
             claude_usage_notice(&status, usage.is_object(), last_good_age)
         };
+        if status == "token_expired" {
+            watch_claude_login(home, &account.selector, row["active"] == true);
+        }
         // A session reported this login expired, and no reading of the saved login since says it works.
         if account.status == "ready"
             && super::store::login_expired(provider, &account.selector).is_some_and(|marked| {
