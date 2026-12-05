@@ -101,6 +101,8 @@ pub(crate) struct DraggedBrowserTab {
 
 pub(crate) struct BrowserTabDragPreview {
     pub(crate) profile_id: BrowserProfileId,
+    /// The profile's picked icon (Settings > Browser Profiles), drawn instead of its number.
+    pub(crate) profile_icon: Option<&'static str>,
     pub(crate) title: gpui::SharedString,
     pub(crate) runtime_favicon_image: Option<BrowserFaviconImage>,
     pub(crate) runtime_favicon_fetch: Option<BrowserFaviconFetchSource>,

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🌐 Browser
+
+- **Rename, give an icon to and delete Browser profiles:** the Browser toolbar's Profile menu has a new Modify... row that opens Settings > Browser Profiles, next to Settings > Browser. There you can rename a profile, pick an icon for it (shown on the Profile button and on its pages' tabs), or delete one you no longer need: Ghostex asks first, names the projects and links still using it, moves their pages to the Default profile and removes the profile's cookies, sign-ins and history. Thanks to @AntonEriksson978 ([#1261](https://github.com/maddada/Ghostex/issues/1261)).
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.

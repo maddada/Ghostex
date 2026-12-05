@@ -452,6 +452,14 @@ view from the strip.
   loads dark (#121212) and gets light text (or white under it when its own text is
   dark), in Light it is white with dark text as in any browser. A site that sets
   its own background looks the same in both.
+  The toolbar's **Profile** button (the person) picks the page's Browser
+  profile: each profile keeps its own cookies, sign-ins and history, so a site
+  can be signed in as two accounts. **New Profile...** adds one and
+  **Modify...** opens Settings > Browser Profiles, where you rename a profile,
+  pick an icon for it (shown on the Profile button and on its pages' tabs) or
+  delete it. Delete asks first and names the projects and links still using the
+  profile; their pages move to Default and the profile's cookies, sign-ins and
+  history are removed. Default can't be deleted.
   Right-click a link or image in a page to open it in a new tab, save it
   (Save link as / Save image as ask where to save), copy its address, or copy
   the image itself; any page download also asks where to save.
