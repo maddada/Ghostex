@@ -31,12 +31,15 @@
 
 ### 🔒 Security
 
+- **Approval cards work from the keyboard:** Tab and Shift+Tab move between Deny and Approve with a visible ring, Enter or Space on Deny denies, and Cmd+Enter (Ctrl+Enter on Windows and Linux) approves; plain Enter or Space never approves.
+- **Your phones hear about a device or computer waiting to pair or link:** when a phone or computer asks to pair with a computer, or another computer asks to link its agents with it, that computer's paired phones get a notification ("A device asks to pair with <computer>" or "A computer asks to link with <computer>"); tapping it opens that computer's Approvals, where you compare the words and approve.
 - **One approval links two of your computers both ways:** with `ghostex computers add`, when the Ghostex app you approve the first ask in also owns the computer you ran it on, the same Approve links back too; when that computer requires Touch ID or your password to approve, Ghostex asks for it first.
 
 ### 🩹 Fixes and polish
 
-- **Connecting a computer to a Windows PC running Ghostex in WSL finishes again:** after you approved the code on the PC, the Mac or iPad could wait on "Waiting for you to approve" forever, because WSL's network dropped Easy Connect's larger packets. Easy Connect now uses its relay on such a network, and if the other computer stops answering after approval the dialog says so and suggests Add a computer > SSH details instead of waiting ([#1271](https://github.com/maddada/Ghostex/issues/1271)).
+- **Connecting a computer to a Windows PC running Ghostex in WSL finishes again:** after you approved the code on the PC, the Mac or iPad could wait on "Waiting for you to approve" forever, because WSL's network dropped Easy Connect's larger packets. Easy Connect now uses its relay on such a network, and if the other computer stops answering after approval the dialog says so and offers Use SSH details instead of waiting ([#1271](https://github.com/maddada/Ghostex/issues/1271)).
 - **Menus ask "Are you sure?" right in the row:** in the computer's right-click and ⋯ menus, a row that closes, deletes or removes something (a session's Close, Close Below, Close Inactive, Close Project, a group's Close, Close All, Delete in the Files list and on a Kanban card, Close Other Tabs, Delete in Quick Access and more) now changes to "Are you sure?" in the same spot on the first click, with the menu still open, and acts on the second click. Two quick clicks in a row don't count, and the row goes back after a few seconds. This replaces the Close group dialog.
+- **Use SSH details straight from a failed connect:** when connecting a computer was approved but couldn't finish ("Can't reach" or "Lost touch"), the message now has a Use SSH details button that opens the SSH details form directly. On the computer and the phone.
 
 ## 12.11.0 - 2026-12-05
 
