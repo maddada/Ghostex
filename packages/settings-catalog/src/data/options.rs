@@ -630,6 +630,14 @@ pub const FILE_CHANGES_OPEN_TARGET_OPTIONS: &[Opt] =
 pub const MEDIA_FILE_OPEN_TARGET_OPTIONS: &[Opt] =
     &[opt("Files", "files"), opt("System App", "system-app")];
 
+/// When the app's scrollbars show (`scrollbars`, CDXC:DesignSystem 2026-12-05 in the desktop's
+/// native_modal_kit/app_scrollbar.rs), in the Settings control's order.
+pub const SCROLLBARS_OPTIONS: &[Opt] = &[
+    opt("System", "system"),
+    opt("Always", "always"),
+    opt("While scrolling", "scrolling"),
+];
+
 pub const PANEL_ANIMATION_SPEED_OPTIONS: &[Opt] = &[
     opt("Off", "off"),
     opt("Slow", "slow"),

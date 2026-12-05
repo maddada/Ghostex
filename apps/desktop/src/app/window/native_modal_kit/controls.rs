@@ -355,42 +355,6 @@ impl From<BoundPress> for RowToggle {
 
 impl<E: gpui::StatefulInteractiveElement + gpui::Styled> SwitchRowExt for E {}
 
-/// The app's vertical scrollbar, the look of the chat transcript's: gpui-component's own geometry
-/// (a 16px strip, a 6px thumb 4px in from the edge that grows to 8px on hover or drag, the theme's
-/// radius and colours) and shown only while its content scrolls or the pointer is on it. Add
-/// nothing that changes its geometry (`thickness`, a thumb inset) at a call site, or that bar
-/// stops looking like this one.
-///
-/// CDXC:AppModal 2026-10-14 DECISION:
-/// User: "give the scrollbar in Settings margin from the right and make it look just like the one we have in the chat view instead of what we have now." The modal scroll areas along a window's edge (`modal_edge_scrollbar`, the Settings rail) and the chat transcript (`transcript_scrollbar` in native_chat/scrollbar.rs) build their bar here, so they cannot drift apart.
-#[track_caller]
-pub(crate) fn app_vertical_scrollbar<H: gpui_component::scroll::ScrollbarHandle + Clone>(
-    handle: &H,
-) -> gpui_component::scroll::Scrollbar {
-    gpui_component::scroll::Scrollbar::vertical(handle)
-        .mode(gpui_component::scroll::ScrollbarMode::Scrolling)
-}
-
-/// The vertical scrollbar of a scroll area that runs along the modal window's right edge: mount it
-/// beside the scroll area (never inside it) and let that area reach the window's edge, keeping a
-/// text gutter of at least the bar's 16px strip as padding inside it. It is the chat transcript's
-/// bar (CDXC:AppModal 2026-10-14 on `app_vertical_scrollbar`, which supersedes the 2026-10-08
-/// decision that put the thumb 1px from the border), so its thumb sits 4px in from that border.
-#[track_caller]
-pub(crate) fn modal_edge_scrollbar<H: gpui_component::scroll::ScrollbarHandle + Clone>(
-    handle: &H,
-) -> gpui_component::scroll::Scrollbar {
-    app_vertical_scrollbar(handle)
-}
-
-/// A 1px gap from the window border, for an edge bar with its own thickness (the account usage
-/// popup's). Apply it after `.thickness()`, which resets the inset.
-pub(crate) fn with_modal_edge_gap(
-    scrollbar: gpui_component::scroll::Scrollbar,
-) -> gpui_component::scroll::Scrollbar {
-    scrollbar.styles(|styles| styles.thumb(|thumb| thumb.inset(px(1.0))))
-}
-
 /// A rotating loader icon for busy primary buttons.
 pub(crate) fn modal_spinner(color: Rgba) -> AnyElement {
     modal_icon(ICON_LOADER, 15.0, color)

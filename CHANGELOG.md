@@ -24,6 +24,7 @@
 
 ### 🩹 Fixes and polish
 
+- **Scrollbars can stay on screen:** Settings > Interface > Window & Layout > Scrollbars picks System, Always or While scrolling. System, the default, keeps them up when your computer asks for always-visible scrollbars (Windows' Always show scrollbars, macOS's Show scroll bars: Always, GNOME with overlay scrolling off). Scrollbars are now a thin line that widens when the pointer comes near, in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals, thanks to @netclectic.
 - **A coordinator's row shows only its own dot:** its threads no longer show status dots in the sidebar, and computer tabs, Spaces and folded headers stop counting them. When a thread needs your approval, the coordinator's thread count turns red as before; when it waits on you for something else, such as a sign-in, the coordinator's row gets a red dot. The same on the phone.
 - **`ghostex settings open --tab autopilot` opens the Autopilot page:** it was missing from the pages the command accepts.
 - **`ghostex settings open --tab` opens Updates, Sync, Boosts, Sharing and Dictation too:** `updates`, `sync`, `boosts`, `sharing` and `dictation` were missing from the pages the command accepts.

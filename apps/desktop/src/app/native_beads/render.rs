@@ -489,6 +489,7 @@ impl BeadsView {
                 .into_any_element();
         }
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .h_full()
@@ -502,6 +503,7 @@ impl BeadsView {
                 .size_full()
                 .pb(px(16.0)),
             )
+            .child(crate::app::window::native_modal_kit::app_vertical_scrollbar(&self.list))
             .into_any_element()
     }
 }

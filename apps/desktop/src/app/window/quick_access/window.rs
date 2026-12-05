@@ -1110,7 +1110,7 @@ impl GpuiQuickAccessWindow {
                     .into_any_element(),
             );
         }
-        v_flex()
+        let list = v_flex()
             .id("quick-access-list")
             .flex_1()
             .min_h_0()
@@ -1137,7 +1137,19 @@ impl GpuiQuickAccessWindow {
                 this.last_load_more = Some(now);
                 this.post(json!({ "type": "loadMore" }), cx);
             }))
-            .children(children)
+            .children(children);
+        // The bar is the list's sibling, never its child (GPUI moves a scrolling element's
+        // children with its offset).
+        v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(list)
+            .child(
+                crate::app::window::native_modal_kit::app_vertical_scrollbar(&self.scroll)
+                    .id("quick-access-list-scrollbar"),
+            )
             .into_any_element()
     }
 }

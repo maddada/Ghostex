@@ -39,6 +39,7 @@ impl GhostexGpuiApp {
         let system_color_scheme_is_light = refresh_gpui_system_appearance(cx);
         refresh_gpui_visual_settings(&shared_settings::shared_sidebar_settings_snapshot());
         apply_gpui_component_theme(cx);
+        crate::app::scrollbar_system::refresh_system_scrollbars(cx);
         let parent = cef_parent_native_view(window)?;
         let main_window_handle =
             cfg!(target_os = "linux").then(|| gpui::Window::window_handle(window));

@@ -6,7 +6,7 @@
 //! `set_offset_from_scrollbar`, and brackets the drag with the list's own
 //! `scrollbar_drag_started` / `scrollbar_drag_ended`.
 //!
-//! Its mouse handling is scoped to the bar's strip (the component's 16px track,
+//! Its mouse handling is scoped to the bar's strip (12px, `APP_SCROLLBAR_STRIP`,
 //! only while the bar shows), so it never takes a click, a drag or a selection
 //! away from the transcript underneath it. Every composer control is inset by
 //! the footer's own 16px padding, and the minimap's dashes end 15.6px from the
@@ -51,13 +51,15 @@ impl NativeChatView {
     /// "We should only show it in the gpui chat view when the user scrolls", not when new messages
     /// appear. The component's own rule shows the bar on any offset change, and the offset of a list
     /// following its tail moves with every streamed line, so the bar is shown from the list's scroll
-    /// handler instead, which gpui calls for the reader's wheel scrolls only.
+    /// handler instead, which gpui calls for the reader's wheel scrolls only. When Scrollbars is set
+    /// to always show (or System and the computer says so), the bar stays up like every other app
+    /// bar: CDXC:DesignSystem 2026-12-05 in native_modal_kit/app_scrollbar.rs.
     ///
     /// CDXC:SessionChat 2026-09-28 DECISION:
     /// "Make the scrollbar stick to the side in the chat view when it's wide, like we do when it's narrow." The bar draws in this column (`viewport_from_layout`), not in the list's viewport, which gpui-component uses by default: on a wide pane the list sits between the minimap's gutters, so the bar floated left of the minimap rail instead of on the pane's right edge, and it ended at the list's bottom rather than the pane's.
     ///
     /// CDXC:SessionChat 2026-10-11 DECISION:
-    /// User: "make the scrollbar in the chat view EXACTLY match the scroll bar in the files view when looking at md file (gap from edge, how it gets bigger when i hover, the width values color etc". Supersedes the 5px thumb from React's session-chat-scrollbar.css. The bar keeps gpui-component's own geometry and the app theme's thumb, as the Files view's Markdown scrollbar does (`render_body_scrollbar` in native_docs/markdown_body.rs): a 16px strip, a 6px thumb 4px from the edge that grows to 8px over 300ms when the pointer is on it or drags it, the 2px theme radius, a 48px minimum length, and the same colour at rest, on hover and while dragging. Setting `thickness` here, or scaling with the chat zoom, would part the two again. Only when it shows still differs: the Files bar is always shown, this one only while the reader scrolls (the 2026-09-21 decision above).
+    /// User: "make the scrollbar in the chat view EXACTLY match the scroll bar in the files view when looking at md file (gap from edge, how it gets bigger when i hover, the width values color etc". Both bars are built by `app_scrollbar` (native_modal_kit/app_scrollbar.rs), so they share the hairline of CDXC:DesignSystem 2026-12-05: 3px at rest, 8px when the pointer is near or drags it, 2px from the edge, the same colours. Setting `thickness` here, or scaling with the chat zoom, would part the two again. Only when it shows may differ: the Files bar is always shown, this one follows the Scrollbars setting.
     pub(super) fn transcript_scrollbar(&self) -> AnyElement {
         let track = self.scrollbar_track.get();
         let measured = track > px(0.0);

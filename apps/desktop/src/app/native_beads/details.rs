@@ -1020,17 +1020,30 @@ impl BeadsView {
         let beside = !self.is_narrow();
         Some(
             div()
-                .id("beads-details")
-                .flex()
-                .flex_col()
+                .relative()
                 .w_full()
                 .h_full()
                 .min_h_0()
-                .overflow_y_scroll()
-                .when(beside, |this| this.pl(px(12.0)))
-                .pr(px(6.0))
-                .child(header)
-                .child(body)
+                .child(
+                    div()
+                        .id("beads-details")
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.details_scroll)
+                        .when(beside, |this| this.pl(px(12.0)))
+                        .pr(px(
+                            crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP,
+                        ))
+                        .child(header)
+                        .child(body),
+                )
+                .child(
+                    crate::app::window::native_modal_kit::app_vertical_scrollbar(
+                        &self.details_scroll,
+                    ),
+                )
                 .into_any_element(),
         )
     }

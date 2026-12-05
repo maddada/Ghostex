@@ -131,6 +131,7 @@ fn story_settings(state: &str) -> serde_json::Map<String, Value> {
     {
         settings.extend(extra);
     }
+    crate::native_modal_kit::refresh_scrollbars_setting(&settings);
     settings
 }
 

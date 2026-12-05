@@ -18,6 +18,7 @@ const ANIMATION_KEY: &str = "panelAnimationSpeed";
 const FOLD_SPEED_KEY: &str = "sidebarCollapseAnimationDurationMs";
 const CLOSE_SIDE_PANEL_KEY: &str = "closeSidePanelWithLastTab";
 const COMMANDS_SIDE_KEY: &str = "commandsPanelSide";
+pub(super) const SCROLLBARS_KEY: &str = "scrollbars";
 
 fn number(name: &str) -> f64 {
     settings_catalog().number(module::SETTINGS, name)
@@ -69,6 +70,28 @@ impl ThemeTab {
             ));
         }
         settings_section(&p, "Panel sizes", None, None, rows).map(IntoElement::into_any_element)
+    }
+
+    /// Window & Layout's Scrollbars: System, Always or While scrolling (CDXC:DesignSystem 2026-12-05
+    /// in native_modal_kit/app_scrollbar.rs). The Window frame section draws it.
+    pub(super) fn scrollbars_row(&mut self, t: &ThemeCx, cx: &mut Context<Self>) -> AnyElement {
+        let options = settings_catalog().options(module::SETTINGS, "SCROLLBARS_OPTIONS");
+        let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+        segmented_field(
+            &t.p,
+            SCROLLBARS_KEY,
+            t.spec(
+                SCROLLBARS_KEY,
+                "Scrollbars",
+                "When scrollbars show. System follows your computer: always when its settings ask for scrollbars that always show, and only while you scroll otherwise.",
+            ),
+            Some(reset_key::<Self>(SCROLLBARS_KEY)),
+            &options,
+            Some(t.values.choice(SCROLLBARS_KEY, &allowed).as_str()),
+            None,
+            |page: &mut Self, next, _window, cx| page.save(SCROLLBARS_KEY, json!(next), cx),
+            cx,
+        )
     }
 
     /// Window & Layout's Panels.

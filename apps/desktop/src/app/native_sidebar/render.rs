@@ -493,6 +493,14 @@ impl GhostexGpuiApp {
                             ),
                     ))
                     .child(self.render_native_sidebar_list_fade(&appearance))
+                    // Beside the scroll view, never inside it (GPUI moves a scrolling element's
+                    // children with its offset).
+                    .child(
+                        crate::app::window::native_modal_kit::app_vertical_scrollbar(
+                            &self.native_sidebar.scroll,
+                        )
+                        .id("native-sidebar-scrollbar"),
+                    )
                     .when_some(
                         content.machine_notice.as_ref().filter(|_| classic),
                         |list, notice| {
