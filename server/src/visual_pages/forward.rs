@@ -177,12 +177,14 @@ fn read_file(file: &Path) -> Result<Value, String> {
 /// CDXC:SessionChat 2026-10-14 WHY:
 /// The chat counts a question page as unanswered until its answers come back, and links its tags, but the card only knows what the block says; the page's HTML is not in the transcript. So the block names the tags it asks (`"questions": [...]`), read here from the file being published.
 pub(crate) fn page_question_tags(source: &str) -> Option<Vec<String>> {
-    if !source.contains("<gx-questions") && !source.contains("ghostex.submit(") {
+    // Only markup the browser parses asks: a script, style or comment that spells a tag does not.
+    let markup = super::questions::rendered_markup(source);
+    if !markup.contains("<gx-questions") && !source.contains("ghostex.submit(") {
         return None;
     }
     let mut tags: Vec<String> = Vec::new();
-    for (at, _) in source.match_indices("<gx-question") {
-        let rest = &source[at + "<gx-question".len()..];
+    for (at, _) in markup.match_indices("<gx-question") {
+        let rest = &markup[at + "<gx-question".len()..];
         if !rest.starts_with(|character: char| character.is_whitespace() || character == '>') {
             continue;
         }

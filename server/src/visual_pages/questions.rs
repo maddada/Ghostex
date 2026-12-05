@@ -171,17 +171,23 @@ pub(crate) fn page_overview(gxserver_state_dir: &Path, id: &str) -> Option<PageO
 }
 
 fn parse_questions(html: &str) -> Vec<PageQuestion> {
-    let mut questions = written_questions(html);
-    add_row_choices(&mut questions, &page_rows(html));
+    let markup = rendered_markup(html);
+    let mut questions = read_questions(&markup);
+    add_row_choices(&mut questions, &page_rows(&markup));
     questions
 }
 
 /// The page's questions with only the `<gx-choice>` lines the author wrote, no rows added: what
 /// `ghostex visual check` judges a question's own list by (ghostex_cli/visual_choice_mix.rs).
 pub(crate) fn written_questions(html: &str) -> Vec<PageQuestion> {
+    read_questions(&rendered_markup(html))
+}
+
+/// [`written_questions`] of markup [`rendered_markup`] already cleaned.
+fn read_questions(markup: &str) -> Vec<PageQuestion> {
     let mut questions = Vec::new();
     let mut used: Vec<String> = Vec::new();
-    let mut rest = html;
+    let mut rest = markup;
     while let Some(at) = find_tag(rest, "gx-question") {
         let after = &rest[at + "<gx-question".len()..];
         let head_end = after.find('>').unwrap_or(after.len());
@@ -411,6 +417,92 @@ fn parse_choices(body: &str) -> Vec<PageChoice> {
         });
     }
     choices
+}
+
+/// The page's markup with what the browser never turns into elements taken out: HTML comments and
+/// the contents of `<script>`, `<style>`, `<template>`, `<textarea>`, `<title>` and `<noscript>`.
+/// The kit reads questions with `querySelectorAll`, which sees none of these, so the server must
+/// not either.
+///
+/// CDXC:SessionChat 2026-12-05 WHY:
+/// gxserver stores a page with the kit's script in front of the author's markup, and a comment in that script spelled a question tag, so the reader took it for the page's first question and swallowed the real one up to its closing tag. Every send from a shared page was then refused for a field the page "did not ask", and answered counts were off. Reading only what the browser parses keeps any script, style or comment from adding or hiding a question.
+pub(crate) fn rendered_markup(html: &str) -> std::borrow::Cow<'_, str> {
+    const HIDDEN: &[&str] = &[
+        "script", "style", "template", "textarea", "title", "noscript",
+    ];
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut at = 0;
+    while let Some(lt) = lower[at..].find('<').map(|found| at + found) {
+        let skip_to = if lower[lt..].starts_with("<!--") {
+            Some(
+                lower[lt..]
+                    .find("-->")
+                    .map_or(html.len(), |end| lt + end + 3),
+            )
+        } else {
+            HIDDEN.iter().find_map(|name| {
+                let after = lower[lt + 1..].strip_prefix(name)?;
+                if !after.starts_with(|character: char| {
+                    character.is_ascii_whitespace() || character == '>' || character == '/'
+                }) {
+                    return None;
+                }
+                let content = lt + 1 + name.len();
+                let close = lower[content..]
+                    .find(&format!("</{name}"))
+                    .map_or(html.len(), |end| content + end);
+                Some(
+                    lower[close..]
+                        .find('>')
+                        .map_or(html.len(), |end| close + end + 1),
+                )
+            })
+        };
+        match skip_to {
+            Some(end) => {
+                out.push_str(&html[copied..lt]);
+                copied = end;
+                at = end;
+            }
+            // Any other start tag is stepped over whole, so a `<script>` written inside one of its
+            // quoted attribute values (a question's title) stays text, as the browser reads it.
+            None if lower
+                .as_bytes()
+                .get(lt + 1)
+                .is_some_and(u8::is_ascii_alphabetic) =>
+            {
+                at = start_tag_end(&lower, lt);
+            }
+            None => at = lt + 1,
+        }
+    }
+    if copied == 0 {
+        return std::borrow::Cow::Borrowed(html);
+    }
+    out.push_str(&html[copied..]);
+    std::borrow::Cow::Owned(out)
+}
+
+/// Just past the `>` that closes the start tag at `lt`, skipping `>` inside quoted values.
+fn start_tag_end(markup: &str, lt: usize) -> usize {
+    let mut quote: Option<u8> = None;
+    // A quote opens a value only right after `=` (spaces allowed), as in the HTML tokenizer.
+    let mut after_equals = false;
+    for (offset, byte) in markup.as_bytes()[lt..].iter().enumerate() {
+        match (quote, byte) {
+            (Some(open), _) if *byte == open => quote = None,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') if after_equals => quote = Some(*byte),
+            (None, b'>') => return lt + offset + 1,
+            _ => {}
+        }
+        if quote.is_none() && !byte.is_ascii_whitespace() {
+            after_equals = *byte == b'=';
+        }
+    }
+    markup.len()
 }
 
 /// Where `<name` starts as a whole tag name.
