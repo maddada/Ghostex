@@ -26,7 +26,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -44,8 +44,16 @@ const DEVICE_KEY_FILE: &str = "computer-device-key.pkcs8";
 /// tailcat's own name for the client key every client mode loads.
 const TAILCAT_CLIENT_KEY_NAME: &str = "client-default";
 const ASK_TIMEOUT: Duration = Duration::from_secs(30);
-/// Approving can wait on the other computer's Windows administrator prompt.
-const STATUS_TIMEOUT: Duration = Duration::from_secs(180);
+/*
+CDXC:RemotePairing 2026-12-06 WHY:
+GitHub #1271: a Mac and an iPad pairing with a PC whose gxserver runs in WSL2 stayed on "Waiting for you to approve" after the PC printed Approved, six times in a row. The PC finishes the pairing inside the first status ask after the approval, and only that ask's answer says so; when that one answer was lost on the way back (there, a WSL2 network that drops Easy Connect's full-size packets: CDXC:RemotePairing 2026-12-06 in packages/paths/src/tailcat_forward.rs), this computer held the ask open for 180 s (an administrator prompt there can hold it) and then gave up without asking again, though the other computer keeps a finished pairing's answer for two minutes for exactly that (`FINISHED_PAIRING_RETENTION_MS`). Each ask now waits 20 s; an ask that goes unanswered is asked again (a Windows administrator prompt there answers "pending" meanwhile, `PendingState::Finalizing`), and after 60 s with no answer the pairing ends as `unreachable`, which the window words as approved-but-unreachable with SSH details as the way in.
+SEE-ALSO: server/src/remote_access/http.rs (`/api/pairingStatus` leaves the address list out for a computer), apps/desktop/src/app/window/connect_device_modal/computer_way.rs (`join_status`), server/src/remote_access/server_link_dialer.rs.
+*/
+/// One status ask; one that times out is asked again.
+const STATUS_ASK_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long asks may go unanswered before the pairing ends as `unreachable`: well inside the two
+/// minutes the other computer keeps a finished pairing's answer.
+const UNANSWERED_LIMIT: Duration = Duration::from_secs(60);
 
 /// One computer pairing in flight: the tunnel stays open until it ends.
 struct OutgoingPairing {
@@ -61,6 +69,8 @@ struct OutgoingPairing {
     /// Connect both ways: once approved, this computer's desktop adds the other computer to its
     /// sidebar (`connect_back.rs`); `None` when the desktop that asked saves it itself.
     add_machine: Option<AddMachine>,
+    /// Since when the status asks have gone unanswered (`None` while they are answered).
+    unanswered_since: Option<Instant>,
 }
 
 /// What this computer's desktop needs to add the other computer once the pairing is approved: the
@@ -253,8 +263,34 @@ fn platform_name() -> &'static str {
     }
 }
 
+/// Why an RPC through the tunnel has no result.
+enum PostError {
+    /// No answer came back (it timed out, the connection failed, or the answer was cut off).
+    Unanswered(anyhow::Error),
+    /// The other computer answered with a refusal.
+    Refused(anyhow::Error),
+}
+
+impl From<PostError> for anyhow::Error {
+    fn from(error: PostError) -> Self {
+        match error {
+            PostError::Unanswered(error) | PostError::Refused(error) => error,
+        }
+    }
+}
+
 /// Posts a gxserver RPC through the tunnel; the result, or the error's message.
 fn post(local_port: u16, path: &str, params: Value, timeout: Duration) -> Result<Value> {
+    Ok(post_answer(local_port, path, params, timeout)?)
+}
+
+/// [`post`], telling an answer that never came from a refusal.
+fn post_answer(
+    local_port: u16,
+    path: &str,
+    params: Value,
+    timeout: Duration,
+) -> std::result::Result<Value, PostError> {
     let body = json!({
         "requestId": format!("pair-computer-{}", uuid::Uuid::new_v4().simple()),
         "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
@@ -268,16 +304,17 @@ fn post(local_port: u16, path: &str, params: Value, timeout: Duration) -> Result
         .build()
         .send(body.to_string().as_str())
         .map_err(|error| {
-            anyhow!("Reached the other computer, but its Ghostex did not answer ({error}). Keep its Connect a computer window open and try again.")
+            PostError::Unanswered(anyhow!("Reached the other computer, but its Ghostex did not answer ({error}). Keep its Connect a computer window open and try again."))
         })?;
     let answer: Value = crate::http_agent::read_json(response)
-        .context("the other computer answered with no JSON")?;
+        .context("the other computer answered with no JSON")
+        .map_err(PostError::Unanswered)?;
     if answer.get("ok") == Some(&Value::Bool(false)) {
         let message = answer
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or("The other computer refused the pairing.");
-        bail!("{message}");
+        return Err(PostError::Refused(anyhow!("{message}")));
     }
     Ok(answer.get("result").cloned().unwrap_or(answer))
 }
@@ -400,6 +437,7 @@ pub fn start_computer_pairing_with(
                 address: code.address.clone(),
                 gxserver_port: code.port,
                 add_machine,
+                unanswered_since: None,
             },
         );
     let mut answer =
@@ -417,8 +455,8 @@ pub fn start_computer_pairing_with(
 }
 
 /// `/api/computerPairingStatus`: asks the other computer, signed, where the pairing stands;
-/// `{ status: "pending" | "approved" | "denied" | "expired", computerName }`. The tunnel closes
-/// once it is over.
+/// `{ status: "pending" | "approved" | "denied" | "expired" | "unreachable", computerName }`
+/// (`unreachable`: no answer for [`UNANSWERED_LIMIT`]). The tunnel closes once it is over.
 pub fn computer_pairing_status(paths: &GxserverPaths, pending_id: &str) -> Result<Value> {
     let (local_port, key_pkcs8, timestamp_ms, computer_name, address, gxserver_port, add_machine) = {
         let mut map = outgoing()
@@ -443,12 +481,26 @@ pub fn computer_pairing_status(paths: &GxserverPaths, pending_id: &str) -> Resul
         &key_pkcs8,
         &pairing_status_payload(pending_id, timestamp_ms),
     )?;
-    let answer = post(
+    let answer = match post_answer(
         local_port,
         "/api/pairingStatus",
         json!({ "pendingId": pending_id, "timestampMs": timestamp_ms, "signature": signature }),
-        STATUS_TIMEOUT,
-    );
+        STATUS_ASK_TIMEOUT,
+    ) {
+        Err(PostError::Unanswered(error)) => {
+            return Ok(unanswered_status(pending_id, &computer_name, &error))
+        }
+        answered => {
+            if let Some(pairing) = outgoing()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get_mut(pending_id)
+            {
+                pairing.unanswered_since = None;
+            }
+            answered.map_err(anyhow::Error::from)
+        }
+    };
     let status = match &answer {
         Ok(answer) => answer
             .get("status")
@@ -504,6 +556,31 @@ pub fn computer_pairing_status(paths: &GxserverPaths, pending_id: &str) -> Resul
         }
     }
     Ok(result)
+}
+
+/// A status ask went unanswered: `pending` while the next ask may still get the answer, then
+/// `unreachable` (the pairing ends here; it may have been approved there).
+fn unanswered_status(pending_id: &str, computer_name: &str, error: &anyhow::Error) -> Value {
+    let gave_up = outgoing()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_mut(pending_id)
+        .is_none_or(|pairing| {
+            pairing
+                .unanswered_since
+                .get_or_insert_with(Instant::now)
+                .elapsed()
+                >= UNANSWERED_LIMIT
+        });
+    if !gave_up {
+        return json!({ "status": "pending", "computerName": computer_name });
+    }
+    eprintln!(
+        "[gxserver] computer pairing: {computer_name} stopped answering for {} s ({error:#})",
+        UNANSWERED_LIMIT.as_secs()
+    );
+    cancel_computer_pairing(pending_id);
+    json!({ "status": "unreachable", "computerName": computer_name })
 }
 
 /// The computers this one paired with through Easy Connect (pairing v2), kept in
