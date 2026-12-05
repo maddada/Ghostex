@@ -504,7 +504,7 @@ pub struct WorkItem {
     pub link: String,
     pub release: String,
     /// Where a finished item actually landed: `main`, `app`, `release`, `phone`, `none`, or `""`
-    /// for older items and user card drags (migration 0094, work-items review Card 6).
+    /// for older items and user card drags (migration 0095, work-items review Card 6).
     pub landed: String,
     pub untested: bool,
     /// The user's tag (one of the sidebar's session tags), "" for none.

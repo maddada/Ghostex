@@ -1777,7 +1777,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             })
         })
         .unwrap_or(Value::Null);
-    if rows.is_empty() && recent_rows.is_empty() && snoozed_rows.is_empty() && undo_toast.is_null()
+    // The Live pages the user asked for that are not shown yet (`being_built`).
+    let being_built = super::being_built::dock_value(state, context);
+    if rows.is_empty()
+        && recent_rows.is_empty()
+        && snoozed_rows.is_empty()
+        && undo_toast.is_null()
+        && being_built.is_null()
     {
         return Value::Null;
     }
@@ -1857,6 +1863,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "recentShown": super::recent_answers::RECENT_SHOWN,
         "done": done_rows,
         "snoozed": snoozed_rows,
+        // The Being built row and the list it opens, `null` when nothing is coming
+        // (`being_built::dock_value`); a renderer from before it draws nothing for it.
+        "beingBuilt": being_built,
         // Every renderer reads `recent` (the answered rows were its copy, read only when `recent`
         // was missing); left empty so a day of answers is not carried twice.
         "answered": [],

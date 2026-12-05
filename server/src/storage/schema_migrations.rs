@@ -1425,7 +1425,11 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0093_coordinator_remote_close_threads.sql"),
     },
     Migration {
-        id: "0094_coordinator_work_items_landed",
-        sql: include_str!("migrations/0094_coordinator_work_items_landed.sql"),
+        id: "0094_coordinator_coming_pages",
+        sql: include_str!("migrations/0094_coordinator_coming_pages.sql"),
+    },
+    Migration {
+        id: "0095_coordinator_work_items_landed",
+        sql: include_str!("migrations/0095_coordinator_work_items_landed.sql"),
     },
 ];

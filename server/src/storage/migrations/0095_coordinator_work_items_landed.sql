@@ -4,4 +4,4 @@
 -- after the next rebuild" until Ghostex is rebuilt.
 ALTER TABLE coordinator_work_items ADD COLUMN landed TEXT NOT NULL DEFAULT '';
 
-PRAGMA user_version = 94;
+PRAGMA user_version = 95;

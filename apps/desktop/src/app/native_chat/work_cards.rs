@@ -113,7 +113,7 @@ pub(super) fn answers_divider(p: &ChatAppearance) -> AnyElement {
 /// (Q4969 C), in the open header's divider colour and reaching the drawer's sides past the rows'
 /// inset. Drawn over the header, it takes no room: the headers sit as close as any two rows, and
 /// opening or closing a group never moves its header.
-fn dock_group_line(p: &ChatAppearance) -> AnyElement {
+pub(super) fn dock_group_line(p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     div()
         .absolute()
@@ -133,7 +133,7 @@ fn dock_group_line(p: &ChatAppearance) -> AnyElement {
 /// "please make the font size for snoozed and recnt same as font size for regualr needs you items
 /// ... same for the ones under them (only change the dimming of the text color please". Supersedes
 /// Q4969 C's small label and D's smaller row titles: only the colour sets them apart.
-fn dock_group_label(label: &str, p: &ChatAppearance) -> gpui::Div {
+pub(super) fn dock_group_label(label: &str, p: &ChatAppearance) -> gpui::Div {
     div()
         .text_size(px(PROSE_SIZE * p.scale))
         .font_weight(FontWeight::NORMAL)
@@ -385,8 +385,8 @@ const DOCK_WINDOW_SHARE: f32 = 0.4;
 /// A dock row's metrics (unscaled): the rows' inset in the dock, a row's side padding, the gap
 /// between its parts, and the glyph with its gap that leads every line.
 const DOCK_LIST_PAD: f32 = 4.0;
-const DOCK_ROW_PAD_X: f32 = 8.0;
-const DOCK_GAP: f32 = 10.0;
+pub(super) const DOCK_ROW_PAD_X: f32 = 8.0;
+pub(super) const DOCK_GAP: f32 = 10.0;
 const DOCK_LEAD: f32 = 23.0;
 /// A dock row's age slot is at least the ⋯ that takes its place under the pointer (`row_age_menu`).
 const AGE_SLOT_MIN: f32 = 26.0;
@@ -773,7 +773,13 @@ impl NativeChatView {
             merged.extend(dock["done"].as_array().cloned().unwrap_or_default());
             merged
         };
-        let has_dock_content = !rows.is_empty() || !snoozed.is_empty() || !recent.is_empty();
+        // The Live pages the user is waiting for (gx-chat-core `being_built`), `null` for none or
+        // from a core before it.
+        let being_built = dock["beingBuilt"].clone();
+        let has_dock_content = !rows.is_empty()
+            || !snoozed.is_empty()
+            || !recent.is_empty()
+            || being_built.is_object();
         if !has_dock_content && !board.is_object() {
             return None;
         }
@@ -934,7 +940,12 @@ impl NativeChatView {
             // edge, `dock_group_line`), and a header is as tall as a row, so the headers and rows
             // sit as close as the pings do and opening a group still never moves a header.
             // A group's line stays while its fold is still closing (`dock_fold`).
-            let shown_above = rows.len().min(if all { rows.len() } else { limit }) > 0;
+            let rows_above = rows.len().min(if all { rows.len() } else { limit }) > 0;
+            // Being built sits first among the groups, under the pings (Q609 A).
+            if being_built.is_object() {
+                list = list.child(self.work_dock_being_built(&being_built, rows_above, p, cx));
+            }
+            let shown_above = rows_above || being_built.is_object();
             if !snoozed.is_empty() {
                 list = list.children(self.work_dock_snoozed(&snoozed, shown_above, p, cx));
             }
@@ -948,6 +959,10 @@ impl NativeChatView {
                 0.0,
                 list.into_any_element(),
             ));
+        }
+        // Its Being built list, open over the chat above the card (being_built.rs).
+        if open && being_built.is_object() {
+            surface = surface.children(self.being_built_panel(&being_built, window_height, p, cx));
         }
         // Its top edge, which the work items list opens above (chat_pills.rs `toggle_pill_menu`),
         // so the list never covers the button that opened it.
