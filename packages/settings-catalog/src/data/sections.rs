@@ -548,6 +548,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "codeServerNewWindowsAsTabs",
             "terminalDevServerDetectionEnabled",
             "terminalDevServerIgnoredPortRules",
+            "browserFileOpenTarget",
             "documentFileOpenTarget",
             "otherFileOpenTarget",
             "videoFileOpenTarget",
@@ -765,6 +766,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "fileOpening",
         &[
+            "browserFileOpenTarget",
             "documentFileOpenTarget",
             "otherFileOpenTarget",
             "videoFileOpenTarget",
@@ -1094,6 +1096,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "codeServerNewWindowsAsTabs",
             "terminalDevServerDetectionEnabled",
             "terminalDevServerIgnoredPortRules",
+            "browserFileOpenTarget",
             "documentFileOpenTarget",
             "otherFileOpenTarget",
             "videoFileOpenTarget",

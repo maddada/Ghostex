@@ -88,6 +88,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("cleanUpMergedThreads", J::Bool(false)),
     // CDXC:Navigation 2026-10-17 SEE-ALSO: these replace markdownFileOpenView, htmlFileOpenView and imageFileOpenTarget, which still decide until documentFileOpenTarget is saved (file_opening.rs).
     ("documentFileOpenTarget", J::Str("files")),
+    // CDXC:SessionChat 2026-12-05 SEE-ALSO: HTML, SVG and PDF open in the browser by default for everyone, existing users included (the user's pick, server/src/project_docs/browser_link.rs); documentFileOpenTarget keeps Markdown and pictures.
+    ("browserFileOpenTarget", J::Str("browser")),
     ("fileChangesOpenTarget", J::Str("changes")),
     ("changesHideTestFiles", J::Bool(false)),
     ("beadsViewLayout", J::Str("board")),

@@ -800,14 +800,26 @@ impl GhostexGpuiApp {
                 }),
                 cx,
             ),
-            Some("openInBrowser") => self.web_chat_needs_app_toast(
-                "Pages open in the Ghostex app",
-                "The file is on the computer running Ghostex, and its Browser opens it there.",
-                cx,
-            ),
+            Some("openInBrowser") => {
+                if let Some(path) = message["path"].as_str() {
+                    self.web_open_chat_file_in_browser(session, path, cx);
+                }
+            }
+            // HTML, SVG and PDF open in a tab of this browser while Settings > File opening says
+            // Browser (CDXC:SessionChat 2026-12-05 in server/src/project_docs/browser_link.rs).
+            Some("openFile")
+                if message.get("view").is_none()
+                    && message["path"]
+                        .as_str()
+                        .is_some_and(web_file_opens_in_browser) =>
+            {
+                if let Some(path) = message["path"].as_str() {
+                    self.web_open_chat_file_in_browser(session, path, cx);
+                }
+            }
             Some("openFile" | "locateFile" | "annotateReply") => self.web_chat_needs_app_toast(
                 "Files open in the Ghostex app",
-                "The browser has no Code or Docs view.",
+                "The browser has no VS Code or Files view.",
                 cx,
             ),
             // The desktop's own bookkeeping for its panes, support logs and draft handoffs, which
@@ -825,6 +837,75 @@ impl GhostexGpuiApp {
             ) => {}
             other => log::info!("chat host action not handled on web yet: {other:?}"),
         }
+    }
+
+    /// A chat's file in a new tab of this browser, through the link gxserver hands out for it
+    /// (`browserLink`, server/src/project_docs/browser_link.rs). The tab opens at once, while the
+    /// click still counts as the reader's, so the browser does not block it as a pop-up, and
+    /// goes to the file when the link arrives.
+    fn web_open_chat_file_in_browser(
+        &mut self,
+        session: &SessionKey,
+        path: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(guest) = crate::app::collab_guest::guest() {
+            if crate::app::collab_guest::open_file_for_guest(path) {
+                return;
+            }
+            self.web_chat_needs_app_toast(
+                &format!("This file is on {}\u{2019}s computer", guest.owner),
+                "A shared chat opens its pictures and HTML pages here; other files stay with the chat\u{2019}s owner.",
+                cx,
+            );
+            return;
+        }
+        let Some(tab) = web_sys::window()
+            .and_then(|window| {
+                window
+                    .open_with_url_and_target("about:blank", "_blank")
+                    .ok()
+            })
+            .flatten()
+        else {
+            return;
+        };
+        let params = json!({
+            "action": "browserLink",
+            "projectId": session.project_id,
+            "sessionId": session.session_id,
+            "path": path,
+        });
+        cx.spawn(async move |this, cx| {
+            let answer =
+                crate::app::gx_store::gx_rpc(None, "/api/runProjectDocsAction", params).await;
+            let base = crate::app::gx_store::web_transport::current_endpoint()
+                .map(|endpoint| endpoint.base_url);
+            let failure = match (&answer, base) {
+                (Ok(value), Some(base)) => match value["linkPath"].as_str() {
+                    Some(link) if link.starts_with('/') => {
+                        let _ = tab.location().set_href(&format!("{base}{link}"));
+                        return;
+                    }
+                    _ => value["error"]
+                        .as_str()
+                        .unwrap_or("Ghostex couldn't make a browser link for this file.")
+                        .to_string(),
+                },
+                (Err(error), _) => error.message.clone(),
+                (Ok(_), None) => "Ghostex is not connected yet.".to_string(),
+            };
+            let _ = tab.close();
+            let _ = this.update(cx, |this, cx| {
+                this.dispatch_gpui_app_modal_toast(
+                    "warning",
+                    "Could not open the file",
+                    &failure,
+                    cx,
+                );
+            });
+        })
+        .detach();
     }
 
     fn web_chat_needs_app_toast(
@@ -1105,4 +1186,20 @@ impl GhostexGpuiApp {
         })
         .detach();
     }
+}
+
+/// An HTML, SVG or PDF file while Settings > File opening sends them to the browser (the
+/// desktop's `browser_file_open_target`, apps/desktop/src/shared_settings/snapshot.rs).
+fn web_file_opens_in_browser(path: &str) -> bool {
+    let lowered = path.to_ascii_lowercase();
+    let lowered = lowered.split(['?', '#']).next().unwrap_or_default();
+    [".html", ".htm", ".svg", ".pdf"]
+        .iter()
+        .any(|extension| lowered.ends_with(extension))
+        && crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get("browserFileOpenTarget")
+            .and_then(Value::as_str)
+            .unwrap_or("browser")
+            == "browser"
 }

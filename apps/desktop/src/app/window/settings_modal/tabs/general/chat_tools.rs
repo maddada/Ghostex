@@ -540,11 +540,11 @@ fn editor_section(
         .map(|section| PageBlock::section("editor", section))
 }
 
-/// The "As before" choice of HTML, Markdown and images: shown only while an older per-kind choice
+/// The "As before" choice of Markdown and images: shown only while an older per-kind choice
 /// still decides (`documentFileOpenTarget` unsaved and one of the old keys not at its default).
 const DOCUMENT_FILE_OPEN_AS_BEFORE: &str = "asBefore";
 
-/// What the old Markdown, HTML and Images settings still choose, in words, or `None` when they
+/// What the old Markdown and Images settings still choose, in words, or `None` when they
 /// are all at their defaults (everything in Files).
 fn document_file_open_as_before(g: &GeneralCx) -> Option<String> {
     use ghostex_settings_catalog::file_opening::{
@@ -558,19 +558,16 @@ fn document_file_open_as_before(g: &GeneralCx) -> Option<String> {
         "system-app" => "the system app",
         _ => "Files",
     };
-    let (markdown, html, images) = (
+    // HTML has its own row since 2026-12-05 (`browserFileOpenTarget`), so only these two remain.
+    let (markdown, images) = (
         place(DocumentFileKind::Markdown),
-        place(DocumentFileKind::Html),
         place(DocumentFileKind::Image),
     );
-    if [markdown, html, images]
-        .iter()
-        .all(|place| *place == "Files")
-    {
+    if [markdown, images].iter().all(|place| *place == "Files") {
         return None;
     }
     Some(format!(
-        "As before: Markdown in {markdown}, HTML in {html}, images in {images}"
+        "As before: Markdown in {markdown}, images in {images}"
     ))
 }
 
@@ -613,6 +610,16 @@ fn file_opening_section(
             !matches!(value.as_str(), "files" | "code" | "system-app") && !installed.contains(value)
         })
         .collect();
+    // HTML, SVG and PDF also offer Browser, first (CDXC:SessionChat 2026-12-05 in
+    // server/src/project_docs/browser_link.rs).
+    let mut browser_targets = targets.clone();
+    browser_targets.insert(
+        0,
+        SettingOption {
+            label: "Browser".to_string(),
+            value: "browser".to_string(),
+        },
+    );
     for option in &mut targets {
         if unavailable.contains(&option.value) {
             option.label = format!("{} (not installed)", option.label);
@@ -621,9 +628,14 @@ fn file_opening_section(
     let mut rows: Vec<AnyElement> = Vec::new();
     for (key, label, subtitle) in [
         (
+            "browserFileOpenTarget",
+            "HTML, SVG and PDF",
+            ".html, .svg and .pdf files, opened from Quick Access, agent chat, the terminal or `ghostex open`. Browser opens them where Settings > Browser > Open links in says.",
+        ),
+        (
             "documentFileOpenTarget",
-            "HTML, Markdown and images",
-            ".html, .md and pictures such as .png, .jpg and .svg, opened from Quick Access, agent chat, the terminal or `ghostex open`. System App opens each in your computer's default app for its type.",
+            "Markdown and images",
+            ".md and pictures such as .png and .jpg, opened from Quick Access, agent chat, the terminal or `ghostex open`. System App opens each in your computer's default app for its type.",
         ),
         (
             "otherFileOpenTarget",
@@ -634,7 +646,11 @@ fn file_opening_section(
         if !g.visible(s, key) {
             continue;
         }
-        let mut options = targets.clone();
+        let mut options = if key == "browserFileOpenTarget" {
+            browser_targets.clone()
+        } else {
+            targets.clone()
+        };
         let as_before = (key == "documentFileOpenTarget")
             .then(|| document_file_open_as_before(g))
             .flatten();

@@ -211,11 +211,53 @@ pub fn media_kind(path: &str) -> Option<MediaKind> {
     }
 }
 
-/// Whether `path` names a web page the Browser can show: `.html` or `.htm`, a `:line` suffix ignored.
-/// CDXC:SessionChat 2026-11-09 WHY: GitHub #515: a page an agent linked in chat had no way into Ghostex's own Browser, so its menu gains an Open in Browser row for these files (`reference_menu.rs`).
-pub fn is_html_file(path: &str) -> bool {
+/// The kinds a browser shows well, which get Open in Embedded Browser and Open in External Browser
+/// in their menu: pages, PDFs, pictures, plain text and data, video and audio. Code, archives and
+/// other app files stay out.
+///
+/// CDXC:SessionChat 2026-12-05 SEE-ALSO: the user's picks (Q465 to Q470) are on
+/// server/src/project_docs/browser_link.rs, whose `BROWSER_EXTENSIONS` must list the same kinds:
+/// the link the rows open is refused for any other.
+const BROWSER_EXTENSIONS: &[&str] = &[
+    ".html",
+    ".htm",
+    ".svg",
+    ".pdf",
+    ".md",
+    ".markdown",
+    ".mdx",
+    ".txt",
+    ".log",
+    ".csv",
+    ".json",
+    ".xml",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".avif",
+    ".bmp",
+    ".ico",
+    ".mp4",
+    ".m4v",
+    ".webm",
+    ".ogv",
+    ".mp3",
+    ".m4a",
+    ".wav",
+    ".ogg",
+    ".oga",
+    ".opus",
+    ".flac",
+];
+
+/// Whether a browser shows `path` well (a `:line` suffix ignored).
+pub fn opens_in_browser(path: &str) -> bool {
     let lowered = crate::transcript::jsstr::ascii_lower(without_position(path));
-    lowered.ends_with(".html") || lowered.ends_with(".htm")
+    BROWSER_EXTENSIONS
+        .iter()
+        .any(|extension| lowered.ends_with(extension))
 }
 
 /// The noun a reference to `path` is named with: `Video` in "[Video #1](clip.mp4)", "Open Video

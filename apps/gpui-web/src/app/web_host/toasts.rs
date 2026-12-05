@@ -180,6 +180,8 @@ impl GhostexGpuiApp {
             // Raised only by the app's note after Canvas's boards became drawings
             // (app/canvas/note.rs), which a page does not get.
             GpuiAppToastAction::OpenCanvas => {}
+            // Desktop only: the web build answers chat file links with its own toast.
+            GpuiAppToastAction::OpenChatFileInCode { .. } => {}
             // Raised only by the app's note that Cursor CLI is now Grok Build
             // (app/cursor_retired_note.rs), which a page does not get.
             GpuiAppToastAction::SetUpGrokBuild => {}
