@@ -9,6 +9,8 @@
 ### 🔗 Links and changes
 
 - **Act on a chat's pull request from its link row, and compare Changes with any branch or one commit:** a PR link row now has Fix (puts a task for the failing checks in the chat box), Resolve (the files that conflict with the base), Merge (Ready on a draft) and a menu with Watch this PR and Close PR; a watched PR tells the chat's agent when its checks, reviews or conflicts change. Changes can now show a branch against any branch you pick, or what a single commit changed. On the computer and the phone.
+### 🌐 Browser
+- **Rename, give an icon to and delete Browser profiles:** the Browser toolbar's Profile menu has a new Modify... row that opens Settings > Browser Profiles, next to Settings > Browser. There you can rename a profile, pick an icon for it (shown on the Profile button and on its pages' tabs), or delete one you no longer need: Ghostex asks first, names the projects and links still using it, moves their pages to the Default profile and removes the profile's cookies, sign-ins and history. Thanks to @AntonEriksson978 ([#1261](https://github.com/maddada/Ghostex/issues/1261)).
 
 ## 12.11.0 - 2026-12-05
 

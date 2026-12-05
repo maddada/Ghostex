@@ -27,6 +27,9 @@ pub(crate) enum SettingsTabId {
     FilesLinks,
     /// Browser (id `browser`), right after Files & Links (CDXC:Settings 2026-11-26 at `RAIL_ORDER`).
     Browser,
+    /// Browser Profiles (id `browserProfiles`), right after Browser (CDXC:Browser 2026-12-06 at
+    /// `RAIL_ORDER`).
+    BrowserProfiles,
     PowerSleep,
     /// Themes (id `theme`): the first page of the rail's Interface group.
     Theme,
@@ -84,7 +87,8 @@ pub(crate) enum RailTier {
     /// Themes, Text & Fonts, Size & Zoom, Window & Layout (CDXC:Settings 2026-11-18 at
     /// `SettingsTabId::tier`).
     Interface,
-    /// Chat, Boosts, Sidebar & Sessions, Terminal, Files & Links, Browser, Projects.
+    /// Chat, Boosts, Sidebar & Sessions, Terminal, Files & Links, Browser, Browser Profiles,
+    /// Projects.
     Working,
     /// Input: Hotkeys, Dictation, Voice Agent.
     Input,
@@ -192,7 +196,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 40] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 41] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -207,6 +211,9 @@ impl SettingsTabId {
         // CDXC:Settings 2026-11-26 DECISION:
         // User (Q5021-Q5023, #762): a Settings > Browser page gathers the Browser's settings, in the Working group right after Files & Links: Let agents open and switch pages without asking (new, `agentPagesOpenWithoutAsking`) and Agents open pages in; Open links in and Open session links in (from Files & Links > Browser); Show pages in their own row and Reload open pages on launch (from Files & Links > Browser), and Browser sleeps after (from Power & Sleep > Auto Sleep, whose Views auto sleep after still sets it); the Chromium runtime (CEF) row (from Integrations > Embedded browser, which keeps a line pointing here because the runtime also serves the VS Code view, website views and HTML in Files); and this window's workspace's Browser sign-ins and Site permissions (Workspaces keeps them for every workspace). The Grok Bot rows stay on Files & Links. It is a catalog group like the other General pages (packages/settings-catalog/src/general/browser.rs), so search, the Help files and `initialTab`/`initialSection: "browser"` reach it.
         SettingsTabId::Browser,
+        // CDXC:Browser 2026-12-06 DECISION:
+        // User (#1261): "This settings page needs to be next to the browser-related pages, like files and links. We can have one there called \"Browser Profiles\"". Its rows are packages/settings-catalog/src/pages/browser_profiles.rs; the page is tabs/browser_profiles.rs.
+        SettingsTabId::BrowserProfiles,
         SettingsTabId::Projects,
         SettingsTabId::Hotkeys,
         SettingsTabId::Dictation,
@@ -278,6 +285,7 @@ impl SettingsTabId {
             | SettingsTabId::Terminal
             | SettingsTabId::FilesLinks
             | SettingsTabId::Browser
+            | SettingsTabId::BrowserProfiles
             | SettingsTabId::Boosts
             | SettingsTabId::Projects => RailTier::Working,
             SettingsTabId::Hotkeys | SettingsTabId::Dictation | SettingsTabId::VoiceAgent => {
@@ -347,6 +355,7 @@ impl SettingsTabId {
             SettingsTabId::Notifications => "notifications",
             SettingsTabId::FilesLinks => "tools",
             SettingsTabId::Browser => "browser",
+            SettingsTabId::BrowserProfiles => "browserProfiles",
             SettingsTabId::PowerSleep => "system",
             SettingsTabId::Theme => "theme",
             SettingsTabId::TextFonts => "textFonts",
@@ -407,6 +416,7 @@ impl SettingsTabId {
             SettingsTabId::Notifications => "Notifications",
             SettingsTabId::FilesLinks => "Files & Links",
             SettingsTabId::Browser => "Browser",
+            SettingsTabId::BrowserProfiles => "Browser Profiles",
             SettingsTabId::PowerSleep => "Power & Sleep",
             // CDXC:Settings 2026-10-31 DECISION: User: "let's also rename the theme page in settings to Interface". Only its name changed: its stored id stays `theme`, so saved navigation, `ghostex settings open --tab theme` and old deep links keep working, and `interface` opens it too. Since 2026-11-18 (`tier`) Interface names the rail group and this first page of it is Themes; `theme` and `interface` still open it.
             SettingsTabId::Theme => "Themes",
@@ -455,6 +465,7 @@ impl SettingsTabId {
             SettingsTabId::FilesLinks => "modals/settings/file-text.svg",
             // browser.svg is Window & Layout's.
             SettingsTabId::Browser => "modals/settings/world.svg",
+            SettingsTabId::BrowserProfiles => "titlebar/user-circle.svg",
             SettingsTabId::PowerSleep => "modals/settings/moon.svg",
             SettingsTabId::Theme => "modals/settings/palette.svg",
             SettingsTabId::TextFonts => "modals/settings/typography.svg",
@@ -786,6 +797,7 @@ mod tests {
                         "Terminal",
                         "Files & Links",
                         "Browser",
+                        "Browser Profiles",
                         "Projects"
                     ]
                 ),
