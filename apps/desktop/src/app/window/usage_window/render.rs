@@ -316,10 +316,13 @@ impl UsageWindowRoot {
             .filter(|agent| !self.hidden_agents.contains(&agent.id))
             .map(|agent| agent.name.as_str())
             .collect();
+        // No agent picker until the computers' answers name their agents (the catalog is empty
+        // while they are read), so it never says "No agents" for a moment.
         let agents = match shown.len() {
-            0 => "No agents".to_string(),
-            n if n == view.catalog.len() => "All agents".to_string(),
-            _ => shown.join(", "),
+            _ if view.catalog.is_empty() => None,
+            0 => Some("No agents".to_string()),
+            n if n == view.catalog.len() => Some("All agents".to_string()),
+            _ => Some(shown.join(", ")),
         };
         let metric = self.metric;
         h_flex()
@@ -339,15 +342,15 @@ impl UsageWindowRoot {
                         cx.notify();
                     })),
                 )
-                .child(
-                    picker_button("usage-agents", None, agents, p).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
+                .when_some(agents, |this, agents| {
+                    this.child(picker_button("usage-agents", None, agents, p).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.agent_menu = !this.agent_menu;
                             this.computer_menu = false;
                             cx.notify();
-                        },
-                    )),
-                )
+                        }),
+                    ))
+                })
                 .child(
                     div()
                         .ml(px(4.0))
@@ -1306,8 +1309,11 @@ impl UsageWindowRoot {
                         format!("{} tokens have no known price", data::tokens(sum.unpriced))
                     } else if own {
                         "Priced with your own prices".to_string()
-                    } else {
+                    } else if view.list_prices.contains_key(&model) {
                         "Priced at the public API list".to_string()
+                    } else {
+                        // A model the list lacks, priced with the cost its agent recorded.
+                        "Priced at the cost the agent recorded".to_string()
                     })
                     .child(div().flex_1())
                     .child(
