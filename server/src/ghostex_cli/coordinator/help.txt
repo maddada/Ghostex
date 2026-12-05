@@ -347,11 +347,16 @@ WORK ITEMS
   chat) or an event clears itself once that finishes, is answered or happens
   (the coordinator has the ball again). A wait on words never clears: item
   list and status name it for a recheck after 2 days without a change, a
-  Later item whose threads are all done until you change it, and a Later
+  Later item whose threads are all finished, sleeping, closed or done until
+  you change it, and a Later
   item with no running thread after 3 days without a change (start it, ask
-  or drop it); any item command on it counts as a recheck. Who has the ball (You, the coordinator, a
+  or drop it); any item command on it counts as a recheck. Ghostex also sends
+  open item problems automatically in <ghostex-system> when they change (and
+  every 5 turns while unresolved), plus a short context reset summary after a
+  compaction or /clear. Who has the ball (You, the coordinator, a
   thread, what it waits on) follows from the status.
-  add starts an item (Later until something moves it; --now starts it In progress)
+  add starts an item (Later until something moves it; --now or --thread starts
+  it In progress unless --later or --status is passed)
   and prints its W number; --thread attaches a thread (repeat it for more).
   now replaces the line saying where it stands and makes it In progress: never
   append, say where it stands now. In progress means a thread or you are on it
