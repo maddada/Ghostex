@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+## 12.10.0 - 2026-12-05
+
+**Ghostex 12.10.0 is out.** Import your chats from Claude Code, the Claude desktop app and T3 Code, Usage opens beside your sidebar and adds up cost and tokens for many more agents on the computer and the phone, coordinators show every thread's waits in their own chat, Settings becomes a window you can move with a simpler sidebar, side panels pop out per project, OpenCode gets a default model and effort, chats open at once on their saved copy, and a long round of fixes.
+
 ### 📊 Usage and accounts
 
 - **Use a Claude or Codex limit reset from the CLI:** `ghostex accounts use-reset <number|email>` spends one available limit reset (soonest expiring by default, or `--reset <n>`) and prints the outcome and updated usage reading, so an agent can use a reset for you when you ask.
-- **Usage now fills the main window, like the Agents Hub:** the Usage button in the rail, Open Usage in Commands and its hotkey show it in place of your sessions, and the same button, Escape or opening a session takes you back.
 - **Usage opens in the main area, beside your sidebar:** the Usage button in the rail, Open Usage in Commands and its hotkey show it where your chat shows, with the side panel closed and the sidebar left as it was, and the same button, Escape or opening a session takes you back.
 - **Limits shows each account once:** an account your other computers also read is one card, with the newest reading any of them has, instead of a card per computer. A computer that couldn't read the limits no longer hides one that could.
 - **Limits is easier to read:** each account is a card that shows how much is left of its closest limit as a big number, with the accounts closest to a limit first. Bars now shrink as you use them, a limit with 15% or less left turns warm, an account whose limits couldn't be read has Try again, and Cursor, Copilot and Antigravity show their own logos. The days list and computer choice are hidden while Limits is open.
@@ -54,9 +57,6 @@
 ### ⚙️ Settings
 
 - **Settings is a window you can move:** drag it by its top edge anywhere, onto another screen too, and it opens where you left it next time. It stays open while you click in Ghostex, switch apps or open other dialogs, and closes only with its × or Escape.
-
-### ⚙️ Settings
-
 - **A simpler Settings sidebar:** Updates and Experience sit on their own at the top of the icon rail and About at its bottom, Keys is now called Input, and in Themes the chat's colours (Your messages, Chat box, Cards, Accent) moved under More theme colours, which stays closed until you open it.
 
 ### 🔄 Sync
@@ -85,8 +85,7 @@
 - **Copy image works in right-click menus:** in a Live page window, Copy image, Copy link address and Copy image address did nothing, and Copy image did nothing in the Browser either. They now put the picture or the address on your clipboard, and a picture that can't be copied says so.
 - **Notes typed into a Live page are no longer lost:** a page stopped saving what you typed after a few seconds of typing, so a restart before you sent it lost your notes. Every change is saved again, a page can hold notes as long as you write, a save over a dropped link is tried again once the link is back, two computers with different clocks no longer drop each other's text, and someone answering a page you shared can send long notes too.
 - **A coordinator's row speaks for its threads:** its threads no longer show status dots in the sidebar, and computer tabs, Spaces and folded headers stop counting them. While any of its threads is working, the coordinator's row shows the yellow working dot, even when the coordinator itself is idle. When a thread needs your approval, the coordinator's thread count turns red as before; when it waits on you for something else, such as a sign-in, the coordinator's row gets a red dot. The same on the phone.
-- **`ghostex settings open --tab autopilot` opens the Autopilot page:** it was missing from the pages the command accepts.
-- **`ghostex settings open --tab` opens Updates, Sync, Boosts, Sharing and Dictation too:** `updates`, `sync`, `boosts`, `sharing` and `dictation` were missing from the pages the command accepts.
+- **`ghostex settings open --tab` opens Autopilot, Updates, Sync, Boosts, Sharing and Dictation too:** `autopilot`, `updates`, `sync`, `boosts`, `sharing` and `dictation` were missing from the pages the command accepts.
 - **Sessions on screen no longer fall asleep while the command panel is open:** the computer turned down the app's whole list of sessions to keep awake because of the panel's own terminal, about once a minute.
 - **Release notes are one click from Settings > Updates,** on the computer and the phone, and the phone's Updates page now leads with the Ghostex version it really runs, so a phone that got the newest version over the air no longer looks out of date.
 - **Linux: smaller downloads, and Easy Connect is more secure:** the packages are about 15 MB smaller, with no separate setup program. Ghostex downloads its own checked Easy Connect helper when you first use Easy Connect. If that gives Easy Connect a new address, a one-time notice lists your devices with Reconnect for each.
