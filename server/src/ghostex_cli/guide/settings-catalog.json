@@ -11932,9 +11932,22 @@
       "agentWritable": true
     },
     {
+      "key": "chatStatusLineCommandEnabled",
+      "title": "Run a status line command",
+      "subtitle": "Run a command of your own in Claude chats and show its first line as Status command, a detail you can pin to the Chat Status Line. Off by default. Only you can turn it on, here in Settings; it can be turned off from anywhere.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "chatStatusLineCommand",
       "title": "Status line command",
-      "subtitle": "A command whose first line shows as Status command, a detail you can pin to the Chat Status Line. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin. Claude sessions only.",
+      "subtitle": "The command to run. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin, at most once every 5 seconds per chat. Changes take effect when you press Save or Enter; Escape puts back the saved one. Claude sessions only.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",

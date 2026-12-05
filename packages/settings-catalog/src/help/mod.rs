@@ -162,6 +162,20 @@ pub const ANTIGRAVITY_PRIVATE_PROFILE_SETTING: &str = "antigravityPrivateProfile
 /// API caller cannot write it through `ghostex settings set` or `updateSettingsPatch`.
 pub const CHAT_STATUS_LINE_COMMAND_SETTING: &str = "chatStatusLineCommand";
 
+/// The switch that lets Claude Code's status line command run (`CHAT_STATUS_LINE_COMMAND_SETTING`).
+///
+/// CDXC:Security 2026-12-05 WHY: the review of PR #1108: the command ran whenever the Chat Status Line extension was on, and that extension's switch is one an agent or a paired device may turn on, so after the user turned the extension off an API caller could turn it back on and start their saved command again. Running the command has its own switch, off by default: only the user turns it on, in Ghostex's Settings window; gxserver's API (`ghostex settings set`, `updateSettingsPatch`, a paired phone) may turn it off but never on (`api_write_turns_on_status_line_command`).
+pub const CHAT_STATUS_LINE_COMMAND_RUN_SETTING: &str = "chatStatusLineCommandEnabled";
+
+/// What a write through gxserver's API that would turn the status line command on is told.
+pub const STATUS_LINE_COMMAND_TURN_ON_REFUSAL: &str = "\"Run a status line command\" turns on only in Ghostex's Settings window, in Settings > Agents > Claude Code. It can be turned off from anywhere.";
+
+/// Whether writing `value` to `key` through gxserver's API would let the status line command run:
+/// only turning its switch off passes.
+pub fn api_write_turns_on_status_line_command(key: &str, value: &serde_json::Value) -> bool {
+    key == CHAT_STATUS_LINE_COMMAND_RUN_SETTING && value != &serde_json::Value::Bool(false)
+}
+
 fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING

@@ -7,7 +7,7 @@
 //!
 //! CDXC:AgentProviders 2026-11-14 SEE-ALSO: the search rows in packages/settings-catalog/src/pages/agents.rs, which open this panel when a search finds one of them (`search_opens_claude`).
 
-use super::super::super::fields::{RowSpec, reset_key, text_field, toggle_field};
+use super::super::super::fields::{RowSpec, reset_key, text_field_with_save, toggle_field};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::AgentsTab;
@@ -29,6 +29,9 @@ const PROMPT_SUGGESTIONS: &str = "claudePromptSuggestions";
 /// Claude Code's panel and shows only while Experience > Advanced is on (or a flag is changed) and
 /// the Chat Status Line extension is on (`official_extensions.rs`).
 const STATUS_LINE_COMMAND: &str = "chatStatusLineCommand";
+/// Its switch, which only this window turns on (CDXC:Security 2026-12-05 in the settings catalog's
+/// help/mod.rs); the command row shows only while it is on.
+const STATUS_LINE_COMMAND_RUN: &str = "chatStatusLineCommandEnabled";
 
 /// The agent whose panel holds the group.
 pub(super) const CLAUDE_AGENT_ID: &str = "claude";
@@ -44,6 +47,7 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
             ONE_HOUR_CACHE,
             COMPACT_WORKERS,
             PROMPT_SUGGESTIONS,
+            STATUS_LINE_COMMAND_RUN,
             STATUS_LINE_COMMAND,
         ]
         .iter()
@@ -52,7 +56,7 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
 
 impl AgentsTab {
     /// The Chat group's rows: Suggested prompts, and (with Power User Flags and Chat Status Line
-    /// on) Status line command.
+    /// on) Run a status line command with its Status line command while it is on.
     pub(super) fn claude_chat_rows(
         &mut self,
         p: &SettingsPalette,
@@ -66,7 +70,7 @@ impl AgentsTab {
                 store
                     .general_search()
                     .hidden_keys
-                    .contains(&STATUS_LINE_COMMAND),
+                    .contains(&STATUS_LINE_COMMAND_RUN),
             )
         };
         let mut rows = vec![toggle_field(
@@ -82,24 +86,38 @@ impl AgentsTab {
             cx,
         )];
         if !status_command_hidden {
-            let value = values.string(STATUS_LINE_COMMAND);
-            rows.push(text_field(
+            let run = values.bool(STATUS_LINE_COMMAND_RUN);
+            rows.push(toggle_field(
                 self,
                 p,
-                STATUS_LINE_COMMAND,
-                RowSpec::new("Status line command")
+                STATUS_LINE_COMMAND_RUN,
+                RowSpec::new("Run a status line command")
                     .description(
-                        "A command whose first line shows as Status command, a detail you can pin to the Chat Status Line. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin. Claude sessions only.",
+                        "Run a command of your own in Claude chats and show its first line as Status command, a detail you can pin to the Chat Status Line. Off by default. Only you can turn it on, here in Settings; it can be turned off from anywhere.",
                     )
-                    .keyed(&values, STATUS_LINE_COMMAND),
-                Some(reset_key::<Self>(STATUS_LINE_COMMAND)),
-                &value,
-                Some("~/.claude/my-status.sh"),
-                None,
-                None,
-                window,
+                    .keyed(&values, STATUS_LINE_COMMAND_RUN),
+                run,
                 cx,
             ));
+            if run {
+                let value = values.string(STATUS_LINE_COMMAND);
+                rows.push(text_field_with_save(
+                    self,
+                    p,
+                    STATUS_LINE_COMMAND,
+                    RowSpec::new("Status line command")
+                        .description(
+                            "The command to run. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin, at most once every 5 seconds per chat. Changes take effect when you press Save or Enter; Escape puts back the saved one. Claude sessions only.",
+                        )
+                        .dependent()
+                        .keyed(&values, STATUS_LINE_COMMAND),
+                    Some(reset_key::<Self>(STATUS_LINE_COMMAND)),
+                    &value,
+                    Some("~/.claude/my-status.sh"),
+                    window,
+                    cx,
+                ));
+            }
         }
         rows
     }
