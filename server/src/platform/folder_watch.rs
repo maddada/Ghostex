@@ -9,7 +9,7 @@ use super::folder_watch_macos::FolderWatch;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
@@ -40,12 +40,16 @@ pub(crate) enum GitFolders {
 /// Last answers per key, each kept while its folders have not changed.
 pub(crate) struct ChangeGatedCache<V> {
     entries: Mutex<HashMap<String, Entry<V>>>,
+    /// Keys whose watch one thread is starting now (`WatchClaim`).
+    starting: Mutex<HashSet<String>>,
 }
 
 struct Entry<V> {
     watch: Option<FolderWatch>,
     answer: Option<V>,
     used: Instant,
+    /// Which watch this is, so only a read told to read under it keeps its answer (`ReadTicket`).
+    serial: u64,
     /// When the watch started (`WATCH_SETTLE`).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     watched_at: Instant,
@@ -53,6 +57,38 @@ struct Entry<V> {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     outside_repository_read: Option<Instant>,
     outside_repository: bool,
+}
+
+/// What a look at the cache found (`ChangeGatedCache::look`).
+pub(crate) enum Look<'a, V> {
+    /// Nothing changed since this answer was read.
+    Kept(V),
+    /// Read now; `remember` keeps the answer under this ticket.
+    Read(ReadTicket),
+    /// No watch yet and this caller starts it (`WatchClaim::start`, which blocks).
+    Start(WatchClaim<'a, V>),
+    /// Another thread is starting the watch: read now and keep nothing.
+    Starting,
+}
+
+/// What a blocking caller does next (`ChangeGatedCache::lookup`).
+pub(crate) enum Lookup<V> {
+    Kept(V),
+    /// Read now; with a ticket, `remember` keeps the answer.
+    Read(Option<ReadTicket>),
+}
+
+/// Given with a `Look::Read`: `remember` keeps an answer only under the watch it was told to read
+/// under, never one read while that watch was starting or before it replaced another.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadTicket(u64);
+
+/// The right to start `key`'s watch, held by one thread at a time; dropping it gives it back.
+pub(crate) struct WatchClaim<'a, V> {
+    cache: &'a ChangeGatedCache<V>,
+    key: String,
+    project: PathBuf,
+    git: GitFolders,
 }
 
 /// How long the answer for a folder in no repository is kept (macOS).
@@ -69,50 +105,48 @@ const OUTSIDE_REPOSITORY_FOR: Duration = Duration::from_secs(5 * 60);
 #[cfg(target_os = "macos")]
 const WATCH_SETTLE: Duration = Duration::from_millis(500);
 
-impl<V: Clone> ChangeGatedCache<V> {
+impl<V: Clone + Send + 'static> ChangeGatedCache<V> {
     pub(crate) fn new() -> Self {
         Self {
             entries: Mutex::new(HashMap::new()),
+            starting: Mutex::new(HashSet::new()),
         }
     }
 
-    /// The last answer for `key` when nothing under `project` (and `git`'s folders) changed since it was read. Otherwise the watch is reset, started on the first call, and `None` tells the caller to read and `remember`.
-    pub(crate) fn unchanged(&self, key: &str, project: &Path, git: GitFolders) -> Option<V> {
-        let mut entries = self.entries.lock().ok()?;
+    /// `look` for a caller that may block: a watch this caller is to start is started here.
+    pub(crate) fn lookup(&self, key: &str, project: &Path, git: GitFolders) -> Lookup<V> {
+        match self.look(key, project, git) {
+            Look::Kept(answer) => Lookup::Kept(answer),
+            Look::Read(ticket) => Lookup::Read(Some(ticket)),
+            Look::Start(claim) => Lookup::Read(claim.start()),
+            Look::Starting => Lookup::Read(None),
+        }
+    }
+
+    /// The last answer for `key` when nothing under `project` (and `git`'s folders) changed since it was read; otherwise the watch is reset and the caller reads. Without a watch yet, the first caller gets the claim to start it and the others read without keeping anything until it has started.
+    ///
+    /// CDXC:Git 2026-12-05 WHY:
+    /// A look only takes the cache's lock and never waits on the disk or the system's file-event service: starting a watch (folder checks, `canonicalize`, `FSEventStreamStart`, a change handle on Windows) is the claim holder's job (`WatchClaim::start`) and stopping one (`FSEventStreamStop`, a wait on the FSEvents queue) happens on a thread of its own. Both used to run under the lock every project's and session's lookup shares, on gxserver's async threads for the project Git reads: on a MacBook short on memory those reads sat over 70 s right after a start and the async threads waiting on the lock stopped the whole server (its stall watch, 2026-12-05). One thread per key starts a watch, so a slow start is never repeated by every poll, and the starter only fills an empty slot: it never takes a change meant for another caller's read.
+    pub(crate) fn look(&self, key: &str, project: &Path, git: GitFolders) -> Look<'_, V> {
+        let Ok(mut entries) = self.entries.lock() else {
+            return Look::Starting;
+        };
         let now = Instant::now();
-        entries.retain(|_, entry| now.duration_since(entry.used) < UNUSED_FOR);
-        let entry = entries.entry(key.to_string()).or_insert_with(|| {
-            let folders = watched_folders(project, git);
-            // macOS watches a folder in no repository too (`OUTSIDE_REPOSITORY_FOR`).
-            #[cfg(target_os = "macos")]
-            if folders.is_empty() && project.is_dir() {
-                return Entry {
-                    watch: FolderWatch::new(&[project.to_path_buf()]),
-                    answer: None,
-                    used: now,
-                    watched_at: now,
-                    outside_repository_read: None,
-                    outside_repository: true,
-                };
-            }
-            // macOS skips the changes git never sees (`folder_watch_macos::Signal`), once a probe
-            // off this lock names them (`start_skip_probe`).
-            #[cfg(target_os = "macos")]
-            let watch = FolderWatch::skipping(&folders);
-            #[cfg(not(target_os = "macos"))]
-            let watch = FolderWatch::new(&folders);
-            Entry {
-                watch,
-                answer: None,
-                used: now,
-                // When the stream started, for `WATCH_SETTLE`.
-                watched_at: Instant::now(),
-                outside_repository_read: None,
-                outside_repository: false,
-            }
-        });
-        entry.used = now;
-        let watch = entry.watch.as_ref()?;
+        let expired: Vec<Entry<V>> = entries
+            .extract_if(|_, entry| now.duration_since(entry.used) >= UNUSED_FOR)
+            .map(|(_, entry)| entry)
+            .collect();
+        if !expired.is_empty() {
+            stop_watches(expired);
+        }
+        let Some(entry) = entries.get_mut(key) else {
+            drop(entries);
+            return self.claim(key, project, git);
+        };
+        entry.used = entry.used.max(now);
+        let Some(watch) = entry.watch.as_ref() else {
+            return Look::Read(ReadTicket(entry.serial));
+        };
         if watch.take_changed() {
             entry.answer = None;
         }
@@ -131,7 +165,38 @@ impl<V: Clone> ChangeGatedCache<V> {
         {
             entry.answer = None;
         }
-        entry.answer.clone()
+        match entry.answer.clone() {
+            Some(answer) => Look::Kept(answer),
+            None => Look::Read(ReadTicket(entry.serial)),
+        }
+    }
+
+    /// The claim to start `key`'s watch, or `Starting` while another thread holds it.
+    fn claim(&self, key: &str, project: &Path, git: GitFolders) -> Look<'_, V> {
+        let claimed = self
+            .starting
+            .lock()
+            .is_ok_and(|mut starting| starting.insert(key.to_string()));
+        if !claimed {
+            return Look::Starting;
+        }
+        // An entry another starter put in between the two locks makes this claim needless.
+        if self
+            .entries
+            .lock()
+            .is_ok_and(|entries| entries.contains_key(key))
+        {
+            if let Ok(mut starting) = self.starting.lock() {
+                starting.remove(key);
+            }
+            return Look::Starting;
+        }
+        Look::Start(WatchClaim {
+            cache: self,
+            key: key.to_string(),
+            project: project.to_path_buf(),
+            git,
+        })
     }
 
     /// Whether `key`'s folders were found unwatchable (a network share, a folder in no repository
@@ -142,11 +207,14 @@ impl<V: Clone> ChangeGatedCache<V> {
             .is_ok_and(|entries| entries.get(key).is_some_and(|entry| entry.watch.is_none()))
     }
 
-    /// Keeps `answer` for `key`, when its folders are watched.
-    pub(crate) fn remember(&self, key: &str, answer: V) {
+    /// Keeps `answer` for `key`, when its folders are watched by the watch `ticket` was given under.
+    pub(crate) fn remember(&self, key: &str, ticket: ReadTicket, answer: V) {
         if let Ok(mut entries) = self.entries.lock() {
             if let Some(entry) = entries.get_mut(key) {
-                // `used` is when the caller was told to read (`unchanged`).
+                if entry.serial != ticket.0 {
+                    return;
+                }
+                // `used` is when the caller was told to read (`look`).
                 #[cfg(target_os = "macos")]
                 if entry.used.duration_since(entry.watched_at) < WATCH_SETTLE {
                     return;
@@ -162,11 +230,90 @@ impl<V: Clone> ChangeGatedCache<V> {
     }
 }
 
+impl<V> WatchClaim<'_, V> {
+    /// Starts the watch (this blocks) and puts it in the cache, when the slot is still empty. The
+    /// ticket is for a read that starts after this returns.
+    pub(crate) fn start(self) -> Option<ReadTicket> {
+        let started = new_entry(&self.project, self.git, Instant::now());
+        let ticket = ReadTicket(started.serial);
+        let unused = {
+            let mut entries = self.cache.entries.lock().ok()?;
+            match entries.entry(self.key.clone()) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(started);
+                    None
+                }
+                std::collections::hash_map::Entry::Occupied(_) => Some(started),
+            }
+        };
+        match unused {
+            Some(unused) => {
+                drop(unused);
+                None
+            }
+            None => Some(ticket),
+        }
+    }
+}
+
+impl<V> Drop for WatchClaim<'_, V> {
+    fn drop(&mut self) {
+        if let Ok(mut starting) = self.cache.starting.lock() {
+            starting.remove(&self.key);
+        }
+    }
+}
+
+/// Stops `expired`'s watches on a thread of their own: a stop waits on the system's file-event
+/// service (`FolderWatch`'s `Drop`), which a caller of `look` must never wait on.
+fn stop_watches<V: Send + 'static>(expired: Vec<Entry<V>>) {
+    // Without a thread the closure, and the watches with it, drop here instead.
+    let _ = std::thread::Builder::new()
+        .name("folder-watch-stop".to_string())
+        .spawn(move || drop(expired));
+}
+
+/// A new entry for `project`, its watch started (`WatchClaim::start` calls this off the cache's lock).
+fn new_entry<V>(project: &Path, git: GitFolders, now: Instant) -> Entry<V> {
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let folders = watched_folders(project, git);
+    // macOS watches a folder in no repository too (`OUTSIDE_REPOSITORY_FOR`).
+    #[cfg(target_os = "macos")]
+    if folders.is_empty() && project.is_dir() {
+        return Entry {
+            watch: FolderWatch::new(&[project.to_path_buf()]),
+            answer: None,
+            used: now,
+            serial,
+            watched_at: now,
+            outside_repository_read: None,
+            outside_repository: true,
+        };
+    }
+    // macOS skips the changes git never sees (`folder_watch_macos::Signal`), once a probe off the
+    // cache's lock names them (`start_skip_probe`).
+    #[cfg(target_os = "macos")]
+    let watch = FolderWatch::skipping(&folders);
+    #[cfg(not(target_os = "macos"))]
+    let watch = FolderWatch::new(&folders);
+    Entry {
+        watch,
+        answer: None,
+        used: now,
+        serial,
+        // When the stream started, for `WATCH_SETTLE`.
+        watched_at: Instant::now(),
+        outside_repository_read: None,
+        outside_repository: false,
+    }
+}
+
 /// Change-notification handles on the folders one answer depends on.
 #[cfg(windows)]
 struct FolderWatch(Vec<HANDLE>);
 
-// SAFETY: change-notification handles are kernel handles, usable from any thread; every use is under the cache's lock.
+// SAFETY: change-notification handles are kernel handles, usable from any thread; a watch has one owner at a time (the cache's entry, its starter, or the thread stopping it).
 #[cfg(windows)]
 unsafe impl Send for FolderWatch {}
 
@@ -383,6 +530,36 @@ fn named_folder(file: &Path, base: &Path, prefix: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    thread_local! {
+        static TICKETS: std::cell::RefCell<HashMap<String, ReadTicket>> = Default::default();
+    }
+
+    /// The tests' view of a look: the kept answer, or `None` with the read's ticket noted for `remember`.
+    trait Unchanged<V> {
+        fn unchanged(&self, key: &str, project: &Path, git: GitFolders) -> Option<V>;
+    }
+
+    impl<V: Clone + Send + 'static> Unchanged<V> for ChangeGatedCache<V> {
+        fn unchanged(&self, key: &str, project: &Path, git: GitFolders) -> Option<V> {
+            match self.lookup(key, project, git) {
+                Lookup::Kept(answer) => Some(answer),
+                Lookup::Read(ticket) => {
+                    if let Some(ticket) = ticket {
+                        TICKETS
+                            .with(|tickets| tickets.borrow_mut().insert(key.to_string(), ticket));
+                    }
+                    None
+                }
+            }
+        }
+    }
+
+    fn remember<V: Clone + Send + 'static>(cache: &ChangeGatedCache<V>, key: &str, answer: V) {
+        if let Some(ticket) = TICKETS.with(|tickets| tickets.borrow().get(key).copied()) {
+            cache.remember(key, ticket, answer);
+        }
+    }
+
     /// Whether the watch reports a change within two seconds: Windows signals at once, FSEvents
     /// after its latency.
     fn fires(watch: &FolderWatch) -> bool {
@@ -468,11 +645,11 @@ mod tests {
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         let cache = ChangeGatedCache::new();
         assert_eq!(cache.unchanged("r", &repo, GitFolders::WorkTree), None);
-        cache.remember("r", 1);
+        remember(&cache, "r", 1);
         assert_eq!(cache.unchanged("r", &repo, GitFolders::WorkTree), None);
         std::thread::sleep(WATCH_SETTLE);
         assert_eq!(cache.unchanged("r", &repo, GitFolders::WorkTree), None);
-        cache.remember("r", 2);
+        remember(&cache, "r", 2);
         assert_eq!(cache.unchanged("r", &repo, GitFolders::WorkTree), Some(2));
     }
 
@@ -484,7 +661,7 @@ mod tests {
         let cache = ChangeGatedCache::new();
         assert_eq!(cache.unchanged("r", &repo, GitFolders::WorkTree), None);
         settle(&cache, "r", &repo);
-        cache.remember("r", 7);
+        remember(&cache, "r", 7);
         assert_eq!(cache.unchanged("r", &repo, GitFolders::WorkTree), Some(7));
         std::fs::write(repo.join("file.txt"), "x").unwrap();
         let dropped = (0..100).any(|_| {
@@ -498,7 +675,7 @@ mod tests {
         if watched_folders(&plain, GitFolders::WorkTree).is_empty() {
             assert_eq!(cache.unchanged("p", &plain, GitFolders::WorkTree), None);
             settle(&cache, "p", &plain);
-            cache.remember("p", 1);
+            remember(&cache, "p", 1);
             // Windows reads a folder in no repository every time; macOS watches the folder itself.
             #[cfg(windows)]
             assert_eq!(cache.unchanged("p", &plain, GitFolders::WorkTree), None);

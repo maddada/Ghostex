@@ -534,38 +534,6 @@ pub(crate) mod helpers {
     }
 }
 
-/// app/gx_store/language_files.rs, which Settings > Experience reads for the Language row's
-/// status line. The preview asks no gxserver for a language file, so nothing is ever downloading
-/// or failed and the row shows no status line. Reached as `gx_store::language_files`.
-pub(crate) mod gx_store_language {
-    pub(crate) mod language_files {
-        use ghostex_i18n::Language;
-
-        #[allow(dead_code)]
-        #[derive(Clone, Debug, PartialEq, Eq)]
-        pub(crate) enum LanguageFileStatus {
-            Downloading {
-                language: Language,
-                total_bytes: u64,
-            },
-            Failed {
-                language: Language,
-                error: String,
-            },
-        }
-
-        pub(crate) fn status() -> Option<LanguageFileStatus> {
-            None
-        }
-
-        pub(crate) fn status_text(_status: &LanguageFileStatus) -> String {
-            String::new()
-        }
-
-        pub(crate) fn try_again() {}
-    }
-}
-
 /// app/window_activation.rs: a popup coming back without a click (popup_dismissal.rs) makes
 /// itself key only while Ghostex is frontmost. The preview never takes focus back on its own.
 pub(crate) mod window_activation {
@@ -614,8 +582,6 @@ pub(crate) mod window {
 /// asks, and gets the made-up count its drawing shows (24 Claude Code chats in 8 projects, 8 T3
 /// Code chats in 5); every other call goes unanswered.
 pub(crate) mod gx_store {
-    pub(crate) use super::gx_store_language::language_files;
-
     pub(crate) struct GxRpcError {
         pub(crate) message: String,
     }
@@ -656,6 +622,36 @@ pub(crate) mod gx_store {
                 { "id": "t3Code", "detected": t3 },
             ],
         }))
+    }
+
+    /// app/gx_store/language_files.rs, which Settings > Experience reads for the Language row's
+    /// status line. The preview asks no gxserver for a language file, so nothing is ever
+    /// downloading or failed and the row shows no status line.
+    pub(crate) mod language_files {
+        use ghostex_i18n::Language;
+
+        #[allow(dead_code)]
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub(crate) enum LanguageFileStatus {
+            Downloading {
+                language: Language,
+                total_bytes: u64,
+            },
+            Failed {
+                language: Language,
+                error: String,
+            },
+        }
+
+        pub(crate) fn status() -> Option<LanguageFileStatus> {
+            None
+        }
+
+        pub(crate) fn status_text(_status: &LanguageFileStatus) -> String {
+            String::new()
+        }
+
+        pub(crate) fn try_again() {}
     }
 }
 
