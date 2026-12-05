@@ -112,7 +112,7 @@ fn split_commands(script: &str) -> Vec<Vec<String>> {
     commands
 }
 
-fn is_assignment(word: &str) -> bool {
+pub(super) fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         !name.is_empty()
             && name

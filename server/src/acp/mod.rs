@@ -28,6 +28,7 @@ pub(crate) mod approval_migration;
 pub(crate) mod channel;
 mod child_lifetime;
 pub(crate) mod claude_add_dirs;
+mod claude_ask_rules;
 pub(crate) mod claude_chrome;
 mod claude_flagged;
 mod claude_removal;

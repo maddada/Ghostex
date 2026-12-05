@@ -686,7 +686,7 @@ fn print_room(room: &Value, compact: bool) {
         if compact {
             // Who runs on it and the manual-only room are on the agent's line above.
             println!(
-                "{}: {}: {why}.{frees}{} Raise the held ask: which other agent takes new work{reset_option} ({note}). Ghostex moves threads between accounts; you never do unless the user asks, and you never use a limit reset yourself.",
+                "{}: {}: {why}.{frees}{} Raise the held ask: which other agent takes new work{reset_option} ({note}). Ghostex moves threads between accounts; you never do unless the user asks, and you never use a limit reset on your own (only when the user asks, with ghostex accounts use-reset).",
                 if agent["flag"] == "out" { "OUT" } else { "LOW" },
                 agents::text(agent, "label"),
                 sign_in_text(agent),
@@ -694,7 +694,7 @@ fn print_room(room: &Value, compact: bool) {
             continue;
         }
         println!(
-            "{}: {}, which {} run{} on: {why}.{frees}{}{} Raise the held ask now: which other agent takes new work{reset_option} ({note}). Ghostex moves threads between accounts; you never do unless the user asks, and you never use a limit reset yourself.",
+            "{}: {}, which {} run{} on: {why}.{frees}{}{} Raise the held ask now: which other agent takes new work{reset_option} ({note}). Ghostex moves threads between accounts; you never do unless the user asks, and you never use a limit reset on your own (only when the user asks, with ghostex accounts use-reset).",
             if agent["flag"] == "out" { "OUT" } else { "LOW" },
             agents::text(agent, "label"),
             users_text(agent),
@@ -704,7 +704,9 @@ fn print_room(room: &Value, compact: bool) {
         );
     }
     if !compact {
-        println!("Limit resets are the user's to use: never spend them.");
+        println!(
+            "Limit resets: never spend one on your own; only run ghostex accounts use-reset when the user asks."
+        );
     }
 }
 

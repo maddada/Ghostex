@@ -168,7 +168,26 @@ impl ProcessTree {
         }
         #[cfg(windows)]
         {
-            spawn_in_job(command)
+            spawn_in_job(command, false)
+        }
+    }
+
+    /// [`Self::spawn`] for a process that must not outlive gxserver (an extension server): on
+    /// Windows its job also ends every process in it when the job's last handle closes, which the
+    /// kernel does when gxserver exits or crashes, and it leads its own Ctrl+C group. On Unix it is
+    /// [`Self::spawn`]; a process group outlives its parent there, so gxserver stops what an
+    /// earlier gxserver left (server/src/extensions/server_record.rs).
+    ///
+    /// CDXC:Extensions 2026-12-05 WHY:
+    /// Windows keeps a dead parent's pid in its children and reuses pids, so stopping an extension server an earlier gxserver left with `taskkill /T` could end an unrelated process whose dead parent once had that pid, and missed what a shell that had already exited started. The kill-on-close job ends the whole tree with the gxserver that started it, so on Windows nothing is left to find by pid.
+    pub(crate) fn spawn_ending_with_server(command: &mut Command) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            Self::spawn(command)
+        }
+        #[cfg(windows)]
+        {
+            spawn_in_job(command, true)
         }
     }
 
@@ -307,13 +326,18 @@ extern "system" {
 }
 
 #[cfg(windows)]
-fn spawn_in_job(command: &mut Command) -> std::io::Result<ProcessTree> {
+fn spawn_in_job(command: &mut Command, ends_with_server: bool) -> std::io::Result<ProcessTree> {
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
-    let job = command_job().inspect_err(|error| {
+    let job = command_job(ends_with_server).inspect_err(|error| {
         log_process_tree_failure("processTreeStartFailed", error);
     })?;
-    command.creation_flags(hidden_console_flags() | CREATE_SUSPENDED);
+    let group = if ends_with_server {
+        CREATE_NEW_PROCESS_GROUP
+    } else {
+        0
+    };
+    command.creation_flags(hidden_console_flags() | CREATE_SUSPENDED | group);
     // An ordinary start failure (the program is not installed) is the caller's answer, not a log line.
     let mut child = command.spawn()?;
     if let Err(error) = join_and_resume(&job, &child) {
@@ -326,13 +350,15 @@ fn spawn_in_job(command: &mut Command) -> std::io::Result<ProcessTree> {
     Ok(ProcessTree { child, job })
 }
 
-/// A job of its own for one command: no kill-on-close, breakaway allowed (see `ProcessTree`).
+/// A job of its own for one command, breakaway allowed (see `ProcessTree`); kill-on-close only
+/// when the command must end with gxserver (`ProcessTree::spawn_ending_with_server`).
 #[cfg(windows)]
-fn command_job() -> std::io::Result<std::os::windows::io::OwnedHandle> {
+fn command_job(kill_on_close: bool) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::JobObjects::{
         CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
     if job.is_null() {
@@ -343,7 +369,12 @@ fn command_job() -> std::io::Result<std::os::windows::io::OwnedHandle> {
     }
     let job = unsafe { OwnedHandle::from_raw_handle(job as _) };
     let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK
+        | if kill_on_close {
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        } else {
+            0
+        };
     let limited = unsafe {
         SetInformationJobObject(
             job.as_raw_handle() as _,
