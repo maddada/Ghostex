@@ -104,6 +104,9 @@ pub enum Parser {
     /// `--client mobile --view <mobile_*>` for a phone screen opened
     /// (`/api/recordClientEvent`, `surface.opened`).
     ClientView,
+    /// `--client mobile --category mobile_connect_failed [--reason <r>]` for a phone's connection
+    /// failure (`/api/recordClientEvent`, `reliability.error`).
+    ClientError,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

@@ -473,6 +473,7 @@ impl GhostexGpuiApp {
         // The menus' facts, from the HUD and the launcher's stored picks, as the desktop's `gx_store_menu_host` builds them. The page has no Keep Awake.
         store.menu_host = MenuHost {
             agents: super::menu_host_lifted::launcher_agents(&hud["agents"]),
+            default_agent_id: hud["defaultAgentId"].as_str().map(str::to_string),
             agent_choices: super::read_agent_choices(),
             global_commands: super::menu_host_lifted::header_commands(&hud["globalCommands"]),
             project_commands: super::menu_host_lifted::header_commands_by_project(
