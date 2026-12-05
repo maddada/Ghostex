@@ -463,15 +463,14 @@ if ($RunBundle) {
         throw "Windows build did not produce the Ghostex installer launcher and its packing tool"
     }
 
-    # CDXC:PlatformSupport 2026-08-16:
-    # Velopack's Setup.exe correctly supports update and same-version repair, but
-    # it pauses on an "already installed" confirmation before doing either. Keep
-    # the signed Velopack setup as the transactional inner installer and bundle it
-    # behind Ghostex's small launcher. The launcher uses normal interactive setup
-    # for a first install or downgrade; for a same/newer
-    # downloaded version it supplies Velopack's supported --silent confirmation,
-    # waits for replacement, and relaunches the stable installed Ghostex.exe. When
-    # release signing is enabled, the inner setup and final customer-facing
+    # CDXC:PlatformSupport 2026-12-05 WHY:
+    # The signed Velopack setup is bundled behind Ghostex's small launcher, which
+    # runs it only into an empty install folder and updates an existing install
+    # with its own Update.exe and the package inside the setup (Velopack's setup
+    # replaces the whole folder, user data included; CDXC:PlatformSupport
+    # 2026-12-05 in apps/desktop/src/bin/ghostex_windows_installer.rs). Supersedes
+    # the 2026-08-16 flow that ran the setup --silent over an existing install.
+    # When release signing is enabled, the inner setup and final customer-facing
     # executable retain independent Authenticode signatures. The launcher carries
     # the signed setup LZMA-compressed (CDXC:Release 2026-10-23 in
     # apps/desktop/src/bin/ghostex_windows_installer_pack.rs).

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 12.11.0 - 2026-12-05
+
+**Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.
+
 ### 🧭 Sidebar
 
 - **Autopilot gets its own button on the rail, and computers get short names:** Autopilot's chats leave the Ghostex AI section for a new Autopilot button on the rail (shown while any computer has one, with a dot when one needs you), on the computer and the phone. Ghostex AI and Autopilot rows show a short name for each computer, which you can set in Settings > Remote, with the full name on hover.
@@ -16,16 +20,18 @@
 
 ### 🩹 Fixes and polish
 
+- **The Windows installer updates an existing install again, and keeps your data:** running Ghostex Setup from the website over Ghostex you already had could stop with "The bundled installer exited with code 1" when another program had a file open in Ghostex's folder, and when it worked it deleted the data Ghostex keeps in that folder, such as browser history and installed extensions. Now it updates the app in place and keeps that data, and if something still blocks it the message says what to close and where the log is.
 - **Rail tooltips read on one line again with the sidebar collapsed beside a web page:** they showed one letter a line; now they open beside the icon over the page.
-- **Queued messages show their pictures:** opening a queued message shows each picture you pasted into it as a thumbnail, as your sent messages do, instead of an "Image #1" link, on the computer and the phone. Click a thumbnail to see it full size.
-- **Queued messages no longer show picture paths:** a queued message's row above the chat box, and the text it shows on hover, now say "Image #1" for a pasted picture instead of the picture's whole file path, on the computer and the phone.
+- **Queued messages show their pictures:** a queued message's row above the chat box says "Image #1" for a pasted picture instead of its whole file path, and opening the message shows each picture as a thumbnail you can click to see full size, on the computer and the phone.
 - **Pick how long a secret is kept:** the private secret card now has a Keep menu. Secrets you give an agent are kept with no expiry by default, or for 1 week or 1 month if you pick it, instead of being deleted after 24 hours.
 - **No project no longer ends with a New Chat row:** the sidebar's No project list shows only its chats, on the computer and the phone. Start a chat there from its header's New Chat, the New session button or the sidebar menu.
 - **Slimmer cards in the chat:** the one-line cards (edited files, tool call groups, messages to other agents, the "Worked for" fold and the like) are as compact as the tool calls inside them, with no background; an opened card's contents sit indented under a thin line. The phone matches.
 - **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update` there, and only switches an older build to the unified channel.
 - **A put-aside Live page shows only in its own chat:** a page you put aside left its pill above the chat box of a chat in another project too; now its pill shows only in the chat the page came from.
 - **Text for a chat no longer lands in another project's chat:** a chat's starting text, or Files view notes sent to an agent, could end up in a chat of another project if you switched projects at that moment; now it only goes to its own chat.
+- **Reference in chat reaches a side chat:** using Reference in chat on a Live page opened from a chat in the side panel now puts the reference in that side chat's box, instead of leaving it waiting for the same chat to open in a tab.
 - **Live page answers send without the wait:** Ghostex saves your answers right away and keeps trying in the background. If the answers still cannot reach the chat, Ghostex tells you why and lets you send the saved answers again.
+- **Autopilot no longer blocks a connector message for its wording:** sending a Discord, Slack, email, issue or doc message that happens to mention "login", "billing" or "checkout", or quotes a command like `git push origin main` or `gh pr merge`, is no longer declined as a sign-in, payment, push or merge. Actual sign-in, connection setup, payment, push, merge and release actions still follow your hard limits, and public posting still follows your Post publicly switch.
 - **Autopilot no longer treats a connector message's text as a sign-in or payment:** sending a Discord, Slack, email, issue or doc message whose wording happens to mention "login", "billing", "checkout" or the like is no longer declined as a sign-in or payment. Sign-in, connection setup and payment actions stay blocked, and public posting still follows your Post publicly switch.
 - **Autopilot no longer treats git or GitHub commands quoted in a connector message as hard limits:** mentioning `git push origin main`, `gh pr merge` or similar commands inside a Discord, Slack, email, issue or doc message no longer triggers the push, merge or release hard limits. Actions that actually merge, push or release still follow your hard-limit switches.
 - **Autopilot no longer treats mentioning Discord or Slack in an issue or doc as a public post:** writing words like "discord", "slack", "twitter" or "webhook" inside an issue or document body no longer triggers the Post publicly hard limit. Posting through Discord, Slack, email or X tools still follows your Post publicly switch.
