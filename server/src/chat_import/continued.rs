@@ -40,6 +40,8 @@ use crate::storage::open_gxserver_database;
 
 /// `runtimeSettings` key naming the imported history a continued chat began from.
 pub(crate) const HISTORY_PATH_KEY: &str = "importedHistoryPath";
+/// `runtimeSettings` key naming the handover a continued chat's first message links.
+const HANDOVER_PATH_KEY: &str = "importedHandoverPath";
 
 /// The folder, under Ghostex's data folder, holding each continued chat's handover.
 const CONTINUED_FOLDER: [&str; 2] = ["imported-chats", "continued"];
@@ -87,7 +89,12 @@ pub(crate) fn begin(
         return Ok(None);
     };
     if !super::is_read_only_import(&session) {
-        return Ok(None);
+        return Ok(lead_in_again(
+            &transaction,
+            project_id,
+            session_id,
+            &session,
+        ));
     }
     let cwd = read_session_text(&session, "cwd").or_else(|| {
         repository
@@ -145,6 +152,10 @@ pub(crate) fn begin(
     runtime.remove("agentSessionId");
     runtime.remove("agentSessionPath");
     runtime.insert(HISTORY_PATH_KEY.to_string(), json!(history));
+    runtime.insert(
+        HANDOVER_PATH_KEY.to_string(),
+        json!(exported.path.to_string_lossy()),
+    );
     let update = json!({
         "projectId": project_id,
         "sessionId": session_id,
@@ -160,6 +171,33 @@ pub(crate) fn begin(
         &title,
         source,
     )))
+}
+
+/// A continued chat whose new conversation never started (its agent failed to start, so the
+/// first message was not sent): the next message carries the handover instead, or the agent
+/// would start without the old chat. `None` while a message waits for the agent to start, so a
+/// second quick send does not repeat it.
+fn lead_in_again(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+) -> Option<String> {
+    history_while_starting(session)?;
+    let handover =
+        read_runtime_text(session, HANDOVER_PATH_KEY).filter(|path| Path::new(path).is_file())?;
+    let waiting = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+        db, project_id, session_id,
+    );
+    if !waiting.queue.is_empty() {
+        return None;
+    }
+    let title = read_session_text(session, "title").unwrap_or_default();
+    Some(ghostex_gx_core::session_handoff::handoff_draft(
+        &handover,
+        &title,
+        source_name(session),
+    ))
 }
 
 /// The history a continued chat shows while its new conversation has not written anything yet,
@@ -247,12 +285,20 @@ pub(crate) fn hide_lead_in(mut message: SessionChatMessage) -> SessionChatMessag
     }
     for block in message.blocks.iter_mut() {
         if let SessionChatBlock::Text { text } = block {
-            if let Some((_, lines)) = lead_in(text) {
-                let rest: Vec<&str> = text.split('\n').skip(lines).collect();
-                *text = rest.join("\n").trim_start_matches('\n').to_string();
+            if let Some(words) = without_lead_in(text) {
+                *text = words;
             }
             break;
         }
     }
     message
+}
+
+/// The words of a message after the handover's lead-in and link, or None when it has none.
+/// Every echo of that first message the chat shows (its queued bubble too) shows only these, so
+/// the bubble matches the transcript row `hide_lead_in` shows and clears once it is delivered.
+pub(crate) fn without_lead_in(text: &str) -> Option<String> {
+    let (_, lines) = lead_in(text)?;
+    let rest: Vec<&str> = text.split('\n').skip(lines).collect();
+    Some(rest.join("\n").trim_start_matches('\n').to_string())
 }

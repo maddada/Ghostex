@@ -147,7 +147,19 @@ impl GhostexGpuiApp {
                     })
                 })
             {
-                return Self::gpui_projected_tab_session_is_chat_eligible(projected);
+                // CDXC:ChatImport 2026-12-05: a Native chat opens on its chat even before its
+                // agent has a conversation, as the presentation-store path below already allows:
+                // an imported chat whose history is gone is presented that way and has no agent
+                // until its first message (server/src/chat_import/continued.rs).
+                let session_key =
+                    ghostex_gx_core::SessionKey::local(&key.project_id, &key.session_id);
+                return Self::gpui_projected_tab_session_is_chat_eligible(projected)
+                    || self
+                        .gx_store
+                        .core
+                        .presentation()
+                        .session(&session_key)
+                        .is_some_and(|session| session.non_cli_mode);
             }
             // Right after a cross-project sidebar click `active_project_tab_sessions` still
             // holds the outgoing project until the deferred publish runs, while the presentation
