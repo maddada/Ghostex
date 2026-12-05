@@ -73,6 +73,7 @@ unsafe extern "C" {
     fn FSEventStreamSetExclusionPaths(stream: FSEventStreamRef, paths: CFArrayRef) -> u8;
     fn FSEventStreamStart(stream: FSEventStreamRef) -> u8;
     fn FSEventStreamStop(stream: FSEventStreamRef);
+    fn FSEventStreamFlushSync(stream: FSEventStreamRef);
     fn FSEventStreamInvalidate(stream: FSEventStreamRef);
     fn FSEventStreamRelease(stream: FSEventStreamRef);
 }
@@ -261,7 +262,9 @@ impl SkipProbe {
         self.signal
             .installed
             .store(self.generation, Ordering::Release);
-        if let Some((excluded, stream)) = excluded {
+        // A list made stale while git ran (an ignore rule or the index written, a `git add -f`
+        // among them) is not given to fseventsd either: it would drop events the skip list counts.
+        if let Some((excluded, stream)) = excluded.filter(|_| self.signal.current()) {
             stream.exclude(excluded);
         }
     }
@@ -325,11 +328,10 @@ unsafe impl Send for StreamRef {}
 /// One watch's FSEvents stream, replaced by `exclude` when the folders it leaves out change.
 ///
 /// CDXC:Git 2026-12-05 WHY:
-/// The skip list (`Signal`) dropped the writes git never sees only after fseventsd had recorded and delivered them to gxserver, file by file: a build writing `target/` or `node_modules/` still cost fseventsd one event per file for every stream over the project (5 Dec check of a MacBook whose fseventsd had run at 54 GB and a full core for 19 days). A repository's stream now leaves its Git object store out from the start (objects only matter once a ref or the index names them, and those writes are seen) and, once git has named the ignored folders, the first `MAX_EXCLUDED` of them (`BUILD_FOLDERS` first): fseventsd drops their events before they reach gxserver. FSEvents takes exclusions only when a stream is created, so a changed list starts a new stream beside the running one, and the old one stops `SWAP_OVERLAP` later, when the new one has settled. A folder dropped from the list (a `git add -f` into it) was unwatched until then, so its tree is read again once. The skip list still drops what is past the first eight. File events stay: the skip list needs the file's name to see an ignore rule or an index written.
+/// The skip list (`Signal`) dropped the writes git never sees only after fseventsd had recorded and delivered them to gxserver, file by file: a build writing `target/` or `node_modules/` still cost fseventsd one event per file for every stream over the project (5 Dec check of a MacBook whose fseventsd had run at 54 GB and a full core for 19 days). A repository's stream now leaves its Git object store out from the start (objects only matter once a ref or the index names them, and those writes are seen) and, once git has named the ignored folders, the first `MAX_EXCLUDED` of them (`BUILD_FOLDERS` first): fseventsd drops their events before they reach gxserver. FSEvents takes exclusions only when a stream is created, so a changed list starts a new stream beside the running one, and the old one is flushed (what its latency still held is delivered) and stopped `SWAP_OVERLAP` later, when the new one has settled. Only folders that exist are handed to fseventsd, and only what it accepted counts as left out. A folder dropped from the list (a `git add -f` into it) was unwatched until then, so its tree is read again once. The skip list still drops what is past the first eight. File events stay: the skip list needs the file's name to see an ignore rule or an index written.
 struct Stream {
     current: Mutex<StreamRef>,
-    /// What `current` leaves out.
-    excluded: Mutex<Vec<PathBuf>>,
+    excluded: Mutex<Exclusions>,
     /// The watched folders, as real paths.
     folders: Vec<PathBuf>,
     /// The Git object stores under them, left out from the start.
@@ -338,19 +340,29 @@ struct Stream {
     signal: Arc<Signal>,
 }
 
+/// What a stream was asked to leave out, and what fseventsd accepted (nothing when it refused).
+#[derive(Clone)]
+struct Exclusions {
+    asked: Vec<PathBuf>,
+    accepted: Vec<PathBuf>,
+}
+
 impl Stream {
-    /// Leaves the first `MAX_EXCLUDED` of `excluded` out of the stream, starting a new one when
-    /// that differs from what the running one leaves out. BLOCKING (`SWAP_OVERLAP`): it runs on the
-    /// skip probe's thread.
+    /// Leaves the first `MAX_EXCLUDED` of `excluded` that exist out of the stream, starting a new
+    /// one when that differs from what the running one was asked to leave out. BLOCKING
+    /// (`SWAP_OVERLAP`, a flush): it runs on the skip probe's thread.
     fn exclude(&self, mut excluded: Vec<PathBuf>) {
+        // A build folder the ignore rules name but that is not there would take a slot.
+        excluded.retain(|folder| folder.is_dir());
         excluded.truncate(MAX_EXCLUDED);
         let Ok(previous) = self.excluded.lock().map(|previous| previous.clone()) else {
             return;
         };
-        if previous == excluded {
+        if previous.asked == excluded {
             return;
         }
-        let Some(next) = open_stream(&self.folders, self.create_flags, &self.signal, &excluded)
+        let Some((next, accepted)) =
+            open_stream(&self.folders, self.create_flags, &self.signal, &excluded)
         else {
             return;
         };
@@ -361,12 +373,28 @@ impl Stream {
                 return;
             }
         };
+        let accepted = if accepted {
+            excluded.clone()
+        } else {
+            Vec::new()
+        };
         if let Ok(mut now_excluded) = self.excluded.lock() {
-            now_excluded.clone_from(&excluded);
+            *now_excluded = Exclusions {
+                asked: excluded,
+                accepted: accepted.clone(),
+            };
         }
         std::thread::sleep(SWAP_OVERLAP);
+        // What the old stream's latency still held reaches the signal before it stops; the new one
+        // has settled and sees what comes after.
+        // SAFETY: `replaced` is a started stream, flushed once before it is closed.
+        unsafe { FSEventStreamFlushSync(replaced.0) };
         close_stream(replaced);
-        if previous.iter().any(|folder| !excluded.contains(folder)) {
+        if previous
+            .accepted
+            .iter()
+            .any(|folder| !accepted.contains(folder))
+        {
             self.signal.changed.store(true, Ordering::Release);
         }
     }
@@ -421,13 +449,14 @@ unsafe fn path_array(paths: &[PathBuf]) -> CFArrayRef {
     }
 }
 
-/// Starts a stream over `folders` that leaves `excluded` out and raises `signal`.
+/// Starts a stream over `folders` that leaves `excluded` out and raises `signal`, with whether
+/// fseventsd accepted `excluded` (an empty list counts as accepted).
 fn open_stream(
     folders: &[PathBuf],
     create_flags: u32,
     signal: &Arc<Signal>,
     excluded: &[PathBuf],
-) -> Option<StreamRef> {
+) -> Option<(StreamRef, bool)> {
     // SAFETY: CoreFoundation objects are created here and released once the stream holds them;
     // `signal` outlives the stream (`Stream`'s `Drop`, and `exclude` closes a replaced stream
     // while the `Stream` holding `signal` lives).
@@ -456,12 +485,13 @@ fn open_stream(
         if stream.is_null() {
             return None;
         }
+        // Refused (more than eight, or a path outside the stream): the events arrive and the skip
+        // list drops them, as before.
+        let mut accepted = true;
         if !excluded.is_empty() {
             let excluded = path_array(excluded);
+            accepted = !excluded.is_null() && FSEventStreamSetExclusionPaths(stream, excluded) != 0;
             if !excluded.is_null() {
-                // Refused (more than eight, or a path outside the stream): the events arrive and
-                // the skip list drops them, as before.
-                FSEventStreamSetExclusionPaths(stream, excluded);
                 CFRelease(excluded);
             }
         }
@@ -471,7 +501,7 @@ fn open_stream(
             FSEventStreamRelease(stream);
             return None;
         }
-        Some(StreamRef(stream))
+        Some((StreamRef(stream), accepted))
     }
 }
 
@@ -553,11 +583,18 @@ impl FolderWatch {
         } else {
             K_FS_EVENT_STREAM_CREATE_FLAG_NO_DEFER
         };
-        let current = open_stream(&folders, create_flags, &signal, &git_objects)?;
+        let (current, accepted) = open_stream(&folders, create_flags, &signal, &git_objects)?;
         Some(Self {
             stream: Arc::new(Stream {
                 current: Mutex::new(current),
-                excluded: Mutex::new(git_objects.clone()),
+                excluded: Mutex::new(Exclusions {
+                    asked: git_objects.clone(),
+                    accepted: if accepted {
+                        git_objects.clone()
+                    } else {
+                        Vec::new()
+                    },
+                }),
                 folders,
                 git_objects,
                 create_flags,
