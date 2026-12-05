@@ -9231,10 +9231,15 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
   Usage opens, and the hub's accounts show under Limits. Usage counts the
   records each agent keeps on each computer, nothing else: Claude, Codex,
-  Antigravity, OpenCode, Grok Build, OpenClaude, Pi and OMP, each listed once a
+  Antigravity, OpenCode, Grok Build, OpenClaude, Pi, OMP, Kimi Code, Command Code,
+  CodeBuddy, DeepSeek Harness, ZCode, Hermes and Empryo, each listed once a
   computer has its records. Cost is the public API price for every agent; for a
   model with no public price, the cost the agent recorded itself is used (Grok
-  Build, OpenCode, Pi and OMP record one), and a model with neither shows as Unpriced. A computer
+  Build, OpenCode, Pi, OMP, Command Code, Hermes and Empryo record one; a recorded
+  cost of 0 counts as $0 only for a local model Empryo runs, such as LM Studio or
+  Ollama, since the other agents also write 0 when they have no price), and a model
+  with neither shows as Unpriced. ZCode and Hermes delete old records themselves, so their older
+  days count only from what Ghostex read while it was running. A computer
   with an older Ghostex says to update it. On the phone, the Usage button in the
   bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
