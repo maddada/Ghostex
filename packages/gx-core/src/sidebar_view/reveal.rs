@@ -175,9 +175,14 @@ pub fn reveal_plan(
     let group_working = inputs.settings.group_working_sessions;
     // A bot row is only in Bots mode's list and a project row only in Projects mode's, so the
     // row's kind names the mode the reveal has to be in. Bots switched off draws no bot row at all.
+    // An Autopilot row is only in Autopilot's list (`chief.rs` `split_autopilot_rows`), except in
+    // the Unified sidebar, which keeps it with the Ghostex AI rows.
     let row_mode = match row_is_bot(core, sidebar_session_id) {
         true if !inputs.settings.bots_enabled => return None,
         true => SidebarMode::Bots,
+        false if !inputs.settings.unified_sidebar && row_is_autopilot(core, sidebar_session_id) => {
+            SidebarMode::Autopilot
+        }
         false => SidebarMode::Projects,
     };
     let select_mode = (row_mode != effective_sidebar_mode(&inputs.settings, &inputs.ui))
@@ -315,8 +320,11 @@ pub fn space_for_focused_row(
 ) -> Option<FocusedRowSpace> {
     // A bot belongs to no Space, and Bots mode draws none, so neither has a Space to follow or
     // remember; asking a build would only find that out the slow way.
-    if effective_sidebar_mode(&inputs.settings, &inputs.ui) == SidebarMode::Bots
-        || row_is_bot(core, sidebar_session_id)
+    if matches!(
+        effective_sidebar_mode(&inputs.settings, &inputs.ui),
+        SidebarMode::Bots | SidebarMode::Autopilot
+    ) || row_is_bot(core, sidebar_session_id)
+        || row_is_autopilot(core, sidebar_session_id)
     {
         return None;
     }
@@ -388,6 +396,16 @@ fn row_is_bot(core: &Core, sidebar_session_id: &str) -> bool {
             .loaded(&key.machine)
             .and_then(|loaded| loaded.project(&key.project_id))
             .is_some_and(|project| project.bot_profile.is_some())
+    })
+}
+
+/// The row is one of Autopilot's: a session of its supervisor project.
+fn row_is_autopilot(core: &Core, sidebar_session_id: &str) -> bool {
+    SessionKey::parse_sidebar_session_id(sidebar_session_id).is_some_and(|key| {
+        core.presentation()
+            .loaded(&key.machine)
+            .and_then(|loaded| loaded.project(&key.project_id))
+            .is_some_and(|project| project.autopilot_supervisor_project)
     })
 }
 

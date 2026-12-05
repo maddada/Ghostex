@@ -27,6 +27,16 @@ pub(crate) struct NativeSidebarSnapshot {
     pub(crate) bots_enabled: bool,
     /// The list shows the Hermes bots rather than the projects.
     pub(crate) bots_mode: bool,
+    /// Some computer has an Autopilot row, so the rail draws the Autopilot button.
+    #[serde(default)]
+    pub(crate) autopilot_available: bool,
+    /// The list shows only Autopilot's rows (gx-core `SidebarMode::Autopilot`).
+    #[serde(default)]
+    pub(crate) autopilot_mode: bool,
+    /// One of Autopilot's rows needs the user (a question, an approval, a failure or an unseen
+    /// finish): the rail button's dot.
+    #[serde(default)]
+    pub(crate) autopilot_needs_you: bool,
     /// The Bots list starts with the pinned Automations row.
     pub(crate) automations_row: bool,
     /// The runs every bot delivered today, drawn on the Automations row.
@@ -358,6 +368,8 @@ pub(crate) struct NativeSidebarHome {
     /// `local`, or the remote machine's id.
     pub(crate) machine_id: String,
     pub(crate) machine_label: String,
+    /// Its short name (gx-core computer_short_names.rs), which the "Start here" row reads.
+    pub(crate) machine_short_label: String,
     /// That computer's Chief; `None` before its first open.
     pub(crate) chief: Option<NativeSidebarChief>,
 }

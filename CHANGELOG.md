@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🧭 Sidebar
+
+- **Autopilot gets its own button on the rail, and computers get short names:** Autopilot's chats leave the Ghostex AI section for a new Autopilot button on the rail (shown while any computer has one, with a dot when one needs you), on the computer and the phone. Ghostex AI and Autopilot rows show a short name for each computer, which you can set in Settings > Remote, with the full name on hover.
+
 ### 💬 Chat
 
 - **Show a line of your own in a Claude chat's status line:** turn on Run a status line command in Settings > Agents > Claude Code > Chat (with Experience > Advanced and the Chat Status Line extension on), type the command and press Save, then pin Status command in Customize session details. It runs beside Claude's own status, at most every 5 seconds per chat, and only you can turn it on. Thanks to @roypadina ([#1047](https://github.com/maddada/Ghostex/issues/1047)).

@@ -32,6 +32,11 @@ impl GhostexGpuiApp {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
             }
+            "autopilot" => {
+                state.available = snapshot.is_some_and(|snapshot| snapshot.autopilot_available);
+                state.showing = snapshot.is_some_and(|snapshot| snapshot.autopilot_mode);
+                state.dot = snapshot.is_some_and(|snapshot| snapshot.autopilot_needs_you);
+            }
             _ => {}
         }
         state
@@ -56,6 +61,7 @@ impl GhostexGpuiApp {
                 cx,
             ),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
+            "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             _ => {}
         }
     }

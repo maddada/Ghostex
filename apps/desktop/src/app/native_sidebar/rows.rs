@@ -61,16 +61,27 @@ impl GhostexGpuiApp {
             .position(|section| section.id == "pinned");
         let hide_lone_sessions_heading =
             gbots.is_none() && matches!(group.sections.as_slice(), [only] if only.id == "sessions");
+        // CDXC:Autopilot 2026-12-05 DECISION in gx-core sidebar_view/chief.rs
+        // `split_autopilot_rows`: in Autopilot's list the Ghostex AI entry holds only Autopilot's
+        // rows, drawn bare (no header, heading or fold), the way the Bots list draws only bots.
+        let autopilot_list = group.is_home
+            && snapshot
+                .as_deref()
+                .is_some_and(|snapshot| snapshot.autopilot_mode);
         let body = self
             .native_sidebar
             .disclosures
-            .present(&key, group.collapsed)
+            .present(&key, group.collapsed && !autopilot_list)
             .then(|| {
                 let content = v_flex()
                     .w_full()
                     .pb(px(3.0 * scale))
                     // Main Hub before Chief of Staff's first open: its row's place (chief.rs).
-                    .children(self.render_native_sidebar_chief_placeholder(group, appearance, cx))
+                    .when(!autopilot_list, |column| {
+                        column.children(
+                            self.render_native_sidebar_chief_placeholder(group, appearance, cx),
+                        )
+                    })
                     .when(gbots_after.is_none(), |column| {
                         column.children(gbots.take())
                     })
@@ -119,8 +130,9 @@ impl GhostexGpuiApp {
                         let key = format!("section:{}:{}", group.group_id, section.id);
                         // Ghostex AI's computer rows have no heading to unfold them by, so they
                         // never stay folded (a fold saved before 2026-11-27 included).
-                        let collapsed =
-                            section.collapsed && !(group.is_home && section.id == "pinned");
+                        let collapsed = section.collapsed
+                            && !(group.is_home && section.id == "pinned")
+                            && !autopilot_list;
                         let ids = self.native_sidebar.disclosures.section_ids(
                             &key,
                             &section.session_ids,
@@ -153,8 +165,9 @@ impl GhostexGpuiApp {
                         // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): the Ghostex AI header
                         // is followed straight by one row per computer, with no "Pinned" heading
                         // above them (they are pinned only to stay first).
-                        let hide_heading =
-                            hide_lone_sessions_heading || (group.is_home && section.id == "pinned");
+                        let hide_heading = hide_lone_sessions_heading
+                            || autopilot_list
+                            || (group.is_home && section.id == "pinned");
                         // The gap of the 2026-11-21 spacing (sections.rs).
                         let gap_above = if index > 0 && !hide_heading {
                             super::sections::SECTION_GAP_ABOVE
@@ -213,7 +226,9 @@ impl GhostexGpuiApp {
             })
             .w_full()
             .flex_shrink_0()
-            .child(self.render_native_project_header(group, hud, appearance, false, cx))
+            .when(!autopilot_list, |block| {
+                block.child(self.render_native_project_header(group, hud, appearance, false, cx))
+            })
             .children(body);
         div()
             .relative()

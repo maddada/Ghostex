@@ -180,7 +180,7 @@ pub(crate) const MAIN_HUB_TOOLTIP_WIDTH: f32 = 264.0;
 pub(crate) fn main_hub_tooltip_lines() -> [&'static str; 2] {
     [
         "The agent that sees and steers every Ghostex agent on this computer, and talks to Ghostex AI on your other computers. Each computer has its own row.",
-        "Autopilot and GBots live here too. Chats, terminals and coordinators started without a project are under No project.",
+        "GBots live here too; Autopilot has its own button on the rail. Chats, terminals and coordinators started without a project are under No project.",
     ]
 }
 

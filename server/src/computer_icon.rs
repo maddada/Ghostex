@@ -18,9 +18,55 @@ use crate::{
     server::{routed_json, AppState, RoutedResponse},
 };
 
-pub(crate) const COMPUTER_ICON_ENDPOINTS: &[&str] = &["/api/computerIcon", "/api/setComputerIcon"];
+pub(crate) const COMPUTER_ICON_ENDPOINTS: &[&str] = &[
+    "/api/computerIcon",
+    "/api/setComputerIcon",
+    "/api/setComputerShortName",
+];
 
 const ICON_FILE_NAME: &str = "computer-icon.json";
+
+/// CDXC:RemoteMachines 2026-12-05 WHY: the short name picked for this computer (gx-core
+/// computer_short_names.rs) is kept beside its icon, for the icon's reasons above, and answered
+/// with it (`shortName`), so a client that reads the icon reads the name in the same call; an
+/// older client ignores the field and an older gxserver answers none (the client then uses the
+/// default it makes from the name).
+const SHORT_NAME_FILE_NAME: &str = "computer-short-name.json";
+
+fn short_name_file(state_dir: &Path) -> PathBuf {
+    state_dir.join(SHORT_NAME_FILE_NAME)
+}
+
+/// The short name picked for this computer, when one is saved.
+fn read_short_name(state_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(short_name_file(state_dir)).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let short_name = ghostex_gx_core::computer_short_names::clean_computer_short_name(
+        value.get("shortName")?.as_str()?,
+    );
+    (!short_name.is_empty()).then_some(short_name)
+}
+
+/// Saves `short_name` (trimmed and cut to the longest a short name may be), or clears it when
+/// it is empty.
+fn write_short_name(state_dir: &Path, short_name: &str) -> Result<(), String> {
+    let path = short_name_file(state_dir);
+    let short_name = ghostex_gx_core::computer_short_names::clean_computer_short_name(short_name);
+    if short_name.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!(
+                "Could not clear this computer's short name: {error}"
+            )),
+            _ => Ok(()),
+        };
+    }
+    std::fs::create_dir_all(state_dir)
+        .map_err(|error| format!("Could not save this computer's short name: {error}"))?;
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, json!({ "shortName": short_name }).to_string())
+        .and_then(|()| std::fs::rename(&temporary, &path))
+        .map_err(|error| format!("Could not save this computer's short name: {error}"))
+}
 
 fn icon_file(state_dir: &Path) -> PathBuf {
     state_dir.join(ICON_FILE_NAME)
@@ -127,11 +173,12 @@ fn running_in_wsl() -> bool {
             .is_ok_and(|release| release.to_ascii_lowercase().contains("microsoft"))
 }
 
-/// What every caller gets: the picked icon (`null` when none), the computer's kind, its system and
-/// its system's logo.
+/// What every caller gets: the picked icon (`null` when none), the computer's kind, its system,
+/// its system's logo and its picked short name (`null` when none).
 fn answer(state_dir: &Path) -> Value {
     json!({
         "icon": read_picked_icon(state_dir),
+        "shortName": read_short_name(state_dir),
         "kind": computer_kind(),
         "platform": platform(),
         "logo": system_logo(),
@@ -163,6 +210,13 @@ pub(crate) async fn handle_computer_icon_http(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             write_picked_icon(&state_dir, icon).map(|()| answer(&state_dir))
+        }
+        "/api/setComputerShortName" => {
+            let short_name = params
+                .get("shortName")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            write_short_name(&state_dir, short_name).map(|()| answer(&state_dir))
         }
         _ => Ok(answer(&state_dir)),
     })

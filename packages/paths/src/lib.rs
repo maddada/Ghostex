@@ -217,6 +217,12 @@ impl GhostexPaths {
         self.state_dir.join("sidebar-rail-usage-pinned")
     }
 
+    /// Written once Autopilot has been pinned on the rail's saved pins
+    /// (`migrate_sidebar_rail_autopilot_once` in the desktop app).
+    pub fn sidebar_rail_autopilot_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-autopilot-pinned")
+    }
+
     pub fn hub_secret_folders_marker_file(&self) -> PathBuf {
         self.state_dir.join("hub-secret-folders-added")
     }

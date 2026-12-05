@@ -74,6 +74,22 @@ pub fn migrate_sidebar_rail_usage_once() {
     );
 }
 
+/// Pins Autopilot on `sidebarRailPins` in an existing settings file, once, when its rows left the
+/// Ghostex AI entry for the rail (CDXC:Autopilot 2026-12-05 DECISION on
+/// `pin_autopilot_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs). Its own marker,
+/// `sidebar-rail-autopilot-pinned`.
+pub fn migrate_sidebar_rail_autopilot_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths().sidebar_rail_autopilot_marker_file(),
+        ghostex_settings_catalog::pin_autopilot_on_saved_rail_pins,
+        (
+            "saved rail pins, autopilot pinned",
+            "no saved rail pins without autopilot",
+        ),
+        "pin Autopilot on the rail",
+    );
+}
+
 /// Runs `edit` over the settings file once, behind `marker`, writing the file when it changed
 /// something; `notes` are the marker's text when it did and when it did not, `what` the error's.
 fn edit_rail_pins_once(
