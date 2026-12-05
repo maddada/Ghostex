@@ -16,6 +16,7 @@
 
 ### 🩹 Fixes and polish
 
+- **The Windows installer updates an existing install again, and keeps your data:** running Ghostex Setup from the website over Ghostex you already had could stop with "The bundled installer exited with code 1" when another program had a file open in Ghostex's folder, and when it worked it deleted the data Ghostex keeps in that folder, such as browser history and installed extensions. Now it updates the app in place and keeps that data, and if something still blocks it the message says what to close and where the log is.
 - **Rail tooltips read on one line again with the sidebar collapsed beside a web page:** they showed one letter a line; now they open beside the icon over the page.
 - **Queued messages show their pictures:** opening a queued message shows each picture you pasted into it as a thumbnail, as your sent messages do, instead of an "Image #1" link, on the computer and the phone. Click a thumbnail to see it full size.
 - **Queued messages no longer show picture paths:** a queued message's row above the chat box, and the text it shows on hover, now say "Image #1" for a pasted picture instead of the picture's whole file path, on the computer and the phone.
