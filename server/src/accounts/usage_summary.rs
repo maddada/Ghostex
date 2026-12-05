@@ -21,7 +21,9 @@
 //! 12.9 desktops and are left out when the client asks with `rows: false`. Antigravity
 //! (history_antigravity.rs) is one more `provider` id, "antigravity", listed only on a computer that
 //! has its records; clients that know only "claude" and "codex" (12.9, and the desktop and phone of
-//! 2026-12-04) skip ids they do not know.
+//! 2026-12-04) skip ids they do not know. Each `totals.agents` entry also carries the agent's
+//! `name`, `color`, `colorLight` and `icon` (history_parser.rs `Source::colors`), so clients since
+//! 2026-12-05 list whatever agents a computer sends without knowing them.
 //! SEE-ALSO: apps/desktop/src/app/window/usage_window/ (the window), history.rs (the walk and the
 //! parser this shares; its 30-day calendar keeps its own cache), the phone's
 //! src/usage/costSummary.ts.
@@ -407,6 +409,10 @@ fn aggregate(
             .iter()
             .map(|(provider, (sum, buckets))| json!({
                 "provider": provider.id(),
+                "name": provider.name(),
+                "color": provider.colors().0,
+                "colorLight": provider.colors().1,
+                "icon": provider.icon(),
                 "sessions": session_count(*provider),
                 "sum": sum.sum_json(),
                 "perBucket": per_bucket(buckets),
@@ -432,8 +438,9 @@ fn aggregate(
         },
         "totals": totals,
     });
-    if sessions.contains_key(&Source::Antigravity) {
-        answer["sessions"]["antigravity"] = json!(session_count(Source::Antigravity));
+    // Other agents only where this computer has their records.
+    for source in sessions.keys() {
+        answer["sessions"][source.id()] = json!(session_count(*source));
     }
     if with_rows {
         answer["rows"] = rows

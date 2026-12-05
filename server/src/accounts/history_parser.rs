@@ -21,6 +21,42 @@ impl Source {
             Self::Antigravity => "antigravity",
         }
     }
+
+    /// The name Usage shows for the agent.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
+        }
+    }
+
+    /// The agent's line, dot and bar colour in Usage's Cost and Tokens: (dark theme, light theme).
+    ///
+    /// CDXC:AgentProviders 2026-12-05 WHY:
+    /// The computer's Usage window and the phone used to hard-code each agent's name and colour, so
+    /// every new agent also needed a phone update. The server now sends them with each agent
+    /// (`name`, `color`, `colorLight`, `icon` in `totals.agents`), and both clients list the agents
+    /// it sends, in its order. Claude #d97757, Codex #8cbbe8 (2026-09-12) and Antigravity #5bbf7a
+    /// (2026-12-04) keep the colours the clients drew them with.
+    /// SEE-ALSO: apps/desktop/src/app/window/usage_window/data.rs (`agents`), the phone's
+    /// src/usage/costSummary.ts (`usageAgents`).
+    pub fn colors(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Claude => ("#d97757", "#b85a3a"),
+            Self::Codex => ("#8cbbe8", "#285b8c"),
+            Self::Antigravity => ("#5bbf7a", "#2f8a4e"),
+        }
+    }
+
+    /// The agent's logo, as the apps' agent icon ids name it (`agent-icons/<icon>.svg`).
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity-cli",
+        }
+    }
 }
 
 impl From<Provider> for Source {
