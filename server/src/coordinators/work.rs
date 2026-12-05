@@ -1561,7 +1561,13 @@ fn recheck_reason(
                 .iter()
                 .filter_map(|thread| context.thread(thread))
                 .collect();
-            if rows.is_empty() || !rows.iter().all(|row| row["state"] == "done") {
+            let not_running = |row: &&Value| {
+                matches!(
+                    row["state"].as_str(),
+                    Some("done" | "finished" | "sleeping" | "closed")
+                )
+            };
+            if rows.is_empty() || !rows.iter().all(not_running) {
                 return None;
             }
             let last_active = rows
@@ -1579,7 +1585,34 @@ fn recheck_reason(
                     .find(|event| !matches!(event.kind.as_str(), "answer" | "settle" | "moved"))
                     .is_some_and(|event| !matches!(event.kind.as_str(), "add" | "thread")),
             };
-            (!rechecked).then(|| "Later, and its threads are done".to_string())
+            if rechecked {
+                return None;
+            }
+            let finished = rows.iter().filter(|row| row["state"] == "finished").count();
+            let sleeping = rows.iter().filter(|row| row["state"] == "sleeping").count();
+            let closed = rows.iter().filter(|row| row["state"] == "closed").count();
+            let message = if finished > 0 {
+                if finished == 1 {
+                    "Later, and its thread finished"
+                } else {
+                    "Later, and its threads finished"
+                }
+            } else if sleeping > 0 {
+                if sleeping == 1 {
+                    "Later, and its thread is sleeping"
+                } else {
+                    "Later, and its threads are sleeping"
+                }
+            } else if closed > 0 {
+                if closed == 1 {
+                    "Later, and its thread closed"
+                } else {
+                    "Later, and its threads closed"
+                }
+            } else {
+                "Later, and its threads are done"
+            };
+            Some(message.to_string())
         }
         _ => None,
     }
@@ -1810,21 +1843,291 @@ pub fn idle_notice(work: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
-/// [`idle_notice`] for one coordinator, read from its items and its panel's thread rows.
-pub fn idle_notice_for(db: &Connection, key: &SessionKey) -> Option<String> {
+/// One thing the end-of-turn check finds on an item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkProblem {
+    /// `delivered`, `idle`, `mine`, `recheck`, `parked` or `quiet`.
+    pub kind: &'static str,
+    pub reference: String,
+    pub title: String,
+    /// What Ghostex said about it: the delivered event, the recheck reason, the quiet threads.
+    pub detail: String,
+}
+
+/// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
+/// `status` and the automatic `<ghostex-system>` note use, and the commands that settle one
+/// (`W<n>` stands for its item).
+pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 6] = [
+    (
+        "delivered",
+        "Delivered (what it waited on happened)",
+        "delivered",
+        "Check it shipped: item done W<n> \"<what; where it shipped>\", else item wait W<n> --on ...",
+    ),
+    (
+        "idle",
+        "Not being worked on (In progress, no thread on it)",
+        "not being worked on",
+        "Done? item done W<n> \"<what>\"; else item wait W<n> --on ..., item ask W<n>, or item now W<n>.",
+    ),
+    (
+        "mine",
+        "In progress on you, no thread on it (nobody's once your turn ends)",
+        "In progress on you",
+        "item done W<n> \"<what>\", item wait W<n> --on ..., item ask W<n>, or start a thread on it.",
+    ),
+    (
+        "recheck",
+        "Due a recheck",
+        "due a recheck",
+        "Happened or shipped? item done W<n> \"<line>\"; else item wait W<n> --on ... or item edit W<n> --status parked. Any item command counts as a recheck.",
+    ),
+    (
+        "parked",
+        "Later for 3 days or more with no thread",
+        "parked with no thread",
+        "Start it (start-thread, then item edit W<n> --thread <ref>), ask the user whether to keep it (item ask W<n>), or drop it (item drop W<n>). Any item command puts it off for 3 days.",
+    ),
+    (
+        "quiet",
+        "A thread on it is not moving, even after Ghostex nudged it",
+        "with a thread not moving",
+        "Heal it: ghostex coordinator thread <ref>.",
+    ),
+];
+
+/// CDXC:Coordinators 2026-11-22 DECISION:
+/// User (context-bloat page, fix 6): before every turn end the playbook had the coordinator read
+/// the whole `item list` (5 to 15 KB, every item with every thread it ever had) to spot a few
+/// problems. `item list --check` prints only those, and `drift.rs` pushes the same list into
+/// `<ghostex-system>` automatically so a coordinator that skips `--check` (e.g. after compaction)
+/// still hears about them.
+pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
+    let mut problems = Vec::new();
+    for item in work["items"].as_array().into_iter().flatten() {
+        let status = item
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if status == "dropped" {
+            continue;
+        }
+        let mut add = |kind: &'static str, detail: &str| {
+            problems.push(WorkProblem {
+                kind,
+                reference: text(item, "ref"),
+                title: text(item, "title"),
+                detail: detail.to_string(),
+            })
+        };
+        let delivered = item
+            .get("delivered")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !delivered.is_empty() {
+            add("delivered", delivered);
+        } else if status == "idle" {
+            add("idle", "");
+        } else if status == "moving" && item["owner"]["kind"] == "coordinator" {
+            add("mine", "");
+        }
+        let recheck = item
+            .get("recheck")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !recheck.is_empty() {
+            add("recheck", recheck);
+        }
+        let parked = item
+            .get("parked")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !parked.is_empty() {
+            add("parked", parked);
+        }
+        let quiet = item
+            .get("quiet")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !quiet.is_empty() {
+            add("quiet", quiet);
+        }
+    }
+    problems
+}
+
+/// The title cut at `max` characters on a word, with "..." when it was cut.
+pub fn short_work_title(title: &str, max: usize) -> String {
+    if title.chars().count() <= max {
+        return title.to_string();
+    }
+    let cut: String = title.chars().take(max).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+    format!("{}…", cut.trim_end_matches([',', ';', ':', ' ']))
+}
+
+/// Compact `problems` rendering for `<ghostex-system>` and post-compaction summaries, capped at
+/// `max_named` entries so a large board never floods context.
+fn format_compact_problems(problems: &[WorkProblem], max_named: usize) -> String {
+    let mut parts = Vec::new();
+    let mut shown = 0usize;
+    for (kind, _, words, _) in WORK_PROBLEM_KINDS {
+        if shown >= max_named {
+            break;
+        }
+        let mut group = Vec::new();
+        for problem in problems.iter().filter(|problem| problem.kind == kind) {
+            if shown >= max_named {
+                break;
+            }
+            let title = short_work_title(&problem.title, 44);
+            let entry = if problem.detail.is_empty() {
+                format!("{} {title}", problem.reference)
+            } else {
+                format!("{} {title} ({})", problem.reference, problem.detail)
+            };
+            group.push(entry);
+            shown += 1;
+        }
+        if !group.is_empty() {
+            parts.push(format!("{words}: {}", group.join(", ")));
+        }
+    }
+    if problems.len() > shown {
+        parts.push(format!("and {} more", problems.len() - shown));
+    }
+    parts.join("; ")
+}
+
+fn problems_fingerprint(problems: &[WorkProblem]) -> String {
+    let mut keys: Vec<String> = problems
+        .iter()
+        .map(|problem| format!("{}:{}:{}", problem.kind, problem.reference, problem.detail))
+        .collect();
+    keys.sort();
+    keys.join("|")
+}
+
+/// The next free `Q<n>` number for `key` across its work items, chat transcript and to-dos.
+pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkItem]) -> u64 {
+    highest_ask_tag(items)
+        .max(crate::session_chat_open_questions::highest_question_tag(
+            &key.0, &key.1,
+        ))
+        .max(crate::session_needs_you::highest_tag(db, key))
+        + 1
+}
+
+/// A coordinator's cached `work_value` for automatic system notes and post-compaction summaries.
+fn cached_coordinator_work(db: &Connection, key: &SessionKey) -> Option<(Vec<WorkItem>, Value)> {
     load_deliveries(db);
     let items = list_work_items(db, key).ok()?;
     let threads = super::panel::cached_thread_rows(key);
     let now = Utc::now();
     let floor = super::turns::idle_floor_for(db, key, now);
-    idle_notice(&work_value(
-        &threads,
-        &items,
-        false,
-        now,
-        Some(floor),
-        Some(key),
-    ))
+    let work = work_value(&threads, &items, false, now, Some(floor), Some(key));
+    Some((items, work))
+}
+
+/// A compact `<ghostex-system>` note naming the coordinator's open work-item problems, paired
+/// with a stable digest for deduplication (`drift.rs`). `None` when all clear.
+///
+/// CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 7):
+/// After a context compaction, a coordinator went 8.5 hours without calling `item list --check`,
+/// leaving hidden problems, empty `done` lines and drifted sections. gxserver now pushes open
+/// work-item problems automatically on message delivery instead of waiting to be asked.
+pub fn work_problems_note(
+    db: &Connection,
+    key: &SessionKey,
+    include_mine: bool,
+) -> Option<(String, String)> {
+    let (_, work) = cached_coordinator_work(db, key)?;
+    let problems: Vec<WorkProblem> = turn_problems(&work)
+        .into_iter()
+        .filter(|problem| include_mine || problem.kind != "mine")
+        .collect();
+    if problems.is_empty() {
+        return None;
+    }
+    let digest = problems_fingerprint(&problems);
+    let summary = format_compact_problems(&problems, 10);
+    let note = format!(
+        "Work items check ({} to fix): {summary}. Run `ghostex coordinator item list --check` for exact commands.",
+        problems.len()
+    );
+    Some((digest, note))
+}
+
+/// A short summary of a coordinator's open work, next free question tag, memory notes, global
+/// playbook overrides, and open item problems, sent right after a context reset (compaction or
+/// `/clear`) so the coordinator does not lose track of open problems or reuse question tags.
+/// Returns `(summary_text, problems_digest)` where `problems_digest` is `Some` when open problems
+/// were included in the summary.
+pub fn compaction_summary(db: &Connection, key: &SessionKey) -> Option<(String, Option<String>)> {
+    let (items, work) = cached_coordinator_work(db, key)?;
+    let count = |status: &str| work["counts"][status].as_u64().unwrap_or(0);
+    let mut counts = Vec::new();
+    for (status, label) in [
+        ("needs", "needs you"),
+        ("blocked", "blocked"),
+        ("moving", "in progress"),
+        ("idle", "not being worked on"),
+        ("waiting", "waiting"),
+        ("later", "later"),
+    ] {
+        let n = count(status);
+        if n > 0 {
+            counts.push(format!("{n} {label}"));
+        }
+    }
+    let open_line = if counts.is_empty() {
+        "none open".to_string()
+    } else {
+        counts.join(", ")
+    };
+    let next_tag = next_free_question_tag(db, key, &items);
+    let memory_count = super::records::read_coordinator(db, &key.0, &key.1)
+        .ok()
+        .flatten()
+        .map_or(0, |record| record.memory.len());
+    let override_count = super::playbook::playbook_overrides(db)
+        .ok()
+        .map_or(0, |text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .count()
+        });
+    let mut lines = vec![
+        "Context reset summary:".to_string(),
+        format!(
+            "- Work items: {open_line}. Next free question tag: Q{next_tag} (`ghostex coordinator next-tag` reserves it)."
+        ),
+        format!(
+            "- Rules & memory: {memory_count} memory {} (`ghostex coordinator status memory`), {override_count} playbook {} (`ghostex coordinator guide`).",
+            if memory_count == 1 { "note" } else { "notes" },
+            if override_count == 1 { "override" } else { "overrides" },
+        ),
+    ];
+    let problems = turn_problems(&work);
+    let digest = if problems.is_empty() {
+        lines.push("- Item problems: none.".to_string());
+        None
+    } else {
+        lines.push(format!(
+            "- Item problems ({}): {}.",
+            problems.len(),
+            format_compact_problems(&problems, 8)
+        ));
+        Some(problems_fingerprint(&problems))
+    };
+    Some((lines.join("\n"), digest))
+}
+
+/// [`idle_notice`] for one coordinator, read from its items and its panel's thread rows.
+pub fn idle_notice_for(db: &Connection, key: &SessionKey) -> Option<String> {
+    let (_, work) = cached_coordinator_work(db, key)?;
+    idle_notice(&work)
 }
 
 fn param_text(params: &Map<String, Value>, key: &str) -> Option<String> {
@@ -2054,10 +2357,21 @@ pub fn handle_work_request(
     }
     if op == "add" {
         let title = param_text(params, "title").ok_or_else(|| bad("An item needs a title."))?;
+        let incoming_threads = param_threads(params);
+        let explicit_status = param_text(params, "status").is_some();
         let mut item = WorkItem {
             number: next_item_number(db, key)?,
             title,
-            status: "later".to_string(),
+            // CDXC:Coordinators 2026-12-06 WHY (work-items review Card 7):
+            // Adding an item with `--thread` used to store `status = "later"`, so the moment its
+            // thread finished or slept the item vanished back into Later instead of surfacing as
+            // Not being worked on (`idle`). Start it `moving` unless the caller explicitly asked
+            // for `--later` or `--status`.
+            status: if !incoming_threads.is_empty() && !explicit_status {
+                "moving".to_string()
+            } else {
+                "later".to_string()
+            },
             created_at: now.clone(),
             updated_at: now.clone(),
             ..WorkItem::default()
@@ -2071,7 +2385,7 @@ pub fn handle_work_request(
             item.status = "moving".to_string();
         }
         apply_edit(&mut item, params, &now)?;
-        attach_threads(&mut item, param_threads(params), &now);
+        attach_threads(&mut item, incoming_threads, &now);
         write_work_item(db, key, &item)?;
         prune(db, key)?;
         return Ok((answer(&item, threads, db, key), true));
@@ -2325,8 +2639,15 @@ pub fn handle_work_request(
             item.record("restore", "", &now);
         }
         "edit" => {
+            let explicit_status = param_text(params, "status").is_some();
             apply_edit(&mut item, params, &now)?;
+            let threads_before = item.threads.len();
             attach_threads(&mut item, param_threads(params), &now);
+            if item.threads.len() > threads_before && !explicit_status && item.status == "later" {
+                item.status = "moving".to_string();
+                item.reason.clear();
+                item.record("status", status_heading("moving"), &now);
+            }
             for detached in param_list(params, "detach") {
                 item.threads
                     .retain(|thread| !thread.session_id.eq_ignore_ascii_case(&detached));

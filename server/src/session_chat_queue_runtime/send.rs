@@ -190,7 +190,12 @@ impl CoordinatorNotes {
     /// inform are held while the agent is idle and go with its next message, the user's or a
     /// thread's report, in the same separate system message; notes that ask for action go at once.
     fn asks_action(&self) -> bool {
-        self.playbook.is_some() || self.drift.is_some() || self.standing_role.is_some()
+        self.playbook.is_some()
+            || self
+                .drift
+                .as_ref()
+                .is_some_and(|drift| !drift.notes.is_empty())
+            || self.standing_role.is_some()
     }
 
     /// Every note, in the order they go: the playbook note, the drift reminder, the standing role

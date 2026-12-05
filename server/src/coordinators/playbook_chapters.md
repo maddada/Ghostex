@@ -185,7 +185,9 @@ The user sees the items in the Work panel; what needs them, blocked work and wha
 finished sit as rows right above the chat box: the dock. Ghostex adds one line under your reply of
 what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has every flag.
 
-- `item add "<line of work>" --thread <ref>` starts one.
+- `item add "<line of work>" --thread <ref>` starts one In progress (pass `--later` to keep it in
+  Later instead). Attaching a thread to a Later item with `item edit --thread <ref>` also moves it
+  to In progress unless `--status` is given.
 - `item now W<n> "<where it stands>"`: one line that replaces the last, only for work a thread or you
   are doing right now. Never park the user's part of a task in a `now` or `wait` line ("waiting on
   your try" is refused): use `item ask`.
@@ -214,9 +216,12 @@ Statuses, worked out by Ghostex:
   say what it waits on or work on it again.
 
 `item list --check` names what was delivered, In progress with nobody on it (yours too: it is nobody's
-once your turn ends), Waiting and Later items due a recheck (a Later item with no thread comes back
-every 3 days: start it, ask the user or drop it), threads not moving, and a changed playbook. `item
-list` prints every item. In a user message, `[title](board:B<n>)` names item W<n>.
+once your turn ends), Waiting items due a recheck, Later items whose threads finished, went to sleep,
+closed or were resolved, Later items with no thread after 3 days (start it, ask the user or drop it),
+threads not moving, and a changed playbook. Ghostex also pushes these item problems automatically in
+`<ghostex-system>` whenever they change (and repeats every 5 turns while unresolved), plus a short
+summary after every compaction or `/clear`. `item list` prints every item. In a user message,
+`[title](board:B<n>)` names item W<n>.
 
 **Every handover** (the job moving to another coordinator, a handover file, the next round's plan)
 names an owner and a next step for each open item, parked ones too. "Later" always carries a date or a

@@ -374,7 +374,9 @@ view from the strip.
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
   Project, a group's Close and Close All, Delete in the Files list and on a
-  Kanban card, Close Other Tabs, Quick Access's Delete Session) asks instead:
+  Kanban card, Close Other Tabs, Quick Access's Delete Session, a department's
+  Remove Department, and Restart, Quit and Quit & BG Service in the sidebar's
+  menu) asks instead:
   it changes to "Are you sure?" in the same spot on the first click and acts on
   the second. A second click faster than a fifth of a second is ignored, and
   the row goes back after about 4 seconds or when the menu closes.
@@ -5681,6 +5683,12 @@ version of the Projects features in Cursor and Claude Code.
   repeated, so an answer may hold a comma; asking the same question again while
   it is still open prints the open one's tag instead of asking twice), `item wait`, `item done` and `item
   drop` change them; the older `ghostex coordinator board` commands still work.
+  Adding or editing an item with `--thread` starts it as In progress unless
+  `--later` is passed, and Later items whose threads finished, went to sleep or
+  closed are flagged for recheck. Ghostex also pushes open work-item problems to
+  the coordinator on its own whenever they change (and every 5 turns while
+  unresolved), plus a short summary of open work, next free question tag,
+  memory/override counts and open problems after a compaction or `/clear`.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
@@ -6641,8 +6649,8 @@ you turn them back on.
   department can have one lead, marked with a small crown, who hands the
   others work and may change their instructions (nothing else). Under Ghostex AI a
   department is a small heading under GBots that folds its bots; right-click
-  it for Department Settings… or Remove Department… (its GBots stay, in no
-  department). Set a GBot's department, whether it leads, and the department's
+  it for Department Settings… or Remove Department (it asks "Are you sure?" in
+  its row; its GBots stay, in no department). Set a GBot's department, whether it leads, and the department's
   name and shared instructions in the Department tab of GBot Settings (on the
   phone too), where you can also add a new department. Only you and Ghostex
   AI change departments. From a terminal: `ghostex gbots department
@@ -7540,7 +7548,15 @@ agents, a connection from either side is enough.
   or on a phone.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
-  <code>` on one with the code `ghostex computer-code` prints on the other. The
+  <code>` on one with the code `ghostex computer-code` prints on the other.
+  Each computer approves letting the other's agents in, so the other computer
+  asks first and then the one you ran it on asks to be linked back; when the
+  Ghostex app you approve the first ask in also owns the computer you ran it
+  on (you approve that computer's devices from it), that one Approve links
+  both ways and no second ask shows (when that computer requires Touch ID or
+  your password to approve, Ghostex asks for it first, and without it the
+  second ask waits there). Otherwise approve the second ask too,
+  where that computer's owner approves (another Ghostex app or a phone). The
   link is approved only in Ghostex on a computer or phone that owns the other
   computer, never in a terminal, so a computer with no owner yet (no Ghostex
   app enrolled and no phone paired) can't approve one: `ghostex computers add`
