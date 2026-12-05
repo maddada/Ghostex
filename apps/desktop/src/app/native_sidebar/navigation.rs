@@ -506,6 +506,13 @@ impl GhostexGpuiApp {
                 // buttons right of it keep their even slots.
                 .child(div().flex_1().mr(px(-gap)))
             })
+            // The slow computer warning, left of the buttons (app/computer_load_warning.rs).
+            .when_some(
+                crate::app::computer_load_warning::current(),
+                |row, warning| {
+                    row.child(self.render_computer_load_chip(warning, appearance, scale, cx))
+                },
+            )
             .when_some(bots_toggle, |row, bots_mode| {
                 row.child(self.render_native_sidebar_bots_toggle(bots_mode, appearance, cx))
             })

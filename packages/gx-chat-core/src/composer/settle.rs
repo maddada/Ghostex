@@ -294,6 +294,13 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
                 Some(round) => effects.extend(round),
                 None => settle_catalog(state, *request_id, outcome.as_ref()),
             }
+            // The message a waiting `/clear` held goes once the clear is taken (clear_arm.rs).
+            effects.extend(crate::composer::clear_arm::settle(
+                state,
+                context,
+                *request_id,
+                outcome.as_ref(),
+            ));
             effects.extend(crate::composer::queue_edit::advance(
                 state,
                 *request_id,

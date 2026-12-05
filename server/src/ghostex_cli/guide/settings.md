@@ -42,7 +42,7 @@ How to use this file:
 - **While scrolling, the chat box** `sessionChatKeepComposerExpanded` (boolean, default false) [power user flag]: Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll.
 - **Interrupt with** `sessionChatConfirmEscapeInterrupt` (boolean, default true) [power user flag]: While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.
 - **Tab to queue** `chatTabQueues` (boolean, default true) [power user flag]: Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.
-- **Send with** `chatEnterSends` (boolean, default true): Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.
+- **Send with** `chatEnterSends` (boolean, default true): Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.
 - **Tips on new chats** `newChatTips` (boolean, default true): Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off.
 - **Show tips again** `newChatTipsReset` (Settings UI row without a settings key; use `ghostex settings open`): Bring back every tip you marked Got it, so the new chat card shows them again.
 - **Send when you pick an answer** `chatSendOnPick` (boolean, default false) [power user flag]: When a question card asks one question, picking an answer sends it right away, without Send answers. Cards with several questions, multiple-choice questions, Other and text answers still wait for Send.
@@ -619,6 +619,12 @@ How to use this file:
 ### Notes
 
 - **Send to Grok Bot** `grokBotSends` (one of asks | asksAndBlockers | everything; default asksAndBlockers): Which of your agents' notes reach Grok Bot: Asks only (questions and approvals), Asks and blockers (also a blocker only you can clear; the default) or Everything (finished-work notes too). The rest stay in Ghostex: the agent's chat, Needs you and the Work panel. Notes sent within a minute of each other arrive as one summary. Option labels: asks = Asks only, asksAndBlockers = Asks and blockers, everything = Everything.
+## Browser Profiles (tab `browserProfiles`)
+
+### Profiles
+
+- **Browser profiles** `browserProfilesList` (Settings UI row without a settings key; use `ghostex settings open`): Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.
+- **Delete a profile** `browserProfileDelete` (Settings UI row without a settings key; use `ghostex settings open`): Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.
 ## Cloud Boxes (tab `cloudBoxes`)
 
 ### Providers

@@ -63,40 +63,6 @@ impl GhostexGpuiApp {
             if let Some(id) = action.command["groupId"].as_str() {
                 self.begin_native_sidebar_rename("project", id, window, cx);
             }
-        } else if action.command["type"] == "confirmCloseGroup" {
-            if let Some(id) = action.command["groupId"].as_str() {
-                let id = id.to_owned();
-                if let Some(group) =
-                    self.native_sidebar.snapshot.as_ref().and_then(|snapshot| {
-                        snapshot.groups.iter().find(|group| group.group_id == id)
-                    })
-                {
-                    let detail = if group.sessions.len() == 1 {
-                        format!("This will close 1 session in {}.", group.title)
-                    } else {
-                        format!(
-                            "This will close all {} sessions in {}.",
-                            group.sessions.len(),
-                            group.title
-                        )
-                    };
-                    let confirmation = ghostex_gx_core::CloseConfirmation {
-                        title: "Close group?".to_owned(),
-                        message: detail,
-                        confirm_label: "Close Group".to_owned(),
-                    };
-                    self.gx_store_confirm_in_app(
-                        confirmation,
-                        Box::new(move |app, cx| {
-                            app.dispatch_native_sidebar_command(
-                                json!({"type": "closeGroup", "groupId": id}),
-                                cx,
-                            )
-                        }),
-                        cx,
-                    );
-                }
-            }
         } else if action.command["type"] == "claudeCloudSessionAction" {
             // A Claude cloud session's Open on claude.ai and Bring to This Computer
             // (native_sidebar/claude_cloud.rs).

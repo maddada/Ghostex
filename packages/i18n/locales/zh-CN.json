@@ -1607,7 +1607,7 @@
  "Enter the report directory.": "请输入报告目录。",
  "Enter the username and password you sign in with there.": "输入你在那里登录用的用户名和密码。",
  "Enter this code on GitHub to list your repositories here.": "在 GitHub 上输入此代码，即可在这里列出你的仓库。",
- "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.": "Enter：Enter 发送消息，Shift+Enter 换行。Cmd+Enter（Linux 和 Windows 上为 Ctrl+Enter）：Cmd+Enter 发送，Enter 换行。",
+ "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.": "Enter：Enter 发送消息，Shift+Enter 换行。Cmd+Enter（Linux 和 Windows 上为 Ctrl+Enter）：Cmd+Enter 发送，Enter 换行。也适用于手机上的实体键盘。",
  "Entry page": "入口页",
  "Error": "错误",
  "Errors, and buttons that remove or delete.": "错误，以及移除或删除的按钮。",

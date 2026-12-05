@@ -158,6 +158,15 @@ pub struct CompactHint {
     pub aria_label: String,
 }
 
+/// The line on top of the chat box while a typed `/clear` waits for the next message
+/// (`composer::clear_arm`), with the button that takes it back (the `clearKeep` action).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearArmedLine {
+    pub text: String,
+    pub keep_label: String,
+}
+
 /// The Ask-on-Enter compact-before-sending offer (`composer::compact_prompt`): present whenever a
 /// long chat's prompt cache has expired and compacting first is offered. When `open` is `true`,
 /// the confirmation card is shown above the chat box.

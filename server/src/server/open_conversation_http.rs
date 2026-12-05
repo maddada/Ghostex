@@ -61,8 +61,8 @@ pub(super) fn loopback(
         "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
     })
     .to_string();
-    let mut stream =
-        std::net::TcpStream::connect(&address).map_err(|error| unavailable(error.to_string()))?;
+    let mut stream = ghostex_paths::loopback_connect::connect(&address)
+        .map_err(|error| unavailable(error.to_string()))?;
     let timeout = Some(Duration::from_millis(STEP_TIMEOUT_MS));
     let _ = stream.set_read_timeout(timeout);
     let _ = stream.set_write_timeout(timeout);

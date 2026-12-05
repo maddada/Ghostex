@@ -321,13 +321,14 @@ impl GhostexGpuiApp {
             .menu_with_disabled("Stop", !reachable, pick("stop"))
             .menu_with_disabled(
                 if unpushed {
-                    "Delete anyway (unpushed work)…"
+                    "Delete anyway (unpushed work)"
                 } else {
-                    "Delete…"
+                    "Delete"
                 },
                 false,
                 pick(if unpushed { "deleteForce" } else { "delete" }),
-            );
+            )
+            .confirm_in_place();
         let app = cx.entity();
         cx.defer(move |cx| {
             let _ = main.update(cx, |_, window, cx| {

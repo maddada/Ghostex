@@ -1022,6 +1022,23 @@ pub struct PresentationSessionLink {
     /// A PR's branch (`headRefName`), for its hover card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The branch an open PR merges into (`baseRefName`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// An open PR whose branch conflicts with its base: its row offers Resolve (Q5403).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "is_false"
+    )]
+    pub conflicts: bool,
+    /// A person switched Watch on for this PR: its changes message the agent (Q5405).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "is_false"
+    )]
+    pub watched: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
