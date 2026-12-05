@@ -2,7 +2,7 @@
 //!
 //! CDXC:NativeApprovals 2026-12-05 DECISION:
 //! Issue #1187 (Windows, Native Claude chat at Full permissions): since 12.6.0 almost every longer command stopped for a card saying one of their Claude ask rules "may match a part of this command", without naming the rule or the part. The user chose to "check each part of the command against the person's own ask rules, ask only when one really matches, and name that rule (and the part) on the card", keeping the removal checks (acp/claude_removal.rs) as they are. Supersedes the 2026-11-30 card on every bare compound command whenever a shell ask rule was in force.
-//! WHY it errs towards asking: Ghostex approves at Full permissions what Claude's bypass mode would run, and bypass mode asks when an ask rule matches any part of a compound command, so a part this file misses is a command the person wanted to be asked about. Every reading is therefore wider than Claude's own (lower case, a rule's prefix without a word boundary, the command with and without its quotes, its leading `NAME=value`, its folder and `.exe`, and every command after a wrapper such as `sudo`, `timeout` or `xargs`), and a part it cannot read (a program taken from a variable, `eval`, a shell fed a script it cannot see, a quote that is not closed) is asked about, with the reason on the card.
+//! WHY it errs towards asking: Ghostex approves at Full permissions what Claude's bypass mode would run, and bypass mode asks when an ask rule matches any part of a compound command, so a part this file misses is a command the person wanted to be asked about. Every reading is therefore wider than Claude's own (lower case, a rule's prefix without a word boundary, the command with and without its quotes, its leading `NAME=value`, its folder and `.exe`, and every command after a wrapper such as `sudo`, `timeout` or `xargs`), commands run from inside unquoted here-documents, arrays and arithmetic are read too, and a part it cannot read (a program taken from a variable, `eval`, a shell fed a script it cannot see, a wrapper option it does not know, a quote that is not closed) is asked about, with the reason on the card. A Bash rule in a form it does not understand counts as matching every command. Never answer "no match" for something unsure: the review of PR #1224 found five such gaps.
 //! SEE-ALSO: server/src/acp/claude_flagged.rs (`decide`, where the result is used), server/src/acp/driver_claude.rs (`refresh_claude_ask_rules`, which reads the rules).
 
 use super::claude_removal::is_assignment;
@@ -15,36 +15,171 @@ const PART_MAX_CHARS: usize = 120;
 
 /// Words in front of a command that do not change which command runs.
 const KEYWORDS: &[&str] = &[
-    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time",
-    "esac",
+    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "esac",
 ];
 
-/// Commands that run the command after them.
-const WRAPPERS: &[&str] = &[
-    "sudo",
-    "doas",
-    "env",
-    "command",
-    "builtin",
-    "exec",
-    "nohup",
-    "nice",
-    "ionice",
-    "timeout",
-    "gtimeout",
-    "stdbuf",
-    "xargs",
-    "watch",
-    "caffeinate",
-    "unbuffer",
-    "chronic",
-    "setsid",
-    "flock",
-    "winpty",
-    "strace",
-    "ltrace",
-    "busybox",
-];
+/// The options of a command that runs the command after it (`sudo`, `timeout`, `xargs`).
+struct WrapperOptions {
+    /// Short options that take a value, attached (`-uroot`) or as the next word (`-u root`).
+    valued: &'static str,
+    /// Short options that take no value.
+    plain: &'static str,
+    /// Short options whose value, when there is one, is attached (`xargs -i{}`).
+    attached: &'static str,
+    long_valued: &'static [&'static str],
+    long_plain: &'static [&'static str],
+    /// Words the wrapper takes after its options and before the command (`timeout 10`).
+    positional: usize,
+    /// The option whose value is a script the wrapper runs (`env -S`, `flock -c`).
+    script: Option<(char, &'static str)>,
+}
+
+const fn options(valued: &'static str, plain: &'static str) -> WrapperOptions {
+    WrapperOptions {
+        valued,
+        plain,
+        attached: "",
+        long_valued: &[],
+        long_plain: &[],
+        positional: 0,
+        script: None,
+    }
+}
+
+/// The commands that run the command after them, with the options they take. An option not
+/// listed here makes the part one Ghostex cannot read.
+fn wrapper_options(name: &str) -> Option<WrapperOptions> {
+    Some(match name {
+        "sudo" => WrapperOptions {
+            long_valued: &[
+                "--user",
+                "--group",
+                "--host",
+                "--prompt",
+                "--close-from",
+                "--chdir",
+                "--role",
+                "--type",
+                "--other-user",
+                "--command-timeout",
+                "--chroot",
+            ],
+            long_plain: &[
+                "--askpass",
+                "--background",
+                "--preserve-env",
+                "--edit",
+                "--set-home",
+                "--login",
+                "--remove-timestamp",
+                "--reset-timestamp",
+                "--non-interactive",
+                "--preserve-groups",
+                "--stdin",
+                "--shell",
+            ],
+            ..options("ughpCDrtUTR", "AbEeHiKknPSs")
+        },
+        "doas" => options("uC", "ns"),
+        "env" => WrapperOptions {
+            long_valued: &["--chdir", "--unset", "--split-string"],
+            long_plain: &["--ignore-environment", "--null", "--debug"],
+            script: Some(('S', "--split-string")),
+            ..options("CuS", "i0v")
+        },
+        "command" => options("", "p"),
+        "builtin" | "nohup" | "busybox" | "chronic" | "unbuffer" => options("", "evp"),
+        "exec" => options("a", "cl"),
+        "time" => WrapperOptions {
+            long_valued: &["--format", "--output"],
+            long_plain: &["--portability", "--append", "--verbose", "--quiet"],
+            ..options("fo", "pavq")
+        },
+        "nice" => WrapperOptions {
+            long_valued: &["--adjustment"],
+            ..options("n", "")
+        },
+        "ionice" => options("cnpPu", "t"),
+        "timeout" | "gtimeout" => WrapperOptions {
+            long_valued: &["--signal", "--kill-after"],
+            long_plain: &["--preserve-status", "--foreground", "--verbose"],
+            positional: 1,
+            ..options("sk", "v")
+        },
+        "stdbuf" => WrapperOptions {
+            long_valued: &["--input", "--output", "--error"],
+            ..options("ioe", "")
+        },
+        "xargs" => WrapperOptions {
+            attached: "ile",
+            long_valued: &[
+                "--arg-file",
+                "--delimiter",
+                "--max-args",
+                "--max-procs",
+                "--max-chars",
+                "--process-slot-var",
+            ],
+            long_plain: &[
+                "--null",
+                "--interactive",
+                "--no-run-if-empty",
+                "--verbose",
+                "--exit",
+                "--open-tty",
+                "--replace",
+                "--max-lines",
+                "--eof",
+            ],
+            ..options("ILnPdaEs", "0prtox")
+        },
+        "watch" => WrapperOptions {
+            attached: "d",
+            long_valued: &["--interval"],
+            long_plain: &[
+                "--beep",
+                "--color",
+                "--errexit",
+                "--chgexit",
+                "--no-title",
+                "--precise",
+                "--exec",
+                "--differences",
+            ],
+            ..options("nq", "bcegtpx")
+        },
+        "caffeinate" => options("tw", "dimsu"),
+        "setsid" => options("", "cfw"),
+        "flock" => WrapperOptions {
+            long_valued: &["--wait", "--timeout", "--conflict-exit-code", "--command"],
+            long_plain: &[
+                "--shared",
+                "--exclusive",
+                "--nonblock",
+                "--unlock",
+                "--close",
+                "--no-fork",
+            ],
+            positional: 1,
+            script: Some(('c', "--command")),
+            ..options("wEc", "sxenuoF")
+        },
+        "winpty" => WrapperOptions {
+            long_plain: &["--mouse", "--showkey"],
+            ..options("", "")
+        },
+        "strace" | "ltrace" => options("aAbeEIoOpPsSuUXlLn", "cCdDfFhiqrtTvVwxyzk"),
+        "chrt" => WrapperOptions {
+            positional: 1,
+            ..options("TPD", "abdefimoprRv")
+        },
+        "taskset" => WrapperOptions {
+            positional: 1,
+            ..options("", "acp")
+        },
+        _ => return None,
+    })
+}
 
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"];
 
@@ -59,6 +194,7 @@ const WHY_UNCLOSED: &str = "a quote or bracket in it is not closed";
 const WHY_BRACKETS: &str = "its brackets do not pair up";
 const WHY_TOO_DEEP: &str = "it nests commands too deeply";
 const WHY_HIDDEN_COMMAND: &str = "it runs a command inside a variable";
+const WHY_WRAPPER_OPTION: &str = "it runs another command after an option Ghostex does not know";
 
 /// What the person's shell ask rules make of one command.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,23 +263,33 @@ enum Pattern {
     Exact(String),
 }
 
+/// `None` for a rule of another tool. A Bash rule this does not understand asks about every
+/// command, so a form Claude knows and Ghostex does not never lets a command through.
 fn parse_rule(rule: &str) -> Option<Pattern> {
-    let head = rule.get(..4)?;
-    if !head.eq_ignore_ascii_case("bash") {
+    let (tool, rest) = match rule.find('(') {
+        Some(open) => (&rule[..open], Some(rule[open..].trim())),
+        None => (rule, None),
+    };
+    let tool = tool.trim();
+    let is_bash = tool
+        .get(..4)
+        .is_some_and(|head| head.eq_ignore_ascii_case("bash"))
+        && !tool[4..].starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_');
+    if !is_bash {
         return None;
     }
-    let rest = rule[4..].trim();
-    if rest.is_empty() {
+    let inner = rest.and_then(|rest| rest.strip_prefix('(')?.strip_suffix(')'));
+    let Some(inner) = inner.filter(|_| tool.len() == 4) else {
         return Some(Pattern::Any);
-    }
-    let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
+    };
     let inner = fold(&inner.replace("\\(", "(").replace("\\)", ")")).to_lowercase();
     Some(if inner.is_empty() || inner == "*" {
         Pattern::Any
-    } else if let Some(prefix) = inner.strip_suffix(":*") {
+    } else if let Some(prefix) = inner.strip_suffix(":*").filter(|p| !p.contains('*')) {
         Pattern::Prefix(prefix.trim_end().to_string())
     } else if inner.contains('*') {
-        Pattern::Glob(inner)
+        // `Bash(git * push:*)`: the `:*` is a `*` like the others.
+        Pattern::Glob(inner.replace(":*", "*"))
     } else {
         Pattern::Exact(inner)
     })
@@ -345,28 +491,65 @@ fn find_unescaped(chars: &[char], mut at: usize, wanted: char) -> Option<usize> 
     None
 }
 
-/// Skips the bodies of the here-documents started on the line that just ended.
-fn skip_heredocs(chars: &[char], mut at: usize, pending: &mut Vec<(String, bool)>) -> usize {
-    for (delimiter, strip_tabs) in pending.drain(..) {
-        loop {
-            if at >= chars.len() {
-                return chars.len();
-            }
+/// A here-document whose body starts on the next line.
+struct Heredoc {
+    delimiter: String,
+    /// `<<-`: leading tabs are not part of the lines.
+    strip_tabs: bool,
+    /// The delimiter was not quoted (`<<EOF`), so `$(…)` and backticks in the body run.
+    expands: bool,
+}
+
+/// Reads past the bodies of the here-documents started on the line that just ended, running
+/// what an unquoted one's `$(…)` and backticks run. `None` when one of those is not closed.
+fn read_heredocs(
+    chars: &[char],
+    mut at: usize,
+    pending: &mut Vec<Heredoc>,
+    depth: usize,
+    found: &mut Found,
+) -> Option<usize> {
+    for heredoc in pending.drain(..) {
+        let body_start = at;
+        let mut body_end = chars.len();
+        while at < chars.len() {
             let line_end = find_char(chars, at, '\n').unwrap_or(chars.len());
             let line: String = chars[at..line_end].iter().collect();
+            let line_start = at;
             at = (line_end + 1).min(chars.len());
             let line = line.trim_end_matches('\r');
-            let line = if strip_tabs {
+            let line = if heredoc.strip_tabs {
                 line.trim_start_matches('\t')
             } else {
                 line
             };
-            if line == delimiter {
+            if line == heredoc.delimiter {
+                body_end = line_start;
                 break;
             }
         }
+        if heredoc.expands {
+            scan_expansions(&chars[body_start..body_end.max(body_start)], depth, found)?;
+        }
     }
-    at
+    Some(at)
+}
+
+/// Runs the commands that `$(…)`, `$((…))` and backticks start inside `chars`, read as in a
+/// double-quoted string (an unquoted here-document, an array, arithmetic). Returns whether
+/// anything there expands; `None` when one is not closed.
+fn scan_expansions(chars: &[char], depth: usize, found: &mut Found) -> Option<bool> {
+    let mut cur = Cursor::default();
+    let mut at = 0;
+    while at < chars.len() {
+        match chars[at] {
+            '\\' => at += 2,
+            '$' => at = dollar(chars, at, &mut cur, depth, found)?,
+            '`' => at = backtick(chars, at, &mut cur, depth, found)?,
+            _ => at += 1,
+        }
+    }
+    Some(cur.expands)
 }
 
 /// Reads a list of commands. `None` when a quote or bracket is not closed; the parts before it
@@ -375,7 +558,7 @@ fn read_list(chars: &[char], depth: usize, found: &mut Found) -> Option<()> {
     let len = chars.len();
     let mut at = 0;
     let mut cur = Cursor::default();
-    let mut heredocs: Vec<(String, bool)> = Vec::new();
+    let mut heredocs: Vec<Heredoc> = Vec::new();
     while at < len {
         let ch = chars[at];
         match ch {
@@ -385,7 +568,7 @@ fn read_list(chars: &[char], depth: usize, found: &mut Found) -> Option<()> {
             }
             '\n' => {
                 std::mem::take(&mut cur).finish(chars, at, depth, found);
-                at = skip_heredocs(chars, at + 1, &mut heredocs);
+                at = read_heredocs(chars, at + 1, &mut heredocs, depth, found)?;
                 cur = Cursor::default();
             }
             '&' if chars.get(at + 1) == Some(&'>') => {
@@ -418,8 +601,12 @@ fn read_list(chars: &[char], depth: usize, found: &mut Found) -> Option<()> {
                 at = close + 1;
             }
             '(' => {
-                // `name=(a b)` or `f()`: stays inside the word.
+                // `name=(a b)` or `f()`: stays inside the word, and what `$(…)` inside it
+                // runs is read too.
                 let close = find_close(chars, at + 1)?;
+                if scan_expansions(&chars[at + 1..close], depth + 1, found)? {
+                    cur.expands = true;
+                }
                 for (offset, &inner) in chars[at..=close].iter().enumerate() {
                     cur.push(at + offset, inner);
                 }
@@ -487,6 +674,8 @@ fn read_list(chars: &[char], depth: usize, found: &mut Found) -> Option<()> {
         }
     }
     cur.finish(chars, len, depth, found);
+    // A here-document started on the last line has no body to read.
+    read_heredocs(chars, len, &mut heredocs, depth, found)?;
     Some(())
 }
 
@@ -495,7 +684,7 @@ fn redirect(
     chars: &[char],
     mut at: usize,
     cur: &mut Cursor,
-    heredocs: &mut Vec<(String, bool)>,
+    heredocs: &mut Vec<Heredoc>,
     depth: usize,
     found: &mut Found,
 ) -> Option<usize> {
@@ -523,16 +712,23 @@ fn redirect(
             at += 1;
         }
         let mut delimiter = String::new();
+        let mut quoted = false;
         while at < chars.len()
             && !chars[at].is_whitespace()
             && !matches!(chars[at], ';' | '&' | '|' | '<' | '>' | '(' | ')')
         {
-            if !matches!(chars[at], '\'' | '"' | '\\') {
+            if matches!(chars[at], '\'' | '"' | '\\') {
+                quoted = true;
+            } else {
                 delimiter.push(chars[at]);
             }
             at += 1;
         }
-        heredocs.push((delimiter, strip_tabs));
+        heredocs.push(Heredoc {
+            delimiter,
+            strip_tabs,
+            expands: !quoted,
+        });
         return Some(at);
     }
     at += 1;
@@ -570,6 +766,8 @@ fn dollar(
             let inner = find_close(chars, at + 3)?;
             cur.expands = true;
             if chars.get(inner + 1) == Some(&')') {
+                // `$(( $(git push; echo 1) + 1 ))` runs the command inside.
+                scan_expansions(&chars[at + 3..inner], depth + 1, found)?;
                 cur.word.push_str("$((…))");
                 return Some(inner + 2);
             }
@@ -690,11 +888,23 @@ fn readings(words: &[Word]) -> Vec<String> {
 fn analyze(words: &[Word], depth: usize, found: &mut Found) {
     let mut at = 0;
     while let Some(word) = words.get(at) {
+        // `FOO=$(date) npm test`: an assignment, even one that expands, is not the program.
+        if is_assignment(&word.text) {
+            at += 1;
+            continue;
+        }
         if word.expands {
             break;
         }
         match word.text.as_str() {
-            "for" | "select" => return,
+            // `for x in a b; do …` reaches the body as a part of its own; `for x do git push`
+            // has it in this one.
+            "for" | "select" => {
+                if let Some(body) = words[at..].iter().position(|word| word.text == "do") {
+                    analyze(&words[at + body + 1..], depth, found);
+                }
+                return;
+            }
             "case" => {
                 found.unsure(&word.tail, WHY_CASE);
                 return;
@@ -704,7 +914,6 @@ fn analyze(words: &[Word], depth: usize, found: &mut Found) {
                 return;
             }
             keyword if KEYWORDS.contains(&keyword) => at += 1,
-            text if is_assignment(text) => at += 1,
             _ => break,
         }
     }
@@ -732,7 +941,7 @@ fn analyze(words: &[Word], depth: usize, found: &mut Found) {
         found.unsure(&first.tail, WHY_EVAL);
     } else if SHELLS.contains(&name.as_str()) {
         shell_script(args, &first.tail, depth, found);
-    } else if WRAPPERS.contains(&name.as_str()) {
+    } else if let Some(options) = wrapper_options(&name) {
         // Every later word may be where the wrapped command starts.
         for start in 1..words.len() {
             found.checks.push(Check {
@@ -740,16 +949,16 @@ fn analyze(words: &[Word], depth: usize, found: &mut Found) {
                 candidates: readings(&words[start..]),
             });
         }
-        let runs = args
-            .iter()
-            .position(|word| {
-                !(word.text.starts_with('-')
-                    || word.text.starts_with(|ch: char| ch.is_ascii_digit())
-                    || is_assignment(&word.text))
-            })
-            .map(|skip| &args[skip..]);
-        if let Some(runs) = runs {
-            analyze(runs, depth, found);
+        match wrapped_command(&name, &options, args, depth, found) {
+            // `watch` runs its words as one script.
+            Some(runs) if name == "watch" => {
+                if runs.iter().any(|word| word.expands) {
+                    found.unsure(&first.tail, WHY_SHELL_TEXT);
+                }
+                collect(&join(runs), depth + 1, found);
+            }
+            Some(runs) => analyze(runs, depth, found),
+            None => found.unsure(&first.tail, WHY_WRAPPER_OPTION),
         }
     } else if name == "find" {
         for (index, word) in args.iter().enumerate() {
@@ -765,19 +974,133 @@ fn analyze(words: &[Word], depth: usize, found: &mut Found) {
     }
 }
 
-/// `sh -c '…'` runs the text as commands of its own; a shell with neither `-c` nor a script
-/// file reads its commands from what is piped in.
-fn shell_script(args: &[Word], part: &str, depth: usize, found: &mut Found) {
-    let mut runs_text = false;
+/// The words of the command a wrapper runs: past its options, their values and the words it
+/// takes before the command. A script it runs from an option (`env -S`, `flock -c`) is read
+/// here too. `None` when an option is not one this file knows.
+fn wrapped_command<'a>(
+    name: &str,
+    options: &WrapperOptions,
+    args: &'a [Word],
+    depth: usize,
+    found: &mut Found,
+) -> Option<&'a [Word]> {
+    let script = |word: Option<&str>, expands: bool, found: &mut Found| {
+        if expands {
+            found.unsure(word.unwrap_or_default(), WHY_SHELL_TEXT);
+        }
+        if let Some(word) = word {
+            collect(word, depth + 1, found);
+        }
+    };
     let mut at = 0;
     while let Some(word) = args.get(at) {
         let text = word.text.as_str();
-        if text.starts_with("--") {
+        if name == "env" && is_assignment(text) {
+            at += 1;
+            continue;
+        }
+        if text == "--" {
+            at += 1;
+            break;
+        }
+        if !text.starts_with('-') || text.len() < 2 {
+            break;
+        }
+        if word.expands {
+            return None;
+        }
+        if let Some(long) = text.strip_prefix("--") {
+            let (long_name, value) = match long.split_once('=') {
+                Some((long_name, value)) => (format!("--{long_name}"), Some(value)),
+                None => (text.to_string(), None),
+            };
+            let is_script = options.script.is_some_and(|(_, long)| long == long_name);
+            if options.long_valued.contains(&long_name.as_str()) {
+                if is_script {
+                    match value {
+                        Some(value) => script(Some(value), false, found),
+                        None => {
+                            let next = args.get(at + 1);
+                            script(
+                                next.map(|word| word.text.as_str()),
+                                next.is_some_and(|word| word.expands),
+                                found,
+                            );
+                        }
+                    }
+                }
+                at += if value.is_some() { 1 } else { 2 };
+            } else if options.long_plain.contains(&long_name.as_str()) {
+                at += 1;
+            } else {
+                return None;
+            }
+            continue;
+        }
+        let short = &text[1..];
+        // `nice -10`, `winpty -Xallow-non-tty`.
+        if (name == "nice" && short.chars().all(|ch| ch.is_ascii_digit()))
+            || (name == "winpty" && short.starts_with('X'))
+        {
+            at += 1;
+            continue;
+        }
+        let mut step = 1;
+        for (index, ch) in short.char_indices() {
+            let rest = &short[index + ch.len_utf8()..];
+            if options.valued.contains(ch) {
+                let is_script = options.script.is_some_and(|(short, _)| short == ch);
+                if rest.is_empty() {
+                    step = 2;
+                    if is_script {
+                        let next = args.get(at + 1);
+                        script(
+                            next.map(|word| word.text.as_str()),
+                            next.is_some_and(|word| word.expands),
+                            found,
+                        );
+                    }
+                } else if is_script {
+                    script(Some(rest), false, found);
+                }
+                break;
+            }
+            if options.attached.contains(ch) {
+                break;
+            }
+            if !options.plain.contains(ch) {
+                return None;
+            }
+        }
+        at += step;
+    }
+    let mut at = at + options.positional;
+    if name == "env" {
+        while args.get(at).is_some_and(|word| is_assignment(&word.text)) {
+            at += 1;
+        }
+    }
+    Some(args.get(at..).unwrap_or_default())
+}
+
+/// `sh -c '…'` runs the text as commands of its own; `sh -s`, or a shell with neither `-c`
+/// nor a script file, reads its commands from what is piped in.
+fn shell_script(args: &[Word], part: &str, depth: usize, found: &mut Found) {
+    let mut runs_text = false;
+    let mut reads_input = false;
+    let mut at = 0;
+    while let Some(word) = args.get(at) {
+        let text = word.text.as_str();
+        if text == "--" {
+            at += 1;
+            break;
+        } else if text.starts_with("--") {
             at += 1;
         } else if matches!(text, "-o" | "+o" | "-O" | "+O") {
             at += 2;
         } else if text.len() > 1 && (text.starts_with('-') || text.starts_with('+')) {
             runs_text |= text[1..].contains('c');
+            reads_input |= text.starts_with('-') && text[1..].contains('s');
             at += 1;
         } else {
             break;
@@ -790,7 +1113,7 @@ fn shell_script(args: &[Word], part: &str, depth: usize, found: &mut Found) {
             }
             collect(&script.text, depth + 1, found);
         }
-        Some(_) => {}
-        None => found.unsure(part, WHY_SHELL_STDIN),
+        Some(_) if !reads_input => {}
+        _ => found.unsure(part, WHY_SHELL_STDIN),
     }
 }
