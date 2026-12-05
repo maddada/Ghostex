@@ -4,9 +4,11 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::json;
 
+use crate::paths::GxserverPaths;
+// Linux takes the port in port_takeover_linux.rs.
+#[cfg(not(target_os = "linux"))]
 use crate::{
     logging::{GxserverLogInput, LogLevel},
-    paths::GxserverPaths,
     runtime::read_runtime_metadata,
 };
 
@@ -16,7 +18,7 @@ use super::*;
 #[cfg(windows)]
 const SUPERSEDED_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// How long a starting gxserver keeps trying to take the port from a daemon that holds it without answering.
-const PORT_TAKEOVER_PATIENCE: Duration = Duration::from_secs(20);
+pub(super) const PORT_TAKEOVER_PATIENCE: Duration = Duration::from_secs(20);
 /// How long a gxserver of the same build may say it is starting before the next one ends it as hung. The app waits as long for a start (`GPUI_GXSERVER_START_PATIENCE`), and startup work that was cut off is not lost: sessions the wire check already cycled stay cycled.
 const STARTUP_HANG_LIMIT: Duration = Duration::from_secs(180);
 
@@ -69,22 +71,46 @@ pub(crate) fn spawn_superseded_retire_task(
     }
 }
 
-/// Ends a daemon of another build that answered health but did not stop when asked. `true` once it is gone.
+/// Ends a daemon of another build that answered health but did not stop when asked. `true` once it is gone. Windows and Linux only.
 pub(crate) fn end_stale_gxserver(pid: u32) -> bool {
     #[cfg(windows)]
     {
         crate::platform::process::process_runs_gxserver(pid)
             && crate::platform::process::terminate_process(pid, Duration::from_secs(5))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        crate::config::read_selected_local_api_port()
+            .is_ok_and(|port| super::port_takeover_linux::end_listening_gxserver(pid, port))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = pid;
         false
     }
 }
 
-/// Binds the local listener, taking the port from a gxserver of another build that holds it without answering health (a superseded daemon still in its startup, or one hung on its way out). A holder that recorded this same build is left alone, and `Ok(None)` says so, unless it has said it is starting for longer than STARTUP_HANG_LIMIT: then it is hung in its startup and is ended (CDXC:ServerDaemon 2026-10-22 DECISION in startup_gate.rs). Only a holder that answers "starting" is ever judged hung, never one that is slow to answer, so a running daemon under load is not ended.
+/// Binds the local listener. Linux has its own rules (`bind_taking_over_holder` in port_takeover_linux.rs); elsewhere this takes the port from a gxserver of another build that holds it without answering health (a superseded daemon still in its startup, or one hung on its way out). A holder that recorded this same build is left alone, and `Ok(None)` says so, unless it has said it is starting for longer than STARTUP_HANG_LIMIT: then it is hung in its startup and is ended (CDXC:ServerDaemon 2026-10-22 DECISION in startup_gate.rs). Only a holder that answers "starting" is ever judged hung, never one that is slow to answer, so a running daemon under load is not ended.
 pub(crate) async fn bind_local_listener_taking_over_stale_holder(
+    address: std::net::SocketAddr,
+    paths: &GxserverPaths,
+    build_identity: &str,
+    logger: &crate::logging::GxserverLogger,
+) -> anyhow::Result<Option<tokio::net::TcpListener>> {
+    #[cfg(target_os = "linux")]
+    return super::port_takeover_linux::bind_taking_over_holder(
+        address,
+        paths,
+        build_identity,
+        logger,
+    )
+    .await;
+    #[cfg(not(target_os = "linux"))]
+    bind_taking_over_stale_gxserver(address, paths, build_identity, logger).await
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn bind_taking_over_stale_gxserver(
     address: std::net::SocketAddr,
     paths: &GxserverPaths,
     build_identity: &str,
@@ -150,7 +176,9 @@ pub(crate) async fn bind_local_listener_taking_over_stale_holder(
 }
 
 /// What the port holder said it was doing when it has been starting for longer than STARTUP_HANG_LIMIT; `None` while it is ready, still within the limit, or not answering at all.
-fn same_build_holder_hung_starting_for(paths: &GxserverPaths) -> Option<serde_json::Value> {
+pub(super) fn same_build_holder_hung_starting_for(
+    paths: &GxserverPaths,
+) -> Option<serde_json::Value> {
     let token = crate::auth::read_gxserver_auth_token(paths).ok().flatten();
     let starting = crate::http_client::fetch_server_starting(
         token.as_ref().map(|auth| auth.token.as_str()),
@@ -167,6 +195,7 @@ fn same_build_holder_hung_starting_for(paths: &GxserverPaths) -> Option<serde_js
     })
 }
 
+#[cfg(not(target_os = "linux"))]
 fn port_in_use_error(port: u16, error: std::io::Error) -> anyhow::Error {
     if error.kind() == std::io::ErrorKind::AddrInUse {
         anyhow::anyhow!("Port {port} is already in use and did not respond as a compatible gxserver. Stop the conflicting process or update Ghostex/gxserver so their protocol versions match.")
