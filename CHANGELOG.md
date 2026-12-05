@@ -20,6 +20,7 @@
 
 ### 💬 Chat
 
+- **A chat opens on its saved copy right away while Ghostex is busy:** you see its messages and model at once, a small "Updating" line above the chat box shows until Ghostex answers, and after 10 seconds it says the copy may be out of date, with Try now. Long chats now keep their newest messages in that copy, a chat updates as soon as Ghostex answers again instead of up to 15 seconds later, and a chat no longer shows a Terminal card when its terminal is slow to open.
 - **The Background chip opens Session details at Background tasks:** the panel keeps the card at its top while the rest of the panel fills in, instead of letting later cards push it out of view, and the card's outline flashes twice so you see where it is.
 - **A tidier Background tasks card:** its title row says how many commands are running and has a small Stop all button, every row lines up on one grid of icon, name, time and stop button, and the big red Stop background work row is gone from the card, on the computer and the phone.
 - **Your messages and the chat box are see-through with the built-in themes:** the theme's artwork now shows softly through your message bubbles and the chat box, on the computer and the phone, and through the Inbox above the chat box on the computer. A colour you picked yourself keeps its own see-through amount.

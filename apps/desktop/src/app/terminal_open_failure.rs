@@ -124,6 +124,13 @@ impl GhostexGpuiApp {
         if error.code.as_deref() == Some(RESTORE_BLOCKED_READ_ONLY_IMPORT) {
             return;
         }
+        // CDXC:SessionChat 2026-12-05 DECISION: the user picked "no Terminal card over a chat"
+        // (Q570): a session open as a chat never gets a terminal-open card. Its chat already says
+        // what is wrong ("Couldn't reach Ghostex", or its saved copy's "Ghostex is busy" line) and
+        // retries by itself; the card spoke of a terminal the user had not asked for.
+        if self.local_session_open_as_chat(key) {
+            return;
+        }
         let words = terminal_open_failure_words(
             error.code.as_deref(),
             &error.message,
@@ -136,5 +143,18 @@ impl GhostexGpuiApp {
             error.message.as_str(),
             cx,
         );
+    }
+
+    /// Whether the session of `key` shows as a chat: its tab is in Chat mode, or it is a Native
+    /// chat, which always opens as one.
+    fn local_session_open_as_chat(&self, key: &GpuiLocalWorkspaceSessionKey) -> bool {
+        self.local_workspace_session_mappings
+            .get(key)
+            .is_some_and(|session_id| self.agents_chat_mode_sessions.contains(session_id))
+            || self
+                .gx_store
+                .core
+                .presentation()
+                .is_native_chat_local_session(&key.project_id, &key.session_id)
     }
 }
