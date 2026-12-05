@@ -36,6 +36,9 @@ pub(crate) struct ComputerIconFacts {
     /// The logo it wears unpicked (`apple`, `windows`, a Linux distribution's, `linux`); `None`
     /// from a gxserver older than the logos.
     pub(crate) logo: Option<String>,
+    /// The short name picked for it (CDXC:RemoteMachines 2026-12-05 in gx-core
+    /// computer_short_names.rs); `None` when none is, or from a gxserver older than short names.
+    pub(crate) short_name: Option<String>,
 }
 
 impl ComputerIconFacts {
@@ -53,6 +56,7 @@ impl ComputerIconFacts {
             kind: text("kind"),
             platform: text("platform"),
             logo: text("logo"),
+            short_name: text("shortName"),
         }
     }
 
@@ -95,6 +99,8 @@ struct SavedComputerIcon {
     kept_here: bool,
     /// The logo that computer last said it wears unpicked.
     logo: Option<String>,
+    /// The short name that computer last said was picked for it (`computerShortName`).
+    short_name: Option<String>,
 }
 
 fn saved_machine<'a>(
@@ -120,7 +126,21 @@ fn saved_computer_icon(
         icon: text("icon"),
         kept_here: machine.get("iconKeptHere") == Some(&Value::Bool(true)),
         logo: text("logo"),
+        short_name: text("computerShortName"),
     }
+}
+
+/// The short name picked for that computer: what its gxserver last answered, else (for a computer
+/// that is away or not read yet) what its saved machine keeps.
+pub(crate) fn computer_picked_short_name(machine_id: &str) -> Option<String> {
+    if let Some(facts) = computer_icon_facts(machine_id) {
+        return facts.short_name;
+    }
+    if machine_id == LOCAL_MACHINE_ID {
+        return None;
+    }
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    saved_computer_icon(settings.object(), machine_id).short_name
 }
 
 /// How long to wait before reading a computer's icon again after a read failed, by attempt; after
@@ -454,10 +474,16 @@ impl GhostexGpuiApp {
     ) {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let kept_here = kept_here && icon.is_some();
+        // The short name rides along: what that computer last answered, else what is kept.
+        let short_name = match computer_icon_facts(machine_id) {
+            Some(facts) => facts.short_name,
+            None => saved_computer_icon(settings.object(), machine_id).short_name,
+        };
         let next = SavedComputerIcon {
             icon: icon.map(str::to_string),
             kept_here,
             logo: logo.map(str::to_string),
+            short_name: short_name.clone(),
         };
         if saved_machine(settings.object(), machine_id).is_none()
             || saved_computer_icon(settings.object(), machine_id) == next
@@ -489,6 +515,10 @@ impl GhostexGpuiApp {
                     set("icon", icon.map(|icon| json!(icon)));
                     set("iconKeptHere", kept_here.then_some(Value::Bool(true)));
                     set("logo", logo.map(|logo| json!(logo)));
+                    set(
+                        "computerShortName",
+                        short_name.as_ref().map(|short_name| json!(short_name)),
+                    );
                 }
                 machine
             })
@@ -586,8 +616,61 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// `computerIcon` from Settings > Remote: `op` `read` (send every computer's pick) or `set`
-    /// (`machineId`, `icon`, empty for the default).
+    /// Settings > Remote set `short_name` (empty to go back to the default) for that computer: it
+    /// is saved there, by that computer's gxserver (`/api/setComputerShortName`), so every device
+    /// reads the same one (CDXC:RemoteMachines 2026-12-05 in gx-core computer_short_names.rs).
+    pub(crate) fn set_computer_short_name(
+        &mut self,
+        machine_id: String,
+        short_name: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let short_name =
+            ghostex_gx_core::computer_short_names::clean_computer_short_name(&short_name);
+        let remote = if machine_id == LOCAL_MACHINE_ID {
+            None
+        } else {
+            match self.gpui_remote_gxserver_request_target(&machine_id) {
+                Some(target) => Some(target),
+                None => {
+                    self.dispatch_gpui_workspace_action_toast(
+                        "error",
+                        "Name not changed",
+                        "Connect to that computer first, then set its short name again.",
+                        cx,
+                    );
+                    return;
+                }
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let answer = super::rpc::gx_rpc(
+                remote,
+                "/api/setComputerShortName",
+                json!({ "shortName": &short_name }),
+            )
+            .await;
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(answer) => {
+                    let facts = ComputerIconFacts::from_answer(&answer);
+                    let authoritative = facts.knows_logos();
+                    this.note_computer_icon(&machine_id, facts, authoritative, cx);
+                    this.publish_computer_icons(cx);
+                }
+                Err(_) => this.dispatch_gpui_workspace_action_toast(
+                    "error",
+                    "Name not changed",
+                    "That computer runs an older Ghostex. Update Ghostex there, then try again.",
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    /// `computerIcon` from Settings > Remote: `op` `read` (send every computer's pick), `set`
+    /// (`machineId`, `icon`, empty for the default) or `setShortName` (`machineId`, `shortName`,
+    /// empty for the default).
     pub(crate) fn handle_computer_icon_command(
         &mut self,
         command: &serde_json::Map<String, Value>,
@@ -601,6 +684,16 @@ impl GhostexGpuiApp {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             self.set_computer_icon(machine_id.to_string(), icon.to_string(), cx);
+            return;
+        }
+        if command.get("op").and_then(Value::as_str) == Some("setShortName")
+            && let Some(machine_id) = command.get("machineId").and_then(Value::as_str)
+        {
+            let short_name = command
+                .get("shortName")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            self.set_computer_short_name(machine_id.to_string(), short_name.to_string(), cx);
             return;
         }
         self.publish_computer_icons(cx);
@@ -629,10 +722,29 @@ impl GhostexGpuiApp {
         machine_ids.dedup();
         let mut picked = serde_json::Map::new();
         let mut defaults = serde_json::Map::new();
+        let mut short_names = serde_json::Map::new();
+        let mut default_short_names = serde_json::Map::new();
         for machine_id in machine_ids {
             let (icon, default) =
                 Self::computer_icon_choice(&machine_id, settings.object(), &systems);
             picked.insert(machine_id.clone(), json!(icon));
+            let name = if machine_id == LOCAL_MACHINE_ID {
+                Some(crate::host_name::local_computer_name())
+            } else {
+                crate::app::helpers::gpui_remote_machine_name_from_settings(&machine_id)
+            };
+            if let Some(name) = name {
+                default_short_names.insert(
+                    machine_id.clone(),
+                    json!(
+                        ghostex_gx_core::computer_short_names::default_computer_short_name(&name)
+                    ),
+                );
+            }
+            short_names.insert(
+                machine_id.clone(),
+                json!(computer_picked_short_name(&machine_id)),
+            );
             defaults.insert(machine_id, json!(default));
         }
         let default_local = defaults
@@ -644,6 +756,8 @@ impl GhostexGpuiApp {
                 "type": "computerIcons",
                 "picked": picked,
                 "defaultAssets": defaults,
+                "shortNames": short_names,
+                "defaultShortNames": default_short_names,
                 "localDefaultAsset": default_local,
                 "connected": self.remote_gxserver_connections.keys().collect::<Vec<_>>(),
             }),

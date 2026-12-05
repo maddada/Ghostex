@@ -832,6 +832,9 @@ impl SidebarViewModel {
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
         super::chief::name_home_chief_rows(&mut plans, effective);
+        // Autopilot's rows leave the Ghostex AI entry, or are all the list shows in its mode
+        // (`chief.rs`).
+        let autopilot = super::chief::split_autopilot_rows(&mut plans, effective);
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -941,6 +944,7 @@ impl SidebarViewModel {
             spaces: merged_documents.0,
             joined_spaces: super::workspaces::joined_space_workspaces(store, effective, &machine),
             spaces_enabled: super::machine_spaces::spaces_enabled_on(store, effective, &machine),
+            autopilot,
             collections: merged_documents.1,
             local_machine_loaded: store.loaded(&MachineId::Local).is_some(),
             machine_summaries: &state.machine_summaries,

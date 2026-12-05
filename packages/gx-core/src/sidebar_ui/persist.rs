@@ -253,7 +253,7 @@ pub(super) fn write_sidebar_mode(object: &mut Map<String, Value>, mode: SidebarM
         SidebarMode::Projects => {
             object.remove(SIDEBAR_MODE_KEY);
         }
-        SidebarMode::Bots | SidebarMode::Extension(_) => {
+        SidebarMode::Bots | SidebarMode::Autopilot | SidebarMode::Extension(_) => {
             object.insert(SIDEBAR_MODE_KEY.to_string(), Value::from(mode.as_wire()));
         }
     }

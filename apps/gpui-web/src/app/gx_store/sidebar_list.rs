@@ -127,12 +127,18 @@ impl SidebarList {
         // name, never "Local". The page's one computer tab carries the serving computer's name from
         // its handshake (host_name.rs), as the desktop's tab carries its own (remote_clients.rs).
         let name = crate::host_name::local_computer_name();
+        let picked_short_name = super::computer_icons::local_picked_short_name();
         let machines = &mut self.last_inputs.host.machines;
-        if !name.is_empty() && machines.first().is_none_or(|tab| tab.label != name) {
+        if !name.is_empty()
+            && machines
+                .first()
+                .is_none_or(|tab| tab.label != name || tab.picked_short_name != picked_short_name)
+        {
             *machines = vec![ghostex_gx_core::MachineTabInput {
                 machine_id: ghostex_gx_core::LOCAL_MACHINE_ID.to_string(),
                 label: name,
                 short_name: String::new(),
+                picked_short_name,
                 state: ghostex_gx_core::MACHINE_STATE_CONNECTED.to_string(),
                 message: None,
                 fed: true,

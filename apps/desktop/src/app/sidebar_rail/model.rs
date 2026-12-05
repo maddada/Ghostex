@@ -108,6 +108,8 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
         "hermes" => "agent-icons/hermes-agent.svg",
+        // Autopilot's mark everywhere else (Settings, the chat's pill).
+        "autopilot" => "titlebar/plane.svg",
         "claude" => "agent-icons/claude.svg",
         "grok" => "agent-icons/grok-build.svg",
         "voiceCall" => "titlebar/headset.svg",
@@ -157,6 +159,8 @@ pub(crate) struct RailItemState {
     /// Its page, view or popup is the one on screen: the filled tile, and an unpinned item shows
     /// on the rail while this holds.
     pub(crate) showing: bool,
+    /// Something it shows needs the user (Autopilot's rows only): a small red dot on the button.
+    pub(crate) dot: bool,
 }
 
 /// A pinned link, as its rail button shows it (packages/gx-core/src/sidebar_rail.rs,

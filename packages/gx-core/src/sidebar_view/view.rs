@@ -37,6 +37,13 @@ pub struct SidebarView {
     pub bots_enabled: bool,
     /// The list shows the Hermes bots rather than the projects.
     pub bots_mode: bool,
+    /// Some computer has an Autopilot row, so the rail draws the Autopilot button
+    /// (`chief.rs` `split_autopilot_rows`).
+    pub autopilot_available: bool,
+    /// The list shows only the Autopilot rows (`SidebarMode::Autopilot`).
+    pub autopilot_mode: bool,
+    /// How the Autopilot rows count, for the Autopilot button's dot.
+    pub autopilot_counts: MachineSummary,
     /// The Bots list starts with the pinned Automations row: Bots and Bot automations are both on.
     pub automations_row: bool,
     /// The runs every bot delivered today, which the Automations row shows.

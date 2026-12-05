@@ -786,8 +786,12 @@ Settings > Extensions.
 
 The rail is a narrow column of icons at the window's left edge, left of the
 sidebar. It stays when you hide the sidebar. By default it holds Search,
-Ghostex AI, Agents Hub, All Automations, Hermes, Claude and Grok Bot (each only
-while its feature is on), then ⋯. The rail is for agents, hubs and your own links:
+Ghostex AI, Agents Hub, All Automations, Hermes, Autopilot, Claude and Grok Bot
+(each only while its feature is on), then ⋯. **Autopilot** (the plane) shows
+while any of your computers has an Autopilot chat: click it and the sidebar
+lists only Autopilot's chats, one per computer, named by the computer; click
+them to open them, and click Autopilot again (or a Space) to go back to your
+projects. It gets a small red dot while one of those chats needs you. The rail is for agents, hubs and your own links:
 its ⋯ menu, which opens right beside ⋯, lists those, Commands, Settings, Voice Call,
 Links, Layout (Add separator / Add separator at bottom, and Remove separators while
 the rail has any) and, last, Appearance
@@ -5837,8 +5841,8 @@ collapsed.
 
 The project at your home folder (`~`, `C:\Users\<name>` on Windows) is
 **Ghostex AI**, with the Ghostex flower on its header: the home of each
-computer's Ghostex AI agent, GBots (when enabled) and Autopilot's supervisor
-sessions. Chats, terminals and coordinators started without a project are in
+computer's Ghostex AI agent and GBots (when enabled). Autopilot's chats are not
+here: they are behind the rail's Autopilot button (see The rail). Chats, terminals and coordinators started without a project are in
 **No project** (below). If you already had a project there, it becomes Ghostex
 AI as it is, with its settings and history. Rest the pointer on its header and
 a card beside the sidebar says what it is.
@@ -5859,8 +5863,8 @@ drawn with its computer icon, this computer first.
   folder with `ghostex create-session --no-project` (`ghostex create-agent
   --no-project` starts a chat). It sits at the top of the Space it is in, or of every Space with
   **Show Ghostex AI on all Spaces** (Settings > Agents > Home folder).
-- **Autopilot**: Autopilot's supervisor chats are in their own Autopilot section
-  under Ghostex AI, folded until you open it.
+- **Autopilot**: Autopilot's chats left Ghostex AI for their own place: click
+  **Autopilot** (the plane) on the rail.
 - **First open**: before Ghostex AI runs, its row says "Start here". Click it
   and Ghostex AI starts on your default agent (Settings > Agents, the one setup
   showed or you picked there) when it is installed, otherwise on the first
@@ -5924,8 +5928,14 @@ drawn with its computer icon, this computer first.
   start); other agents are not. Ghostex AI on Codex runs without asking, because Codex's sandbox would
   otherwise stop it reaching Ghostex; Codex still keeps it out of these folders.
 - **Several computers**: with computers combined, every computer's home is one
-  Ghostex AI header with one row per computer, each named by its computer
-  (there is no "+N" fold for them; Autopilot's rows still fold).
+  Ghostex AI header with one row per computer, each named by the computer's
+  short name (there is no "+N" fold for them). Rest the pointer on a row for
+  the computer's full name. Set a computer's short name in **Settings > Remote**:
+  under The computer you're on for this one, in a saved computer's dialog for
+  the others (connect to it first). It is kept on that computer, so your phone
+  and your other computers show the same name. Left empty, it is the computer's
+  name without "(2)", ".local" or the owner's name ("Mohamad's MacBook Pro (2)"
+  reads "MacBook Pro"). Autopilot's rows use it too.
 - **Chats from the menu's Ask Ghostex AI** (when Ghostex AI isn't running to
   take the question) are listed under Ghostex AI too. They run in Ghostex's settings folder,
   never in your home folder.

@@ -196,6 +196,14 @@ pub(crate) async fn bootstrap() -> Result<GxserverEndpoint, String> {
     if let Some(name) = result["machineLabel"].as_str() {
         crate::host_name::set_served_computer_name(name);
     }
+    // The short name picked for the serving computer (CDXC:RemoteMachines 2026-12-05 in gx-core
+    // computer_short_names.rs), read once per page; an older gxserver answers none.
+    if let Ok(answer) = rpc(&endpoint, "/api/computerIcon", json!({})).await {
+        let answer = answer.get("result").unwrap_or(&answer);
+        super::computer_icons::set_local_picked_short_name(
+            answer.get("shortName").and_then(Value::as_str),
+        );
+    }
     // The built-in features on for this computer; an older `ghostex web` sends none (all off).
     crate::app::read_aloud::set_computer_features(
         result["builtInFeatures"]
