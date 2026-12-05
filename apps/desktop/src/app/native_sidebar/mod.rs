@@ -43,6 +43,7 @@ pub(crate) mod menus;
 pub(crate) mod model;
 pub(crate) mod navigation;
 mod new_session_row;
+pub(crate) mod phone_card;
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
 mod pointer;
 mod project_header;
