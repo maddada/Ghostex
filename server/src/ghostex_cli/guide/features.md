@@ -5234,7 +5234,7 @@ version of the Projects features in Cursor and Claude Code.
   you, orange when it counts working threads, and grey otherwise. Point at the
   crown or the crew icon for a tooltip that says what they mean. The crown shows
   even with **Card details: agent icon** (`hideSessionAgentIconUntilHover`) on. Its
-  threads sit indented right under it with their own status dots: the ones
+  threads sit indented right under it, without status dots of their own: the ones
   working, waiting, or active in the last 2 hours. Older threads wait behind an
   "N older threads" row at the end, which lists them all (and "Hide older
   threads" tucks them away again; both remembered across restarts). A thread
@@ -5244,12 +5244,12 @@ version of the Projects features in Cursor and Claude Code.
   that replaces the crown when you hover the coordinator folds its threads away
   and back (folding it while one of its threads is the open chat switches that
   window to the coordinator's chat), and a folded coordinator keeps its number
-  and colour. While its
-  threads are folded, the coordinator's row shows their status dots (with its
-  own) overlapping in place of its time, like a computer tile's dots, so a thread
-  that is working, finished or asking something is never hidden (a thread
-  waiting for your approval is the red dot, one waiting on you for anything
-  else is the pink dot). Opening an
+  and colour. Folded or not, the coordinator's row speaks for its threads: it
+  shows the yellow working dot while any thread under it is working, even when
+  the coordinator itself is idle, and the red dot while a thread waits on you for
+  something only you can do, such as a sign-in (a thread waiting for your
+  approval turns the number red instead). The coordinator's own red dot or
+  question still shows over the yellow one. Opening an
   coordinator marks its finished threads as seen, so their blue dots clear
   (a thread waiting on a question or approval keeps its dot); otherwise opening
   its chat leaves the fold and the older threads as you set them; opening one of its threads
