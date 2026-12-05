@@ -3,7 +3,8 @@
 //! button and the ⋯ rows with their pin. The header strip around them is laid out as
 //! render/workarea_header/action_buttons.rs lays it out (Start and Commit in one outline, Work,
 //! the context ring, ⋯, the divider and the two panel toggles); the menu shows Share and Open in a
-//! popup, a divider, then Claude (on), Grok Bot and Voice, with no group titles. Point at a row
+//! popup, a divider, then Claude (on), Grok Bot and Voice, with no group titles, and last, under a
+//! divider, Customize header buttons. Point at a row
 //! (`GHOSTEX_NATIVE_MODAL_DEMO_HOVER`) to see its pin. Dark theme only.
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, Hsla, InteractiveElement as _,
@@ -187,7 +188,10 @@ fn build_menu(
                     menu.menu_element(Box::new(action), move |_, _| header_more_row(row.clone()));
             }
         }
-        menu
+        menu.separator()
+            .menu_element(Box::new(CustomizeWorkareaHeaderButtons), |_, _| {
+                header_more_customize_row()
+            })
     })
 }
 

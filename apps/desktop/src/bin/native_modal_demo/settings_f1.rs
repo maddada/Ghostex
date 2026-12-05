@@ -16,7 +16,9 @@
 //! link), `extensions-templates` (Add view), `extensions-scope` (the Choose where it's shown deep
 //! link), `extensions-scope-menu` (its picker open), `extensions-arrange` (Arrange views), `extensions-delete-view` (Delete
 //! confirmation over the Configure view deep link),
-//! `extensions-select` (the type filter open), `extensions-offline` (no gxserver); `accounts`,
+//! `extensions-select` (the type filter open), `extensions-offline` (no gxserver),
+//! `extensions-header-buttons` (opened from the header ⋯ menu's Customize header buttons);
+//! `accounts`,
 //! `accounts-editor` (an account's pane), `accounts-advanced` (its Advanced open),
 //! `accounts-editor-actions` (scrolled to its buttons), `accounts-remove` (the Remove
 //! confirmation), `accounts-needs-sign-in` (an account whose login stopped working),
@@ -151,6 +153,13 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
         "extensions-scope" | "extensions-scope-menu" => Some(json!({
             "initialTab": "extensions",
             "initialViewScopeKey": "official:kanban",
+        })),
+        // The header ⋯ menu's Customize header buttons row, with the message the app sends
+        // (titlebar/settings_and_action_state.rs `open_gpui_settings_header_buttons`).
+        "extensions-header-buttons" => Some(json!({
+            "initialTab": "extensions",
+            "initialExtensionsTab": "panelsMenus",
+            "initialSection": "official",
         })),
         // `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` opens the page with that Settings search.
         state if state.starts_with("extensions") => Some(json!({

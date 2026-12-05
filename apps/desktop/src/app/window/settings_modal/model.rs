@@ -499,6 +499,9 @@ pub(crate) struct SettingsOpenRequest {
     /// key / Check key (`native_chat/dictation.rs` `open_voice_agent_key`).
     pub(crate) initial_voice_agent_key: Option<String>,
     pub(crate) initial_custom_view_id: Option<String>,
+    /// The Extensions page tab to open on (`initialExtensionsTab`, a `PageTab` id such as
+    /// `panelsMenus`): the header ⋯ menu's Customize header buttons row.
+    pub(crate) initial_extensions_tab: Option<String>,
     pub(crate) initial_view_scope_key: Option<String>,
     /// The project the Projects page opens on: `initialProjectId`, else the opening window's
     /// current project (filled in by the host).
@@ -579,6 +582,8 @@ impl SettingsOpenRequest {
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
                 .filter(|provider| provider == "xai" || provider == "openai"),
             initial_custom_view_id: optional_text(message, "initialCustomViewId"),
+            initial_extensions_tab: optional_text(message, "initialExtensionsTab")
+                .filter(|tab| super::tabs::extensions::page_tabs::PageTab::from_id(tab).is_some()),
             initial_view_scope_key: optional_text(message, "initialViewScopeKey"),
             initial_project_id: optional_text(message, "initialProjectId")
                 .filter(|id| !id.trim().is_empty()),

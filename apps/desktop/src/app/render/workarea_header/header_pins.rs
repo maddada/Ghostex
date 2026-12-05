@@ -5,7 +5,8 @@
 //!
 //! CDXC:Titlebar 2026-12-05 DECISION:
 //! User, on a screenshot of the ⋯ menu: "please remove the headers for these please". The menu draws no group titles (it had This chat, Project, Agents and Panels); a divider still separates the groups. Supersedes the group titles of the 2026-11-19 decision above.
-//! SEE-ALSO: action_buttons.rs (what each slot gates), titlebar/popup_lifecycle.rs (the popup).
+//! Then: "also add a button here at the bottom to customize the buttons showing here that takes me to the place in extensions page to modify these buttons". The menu ends with a divider and Customize header buttons, which opens Settings > Extensions on its Panels & menus tab, whose first group is Header buttons. No Extensions group lists every control here (Claude, Grok Bot and Voice are under Built-in, the rest are not extensions), so that tab is the closest place; Arch PM chose it while the user was away.
+//! SEE-ALSO: action_buttons.rs (what each slot gates), titlebar/popup_lifecycle.rs (the popup), titlebar/settings_and_action_state.rs `open_gpui_settings_header_buttons`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -35,8 +36,9 @@ use crate::app::window::*;
 use crate::*;
 
 pub(crate) use crate::app::helpers::{
-    HEADER_ICON_BOX, HeaderMoreRow, HeaderSlot, PinWorkareaHeaderSlot, RunWorkareaHeaderSlot,
-    header_icon, header_icon_button, header_more_row,
+    CustomizeWorkareaHeaderButtons, HEADER_ICON_BOX, HeaderMoreRow, HeaderSlot,
+    PinWorkareaHeaderSlot, RunWorkareaHeaderSlot, header_icon, header_icon_button,
+    header_more_customize_row, header_more_row,
 };
 
 /// The shared setting: an object of control key → pinned. A control it does not name takes its
@@ -377,6 +379,8 @@ impl GhostexGpuiApp {
                 rows.len(),
             ));
         }
+        heights.push(TITLEBAR_POPUP_MENU_SEPARATOR_HEIGHT);
+        heights.push(TITLEBAR_POPUP_MENU_ROW_HEIGHT);
         titlebar_popup_menu_height_for_rows(&heights)
     }
 
@@ -405,7 +409,10 @@ impl GhostexGpuiApp {
                     menu.menu_element(Box::new(action), move |_, _| header_more_row(row.clone()));
             }
         }
-        menu
+        menu.separator()
+            .menu_element(Box::new(CustomizeWorkareaHeaderButtons), |_, _| {
+                header_more_customize_row()
+            })
     }
 
     /// Re-reads the open ⋯ menu after a pin, or closes it once nothing is left in it. Called

@@ -23,9 +23,12 @@ hotkeys Every shortcut and its default binding
   actions, each with an arrow for its menu; Start and Open show only while the
   Actions and Open In extensions are on, and Actions is off by default), the chat's
   **Work** button and **Session Details** button (the context ring), a **⋯** button, and the command terminal and view
-  panel toggles. The ⋯ menu holds the header's other controls, grouped under This chat
-  (Share, Popout, and Work or Session Details once unpinned), Project, Agents (Claude, Grok Bot, Voice Call) and Panels,
-  each row saying what it is doing now (On, Live, In a call). Point at a row and click
+  panel toggles. The ⋯ menu holds the header's other controls, in groups split by a
+  line (this chat's Share, Popout, and Work or Session Details once unpinned; the project's;
+  Claude, Grok Bot and Voice Call; the panels), each row saying what it is doing now
+  (On, Live, In a call), and ends with **Customize header buttons**, which opens
+  Settings > Extensions on Panels & menus, where Header buttons such as Git actions are
+  turned on or off (Claude, Grok Bot Embed and Voice agent are under Built-in). Point at a row and click
   its pin to put that control back in the header. Right-click a control in the header
   to unpin it into ⋯ (for Start, Open, Commit and the Voice headset, Unpin from header
   is the last row of the menu the right-click opens). Every control can be pinned or
