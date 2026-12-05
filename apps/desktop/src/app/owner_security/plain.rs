@@ -124,16 +124,22 @@ pub(crate) fn presence_reason(summary: &str) -> String {
 /// app words it ("let m7-arch connect to M7-Desktop", CDXC:Security 2026-11-17 DECISION in
 /// packages/gx-protocol/src/plain_ask.rs), else gxserver's sentence cleaned up ([`presence_reason`]).
 pub(crate) fn prompt_reason(transport: &Transport, request: &ApprovalRequest) -> String {
-    let place = match transport {
+    let place = transport_place(transport);
+    ghostex_gx_protocol::plain_ask::plain_ask(request, &place)
+        .map(|ask| ask.prompt_reason())
+        .unwrap_or_else(|| presence_reason(&request.summary))
+}
+
+/// What the presence prompt and the cards call the computer `transport` reaches: "this Mac" (or
+/// "this PC", "this computer") here, else the name it has in Settings > Remote.
+pub(crate) fn transport_place(transport: &Transport) -> String {
+    match transport {
         Transport::Local => crate::app::window::native_modal_kit::this_computer_place().to_string(),
         Transport::Remote(target) => {
             crate::app::helpers::gpui_remote_machine_name_from_settings(&target.machine_id)
                 .unwrap_or_else(|| "that computer".to_string())
         }
-    };
-    ghostex_gx_protocol::plain_ask::plain_ask(request, &place)
-        .map(|ask| ask.prompt_reason())
-        .unwrap_or_else(|| presence_reason(&request.summary))
+    }
 }
 
 /// Approves `request` on `transport` with one click: the system prompt first when that computer

@@ -1278,7 +1278,7 @@ fn note_terminal_handover(
 }
 
 /// The Settings > Security switch, read from this computer's settings file.
-fn approvals_require_presence(state: &AppState) -> bool {
+pub(crate) fn approvals_require_presence(state: &AppState) -> bool {
     crate::shared_settings_file::read_shared_settings(&state.paths)
         .and_then(|settings| settings.get(APPROVALS_REQUIRE_PRESENCE)?.as_bool())
         .unwrap_or(false)

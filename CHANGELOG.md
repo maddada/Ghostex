@@ -19,6 +19,10 @@
 - **Ghostex no longer crashes on Linux when no X11 display answers:** starting Ghostex with an unreachable `DISPLAY` (such as a stale `:0` after XWayland stopped) now prints a clear message and exits cleanly instead of crashing with a panic on startup ([#1246](https://github.com/maddada/Ghostex/issues/1246), [#1262](https://github.com/maddada/Ghostex/issues/1262)).
 - **Clients no longer hold port 58744 by connecting to themselves:** while Ghostex's background service is stopped, clients retrying the local port on Linux could be assigned port 58744 as their own local port and connect to themselves, blocking the service from starting until a reboot. Every Ghostex client now detects and resets a self-connected socket immediately before retrying, and the background service explains that case plainly if another program holds the port that way ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
 
+### 🔒 Security
+
+- **One approval links two of your computers both ways:** with `ghostex computers add`, when the Ghostex app you approve the first ask in also owns the computer you ran it on, the same Approve links back too; when that computer requires Touch ID or your password to approve, Ghostex asks for it first.
+
 ### 🩹 Fixes and polish
 
 - **Connecting a computer to a Windows PC running Ghostex in WSL finishes again:** after you approved the code on the PC, the Mac or iPad could wait on "Waiting for you to approve" forever, because WSL's network dropped Easy Connect's larger packets. Easy Connect now uses its relay on such a network, and if the other computer stops answering after approval the dialog says so and suggests Add a computer > SSH details instead of waiting ([#1271](https://github.com/maddada/Ghostex/issues/1271)).

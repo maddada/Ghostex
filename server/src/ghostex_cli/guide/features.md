@@ -7528,7 +7528,9 @@ agents, a connection from either side is enough.
   asks first and then the one you ran it on asks to be linked back; when the
   Ghostex app you approve the first ask in also owns the computer you ran it
   on (you approve that computer's devices from it), that one Approve links
-  both ways and no second ask shows. Otherwise approve the second ask too,
+  both ways and no second ask shows (when that computer requires Touch ID or
+  your password to approve, Ghostex asks for it first, and without it the
+  second ask waits there). Otherwise approve the second ask too,
   where that computer's owner approves (another Ghostex app or a phone). The
   link is approved only in Ghostex on a computer or phone that owns the other
   computer, never in a terminal, so a computer with no owner yet (no Ghostex

@@ -75,11 +75,34 @@ pub(crate) fn approve_link_back_too(
         log::info!("server link back not approved with the same click: no owner session there");
         return None;
     }
+    /*
+    CDXC:ServerLinks 2026-12-06 FIX:
+    Security review of #1258: the same click skipped the asking computer's own "Require Touch ID or password to approve" (Settings › Security there). Where that computer asks for it (or doesn't answer whether it does), its presence prompt shows first, as for any Approve of a card there (`plain::approve_plain`), and nothing is sent unless the owner passes it; gxserver there refuses a link-back approval without it (`answer` in server/src/remote_access/server_link_back.rs). A test copy (`GHOSTEX_OWNER_KEYS_STORE=file`) has no prompt, so it never approves the way back where the switch is on.
+    */
+    let Some(approvals) = super::plain::server_approvals(&far) else {
+        log::info!(
+            "server link back not approved with the same click: no answer about its approval settings"
+        );
+        return None;
+    };
+    if approvals.require_presence {
+        let reason = format!(
+            "let {} link its agents with {}",
+            super::plain::transport_place(approved_on),
+            super::plain::transport_place(&far)
+        );
+        if let Err(error) = ghostex_owner_keys::confirm_presence(&reason) {
+            log::info!(
+                "server link back not approved with the same click: its presence prompt did not pass ({error})"
+            );
+            return None;
+        }
+    }
     match in_security_flow(|| {
         rpc(
             &far,
             APPROVE_SERVER_LINK_BACK,
-            json!({ "serverId": approver }),
+            json!({ "serverId": approver, "presenceConfirmed": approvals.require_presence }),
         )
     }) {
         Ok(_) => Some(far),

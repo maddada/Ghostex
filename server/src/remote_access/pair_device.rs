@@ -174,6 +174,10 @@ pub struct PairingStarted {
     /// For a computer that asked for a server link: what this computer pins it to and tells it
     /// back (`serverLink`, `serverId`, `deviceKey`), so the asking computer pins this one too.
     pub server_link: Option<Value>,
+    /// The link back of a server link this computer's owner already approved with the same click
+    /// as the link's first card (`/api/approveServerLinkBack`): approved as it was made, so its ask
+    /// is no waiting request (no `pairing.request` entry, no "waiting for your approval" push).
+    pub approved_now: bool,
 }
 
 #[derive(Debug)]
@@ -689,7 +693,7 @@ pub fn begin_pairing(
     );
     // This computer's owner already approved this link back in the click that approved the link's
     // first card on the other computer (`/api/approveServerLinkBack`).
-    if let Some(server_id) = &link_back_of {
+    let approved_now = link_back_of.as_ref().is_some_and(|server_id| {
         super::server_link_back::approve_if_owner_approved(
             security,
             paths,
@@ -697,8 +701,8 @@ pub fn begin_pairing(
             &request.id,
             server_id,
             now,
-        );
-    }
+        )
+    });
 
     let identity = read_remote_access_identity()?;
     Ok(PairingStarted {
@@ -708,6 +712,7 @@ pub fn begin_pairing(
         user: identity.username,
         computer_name: identity.computer_name,
         server_link: server_link.map(|offer| offer.answer),
+        approved_now,
     })
 }
 
@@ -816,6 +821,7 @@ pub fn begin_ssh_pairing(
                         user: identity.username,
                         computer_name: identity.computer_name,
                         server_link: None,
+                        approved_now: false,
                     },
                     nonce: pending.nonce,
                     reused: true,
@@ -928,6 +934,7 @@ pub fn begin_ssh_pairing(
                 user: identity.username,
                 computer_name: identity.computer_name,
                 server_link: None,
+                approved_now: false,
             },
             nonce,
             reused: false,
@@ -982,6 +989,7 @@ pub fn begin_ssh_pairing(
             user: identity.username,
             computer_name: identity.computer_name,
             server_link: None,
+            approved_now: false,
         },
         nonce,
         reused: false,

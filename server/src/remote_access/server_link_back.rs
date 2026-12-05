@@ -27,6 +27,7 @@ use rusqlite::Connection;
 use crate::paths::GxserverPaths;
 use crate::security::{Principal, SecurityState};
 use crate::server::AppState;
+use ghostex_gx_protocol::approval::ApproverPresence;
 
 use super::repository::{PairedDeviceStatus, RemotePairingRepository};
 use super::server_links::{self as links, LinkState, OutgoingLink};
@@ -87,6 +88,30 @@ pub(crate) fn answer(
         .filter(|id| !id.is_empty())
         .ok_or((400, "serverId is required.".to_string()))?
         .to_string();
+    /*
+    CDXC:ServerLinks 2026-12-06 FIX:
+    Security review of #1258: the same click approved the link back here without this computer's "Require Touch ID or password to approve" (Settings › Security, `approvalsRequirePresence`), which every other Approve here asks for first. With the switch on, the app now shows this computer's presence prompt (Touch ID, Windows Hello or the password; the phone's Face ID or fingerprint) before it calls this route and says so (`presenceConfirmed`), and this route refuses an approval that doesn't, or that comes from an app whose owner key can show no prompt at all (a test copy's file-store key, presence `none`). Refused, nothing is held, and the link back's own card waits here for its owner as before. Like every plain Approve here, the prompt is the approving app's or phone's own; gxserver can't see it, so it checks the app's word and the key's kind.
+    */
+    if crate::server::approvals_require_presence(state) {
+        let confirmed = params.get("presenceConfirmed").and_then(Value::as_bool) == Some(true);
+        let cannot_prompt = match caller {
+            Principal::Owner { device_id } => state
+                .security
+                .listed_owner_keys()
+                .iter()
+                .filter(|key| &key.device_id == device_id)
+                .all(|key| key.presence == ApproverPresence::NoPrompt),
+            _ => false,
+        };
+        if !confirmed || cannot_prompt {
+            return Err((
+                403,
+                format!(
+                    "{here} asks for Touch ID, Windows Hello or your password before an Approve (Settings › Security), and this approval came without it, so the link back was not approved. Approve its card on {here}, or on a phone paired with it."
+                ),
+            ));
+        }
+    }
     let file = links::read(&state.paths);
     // Only a link this computer started (`ghostex computers add` here), which asks to be linked back.
     let Some(link) = file

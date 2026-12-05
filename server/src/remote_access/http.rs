@@ -453,26 +453,31 @@ pub(crate) async fn handle_remote_access_http(
                     &paths,
                     &own_server_id,
                 );
-                // The phone asks with the code alone; the log names it.
-                crate::audit::record(
-                    crate::audit::Action::new(
-                        "pairing.request",
-                        "A new phone asked to pair with this computer",
-                    )
-                    .target(device_name.clone()),
-                    crate::audit::Actor::PairedDevice {
-                        id: None,
-                        name: device_name,
-                    },
-                    match &started {
-                        Ok(_) => crate::audit::Outcome::Pending,
-                        Err(error) => pair_device_error_outcome(error),
-                    },
-                    // The request's id, so how it ended reads against it (`approval.*` lines).
-                    started.as_ref().ok().and_then(|started| {
-                        pairing_request_ref(&pairing_runtime, &started.pending_id)
-                    }),
-                );
+                // The phone asks with the code alone; the log names it. A server link's way back
+                // that this computer's owner already approved with the same click is no waiting ask:
+                // its approval is logged as it was made (`approve_if_owner_approved` in
+                // server_link_back.rs), and it is paired when it asks for its status.
+                if !matches!(&started, Ok(started) if started.approved_now) {
+                    crate::audit::record(
+                        crate::audit::Action::new(
+                            "pairing.request",
+                            "A new phone asked to pair with this computer",
+                        )
+                        .target(device_name.clone()),
+                        crate::audit::Actor::PairedDevice {
+                            id: None,
+                            name: device_name,
+                        },
+                        match &started {
+                            Ok(_) => crate::audit::Outcome::Pending,
+                            Err(error) => pair_device_error_outcome(error),
+                        },
+                        // The request's id, so how it ended reads against it (`approval.*` lines).
+                        started.as_ref().ok().and_then(|started| {
+                            pairing_request_ref(&pairing_runtime, &started.pending_id)
+                        }),
+                    );
+                }
                 let started = started?;
                 // The phone waits through the tunnel; keep a locked Easy Connect open to it.
                 hold_tailcat_pairing_window_open(&paths, &tailcat_runtime);
