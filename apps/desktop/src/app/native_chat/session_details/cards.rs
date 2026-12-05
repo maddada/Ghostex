@@ -15,6 +15,8 @@ use gpui::{
 use serde_json::Value;
 use std::time::Duration;
 
+mod background;
+
 /// Unscaled measures, shared with `panel_height` so the floating card knows its size up front.
 pub(super) const CARD_GAP: f32 = 8.0;
 const CARD_PADDING_Y: f32 = 8.0;
@@ -32,6 +34,13 @@ const AREA_HEADER_HEIGHT: f32 = 28.0;
 const CUSTOMIZE_HEIGHT: f32 = 4.0 + 24.0;
 /// Compact context under the Context card's breakdown: the button and the room above it.
 const COMPACT_HEIGHT: f32 = 6.0 + 24.0;
+/// A running background command's latest output line under its row.
+const BACKGROUND_ACTIVITY_HEIGHT: f32 = 16.0;
+/// The room between the running commands and the finished fold.
+const BACKGROUND_FINISHED_GAP: f32 = 6.0;
+/// The Background tasks rows' grid: the icon column and the stop column.
+const BACKGROUND_ICON_WIDTH: f32 = 16.0;
+const BACKGROUND_STOP_WIDTH: f32 = 20.0;
 
 /// The disclosure keys of the panel's folds (`disclosure_motion.rs`).
 const MESSAGES_KEY: &str = "session-details:context:messages";
@@ -242,9 +251,20 @@ fn section_height(section: &Value, open: &mut dyn FnMut(&str, bool) -> f32) -> f
                             .is_some_and(|line| !line.trim().is_empty())
                     })
                     .count() as f32;
+                let gap = if len(section, "running") > 0 && toggle > 0 {
+                    BACKGROUND_FINISHED_GAP
+                } else {
+                    0.0
+                };
+                let reason = if background::background_stop_reason(section).is_some() {
+                    NOTE_HEIGHT
+                } else {
+                    0.0
+                };
                 (len(section, "running") + toggle) as f32 * ROW_HEIGHT
-                    + activity_lines * 16.0
-                    + super::super::background_tasks::stop_footer_inner_height(&section["stop"])
+                    + activity_lines * BACKGROUND_ACTIVITY_HEIGHT
+                    + reason
+                    + gap
                     + finished * ROW_HEIGHT
             }
             // The branch row (since 2026-11-22) above the numbers.
@@ -698,6 +718,9 @@ impl NativeChatView {
         let keep_at_top = (self.session_details.to_card == Some(id.as_str())
             && self.session_details.to_card_since.is_some())
         .then(|| self.keep_card_at_top(s));
+        let flash = (id == "background")
+            .then(|| self.background_flash(p))
+            .flatten();
         div()
             .id(SharedString::from(format!("session-details-card-{id}")))
             .role(gpui::Role::Group)
@@ -717,6 +740,7 @@ impl NativeChatView {
             .children(body)
             .children(compact)
             .children(keep_at_top)
+            .children(flash)
             .into_any_element()
     }
 
@@ -733,6 +757,8 @@ impl NativeChatView {
         };
         let done = self.session_details.to_card_done.clone();
         let may_settle = self.session_details_jump_may_settle();
+        let flash = (self.session_details.to_card == Some("background"))
+            .then(|| self.session_details.flash.clone());
         let gap = px(CARD_GAP * scale);
         gpui::canvas(
             move |bounds, window, _| {
@@ -742,7 +768,14 @@ impl NativeChatView {
                 if (wanted - offset.y).abs() > px(0.5) {
                     handle.set_offset(gpui::point(offset.x, wanted));
                     window.request_animation_frame();
-                } else if may_settle && !done.replace(true) {
+                    return;
+                }
+                // The card is in place: the pill's flash starts (`background_flash`, painted
+                // after this in the same frame).
+                if let Some(flash) = flash.as_ref().filter(|flash| flash.get().is_none()) {
+                    flash.set(Some(web_time::Instant::now()));
+                }
+                if may_settle && !done.replace(true) {
                     // One more draw lets the view end the jump.
                     window.request_animation_frame();
                 }
@@ -774,6 +807,7 @@ impl NativeChatView {
                 let action = section["manage"].clone();
                 self.link_button("session-details-manage", "Manage", action, p, cx)
             }),
+            "background" => Some(self.background_header_trailing(section, p, cx)),
             _ => section["meta"].as_str().map(|meta| {
                 div()
                     .flex_shrink_0()
@@ -1556,202 +1590,6 @@ impl NativeChatView {
                     .children(button),
             )
             .into_any_element()
-    }
-
-    fn background_body(
-        &mut self,
-        section: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let s = p.scale;
-        let mut column = div().flex().flex_col().min_w_0();
-        let reduced_motion = crate::app::helpers::gpui_macos_reduce_motion_enabled();
-        for (index, row) in section["running"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let stopping = row["stopping"] == true;
-            let glyph = svg()
-                .path("titlebar/loader2.svg")
-                .size(px(12.0 * s))
-                .flex_shrink_0()
-                .text_color(swatch("running", p));
-            let glyph = if reduced_motion {
-                glyph.into_any_element()
-            } else {
-                glyph
-                    .with_throttled_animation(
-                        ("session-details-background", index),
-                        Duration::from_secs(1),
-                        |glyph, progress| {
-                            glyph.with_transformation(gpui::Transformation::rotate(
-                                gpui::percentage(progress),
-                            ))
-                        },
-                    )
-                    .into_any_element()
-            };
-            let stop = row["stop"].clone();
-            let stop_button = stop.is_object().then(|| {
-                div()
-                    .id(SharedString::from(format!("session-details-stop-{index}")))
-                    .role(gpui::Role::Button)
-                    .aria_label("Stop this command")
-                    .flex_shrink_0()
-                    .size(px(18.0 * s))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0 * s))
-                    .border_1()
-                    .border_color(p.border)
-                    .when(!stopping, |button| {
-                        button
-                            .chat_cursor_pointer()
-                            .hover(|button| button.bg(p.foreground.opacity(0.06)))
-                    })
-                    .child(
-                        div()
-                            .size(px(7.0 * s))
-                            .rounded(px(1.0 * s))
-                            .bg(if stopping { p.card_muted } else { p.muted }),
-                    )
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(if stopping {
-                            "Stopping…"
-                        } else {
-                            "Stop this command"
-                        })
-                        .build(window, cx)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        if !stopping {
-                            this.session_details_action(&stop, cx);
-                        }
-                    }))
-                    .into_any_element()
-            });
-            let detail = if stopping {
-                Some("stopping…".to_string())
-            } else {
-                row["elapsed"].as_str().map(str::to_string)
-            };
-            let line = self.detail_row(
-                format!("background-{index}"),
-                Some(glyph),
-                str_of(row, "text"),
-                detail,
-                row["tooltip"].as_str().map(str::to_string),
-                None,
-                stopping,
-                false,
-                p,
-                cx,
-            );
-            let latest_activity = row["latestActivity"]
-                .as_str()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned);
-            column = column.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0 * s))
-                            .min_w_0()
-                            .child(div().flex_1().min_w_0().child(line))
-                            .children(stop_button),
-                    )
-                    .when_some(latest_activity, |col, activity| {
-                        col.child(
-                            div()
-                                .h(px(16.0 * s))
-                                .pl(px(18.0 * s))
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(11.0 * s))
-                                .line_height(px(15.0 * s))
-                                .text_color(p.card_muted)
-                                .child(activity),
-                        )
-                    }),
-            );
-        }
-        if section["stop"].is_object() {
-            column =
-                column.child(self.background_stop_footer(&section["stop"], p, reduced_motion, cx));
-        }
-        if let Some(label) = section["finishedLabel"].as_str() {
-            let open = section["finishedOpen"] == true;
-            let finished_key = BACKGROUND_FINISHED_KEY;
-            let motion = self.disclosure_frame(finished_key, open, cx);
-            let toggle = section["finishedToggle"].clone();
-            column = column.child(self.detail_row(
-                "background-finished".to_string(),
-                Some(fold_chevron(open, motion, 12.0 * s, p.card_muted)),
-                label.to_string(),
-                None,
-                None,
-                Some(toggle),
-                true,
-                false,
-                p,
-                cx,
-            ));
-            if open || motion.is_some() {
-                let mut rows = div().flex().flex_col().min_w_0();
-                for (index, row) in section["finished"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .enumerate()
-                {
-                    let status = row["status"].as_str().unwrap_or_default();
-                    let icon = match status {
-                        "done" => "titlebar/circle-check.svg",
-                        "failed" => "titlebar/circle-x.svg",
-                        _ => "titlebar/player-stop.svg",
-                    };
-                    rows = rows.child(
-                        self.detail_row(
-                            format!("background-finished-{index}"),
-                            Some(
-                                svg()
-                                    .path(icon)
-                                    .size(px(13.0 * s))
-                                    .flex_shrink_0()
-                                    .text_color(swatch(status, p))
-                                    .into_any_element(),
-                            ),
-                            str_of(row, "text"),
-                            row["detail"].as_str().map(str::to_string),
-                            row["tooltip"].as_str().map(str::to_string),
-                            None,
-                            true,
-                            false,
-                            p,
-                            cx,
-                        ),
-                    );
-                }
-                column = column.child(self.disclosure_body_motion(
-                    finished_key,
-                    motion,
-                    0.0,
-                    rows.into_any_element(),
-                ));
-            }
-        }
-        column.into_any_element()
     }
 }
 
