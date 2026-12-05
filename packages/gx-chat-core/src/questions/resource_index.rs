@@ -319,7 +319,7 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
             id: entry.id.clone(),
             kind: AskerKind::Page,
             message_id,
-            tags: Vec::new(),
+            tags: entry.tags.clone(),
             answered: false,
             obsolete: false,
             withdrawn: Vec::new(),

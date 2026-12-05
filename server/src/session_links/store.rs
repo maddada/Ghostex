@@ -85,6 +85,11 @@ pub(crate) struct StoredSessionLinks {
     pub(crate) removed_items: Vec<StoredSessionLink>,
     /// Keys of links a person pinned, in the order they were pinned.
     pub(crate) pinned: Vec<String>,
+    /// Keys of PRs a person switched Watch on for (Q5405, opt in per PR).
+    pub(crate) watched: Vec<String>,
+    /// What each watched PR was last seen as (state, checks, review, conflicts, activity), by
+    /// key, so the pass tells the agent only what changed since (session_links_sync.rs).
+    pub(crate) watch_seen: Map<String, Value>,
     /// What was last read about each linked link (title, state, checks, review, url, finished),
     /// by key, so the lists show it right after gxserver starts while the pass reads it again.
     pub(crate) read: Map<String, Value>,
@@ -231,6 +236,7 @@ impl StoredSessionLinks {
             self.removed.push(key.to_string());
         }
         self.pinned.retain(|pinned| pinned != key);
+        self.set_watched(key, false);
         newly_removed || self.items.len() != before
     }
 
@@ -250,6 +256,26 @@ impl StoredSessionLinks {
             self.pinned.retain(|known| known != key);
         }
         was != pinned
+    }
+
+    pub(crate) fn is_watched(&self, key: &str) -> bool {
+        self.watched.iter().any(|watched| watched == key)
+    }
+
+    /// Switches Watch on or off for a PR. Returns whether anything changed. Switching it off
+    /// forgets what the PR was last seen as, so switching it on again starts from its state then.
+    ///
+    /// CDXC:SessionLinks 2026-12-03 DECISION:
+    /// User (28 Nov chat features page, Q5405 "Watching PRs: on by default or opt in?"): "Opt in per PR". No PR is watched until a person switches Watch on for it; it is kept per session with its links (`sessionLinks.watched`), like pins.
+    pub(crate) fn set_watched(&mut self, key: &str, watched: bool) -> bool {
+        let was = self.is_watched(key);
+        if watched && !was {
+            self.watched.push(key.to_string());
+        } else if !watched && was {
+            self.watched.retain(|known| known != key);
+            self.watch_seen.remove(key);
+        }
+        was != watched
     }
 
     /// Takes a link off the removed list and puts back the stored link it was, when it had one.
@@ -320,6 +346,8 @@ impl StoredSessionLinks {
             "removed": self.removed,
             "removedItems": removed_items,
             "pinned": self.pinned,
+            "watched": self.watched,
+            "watchSeen": self.watch_seen,
             "read": self.read,
         })
     }
@@ -381,6 +409,12 @@ pub(crate) fn stored_session_links(session: &Value) -> StoredSessionLinks {
         removed: keys("removed"),
         removed_items,
         pinned: keys("pinned"),
+        watched: keys("watched"),
+        watch_seen: links
+            .get("watchSeen")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
         read: links
             .get("read")
             .and_then(Value::as_object)

@@ -134,7 +134,12 @@ Rules for every question:
   form) and ask again more simply. Never re-send the same wording.
 - **Tags:** Q1, Q2, … across the whole conversation, never restarting or reusing a number. Each
   `next-tag` takes the tag it prints, so a thread building a page and your own `item ask` never share
-  one. A tag a work item's question or a to-do already holds is refused.
+  one. A tag already held by a work item's ask, a to-do, another open or settled form/page in the
+  chat, or another published page from a different file is refused by `ghostex show` (republishing a
+  newer version of the same unanswered file is still allowed). If you publish a page and forget to
+  paste its ` ```visual ` block in your reply, Ghostex puts it in the user's Needs you anyway and
+  flags it in `item list --check`. `item wait --on Q<n>` refuses tags that were never sent or are
+  already settled.
 - Check a form's block with `ghostex visual check <file>` before sending it; a page gets
   `ghostex visual check <page.html> --out <file.png>` before the user sees it (put that in the brief of
   a thread that builds one).
@@ -185,7 +190,22 @@ The user sees the items in the Work panel; what needs them, blocked work and wha
 finished sit as rows right above the chat box: the dock. Ghostex adds one line under your reply of
 what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has every flag.
 
-- `item add "<line of work>" --thread <ref>` starts one.
+- `item add "<line of work>" --thread <ref>` starts one In progress (pass `--later` to keep it in
+  Later instead). Attaching a thread to a Later item with `item edit --thread <ref>` also moves it
+  to In progress unless `--status` is given.
+- `item requests [--all]`: lists recorded user requests (`R<n>`). Every real user message sent to you
+  is recorded automatically and stays in `item list --check` until linked to an item (`--from R<n>` or
+  `--from last`) or skipped with a reason (`item skip R<n> "<why>"`).
+- `item add "<title>" --from R<n> --link <url>...`: keeps the user's exact words as a checklist row,
+  accepts repeatable `--link`, and prints earlier matching live or archived items (`Asked before:`).
+- `item link W<n> --from R<m>`: attaches another user request row to an existing item.
+- `item step W<n> --request R<m> --done` (or `--undone`): ticks a linked user request row; `item done`
+  refuses while any linked request row is still unticked (`--force` overrides).
+- `item list --search "<words>"` (or `item search "<words>"`): searches open, recent, and archived
+  finished items (after 14 days finished items are compacted to one-line archive rows instead of deleted;
+  `item restore W<n>` reopens a dropped, finished, or archived item to Later).
+- `item transfer <from-coordinator-ref> (--all-open | W1 W2 ...)`: moves real items (waits, steps,
+  links, user requests, threads) during a coordinator handover and retires the copies on the old one.
 - `item now W<n> "<where it stands>"`: one line that replaces the last, only for work a thread or you
   are doing right now. Never park the user's part of a task in a `now` or `wait` line ("waiting on
   your try" is refused): use `item ask`.
@@ -193,11 +213,20 @@ what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has ever
   out, or add `--chore`.
 - `item ask W<n> "<title>" --detail "…"`: only for what truly needs the user; `--holds` when the work
   stops until they act.
-- `item wait W<n> --on <W<m> | Q<n> | release | ota | rebuild | "something outside">`: clears itself;
-  words never do. After a release or phone update, `item delivered release v<x>` (or `ota`) brings
-  back the items it delivered: check each and finish it.
-- `item done W<n> "<the one line worth keeping>"`: its open asks stay under Needs you until answered
-  or withdrawn. Asking on a finished item moves it back to Needs you.
+- `item wait W<n> --on <W<m> | Q<n> | release | ota | rebuild>` (or `--until YYYY-MM-DD [--every 7d]`):
+  every wait must name a real target; plain words like `"after 12.9.0"` are refused. A question
+  unanswered for 24 hours moves the item to Needs you. Due dates fire on the day (first in
+  `item list --check`); `--every 7d` (or `daily`, `weekly`, `14d`, `monthly`) re-arms automatically
+  when `item done` runs (`--final` ends the repeat). After a release or phone update,
+  `item delivered release v<x>` (or `ota`) brings back the items it delivered: check each and finish it.
+- `item done W<n> "<what changed>" --landed main|app|release|phone|none`: requires a summary line and
+  where it landed (`--landed`, or stated in the line as `"on main"`, `"in your app"`, `"in release v..."`,
+  `"on the phone"`, `"no code change"`). Refused while an attached thread is still active or a linked PR
+  is open/draft (`--force` overrides). Items marked `--landed main` show as `"in your app after the next
+  rebuild"` until Ghostex is rebuilt (or `item delivered rebuild` runs). Running `item done` twice on an
+  already-finished item is safe (returns `alreadyDone`). Open asks stay under Needs you until answered or
+  withdrawn, and if a thread works on a finished item again it resurfaces as In progress and flags in
+  `item list --check`. Asking on a finished item moves it back to Needs you.
 - `item drop W<n>` for abandoned work (withdraws its asks); `item edit W<n> --status parked` for work
   set aside (Later).
 
@@ -214,9 +243,12 @@ Statuses, worked out by Ghostex:
   say what it waits on or work on it again.
 
 `item list --check` names what was delivered, In progress with nobody on it (yours too: it is nobody's
-once your turn ends), Waiting and Later items due a recheck (a Later item with no thread comes back
-every 3 days: start it, ask the user or drop it), threads not moving, and a changed playbook. `item
-list` prints every item. In a user message, `[title](board:B<n>)` names item W<n>.
+once your turn ends), Waiting items due a recheck, Later items whose threads finished, went to sleep,
+closed or were resolved, Later items with no thread after 3 days (start it, ask the user or drop it),
+threads not moving, and a changed playbook. Ghostex also pushes these item problems automatically in
+`<ghostex-system>` whenever they change (and repeats every 5 turns while unresolved), plus a short
+summary after every compaction or `/clear`. `item list` prints every item. In a user message,
+`[title](board:B<n>)` names item W<n>.
 
 **Every handover** (the job moving to another coordinator, a handover file, the next round's plan)
 names an owner and a next step for each open item, parked ones too. "Later" always carries a date or a

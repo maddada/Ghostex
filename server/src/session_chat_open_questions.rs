@@ -111,6 +111,21 @@ const OPENED_LIMIT: usize = 500;
 const LINKED_KEY: &str = "sessionChatLinkedPages";
 /// How many linked pages a session keeps at most; the oldest are dropped first.
 const LINKED_LIMIT: usize = 200;
+/// Where pages published by this session via `ghostex show` are kept (page ids), so gxserver can
+/// still put one in Needs you if the agent never pasted its ```visual block, and refuse duplicate
+/// question tags across same-turn publishes (work-items review Card 2).
+const PUBLISHED_KEY: &str = "sessionChatPublishedPages";
+/// How many published pages a session keeps at most; the oldest are dropped first.
+const PUBLISHED_LIMIT: usize = 80;
+/// Grace period after publishing while a session is idle before an unpasted page is auto-surfaced
+/// into Needs you on the periodic sweep (turn end surfaces immediately after `SETTLE_DELAY`).
+const UNPASTED_IDLE_GRACE_MS: i64 = 2_000;
+/// Grace period while a session is still marked working before an unpasted page is auto-surfaced.
+const UNPASTED_WORKING_GRACE_MS: i64 = 5 * 60 * 1_000;
+/// Marker stored in `ResourceEntry::linked_from` for a `ghostex show` page surfaced into Needs you
+/// because no reply held its ```visual block. Existing desktop, web and phone clients already lift
+/// `linked_from` entries into Needs you (`resource_index::add_linked_pages`).
+const UNPASTED_LINKED_MARKER: &str = "published";
 /// How many For later marks a session keeps at most; answered ones are dropped as they settle.
 const LATER_LIMIT: usize = 500;
 /// The agent's last words reach its transcript a moment after the turn-end hook.
@@ -800,6 +815,264 @@ pub(crate) fn note_linked_page(
     }
 }
 
+fn published_tags_cache() -> &'static Mutex<HashMap<(String, String), HashMap<String, bool>>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, String), HashMap<String, bool>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Cached tag states (`tag -> settled`) for pages published by `(project_id, session_id)` via
+/// `ghostex show`, read without DB access inside `WorkContext::wait`.
+pub(crate) fn cached_published_page_tags(
+    project_id: &str,
+    session_id: &str,
+) -> HashMap<String, bool> {
+    published_tags_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| {
+            cache
+                .get(&(project_id.to_string(), session_id.to_string()))
+                .cloned()
+        })
+        .unwrap_or_default()
+}
+
+/// Page ids published by `(project_id, session_id)` via `ghostex show`.
+pub(crate) fn read_published_page_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<String> {
+    read_id_list(db, project_id, session_id, PUBLISHED_KEY)
+}
+
+/// Records `page_id` as published by `key` via `ghostex show` and updates the cached tag map.
+pub(crate) fn note_published_page(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    key: &(String, String),
+    page_id: &str,
+) {
+    let mut published = read_id_list(db, &key.0, &key.1, PUBLISHED_KEY);
+    if !published
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(page_id))
+    {
+        published.push(page_id.to_string());
+        if published.len() > PUBLISHED_LIMIT {
+            published.drain(..published.len() - PUBLISHED_LIMIT);
+        }
+        let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
+    }
+    let _ = published_page_tags(&state.paths.root_dir, db, key);
+}
+
+/// Question tags on unretired pages published by `key` via `ghostex show`:
+/// `TAG -> (answered, page_id, page_title)`. Refreshes the in-memory `published_tags_cache`.
+pub(crate) fn published_page_tags(
+    root_dir: &Path,
+    db: &rusqlite::Connection,
+    key: &(String, String),
+) -> HashMap<String, (bool, String, String)> {
+    let ids = read_published_page_ids(db, &key.0, &key.1);
+    let mut out: HashMap<String, (bool, String, String)> = HashMap::new();
+    let mut simple: HashMap<String, bool> = HashMap::new();
+    for id in ids {
+        let Some(summary) =
+            crate::visual_pages::published_page_summary(root_dir, &id, &key.0, &key.1)
+        else {
+            continue;
+        };
+        if summary.retired && !summary.answered {
+            continue;
+        }
+        for tag in summary.tags {
+            let upper = tag.to_ascii_uppercase();
+            simple.insert(upper.clone(), summary.answered);
+            out.insert(
+                upper,
+                (summary.answered, summary.id.clone(), summary.title.clone()),
+            );
+        }
+    }
+    if let Ok(mut cache) = published_tags_cache().lock() {
+        if simple.is_empty() {
+            cache.remove(key);
+        } else {
+            cache.insert(key.clone(), simple);
+        }
+    }
+    out
+}
+
+fn unpasted_past_grace(
+    created_ms: Option<i64>,
+    working: bool,
+    on_turn_end: bool,
+    now: i64,
+) -> bool {
+    let Some(created) = created_ms else {
+        return !working || on_turn_end;
+    };
+    let age = now.saturating_sub(created);
+    if working {
+        age >= UNPASTED_WORKING_GRACE_MS
+    } else if on_turn_end {
+        true
+    } else {
+        age >= UNPASTED_IDLE_GRACE_MS
+    }
+}
+
+/// Pages published by `(project_id, session_id)` via `ghostex show` whose ```visual block never
+/// appeared in a reply, past the mid-turn grace window. Surfaced into Needs you via the existing
+/// `linked_from` resource-index entry so every client (desktop, web, installed phones) shows them.
+fn unpasted_published_pages(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    session: &Value,
+    read: &[ResourceEntry],
+    on_turn_end: bool,
+) -> (Vec<OpenAsker>, Vec<ResourceEntry>) {
+    let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
+        return (Vec::new(), Vec::new());
+    };
+    let Some(session_id) = session.get("sessionId").and_then(Value::as_str) else {
+        return (Vec::new(), Vec::new());
+    };
+    let ids = read_published_page_ids(db, project_id, session_id);
+    if ids.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let pasted: HashSet<&str> = read
+        .iter()
+        .filter(|entry| entry.kind == "page" && entry.linked_from.is_none())
+        .map(|entry| entry.id.as_str())
+        .collect();
+    let base_url = read
+        .iter()
+        .find_map(|entry| entry.url.as_deref())
+        .and_then(|url| url.find("/visual/").map(|at| url[..at].to_string()))
+        .unwrap_or_else(|| format!("http://127.0.0.1:{}", state.metadata.port));
+    let working = crate::session_chat_follower::session_chat_hook_working(session);
+    let now = now_ms();
+    let mut open = Vec::new();
+    let mut entries = Vec::new();
+    let mut simple_tags: HashMap<String, bool> = HashMap::new();
+    for id in ids {
+        let Some(summary) = crate::visual_pages::published_page_summary(
+            &state.paths.root_dir,
+            &id,
+            project_id,
+            session_id,
+        ) else {
+            continue;
+        };
+        if summary.retired {
+            continue;
+        }
+        for tag in &summary.tags {
+            simple_tags.insert(tag.to_ascii_uppercase(), summary.answered);
+        }
+        if pasted.contains(id.as_str()) {
+            continue;
+        }
+        if !summary.answered && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
+        {
+            continue;
+        }
+        let url = format!("{base_url}/visual/{id}");
+        if !summary.answered {
+            let waiting = crate::visual_pages::page_question_counts(&state.paths.root_dir, &id)
+                .map(|(answered, total)| total.saturating_sub(answered).max(1))
+                .unwrap_or_else(|| summary.tags.len().max(1));
+            open.push(OpenAsker {
+                id: id.clone(),
+                kind: AskerKind::Page,
+                form: None,
+                waiting,
+                latest_turn: true,
+                tags: summary.tags.clone(),
+                at: summary.created_ms,
+            });
+        }
+        entries.push(ResourceEntry {
+            id,
+            kind: "page".to_string(),
+            title: summary.title,
+            tags: summary.tags,
+            at_ms: summary.created_ms,
+            status: if summary.answered {
+                "answered"
+            } else {
+                "waiting"
+            }
+            .to_string(),
+            url: Some(url),
+            linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
+            awaits_seen: summary.awaits_seen,
+            ..ResourceEntry::default()
+        });
+    }
+    if let Ok(mut cache) = published_tags_cache().lock() {
+        let key = (project_id.to_string(), session_id.to_string());
+        if simple_tags.is_empty() {
+            cache.remove(&key);
+        } else {
+            cache.insert(key, simple_tags);
+        }
+    }
+    (open, entries)
+}
+
+/// Unretired, unanswered `ghostex show` pages published by `key` that have not been pasted as a
+/// ```visual block in chat (past grace), for `item list --check` and automatic `<ghostex-system>`
+/// problem notes.
+pub(crate) fn list_unpasted_pages(
+    root_dir: &Path,
+    db: &rusqlite::Connection,
+    key: &(String, String),
+) -> Vec<(String, String, Vec<String>)> {
+    let ids = read_published_page_ids(db, &key.0, &key.1);
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let session = DomainRepository::new(db, "")
+        .get_session(&key.0, &key.1)
+        .ok()
+        .flatten();
+    let working = session
+        .as_ref()
+        .is_some_and(crate::session_chat_follower::session_chat_hook_working);
+    let removed = read_removed_ids(db, &key.0, &key.1);
+    let pasted: HashSet<String> = crate::session_chat_resources::read_entries(db, &key.0, &key.1)
+        .into_iter()
+        .filter(|entry| entry.kind == "page" && entry.linked_from.is_none())
+        .map(|entry| entry.id)
+        .collect();
+    let now = now_ms();
+    let mut out = Vec::new();
+    for id in ids {
+        if pasted.contains(&id) || removed.iter().any(|r| r == &id) {
+            continue;
+        }
+        let Some(summary) =
+            crate::visual_pages::published_page_summary(root_dir, &id, &key.0, &key.1)
+        else {
+            continue;
+        };
+        if summary.retired || summary.answered {
+            continue;
+        }
+        if !unpasted_past_grace(summary.created_ms, working, false, now) {
+            continue;
+        }
+        out.push((summary.id, summary.title, summary.tags));
+    }
+    out
+}
+
 /// The pages opened through links on this session's cover pages (`note_linked_page`), as the
 /// open list's askers (those still waiting) and as resource index entries (all of them, so an
 /// answered one reads answered). A page's address is its cover's, with its own id.
@@ -1188,13 +1461,15 @@ fn read_open(
     });
     // The sections opened through links on this session's cover pages, which no reply holds.
     let (linked_open, linked_entries) = linked_pages(state, db, project_id, session_id, &read);
+    let (unpasted_open, unpasted_entries) =
+        unpasted_published_pages(state, db, session, &read, notify_turn);
     let mut open = open;
-    for asker in linked_open {
+    for asker in linked_open.into_iter().chain(unpasted_open) {
         if !open.iter().any(|known| known.id == asker.id) {
             open.push(asker);
         }
     }
-    for entry in linked_entries {
+    for entry in linked_entries.into_iter().chain(unpasted_entries) {
         if !read.iter().any(|known| known.id == entry.id) {
             read.push(entry);
         }
@@ -1722,7 +1997,29 @@ pub(crate) fn refresh(
     } else {
         let (mut open, mut newly) = match read_open(state, &db, &session, turn_end.is_some()) {
             Some(found) => found,
-            None => return,
+            None => {
+                // Even without a transcript file yet, surface any unpasted `ghostex show` pages.
+                let (unpasted_open, unpasted_entries) =
+                    unpasted_published_pages(state, &db, &session, &[], turn_end.is_some());
+                if unpasted_open.is_empty() && unpasted_entries.is_empty() {
+                    return;
+                }
+                let mut stored = None;
+                crate::session_chat_resources::store(
+                    state,
+                    &db,
+                    project_id,
+                    session_id,
+                    &mut stored,
+                    unpasted_entries,
+                );
+                let newly = if turn_end.is_some() {
+                    unpasted_open.clone()
+                } else {
+                    Vec::new()
+                };
+                (unpasted_open, newly)
+            }
         };
         // A resolved thread's pre-resolve asks were already handed to its coordinator and must not
         // resurrect as pink pings later, while any new questions asked after it resolved (e.g. if

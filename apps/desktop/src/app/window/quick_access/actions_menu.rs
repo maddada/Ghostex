@@ -58,9 +58,19 @@ pub(crate) struct QuickAccessOpenMenu {
     items: Vec<QuickAccessMenuItem>,
     query: String,
     highlight: usize,
+    /// The row (by id) that asks "Are you sure?" after its first press, and when.
+    armed: Option<(String, web_time::Instant)>,
 }
 
 impl QuickAccessOpenMenu {
+    /// Whether the row `id` reads "Are you sure?".
+    fn is_armed(&self, id: &str) -> bool {
+        self.armed.as_ref().is_some_and(|(armed, at)| {
+            armed == id
+                && at.elapsed() < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
+        })
+    }
+
     pub(crate) fn is_panel(&self) -> bool {
         self.request.panel
     }
@@ -106,6 +116,7 @@ impl GpuiQuickAccessWindow {
                     items,
                     query: String::new(),
                     highlight: 0,
+                    armed: None,
                 };
                 menu.clamp_highlight();
                 Some(menu)
@@ -158,6 +169,36 @@ impl GpuiQuickAccessWindow {
     }
 
     fn choose_menu_item(&mut self, id: String, cx: &mut Context<Self>) {
+        // A row that confirms in place (gx-core confirm_in_place.rs): the first press arms it and
+        // the menu stays up; a second under 200 ms counts for nothing; it stands down after 4 s.
+        if let Some(menu) = self.context_menu.as_mut()
+            && menu.items.iter().any(|item| item.id == id && item.confirm)
+        {
+            use ghostex_gx_core::confirm_in_place::{
+                CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
+            };
+            let since = menu
+                .armed
+                .as_ref()
+                .filter(|(armed, _)| *armed == id)
+                .map(|(_, at)| at.elapsed());
+            match confirm_press(since) {
+                ConfirmPress::Arm => {
+                    menu.armed = Some((id, web_time::Instant::now()));
+                    cx.spawn(async move |window, cx| {
+                        cx.background_executor()
+                            .timer(CONFIRM_IN_PLACE_TIMEOUT)
+                            .await;
+                        let _ = window.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                    cx.notify();
+                    return;
+                }
+                ConfirmPress::Ignore => return,
+                ConfirmPress::Run => {}
+            }
+        }
         // "New tag…" anchors the create-tag popover where the menu was.
         self.tag_composer_anchor = self.context_menu.as_ref().map(|menu| menu.request.position);
         self.context_menu = None;
@@ -293,7 +334,11 @@ impl GpuiQuickAccessWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(SharedString::from(item.label.clone())),
+                            .child(SharedString::from(if menu.is_armed(&item.id) {
+                                ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL.to_owned()
+                            } else {
+                                item.label.clone()
+                            })),
                     )
                     .children((!item.hotkey.is_empty()).then(|| hotkey_keycaps(&p, &item.hotkey)))
                     .into_any_element()

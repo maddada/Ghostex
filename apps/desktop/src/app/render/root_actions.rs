@@ -898,6 +898,9 @@ impl GhostexGpuiApp {
                     );
                 }),
             )
+            .on_action(cx.listener(|this, _: &ModifyBrowserProfiles, _window, cx| {
+                this.open_browser_profiles_settings(cx);
+            }))
             .on_action(
                 cx.listener(|this, action: &CreateBrowserProfile, window, cx| {
                     this.create_browser_profile_from_menu(

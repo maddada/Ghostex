@@ -23,6 +23,9 @@ fn named_row(place: &str, mut row: Value) -> Value {
         if entry.danger {
             row["danger"] = json!(true);
         }
+        if entry.confirm {
+            row["confirm"] = json!(true);
+        }
     }
     row
 }
@@ -45,7 +48,7 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
     if let Some(hotkey) = item["hotkey"].as_str() {
         row["hotkeyAction"] = json!(hotkey);
     }
-    for flag in ["checked", "disabled", "danger"] {
+    for flag in ["checked", "disabled", "danger", "confirm"] {
         if item[flag] == true {
             row[flag] = json!(true);
         }

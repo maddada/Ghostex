@@ -190,7 +190,12 @@ impl CoordinatorNotes {
     /// inform are held while the agent is idle and go with its next message, the user's or a
     /// thread's report, in the same separate system message; notes that ask for action go at once.
     fn asks_action(&self) -> bool {
-        self.playbook.is_some() || self.drift.is_some() || self.standing_role.is_some()
+        self.playbook.is_some()
+            || self
+                .drift
+                .as_ref()
+                .is_some_and(|drift| !drift.notes.is_empty())
+            || self.standing_role.is_some()
     }
 
     /// Every note, in the order they go: the playbook note, the drift reminder, the standing role
@@ -555,6 +560,9 @@ pub(crate) async fn send_session_chat_message_with_draft(
     )
     .await;
     if sent.is_ok() {
+        // Record real user requests before `settle_work_replies` consumes `sender_mark`
+        // (work-items review Card 1).
+        record_coordinator_user_request(state, project_id, session_id, text, source);
         settle_work_replies(state, project_id, session_id, text, image_paths, source);
         // Ask Ghostex AI's welcome card stops offering a prompt once it was sent.
         crate::chief::remember_asked(&state.paths, project_id, session_id, text);
@@ -785,6 +793,31 @@ async fn agent_still_working(state: &AppState, project_id: &str, session_id: &st
 /// to-dos named by Reply in chat box pills (`answering:Q61`, session_needs_you
 /// `settle_chat_answers`). Not a message from another agent, which may quote such a line, and not a
 /// recovery or account-switch resend of one already sent.
+/// Records every real user message delivered to a coordinator as `R<n>` so asks cannot vanish
+/// without a work item or an explicit skip reason (work-items review Card 1). Runs before
+/// `settle_work_replies` so `sender_mark` has not been consumed yet.
+fn record_coordinator_user_request(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    source: SessionChatMessageSource,
+) {
+    let from_user = matches!(
+        source,
+        SessionChatMessageSource::Composer
+            | SessionChatMessageSource::AutomaticQueue
+            | SessionChatMessageSource::ManualQueue
+    );
+    if !from_user || !users_own_words(state, project_id, session_id, text, source) {
+        return;
+    }
+    if let Ok(db) = open_gxserver_database(&state.paths) {
+        let key = (project_id.to_string(), session_id.to_string());
+        let _ = crate::coordinators::record_user_request(&db, &key, text);
+    }
+}
+
 fn settle_work_replies(
     state: &AppState,
     project_id: &str,

@@ -3,10 +3,10 @@
 //! the door side: what this computer pinned for each computer it let link here, and its answer to
 //! that computer's signed asks (`/api/serverLink`). The dialing side is `server_link_dialer.rs`.
 //!
-//! CDXC:ServerLinks 2026-11-19 DECISION:
+//! CDXC:ServerLinks 2026-12-05 DECISION:
 //! User (issue #674, "make sure to build in a way that doesn't open any new security holes in our
 //! pairing and connecting flow"), with their answers 1A (both ways, a second approval card for the
-//! other server's door), 1A on Fable 5.2's review (no SSH key: the Easy Connect tunnel and the
+//! other server's door; narrowed on 2026-12-05, below), 1A on Fable 5.2's review (no SSH key: the Easy Connect tunnel and the
 //! agents' grant only), 2A (all of Fable 5.2's tighter rules), 3A (removing on one server ends both
 //! directions) and 4B (a Paired computers list in Settings > Remote). How it works:
 //! - `ghostex computers add <code>` on B pairs B with A like any computer (`/api/pairDevice`, three
@@ -20,7 +20,14 @@
 //!   to rotate. A answers with the same `gxpeer_` grant the app's link gets (`issue_grant`: the
 //!   agent allowlist, 180 s), never more.
 //! - Then B asks A to pair back (`connectBack`) with a code that only A's device key can spend;
-//!   B's owner approves that second card.
+//!   B's owner approves that second card. User, 2026-12-05 (after pairing a headless server took
+//!   two approvals on two computers): "One approval if I own both." When the app that approves the
+//!   first card on A also owns B (it holds B's owner session), the same click approves the second
+//!   card on B: the app tells B with B's owner session (`/api/approveServerLinkBack`), and B
+//!   approves only the card that spent the code it made for A's pinned key
+//!   (server_link_back.rs). A's word never counts on B. An approver that doesn't own B leaves the
+//!   second card waiting for B's owner, as before. This supersedes the second card being always
+//!   needed (2026-11-19).
 //! - Removing either side's row, or `ghostex computers remove`, drops the pin, the grant and this
 //!   side's own link, and tells the other side (`unlink`, signed), which drops only the row whose
 //!   key signed it. Agent access off is kept on disk (`access_off`).
@@ -965,3 +972,7 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
         _ => Err(refusal(400, "badRequest", "Unknown server link op.")),
     }
 }
+
+#[cfg(test)]
+#[path = "server_links_tests.rs"]
+mod tests;

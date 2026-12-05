@@ -405,6 +405,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
         // computer: the prompts this computer adds under its sessions' messages (boosts.rs).
         crate::boosts::BOOSTS_ENDPOINT => remote_allowed(path),
+        // CDXC:RemoteScreen 2026-11-26 WHY: a viewer reaches this computer's screen through its own tunnel to the local listener (the desktop's SSH or Easy Connect link, the phone's); another computer's agents on the way-back listener never start one.
+        "/api/remoteScreenStart" | "/api/remoteScreenStop" | "/api/remoteScreenStatus" => {
+            full_local(path)
+        }
         // Ghostex Collab: the owner's shares (the phone stops and approves them too), and the
         // typing signal both the owner and a guest send (server/src/collab_shim/http.rs; the component answers a guest's).
         // A guest's page reads the chat's pages and sends their answers through the same tunnel.
@@ -954,6 +958,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/removeSessionLink"
         | "/api/restoreSessionLink"
         | "/api/pinSessionLink"
+        // CDXC:SessionLinks 2026-12-03 WHY: Watch, Merge, Ready, Close, Fix and Resolve are clicks on a link row, which a sidebar or phone showing a remote machine's sessions draws too; they take opaque ids and a link key and act with that machine's own gh login.
+        | "/api/watchSessionLink"
+        | "/api/sessionPullRequestAction"
+        | "/api/sessionPullRequestTask"
         | "/api/refreshSessionLinks"
         | "/api/readSessionLinks"
         /*
@@ -1050,6 +1058,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The memory guard's switches, which the phone's Settings › Connection shows per computer
         // (memory_guard/mod.rs); it changes them with `updateSettingsPatch`.
         "/api/readMemoryGuard" => remote_allowed(path),
+        // Whether this computer is short of memory or free disk, for the apps' warning
+        // (computer_load.rs); it changes nothing.
+        "/api/readComputerLoad" => remote_allowed(path),
         // The sign-ins choice and the Read chats from outside Ghostex switch, which the phone's
         // Accounts screen shows per computer (agent_data_access.rs); it changes them with
         // `updateSettingsPatch`.
@@ -1333,6 +1344,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // server links (remote_access/server_link_dialer.rs); adding one opens an Easy Connect
         // tunnel from here, so like `/api/pairComputer` only this computer's own clients reach it.
         | crate::remote_access::server_links::SERVER_LINKS_ENDPOINT
+        // CDXC:ServerLinks 2026-12-05 WHY: the owner's app (its owner session) or a paired phone
+        // approves the link back of a server link this computer started; like the pairing routes it
+        // edits who may come in, so only the local listener (the app's tunnel lands there) serves it.
+        | crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT
         | "/api/queryLogs" => full_local(path),
         /*
         CDXC:Feedback 2026-10-04 WHY:

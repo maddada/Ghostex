@@ -40,6 +40,10 @@ pub struct DriftRecord {
     reminded_at_turn: Option<u64>,
     /// The newest compaction already handled.
     compaction: Option<String>,
+    /// Digest of the last automatic work-items problem note sent (`work_problems_note`).
+    problems_digest: Option<String>,
+    /// The turn the last automatic work-items problem note went with.
+    problems_reminded_at_turn: Option<u64>,
 }
 
 impl DriftRecord {
@@ -49,6 +53,8 @@ impl DriftRecord {
             turns: value["turns"].as_u64().unwrap_or_default(),
             reminded_at_turn: value["remindedAtTurn"].as_u64(),
             compaction: value["compaction"].as_str().map(str::to_string),
+            problems_digest: value["problemsDigest"].as_str().map(str::to_string),
+            problems_reminded_at_turn: value["problemsRemindedAtTurn"].as_u64(),
         }
     }
 
@@ -58,6 +64,8 @@ impl DriftRecord {
             "turns": self.turns,
             "remindedAtTurn": self.reminded_at_turn,
             "compaction": self.compaction,
+            "problemsDigest": self.problems_digest,
+            "problemsRemindedAtTurn": self.problems_reminded_at_turn,
         })
     }
 }
@@ -400,6 +408,32 @@ fn worked_itself(messages: &[SessionChatMessage], session: &Value) -> bool {
     worked
 }
 
+/// Whether the newest turn started a thread (`start-thread`) without touching any work item in the
+/// same turn (`item add`, `item now`, `item edit`), risking an untracked ask (Card 1).
+fn started_thread_without_item(messages: &[SessionChatMessage]) -> bool {
+    let Some(calls) = turn_tool_calls(messages) else {
+        return false;
+    };
+    let mut started = false;
+    let mut touched_item = false;
+    for (name, input) in calls {
+        let Some(command) = shell_command(name, input) else {
+            continue;
+        };
+        if command.contains("start-thread") {
+            started = true;
+        }
+        if command.contains("item add")
+            || command.contains("item now")
+            || command.contains("item edit")
+            || command.contains("item link")
+        {
+            touched_item = true;
+        }
+    }
+    started && !touched_item
+}
+
 /// The coordinator made an item ask in its current turn (since its last recorded turn start), or,
 /// with no turn start known, has any ask open.
 fn asked_this_turn(db: &Connection, key: &SessionKey) -> bool {
@@ -437,6 +471,64 @@ fn asked_this_turn(db: &Connection, key: &SessionKey) -> bool {
 /// The reply's ❓ Needs you or 🛑 Blocked section has no ping behind it: nothing the coordinator
 /// asked waited on the user when it was written (`written_at`, epoch ms; unknown never reminds),
 /// and the reply carries no form or page of its own.
+/// Whether a reply opened a plain-bold or Markdown-heading "Needs you" or "Blocked" section
+/// without its emoji marker (e.g. `**Needs you**`, `## Needs you:`, `**Blocked:**`), with at
+/// least one real line underneath (not just "Nothing." or "None."). Catches post-compaction
+/// unpinged sections that drifted off the emoji markers.
+fn plain_waits_on_reader(reply: &str) -> bool {
+    let lines: Vec<&str> = reply.lines().collect();
+    let mut fenced = false;
+    let mut index = 0;
+    while index < lines.len() {
+        let trimmed = lines[index].trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            index += 1;
+            continue;
+        }
+        if fenced {
+            index += 1;
+            continue;
+        }
+        let heading = trimmed.trim_start_matches('#').trim();
+        let is_heading_or_bold = trimmed.starts_with('#')
+            || (heading.starts_with("**")
+                && (heading.ends_with("**") || heading.ends_with("**:"))
+                && heading.len() > 4);
+        let label = heading
+            .trim_end_matches(':')
+            .trim_matches(['*', '_', ' '])
+            .trim_end_matches(':')
+            .trim()
+            .to_ascii_lowercase();
+        let is_wait_section =
+            is_heading_or_bold && matches!(label.as_str(), "needs you" | "blocked");
+        if is_wait_section {
+            let mut next = index + 1;
+            while next < lines.len() {
+                let body = lines[next].trim();
+                if body.is_empty() {
+                    next += 1;
+                    continue;
+                }
+                if body.starts_with('#') || body.starts_with("**") || body.starts_with("```") {
+                    break;
+                }
+                let item = body
+                    .trim_start_matches(['-', '*', '+', ' '])
+                    .trim_end_matches(['.', '!', ' '])
+                    .to_ascii_lowercase();
+                if !item.is_empty() && !matches!(item.as_str(), "nothing" | "none" | "n/a") {
+                    return true;
+                }
+                next += 1;
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
 fn unpinged_needs_you(
     reply: &str,
     written_at: Option<i64>,
@@ -447,7 +539,8 @@ fn unpinged_needs_you(
     let Some(written_at) = written_at else {
         return false;
     };
-    ghostex_gx_chat_core::transcript::marked_sections::waits_on_reader(reply)
+    (ghostex_gx_chat_core::transcript::marked_sections::waits_on_reader(reply)
+        || plain_waits_on_reader(reply))
         && !reply.contains("```questions")
         && !reply.contains("```visual")
         && !had_ping_since(db, key, session, written_at)
@@ -495,12 +588,23 @@ pub fn coordinator_drift_delivery(
     let mut changed = first_look;
     let messages = transcript_tail(session).unwrap_or_default();
 
-    // Claude and Codex get their role back from their SessionStart hook.
+    // Claude and Codex get their role back from their SessionStart hook (which also carries
+    // `compaction_summary`). Other agents receive both notes here; on every agent, a compaction
+    // clears the problem-digest dedupe so unresolved work-item problems resurface on the next turn.
     let hook_hands_role_back = crate::agents::standing_role::hook_hands_role_back(session);
+    let mut summary_digest: Option<String> = None;
     if let Some(compaction) = newest_compaction(&messages) {
         if record.compaction.as_deref() != Some(compaction.as_str()) {
-            if !first_look && !hook_hands_role_back {
-                notes.push(CONTEXT_COMPACTED_NOTE.to_string());
+            if !first_look {
+                record.problems_digest = None;
+                record.problems_reminded_at_turn = None;
+                if !hook_hands_role_back {
+                    notes.push(CONTEXT_COMPACTED_NOTE.to_string());
+                    if let Some((summary, digest)) = super::work::compaction_summary(db, key) {
+                        notes.push(summary);
+                        summary_digest = digest;
+                    }
+                }
             }
             record.compaction = Some(compaction);
             changed = true;
@@ -541,7 +645,37 @@ pub fn coordinator_drift_delivery(
                     record.reminded_at_turn = Some(record.turns);
                 }
             }
+            if due && started_thread_without_item(&messages) {
+                notes.push(
+                    "Reminder: your last turn ran start-thread without attaching it to a work item (`ghostex coordinator item add \"<title>\" --thread <ref>` or `item edit W<n> --thread <ref>`).".to_string(),
+                );
+                record.reminded_at_turn = Some(record.turns);
+            }
         }
+    }
+
+    // Push open work-item problems automatically (work-items review Card 7), deduplicated by
+    // digest so it fires when problems change, after compaction, or once every
+    // `DRIFT_REMINDER_TURNS` turns while unresolved.
+    if let Some(digest) = summary_digest {
+        record.problems_digest = Some(digest);
+        record.problems_reminded_at_turn = Some(record.turns);
+        changed = true;
+    } else if let Some((digest, note)) = super::work::work_problems_note(db, key, !mid_turn) {
+        let digest_changed = record.problems_digest.as_deref() != Some(digest.as_str());
+        let repeat_due = record
+            .problems_reminded_at_turn
+            .is_none_or(|at| record.turns >= at + DRIFT_REMINDER_TURNS);
+        if digest_changed || repeat_due {
+            notes.push(note);
+            record.problems_digest = Some(digest);
+            record.problems_reminded_at_turn = Some(record.turns);
+            changed = true;
+        }
+    } else if record.problems_digest.is_some() || record.problems_reminded_at_turn.is_some() {
+        record.problems_digest = None;
+        record.problems_reminded_at_turn = None;
+        changed = true;
     }
     Some(DriftDelivery {
         notes,

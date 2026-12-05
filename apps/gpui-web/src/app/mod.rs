@@ -5,6 +5,8 @@ pub(crate) mod chat_host;
 pub(crate) mod claude_web;
 /// Ghostex Collab's guest mode: one shared chat, nothing else.
 pub(crate) mod collab_guest;
+/// The slow computer warning chip's reading (the desktop's file).
+pub(crate) mod computer_load_warning;
 /// The desktop's constants, of which the page reads a subset.
 #[allow(dead_code)]
 pub(crate) mod consts;

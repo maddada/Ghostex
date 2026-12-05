@@ -1003,6 +1003,34 @@ pub(crate) fn cef_request_context_for_profile(profile: &str) -> Result<cef::Requ
     })
 }
 
+/// Clears a generated Browser profile ("Profile N", memory-backed) as it is deleted: its cookies
+/// and sign-ins, saved HTTP logins, cache and open connections, and drops its context, so its
+/// history and site answers go with it and a later page never reuses them. Its pages must be
+/// closed or moved first. Default, workspace, remote and app-UI profiles are left alone.
+pub(crate) fn clear_memory_browser_profile(profile: &str) {
+    if cef_profile_is_workspace(profile) || profile.starts_with("remote-") {
+        return;
+    }
+    let Some(segment) = cef_profile_cache_segment(profile) else {
+        return;
+    };
+    if segment == "default" || cef_profile_is_app_ui(segment) {
+        return;
+    }
+    let Some(context) =
+        CEF_REQUEST_CONTEXTS_BY_PROFILE.with(|contexts| contexts.borrow_mut().remove(segment))
+    else {
+        return;
+    };
+    use cef::{ImplCookieManager as _, ImplRequestContext as _};
+    if let Some(cookies) = context.cookie_manager(None) {
+        cookies.delete_cookies(None, None, None);
+    }
+    context.clear_http_auth_credentials(None);
+    context.clear_http_cache(None);
+    context.close_all_connections(None);
+}
+
 pub(crate) fn cef_profile_is_app_ui(profile_segment: &str) -> bool {
     matches!(
         profile_segment,

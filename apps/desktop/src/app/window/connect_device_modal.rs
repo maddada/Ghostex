@@ -29,6 +29,8 @@ mod computer_way;
 mod ssh_tab;
 #[path = "connect_device_modal/tailscale_pane.rs"]
 mod tailscale_pane;
+#[path = "connect_device_modal/unreachable.rs"]
+mod unreachable;
 #[path = "connect_device_modal/ways.rs"]
 mod ways;
 

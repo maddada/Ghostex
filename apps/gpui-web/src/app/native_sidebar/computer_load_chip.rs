@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_sidebar/computer_load_chip.rs

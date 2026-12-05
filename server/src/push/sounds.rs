@@ -41,7 +41,9 @@ impl PushSounds {
     /// The sound a push of `kind` plays on this phone.
     pub(crate) fn for_kind(&self, kind: AlertKind) -> &str {
         match kind {
-            AlertKind::NeedsInput | AlertKind::Security => &self.needs_you,
+            AlertKind::NeedsInput | AlertKind::Security | AlertKind::ApprovalWaiting => {
+                &self.needs_you
+            }
             _ => &self.finished,
         }
     }
