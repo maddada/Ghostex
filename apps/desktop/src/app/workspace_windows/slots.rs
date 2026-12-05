@@ -103,7 +103,9 @@ pub(super) fn forget_workspace_window_slot(slot: u32) {
     write_workspace_windows_manifest();
 }
 
-fn discard_workspace_window_slot_files(slot: u32) {
+/// Removes everything saved under `slot`; a popped-out side panel's own app keeps its state in a slot
+/// too (side_panel_window/instance.rs).
+pub(crate) fn discard_workspace_window_slot_files(slot: u32) {
     discard_gpui_workspace_shell_state(slot);
     let _ = fs::remove_file(workspace_window_state_path(
         gpui_gxserver_presentation_focus_state_path(),

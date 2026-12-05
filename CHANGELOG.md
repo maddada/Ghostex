@@ -47,6 +47,7 @@
 ### 🪟 Side panel
 
 - **Pop out the side panel from the work area header:** a new button right of the side panel toggle, always shown, puts the project's side panel in its own window, or brings that window to the front when it is already out.
+- **A popped-out side panel keeps its project:** switching the main window to another project leaves the window showing its own project's tabs, all of them working, and each project's panel can be out in a window of its own at the same time.
 
 ### 🩹 Fixes and polish
 

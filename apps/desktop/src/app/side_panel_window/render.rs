@@ -1,7 +1,8 @@
-//! What the popped-out windows draw. A side panel window: the panel's tab strip as its title bar
-//! (the project's name before the tabs, Keep on Top and Bring Back after them), then the view the
-//! panel shows. A tab window: its tabs, Keep on Top and Bring Back, then the selected page. While
-//! the window's project is not on screen both draw the project's parked pages (parked.rs).
+//! What the popped-out windows draw. A side panel window (drawn by its own app, instance.rs): the
+//! panel's tab strip as its title bar (the project's name before the tabs, Keep on Top and Bring
+//! Back after them), then the view the panel shows. A tab window: its tabs, Keep on Top and Bring
+//! Back, then the selected page; while its project is not on screen it draws the project's parked
+//! pages (parked.rs).
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -29,16 +30,15 @@ const HEADER_LEADING: f32 = 78.0;
 #[cfg(not(target_os = "macos"))]
 const HEADER_LEADING: f32 = 6.0;
 
-/// Which window a root draws: a project's whole side panel, or its browser tabs popped out on
-/// their own.
+/// Which popped-out window: a project's whole side panel (its own app, instance.rs), or its
+/// browser tabs popped out on their own (a `SidePanelWindowRoot`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SidePanelWindowKind {
     Panel,
     Tabs,
 }
 
-/// The window's root: it draws its project's side panel (or popped-out tabs) and redraws with the
-/// app.
+/// A tab window's root: it draws its project's popped-out tabs and redraws with the app.
 pub(crate) struct SidePanelWindowRoot {
     app: WeakEntity<GhostexGpuiApp>,
     kind: SidePanelWindowKind,
@@ -63,14 +63,11 @@ impl SidePanelWindowRoot {
         let bounds = cx.observe_window_bounds(window, move |_, window, cx| {
             let frame = window.bounds();
             let display = window.display(cx).map(|display| display.id());
-            let _ = bounds_app.update(cx, |app, _| match kind {
-                SidePanelWindowKind::Panel => {
-                    app.side_panel_window_note_bounds(&bounds_project, frame, display)
-                }
-                SidePanelWindowKind::Tabs => {
+            if kind == SidePanelWindowKind::Tabs {
+                let _ = bounds_app.update(cx, |app, _| {
                     app.browser_tab_window_note_bounds(&bounds_project, frame, display)
-                }
-            });
+                });
+            }
             #[cfg(target_os = "windows")]
             crate::app_icon_badge::refresh_for_display_scale();
         });
@@ -112,10 +109,7 @@ impl Render for SidePanelWindowRoot {
         let body = app.update(cx, |app, cx| {
             let on_screen = app.side_panel_project_id() == Some(project.as_str());
             let inner = match kind {
-                SidePanelWindowKind::Panel if on_screen => app.render_side_panel_window(window, cx),
-                SidePanelWindowKind::Panel => {
-                    app.render_parked_side_panel_window(&project, window, cx)
-                }
+                SidePanelWindowKind::Panel => div().into_any_element(),
                 SidePanelWindowKind::Tabs => app.render_browser_tab_window(&project, window, cx),
             };
             // The element holding the window's focus carries the app's action handlers and key
@@ -125,9 +119,6 @@ impl Render for SidePanelWindowRoot {
             // Those handlers act on the project in the main window, so a window whose project is
             // not on screen gets none: its shortcuts and menus do nothing rather than reach the
             // other project's panel. The app-wide ones (quit, windows, Settings) still work.
-            let browser_keys = kind == SidePanelWindowKind::Panel
-                && on_screen
-                && app.active_mode == TitlebarMode::Browser;
             let root = if on_screen {
                 app.with_root_action_handlers(v_flex(), cx)
             } else {
@@ -135,7 +126,6 @@ impl Render for SidePanelWindowRoot {
             };
             root.size_full()
                 .track_focus(&focus)
-                .when(browser_keys, |this| this.key_context(BROWSER_KEY_CONTEXT))
                 .child(inner)
                 .into_any_element()
         });
@@ -150,15 +140,15 @@ impl Render for SidePanelWindowRoot {
 }
 
 impl GhostexGpuiApp {
-    /// The side panel window of the project on screen: its title band and the panel's view under
-    /// it. Built inside the app, so the menus, shortcuts and drags here reach the same handlers as
-    /// in the main window.
-    fn render_side_panel_window(
+    /// A popped-out side panel's window (instance.rs): its title band and the panel's view under
+    /// it. Built inside the panel's own app, so the menus, shortcuts and drags here reach its
+    /// handlers.
+    pub(super) fn render_side_panel_window(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.side_panel_window().is_none() {
+        if !self.is_side_panel_instance() {
             return div().into_any_element();
         }
         let title = format!("{}: side panel", self.project_name);
@@ -221,100 +211,6 @@ impl GhostexGpuiApp {
                     this.cancel_view_tab_drag(cx);
                 }),
             )
-            .child(header)
-            .child(body)
-            .into_any_element()
-    }
-
-    /// The side panel window of a project not on screen: its live pages only. Its other views
-    /// follow the main window's project, so their tabs stay hidden until the project is back.
-    fn render_parked_side_panel_window(
-        &mut self,
-        project: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(open) = self.side_panel_window_for(project) else {
-            return div().into_any_element();
-        };
-        let name = open.project_name.clone();
-        window.set_window_title(&format!("{name}: side panel"));
-        let tabs = self.parked_side_panel_tabs(project);
-        let selected = self.parked_side_panel_selected_tab(project);
-        let model = self.parked_browser_tabs_by_project.get(project);
-        let mut strip = h_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .items_center()
-            .gap(px(2.0))
-            .overflow_hidden();
-        for tab_id in &tabs {
-            let Some(tab) = model.and_then(|model| model.tab(*tab_id)) else {
-                continue;
-            };
-            let has_page = self.parked_browser_surface(project, *tab_id).is_some();
-            let chip_project = project.to_string();
-            let tab_id = *tab_id;
-            strip = strip.child(
-                self.browser_window_chip(
-                    format!("side-panel-window-parked-tab-{}", tab_id.0),
-                    tab,
-                    has_page,
-                    selected == Some(tab_id),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |app, _, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        app.select_parked_side_panel_tab(&chip_project, tab_id, cx);
-                    }),
-                )
-                .into_any_element(),
-            );
-        }
-        let buttons = self.popped_out_window_buttons(SidePanelWindowKind::Panel, project, cx);
-        let header = self.side_panel_window_header(
-            name.clone(),
-            strip.into_any_element(),
-            buttons,
-            window,
-            cx,
-        );
-        let surface = selected.and_then(|tab| self.parked_browser_surface(project, tab));
-        let body = match surface {
-            Some(surface) => popped_out_body_frame("side-panel-window-page")
-                .child(surface)
-                .into_any_element(),
-            // No live page left: the panel's own empty state, shown but not clickable, since
-            // its views would open in the main window's project.
-            None => div()
-                .id("side-panel-window-empty")
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .w_full()
-                .min_w_0()
-                .min_h_0()
-                .overflow_hidden()
-                .child(self.render_view_picker(cx))
-                .child(
-                    div()
-                        .id("side-panel-window-empty-cover")
-                        .absolute()
-                        .inset_0()
-                        .occlude(),
-                )
-                .into_any_element(),
-        };
-        v_flex()
-            .id("side-panel-window-parked")
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .bg(glass_clear(project_editor_shell_background_color()))
             .child(header)
             .child(body)
             .into_any_element()
@@ -550,14 +446,15 @@ impl GhostexGpuiApp {
         None
     }
 
-    /// Keep on Top and Bring Back, at the end of the side panel window's tab strip while its
-    /// project is on screen (render/view_tab_strip.rs).
+    /// Keep on Top and Bring Back, at the end of a popped-out side panel window's tab strip
+    /// (render/view_tab_strip.rs).
     pub(crate) fn render_side_panel_window_buttons(
         &self,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        match self.side_panel_project_id().map(str::to_string) {
-            Some(project) => {
+        match self.side_panel_instance.as_ref() {
+            Some(instance) => {
+                let project = instance.project.clone();
                 self.popped_out_window_buttons(SidePanelWindowKind::Panel, &project, cx)
             }
             None => Vec::new(),
@@ -572,9 +469,8 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let pinned = match kind {
-            SidePanelWindowKind::Panel => self
-                .side_panel_window_for(project)
-                .is_some_and(|open| open.pinned),
+            // The main window keeps the panel window's records (mod.rs).
+            SidePanelWindowKind::Panel => self.side_panel_instance_pinned(cx),
             SidePanelWindowKind::Tabs => self
                 .browser_tab_window_for(project)
                 .is_some_and(|open| open.pinned),
@@ -608,7 +504,9 @@ impl GhostexGpuiApp {
                         cx.stop_propagation();
                         match kind {
                             SidePanelWindowKind::Panel => {
-                                app.toggle_side_panel_window_pin(&pin_project, cx)
+                                app.with_side_panel_owner(cx, |owner, project, cx| {
+                                    owner.toggle_side_panel_window_pin(project, cx)
+                                })
                             }
                             SidePanelWindowKind::Tabs => {
                                 app.toggle_browser_tab_window_pin(&pin_project, cx)
@@ -637,9 +535,10 @@ impl GhostexGpuiApp {
                         window.prevent_default();
                         cx.stop_propagation();
                         match kind {
-                            SidePanelWindowKind::Panel => {
-                                app.bring_back_side_panel_for(&back_project, cx)
-                            }
+                            SidePanelWindowKind::Panel => app
+                                .with_side_panel_owner(cx, |owner, project, cx| {
+                                    owner.bring_back_side_panel_for(project, cx)
+                                }),
                             SidePanelWindowKind::Tabs => {
                                 app.bring_back_all_browser_tabs(&back_project, cx)
                             }

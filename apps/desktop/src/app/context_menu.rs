@@ -435,7 +435,7 @@ impl GpuiContextMenu {
             return;
         };
         let view = root.read(cx).view().clone();
-        // The side panel's own window draws the app inside a root of its own
+        // A popped-out tab window draws the app inside a root of its own
         // (app/side_panel_window/), so its menus find the app through that root.
         let app = match view.clone().downcast::<GhostexGpuiApp>() {
             Ok(app) => app,
