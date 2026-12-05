@@ -4886,9 +4886,11 @@ When Claude runs in its own accept-edits or auto mode it also edits in that fold
 without asking. In Full permissions Claude runs everything except two things. A removal
 of a whole home, system or project folder (such as `rm -rf ~` or `rm -rf .`, also after a
 `cd` or inside a longer command) is refused and Claude is told to go on without it. A
-command that one of your Claude ask rules matches is asked; with an ask rule for shell
-commands, a `cd` followed by other commands is asked too, because Claude does not say
-which part matched. Autopilot answers these cards like any other, except one: a card
+command that one of your Claude ask rules matches is asked, also when the rule matches
+only one part of a longer command (such as `cd app && git push`), and the card names the
+rule and the part. A part Ghostex can't read (a program taken from a variable, `eval`, a
+script fed to a shell) is asked too, with the reason on the card; other longer commands
+run without a card. Autopilot answers these cards like any other, except one: a card
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
 with "This removal was flagged as dangerous.") is never approved by its rules; it waits
 for you, or goes to Autopilot's supervisor first (Settings > Autopilot, **Removals

@@ -24,6 +24,7 @@ use super::approval::{
     canonicalize_writable_roots, classify_tool_call, evaluate_permission, AcpApprovalLevel,
     AcpPermissionOption, PermissionDecision, ToolCategory,
 };
+use super::claude_ask_rules::{check as check_ask_rules, shell_rules};
 use super::claude_flagged::{
     decide as decide_claude_ask, read_stays_inside, ClaudeAsk, ClaudeAskDecision, ClaudeFlag,
     ShellFacts,
@@ -349,9 +350,9 @@ struct ClaudeState {
     child_exited: bool,
     /// This chat's own channel to gxserver, for asking what its coordinator handed it to read.
     gxserver: Option<GxserverEndpoint>,
-    /// Whether a Claude ask rule for shell commands is in force (`refresh_claude_ask_rules`);
-    /// `None` until Claude says, and when it does not.
-    shell_ask_rules: Option<bool>,
+    /// The Claude ask rules for shell commands in force (`refresh_claude_ask_rules`); `None`
+    /// until Claude says, and when it does not.
+    shell_ask_rules: Option<Vec<String>>,
     /// Claude left `get_settings` unanswered until its time ran out.
     ask_rules_unanswered: bool,
     /// Row a rewind resumed Claude at, kept for every restart until the next turn finishes.
@@ -1059,15 +1060,15 @@ fn apply_claude_approval_level(
     }
 }
 
-/// Asks Claude which ask rules are in force and keeps whether one is for shell commands.
+/// Asks Claude which ask rules are in force and keeps those for shell commands.
 ///
 /// At Full permissions Ghostex approves what Claude's bypass mode would run, and bypass mode
 /// still asks when one of the user's ask rules matches. Inside a compound command Claude sends
-/// that request without naming the rule (acp/claude_removal.rs), so Ghostex has to know whether
-/// there are such rules at all. `get_settings` answers with the rules of every settings file and
-/// flag merged (Claude Code 2.1.332); an older Claude Code that does not know the request leaves
-/// this `None`. Never called from the output reader: it waits for that thread to deliver the
-/// answer.
+/// that request without naming the rule (acp/claude_removal.rs), so Ghostex checks each part of
+/// the command against the rules itself (acp/claude_ask_rules.rs). `get_settings` answers with
+/// the rules of every settings file and flag merged (Claude Code 2.1.332); an older Claude Code
+/// that does not know the request leaves this `None`. Never called from the output reader: it
+/// waits for that thread to deliver the answer.
 fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeState>) {
     // A Claude that let the request run out once is not asked again: each turn would start that
     // much later. One that refuses it answers at once and costs nothing.
@@ -1094,12 +1095,8 @@ fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeSta
             effective
                 .pointer("/permissions/ask")
                 .and_then(Value::as_array)
-                .is_some_and(|rules| {
-                    rules
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .any(|rule| rule.trim_start().starts_with("Bash"))
-                })
+                .map(|rules| shell_rules(rules.iter().filter_map(Value::as_str)))
+                .unwrap_or_default()
         })
     });
     state
@@ -1472,7 +1469,7 @@ fn spawn_and_init_claude(
                                             s.cwd.clone(),
                                             claude_native_mode_to_approval_level(&s.native_mode)
                                                 == AcpApprovalLevel::FullAccess,
-                                            s.shell_ask_rules,
+                                            s.shell_ask_rules.clone(),
                                         )
                                     };
                                     let synthetic =
@@ -1514,7 +1511,9 @@ fn spawn_and_init_claude(
                                                     &cwd,
                                                     home.is_absolute().then_some(home.as_path()),
                                                 ),
-                                                ask_rules: shell_ask_rules,
+                                                ask_rules: shell_ask_rules
+                                                    .as_deref()
+                                                    .map(|rules| check_ask_rules(command, rules)),
                                             }
                                         });
                                     // A file Ghostex itself gave this chat is read without
