@@ -11,7 +11,7 @@ use crate::server::{AppState, RoutedResponse};
 use super::{
     questions::page_questions,
     serve::VISUAL_PAGE_ROUTE_PREFIX,
-    store::{note_delivery, store_answers, store_outside_answers, StoreAnswersError},
+    store::{note_delivery, page_exists, store_answers, store_outside_answers, StoreAnswersError},
 };
 
 pub(crate) const VISUAL_PAGE_ANSWERS_SUFFIX: &str = "/answers";
@@ -41,6 +41,8 @@ pub(crate) async fn submit(
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .and_then(|rest| rest.strip_suffix(VISUAL_PAGE_ANSWERS_SUFFIX))
+        // Before the body is read: this route answers before the auth gate.
+        .filter(|id| page_exists(&state.paths.root_dir, id))
         .map(str::to_string)
     else {
         return reply(
