@@ -17,7 +17,7 @@
 //! history_opencode.rs (`open_read_only`).
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -26,7 +26,7 @@ use chrono::{Local, TimeZone, Utc};
 use rusqlite::Connection;
 
 use super::{
-    history_opencode::{failed, open_read_only},
+    history_opencode::{failed, missing_table, open_read_only},
     history_parser::{Entry, Parts},
 };
 
@@ -129,20 +129,25 @@ fn entry(
     })
 }
 
-/// Per-model totals, and what each conversation counted in them, since `oldest` (Unix seconds).
+/// Per-model totals since `oldest` (Unix seconds), what each conversation counted in them, and
+/// every conversation they name.
 fn model_totals(
     connection: &Connection,
     oldest: i64,
-    entries: &mut Vec<Entry>,
-) -> rusqlite::Result<HashMap<String, Total>> {
+    held: &mut HashSet<String>,
+) -> rusqlite::Result<(Vec<Entry>, HashMap<String, Total>)> {
     let mut statement = connection.prepare(&format!(
         "SELECT session_id, model, billing_provider, billing_base_url, billing_mode, task, \
          last_seen, {COLUMNS} FROM session_model_usage"
     ))?;
     let mut rows = statement.query([])?;
+    let mut entries = Vec::new();
     let mut counted: HashMap<String, Total> = HashMap::new();
     while let Some(row) = rows.next()? {
-        let session: String = row.get(0)?;
+        let Some(session) = row.get::<_, Option<String>>(0)? else {
+            continue;
+        };
+        held.insert(session.clone());
         let route: Vec<String> = (1..6)
             .map(|index| {
                 row.get::<_, Option<String>>(index)
@@ -167,15 +172,22 @@ fn model_totals(
         let key = format!("hermes:{session}:{}", route.join(":"));
         entries.extend(entry(key, session, model, last_seen, &total));
     }
-    Ok(counted)
+    Ok((entries, counted))
 }
 
-/// Every conversation's usage in one Hermes store.
-pub(super) fn read(path: &Path, oldest: i64) -> io::Result<Vec<Entry>> {
+/// Every conversation's usage in one Hermes store, with every conversation the store still holds:
+/// their totals can shrink or move between rows, so this read replaces what was read of them
+/// before, and only conversations Hermes deleted keep their earlier records (usage_summary.rs).
+pub(super) fn read(path: &Path, oldest: i64) -> io::Result<(Vec<Entry>, HashSet<String>)> {
     let connection = open_read_only(path)?;
-    let mut entries = Vec::new();
-    // A store from before the per-model table has only the conversations' own totals.
-    let counted = model_totals(&connection, oldest, &mut entries).unwrap_or_default();
+    let mut held = HashSet::new();
+    // A store from before the per-model table has only the conversations' own totals; any other
+    // failure leaves the store unread rather than counting its conversations' totals twice.
+    let (mut entries, counted) = match model_totals(&connection, oldest, &mut held) {
+        Ok(read) => read,
+        Err(error) if missing_table(&error) => Default::default(),
+        Err(error) => return Err(failed(error)),
+    };
     let mut statement = connection
         .prepare(&format!(
             "SELECT id, model, COALESCE(ended_at, started_at), {COLUMNS} FROM sessions"
@@ -183,7 +195,10 @@ pub(super) fn read(path: &Path, oldest: i64) -> io::Result<Vec<Entry>> {
         .map_err(failed)?;
     let mut rows = statement.query([]).map_err(failed)?;
     while let Some(row) = rows.next().map_err(failed)? {
-        let session: String = row.get(0).map_err(failed)?;
+        let Some(session) = row.get::<_, Option<String>>(0).map_err(failed)? else {
+            continue;
+        };
+        held.insert(session.clone());
         let model: Option<String> = row.get(1).map_err(failed)?;
         let seconds = row.get::<_, Option<f64>>(2).map_err(failed)?.unwrap_or(0.0);
         if (seconds as i64) < oldest {
@@ -215,5 +230,5 @@ pub(super) fn read(path: &Path, oldest: i64) -> io::Result<Vec<Entry>> {
             &remainder,
         ));
     }
-    Ok(entries)
+    Ok((entries, held))
 }

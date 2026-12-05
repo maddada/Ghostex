@@ -61,6 +61,7 @@ fn push(
     at: DateTime<Utc>,
     model: &str,
     summary: &Value,
+    turn: &Value,
 ) {
     let parts = parts(summary);
     let tokens = parts.input + parts.cache_read + parts.cache_write + parts.output;
@@ -76,12 +77,16 @@ fn push(
         model: model.to_owned(),
         session: session.to_owned(),
         parts,
-        // Grok marks a cost it could not work out for every call (`costIsPartial`); that one is
-        // not the agent's price, so the tokens count as unpriced instead.
+        // Grok marks a cost it could not work out for every call (`costIsPartial`,
+        // `costMissingCalls`, on the model's counts or on the turn's); that one is not the agent's
+        // price, and neither is a 0, so the tokens count as unpriced instead.
         own_cost: summary["costUsdTicks"]
             .as_f64()
-            .filter(|_| {
-                summary["costIsPartial"] != true && number(summary, "costMissingCalls") == 0
+            .filter(|ticks| {
+                *ticks > 0.0
+                    && [summary, turn].iter().all(|counts| {
+                        counts["costIsPartial"] != true && number(counts, "costMissingCalls") == 0
+                    })
             })
             .map(|ticks| ticks / 10_000_000_000.0),
     });
@@ -122,12 +127,13 @@ pub(super) fn read(path: &Path) -> io::Result<Vec<Entry>> {
                         at,
                         model,
                         usage,
+                        turn,
                     );
                 }
             }
             None => {
                 let model = turn["primaryModelId"].as_str().unwrap_or_default();
-                push(&mut entries, turn_key, &session, at, model, turn);
+                push(&mut entries, turn_key, &session, at, model, turn, turn);
             }
         }
     }

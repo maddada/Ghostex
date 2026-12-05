@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, fs, io, path::PathBuf};
 use chrono::{Local, TimeZone, Utc};
 
 use super::{
-    history_opencode::{failed, open_read_only},
+    history_opencode::{failed, missing_table, open_read_only},
     history_parser::{Entry, Parts},
 };
 
@@ -51,13 +51,16 @@ fn uncached(input: u64, cache: u64, output: u64, provider_total: Option<u64>) ->
 /// Every model request since `oldest` (Unix seconds).
 pub(super) fn read(path: &std::path::Path, oldest: i64) -> io::Result<Vec<Entry>> {
     let connection = open_read_only(path)?;
-    let mut statement = connection
-        .prepare(
-            "SELECT id, session_id, model_id, started_at, input_tokens, output_tokens, \
-             cache_read_input_tokens, cache_creation_input_tokens, provider_total_tokens \
-             FROM model_usage WHERE started_at >= ?1",
-        )
-        .map_err(failed)?;
+    let mut statement = match connection.prepare(
+        "SELECT id, session_id, model_id, started_at, input_tokens, output_tokens, \
+         cache_read_input_tokens, cache_creation_input_tokens, provider_total_tokens \
+         FROM model_usage WHERE started_at >= ?1",
+    ) {
+        Ok(statement) => statement,
+        // An older ZCode keeps no usage table.
+        Err(error) if missing_table(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(failed(error)),
+    };
     let count = |value: Option<i64>| value.unwrap_or(0).max(0) as u64;
     let rows = statement
         .query_map([oldest.saturating_mul(1000)], |row| {

@@ -98,16 +98,25 @@ fn agent_files(
     }
 }
 
-/// A file of an agent whose files are read whole (`Source::read_whole`): every record in it.
-fn read_whole(source: Source, path: &std::path::Path, oldest: i64) -> std::io::Result<Vec<Entry>> {
+/// A file of an agent whose files are read whole (`Source::read_whole`): every record in it, and
+/// for a store that deletes whole conversations (Hermes), the conversations it still holds, whose
+/// earlier records this read replaces.
+fn read_whole(
+    source: Source,
+    path: &std::path::Path,
+    oldest: i64,
+) -> std::io::Result<(Vec<Entry>, Option<HashSet<String>>)> {
+    let plain = |read: std::io::Result<Vec<Entry>>| read.map(|entries| (entries, None));
     match source {
-        Source::OpenCode => history_opencode::read(path, oldest),
-        Source::Grok => history_grok::read(path),
-        Source::CommandCode => history_commandcode::read(path),
-        Source::Dsh => history_dsh::read(path),
-        Source::ZCode => history_zcode::read(path, oldest),
-        Source::Hermes => history_hermes::read(path, oldest),
-        _ => Ok(Vec::new()),
+        Source::OpenCode => plain(history_opencode::read(path, oldest)),
+        Source::Grok => plain(history_grok::read(path)),
+        Source::CommandCode => plain(history_commandcode::read(path)),
+        Source::Dsh => plain(history_dsh::read(path)),
+        Source::ZCode => plain(history_zcode::read(path, oldest)),
+        Source::Hermes => {
+            history_hermes::read(path, oldest).map(|(entries, held)| (entries, Some(held)))
+        }
+        _ => Ok((Vec::new(), None)),
     }
 }
 
@@ -185,9 +194,14 @@ impl UsageSummaryRuntime {
                         let read = if source.read_whole() {
                             // Rewritten or a database: read whole, in place of what was read
                             // (added to it where the agent deletes old usage).
-                            read_whole(source, &path, oldest).map(|read| {
+                            read_whole(source, &path, oldest).map(|(read, replaces)| {
                                 if !source.keeps_pruned() {
                                     *cached = CachedFile::default();
+                                }
+                                if let Some(sessions) = replaces {
+                                    cached
+                                        .entries
+                                        .retain(|_, entry| !sessions.contains(&entry.session));
                                 }
                                 for entry in read {
                                     merge(&mut cached.entries, entry);
@@ -468,10 +482,11 @@ fn aggregate(
                 row.cost_output += parts.output as f64 * rates.output;
                 row.savings += parts.cache_read as f64 * (rates.input - rates.cache_read).max(0.0);
             }
-            // CDXC:AgentProviders 2026-12-05 WHY: the coordinator's call (easy to change back): a
-            // recorded cost of 0 is the agent saying the model is free (OpenCode's free models), so
-            // it counts as $0, not Unpriced. A reader leaves `own_cost` empty when the agent could
-            // not price an answer.
+            // CDXC:AgentProviders 2026-12-05 WHY: the coordinators' call (Arch PM, after review;
+            // supersedes "every recorded 0 is free"): a recorded 0 counts as $0 only where the agent
+            // is known to write a real 0 for a free model (Empryo's local LM Studio and Ollama
+            // models). Pi, OMP, OpenCode and the others also write 0 for a model they have no price
+            // for, so their readers leave `own_cost` empty for a 0 and the tokens stay Unpriced.
             None => match entry
                 .own_cost
                 .filter(|cost| cost.is_finite() && *cost >= 0.0)

@@ -44,107 +44,121 @@ fn usage_of(data: &Value) -> Option<&Value> {
         .map(|chunk| &chunk["usage"])
 }
 
-/// When an event happened: its own `time`, else its stream's last chunk, else the session's start
-/// (all in milliseconds).
-fn time_of(event: &Value, data: &Value, created: i64) -> Option<DateTime<Utc>> {
-    let millis = event["time"]
-        .as_i64()
-        .or_else(|| {
-            data["stream"]
-                .as_array()?
-                .iter()
-                .rev()
-                .find_map(|item| item["time"].as_i64())
-        })
-        .unwrap_or(created);
-    Utc.timestamp_millis_opt(millis).single()
+/// When an event happened: its own `time`, else its stream's last chunk (milliseconds); None
+/// leaves it to the session's start.
+fn time_of(event: &Value, data: &Value) -> Option<i64> {
+    event["time"].as_i64().or_else(|| {
+        data["stream"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find_map(|item| item["time"].as_i64())
+    })
 }
 
-/// Every model call in one session log.
+fn text(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !text.is_empty())
+}
+
+/// A session log bigger than this, or decoding to more, is not read (and the scan says so).
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_DECODED_BYTES: usize = 128 * 1024 * 1024;
+
+/// One model call, before the session's own id and start are known.
+struct Call {
+    index: usize,
+    key: Option<String>,
+    seq: Option<i64>,
+    millis: Option<i64>,
+    model: String,
+    parts: Parts,
+}
+
+/// Every model call in one session log. Each line is parsed on its own and only the call's
+/// numbers are kept, so a long log never sits in memory as parsed events.
 pub(super) fn read(path: &std::path::Path) -> io::Result<Vec<Entry>> {
-    let log = crate::session_chat_dsh::read_dsh_log(path)
-        .ok_or_else(|| io::Error::other("DeepSeek Harness log unreadable"))?;
-    let events: Vec<Value> = log
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect();
-    let header = events.iter().find(|event| event["type"] == "session");
-    let session = header
-        .and_then(|header| header["id"].as_str())
-        .map(str::to_owned)
-        .unwrap_or_default();
-    let created = header
-        .and_then(|header| header["createdAt"].as_i64())
-        .unwrap_or(0);
+    let log =
+        crate::session_chat_dsh::read_dsh_log_bounded(path, MAX_FILE_BYTES, MAX_DECODED_BYTES)
+            .ok_or_else(|| io::Error::other("DeepSeek Harness log unreadable or too large"))?;
+    let mut session = None;
+    let mut created = 0;
     // A fork's inherited events end at its last `session/end-seed` marked inherited.
-    let start = events
-        .iter()
-        .rposition(|event| {
-            event["type"] == "session/end-seed" && event["data"]["inherited"] == true
-        })
-        .map_or(0, |at| at + 1);
+    let mut start = 0;
     let mut model = String::new();
-    let mut found = Vec::new();
-    for (index, event) in events.iter().enumerate() {
+    let mut calls = Vec::new();
+    for (index, line) in log.lines().enumerate() {
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
         let data = &event["data"];
-        let kind = event["type"].as_str().unwrap_or_default();
-        if kind == "request/context" {
-            if let Some(name) = data["model"].as_str() {
-                model = name.to_owned();
+        match event["type"].as_str().unwrap_or_default() {
+            "session" if session.is_none() => {
+                session = text(&event["id"]).map(str::to_owned);
+                created = event["createdAt"].as_i64().unwrap_or(0);
             }
-            continue;
+            "session/end-seed" if data["inherited"] == true => start = index + 1,
+            "request/context" => {
+                if let Some(name) = data["model"].as_str() {
+                    model = name.to_owned();
+                }
+            }
+            "assistant/message" | "assistant/attempt" | "compaction/summary" => {
+                let Some(usage) = usage_of(data) else {
+                    continue;
+                };
+                let parts = Parts {
+                    input: number(usage, "inputTokens"),
+                    cache_read: number(usage, "cacheReadTokens"),
+                    cache_write: number(usage, "cacheWriteTokens"),
+                    output: number(usage, "outputTokens"),
+                };
+                if parts.input + parts.cache_read + parts.cache_write + parts.output == 0 {
+                    continue;
+                }
+                let source = &data["message"]["source"];
+                let key = match (text(&data["message"]["id"]), text(&data["compactionId"])) {
+                    (Some(id), _) => Some(format!("dsh:{id}")),
+                    (None, Some(id)) => Some(format!("dsh:compaction:{id}")),
+                    (None, None) => None,
+                };
+                calls.push(Call {
+                    index,
+                    key,
+                    seq: event["seq"].as_i64(),
+                    millis: time_of(&event, data),
+                    model: text(&source["replayState"]["response"]["responseModel"])
+                        .or_else(|| text(&source["model"]))
+                        .unwrap_or(&model)
+                        .to_owned(),
+                    parts,
+                });
+            }
+            _ => {}
         }
-        if index < start
-            || !matches!(
-                kind,
-                "assistant/message" | "assistant/attempt" | "compaction/summary"
-            )
-        {
+    }
+    let session = session.unwrap_or_default();
+    let mut found = Vec::new();
+    for call in calls.into_iter().filter(|call| call.index >= start) {
+        let Some(at) = Utc
+            .timestamp_millis_opt(call.millis.unwrap_or(created))
+            .single()
+        else {
             continue;
-        }
-        let Some(usage) = usage_of(data) else {
-            continue;
-        };
-        let parts = Parts {
-            input: number(usage, "inputTokens"),
-            cache_read: number(usage, "cacheReadTokens"),
-            cache_write: number(usage, "cacheWriteTokens"),
-            output: number(usage, "outputTokens"),
-        };
-        let tokens = parts.input + parts.cache_read + parts.cache_write + parts.output;
-        if tokens == 0 {
-            continue;
-        }
-        let Some(at) = time_of(event, data, created) else {
-            continue;
-        };
-        let source = &data["message"]["source"];
-        let answered_by = source["replayState"]["response"]["responseModel"]
-            .as_str()
-            .or_else(|| source["model"].as_str())
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&model)
-            .to_owned();
-        let key = match (
-            data["message"]["id"].as_str(),
-            data["compactionId"].as_str(),
-        ) {
-            (Some(id), _) => format!("dsh:{id}"),
-            (None, Some(id)) => format!("dsh:compaction:{id}"),
-            (None, None) => format!(
-                "dsh:{session}:{}",
-                event["seq"].as_i64().unwrap_or(index as i64)
-            ),
         };
         found.push(Entry {
-            key,
+            key: call.key.unwrap_or_else(|| {
+                format!("dsh:{session}:{}", call.seq.unwrap_or(call.index as i64))
+            }),
             day: at.with_timezone(&Local).date_naive(),
-            tokens,
+            tokens: call.parts.input
+                + call.parts.cache_read
+                + call.parts.cache_write
+                + call.parts.output,
             sidechain: false,
             at: at.timestamp(),
-            model: answered_by,
+            model: call.model,
             session: session.clone(),
-            parts,
+            parts: call.parts,
             own_cost: None,
         });
     }

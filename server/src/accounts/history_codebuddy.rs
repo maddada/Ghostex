@@ -83,15 +83,27 @@ pub(super) fn observe(line: &[u8], file: &str) -> Option<Entry> {
         &raw["input_tokens"],
         &legacy["input_tokens"],
     ]);
-    let includes_cache = [
-        "prompt_tokens",
-        "prompt_tokens_details",
-        "prompt_cache_hit_tokens",
-        "prompt_cache_miss_tokens",
-        "inputTokensDetails",
+    // Anthropic-shaped input is already uncached; OpenAI- and DeepSeek-shaped input, and the
+    // SDK's own `inputTokensDetails` when the provider's shape is unknown, include the cache.
+    let anthropic = [
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cacheReadInputTokens",
+        "cache_creation_input_tokens",
+        "cacheCreationInputTokens",
     ]
     .iter()
     .any(|key| !raw[*key].is_null());
+    let includes_cache = !anthropic
+        && ([
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "prompt_cache_hit_tokens",
+            "prompt_cache_miss_tokens",
+        ]
+        .iter()
+        .any(|key| !raw[*key].is_null())
+            || !usage["inputTokensDetails"].is_null());
     let parts = Parts {
         input: if includes_cache {
             input.saturating_sub(cache_read).saturating_sub(cache_write)
@@ -125,7 +137,7 @@ pub(super) fn observe(line: &[u8], file: &str) -> Option<Entry> {
     .find_map(|value| value.as_str().filter(|m| !m.is_empty()))
     .unwrap_or_default()
     .to_owned();
-    let key = match data["messageId"].as_str() {
+    let key = match data["messageId"].as_str().filter(|id| !id.is_empty()) {
         Some(id) => format!("codebuddy:{id}"),
         None => hex::encode(Sha256::digest(line)),
     };
