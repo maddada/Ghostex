@@ -93,7 +93,10 @@ hotkeys Every shortcut and its default binding
   Connectors, Actions, Open In, Beads, OS Integration and Debugging while each is turned on). A
   group icon shows only while at least one of its pages does, and one search box finds rows on
   every page. Every page starts with its title and a one-line intro saying what the page is for.
-- **Dialogs** such as Quick Access, Settings and Add Project open
+  Settings is a window of its own: drag it by its top edge anywhere, onto another screen too,
+  and it opens where you left it next time. It stays open while you work in Ghostex or another
+  app, and closes only with its round × or Escape.
+- **Dialogs** such as Quick Access and Add Project open
   over the middle of the window and stay open when you click somewhere else. Close
   one with Escape or the round × in its top-right corner, which appears while the
   pointer is over the dialog.

@@ -176,6 +176,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.clear_theme_editor_queued_after_add_project();
+        // The Theme Editor takes the Settings window's place (Q4386), even with Settings in a slot
+        // of its own now.
+        self.remove_settings_window(cx);
         let kind = GpuiAppModalKind::ThemeEditor;
         crate::app::window::settings_modal::tabs::theme::role_defaults::set_role_default_resolver(
             crate::app::helpers::theme_role_defaults::theme_role_default_rgba,
@@ -476,8 +479,7 @@ impl GhostexGpuiApp {
     }
 
     fn native_settings_modal_kind(&self) -> Option<GpuiAppModalKind> {
-        self.native_app_modal_kind()
-            .filter(|kind| kind.is_settings_modal_entry())
+        self.settings_window_kind()
     }
 
     /// A fresh `sidebarState` hydrate (after a save anywhere) for the open native Settings modal
@@ -487,19 +489,19 @@ impl GhostexGpuiApp {
         message: serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.native_app_modal_kind() == Some(GpuiAppModalKind::ThemeEditor) {
-            return self
-                .update_native_app_modal(
-                    GpuiAppModalKind::ThemeEditor,
-                    cx,
-                    move |modal: &mut GpuiThemeEditorWindow, _window, cx| {
-                        modal.receive_sidebar_state(message, cx);
-                    },
-                )
-                .is_some();
-        }
+        let theme_editor = self.native_app_modal_kind() == Some(GpuiAppModalKind::ThemeEditor) && {
+            let message = message.clone();
+            self.update_native_app_modal(
+                GpuiAppModalKind::ThemeEditor,
+                cx,
+                move |modal: &mut GpuiThemeEditorWindow, _window, cx| {
+                    modal.receive_sidebar_state(message, cx);
+                },
+            )
+            .is_some()
+        };
         let Some(kind) = self.native_settings_modal_kind() else {
-            return false;
+            return theme_editor;
         };
         self.update_native_app_modal(
             kind,
@@ -509,6 +511,7 @@ impl GhostexGpuiApp {
             },
         )
         .is_some()
+            || theme_editor
     }
 
     /// CDXC:Settings 2026-11-05 WHY:
@@ -525,7 +528,6 @@ impl GhostexGpuiApp {
                 },
             );
             self.refresh_native_app_modal_frame_palette(GpuiAppModalKind::ThemeEditor, cx);
-            return;
         }
         let Some(kind) = self.native_settings_modal_kind() else {
             return;
@@ -560,6 +562,7 @@ impl GhostexGpuiApp {
                 )
                 .is_some();
         }
+        // Settings, open in its own slot whatever other dialog is up (`settings_window`).
         let Some(kind) = self.native_settings_modal_kind() else {
             return false;
         };

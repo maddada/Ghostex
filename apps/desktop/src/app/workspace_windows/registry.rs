@@ -585,6 +585,9 @@ impl GhostexGpuiApp {
             self.native_app_modal
                 .as_ref()
                 .map(|modal| modal.window.window_id()),
+            self.settings_window
+                .as_ref()
+                .map(|modal| modal.window.window_id()),
         ];
         owned.contains(&Some(window_id))
     }

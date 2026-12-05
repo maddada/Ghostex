@@ -142,6 +142,9 @@ impl GhostexGpuiApp {
             self.native_app_modal
                 .as_ref()
                 .map(|modal| modal.window.into()),
+            self.settings_window
+                .as_ref()
+                .map(|modal| modal.window.into()),
         ]
         .into_iter()
         .flatten()

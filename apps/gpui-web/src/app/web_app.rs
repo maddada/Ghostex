@@ -76,6 +76,8 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) app_notices: crate::app::notice_modal_host::AppNotices,
     /// The native dialog open over the page, under the desktop's field name so its modal files compile unchanged.
     pub(crate) native_app_modal: Option<crate::app::native_app_modal_lifecycle::NativeAppModal>,
+    /// The desktop's Settings window slot; a page never opens Settings, so it stays empty.
+    pub(crate) settings_window: Option<crate::app::native_app_modal_lifecycle::NativeAppModal>,
     /// The Git menu the header's Git button opens, as the desktop's titlebar holds it (`gx_store/git/hud.rs` writes it).
     pub(crate) titlebar_git_menu_state: Option<crate::app::model::GpuiTitlebarGitMenuState>,
     /// The Changes view (the desktop's `app/native_changes/`), drawn beside the chat while
@@ -169,6 +171,7 @@ impl GhostexGpuiApp {
             web_host: Default::default(),
             app_notices: Default::default(),
             native_app_modal: None,
+            settings_window: None,
             titlebar_git_menu_state: None,
             pending_export_transcript_reveal_path: None,
             new_thread_picker_agents: None,
