@@ -516,11 +516,20 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             if action.id == "restart" {
                 app.push(MenuItem::separator());
             }
-            app.push(MenuItem::row(
+            let row = MenuItem::row(
                 action.title,
                 action.icon,
                 MenuCommand::command(message::app_lifecycle(action.id)),
-            ));
+            );
+            // CDXC:ContextMenus 2026-12-06 DECISION:
+            // User (Q615): Restart and the two Quits ask "Are you sure?" in their own row before they run, the same confirm-in-place as the other menu rows (crate::confirm_in_place); they acted at once before. New Window and Check for Updates still run on the first press.
+            app.push(
+                if matches!(action.id, "restart" | "quit" | "quitWithBackgroundServices") {
+                    row.with_confirm()
+                } else {
+                    row
+                },
+            );
         }
         more.push(MenuItem::submenu("Ghostex", "ghostex", app).with_beside());
     }
