@@ -517,7 +517,8 @@ impl NativeBotFeedView {
                     "Rename group…",
                     Box::new(RenameFeedGroup { group: key.clone() }),
                 )
-                .menu("Delete group", Box::new(DeleteFeedGroup { group: key })),
+                .menu("Delete group", Box::new(DeleteFeedGroup { group: key }))
+                .confirm_in_place(),
             FeedChannelKind::Job { group } => {
                 let menu = GpuiContextMenu::new().menu(
                     "Move to group…",

@@ -566,10 +566,6 @@ pub(crate) struct NativeDocsState {
     pub(crate) open_file_prompt: bool,
     /// The Rename item dialog, while open.
     pub(crate) rename_dialog: Option<super::rename_dialog::DocsRenameDialog>,
-    /// The row menu last shown (item, kind, where), so Delete can re-open it armed.
-    pub(crate) entry_menu: Option<(String, DocsEntryKind, gpui::Point<gpui::Pixels>)>,
-    /// The item whose Delete was clicked once; the next click deletes it.
-    pub(crate) delete_armed: Option<String>,
     /// The file operation running (action, item), which the menus show and wait for.
     pub(crate) file_operation: Option<(String, String)>,
     /// Folders whose listing is on its way, and the ones that failed with why.

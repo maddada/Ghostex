@@ -368,10 +368,16 @@ view from the strip.
   Closing a session that is busy (an agent in the middle of a turn, waiting on
   your answer to a question or approval, or still running background work) or
   a coordinator asks first, naming what closes; an idle session closes at once.
-  Every way to close asks the same way: the sidebar's Close button and menu, a
-  tab's x, Cmd+W, the tab menu's Close Others, Left and Right, Running Sessions,
-  and the phone's Close. A closed session's conversation stays in Previous
-  Sessions, where you can restore it.
+  The sidebar row's x, a tab's x, Cmd+W, the tab menu's Close Others, Left and
+  Right, and Running Sessions all ask that way. A closed session's conversation
+  stays in Previous Sessions, where you can restore it. In a right-click or ⋯
+  menu (on the computer) and in the phone's menus, a row that closes, deletes
+  or removes something (Close, busy or not, Close Below, Close Inactive, Close
+  Project, a group's Close and Close All, Delete in the Files list and on a
+  Kanban card, Close Other Tabs, Quick Access's Delete Session) asks instead:
+  it changes to "Are you sure?" in the same spot on the first click and acts on
+  the second. A second click faster than a fifth of a second is ignored, and
+  the row goes back after about 4 seconds or when the menu closes.
   Starting a new session always creates a new one; empty sessions stay in the
   sidebar until you close them. A Power User Flag on Settings > Sidebar &
   Sessions, Close empty sessions when starting a new one
@@ -1132,7 +1138,8 @@ session menu's More > Move to Group page lists the project's groups: pick
 one to move the session there, or Remove from Group to put it back in the
 project's own list. A group's right-click menu has Ungroup, which removes the
 group and keeps its sessions open in the project's own list, and Close, which
-asks first and closes the group's sessions too. Dragging a session onto another of its project's groups,
+reads "Are you sure?" after the first click and closes the group's sessions too
+on the second. Dragging a session onto another of its project's groups,
 or onto the project's list, does the same (its header, its rows, or a heading
 such as the project's Sessions heading, even while that heading is collapsed;
 a pinned session stays pinned), and dropping it in the empty space
@@ -5406,8 +5413,9 @@ version of the Projects features in Cursor and Claude Code.
   (start a session there that does the work and reports back).
 - **Closing a coordinator** closes its threads that are open in the sidebar
   too (working, waiting, finished or asleep; done threads are left alone), and
-  Ghostex asks first: "Close Main Coordinator and its 3 open threads?". Every
-  thread keeps its conversation. Restoring the coordinator from Previous
+  Ghostex asks first: "Close Main Coordinator and its 3 open threads?" (from a
+  right-click or ⋯ menu, the Close row asks "Are you sure?" in its place
+  instead). Every thread keeps its conversation. Restoring the coordinator from Previous
   Sessions brings those threads back under it, each on its own conversation.
   `ghostex kill` on a coordinator closes its open threads the same way.
   The phone's session list shows the same

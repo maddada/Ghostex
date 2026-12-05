@@ -269,11 +269,7 @@ fn action_rows(
                 // Custom row with a small date and time picker." It opens the Snooze until window
                 // (apps/desktop window/snooze_until_modal.rs), which snoozes like a preset; the
                 // window holds a date and a time (options page Q5886, user's pick: "date and time").
-                MenuItem::row(
-                    "Pick a time…",
-                    "alarm",
-                    MenuCommand::snooze_pick_time(id),
-                ),
+                MenuItem::row("Pick a time…", "alarm", MenuCommand::snooze_pick_time(id)),
             ])
             .collect()
     };
@@ -728,6 +724,9 @@ fn layout_row(id: &str, alt: bool, command: MenuCommand) -> MenuItem {
     }
     if entry.danger {
         item = item.with_danger();
+    }
+    if entry.confirm {
+        item = item.with_confirm();
     }
     item
 }

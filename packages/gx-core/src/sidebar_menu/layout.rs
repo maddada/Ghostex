@@ -103,6 +103,8 @@ pub struct SessionMenuEntry {
     /// The hotkey catalog action whose key the row shows.
     pub hotkey: Option<&'static str>,
     pub danger: bool,
+    /// The row asks "Are you sure?" in its own place before it runs (crate::confirm_in_place).
+    pub confirm: bool,
 }
 
 const fn row(id: &'static str, label: &'static str, icon: &'static str) -> SessionMenuEntry {
@@ -114,6 +116,7 @@ const fn row(id: &'static str, label: &'static str, icon: &'static str) -> Sessi
         alt_icon: None,
         hotkey: None,
         danger: false,
+        confirm: false,
     }
 }
 
@@ -139,6 +142,12 @@ const fn keyed(mut entry: SessionMenuEntry, hotkey: &'static str) -> SessionMenu
 const fn danger(mut entry: SessionMenuEntry) -> SessionMenuEntry {
     entry.danger = true;
     entry
+}
+
+/// A destructive row that acts at once: it asks "Are you sure?" in its own place first.
+const fn confirmed(mut entry: SessionMenuEntry) -> SessionMenuEntry {
+    entry.confirm = true;
+    danger(entry)
 }
 
 const fn host(id: &'static str) -> SessionMenuEntry {
@@ -178,7 +187,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("branches", "Branches", "git-branch"),
     row("makeCoordinator", "Make Coordinator", "users-group"),
     row("postponeBy", "Postpone By", "clock"),
-    keyed(danger(row("close", "Close", "x")), "closeFocusedSession"),
+    keyed(confirmed(row("close", "Close", "x")), "closeFocusedSession"),
     // A spot's own.
     keyed(
         toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
@@ -220,7 +229,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "layout-sidebar-right-expand",
     ),
     row("sleepBelow", "Sleep Below", "moon"),
-    danger(row("closeBelow", "Close Below", "x")),
+    confirmed(row("closeBelow", "Close Below", "x")),
     // A pinned session's place among the pinned sessions drawn with it (the phone's long-press).
     row("moveToTop", "Move to Top", "arrow-bar-to-up"),
     row("moveUp", "Move Up", "arrow-up"),
@@ -266,8 +275,8 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "player-play",
     ),
     row("autopilot", "Autopilot", "plane"),
-    danger(row("closeInactive", "Close Inactive", "x")),
-    danger(row("closeProject", "Close Project", "x")),
+    confirmed(row("closeInactive", "Close Inactive", "x")),
+    confirmed(row("closeProject", "Close Project", "x")),
     danger(row("deleteWorktree", "Delete Worktree", "trash")),
     row("moveProjectUp", "Move Project Up", "arrow-up"),
     row("moveProjectDown", "Move Project Down", "arrow-down"),
@@ -617,6 +626,9 @@ pub(crate) fn entry_row(id: &str, alt: bool, command: super::commands::MenuComma
     }
     if entry.danger {
         item = item.with_danger();
+    }
+    if entry.confirm {
+        item = item.with_confirm();
     }
     item
 }
