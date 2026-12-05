@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     body::{to_bytes, Body},
@@ -9,10 +9,11 @@ use serde_json::{json, Value};
 use crate::server::{AppState, RoutedResponse};
 
 use super::{
+    delivery::{self, Delivery},
     questions::page_questions,
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{
-        note_delivery, page_exists, read_record, store_answers, store_outside_answers,
+        page_exists, read_record, store_answers_with_delivery, store_outside_answers,
         StoreAnswersError,
     },
 };
@@ -73,7 +74,15 @@ pub(crate) async fn submit(
             json!({"ok": false, "error": "The answers are larger than 1 MiB."}),
         );
     };
-    let answers = match serde_json::from_slice::<Value>(&bytes) {
+    let started = Instant::now();
+    let body = serde_json::from_slice::<Value>(&bytes);
+    if let Ok(body) = &body {
+        if let Some(key) = body["retryDeliveryId"].as_str() {
+            let (status, result) = delivery::retry(state, id, key.to_string()).await;
+            return reply(status, result);
+        }
+    }
+    let answers = match body {
         Ok(Value::Object(mut body)) if body.contains_key("answers") => {
             body.remove("answers").unwrap_or(Value::Null)
         }
@@ -114,11 +123,16 @@ pub(crate) async fn submit(
             json!({"ok": false, "error": ANSWERS_TOO_LONG}),
         );
     }
+    let checked = started.elapsed();
     let stored = {
         let state_dir = state_dir.clone();
         let id = id.clone();
         let answers = answers.clone();
-        tokio::task::spawn_blocking(move || store_answers(&state_dir, &id, &answers)).await
+        let delivery = Delivery::new(message, true);
+        tokio::task::spawn_blocking(move || {
+            store_answers_with_delivery(&state_dir, &id, &answers, Some(&delivery))
+        })
+        .await
     };
     let record = match stored {
         Ok(Ok(record)) => record,
@@ -148,110 +162,35 @@ pub(crate) async fn submit(
         }
     };
     let answered_at = record["answeredAt"].clone();
-    {
-        let (state, record, answers) = (state.clone(), record.clone(), answers.clone());
-        let _ = tokio::task::spawn_blocking(move || note_flow_page_seen(&state, &record, &answers))
-            .await;
-    }
-    let session = record
-        .get("sessionRef")
-        .and_then(Value::as_str)
-        .map(crate::agent_hooks::probing::parse_global_session_ref);
-    let Some((Some(project_id), Some(session_id))) = session else {
-        note_delivery(&state_dir, &id, Some("The page has no publishing session."));
-        return reply(
-            StatusCode::OK,
-            json!({"ok": true, "answeredAt": answered_at, "delivered": false,
-                   "error": "Saved, but the session that published this page is unknown, so no agent was told."}),
-        );
-    };
-    // The stored answers already settle the page (`page_answered`): every client drops it from its
-    // lists now, and the page's window closes on this reply, while the answers are still being
-    // typed into the agent below.
-    //
-    // CDXC:SessionStatus 2026-11-26 DECISION:
-    // User: "I wanted it to be gone as soon as I answer", on the phone and the computer. The reply
-    // no longer waits for the agent to be told (typing into a terminal can take many seconds), so
-    // the page window and the phone's page sheet close at once. A failure to tell the agent is kept
-    // with the page (`note_delivery`), as before, when the window also closed. Supersedes the
-    // 2026-10-11 timing in apps/desktop/src/app/window/visual_page_modal.rs only in when gxserver
-    // answers: the window still stays open when gxserver cannot take the answers.
-    {
-        let (refresh_state, project_id, session_id) =
-            (state.clone(), project_id.clone(), session_id.clone());
-        let _ = tokio::task::spawn_blocking(move || {
-            crate::session_chat_open_questions::refresh(
-                &refresh_state,
-                &project_id,
-                &session_id,
-                None,
-            );
-        })
-        .await;
-    }
+    delivery::log_timing(
+        &state,
+        "visualPageAnswersSaved",
+        started.elapsed(),
+        json!({
+            "pageId": id, "validationMs": checked.as_millis(), "storeMs": (started.elapsed() - checked).as_millis(),
+        }),
+    );
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
-    tokio::spawn(async move {
-        let (error, _) = deliver(
+    delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
+    tokio::task::spawn_blocking(move || {
+        let started = Instant::now();
+        note_flow_page_seen(&state, &record, &answers);
+        delivery::refresh(&state, &record);
+        delivery::log_timing(
             &state,
-            project_id.clone(),
-            session_id.clone(),
-            message.clone(),
-            format!("visual-page-{id}"),
-        )
-        .await;
-        let state_dir = state.paths.root_dir.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            note_delivery(&state_dir, &id, error.as_deref());
-            if let Some(error) = error.as_deref() {
-                keep_undelivered(&state, &project_id, &session_id, &message, error);
-            }
-            crate::session_chat_open_questions::refresh(&state, &project_id, &session_id, None);
-        })
-        .await;
+            "visualPageQuestionsRefreshed",
+            started.elapsed(),
+            json!({"pageId": id}),
+        );
     });
+    // Existing clients use ok/answeredAt to close the page. deliveryPending describes where
+    // "delivered" is an acceptance acknowledgement for those clients.
     reply(
         StatusCode::OK,
-        json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle, "delivered": true}),
+        json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
+               "delivered": true, "deliveryPending": true}),
     )
-}
-
-/// Answers the agent could not be told after the reply went back to the page: kept in the session's
-/// chat as a failed message with the reason, as a failed chat send is (`queue_failed_send`), so they
-/// are never lost silently. False when the session is gone, so nothing can hold them; the page's
-/// record still says why (`note_delivery`).
-///
-/// CDXC:SessionChat 2026-11-26 DECISION:
-/// User, through the coordinator, once a page's Send stopped waiting for the agent to be typed to: "what happens if that typing then fails (agent gone, session closed, terminal busy, remote computer offline)? The answers must not be lost silently." A busy, starting, sleeping or asking agent was already handled by the send itself, which queues the answers and sends them when the agent can take them. Any other failure (the paste never showed, Enter did not submit, the terminal is gone) keeps the answers as the chat's failed message card: the real reason, Retry and Fix it, the sidebar's dot and a notification (CDXC:SessionChat 2026-10-31 in session_chat_send_failure.rs), and the card retires itself if the transcript turns out to hold them. The page stays answered and out of Needs you; the failed card is what asks for the user.
-fn keep_undelivered(
-    state: &AppState,
-    project_id: &str,
-    session_id: &str,
-    message: &str,
-    error: &str,
-) -> bool {
-    let mut params = serde_json::Map::new();
-    params.insert("projectId".to_string(), json!(project_id));
-    params.insert("sessionId".to_string(), json!(session_id));
-    let Ok(target) = crate::session_chat_send::resolve_session_chat_send_target(
-        state,
-        &params,
-        "sendSessionChatMessage",
-    ) else {
-        return false;
-    };
-    // `deliver` hands back the send's reply body; its `message` is the reason the card shows.
-    let reason = serde_json::from_str::<Value>(error)
-        .ok()
-        .and_then(|reply| {
-            reply
-                .get("message")
-                .or_else(|| reply.get("error"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| error.to_string());
-    crate::session_chat_send_wake::queue_failed_send(state, &target, message, &reason).is_ok()
 }
 
 /// Whether a page's record was published from the coordinator flow page's file (`ghostex
@@ -323,53 +262,75 @@ pub(super) async fn deliver(
     message: String,
     send_request_id: String,
 ) -> (Option<String>, bool) {
-    let wait_for_idle =
-        crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
+    deliver_message(
+        state,
+        project_id,
+        session_id,
+        message,
+        send_request_id,
+        true,
+        false,
+    )
+    .await
+}
+
+pub(super) async fn deliver_message(
+    state: &Arc<AppState>,
+    project_id: String,
+    session_id: String,
+    message: String,
+    send_request_id: String,
+    as_user: bool,
+    collab: bool,
+) -> (Option<String>, bool) {
+    let wait_for_idle = !collab
+        && crate::session_chat_catch_up::chat_setting_enabled(
+            &state.paths,
+            "chatAnswersWaitForIdle",
+        );
     let error = if wait_for_idle {
         // The user's own answers, queued until the agent is idle: recorded as theirs like the
         // send below, so the queued send settles what they answer (security review of #996:
         // only recorded sends act as the user's words, session_chat_queue_runtime/send.rs
         // `users_own_words`).
-        crate::session_chat_send::sender_mark::note_user_send(
-            &state.paths,
-            &project_id,
-            &session_id,
-            &message,
-        );
-        let queue_state = state.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut params = serde_json::Map::new();
-            params.insert("projectId".to_string(), json!(project_id));
-            params.insert("sessionId".to_string(), json!(session_id));
-            params.insert("text".to_string(), json!(message));
-            crate::session_chat_queue::handle_session_chat_queue_endpoint(
-                &queue_state.paths,
-                queue_state.metadata.server_id.as_str(),
-                "/api/queueSessionChatPrompt",
-                &params,
-            )
-            .map(|result| {
-                if result.broadcast {
-                    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-                        &queue_state,
-                        &project_id,
-                        &session_id,
-                    );
-                }
-            })
-            .map_err(|error| error.message)
-        })
-        .await
-        .unwrap_or_else(|_| Err("The answers could not be queued.".to_string()))
-        .err()
+        if as_user {
+            crate::session_chat_send::sender_mark::note_user_send(
+                &state.paths,
+                &project_id,
+                &session_id,
+                &message,
+            );
+        }
+        let body = json!({"params": {
+            "projectId": project_id,
+            "sessionId": session_id,
+            "text": message,
+            "sendRequestId": send_request_id,
+        }});
+        let queued = crate::session_chat_send_requests::send_once(
+            state,
+            "/api/queueSessionChatPrompt".to_string(),
+            send_request_id,
+            &body,
+            |state, endpoint, request_id, body| async move {
+                crate::session_chat_queue_runtime::handle_session_chat_queue_http(
+                    &state, endpoint, request_id, &body,
+                )
+                .await
+            },
+        )
+        .await;
+        send_error(queued).await
     } else {
         // The user's own answers on a page: they settle the asks they name.
-        crate::session_chat_send::sender_mark::note_user_send(
-            &state.paths,
-            &project_id,
-            &session_id,
-            &message,
-        );
+        if as_user {
+            crate::session_chat_send::sender_mark::note_user_send(
+                &state.paths,
+                &project_id,
+                &session_id,
+                &message,
+            );
+        }
         let body = json!({"params": {
             "projectId": project_id,
             "sessionId": session_id,
@@ -383,16 +344,19 @@ pub(super) async fn deliver(
             &body,
         )
         .await;
-        if sent.response.status().is_success() {
-            None
-        } else {
-            let bytes = to_bytes(sent.response.into_body(), 64 * 1024)
-                .await
-                .unwrap_or_default();
-            Some(String::from_utf8_lossy(&bytes).to_string())
-        }
+        send_error(sent).await
     };
     (error, wait_for_idle)
+}
+
+async fn send_error(response: RoutedResponse) -> Option<String> {
+    if response.response.status().is_success() {
+        return None;
+    }
+    let bytes = to_bytes(response.response.into_body(), 64 * 1024)
+        .await
+        .unwrap_or_default();
+    Some(String::from_utf8_lossy(&bytes).to_string())
 }
 
 /// The message the publishing agent receives.
@@ -519,6 +483,7 @@ pub(crate) async fn submit_outside_answers(
     id: &str,
     raw_name: &str,
     answers: Value,
+    submission_id: Option<uuid::Uuid>,
 ) -> Result<Value, (StatusCode, String)> {
     let Some(name) = sanitize_outside_name(raw_name) else {
         return Err((
@@ -559,12 +524,21 @@ pub(crate) async fn submit_outside_answers(
     if too_long_for_agent(&message) {
         return Err((StatusCode::PAYLOAD_TOO_LARGE, ANSWERS_TOO_LONG.to_string()));
     }
+    let started = Instant::now();
     let state_dir = state.paths.root_dir.clone();
     let id_owned = id.to_string();
     let name_owned = name.clone();
-    let answers_owned = answers.clone();
+    let delivery_id = submission_id.unwrap_or_else(uuid::Uuid::new_v4).to_string();
+    let key = delivery_id.clone();
     let stored = tokio::task::spawn_blocking(move || {
-        store_outside_answers(&state_dir, &id_owned, &name_owned, &answers_owned)
+        store_outside_answers(
+            &state_dir,
+            &id_owned,
+            &name_owned,
+            &answers,
+            &key,
+            &Delivery::new(message, false),
+        )
     })
     .await
     .map_err(|_| {
@@ -573,8 +547,8 @@ pub(crate) async fn submit_outside_answers(
             "The answers could not be saved.".to_string(),
         )
     })?;
-    let record = match stored {
-        Ok(record) => record,
+    let answered_at = match stored {
+        Ok(answered_at) => answered_at,
         Err(StoreAnswersError::NotFound) => {
             return Err((StatusCode::NOT_FOUND, "No such page.".to_string()));
         }
@@ -591,119 +565,19 @@ pub(crate) async fn submit_outside_answers(
             ));
         }
     };
-    let session = record
-        .get("sessionRef")
-        .and_then(Value::as_str)
-        .map(crate::agent_hooks::probing::parse_global_session_ref);
-    let Some((Some(project_id), Some(session_id))) = session else {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "This page is not linked to an active session.".to_string(),
-        ));
-    };
-    let send_id = format!("visual-page-outside-{id}-{}", uuid::Uuid::new_v4());
-    let (error, wait_for_idle) = deliver_outside(
+    delivery::log_timing(
         &state,
-        project_id.clone(),
-        session_id.clone(),
-        message,
-        send_id,
-    )
-    .await;
-    let refresh_state = state.clone();
-    let refresh_project = project_id.clone();
-    let refresh_session = session_id.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        crate::session_chat_open_questions::refresh(
-            &refresh_state,
-            &refresh_project,
-            &refresh_session,
-            None,
-        );
-    })
-    .await;
-    let answered_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    match error {
-        None => Ok(json!({
-            "ok": true,
-            "by": name,
-            "answeredAt": answered_at,
-            "queued": wait_for_idle,
-            "delivered": true,
-        })),
-        Some(error) => Ok(json!({
-            "ok": true,
-            "by": name,
-            "answeredAt": answered_at,
-            "queued": false,
-            "delivered": false,
-            "error": format!("Saved, but the agent was not told: {error}"),
-        })),
-    }
-}
-
-/// Delivers an outside visitor's `<ghostex-page-answers>` message to the publishing session
-/// without calling `note_user_send`, so gxserver never treats it as the user's own send.
-async fn deliver_outside(
-    state: &Arc<AppState>,
-    project_id: String,
-    session_id: String,
-    message: String,
-    send_request_id: String,
-) -> (Option<String>, bool) {
+        "sharedVisualPageAnswersSaved",
+        started.elapsed(),
+        json!({"pageId": id}),
+    );
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
-    let error = if wait_for_idle {
-        let queue_state = state.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut params = serde_json::Map::new();
-            params.insert("projectId".to_string(), json!(project_id));
-            params.insert("sessionId".to_string(), json!(session_id));
-            params.insert("text".to_string(), json!(message));
-            crate::session_chat_queue::handle_session_chat_queue_endpoint(
-                &queue_state.paths,
-                queue_state.metadata.server_id.as_str(),
-                "/api/queueSessionChatPrompt",
-                &params,
-            )
-            .map(|result| {
-                if result.broadcast {
-                    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-                        &queue_state,
-                        &project_id,
-                        &session_id,
-                    );
-                }
-            })
-            .map_err(|error| error.message)
-        })
-        .await
-        .unwrap_or_else(|_| Err("The answers could not be queued.".to_string()))
-        .err()
-    } else {
-        let body = json!({"params": {
-            "projectId": project_id,
-            "sessionId": session_id,
-            "text": message,
-            "sendRequestId": send_request_id,
-        }});
-        let sent = crate::session_chat_send::handle_send_session_chat_message_http(
-            state,
-            "/api/sendSessionChatMessage".to_string(),
-            send_request_id,
-            &body,
-        )
-        .await;
-        if sent.response.status().is_success() {
-            None
-        } else {
-            let bytes = to_bytes(sent.response.into_body(), 64 * 1024)
-                .await
-                .unwrap_or_default();
-            Some(String::from_utf8_lossy(&bytes).to_string())
-        }
-    };
-    (error, wait_for_idle)
+    delivery::start(state, id.to_string(), delivery_id);
+    Ok(json!({
+        "ok": true, "by": name, "answeredAt": answered_at, "queued": wait_for_idle,
+        "delivered": true, "deliveryPending": true,
+    }))
 }
 
 pub(super) fn reply(status: StatusCode, body: Value) -> RoutedResponse {

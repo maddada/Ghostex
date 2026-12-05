@@ -1,0 +1,446 @@
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::server::AppState;
+
+use super::store::{is_page_id, read_record, update_answer_delivery, visual_pages_dir};
+
+const REQUEST_PREFIX: &str = "visual-page-delivery-";
+const RETRY_DELAYS: [i64; 5] = [5, 10, 20, 40, 60];
+pub(super) const OWNER: &str = "owner";
+
+/// CDXC:SessionChat 2026-12-05 DECISION:
+/// User: "when i click send to agent should do that instantly please (we can just assume it's going to work basically and if there's any error we keep all the user's inputs and retry and then surface to the user that it failed after some time in the pings telling him reason it failed for example". The page acknowledges the saved answers while the normal chat send runs independently. Each retry uses the same send request ID so a slow or interrupted reply cannot type the answers twice.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Delivery {
+    pub message: String,
+    pub as_user: bool,
+    #[serde(default)]
+    pub collab: bool,
+    pub attempts: usize,
+    pub next_at: i64,
+    pub failure: Option<String>,
+    #[serde(default)]
+    pub notice_raised: bool,
+    #[serde(skip)]
+    pub delivered: bool,
+}
+
+impl Delivery {
+    pub fn new(message: String, as_user: bool) -> Self {
+        Self {
+            message,
+            as_user,
+            collab: false,
+            attempts: 0,
+            next_at: 0,
+            failure: None,
+            notice_raised: false,
+            delivered: false,
+        }
+    }
+}
+
+pub(super) fn log_timing(state: &AppState, event: &str, duration: Duration, details: Value) {
+    let _ = state.logger.log_routine(
+        crate::logging::DiagnosticLogScenario::AgentActivity,
+        crate::logging::GxserverLogInput {
+            level: crate::logging::LogLevel::Info,
+            event: event.to_string(),
+            server_id: Some(state.metadata.server_id.clone()),
+            request_id: None,
+            client: None,
+            duration_ms: Some(duration.as_millis()),
+            error: None,
+            details: Some(details),
+        },
+    );
+}
+
+fn active() -> &'static Mutex<HashSet<(String, String)>> {
+    static ACTIVE: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
+    ACTIVE.get_or_init(Default::default)
+}
+
+struct Active((String, String));
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        active().lock().unwrap().remove(&self.0);
+    }
+}
+
+/// These answers already have a durable retry job. A failed chat card would settle the
+/// send ledger as accepted and let the user retry the same answers from two places.
+pub(crate) fn is_retried_answer_send(params: &serde_json::Map<String, Value>) -> bool {
+    params
+        .get("sendRequestId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| id.starts_with(REQUEST_PREFIX))
+}
+
+/// Finds submissions saved before gxserver shut down. New submissions wake their own job directly.
+pub(crate) fn resume(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        let root = state.paths.root_dir.clone();
+        let jobs = tokio::task::spawn_blocking(move || {
+            let mut jobs = Vec::new();
+            for entry in std::fs::read_dir(visual_pages_dir(&root))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let name = entry.file_name();
+                let Some(id) = name
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".json"))
+                    .filter(|id| is_page_id(id))
+                else {
+                    continue;
+                };
+                let Some(record) = read_record(&root, id) else {
+                    continue;
+                };
+                if let Some(deliveries) = record["answerDeliveries"].as_object() {
+                    jobs.extend(
+                        deliveries
+                            .keys()
+                            .map(|key| (id.to_string(), key.to_string())),
+                    );
+                }
+            }
+            jobs
+        })
+        .await
+        .unwrap_or_default();
+        for (id, key) in jobs {
+            start(state.clone(), id, key);
+        }
+    });
+}
+
+pub(super) fn start(state: Arc<AppState>, id: String, key: String) -> bool {
+    let identity = (id, key);
+    if !active().lock().unwrap().insert(identity.clone()) {
+        return false;
+    }
+    tokio::spawn(run(state, Active(identity)));
+    true
+}
+
+async fn run(state: Arc<AppState>, guard: Active) {
+    let (id, key) = guard.0.clone();
+    loop {
+        let lookup = (state.paths.root_dir.clone(), id.clone(), key.clone());
+        let job = tokio::task::spawn_blocking(move || {
+            let (root, id, key) = lookup;
+            let record = read_record(&root, &id)?;
+            let delivery =
+                serde_json::from_value::<Delivery>(record["answerDeliveries"][&key].clone())
+                    .ok()?;
+            Some((record, delivery))
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some((record, job)) = job else { return };
+        if let Some(reason) = job.failure {
+            if !job.notice_raised {
+                let state = state.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    ensure_notice(&state, &record, &id, &key, &reason)
+                })
+                .await;
+            }
+            return;
+        }
+        let wait = job.next_at - chrono::Utc::now().timestamp_millis();
+        if wait > 0 {
+            tokio::time::sleep(Duration::from_millis(wait as u64)).await;
+            continue;
+        }
+        let started = Instant::now();
+        let result = attempt(&state, &id, &key, &record, job).await;
+        let (saving, page_id, delivery_id) = (state.clone(), id.clone(), key.clone());
+        let saved = tokio::task::spawn_blocking(move || {
+            let saved =
+                update_answer_delivery(&saving.paths.root_dir, &page_id, &delivery_id, |job| {
+                    job.attempts += 1;
+                    match result {
+                        Ok(()) => job.delivered = true,
+                        Err(ref reason) => match RETRY_DELAYS.get(job.attempts - 1) {
+                            Some(delay) => {
+                                job.next_at = chrono::Utc::now().timestamp_millis() + delay * 1000
+                            }
+                            None => job.failure = Some(reason.clone()),
+                        },
+                    }
+                    true
+                });
+            if let Ok(Some(job)) = &saved {
+                if let Some(reason) = &job.failure {
+                    ensure_notice(&saving, &record, &page_id, &delivery_id, reason);
+                } else if job.delivered {
+                    refresh(&saving, &record);
+                }
+            }
+            saved
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
+        let Some(job) = saved else {
+            eprintln!("gxserver: could not update the saved answer delivery for page {id}");
+            return;
+        };
+        log_timing(
+            &state,
+            "visualPageDeliveryAttempt",
+            started.elapsed(),
+            json!({
+                "pageId": id, "attempt": job.attempts, "delivered": job.delivered,
+            }),
+        );
+        if job.failure.is_some() || job.delivered {
+            return;
+        }
+    }
+}
+
+async fn attempt(
+    state: &Arc<AppState>,
+    id: &str,
+    key: &str,
+    record: &Value,
+    job: Delivery,
+) -> Result<(), String> {
+    let reference = record["sessionRef"].as_str().unwrap_or_default().trim();
+    let Some((server_id, _)) = reference.split_once(':') else {
+        return Err("The original chat could not be found.".to_string());
+    };
+    let (Some(project), Some(session)) =
+        crate::agent_hooks::probing::parse_global_session_ref(reference)
+    else {
+        return Err("The original chat could not be found.".to_string());
+    };
+    let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
+    if server_id != state.metadata.server_id.as_str() {
+        let started = Instant::now();
+        let result = crate::server::deliver_remote_page_answers(
+            server_id,
+            &project,
+            &session,
+            job.message,
+            &request_id,
+            job.as_user,
+        )
+        .await;
+        log_timing(
+            state,
+            "visualPageRemoteSend",
+            started.elapsed(),
+            json!({"pageId": id}),
+        );
+        return result;
+    }
+    let started = Instant::now();
+    let (error, _) = super::answers::deliver_message(
+        state,
+        project,
+        session,
+        job.message,
+        request_id,
+        job.as_user,
+        job.collab,
+    )
+    .await;
+    log_timing(
+        state,
+        "visualPageChatSend",
+        started.elapsed(),
+        json!({"pageId": id}),
+    );
+    error.map_or(Ok(()), |error| Err(plain_reason(&error)))
+}
+
+fn plain_reason(error: &str) -> String {
+    let error = serde_json::from_str::<Value>(error).ok();
+    let code = error
+        .as_ref()
+        .and_then(|body| body["error"].as_str())
+        .unwrap_or_default();
+    match code {
+        "notFound" | "sessionNotFound" => "The original chat could not be found.",
+        "composerNotReady" | "sessionStarting" => "The chat wasn't ready to receive your answers.",
+        "sessionInputFailed" | "dependencyUnavailable" => {
+            "Ghostex couldn't enter your answers in the chat."
+        }
+        "forbidden" => "The chat refused the answers.",
+        "sendOutcomeUnknown" => "Ghostex could not confirm that the chat received your answers.",
+        _ => "The chat could not accept your answers.",
+    }
+    .to_string()
+}
+
+pub(super) fn refresh(state: &AppState, record: &Value) {
+    let reference = record["sessionRef"].as_str().unwrap_or_default();
+    if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
+        return;
+    }
+    if let (Some(project), Some(session)) =
+        crate::agent_hooks::probing::parse_global_session_ref(reference)
+    {
+        crate::session_chat_open_questions::refresh(state, &project, &session, None);
+    }
+}
+
+fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: &str) {
+    if publish_failure(state, record, id, key, reason) {
+        let _ = update_answer_delivery(&state.paths.root_dir, id, key, |job| {
+            if job.failure.as_deref() != Some(reason) {
+                return false;
+            }
+            job.notice_raised = true;
+            true
+        });
+    }
+}
+
+fn publish_failure(state: &AppState, record: &Value, id: &str, key: &str, reason: &str) -> bool {
+    use crate::notification_feed::store::{
+        insert_row_superseding_nothing, NewNotificationFeedRow, NOTIFICATION_FEED_KIND_SEND_FAILED,
+    };
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return false;
+    };
+    let (project_id, session_id) = crate::agent_hooks::probing::parse_global_session_ref(
+        record["sessionRef"].as_str().unwrap_or_default(),
+    );
+    let title = record["title"].as_str().unwrap_or("Live page");
+    let event_id = notice_id(id, key);
+    if db
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM notification_feed WHERE attentionEventId = ?1)",
+            [&event_id],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let result = insert_row_superseding_nothing(
+        &db,
+        NewNotificationFeedRow {
+            project_id: project_id.unwrap_or_else(|| "live-pages".to_string()),
+            session_id: session_id.unwrap_or_else(|| id.to_string()),
+            kind: NOTIFICATION_FEED_KIND_SEND_FAILED,
+            title: "Page answers not sent".to_string(),
+            subtitle: title.to_string(),
+            body: format!(
+                "{reason} Your answers are saved and you can choose Send again on the page."
+            ),
+            agent_name: None,
+            attention_event_id: Some(event_id),
+        },
+    );
+    if result.is_ok() {
+        crate::notification_feed::api::broadcast_notification_feed_changed(state);
+    }
+    result.is_ok()
+}
+
+fn notice_id(id: &str, key: &str) -> String {
+    format!("live-page-delivery:{id}:{key}")
+}
+
+pub(crate) async fn shared_status(state: &AppState, id: &str, key: uuid::Uuid) -> Option<Value> {
+    let root = state.paths.root_dir.clone();
+    let (id, key) = (id.to_string(), key.to_string());
+    tokio::task::spawn_blocking(move || {
+        let record = read_record(&root, &id)?;
+        let entry = record["outsideAnswers"]
+            .as_array()?
+            .iter()
+            .find(|entry| entry["deliveryId"].as_str() == Some(key.as_str()))?;
+        let job = &record["answerDeliveries"][&key];
+        Some(json!({
+            "ok": true, "by": entry["by"], "answeredAt": entry["answeredAt"],
+            "answers": entry["answers"], "failure": job["failure"],
+            "deliveryPending": !job.is_null() && job["failure"].is_null(),
+        }))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (StatusCode, Value) {
+    let root = state.paths.root_dir.clone();
+    let (page_id, delivery_id) = (id.clone(), key.clone());
+    let reset = tokio::task::spawn_blocking(move || {
+        update_answer_delivery(&root, &page_id, &delivery_id, |job| {
+            if job.failure.take().is_none() {
+                return false;
+            }
+            job.attempts = 0;
+            job.next_at = 0;
+            job.notice_raised = false;
+            true
+        })
+    })
+    .await;
+    match reset {
+        Ok(Ok(Some(_))) => {
+            // A failure can be visible while its worker is still publishing the notice.
+            // Wait for that worker to leave before starting this retry and clearing its notice.
+            tokio::spawn(async move {
+                let guard = loop {
+                    let identity = (id.clone(), key.clone());
+                    if active().lock().unwrap().insert(identity.clone()) {
+                        break Active(identity);
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                };
+                let data = (state.clone(), notice_id(&id, &key));
+                let _ = tokio::task::spawn_blocking(move || {
+                    let (state, event_id) = data;
+                    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+                        if db
+                            .execute(
+                                "DELETE FROM notification_feed WHERE attentionEventId = ?1",
+                                [&event_id],
+                            )
+                            .unwrap_or_default()
+                            > 0
+                        {
+                            crate::notification_feed::api::broadcast_notification_feed_changed(
+                                &state,
+                            );
+                        }
+                    }
+                })
+                .await;
+                run(state, guard).await;
+            });
+            (StatusCode::OK, json!({"ok": true, "deliveryPending": true}))
+        }
+        Ok(Ok(None)) => (
+            StatusCode::CONFLICT,
+            json!({"ok": false, "error": "These answers are not waiting to be sent again."}),
+        ),
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok": false, "error": "Could not send the saved answers again."}),
+        ),
+    }
+}

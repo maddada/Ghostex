@@ -936,6 +936,49 @@ pub(crate) async fn host_call(state: &Arc<AppState>, call: HostCall) -> Result<V
             .map(|message| json!({ "message": message }))
             .map_err(str::to_string)
         }
+        HostCall::SubmitGuestPageAnswers {
+            project_id,
+            session_id,
+            page_id,
+            answers,
+            guest,
+            submission_id,
+        } => {
+            let scope = shared(&project_id, &session_id)?;
+            let state = state.clone();
+            tokio::task::spawn_blocking(move || {
+                let message = crate::visual_pages::guest_page_answers_message(
+                    &state.paths.root_dir,
+                    &page_id,
+                    &project_id,
+                    &session_id,
+                    &answers,
+                )
+                .map_err(str::to_string)?;
+                let images =
+                    crate::session_chat_send::claude_queue_pull::split_image_references(&message).1;
+                if images.iter().any(|path| !scope.images.contains(path)) {
+                    return Err(
+                        "Answers can carry only the pictures guests uploaded to this chat."
+                            .to_string(),
+                    );
+                }
+                let message =
+                    ghostex_gx_protocol::collab_component::labelled_guest_text(&guest, &message);
+                crate::visual_pages::save_guest_answers(
+                    state,
+                    &page_id,
+                    &guest,
+                    answers,
+                    message,
+                    submission_id
+                        .as_deref()
+                        .and_then(|id| Uuid::parse_str(id).ok()),
+                )
+            })
+            .await
+            .map_err(|_| "The answers could not be saved.".to_string())?
+        }
         HostCall::NotifyGuestJoined {
             project_id,
             session_id,

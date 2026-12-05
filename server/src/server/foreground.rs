@@ -638,6 +638,7 @@ pub async fn run_gxserver_foreground(
         std::thread::spawn(move || registry.start_sidebar_servers());
     }
     agent_message_delivery_runtime::start_agent_message_delivery_runtime(state.clone());
+    crate::visual_pages::resume_answer_deliveries(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
     crate::agentbox::start_agentbox_activity_poller(state.clone());
