@@ -184,13 +184,17 @@ impl GhostexGpuiApp {
                             .map(ghostex_gx_core::MachineId::Remote)
                             .unwrap_or_else(|| session.machine.clone())
                     });
+                    // A relayed card's Open terminal opens the thread on its terminal
+                    // (CDXC:Coordinators 2026-12-05 in gx-chat-core extras/relayed_approvals.rs).
+                    let terminal =
+                        message["view"] == "terminal" || message["params"]["view"] == "terminal";
                     self.web_open_session_in_work_area(
                         SessionKey {
                             machine,
                             project_id,
                             session_id,
                         },
-                        false,
+                        terminal,
                         cx,
                     );
                 }

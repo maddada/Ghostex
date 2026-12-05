@@ -1581,65 +1581,57 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         later.push((at, work_row(item, &turns, now_ms, None)));
     }
     // Recently settled relayed approvals keep shield-check / shield-x in the Recent drawer.
-    if let Some(approvals) = state
-        .session
-        .coordinator_threads
-        .as_deref()
-        .and_then(|threads| threads.get("approvals"))
-        .and_then(Value::as_array)
-    {
-        for card in approvals {
-            let card_key = text(card, "key");
-            if card_key.is_empty() {
-                continue;
-            }
-            let status = text(card, "status");
-            if !matches!(status, "answeredHere" | "answeredInThread") {
-                continue;
-            }
-            let Some(at) = at_ms(text(card, "settledAt")) else {
-                continue;
-            };
-            if now_ms - at > SETTLED_KEPT_MS {
-                continue;
-            }
-            let key = format!("answered:approval:{card_key}");
-            let answer = text(card, "answer").trim();
-            let denied = crate::extras::relayed_approvals::tone_of(answer, false) == "deny";
-            let (_, title, _, code, _, _) = crate::extras::relayed_approvals::body(card);
-            let first_code = code
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .unwrap_or_default();
-            let title = match (title.trim(), first_code) {
-                ("", "") => "Approval".to_string(),
-                ("", code) => code.to_string(),
-                (title, "") => title.to_string(),
-                (title, code) => format!("{title} \u{b7} {code}"),
-            };
-            let outcome = match answer {
-                "" => "",
-                words
-                    if words.eq_ignore_ascii_case("answered")
-                        || words.eq_ignore_ascii_case("handled")
-                        || words.eq_ignore_ascii_case("done") =>
-                {
-                    ""
-                }
-                words => words,
-            };
-            let mut row = json!({
-                "key": key,
-                "kind": "answered",
-                "status": if denied { "denied" } else { "approved" },
-                "title": title,
-                "outcome": outcome,
-                "age": crate::transcript::message_time::age_label(now_ms, at),
-            });
-            row["showInChat"] = show_in_chat(turns, at, &key);
-            answered_rows.push((at, row));
+    for card in &super::relayed_approvals::relayed_cards(state) {
+        let card_key = text(card, "key");
+        if card_key.is_empty() {
+            continue;
         }
+        let status = text(card, "status");
+        if !matches!(status, "answeredHere" | "answeredInThread") {
+            continue;
+        }
+        let Some(at) = at_ms(text(card, "settledAt")) else {
+            continue;
+        };
+        if now_ms - at > SETTLED_KEPT_MS {
+            continue;
+        }
+        let key = format!("answered:approval:{card_key}");
+        let answer = text(card, "answer").trim();
+        let denied = crate::extras::relayed_approvals::tone_of(answer, false) == "deny";
+        let (_, title, _, code, _, _) = crate::extras::relayed_approvals::body(card);
+        let first_code = code
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or_default();
+        let title = match (title.trim(), first_code) {
+            ("", "") => "Approval".to_string(),
+            ("", code) => code.to_string(),
+            (title, "") => title.to_string(),
+            (title, code) => format!("{title} \u{b7} {code}"),
+        };
+        let outcome = match answer {
+            "" => "",
+            words
+                if words.eq_ignore_ascii_case("answered")
+                    || words.eq_ignore_ascii_case("handled")
+                    || words.eq_ignore_ascii_case("done") =>
+            {
+                ""
+            }
+            words => words,
+        };
+        let mut row = json!({
+            "key": key,
+            "kind": "answered",
+            "status": if denied { "denied" } else { "approved" },
+            "title": title,
+            "outcome": outcome,
+            "age": crate::transcript::message_time::age_label(now_ms, at),
+        });
+        row["showInChat"] = show_in_chat(turns, at, &key);
+        answered_rows.push((at, row));
     }
     // Finished items from the newest turn join recently handled asks/approvals/to-dos inside the
     // collapsed Recent drawer at the bottom of the Inbox (below Snoozed), newest first, with

@@ -660,6 +660,11 @@ fn tick(state: &AppState, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     };
     refresh_thread_screen_waits(state, &repository, &threads);
     crate::coordinators::load_audit(&state.paths);
+    // The relayed account cards list the saved logins from the registry as last read
+    // (accounts/store.rs `switchable`); a fresh gxserver reads it once before its first panels.
+    if !crate::accounts::store::loaded() {
+        let _ = crate::accounts::store::read(&db);
+    }
     super::side_chat_http::refresh_side_chats(state, &db, &repository);
     let Ok(mut memory) = memory.lock() else {
         return TickOutput::default();

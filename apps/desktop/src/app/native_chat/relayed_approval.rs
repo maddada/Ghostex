@@ -1,6 +1,6 @@
 //! A coordinator's threads' approval cards, relayed to its own chat (`relayedApprovals` in the chat
 //! core's snapshot, gx-chat-core extras/relayed_approvals.rs, which holds the DECISION): the card
-//! under the thread's "waiting for an answer" report, the Approvals pill's menu, the buttons on the
+//! under the thread's "waiting for an answer" report, the Needs you pill's menu, the buttons on the
 //! board's Needs you row, and, in the thread's own chat, the "Approved from <coordinator>" line.
 //!
 //! The buttons are neutral fills, never the dark primary fill, because the card sits on the chat's
@@ -16,7 +16,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-/// The Approvals pill's id and its menu's trigger (menu_toggle.rs).
+/// The Needs you pill's id and its menu's trigger (menu_toggle.rs).
 pub(super) const APPROVALS_MENU: &str =
     ghostex_gx_chat_core::extras::relayed_approvals::APPROVALS_PILL;
 pub(super) const APPROVALS_TRIGGER: &str = "chat-pill-approvals";
@@ -56,11 +56,18 @@ impl NativeChatView {
             .cloned()
     }
 
-    /// The open card of the thread `session_id`, for its board row.
+    /// The open card of the thread `session_id`, for its board row and its Needs you row, when it
+    /// has buttons: a card with none (OMP's approval left to its terminal) leaves the row its Open.
     pub(super) fn relayed_card_for_thread(&self, session_id: &str) -> Option<Value> {
         self.relayed_cards()
             .iter()
-            .find(|card| card["open"] == true && card["sessionId"].as_str() == Some(session_id))
+            .find(|card| {
+                card["open"] == true
+                    && card["sessionId"].as_str() == Some(session_id)
+                    && card["choices"]
+                        .as_array()
+                        .is_some_and(|choices| !choices.is_empty())
+            })
             .cloned()
     }
 
@@ -507,7 +514,7 @@ impl NativeChatView {
         let count = open.len();
         let header = super::chat_pills::pill_menu_header(
             "titlebar/shield-check.svg",
-            "Approvals",
+            "Needs you",
             format!(
                 "{count} {} waiting for you",
                 if count == 1 { "thread" } else { "threads" }
@@ -547,7 +554,7 @@ impl NativeChatView {
             .into_any_element();
         Some(super::chat_pills::pill_menu_column(
             "chat-approvals-menu",
-            "Approvals",
+            "Needs you",
             header,
             Some(list),
             None,

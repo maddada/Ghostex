@@ -831,9 +831,7 @@ impl ThreadScreenWait {
                 })
                 .unwrap_or_default();
             let next = screen_fix(notice, thread_ref)
-                .unwrap_or_else(|| {
-                    "Its card shows in your chat under this report, where the user answers it; do not answer it yourself.".to_string()
-                });
+                .unwrap_or_else(|| "Someone has to answer it in that thread.".to_string());
             let summary = format!("Its screen shows: {title}\n\n{detail}{next}");
             let user_approval = matches!(kind, ThreadWaitKind::Approval);
             // Usage limits and exited agents never count as user-approval blocking screens.

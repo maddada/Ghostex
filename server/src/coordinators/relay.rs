@@ -2,7 +2,7 @@
 //! Ghostex answers the thread's real card with exactly what they picked.
 //!
 //! CDXC:Coordinators 2026-11-05 DECISION:
-//! User: "can we also please bring up those blocks on the sub threads so i answer them here in the coordinator and u pick whatever i picked here instead of having to switch there??". From the design page (issues-1027/relay-thread-approvals) they picked all three places (Q1291 "let's do A B C pls"): under the thread's "waiting for an answer" report, in an Approvals pill above the chat box, and on the board's Needs you row (Q1297), for Connectors cards, Claude Code and Codex permission prompts and folder trust (Q1294), with Always allow allowed and its scope in the tooltip (Q1295). A thread waiting on one of those carries its card (`relay` on its panel row, then the summary's `approvals`), built from the same stored prompt or screen notice its own chat draws, so the coordinator's copy has the thread's own buttons and sends the thread's own answers. Only the user's click in a chat sends one: the CLI refuses an answer that names `relayedFrom` (ghostex_cli/rpc.rs), and the coordinator agent is told never to answer it. The answer is applied only while the card it was picked on is still the thread's (`relayKey`), on top of the guards the thread's own card has, and the thread's chat then shows "Approved from <coordinator>". A card that ends keeps its outcome for two hours (Q1293: "Answered in the thread", expired, or moved on), so a report that arrives late reads as settled.
+//! User: "can we also please bring up those blocks on the sub threads so i answer them here in the coordinator and u pick whatever i picked here instead of having to switch there??". From the design page (issues-1027/relay-thread-approvals) they picked all three places (Q1291 "let's do A B C pls"): under the thread's "waiting for an answer" report, in a pill above the chat box (called Needs you since 2026-12-05), and on the board's Needs you row (Q1297), for Connectors cards, Claude Code and Codex permission prompts and folder trust (Q1294), with Always allow allowed and its scope in the tooltip (Q1295). A thread waiting on one of those carries its card (`relay` on its panel row, then the summary's `approvals`), built from the same stored prompt or screen notice its own chat draws, so the coordinator's copy has the thread's own buttons and sends the thread's own answers. Only the user's click in a chat sends one: the CLI refuses an answer that names `relayedFrom` (ghostex_cli/rpc.rs), and the coordinator agent is told never to answer it. The answer is applied only while the card it was picked on is still the thread's (`relayKey`), on top of the guards the thread's own card has, and the thread's chat then shows "Approved from <coordinator>". A card that ends keeps its outcome for two hours (Q1293: "Answered in the thread", expired, or moved on), so a report that arrives late reads as settled.
 //!
 //! CDXC:Coordinators 2026-12-05 DECISION:
 //! User (Q478 on the coordinator dots page): "switch account/wait needs to be on main coordinator also / same for the others / show them as pings on main coordinator and they apply on the workers / user shouldn't ever need to jump to worker". This widens Q1294 from approvals to every screen a thread waits on: the account card when a limit is hit (`account`), a sign-in (`signIn`), a dialog Ghostex reads row by row (`dialog`) and a screen it cannot read, answered with keys (`screen`), each with the thread's own card's buttons and the same checks. Not relayed, because the thread's own chat cannot answer them either: OMP's screens (its keys are refused, CDXC:SessionChat 2026-11-25) and threads on another computer (`track_approvals`), which the built page asks about.
@@ -59,6 +59,11 @@ const RELAYED_KINDS: [&str; 13] = [
     "restartAgent",
     "terminalKey",
 ];
+
+/// The answers that leave the card open: a key pressed on a screen Ghostex cannot read (the next
+/// key goes to the same screen) and turning on an account (the card then offers it). They mark no
+/// card answered and write no audit line; the card ends when the thread's screen moves on.
+const NON_FINAL_KINDS: [&str; 2] = ["terminalKey", "accountTurnOn"];
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -124,13 +129,20 @@ pub fn relay_card(session: &Value) -> Option<Value> {
                 "permissionPrompt" => "permission",
                 "trustPrompt" => "trust",
                 "ompInputBlocked" if terminal_only_omp => "permission",
+                // A limit the thread waits out by itself (Wait picked, a reset it waits for, a
+                // provider that retries) has nothing left to answer.
+                SESSION_CHAT_NOTICE_USAGE_LIMIT if limit_waits_by_itself(shown) => return None,
                 SESSION_CHAT_NOTICE_USAGE_LIMIT => "account",
                 SESSION_CHAT_NOTICE_LOGIN_EXPIRED | SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN => "signIn",
                 // OMP's other screens refuse keys from any chat (answer_http.rs); its own card
                 // only opens the terminal.
                 "ompInputBlocked" => return None,
                 _ if shown["passthrough"] == true => "screen",
-                _ => "dialog",
+                // Only a screen whose card has rows or keys to send; an exited agent, a failed
+                // send or a notice whose card only opens the terminal stays the coordinator's
+                // (its report names the `ghostex` verb that fixes it, state.rs `screen_fix`).
+                _ if answerable_on_screen(shown) => "dialog",
+                _ => return None,
             };
             let detected_at = notice
                 .as_ref()
@@ -197,6 +209,20 @@ pub fn relay_card(session: &Value) -> Option<Value> {
                 card["switchTo"] = Value::Array(others);
             }
         }
+        // A sign-in whose card only opens the terminal ("Finish signing in") and offers no other
+        // account has no button here.
+        if kind == "signIn"
+            && card.get("switchTo").is_none()
+            && !card["notice"]
+                .get("actions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|action| action["kind"] == "restartAgent")
+            && !answerable_on_screen(&card["notice"])
+        {
+            return None;
+        }
     }
     // An Any ACP agent's own name, so the card names it as its chat does. Optional: a client
     // without it title-cases `agent`. Read from the session, which says whether it is an Any ACP
@@ -209,6 +235,43 @@ pub fn relay_card(session: &Value) -> Option<Value> {
         card["agentName"] = json!(name);
     }
     Some(card)
+}
+
+/// Whether a usage limit's notice says the thread waits it out by itself: Wait was picked, the
+/// account wait waits for the reset, the provider's own quota wait retries, or the agent says it
+/// continues by itself (the same reading as state.rs `notice_auto_recover`).
+fn limit_waits_by_itself(notice: &Value) -> bool {
+    notice["accountWait"]["mode"] == "reset"
+        || notice["accountWait"]["acknowledgedAt"].is_string()
+        || notice["quotaWait"]["mode"] == "quotaWaiting"
+        || notice["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("continues by itself"))
+}
+
+/// Whether a screen's notice gives its card something to send: a row to pick, or keys or Trust
+/// and Remember (the relayed card's buttons, gx-chat-core relayed_approvals.rs `choices_in`).
+fn answerable_on_screen(notice: &Value) -> bool {
+    let rows = notice["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|choice| {
+            !choice["label"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+        });
+    let actions = notice["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|action| {
+            action["kind"] == "trustAndRemember"
+                || action["kind"] == "sendKeys" && action["send"].is_string()
+        });
+    rows || actions
 }
 
 /// The saved Any ACP agent family (`acp-<id>`) a session runs, if it runs one.
@@ -403,6 +466,8 @@ pub struct RelayedAnswer {
     /// The hook approval the clicked card showed (tool, summary, call id), read from the relay's
     /// own snapshot of that card, which `live_card` checked is still the thread's.
     clicked_approval: Option<(String, Option<String>, Option<String>)>,
+    /// A key or an account turned on, which leaves the card open (`NON_FINAL_KINDS`).
+    non_final: bool,
 }
 
 impl RelayedAnswer {
@@ -478,7 +543,7 @@ fn relayed_thread(
         }
     }
     Err(refused(
-        "That approval changed before your answer arrived. Look at the card again.",
+        "That card changed before your answer arrived. Look at it again.",
     ))
 }
 
@@ -515,9 +580,10 @@ pub fn begin_relayed_answer(
             .unwrap_or_default();
         if !RELAYED_KINDS.contains(&kind) {
             return Err(DomainStateError::bad_request(
-                "A relayed card only answers an approval.",
+                "This card can't send that answer.",
             ));
         }
+        let non_final = NON_FINAL_KINDS.contains(&kind);
         let thread = &relayed_thread(db, thread, from, &coordinator, &key)?;
         let record = super::records::read_thread(db, &thread.0, &thread.1)?;
         if record.is_none_or(|record| record.coordinator_key() != coordinator) {
@@ -527,7 +593,7 @@ pub fn begin_relayed_answer(
         }
         let Some(card) = live_card(thread, &key) else {
             return Err(refused(
-                "That approval changed before your answer arrived. Look at the card again.",
+                "That card changed before your answer arrived. Look at it again.",
             ));
         };
         let coordinator_title = repository
@@ -568,7 +634,11 @@ pub fn begin_relayed_answer(
             coordinator_title: coordinator_title.clone(),
             question: card_question(&card),
             clicked_approval,
+            non_final,
         };
+        if non_final {
+            return Ok(answer);
+        }
         relays()
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -672,6 +742,9 @@ pub(crate) fn settle_answer(
     answer: &RelayedAnswer,
     applied: bool,
 ) {
+    if answer.non_final {
+        return;
+    }
     if let Some(relay) = relays()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -794,7 +867,7 @@ pub fn insert_relayed_answers(frame: &mut Map<String, Value>, project_id: &str, 
 
 /// The waiting report's last paragraph when the thread's card is relayed to the coordinator's
 /// chat: the user answers it there, and the coordinator never does.
-pub const RELAYED_REPORT_NOTE: &str = "This card is also in the user's chat with you: under this report, in the Approvals pill above the chat box and on the board. Tell the user it is waiting there for them. Never answer it yourself, and don't ask them about it again once the card says it was answered.";
+pub const RELAYED_REPORT_NOTE: &str = "This card is also in the user's chat with you: under this report, in the Needs you pill above the chat box and on the board. Tell the user it is waiting there for them. Never answer it yourself, and don't ask them about it again once the card says it was answered.";
 
 #[cfg(test)]
 mod tests {

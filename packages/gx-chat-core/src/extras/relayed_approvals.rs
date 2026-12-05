@@ -1,6 +1,6 @@
 //! A coordinator's threads' approval cards, relayed to its own chat (`coordinatorThreads.approvals`,
 //! server/src/coordinators/relay.rs): drawn under the thread's "waiting for an answer" report, in
-//! the Approvals pill's menu and on the board's Needs you row, with the thread's own buttons. A
+//! the Needs you pill's menu and on the board's Needs you row, with the thread's own buttons. A
 //! click sends the answer the thread's card would send, for the thread's session, naming the card
 //! (`relayedFrom`), so gxserver applies it only while that card is still the thread's.
 //!
@@ -33,6 +33,9 @@ pub struct RelayedApprovalsState {
     pub line_key: Option<String>,
     pub line_until: Option<f64>,
 }
+
+/// The button of a card whose approval is answered only in the thread's terminal.
+const OPEN_TERMINAL: &str = "Open terminal";
 
 /// The line under every open card.
 const ONLY_YOU: &str = "Only you can answer this";
@@ -132,6 +135,15 @@ fn relayed_answer(answer: &Value) -> bool {
     )
 }
 
+/// An answer that leaves its card open: a key pressed on a screen (the next one goes to the same
+/// screen) or an account turned on (the card then offers it). gxserver's `NON_FINAL_KINDS`.
+fn non_final(answer: &Value) -> bool {
+    matches!(
+        answer.get("kind").and_then(Value::as_str),
+        Some("terminalKey" | "accountTurnOn")
+    )
+}
+
 /// An account (usage limit) or sign-in card's buttons: what the thread's card answers itself
 /// (its wait card's menu, else its actions), then "Use <account>" for the other saved accounts
 /// gxserver listed (`switchTo`), the coordinator's Switch account; ending the wait comes last.
@@ -154,6 +166,16 @@ fn account_choices(card: &Value, view: CardView) -> Vec<Choice> {
             answer,
         });
     };
+    // The rows the screen itself offers (Claude's "Stop and wait for limit to reset" / "Switch to
+    // extra usage", a sign-in picker's methods), answered as the thread's card answers them.
+    for choice in notice.visible_choices() {
+        let label = crate::questions::notice_choices::without_key_hint(&choice.label).to_string();
+        let answer = crate::questions::terminal_prompts::terminal_notice_choice_answer(
+            Some(&notice),
+            choice.index,
+        );
+        push(&mut out, &label, answer);
+    }
     let menu = raw["actionMenu"]["items"].as_array().cloned();
     let decorated: Vec<Value> =
         menu.unwrap_or_else(|| raw["actions"].as_array().cloned().unwrap_or_default());
@@ -334,12 +356,20 @@ pub(crate) fn choices_in(card: &Value, view: CardView) -> Vec<Choice> {
     // A hook approval with no screen reading: the thread card's Allow and Deny. OMP's screen card
     // that leaves its approval to the terminal (a dialog that does not show what it asks) offers
     // none: gxserver refuses them there (CDXC:SessionChat 2026-11-25 in
-    // server/src/session_chat_send/answer_http.rs).
+    // server/src/session_chat_send/answer_http.rs). It offers Open terminal instead.
+    //
+    // CDXC:Coordinators 2026-12-05 DECISION:
+    // User (Q503 on the step 2 page): "Card in the coordinator with Open terminal". The card shows what the thread's screen says and opens that thread's terminal in one click (`openTerminal`, answered by [`answer`] as a host action, never sent to the thread); the approval is still typed in the terminal, and no card sends keys for it (the 25 Nov rule stands).
     if notice
         .as_ref()
         .is_some_and(|notice| notice.passthrough && notice.kind == "ompInputBlocked")
     {
-        return Vec::new();
+        return vec![Choice {
+            label: OPEN_TERMINAL.to_string(),
+            tone: "primary",
+            tooltip: "Opens that thread's terminal, where you answer it.".to_string(),
+            answer: json!({ "kind": "openTerminal" }),
+        }];
     }
     if let Some(InteractivePrompt::Approval {
         tool,
@@ -639,7 +669,7 @@ fn body_and_cut(card: &Value) -> (CardBody, Vec<crate::questions::approval_text:
 /// answered it here, `hidden` once it ended anywhere else.
 ///
 /// CDXC:Coordinators 2026-11-08 DECISION:
-/// User (Q1708 "Yes, remove them"): a relayed approval card disappears from the coordinator's chat (and the Approvals pill, its menu and the board) once it is answered or blocked anywhere other than here, and leaves no "Message from <thread>" row behind; one the user answered here collapses to one small line saying what they chose. The report row only carried the approval, so it goes with the card.
+/// User (Q1708 "Yes, remove them"): a relayed approval card disappears from the coordinator's chat (and the Needs you pill, its menu and the board) once it is answered or blocked anywhere other than here, and leaves no "Message from <thread>" row behind; one the user answered here collapses to one small line saying what they chose. The report row only carried the approval, so it goes with the card.
 fn report_look(status: &str) -> &'static str {
     match status {
         "open" => "full",
@@ -663,14 +693,22 @@ fn settled_words(card: &Value) -> (&'static str, String, String) {
                     answer
                 }
             ),
-            format!(
-                "The thread shows \"{} from {}\".",
-                if denied { "Denied" } else { "Approved" },
-                match text(card, "answeredFrom") {
-                    "" => "this chat",
-                    from => from,
+            {
+                // The words the thread's own line says (`audit_lines`): a pick is already quoted.
+                let verb = audit_verb(answer);
+                let line = format!(
+                    "{verb} from {}",
+                    match text(card, "answeredFrom") {
+                        "" => "this chat",
+                        from => from,
+                    }
+                );
+                if verb.starts_with('\u{201c}') {
+                    format!("The thread shows {line}.")
+                } else {
+                    format!("The thread shows \"{line}\".")
                 }
-            ),
+            },
         ),
         "answeredInThread" => (
             if denied { "bad" } else { "good" },
@@ -724,20 +762,39 @@ fn report_anchors(state: &ChatState) -> BTreeMap<String, String> {
     anchors
 }
 
+/// Every relayed card gxserver lists: the approvals (`approvals`) and, since 2026-12-05, the other
+/// screens a thread waits on (`relayedWaits`, kept apart so a core from before them never draws
+/// them, CDXC:Coordinators 2026-12-05 in server/src/coordinators/panel.rs). Open ones first, oldest
+/// asked first, then the ended ones, newest first, as gxserver orders each list.
+pub(crate) fn relayed_cards(state: &ChatState) -> Vec<Value> {
+    let Some(threads) = state.session.coordinator_threads.as_deref() else {
+        return Vec::new();
+    };
+    let mut cards: Vec<Value> = ["approvals", "relayedWaits"]
+        .into_iter()
+        .filter_map(|field| threads.get(field).and_then(Value::as_array))
+        .flatten()
+        .cloned()
+        .collect();
+    cards.sort_by(|left, right| {
+        let open = |card: &Value| text(card, "status") == "open";
+        open(right).cmp(&open(left)).then_with(|| {
+            if open(left) {
+                text(left, "askedAt").cmp(text(right, "askedAt"))
+            } else {
+                text(right, "settledAt").cmp(text(left, "settledAt"))
+            }
+        })
+    });
+    cards
+}
+
 /// The cards, open ones first: `[{ key, projectId, sessionId, threadTitle, kind, status, header,
 /// title, source, code, codePreview, codeMore, codeLabel, reason, choices: [{ label, tone,
 /// tooltip }], note, busy, error, settledTone, settledLead, settledText, anchorId }]`.
 pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value {
     let view = CardView::of(state, context);
-    let Some(cards) = state
-        .session
-        .coordinator_threads
-        .as_deref()
-        .and_then(|threads| threads.get("approvals"))
-        .and_then(Value::as_array)
-    else {
-        return json!([]);
-    };
+    let cards = relayed_cards(state);
     if cards.is_empty() {
         return json!([]);
     }
@@ -863,14 +920,17 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
     Value::Array(cards)
 }
 
-/// How many cards wait on the user, which the Approvals pill counts.
+/// How many cards wait on the user, which the Needs you pill counts.
 pub fn open_count(projected: &Value) -> usize {
     projected.as_array().map_or(0, |cards| {
         cards.iter().filter(|card| card["open"] == true).count()
     })
 }
 
-/// The Approvals pill: shown while a relayed card waits, red like the sidebar's approval dot.
+/// The Needs you pill: shown while a relayed card waits, red like the sidebar's approval dot.
+///
+/// CDXC:Coordinators 2026-12-05 DECISION:
+/// User (Q505 on the step 2 page): rename the red "Approvals" pill above the chat box to "Needs you", since it also counts usage limits, sign-ins and questions on a thread's screen. Its id stays `approvals` (`APPROVALS_PILL`), which the hosts and the phone key on.
 pub fn pill(projected: &Value) -> Option<crate::document::ChatPill> {
     let open = open_count(projected);
     (open > 0).then(|| crate::document::ChatPill {
@@ -878,12 +938,12 @@ pub fn pill(projected: &Value) -> Option<crate::document::ChatPill> {
         switch: None,
         menu: Vec::new(),
         id: APPROVALS_PILL.to_string(),
-        label: "Approvals".to_string(),
+        label: "Needs you".to_string(),
         count: open.to_string(),
         waiting: "approval".to_string(),
         running: false,
         aria_label: format!(
-            "Approvals, {open} {} waiting for you",
+            "Needs you, {open} {} waiting for you",
             if open == 1 { "thread" } else { "threads" }
         ),
         meta: format!("{open} waiting"),
@@ -891,7 +951,7 @@ pub fn pill(projected: &Value) -> Option<crate::document::ChatPill> {
     })
 }
 
-/// The Approvals pill's id; its menu lists the open cards.
+/// The Needs you pill's id; its menu lists the open cards.
 pub const APPROVALS_PILL: &str = "approvals";
 
 /// A click on one of a card's buttons (`{ key, choice }`): the thread's own answer, for the
@@ -906,20 +966,30 @@ pub fn answer(
     let view = CardView::of(state, context);
     let key = action.param("key").and_then(Value::as_str)?.to_string();
     let choice = action.param("choice").and_then(Value::as_u64)? as usize;
-    let card = state
-        .session
-        .coordinator_threads
-        .as_deref()
-        .and_then(|threads| threads.get("approvals"))
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|card| text(card, "key") == key && text(card, "status") == "open")?
-        .clone();
+    let card = relayed_cards(state)
+        .into_iter()
+        .find(|card| text(card, "key") == key && text(card, "status") == "open")?;
     let local = &mut state.extras.relayed_approvals;
     if local.sent.contains_key(&key) || local.calls.values().any(|(pending, _)| *pending == key) {
         return None;
     }
     let picked = choices_in(&card, view).into_iter().nth(choice)?;
+    // Open terminal opens the thread on its terminal here; nothing is sent to the thread.
+    if picked.answer["kind"] == "openTerminal" {
+        return crate::extras::coordinator_threads::open_thread_terminal(
+            &mut state.extras.panels,
+            text(&card, "projectId"),
+            text(&card, "sessionId"),
+            request_id,
+        );
+    }
+    // A key or an account turned on leaves the card open for the next press (gxserver relay.rs
+    // `NON_FINAL_KINDS`): its label is not kept as the card's answer once applied.
+    let label = if non_final(&picked.answer) {
+        String::new()
+    } else {
+        picked.label.clone()
+    };
     let mut params = picked.answer;
     params["projectId"] = json!(text(&card, "projectId"));
     params["sessionId"] = json!(text(&card, "sessionId"));
@@ -933,7 +1003,7 @@ pub fn answer(
         "label": picked.label,
     });
     local.errors.remove(&key);
-    local.calls.insert(request_id, (key, picked.label));
+    local.calls.insert(request_id, (key, label));
     Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::AnswerSessionChatPrompt,
@@ -949,6 +1019,8 @@ pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, Str
         return false;
     };
     match answer {
+        // A non-final answer (an empty label, [`answer`]) keeps the card open.
+        Ok(_) if label.is_empty() => {}
         Ok(_) => {
             local.sent.insert(key, label);
         }
@@ -966,13 +1038,7 @@ pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, Str
 
 /// Forgets what this client sent for cards gxserver no longer lists open.
 pub fn receive(state: &mut ChatState) {
-    let open: Vec<String> = state
-        .session
-        .coordinator_threads
-        .as_deref()
-        .and_then(|threads| threads.get("approvals"))
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
+    let open: Vec<String> = relayed_cards(state)
         .iter()
         .filter(|card| text(card, "status") == "open")
         .map(|card| text(card, "key").to_string())
@@ -980,6 +1046,15 @@ pub fn receive(state: &mut ChatState) {
     let local = &mut state.extras.relayed_approvals;
     local.sent.retain(|key, _| open.contains(key));
     local.errors.retain(|key, _| open.contains(key));
+}
+
+/// What a thread's line says was picked from its coordinator: "Approved" / "Denied" only for the
+/// exact words, otherwise the pick in quotes (“Wait”).
+fn audit_verb(label: &str) -> String {
+    match crate::questions::pending_approval::settled_words(label) {
+        words if words == "Approved" || words == "Denied" => words,
+        words => format!("\u{201c}{words}\u{201d}"),
+    }
 }
 
 /// A thread's chat: the answers its coordinator's chat sent for it (`relayedAnswers`), as the
@@ -996,11 +1071,7 @@ pub fn audit_lines(state: &ChatState) -> Value {
             .iter()
             .map(|line| {
                 let label = text(line, "label");
-                // "Approved" / "Denied" only for the exact words; otherwise what was picked.
-                let verb = match crate::questions::pending_approval::settled_words(label) {
-                    words if words == "Approved" || words == "Denied" => words,
-                    words => format!("\u{201c}{words}\u{201d}"),
-                };
+                let verb = audit_verb(label);
                 let denied = tone_of(label, false) == "deny";
                 let from = match text(line, "from") {
                     "" => "the coordinator",

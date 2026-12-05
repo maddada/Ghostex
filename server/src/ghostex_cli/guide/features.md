@@ -5335,7 +5335,7 @@ version of the Projects features in Cursor and Claude Code.
   Stop), a sign-in, a dialog on its screen ("Enter plan mode?") or a screen
   Ghostex can't read (answered with keys), the same card shows in the
   coordinator's chat, so you don't have to open the thread. It sits under the
-  thread's "waiting for an answer" report, in a red **Approvals** pill at the
+  thread's "waiting for an answer" report, in a red **Needs you** pill at the
   left of the pills above the chat box (its menu lists every waiting card), and
   as buttons on the thread's card on the board and on its Needs you row above
   the chat box, in place of Open approval.
@@ -5353,8 +5353,11 @@ version of the Projects features in Cursor and Claude Code.
   answered in the thread (when you answered it there instead), expired (a
   Connectors card waits 30 minutes, an Executor one 14) or moved on (the thread stopped asking).
   A click on a card that changed in the meantime is refused and the card shows
-  the current one. Threads on another computer, and OMP screens, are answered
-  in that thread.
+  the current one. An OMP approval that only shows in its terminal has Open
+  terminal, which opens that thread's terminal, where you answer it. Threads on
+  another computer are answered in that thread; an agent that exited is
+  restarted by the coordinator. An older
+  phone app or Ghostex shows only the approval cards there until it is updated.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
   the ball (you, the coordinator or a thread) and one of six statuses: **Needs

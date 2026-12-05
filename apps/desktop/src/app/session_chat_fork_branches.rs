@@ -147,6 +147,36 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// A relayed card's Open terminal, after its thread was focused: that thread shows its terminal,
+    /// the way its own card's Open terminal (`switchToTerminal`) shows it. Relayed cards are only
+    /// for threads on this computer (server/src/coordinators/relay.rs `track_approvals`).
+    pub(crate) fn show_coordinator_thread_terminal(
+        &mut self,
+        message: &serde_json::Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let field = |name: &str| {
+            message[name]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let key = crate::app::model::GpuiLocalWorkspaceSessionKey {
+            project_id: field("projectId"),
+            session_id: field("sessionId"),
+        };
+        let Some(shell) = self.local_workspace_session_mappings.get(&key).copied() else {
+            return;
+        };
+        if self.agents_chat_mode_sessions.contains(&shell) {
+            if self.ask_and_switch_non_cli_session_to_terminal(shell, false, cx) {
+                return;
+            }
+            self.toggle_agents_session_chat_mode(shell, cx);
+        }
+    }
+
     /// The same route the Find Prompts modal takes: the Rust store owns focus (gx_store/activation_focus.rs) and the reveal
     /// expands and scrolls the containers holding the row.
     ///

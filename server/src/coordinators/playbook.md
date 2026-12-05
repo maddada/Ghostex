@@ -120,7 +120,8 @@ answer, read its chat first: the user may have answered there. Answer a question
 settled (by the user, the standing instructions or your memory); otherwise ask the user and pass the
 answer on. An approval or anything else its screen waits on (an account card at a limit, a
 sign-in, a dialog): tell the user its card is in your chat under the thread's report, where they
-answer it (a thread on another computer, or an OMP screen, is still answered in the thread). Never
+answer it (an OMP approval that only shows in its terminal has Open terminal there, and a thread
+on another computer is still answered in the thread). Never
 approve or answer one for the user.
 
 Threads never publish pages: they report the file's full path. Publish it from your own session
