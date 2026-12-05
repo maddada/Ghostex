@@ -29,6 +29,7 @@
 
 ### 🩹 Fixes and polish
 
+- **Notices are cards now, with the button that fixes them:** about 30 places on the computer that said "this is off", "nothing here" or "couldn't load" in one grey line now show a small card with a title and a button such as Turn on Sharing, Switch to Advanced, Try again or Update that computer.
 - **A coordinator's row shows only its own dot:** its threads no longer show status dots in the sidebar, and computer tabs, Spaces and folded headers stop counting them. When a thread needs your approval, the coordinator's thread count turns red as before; when it waits on you for something else, such as a sign-in, the coordinator's row gets a red dot. The same on the phone.
 - **`ghostex settings open --tab autopilot` opens the Autopilot page:** it was missing from the pages the command accepts.
 - **`ghostex settings open --tab` opens Updates, Sync, Boosts, Sharing and Dictation too:** `updates`, `sync`, `boosts`, `sharing` and `dictation` were missing from the pages the command accepts.

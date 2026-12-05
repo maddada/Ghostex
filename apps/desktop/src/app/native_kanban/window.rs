@@ -36,6 +36,7 @@ use crate::app::model::TitlebarMode;
 use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
 #[cfg(target_os = "macos")]
 use crate::app::render::window_drag_region::window_drag_region;
+use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, NoticeColors, bind_press};
 
 /// The board's window never shrinks past this; the lanes scroll sideways inside it.
 const DETACHED_BOARD_MIN_WIDTH: f32 = 640.0;
@@ -308,17 +309,10 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let body = self.render_native_kanban(window, cx).unwrap_or_else(|| {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(13.0))
-                .text_color(chrome_ink().opacity(0.6))
-                .child("This project has no board.")
-                .into_any_element()
-        });
+        let body = match self.render_native_kanban(window, cx) {
+            Some(board) => board,
+            None => self.render_native_kanban_window_no_board(window, cx),
+        };
         let column = div()
             .size_full()
             .min_w_0()
@@ -340,6 +334,45 @@ impl GhostexGpuiApp {
                 .into_any_element(),
             None => column.into_any_element(),
         }
+    }
+
+    /// The window's project has no board (the Main Hub, or a project the board is not offered
+    /// for): the card says so and offers closing the window, which puts the board back in the
+    /// view panel.
+    fn render_native_kanban_window_no_board(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = super::palette::KanbanPalette::current(window);
+        let colors = NoticeColors::new(
+            p.light,
+            p.card.into(),
+            p.border.into(),
+            p.foreground.into(),
+            p.muted.into(),
+        );
+        let card = NoticeCard::new(
+            "native-kanban-window-no-board",
+            TitlebarMode::Kanban.tab_icon(),
+            "No board for this project",
+        )
+        .body("Pick a project in the sidebar to see its board here.")
+        .action(NoticeAction::primary(
+            "Close this window",
+            bind_press(cx, |this: &mut Self, _window, cx| {
+                this.native_kanban_bring_back(cx);
+            }),
+        ))
+        .render(&colors);
+        div()
+            .size_full()
+            .p(px(16.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().w_full().max_w(px(380.0)).child(card))
+            .into_any_element()
     }
 
     /// The row the window's transparent titlebar leaves to the app on macOS: the traffic lights'

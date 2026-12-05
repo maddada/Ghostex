@@ -865,7 +865,7 @@ impl Render for AccountUsagePanel {
             .children(notice)
             .when(
                 !self.palette.provider.usage_only() && self.account["hub"] != true,
-                |body| body.child(self.render_history()),
+                |body| body.child(self.render_history(cx)),
             )
             // CDXC:AgentProviders 2026-10-30 DECISION:
             // User: the panel's height fits its content, up to what fits on screen, then it
@@ -1238,11 +1238,7 @@ pub(crate) fn estimated_height(account: &Value) -> f32 {
         limits += 1.0 + SEPARATOR_MARGIN * 2.0 + rows as f32 * KV_ROW_HEIGHT;
     }
     let notice = shown_notice(&account, now()).is_some();
-    let history = &account["usageHistory"];
-    // The same cases `render_history` writes its notice for.
-    let history_notice = history.is_null()
-        || ["loading", "unavailable", "partial"].contains(&text(history, "status"))
-        || history["hasData"] != true;
+    let history_notice = history_notice(&account);
     let history_card = CHART_HEIGHT
         + 4.0
         + AXIS_LINE
@@ -1252,11 +1248,7 @@ pub(crate) fn estimated_height(account: &Value) -> f32 {
         + STAT_VALUE_LINE
         + FINE_PRINT_GAP
         + FINE_PRINT_LINE
-        + if history_notice {
-            FINE_PRINT_GAP + NOTICE_LINE
-        } else {
-            0.0
-        };
+        + history_notice.map_or(0.0, history_notice_height);
     TITLEBAR_POPUP_READING_HEADER_HEIGHT
         + 2.0
         + sign_in_banner_height(&account)

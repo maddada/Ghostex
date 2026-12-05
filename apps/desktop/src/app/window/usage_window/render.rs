@@ -35,7 +35,7 @@ pub(super) struct Ink {
     pub(super) muted: Hsla,
     pub(super) dim: Hsla,
     pub(super) line: Hsla,
-    card: Hsla,
+    pub(super) card: Hsla,
     pub(super) raised: Hsla,
     selected: Hsla,
     claude: Hsla,

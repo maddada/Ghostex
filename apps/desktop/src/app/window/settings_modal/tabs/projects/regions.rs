@@ -78,7 +78,7 @@ impl ProjectsTab {
             .any(|id| should_show_section(&search.section(id), None));
         if project_matches {
             match selected {
-                None => blocks.push(PageBlock::plain(no_projects(p))),
+                None => blocks.push(PageBlock::section("noProjects", no_projects(p, cx))),
                 Some(project) => {
                     let header = self.project_header(p, projects, &project, window, cx);
                     let custom_views = values.value("customViews");
