@@ -518,6 +518,18 @@ pub fn handle_remote_thread_endpoint(
                 &text(params, "task").unwrap_or_default(),
                 &text(params, "title").unwrap_or_default(),
             )?;
+            // A thread started for a Live page puts it on the user's Being built list
+            // (coming_pages.rs), as a thread on this computer does.
+            super::coming_pages::note_thread_page(
+                db,
+                &coordinator,
+                Some(&key.0),
+                &(key.1.clone(), key.2.clone()),
+                &text(params, "task").unwrap_or_default(),
+                text(params, "page").as_deref(),
+                text(params, "pageAsk").as_deref(),
+                &text(params, "title").unwrap_or_default(),
+            );
             Ok(RemoteThreadEndpointOutput {
                 result: json!({
                     "linked": true,

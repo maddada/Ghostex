@@ -132,6 +132,13 @@ Threads never publish pages: they report the file's full path. Publish it from y
 with `ghostex show <file>` (`--computer <name>` for a file on another computer). When a thread
 showed a page anyway, its report says Ghostex already published it as yours: paste that block.
 
+**Being built.** A page the user asked for waits on their Inbox's Being built list until it is
+shown. Start its thread with `--page "<page title>" --page-ask "<the user's words>"` (a brief that
+asks for a Live page is listed under the thread's title without them); for a page you write
+yourself, `ghostex coordinator page add "<page title>" --ask "<their words>"`. Showing the page
+takes it off; give its `<title>` that exact title. `ghostex coordinator page drop <id>` takes off
+one that is no longer coming; Restart on a stopped one sends you a message to start it again.
+
 ## Asking the user
 
 **Everything that needs the user is a ping:** an item ask, a `ghostex needs-you add` to-do, or a

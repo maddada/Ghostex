@@ -19,7 +19,11 @@ USAGE
                               [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
                               [--worktree [--base-branch <branch>]]
                               [--project-id <id> | --path <folder>] [--computer <name>]
-                              [--read-only] [--chrome] [--coordinator <ref>] [--json]
+                              [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--coordinator <ref>] [--json]
+  ghostex coordinator page add "<page title>" [--ask "<the user's words>"] [--json]
+  ghostex coordinator page list [--json]
+  ghostex coordinator page drop <id> [--json]
   ghostex coordinator link <session-ref> [--task <text>] [--coordinator <ref>]
   ghostex coordinator unlink <thread-ref> [--coordinator <ref>] [--json]
   ghostex coordinator rename-self "<title>" [--json]
@@ -307,6 +311,19 @@ THREADS
   acknowledge-threads marks the coordinator's finished threads as seen, as
   opening the coordinator does: their blue dot clears, while a thread waiting
   on a question or approval keeps its dot.
+
+BEING BUILT
+  The Live pages the user asked for that are not shown yet are listed under
+  "Being built" in the coordinator's Inbox, in the user's words, so they can see
+  what is still coming. A thread's page goes on it when start-thread's brief asks
+  for a Live page (titled after the thread) or with --page "<page title>"
+  (--page-ask "<the user's words>" quotes them; without it the brief's first
+  quoted passage is used). page add puts a page you write yourself on it.
+  A page leaves the list when it is shown: a thread's ghostex show of it, or
+  yours of a page with that exact <title> or whose file its thread's report
+  names. Tell the thread the title, so the shown page matches. If its thread
+  ends before the page is done the row says Stopped, with Restart (asks you to
+  start it again on the same brief) and Drop; page drop <id> takes one off.
 
 WORK ITEMS
   A coordinator tracks each line of work as one work item, named the way the

@@ -190,6 +190,10 @@ pub fn handle_with_ids(
                 })),
             }]
         }
+        // The Inbox's Being built list: open it, close it, Drop or Restart a page (being_built.rs).
+        ActionKind::BeingBuilt => {
+            crate::extras::being_built::handle(state, &action.params, &mut next_request_id)
+        }
         ActionKind::RunNeedsYouCommand => {
             crate::extras::needs_you_command::handle_run(state, action, next_request_id())
         }
