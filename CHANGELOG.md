@@ -45,6 +45,7 @@
 - **Change Session order from the phone:** the phone's Settings > Sidebar & Sessions and its Sort & Filter menu have the same four orders, and a pick there changes it on your computers. A computer with an older Ghostex asks to be updated first.
 - **Tag filters have their own submenu:** in the Project sidebar's Sort & Filter menu, the tag rows moved from the end of the page into Show only tagged, its last row, which is ticked while a tag filters the list. The same on the phone, where Clear filter is at the bottom of Show only tagged.
 - **The repo count moved into the project's tooltip:** a project that spans several repos no longer shows "12 repos" after its name in the Project sidebar; hover its name to see it.
+- **No more "Git: not a repository" for a project made of several repos:** its tooltip leaves that line out, since the repo count already says what it is.
 
 ### 🔄 Sync
 
