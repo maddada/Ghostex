@@ -11163,7 +11163,7 @@
     {
       "key": "readChatsOutsideGhostex",
       "title": "Read chats from outside Ghostex",
-      "subtitle": "Search by Prompt, Import Sessions, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.",
+      "subtitle": "Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "agentReads",
@@ -14010,7 +14010,7 @@
     {
       "key": "sessionTagsEnabled",
       "title": "Session Tags",
-      "subtitle": "Turn Session Tags on or off: Tag As in a session's menus and hover buttons, a tag's icon on its card, Show only sessions tagged in the sidebar's menu, the All tags filter in Quick Access and the Session Tags section of Settings > Sidebar & Sessions, here and in the phone app. Off by default; Favorites keep working, and tags you set are kept.",
+      "subtitle": "Turn Session Tags on or off: Tag As in a session's menus and hover buttons, a tag's icon on its card, Show only tagged in the sidebar's Sort & Filter menu, the All tags filter in Quick Access and the Session Tags section of Settings > Sidebar & Sessions, here and in the phone app. Off by default; Favorites keep working, and tags you set are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

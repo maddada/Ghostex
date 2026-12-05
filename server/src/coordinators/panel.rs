@@ -1066,6 +1066,8 @@ fn build_remote_row(thread: &RemoteThreadRecord, now: chrono::DateTime<chrono::U
             }
         }
     }
+    // What its own computer read of the wait and the card it relays (remote_relay.rs).
+    super::decorate_remote_row(&mut row, &thread.key(), unreachable);
     if let Some(resolved_at) = &thread.resolved_at {
         row["resolvedAt"] = json!(resolved_at);
     }

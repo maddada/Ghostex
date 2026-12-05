@@ -224,11 +224,16 @@ impl GhostexGpuiApp {
                 }),
             ));
         }
+        // A new user's import card (native_sidebar/import_card.rs) under the No projects card.
+        let import_card = (!unified.has_projects)
+            .then(|| self.render_native_sidebar_import_card_for(0, appearance, cx))
+            .flatten();
         div()
             .w_full()
             .px(px(9.0 * scale))
             .py(px(8.0 * scale))
             .child(card.render(&appearance.notice_colors().scaled(scale)))
+            .children(import_card)
             .into_any_element()
     }
 }

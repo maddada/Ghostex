@@ -783,9 +783,35 @@ impl SessionRow {
     /// can fix (`needs_user_only`), which its coordinator's row shows as the red dot instead.
     ///
     /// CDXC:Coordinators 2026-12-04 DECISION:
-    /// User: "the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar". On the dots page they picked: worker rows draw no dot (QA "none"); while a worker waits on something only the user can fix (an approval, a sign-in that stopped working, every account out of usage: what still notifies, `needs_user_only`) its coordinator's row draws the red dot (QB); computer tabs, Spaces and folded headers stop counting workers (QC); the phone does the same (QD, apps/mobile/app src/contract/coordinatorTree.ts and grouping.ts). It replaces the 2026-10-24 folded stack and the 2026-11-15 team dots (issue #618, Q3275) on coordinators; a lead's linked sessions are not workers and keep their stack. The red approval dot (CDXC:SessionStatus 2026-10-27) stays on every row that is not a worker. On the built page (2026-12-05, Q477) they dropped the coordinator's red dot while its red crew badge shows, since the badge already says a thread waits for approval; the dot stays for the other waits (sign-in, used-up accounts), which leave the badge orange or neutral.
+    /// User: "the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar". On the dots page they picked: worker rows draw no dot (QA "none"); while a worker waits on something only the user can fix (an approval, a sign-in that stopped working, every account out of usage: what still notifies, `needs_user_only`) its coordinator's row draws the red dot (QB); computer tabs, Spaces and folded headers stop counting workers (QC); the phone does the same (QD, apps/mobile/app src/contract/coordinatorTree.ts and grouping.ts). It replaces the 2026-10-24 folded stack and the 2026-11-15 team dots (issue #618, Q3275) on coordinators; a lead's linked sessions are not workers and keep their stack. The red approval dot (CDXC:SessionStatus 2026-10-27) stays on every row that is not a worker. On the built page (2026-12-05, Q477) they dropped the coordinator's red dot while its red crew badge shows, since the badge already says a thread waits for approval; the dot stays for the other waits (sign-in, used-up accounts), which leave the badge orange or neutral. Of a coordinator idle for 56 minutes with a thread working, which drew no dot or a white one (2026-12-05): "this one should also show yellow dot not white one when it has workers working". So a coordinator's row draws the yellow working dot while it or any worker under it (any depth) works (`crew_working_dot`): it beats the coordinator's own idle, grey, white and done dots, while the red dot (its own, or a worker waiting on the user alone) and its own pink question still win, and a red crew badge keeps the row's own dot; worker rows still draw none, and computer tabs, Spaces and folded headers still don't count workers.
     pub fn is_worker(&self) -> bool {
         self.stays_under_coordinator()
+    }
+
+    /// A worker that counts as working for its coordinator's yellow dot (`crew_working_dot`): its
+    /// thread is working, as on the crew badge, or its agent is busy.
+    pub(crate) fn worker_is_working(&self) -> bool {
+        self.thread_state.as_deref() == Some("working") || self.activity == "working"
+    }
+
+    /// The dots a coordinator row draws in place of its own while a worker under it works
+    /// (`workers_working`) and none waits on the user (`workers_need_you`): the yellow working dot,
+    /// unless its own dot is red or pink, or it is an Autopilot supervisor, which never shows
+    /// working (CDXC:Autopilot 2026-11-26). `None` leaves the row's own dot (`is_worker`).
+    pub(crate) fn crew_working_dot(
+        &self,
+        workers_working: bool,
+        workers_need_you: bool,
+    ) -> Option<FoldedStatus> {
+        if !workers_working || workers_need_you || self.is_autopilot_supervisor {
+            return None;
+        }
+        let mut own = FoldedStatus::default();
+        own.add(self);
+        (!own.approval && !own.question).then_some(FoldedStatus {
+            working: true,
+            ..FoldedStatus::default()
+        })
     }
 
     /// Whether the row draws its own status dot: every row but a worker's (`is_worker`).

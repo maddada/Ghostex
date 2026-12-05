@@ -7,7 +7,8 @@
 //! row of type `assistant` (a compaction's summary is a `compaction` row, also billed) whose JSON
 //! `data` has `tokens` (`input` is the uncached prompt; `cache.read`, `cache.write`, `output`,
 //! `reasoning`), `model` (`id`, `providerID`), `time.created` (milliseconds) and the dollars
-//! OpenCode worked out from models.dev (`cost`, 0 for its free models). Seen on Windows with
+//! OpenCode worked out from models.dev (`cost`, 0 for its free models and for a model models.dev
+//! has no price for, so a 0 counts as no price). Seen on Windows with
 //! OpenCode 2 (2026-12-05). The database changes as a whole, so it is read again whenever it or
 //! its write-ahead log changes, only rows of the window's days.
 //! SEE-ALSO: session_chat_status_line.rs (`side_file`, `immutable_uri`: opening another program's
@@ -74,11 +75,11 @@ fn number(value: &Value, key: &str) -> u64 {
     value[key].as_u64().unwrap_or(0)
 }
 
-/// Every answer (and compaction) written since `oldest` (Unix seconds).
-pub(super) fn read(path: &std::path::Path, oldest: i64) -> io::Result<Vec<Entry>> {
+/// Another agent's SQLite database, opened read only (OpenCode's, ZCode's, Hermes').
+pub(super) fn open_read_only(path: &std::path::Path) -> io::Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     // As session_chat_antigravity_turn_error.rs does: a log without its shared-memory file would
-    // make SQLite write one next to OpenCode's database, so that read is left for later.
+    // make SQLite write one next to the agent's database, so that read is left for later.
     let open = || -> rusqlite::Result<Connection> {
         if side_file(path, "-shm").exists() {
             Connection::open_with_flags(path, flags)
@@ -89,9 +90,24 @@ pub(super) fn read(path: &std::path::Path, oldest: i64) -> io::Result<Vec<Entry>
             Connection::open_with_flags(uri, flags | OpenFlags::SQLITE_OPEN_URI)
         }
     };
-    let failed = |error: rusqlite::Error| io::Error::other(error.to_string());
     let connection = open().map_err(failed)?;
     let _ = connection.busy_timeout(Duration::from_millis(500));
+    Ok(connection)
+}
+
+pub(super) fn failed(error: rusqlite::Error) -> io::Error {
+    io::Error::other(error.to_string())
+}
+
+/// Whether a query failed only because the store has no such table (an agent version from
+/// before it), which reads as no usage rather than an unreadable store.
+pub(super) fn missing_table(error: &rusqlite::Error) -> bool {
+    error.to_string().contains("no such table")
+}
+
+/// Every answer (and compaction) written since `oldest` (Unix seconds).
+pub(super) fn read(path: &std::path::Path, oldest: i64) -> io::Result<Vec<Entry>> {
+    let connection = open_read_only(path)?;
     let mut statement = connection
         .prepare(
             "SELECT id, session_id, time_created, data FROM session_message \
@@ -150,6 +166,8 @@ fn entry(id: &str, session: String, created: i64, data: &str) -> Option<Entry> {
             .to_owned(),
         session,
         parts,
-        own_cost: record["cost"].as_f64(),
+        // OpenCode writes 0 both for its free models and for a model models.dev has no price
+        // for, so a 0 is left as no price.
+        own_cost: record["cost"].as_f64().filter(|cost| *cost > 0.0),
     })
 }

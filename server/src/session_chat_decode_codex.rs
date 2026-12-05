@@ -10,7 +10,19 @@ const CODEX_EVENT_TURN_ABORTED: &str = "turn_aborted";
 /// the command and `</system-reminder>` follow.
 pub(crate) const CODEX_COMMAND_EXIT_PREFIX: &str = "<system-reminder>Command exited with code ";
 
+/// A Codex rollout line as a chat row; a continued import's first message shows without its
+/// handover lead-in (chat_import/continued.rs).
 pub fn decode_codex_transcript_line(line: &str, fallback_id: &str) -> Option<SessionChatMessage> {
+    decode_codex_transcript_line_raw(line, fallback_id)
+        .map(crate::chat_import::continued::hide_lead_in)
+}
+
+/// [`decode_codex_transcript_line`] with the lead-in left in, for reading which history a
+/// rollout continues (session_chat_fork_stitch.rs).
+pub(crate) fn decode_codex_transcript_line_raw(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
     let record = parse_json_object(line)?;
     let payload = as_record(record.get("payload"))?;
     let timestamp = parse_timestamp(record.get("timestamp"));

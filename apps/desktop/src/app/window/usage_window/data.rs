@@ -134,7 +134,7 @@ fn agent_from(entry: &Value) -> Option<Agent> {
 pub(crate) fn agents(computers: &[Computer]) -> Vec<Agent> {
     let mut list: Vec<Agent> = Vec::new();
     for computer in computers {
-        let ComputerState::Ready(answer) = &computer.state else {
+        let Some((answer, _)) = computer.figures() else {
             continue;
         };
         let mut after: Option<usize> = None;
@@ -172,8 +172,54 @@ pub(crate) struct Computer {
     pub id: String,
     pub name: String,
     pub this_computer: bool,
-    pub platform: &'static str,
     pub state: ComputerState,
+    /// Its last counted answer for the chosen period (saved.rs), shown while it is read again.
+    pub saved: Option<Saved>,
+}
+
+/// A computer's last counted answer and when it came (epoch ms).
+#[derive(Clone, Debug)]
+pub(crate) struct Saved {
+    pub answer: Value,
+    pub at_ms: i64,
+}
+
+/// Where a computer is, as the Computers card shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// Not answered yet, or still reading its records for the first time.
+    Reading,
+    Counted,
+    Outdated,
+    Failed,
+}
+
+impl Computer {
+    pub fn phase(&self) -> Phase {
+        match &self.state {
+            ComputerState::Loading => Phase::Reading,
+            ComputerState::Ready(answer) if answer["status"] == "scanning" => Phase::Reading,
+            ComputerState::Ready(_) => Phase::Counted,
+            ComputerState::Outdated => Phase::Outdated,
+            ComputerState::Failed(_) => Phase::Failed,
+        }
+    }
+
+    /// The answer its figures come from, and whether it is the saved one: its own answer once
+    /// counted; while it is still being read, the last one saved for this period (if any).
+    ///
+    /// CDXC:AgentProviders 2026-12-05 DECISION:
+    /// User, on the Usage loading look (option C): "show last cached data while loading pls but say
+    /// it's no latest". A computer still being read adds its last saved figures (a note says they
+    /// are not the latest); grey placeholders show only when nothing is saved. One that did not
+    /// answer or needs an update adds nothing.
+    pub fn figures(&self) -> Option<(&Value, bool)> {
+        match (&self.state, self.phase()) {
+            (ComputerState::Ready(answer), Phase::Counted) => Some((answer, false)),
+            (_, Phase::Reading) => self.saved.as_ref().map(|saved| (&saved.answer, true)),
+            _ => None,
+        }
+    }
 }
 
 /// A sum of tokens by type and their cost.
@@ -284,6 +330,8 @@ pub(crate) struct View {
     pub own_prices: BTreeMap<String, Value>,
     pub list_prices: BTreeMap<String, Value>,
     pub hourly: bool,
+    /// A chosen computer still being read adds its saved figures, which are not the latest.
+    pub includes_saved: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -312,18 +360,17 @@ pub(crate) fn build(
     let answers: Vec<(&Computer, &Value)> = computers
         .iter()
         .filter(|c| chosen_computers.contains(&c.id))
-        .filter_map(|c| match &c.state {
-            ComputerState::Ready(answer) => Some((c, answer)),
-            _ => None,
+        .filter_map(|c| {
+            let (answer, saved) = c.figures()?;
+            view.includes_saved |= saved;
+            Some((c, answer))
         })
         .collect();
-    let all_answers: Vec<&Value> = computers
-        .iter()
-        .filter_map(|c| match &c.state {
-            ComputerState::Ready(answer) => Some(answer),
-            _ => None,
-        })
-        .collect();
+    // The days come from a fresh answer before a saved one, which may be from an earlier day.
+    let mut all_answers: Vec<(&Value, bool)> =
+        computers.iter().filter_map(Computer::figures).collect();
+    all_answers.sort_by_key(|(_, saved)| *saved);
+    let all_answers: Vec<&Value> = all_answers.into_iter().map(|(answer, _)| answer).collect();
     view.buckets = all_answers
         .first()
         .and_then(|a| a["buckets"].as_array())
@@ -528,6 +575,19 @@ pub(crate) fn range_label(buckets: &[String]) -> String {
         day(first)
     } else {
         format!("{} to {}", day(first), day(last))
+    }
+}
+
+/// "Saved just now", "Saved 5 min ago", "Saved 3 hours ago", "Saved 2 days ago": how old a
+/// computer's saved figures are (the phone's `savedAgo` in src/copy.ts says the same).
+pub(crate) fn saved_ago(at_ms: i64, now_ms: i64) -> String {
+    let minutes = (now_ms - at_ms).max(0) / 60_000;
+    let plural = |n: i64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match minutes {
+        0 => "Saved just now".into(),
+        1..=59 => format!("Saved {minutes} min ago"),
+        60..=2_879 => format!("Saved {} ago", plural(minutes / 60, "hour")),
+        _ => format!("Saved {} ago", plural(minutes / 1_440, "day")),
     }
 }
 

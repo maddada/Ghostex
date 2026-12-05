@@ -1190,9 +1190,9 @@ Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
 Top chrome holds tag filters, Spaces, and the sidebar's menu (More Options, the
 three-lines button at the top of the sidebar): Sort & Filter and Collapse All;
 then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
-Connect a Computer and Keep Awake (while it is switched on); then, between lines,
-Join Discord and Send Bug / Feedback; then two submenus: Tools (Import Sessions,
-Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
+Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (while it is
+switched on); then, between lines, Join Discord and Send Bug / Feedback; then two
+submenus: Tools (Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
 for Updates, Restart Ghostex and the Quit rows); and Settings as the last row
 (there is no Settings gear at the bottom of the sidebar). Add Project is
 the folder button right of Search; it is the menu's first row only while the
@@ -1272,9 +1272,11 @@ again. A project whose sessions run in its worktrees (or in a merged copy of the
 repository) counts as having sessions. The phone follows the same switch, synced
 with your computers: Hide Projects Without Sessions in its computer menu (hold
 the title), in Sort & Filter in its ⋯ menu and in its Settings > Sidebar &
-Sessions changes it on your computers too. On the same Sort & Filter page, while Session Tags is on, the tag rows sit under the heading "Show only
-sessions tagged"; when nothing matches, the list says "No sessions tagged X.
-Right-click a session > Tag As" with a Clear filter button.
+Sessions changes it on your computers too. On the same Sort & Filter page, while Session Tags is on, its last row,
+Show only tagged, opens the tag filters (Favorite, the status tags, your other
+tags and No tag); the row is ticked while one of them filters the list. When
+nothing matches, the list says "No sessions tagged X. Right-click a session >
+Tag As" with a Clear filter button.
 
 Workspaces keep different parts of your work apart, for example one per company
 you work for and a Personal one. Workspaces is an experimental built-in
@@ -1829,8 +1831,8 @@ dragging its row onto a pane's edge opens it in a new split beside that pane.
 Tagging is the Session Tags built-in extension, off by default (Settings >
 Extensions > Staff picks, `sessionTagsEnabled`); it stays on for anyone who
 already used tags. While it is off there is no Tag As, no tag prompt when
-parking or snoozing, no tag icon on a card, no Show only sessions tagged in
-the sidebar's menu, no All tags filter in Quick Access and no Session Tags
+parking or snoozing, no tag icon on a card, no Show only tagged in the
+sidebar's Sort & Filter menu, no All tags filter in Quick Access and no Session Tags
 section in Settings, on the computer and the phone; the tags you set are kept.
 Favorites keep working: a session's menu has Add to Favorites (or Remove from
 Favorites) in Tag As's place, and a favourite keeps its star.
@@ -2016,8 +2018,8 @@ first, and repeats send only turns added since the last Bring back:
   same thing, and Settings is the sidebar menu's last row
   (Cmd+, opens it too).
   The Search button at the top of the sidebar opens Quick Access > Sessions,
-  which lists past conversations from every agent CLI with resume and fork;
-  Import Sessions (Tools in the sidebar's menu) opens it on External. History in a project's menu (its ⋯ button or a
+  which lists past conversations from every agent CLI with resume and fork,
+  with the ones from outside Ghostex on its External tab. History in a project's menu (its ⋯ button or a
   right-click on the project) opens Quick Access > Sessions with that project
   selected and Closed active, ready to search sessions you closed. Enter or a
   click on a closed session brings it back and keeps Quick Access open, so you
@@ -2045,6 +2047,52 @@ first, and repeats send only turns added since the last Bring back:
   and replies there do not reach the chat app. Other chat apps, cron, empty
   sessions, Discord threads only bots wrote in, and scripted one-shot runs
   (`hermes chat -q`) are left out.
+- Import Chats brings chats from Claude Code (the CLI and the Claude desktop
+  app's Code tab) and T3 Code into the sidebar, each inside its project folder
+  as a sleeping chat with its original title and date. In the desktop app it is
+  Import Chats... in the sidebar's menu (More Options, the three-lines button):
+  one window lists each app with its new chats and the ones already in Ghostex,
+  a date range (Last 7 days, Last 30 days, All time), Skip duplicates, Active
+  folders and the projects to bring in, then imports with live progress.
+  Onboarding offers the same as its Import chats step (right after Agents, only
+  when one of those apps has chats on this computer), and while you have fewer
+  than three chats a "Bring your chats over" card under Add Project offers it
+  until you import or dismiss it. Imported chats sit in their project like any
+  other chat, with no tag. On the phone, Import from computer in the ☰ menu (after
+  Recent Projects, while a computer is picked) runs the same import on that
+  computer with these defaults (last 30 days, folders that still exist, new
+  chats only): it lists each app's new chats, imports them with live progress,
+  and asks to update Ghostex on a computer whose Ghostex has no Import Chats
+  yet; imported chats show in the phone's list like any other. Opening one resumes it
+  with the agent it was made with (`claude --resume <id>`, or `codex resume
+  <id>` for a T3 Code Codex chat), in Native chat when that is on. A chat whose
+  agent transcript is gone (a T3 Code thread whose Claude or Codex history was
+  cleaned up) shows its messages and pictures in its chat like any other and
+  continues when you send it a message: Ghostex writes the old chat as a
+  handover and hands it, with your message, to a new conversation of the same
+  agent in the same chat (same title, same place). The chat reads as one: the
+  old messages, a line "Imported from <app>. Continuing it here in Ghostex.",
+  then the new ones. Its terminal opens after that first message. Chats whose
+  project folder no longer exists are left out unless you include them, and
+  then come in as read-only history (sending to one says its folder no longer
+  exists). Only local Claude desktop app sessions are listed: cloud
+  sessions live only on Anthropic's servers, and Cowork sessions are not
+  imported. Subagent side-threads and T3 Code chats with other agents (such as
+  Cursor) are skipped. A chat is never imported twice: running the import again
+  lists only chats that are new since, and a chat already in Ghostex (one you
+  started here, or found through Quick Access) is counted as already there.
+  It reads `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`), the Claude desktop
+  app's `claude-code-sessions` folder (`~/Library/Application Support/Claude`
+  on macOS, `%APPDATA%\Claude` or the Microsoft Store app's
+  `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude` on
+  Windows, `~/.config/Claude` on Linux) and T3 Code's `~/.t3/userdata` (or
+  `T3CODE_HOME`), and changes none of them. It needs Read chats from outside
+  Ghostex on (Settings > Accounts). From a terminal, `ghostex import-chats
+  [scan]` lists what it would import, `ghostex import-chats run` imports it and
+  `ghostex import-chats progress` shows the last import; `--range 7d|30d|all`
+  (default 30d), `--source claudeCode|claudeDesktop|t3Code`, `--project
+  <folder>`, `--include-missing-folders` and `--no-skip-duplicates` (refresh
+  titles and read-only copies) narrow or widen it, and `--json` prints JSON.
 - The Sessions search also finds a chat by what was said in it: type words from
   a chat (yours or the agent's) in Quick Access > Sessions, and every open or
   closed chat whose title or messages contain all the words is listed in one
@@ -2262,6 +2310,9 @@ On the computer, Ghostex saves pasted images at up to 32 MiB; it converts BMP
 and TIFF to PNG and reduces very large pictures when needed. OpenCode reduces large
 images further when sending them to its service. If an image still cannot fit,
 the chat box shows its size and the limit.
+A picture pasted straight into Claude Code outside Ghostex (as in a chat brought
+in with Import Chats...) shows in its message the same way as one pasted in
+Ghostex: Ghostex keeps one copy of it on this computer and shows its thumbnail.
 Press Enter while a pasted, dropped or attached picture is still being saved and
 the message is sent at once: it moves into the chat with a loading tile where the
 picture will be, and goes to the agent the moment the picture is in. When saving
@@ -4068,8 +4119,8 @@ copy they have), and hides your Claude and Codex
 accounts (Cursor, Copilot and Antigravity stay); the rest of Ghostex keeps working, and Allow
 on the same row turns them back on. Until you choose, Ghostex reads them as
 before. **Read chats from outside
-Ghostex** (on by default) lets Search by Prompt, Import Sessions (Quick Access >
-Sessions > External), session search and the Last 30 days chart also use the
+Ghostex** (on by default) lets Search by Prompt, Import Chats, Quick Access >
+Sessions > External, session search and the Last 30 days chart also use the
 chats you had outside Ghostex. Turned off, they use only chats started in
 Ghostex, and chats imported earlier are hidden. Both reach your other computers
 on this version, even with Settings > Sync off, and both keep your choice when you reset all
@@ -5236,15 +5287,12 @@ version of the Projects features in Cursor and Claude Code.
   coordinator.
 - **Threads in the Project sidebar**: a coordinator's row shows the coordinator crown (a three-point outline) in
   place of its agent's logo (Ghostex AI and department leads keep their filled crown), and a crew icon
-  with one number: how many sessions under it (its threads' threads too) are
-  stuck waiting for your approval; when none, how many of its threads are
-  waiting on you; when none are waiting, how many are working; when neither,
-  how many threads it lists. The icon and number are red when the number counts
-  sessions waiting for approval, light blue when it counts threads waiting on
-  you, orange when it counts working threads, and grey otherwise. Point at the
+  with one number: in red, how many sessions under it (its threads' threads too)
+  are stuck waiting for your approval; when none, in orange, how many of its
+  threads are working. When neither, the crew icon is hidden. Point at the
   crown or the crew icon for a tooltip that says what they mean. The crown shows
   even with **Card details: agent icon** (`hideSessionAgentIconUntilHover`) on. Its
-  threads sit indented right under it with their own status dots: the ones
+  threads sit indented right under it, without status dots of their own: the ones
   working, waiting, or active in the last 2 hours. Older threads wait behind an
   "N older threads" row at the end, which lists them all (and "Hide older
   threads" tucks them away again; both remembered across restarts). A thread
@@ -5254,15 +5302,13 @@ version of the Projects features in Cursor and Claude Code.
   that replaces the crown when you hover the coordinator folds its threads away
   and back (folding it while one of its threads is the open chat switches that
   window to the coordinator's chat), and a folded coordinator keeps its number
-  and colour. While its
-  threads are folded, the coordinator's row shows their status dots (with its
-  own) overlapping in place of its time, like a computer tile's dots, so a thread
-  that is working, finished or asking something is never hidden (a thread
-  waiting for your approval is the red dot, one waiting on you for anything
-  else is the pink dot). Opening an
-  coordinator marks its finished threads as seen, so their blue dots clear
-  (a thread waiting on a question or approval keeps its dot); otherwise opening
-  its chat leaves the fold and the older threads as you set them; opening one of its threads
+  and colour. Folded or not, the coordinator's row speaks for its threads: it
+  shows the yellow working dot while any thread under it is working, even when
+  the coordinator itself is idle, and the red dot while a thread waits on you for
+  something only you can do, such as a sign-in (a thread waiting for your
+  approval turns the number red instead). The coordinator's own red dot or
+  question still shows over the yellow one. Opening the coordinator's chat
+  leaves the fold and the older threads as you set them; opening one of its threads
   unfolds the coordinator so the thread shows. A thread always shows right
   under its coordinator, whichever project, worktree or session group it runs
   in: it has no Park, Pin or Snooze (in its menu, its hover buttons or by
@@ -5382,9 +5428,10 @@ version of the Projects features in Cursor and Claude Code.
   Connectors card waits 30 minutes, an Executor one 14) or moved on (the thread stopped asking).
   A click on a card that changed in the meantime is refused and the card shows
   the current one. An OMP approval that only shows in its terminal has Open
-  terminal, which opens that thread's terminal, where you answer it. Threads on
-  another computer are answered in that thread; an agent that exited is
-  restarted by the coordinator. An older
+  terminal, which opens that thread's terminal, where you answer it. A thread
+  on another computer gets the same cards and your answer goes back to it there
+  (when that computer runs an older Ghostex, answer it in the thread); an agent
+  that exited is restarted by the coordinator. An older
   phone app or Ghostex shows only the approval cards there until it is updated.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
@@ -5593,7 +5640,9 @@ version of the Projects features in Cursor and Claude Code.
   after its title in reports, and reports back like any thread. A thread there
   that shows no new output for 8 minutes is nudged and reported to its
   coordinator like a thread on this computer, and one whose turn ended without
-  that computer saying so is reported finished from its transcript. While the
+  that computer saying so is reported finished from its transcript. Its
+  approvals, usage limits, sign-ins and screen questions show their cards in the
+  coordinator's chat like a thread here. While the
   computer is not connected, its reports wait; you can still mark it done. From a terminal: `ghostex
   coordinator start-thread --computer <name> --title "<title>" --task "<task>"
   [--project-id <id>]`.
@@ -9233,8 +9282,13 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   default); the same opens and closes it, and so do Escape, another page from the
   rail, showing the sidebar or opening a session. Pick Limits, Cost or Tokens at the top, and for
   Cost and Tokens, Today (by hour), 7, 30 or 90 days on the left (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
-  the public API prices, also on a subscription. It shows the total and sessions,
-  a row per agent and per computer, a line per agent on the chart (hover for each
+  the public API prices, also on a subscription. The Computers card at the top
+  shows each computer's figure as it is counted ("1 of 3 computers counted"),
+  with Update for a computer whose Ghostex is too old and Try again for one that
+  didn't answer, and folds away once every computer is counted. While a computer
+  is still being read, its figures from last time show with a note that they
+  aren't the latest yet. Below it are the total and sessions,
+  a row per agent, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
   breakdown by model, day or computer; click a model for its card (cost, tokens,
   price per million tokens, cache hit). A model the public price list lacks shows
@@ -9245,14 +9299,18 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
   Usage opens, and the hub's accounts show under Limits. Usage counts the
   records each agent keeps on each computer, nothing else: Claude, Codex,
-  Antigravity, OpenCode, Grok Build, OpenClaude, Pi and OMP, each listed once a
+  Antigravity, OpenCode, Grok Build, OpenClaude, Pi, OMP, Kimi Code, Command Code,
+  CodeBuddy, DeepSeek Harness, ZCode, Hermes and Empryo, each listed once a
   computer has its records. Cost is the public API price for every agent; for a
   model with no public price, the cost the agent recorded itself is used (Grok
-  Build, OpenCode, Pi and OMP record one), and a model with neither shows as Unpriced. A computer
-  with an older Ghostex says to update it. On the phone, the Usage button in the
+  Build, OpenCode, Pi, OMP, Command Code, Hermes and Empryo record one; a recorded
+  cost of 0 counts as $0 only for a local model Empryo runs, such as LM Studio or
+  Ollama, since the other agents also write 0 when they have no price), and a model
+  with neither shows as Unpriced. ZCode and Hermes delete old records themselves, so their older
+  days count only from what Ghostex read while it was running. On the phone, the Usage button in the
   bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
-  every paired computer together. Press and drag on the chart to read a day, and
+  every paired computer together, with the same Computers card. Press and drag on the chart to read a day, and
   tap a model to see its details and set its price. Each pane opens on the tab
   it showed last, and on Limits the first time.
 - An extension you install from Settings > Extensions opens where it says on its card. A view

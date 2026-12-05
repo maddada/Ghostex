@@ -424,6 +424,11 @@ pub(crate) fn gpui_validate_local_workspace_attach_metadata(
 /// `restoreBlocked.reason`), with the folder in `missing_folder`.
 pub(crate) const RESTORE_BLOCKED_MISSING_FOLDER: &str = "missingCwd";
 
+/// The code of an attach gxserver refused because the session is an imported chat whose agent
+/// history is gone: it gets a terminal once its first message hands it over
+/// (server/src/chat_import/continued.rs).
+pub(crate) const RESTORE_BLOCKED_READ_ONLY_IMPORT: &str = "readOnlyImport";
+
 /// `gpui_validate_local_workspace_attach_not_restore_blocked` keeping the folder gxserver could
 /// not find, so the app can name it and offer the missing project folder dialog.
 fn gpui_attach_refused_for_missing_folder(
@@ -438,7 +443,11 @@ fn gpui_attach_refused_for_missing_folder(
         .map(str::trim)
         .filter(|folder| !folder.is_empty())
         .map(str::to_string);
+    let reason = blocked.get("reason").and_then(serde_json::Value::as_str);
     let message = match &folder {
+        _ if reason == Some(RESTORE_BLOCKED_READ_ONLY_IMPORT) => {
+            "This imported chat continues here once you send it a message in its chat.".to_string()
+        }
         Some(folder) => format!(
             "Session restore is blocked because its working directory is unavailable: {folder}"
         ),
@@ -447,13 +456,7 @@ fn gpui_attach_refused_for_missing_folder(
         }
     };
     Err(GpuiGxserverRpcError {
-        code: Some(
-            blocked
-                .get("reason")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(RESTORE_BLOCKED_MISSING_FOLDER)
-                .to_string(),
-        ),
+        code: Some(reason.unwrap_or(RESTORE_BLOCKED_MISSING_FOLDER).to_string()),
         message,
         missing_folder: folder,
     })
@@ -462,7 +465,13 @@ fn gpui_attach_refused_for_missing_folder(
 pub(crate) fn gpui_validate_local_workspace_attach_not_restore_blocked(
     attach: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
-    if attach.get("restoreBlocked").is_some() {
+    if let Some(blocked) = attach.get("restoreBlocked") {
+        if blocked["reason"] == RESTORE_BLOCKED_READ_ONLY_IMPORT {
+            return Err(
+                "This imported chat continues here once you send it a message in its chat."
+                    .to_string(),
+            );
+        }
         return Err(
             "Session restore is blocked because its working directory is unavailable.".to_string(),
         );

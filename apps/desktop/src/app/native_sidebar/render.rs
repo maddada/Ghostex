@@ -472,6 +472,29 @@ impl GhostexGpuiApp {
                                             },
                                         ),
                                     )
+                                    // A new user's import card under their first projects
+                                    // (an empty list has it under Add Project, empty.rs).
+                                    .when(
+                                        list_classic
+                                            && !content.bots_mode
+                                            && !content.order.is_empty(),
+                                        |column| {
+                                            column.children(
+                                                self.render_native_sidebar_import_card(
+                                                    &content,
+                                                    &appearance,
+                                                    cx,
+                                                )
+                                                .map(|card| {
+                                                    div()
+                                                        .pl(px(18.0 * appearance.scale))
+                                                        .mr(px(5.0 * appearance.scale))
+                                                        .mb(px(8.0 * appearance.scale))
+                                                        .child(card)
+                                                }),
+                                            )
+                                        },
+                                    )
                                     // The Unified list's cards drag only onto the panes: there
                                     // the zone would move a session into the classic list's last
                                     // project.

@@ -227,7 +227,7 @@ pub(super) fn card_fill(appearance: &SidebarAppearance) -> Hsla {
     }
 }
 
-fn card_button(
+pub(super) fn card_button(
     id: &'static str,
     label: &'static str,
     icon: Option<&'static str>,

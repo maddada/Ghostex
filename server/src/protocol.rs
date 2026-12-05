@@ -620,6 +620,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/unlinkCoordinatorThread"
         | "/api/setCoordinatorThreadResolved"
         | "/api/renameCoordinatorThread"
+        // A thread's card and wait, for its coordinator on another computer (coordinators/
+        // remote_relay.rs): ids, bounded card text and the saved accounts' names.
+        | "/api/readRemoteThreadWait"
         | "/api/sendCoordinatorThreadNote"
         | "/api/coordinatorThreadTitleReminder"
         | "/api/checkAgentSessionWrite"
@@ -1049,6 +1052,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Accounts screen shows per computer (agent_data_access.rs); it changes them with
         // `updateSettingsPatch`.
         "/api/readAgentDataAccess" => remote_allowed(path),
+        // Import Chats (chat_import/mod.rs): the import screen's counts, the import job and its
+        // progress, for any of the user's devices.
+        "/api/scanImportableChats" | "/api/startChatImport" | "/api/readChatImportProgress" => {
+            remote_allowed(path)
+        }
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),

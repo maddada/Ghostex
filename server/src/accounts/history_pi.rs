@@ -84,7 +84,8 @@ pub(super) fn observe(line: &[u8], file: &str) -> Option<Entry> {
         model: message["model"].as_str().unwrap_or_default().to_owned(),
         session: conversation(file),
         parts,
-        own_cost: usage["cost"]["total"].as_f64(),
+        // Pi writes 0 for a model missing from its price list, so a 0 is no price, not free.
+        own_cost: usage["cost"]["total"].as_f64().filter(|cost| *cost > 0.0),
     })
 }
 

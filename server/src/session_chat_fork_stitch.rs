@@ -114,6 +114,9 @@ pub struct SessionChatForkLineage {
     /// hop 1 = immediate predecessor, hop 2 = its predecessor, and so on.
     pub ancestors: Vec<SessionChatForkAncestor>,
     history: Vec<SessionChatForkHistory>,
+    /// Set for a continued import (chat_import/continued.rs): the quiet line its divider shows
+    /// instead of the fork wording. Such a chat is not a fork, so it reports no `forkInfo`.
+    imported_line: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,6 +159,9 @@ impl SessionChatForkLineage {
     }
 
     pub fn fork_info(&self) -> Option<SessionChatForkInfo> {
+        if self.imported_line.is_some() {
+            return None;
+        }
         Some(SessionChatForkInfo {
             forked_from_id: self.forked_from_id.clone()?,
             ancestor_ids: self
@@ -255,6 +261,7 @@ fn resolve_codex_fork_lineage(rollout_path: &Path) -> Option<SessionChatForkLine
         forked_from_id: meta.forked_from_id.clone(),
         ancestors: Vec::new(),
         history: Vec::new(),
+        imported_line: None,
     };
     if meta.forked_from_id.is_none() && meta.history_base.is_none() {
         return Some(lineage);
@@ -446,6 +453,88 @@ pub fn codex_transcript_has_fork_ancestor(
         .is_some_and(|lineage| !lineage.history.is_empty() || lineage.forked_from_id.is_some())
 }
 
+/*
+CDXC:ChatImport 2026-12-05: a continued import (chat_import/continued.rs) reads as one chat: the
+imported history sits above the new conversation, as one more hop of the same stitched read a
+Codex fork uses, with its own divider line. The new transcript names the history itself (its first
+message links the handover), so this needs no session row and works for every reader. The answer
+is cached once the transcript's first message is known; until then (a chat with no message yet) it
+is looked up again on the next read.
+*/
+/// Head budget for finding a transcript's first message.
+const IMPORTED_LINEAGE_HEAD_BYTES: u64 = 64 * 1024;
+
+fn imported_lineage_cache() -> &'static Mutex<HashMap<PathBuf, Option<SessionChatForkLineage>>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<SessionChatForkLineage>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The imported history a Claude Code or Codex transcript continues, as a one-hop lineage.
+fn imported_lineage(
+    agent: SessionChatTranscriptAgent,
+    file_path: &Path,
+) -> Option<SessionChatForkLineage> {
+    let decode: fn(&str, &str) -> Option<SessionChatMessage> = match agent {
+        SessionChatTranscriptAgent::Claude => {
+            crate::session_chat_decode_claude::decode_claude_transcript_line_raw
+        }
+        SessionChatTranscriptAgent::Codex => {
+            crate::session_chat_decode_codex::decode_codex_transcript_line_raw
+        }
+        _ => return None,
+    };
+    if let Ok(cache) = imported_lineage_cache().lock() {
+        if let Some(cached) = cache.get(file_path) {
+            return cached.clone();
+        }
+    }
+    let head = read_transcript_head_complete_lines(file_path, IMPORTED_LINEAGE_HEAD_BYTES)?;
+    let first_user = head
+        .lines()
+        .filter_map(|line| decode(line, ""))
+        .find(|message| message.role == SessionChatRole::User)?;
+    let lineage = crate::chat_import::continued::first_text(&first_user)
+        .and_then(crate::chat_import::continued::continued_history)
+        .and_then(|(history, line)| {
+            let end_offset = fs::metadata(&history).ok()?.len();
+            let stem = file_path.file_stem()?.to_string_lossy().into_owned();
+            let ancestor = SessionChatForkAncestor {
+                session_id: format!("imported-{stem}-history"),
+                path: Some(history),
+                forked_from_id: None,
+            };
+            Some(SessionChatForkLineage {
+                session_id: format!("imported-{stem}"),
+                forked_from_id: Some(ancestor.session_id.clone()),
+                ancestors: vec![ancestor.clone()],
+                history: vec![SessionChatForkHistory {
+                    ancestor,
+                    end_offset,
+                }],
+                imported_line: Some(line),
+            })
+        });
+    if let Ok(mut cache) = imported_lineage_cache().lock() {
+        if cache.len() >= FORK_LINEAGE_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(file_path.to_path_buf(), lineage.clone());
+    }
+    lineage
+}
+
+/// The history a transcript's read continues into above its own first record: a Codex fork's
+/// ancestors or a continued import's history.
+fn stitched_lineage(
+    agent: SessionChatTranscriptAgent,
+    file_path: &Path,
+) -> Option<SessionChatForkLineage> {
+    codex_fork_lineage(agent, file_path)
+        .filter(|lineage| !lineage.history.is_empty() || lineage.forked_from_id.is_some())
+        .or_else(|| imported_lineage(agent, file_path))
+}
+
 /// CDXC:SessionFork 2026-09-11 WHY:
 /// An authoritative stream snapshot replaces the client's seed read, so publishing only an empty child rollout erased the inherited chat until the next prompt triggered a read.
 /// Use the same bounded history and pagination cursor as reads, while leaving the live follower's child-file offset and lifecycle untouched.
@@ -455,7 +544,7 @@ pub(crate) fn stitch_session_chat_snapshot(
     limit: usize,
     tail: &mut SessionChatTailFileResult,
 ) -> std::io::Result<()> {
-    if tail.has_more || !codex_transcript_has_fork_ancestor(agent, file_path) {
+    if tail.has_more || stitched_lineage(agent, file_path).is_none() {
         return Ok(());
     }
     let stitched =
@@ -526,6 +615,7 @@ fn fork_boundary_timestamp_ms(
 fn fork_boundary_message(
     session_id: &str,
     ancestor_available: bool,
+    imported_line: Option<&str>,
     timestamp: Option<i64>,
 ) -> SessionChatMessage {
     SessionChatMessage {
@@ -534,7 +624,9 @@ fn fork_boundary_message(
         id: format!("{FORK_BOUNDARY_MESSAGE_ID_PREFIX}{session_id}"),
         role: SessionChatRole::System,
         blocks: vec![SessionChatBlock::Text {
-            text: if ancestor_available {
+            text: if let Some(line) = imported_line {
+                line.to_string()
+            } else if ancestor_available {
                 FORK_BOUNDARY_TEXT_SHARED.to_string()
             } else {
                 FORK_BOUNDARY_TEXT_UNAVAILABLE.to_string()
@@ -591,9 +683,7 @@ pub fn read_session_chat_tail_page_stitched(
     if limit == 0 {
         return unstitched(agent, file_path, limit, before_offset);
     }
-    let Some(lineage) = codex_fork_lineage(agent, file_path)
-        .filter(|lineage| !lineage.history.is_empty() || lineage.forked_from_id.is_some())
-    else {
+    let Some(lineage) = stitched_lineage(agent, file_path) else {
         return unstitched(agent, file_path, limit, before_offset);
     };
     let fork_info = lineage.fork_info();
@@ -690,6 +780,7 @@ pub fn read_session_chat_tail_page_stitched(
                 fork_boundary_message(
                     &boundary_session_id,
                     ancestor_path_exists,
+                    lineage.imported_line.as_deref(),
                     boundary_timestamp,
                 ),
             );

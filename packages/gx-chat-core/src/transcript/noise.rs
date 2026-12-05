@@ -942,13 +942,26 @@ pub fn is_setting_status(message: &ChatMessage) -> bool {
 }
 
 /// A row after a turn's reply that belongs between turns rather than in the turn's work: a
-/// compaction, a model or effort change, a forked chat's "Forked from" line, or what Autopilot
-/// did.
+/// compaction, a model or effort change, a forked chat's "Forked from" line, what Autopilot did,
+/// or the line where an imported chat goes on in Ghostex.
 pub fn is_turn_seam(message: &ChatMessage) -> bool {
     is_compaction_record(message)
         || is_setting_status(message)
         || crate::transcript::forked_from::is_forked_from_row(message)
         || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
+        || is_imported_continuation_row(message)
+}
+
+/// The id gxserver gives the line between an imported chat's history and what was said in
+/// Ghostex (server/src/session_chat_fork_stitch.rs `imported_lineage`).
+const IMPORTED_CONTINUATION_ID_PREFIX: &str = "fork-boundary:imported-";
+
+/// CDXC:ChatImport 2026-12-05: the quiet line ("Imported from T3 Code. Continuing it here in
+/// Ghostex.") sits right after the imported chat's last reply, so as a plain system row it folded
+/// into that turn's "Worked for" and no one saw it. It stands between the turns instead, on the
+/// computer and the phone (whose chat core ships in its update).
+fn is_imported_continuation_row(message: &ChatMessage) -> bool {
+    message.role == ChatRole::System && message.id.starts_with(IMPORTED_CONTINUATION_ID_PREFIX)
 }
 
 /// Whether a row of `role` can be a marker, a status or a hidden row at all

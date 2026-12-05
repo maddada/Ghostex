@@ -309,7 +309,7 @@ impl GpuiOnboardingWindow {
         } else {
             return false;
         };
-        if self.panel != 2 {
+        if self.panel != PREFERENCES_PANEL {
             return false;
         }
         let delta = if right { 1.0 } else { -1.0 };
@@ -452,7 +452,17 @@ impl GpuiOnboardingWindow {
         let shown_preset = self.experience_shown();
 
         let mut out = Vec::new();
-        out.push(eyebrow(s, 486.0, 108.0, Some(700.0), "Step 2 · Preferences").into_any_element());
+        let step = self.step_number(PREFERENCES_PANEL);
+        out.push(
+            eyebrow(
+                s,
+                486.0,
+                108.0,
+                Some(700.0),
+                &format!("Step {step} · Preferences"),
+            )
+            .into_any_element(),
+        );
         out.push(
             heading(
                 s,
@@ -608,7 +618,7 @@ impl GpuiOnboardingWindow {
                 .into_any_element(),
         );
         out.push(
-            foot_actions(s, 2)
+            foot_actions(s, PREFERENCES_PANEL)
                 .child(self.control(
                     s,
                     cta(
@@ -627,7 +637,7 @@ impl GpuiOnboardingWindow {
                     |this, _, cx| {
                         this.keep_experience(cx);
                         this.persist_analytics_choice(cx);
-                        this.go(3, cx);
+                        this.go(START_PANEL, cx);
                     },
                 ))
                 .into_any_element(),
