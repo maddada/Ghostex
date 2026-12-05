@@ -206,13 +206,43 @@ fn configured_variant(model: &Value) -> Option<&str> {
         })
 }
 
+/// A Terminal-based default can take the place of an automatic coordinator catalog pick.
+pub(crate) fn terminal_launch_default(
+    settings: &Map<String, Value>,
+) -> Option<crate::agent_model_pins::ModelPin> {
+    let native = crate::acp::agent_acp_setting(settings, "opencode")
+        .unwrap_or_else(|| crate::acp::agent_acp_enabled_in_shared_settings("opencode"));
+    if native {
+        return None;
+    }
+    crate::agent_model_pins::resolve_launch_default("opencode", Some(settings))
+}
+
+/// Queues the startup model for a newly created chat before the caller submits its first prompt.
+/// Use the create's connection so a board worker and its queue entry commit with the bead link.
+pub(crate) fn queue_start_model(
+    db: &rusqlite::Connection,
+    project: &Value,
+    session: &Value,
+) -> bool {
+    let (Some(project_id), Some(session_id), Some(line)) = (
+        session["projectId"].as_str(),
+        session["sessionId"].as_str(),
+        start_model_line(project, session),
+    ) else {
+        return false;
+    };
+    crate::session_chat_queue::enqueue_session_chat_prompt(db, project_id, session_id, &line, true)
+        .is_ok()
+}
+
 /// The `/model provider/model [variant]` line a new Terminal-based OpenCode chat started on its
 /// default (Settings > Agents, else the last pick for new chats) gets ahead of its first message.
 /// OpenCode's terminal app has no launch model option, so the line sets the model for that chat
 /// only through OpenCode's service (`Client::send`), as a coordinator's thread's does. A Native
 /// chat hands the model to its host instead, and a chat started on OpenCode's own default (no
 /// model in its marker) gets nothing.
-pub(crate) fn start_model_line(project: &Value, session: &Value) -> Option<String> {
+fn start_model_line(project: &Value, session: &Value) -> Option<String> {
     if crate::agents::session_agent_family_id(project, session).as_deref() != Some("opencode")
         || session
             .pointer(&format!(
