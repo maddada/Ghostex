@@ -63,6 +63,8 @@ pub(crate) fn skeleton_pulse() -> (Duration, f32) {
 enum WebMenuRow {
     Item {
         label: SharedString,
+        /// The dimmed second line (`GpuiContextMenu::subtitle`).
+        subtitle: Option<SharedString>,
         icon: Option<&'static str>,
         checked: bool,
         disabled: bool,
@@ -105,6 +107,7 @@ impl GpuiContextMenu {
     ) -> Self {
         self.rows.push(WebMenuRow::Item {
             label: label.into(),
+            subtitle: None,
             icon,
             checked,
             disabled,
@@ -137,6 +140,26 @@ impl GpuiContextMenu {
         action: Box<dyn Action>,
     ) -> Self {
         self.row(label, Some(icon), false, disabled, action)
+    }
+
+    /// The board's Start work arrow menu: an icon and a tick on the project's default.
+    pub(crate) fn menu_with_icon_and_check(
+        self,
+        label: impl Into<SharedString>,
+        icon: &'static str,
+        checked: bool,
+        disabled: bool,
+        action: Box<dyn Action>,
+    ) -> Self {
+        self.row(label, Some(icon), checked, disabled, action)
+    }
+
+    /// The desktop's dimmed second line under the row just added, cut with an ellipsis.
+    pub(crate) fn subtitle(mut self, text: impl Into<SharedString>) -> Self {
+        if let Some(WebMenuRow::Item { subtitle, .. }) = self.rows.last_mut() {
+            *subtitle = Some(text.into()).filter(|text| !text.is_empty());
+        }
+        self
     }
 
     pub(crate) fn separator(mut self) -> Self {
@@ -180,9 +203,28 @@ impl GpuiContextMenu {
         while matches!(self.rows.last(), Some(WebMenuRow::Separator)) {
             self.rows.pop();
         }
+        // A button near the window's bottom (the ticket panel's Start work arrow) opens its menu
+        // above it, as the desktop's menus do, instead of under the edge.
+        let height = px(self
+            .rows
+            .iter()
+            .map(|row| match row {
+                WebMenuRow::Item { subtitle, .. } if subtitle.is_some() => 42.0,
+                WebMenuRow::Item { .. } => 28.0,
+                WebMenuRow::Separator => 9.0,
+            })
+            .sum::<f32>()
+            + 14.0);
+        let window_height = window.viewport_size().height;
         let state = state
             .filter(|_| !self.rows.is_empty())
             .map(|state| WebMenuState {
+                position: match state.trigger {
+                    Some(trigger) if state.position.y + height > window_height => {
+                        point(trigger.left(), trigger.top() - px(4.0) - height)
+                    }
+                    _ => state.position,
+                },
                 rows: self.rows,
                 ..state
             });
@@ -351,13 +393,14 @@ impl GhostexGpuiApp {
                 }
                 WebMenuRow::Item {
                     label,
+                    subtitle,
                     icon,
                     checked,
                     disabled,
                     action,
                 } => div()
                     .id(ElementId::Name(format!("kanban-web-menu-{index}").into()))
-                    .h(px(28.0))
+                    .h(px(if subtitle.is_some() { 42.0 } else { 28.0 }))
                     .px(px(10.0))
                     .flex()
                     .items_center()
@@ -372,7 +415,22 @@ impl GhostexGpuiApp {
                     .when_some(icon, |this, icon| {
                         this.child(titlebar_svg_icon(icon, 14.0, p.muted))
                     })
-                    .child(div().flex_1().truncate().child(label))
+                    .child(match subtitle {
+                        None => div().flex_1().truncate().child(label),
+                        Some(subtitle) => div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child(label))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(p.muted)
+                                    .child(subtitle),
+                            ),
+                    })
                     .when(checked, |this| {
                         this.child(titlebar_svg_icon("titlebar/check.svg", 14.0, p.muted))
                     })
@@ -396,7 +454,9 @@ impl GhostexGpuiApp {
                         .flex()
                         .flex_col()
                         .rounded(px(8.0))
-                        .bg(p.panel)
+                        // The menus' own opaque fill: the board's glass panel colour let the
+                        // controls under the menu show through its rows.
+                        .bg(crate::app::helpers::titlebar_popup_menu_background())
                         .border_1()
                         .border_color(p.border_strong)
                         .font_family(p.font.clone())

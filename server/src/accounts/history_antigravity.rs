@@ -83,6 +83,7 @@ pub(super) fn observe(line: &[u8], file: &str) -> Option<Entry> {
         model: record["model"].as_str().unwrap_or_default().to_owned(),
         session,
         parts,
+        own_cost: None,
     })
 }
 

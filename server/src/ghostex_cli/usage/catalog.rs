@@ -274,8 +274,8 @@ pub fn usage() -> String {
             "How to work a Project Board bead with bd: link this session first, swimlanes, review beads",
         ),
         format_help_command(
-            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--json]",
-            "Dispatch a Project Board bead: reuse its usable linked session or create the worker",
+            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--coordinator] [--json]",
+            "Dispatch a Project Board bead: reuse its usable linked session or create a new session; --coordinator sends it to the project's main coordinator instead (needs --project-id or --project-path), and its card moves to In Progress once the coordinator's session links to it",
         ),
         format_help_command(
             "board associate <bead-id> [--session-id id]",

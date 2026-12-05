@@ -627,6 +627,7 @@ async fn finish(
                 let _ = super::continuation::start(&state, &repo, &row, source);
             }
             let _ = endpoint::publish(&state, &repo, &row);
+            super::usage_warning::refresh_now(&state);
         }
         Err(error) => {
             log(
@@ -645,6 +646,9 @@ async fn finish(
                 row
             };
             fail(&state, &repo, &row, &error.message, source);
+            if runs_on_selected_login {
+                super::usage_warning::refresh_now(&state);
+            }
         }
     }
 }

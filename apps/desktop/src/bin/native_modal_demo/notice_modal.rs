@@ -3,7 +3,7 @@
 //! `approval-presence` (Settings > Security's switch on), `approval-pairing` (a computer joining,
 //! "Let m7-arch connect to M7-Desktop?"), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
 //! `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
-//! `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
+//! `file-too-big`, `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
 //! (three waiting: "1 of 3"), `copied` (Copy details just pressed). Every click is printed and the
 //! queue moves on, as in the app.
@@ -173,6 +173,16 @@ fn case(state: &str) -> NoticeModalItem {
             "Lazygit needs lazygit",
             "Lazygit opens the lazygit command in a terminal, and this computer does not have it. Install it with Homebrew below, then open Lazygit again.",
             Some("Install with Homebrew"),
+            None,
+        ),
+        // A chat file on another computer over Files' 2 MB limit (remote_files.rs
+        // `report_remote_chat_file_too_large`).
+        "file-too-big" => item(
+            "file-too-big",
+            Warning,
+            "File too big for Files",
+            "This file is over 2 MB. Open it in VS Code instead.",
+            Some("Open in VS Code"),
             None,
         ),
         "remote-copy-path" => item(

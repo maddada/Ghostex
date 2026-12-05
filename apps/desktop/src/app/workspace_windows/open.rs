@@ -352,6 +352,10 @@ pub(crate) fn open_workspace_window(
             #[cfg(target_os = "linux")]
             crate::app::helpers::follow_window_minimize_place(window, cx);
             cx.observe_window_activation(window, |app, window, cx| {
+                if window.is_window_active() {
+                    // Scrollbars' System choice follows a system setting changed while away.
+                    crate::app::scrollbar_system::refresh_system_scrollbars(cx);
+                }
                 if !window.is_window_active() {
                     app.voice_agent_window_deactivated(cx);
                     app.dictate_hotkey_window_deactivated(window, cx);

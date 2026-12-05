@@ -103,6 +103,7 @@ fn cached_panel(
     lead: bool,
     previous: Option<&CachedPanel>,
 ) -> CachedPanel {
+    let (approvals, relayed_waits) = split_relayed_waits(approvals);
     threads.sort_by(|left, right| {
         panel_rank(left).cmp(&panel_rank(right)).then_with(|| {
             right["activeAt"]
@@ -120,6 +121,7 @@ fn cached_panel(
             && previous.summary["board"] == board
             && previous.summary["work"] == work
             && previous.summary["approvals"] == approvals
+            && previous.summary["relayedWaits"] == relayed_waits
             && (previous.summary.get("lead") == Some(&Value::Bool(true))) == lead
     }) {
         return CachedPanel {
@@ -151,6 +153,10 @@ fn cached_panel(
         "work": work,
         // The thread approval cards its chat relays, open and recently ended (relay.rs).
         "approvals": approvals,
+        // The other screens a thread waits on, relayed since 2026-12-05 (account, signIn, dialog,
+        // screen): apart from `approvals` so a chat core from before them, which draws an unknown
+        // kind as a Permission card with no buttons, never sees them (`split_relayed_waits`).
+        "relayedWaits": relayed_waits,
         // The How to use pill was removed; clients from before it went hide it on this.
         "introHidden": true,
     });
@@ -165,6 +171,26 @@ fn cached_panel(
         summary_digest,
         threads,
     }
+}
+
+/*
+CDXC:Coordinators 2026-12-05 WHY:
+Phones from 11.2.1 to 12.6.0 and every desktop or web chat core from before the screen waits were relayed read `approvals` alone and draw any kind they don't know as a "Permission" card with no buttons, which also took the place of the Needs you row's Open. Those phones get no over-the-air update from main (11.2.1 to 11.4.0 never will), so the new kinds ride in their own field (`relayedWaits`) that only a core that can answer them reads, and an older client keeps today's cards and its Open button.
+SEE-ALSO: packages/gx-chat-core/src/extras/relayed_approvals.rs (`relayed_cards`).
+*/
+/// Splits the relayed cards `track_approvals` gave into the kinds every client knows (Connectors,
+/// permission, folder trust) and the screen waits relayed since 2026-12-05.
+fn split_relayed_waits(cards: Value) -> (Value, Value) {
+    let (known, waits): (Vec<Value>, Vec<Value>) = match cards {
+        Value::Array(cards) => cards.into_iter().partition(|card| {
+            matches!(
+                card["kind"].as_str(),
+                Some("connector" | "permission" | "trust")
+            )
+        }),
+        _ => (Vec::new(), Vec::new()),
+    };
+    (Value::Array(known), Value::Array(waits))
 }
 
 /// The dedupe digest of a coordinator's thread list as a chat frame carries it, when it is the
@@ -730,7 +756,11 @@ fn build_row(
     }
     if state == ThreadState::Waiting && session.is_some_and(thread_needs_user_approval) {
         row["needsApproval"] = json!(true);
-        // The card the coordinator's chat relays; `track_approvals` takes it off the row.
+    }
+    // The card the coordinator's chat relays, for an approval and for every other screen the
+    // thread waits on (CDXC:Coordinators 2026-12-05 in relay.rs); `track_approvals` takes it off
+    // the row.
+    if state == ThreadState::Waiting {
         if let Some(card) = session.and_then(super::relay::relay_card) {
             row["relay"] = card;
         }
@@ -971,6 +1001,8 @@ fn build_remote_row(thread: &RemoteThreadRecord, now: chrono::DateTime<chrono::U
             }
         }
     }
+    // What its own computer read of the wait and the card it relays (remote_relay.rs).
+    super::decorate_remote_row(&mut row, &thread.key(), unreachable);
     if let Some(resolved_at) = &thread.resolved_at {
         row["resolvedAt"] = json!(resolved_at);
     }

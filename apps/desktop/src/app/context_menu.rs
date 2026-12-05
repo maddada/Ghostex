@@ -9,8 +9,15 @@ use crate::app::helpers::*;
 use crate::app::titlebar::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
 use crate::*;
 
+/// A row with a `subtitle`: its label and the dimmed line under it.
+const CONTEXT_MENU_SUBTITLE_ROW_HEIGHT: f32 = 46.0;
+const CONTEXT_MENU_SUBTITLE_TEXT_SIZE: f32 = 11.5;
+
 struct ContextMenuRow {
     label: SharedString,
+    /// A dimmed second line under the label, cut with an ellipsis when it runs past the menu
+    /// (`subtitle`).
+    subtitle: Option<SharedString>,
     /// A leading glyph. A menu either gives every row one or none, so labels stay aligned.
     icon: Option<&'static str>,
     checked: bool,
@@ -27,6 +34,7 @@ impl ContextMenuRow {
     fn cloned(&self) -> Self {
         Self {
             label: self.label.clone(),
+            subtitle: self.subtitle.clone(),
             icon: self.icon,
             checked: self.checked,
             disabled: self.disabled,
@@ -134,6 +142,7 @@ impl GpuiContextMenu {
             checked: false,
             disabled,
             destructive: false,
+            subtitle: None,
             action,
             callback: None,
         }));
@@ -153,6 +162,7 @@ impl GpuiContextMenu {
             checked: false,
             disabled,
             destructive: false,
+            subtitle: None,
             action,
             callback: None,
         }));
@@ -173,6 +183,7 @@ impl GpuiContextMenu {
             checked: false,
             disabled,
             destructive: false,
+            subtitle: None,
             action: Box::new(gpui::NoAction {}),
             callback: Some(Rc::new(callback)),
         }));
@@ -194,6 +205,7 @@ impl GpuiContextMenu {
             checked,
             disabled: false,
             destructive: false,
+            subtitle: None,
             action: Box::new(gpui::NoAction {}),
             callback: Some(Rc::new(callback)),
         }));
@@ -230,6 +242,18 @@ impl GpuiContextMenu {
         self
     }
 
+    /// Gives the row just added a dimmed second line, cut with an ellipsis when it is wider than
+    /// the menu, which stays as wide as its labels.
+    ///
+    /// CDXC:ProjectBoard 2026-12-05 DECISION:
+    /// User, of the Start work menu's "Send to coordinator (Acme coordinator)": "just dont mention the name of the coordinator here in the same row, put it in 2nd row as dimmed subtitle there and truncate if too long".
+    pub(crate) fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+        if let Some(ContextMenuEntry::Row(row)) = self.entries.last_mut() {
+            row.subtitle = Some(subtitle.into()).filter(|text| !text.is_empty());
+        }
+        self
+    }
+
     pub(crate) fn menu_with_check(
         mut self,
         label: impl Into<SharedString>,
@@ -242,6 +266,30 @@ impl GpuiContextMenu {
             checked,
             disabled: false,
             destructive: false,
+            subtitle: None,
+            action,
+            callback: None,
+        }));
+        self
+    }
+
+    /// A row with a leading icon and a tick: one of a few choices that each do something now (the
+    /// board's Start work menu, whose tick marks the project's default).
+    pub(crate) fn menu_with_icon_and_check(
+        mut self,
+        label: impl Into<SharedString>,
+        icon: &'static str,
+        checked: bool,
+        disabled: bool,
+        action: Box<dyn gpui::Action>,
+    ) -> Self {
+        self.entries.push(ContextMenuEntry::Row(ContextMenuRow {
+            label: label.into(),
+            icon: Some(icon),
+            checked,
+            disabled,
+            destructive: false,
+            subtitle: None,
             action,
             callback: None,
         }));
@@ -263,6 +311,7 @@ impl GpuiContextMenu {
             checked,
             disabled,
             destructive: false,
+            subtitle: None,
             action,
             callback: None,
         }));
@@ -291,6 +340,7 @@ impl GpuiContextMenu {
                         checked: false,
                         disabled: false,
                         destructive: false,
+                        subtitle: None,
                         action,
                         callback: None,
                     })
@@ -513,6 +563,7 @@ impl GpuiContextMenu {
                         checked: false,
                         disabled: false,
                         destructive: false,
+                        subtitle: None,
                         action: Box::new(gpui::NoAction {}),
                         callback: None,
                     },
@@ -534,6 +585,11 @@ impl GpuiContextMenu {
                 .iter()
                 .map(|entry| match entry {
                     ContextMenuEntry::Separator => TITLEBAR_POPUP_MENU_SEPARATOR_HEIGHT,
+                    ContextMenuEntry::Row(row) | ContextMenuEntry::RowWithMore { row, .. }
+                        if row.subtitle.is_some() =>
+                    {
+                        CONTEXT_MENU_SUBTITLE_ROW_HEIGHT
+                    }
                     _ => TITLEBAR_POPUP_MENU_ROW_HEIGHT,
                 })
                 .collect::<Vec<_>>(),
@@ -547,11 +603,12 @@ impl GpuiContextMenu {
         chevron: bool,
         destructive: bool,
     ) -> PopupMenuItem {
-        Self::row_element_with_more(label, icon, disabled, chevron, destructive, None)
+        Self::row_element_with_more(label, None, icon, disabled, chevron, destructive, None)
     }
 
     fn row_element_with_more(
         label: SharedString,
+        subtitle: Option<SharedString>,
         icon: Option<&'static str>,
         disabled: bool,
         chevron: bool,
@@ -570,7 +627,11 @@ impl GpuiContextMenu {
                 .min_w_0()
                 .whitespace_nowrap()
                 .items_center()
-                .min_h(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT))
+                .min_h(px(if subtitle.is_some() {
+                    CONTEXT_MENU_SUBTITLE_ROW_HEIGHT
+                } else {
+                    TITLEBAR_POPUP_MENU_ROW_HEIGHT
+                }))
                 .text_size(px(TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE))
                 .text_color(ink)
                 .when(destructive, |row| row.font_weight(gpui::FontWeight::BOLD))
@@ -595,7 +656,26 @@ impl GpuiContextMenu {
                 })
                 // The menu is sized to its widest label, so a label keeps its full width rather
                 // than shrinking into an ellipsis ("Browser…" for "Browser Tab").
-                .child(div().flex_none().child(label.clone()))
+                .map(|row| match subtitle.clone() {
+                    None => row.child(div().flex_none().child(label.clone())),
+                    Some(subtitle) => row.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().flex_none().child(label.clone()))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(CONTEXT_MENU_SUBTITLE_TEXT_SIZE))
+                                    .font_weight(gpui::FontWeight::NORMAL)
+                                    .text_color(titlebar_popup_menu_foreground().opacity(0.55))
+                                    .child(subtitle),
+                            ),
+                    ),
+                })
                 .when(chevron, |row| {
                     row.child(div().flex_1())
                         .child(div().flex_none().opacity(0.6).child(titlebar_svg_icon(
@@ -660,6 +740,7 @@ impl GpuiContextMenu {
         let app = self.app.clone();
         Self::row_element_with_more(
             row.label.clone(),
+            row.subtitle.clone(),
             row.icon,
             row.disabled,
             false,

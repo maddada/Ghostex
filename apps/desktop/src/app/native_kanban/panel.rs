@@ -7,12 +7,15 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::model::{PRIORITY_OPTIONS, TSHIRT_OPTIONS, board_status_label, known_labels};
+use super::model::{
+    KanbanStartTarget, PRIORITY_OPTIONS, TSHIRT_OPTIONS, board_status_label, known_labels,
+};
 use super::palette::KanbanPalette;
 use super::state::{KanbanFormMode, KanbanTicketForm};
 use super::text::{format_short_date, parse_comment};
 use super::widgets::{
-    KanbanButtonKind, LANE_RADIUS, choice_pill, kanban_button, section_title, text_area, text_field,
+    KanbanButtonKind, LANE_RADIUS, anchor_probe, choice_pill, kanban_button, section_title,
+    text_area, text_field,
 };
 use crate::GhostexGpuiApp;
 use crate::app::helpers::titlebar_svg_icon;
@@ -262,17 +265,25 @@ impl GhostexGpuiApp {
                 .join(" · ")
             })
             .filter(|line| !line.is_empty());
-        let body = div()
+        let form_body = div()
             .id("kanban-ticket-panel-body")
-            .flex_1()
-            .min_h_0()
+            .size_full()
+            // The scrollbar's strip, kept free of the form's controls: it takes 12 of the form's
+            // 16px right padding, so the fields stay where they were.
+            .pr(px(
+                crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP,
+            ))
             .overflow_y_scroll()
+            .track_scroll(&state.ticket_panel_scroll)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
                     .p(px(16.0))
+                    .pr(px(
+                        16.0 - crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP
+                    ))
                     .child(field("Title", p, text_field(&form.title, p, window, cx)))
                     .child(field(
                         "Prompt",
@@ -348,15 +359,39 @@ impl GhostexGpuiApp {
                         ))
                     }),
             );
+        let body = div().relative().flex_1().min_h_0().child(form_body).child(
+            crate::app::window::native_modal_kit::app_vertical_scrollbar_for(
+                &state.ticket_panel_scroll,
+                p.light,
+            ),
+        );
         let footer = if editing {
-            let (primary_label, primary_command): (SharedString, &str) = match link {
-                Some(link) if link.openable => ("Go to Session".into(), "jump"),
-                Some(_) => ("Resume Session".into(), "jump"),
-                None => ("Start work".into(), "start"),
-            };
-            let primary_disabled = busy || (link.is_none() && no_agents);
             let delete_id = ticket_id.clone();
-            let start_id = ticket_id.clone();
+            let start_button: AnyElement = match link {
+                Some(link) => {
+                    let label: SharedString = if link.openable {
+                        "Go to Session".into()
+                    } else {
+                        "Resume Session".into()
+                    };
+                    let jump_id = ticket_id.clone();
+                    kanban_button(
+                        "kanban-form-start",
+                        Some("titlebar/player-play.svg"),
+                        Some(label),
+                        KanbanButtonKind::Secondary,
+                        busy,
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !busy {
+                            this.native_kanban_jump_to_session(&jump_id, cx);
+                        }
+                    }))
+                    .into_any_element()
+                }
+                None => self.render_native_kanban_start_button(&ticket_id, busy, no_agents, p, cx),
+            };
             div()
                 .flex()
                 .items_center()
@@ -375,27 +410,7 @@ impl GhostexGpuiApp {
                     })),
                 )
                 .child(div().flex_1())
-                .child(
-                    kanban_button(
-                        "kanban-form-start",
-                        Some("titlebar/player-play.svg"),
-                        Some(primary_label),
-                        KanbanButtonKind::Secondary,
-                        primary_disabled,
-                        p,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if primary_disabled {
-                            return;
-                        }
-                        if primary_command == "jump" {
-                            this.native_kanban_jump_to_session(&start_id, cx);
-                        } else {
-                            this.native_kanban.panel = None;
-                            this.native_kanban_start_work(&start_id, cx);
-                        }
-                    })),
-                )
+                .child(start_button)
                 .child(
                     kanban_button(
                         "kanban-form-save",
@@ -408,7 +423,9 @@ impl GhostexGpuiApp {
                     .on_click(cx.listener(|this, _, _, cx| this.native_kanban_save_form(cx))),
                 )
         } else {
-            let start_disabled = !has_prompt || no_agents || busy;
+            let start_disabled = !has_prompt
+                || busy
+                || (no_agents && state.conversation.start_target == KanbanStartTarget::NewSession);
             div()
                 .flex()
                 .items_center()
@@ -515,6 +532,72 @@ impl GhostexGpuiApp {
                     .border_t_1()
                     .border_color(p.border)
                     .child(footer),
+            )
+            .into_any_element()
+    }
+}
+
+impl GhostexGpuiApp {
+    /// Start work for a ticket with no session yet. With a coordinator in the project it is a split
+    /// button: the main part says where the bead goes and sends it there, the arrow picks the other
+    /// way (`show_native_kanban_start_target_menu`). Without one it is a plain Start new session
+    /// button with no arrow (CDXC:ProjectBoard 2026-12-05 in server/src/board_start_work_target.rs).
+    fn render_native_kanban_start_button(
+        &self,
+        ticket_id: &str,
+        busy: bool,
+        no_agents: bool,
+        p: &KanbanPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let conversation = &self.native_kanban.conversation;
+        let target = conversation.start_target;
+        let disabled = busy || (target == KanbanStartTarget::NewSession && no_agents);
+        let start_id = ticket_id.to_string();
+        let main = kanban_button(
+            "kanban-form-start",
+            Some(target.icon()),
+            Some(target.label().into()),
+            KanbanButtonKind::Secondary,
+            disabled,
+            p,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if disabled {
+                return;
+            }
+            this.native_kanban.panel = None;
+            this.native_kanban_start_default(&start_id, cx);
+        }));
+        if conversation.coordinator.is_none() {
+            return main.into_any_element();
+        }
+        let menu_id = ticket_id.to_string();
+        div()
+            .flex()
+            .items_center()
+            .child(main.rounded_r(px(0.0)))
+            .child(
+                kanban_button(
+                    "kanban-form-start-target",
+                    Some("titlebar/chevron-down.svg"),
+                    None,
+                    KanbanButtonKind::Secondary,
+                    busy,
+                    p,
+                )
+                .w(px(28.0))
+                .rounded_l(px(0.0))
+                .border_l_0()
+                .relative()
+                .child(anchor_probe(
+                    self.native_kanban.anchors.start_target.clone(),
+                ))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if !busy {
+                        this.show_native_kanban_start_target_menu(&menu_id, window, cx);
+                    }
+                })),
             )
             .into_any_element()
     }

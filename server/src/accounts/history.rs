@@ -152,7 +152,19 @@ pub(super) fn transcript_files(
     scope: &SessionScope,
     first: NaiveDate,
 ) -> (BTreeMap<PathBuf, fs::Metadata>, bool) {
-    let (roots, mut partial) = roots(provider);
+    let (roots, partial) = roots(provider);
+    jsonl_files(roots, partial, scope, first)
+}
+
+/// Every `.jsonl` file under `roots` (followed through symlinks, each folder once) that `scope`
+/// counts and that was written to on or after `first`, with whether something could not be read;
+/// `partial` starts it. A root that does not exist is skipped quietly.
+pub(super) fn jsonl_files(
+    roots: Vec<PathBuf>,
+    mut partial: bool,
+    scope: &SessionScope,
+    first: NaiveDate,
+) -> (BTreeMap<PathBuf, fs::Metadata>, bool) {
     // Each path with whether it is known to be canonical already.
     let mut pending: Vec<(PathBuf, bool)> = roots.into_iter().map(|root| (root, false)).collect();
     let mut directories = HashSet::new();
@@ -328,9 +340,10 @@ pub(super) fn update_file(
         reader.consume(len);
         if newline.is_some() {
             if oversized {
-                // Only the first 8 MB of an oversized line is kept, so a Claude or Antigravity
+                // Only the first 8 MB of an oversized line is kept, so a Claude, Antigravity or Pi
                 // record whose token fields sit past it would be lost without a sign: mark it.
-                cache.partial |= source == Source::Claude
+                cache.partial |= source.claude_format()
+                    || source.pi_format()
                     || source == Source::Antigravity
                     || Parser::relevant(source, &line);
             } else if let Some(entry) = cache.parser.observe(source, &line, &file_key) {

@@ -2325,7 +2325,7 @@
     {
       "key": "terminalScrollbar",
       "title": "Scrollbar",
-      "subtitle": "Control whether Ghostty shows its native scrollback scrollbar.",
+      "subtitle": "System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminalBehavior",
@@ -2981,9 +2981,119 @@
       "agentWritable": true
     },
     {
+      "key": "browserFileOpenTarget",
+      "title": "HTML, SVG and PDF",
+      "subtitle": "Choose where .html, .svg and .pdf files open from Quick Access, agent chat, the terminal and `ghostex open`: the browser (where Settings > Browser > Open links in says), Files, VS Code, the system app (your computer's default app for that file type), or an editor app installed on this computer.",
+      "tab": "tools",
+      "tabTitle": "Files & Links",
+      "section": "fileOpening",
+      "sectionTitle": "File opening",
+      "type": "enum",
+      "default": "browser",
+      "options": [
+        {
+          "label": "Browser",
+          "value": "browser"
+        },
+        {
+          "label": "Files",
+          "value": "files"
+        },
+        {
+          "label": "VS Code",
+          "value": "code"
+        },
+        {
+          "label": "System App",
+          "value": "system-app"
+        },
+        {
+          "label": "VS Code app",
+          "value": "vscode"
+        },
+        {
+          "label": "Cursor",
+          "value": "cursor"
+        },
+        {
+          "label": "Trae",
+          "value": "trae"
+        },
+        {
+          "label": "Kiro",
+          "value": "kiro"
+        },
+        {
+          "label": "VS Code Insiders",
+          "value": "vscode-insiders"
+        },
+        {
+          "label": "VSCodium",
+          "value": "vscodium"
+        },
+        {
+          "label": "Zed",
+          "value": "zed"
+        },
+        {
+          "label": "Antigravity",
+          "value": "antigravity"
+        },
+        {
+          "label": "IntelliJ IDEA",
+          "value": "idea"
+        },
+        {
+          "label": "Aqua",
+          "value": "aqua"
+        },
+        {
+          "label": "CLion",
+          "value": "clion"
+        },
+        {
+          "label": "DataGrip",
+          "value": "datagrip"
+        },
+        {
+          "label": "DataSpell",
+          "value": "dataspell"
+        },
+        {
+          "label": "GoLand",
+          "value": "goland"
+        },
+        {
+          "label": "PhpStorm",
+          "value": "phpstorm"
+        },
+        {
+          "label": "PyCharm",
+          "value": "pycharm"
+        },
+        {
+          "label": "Rider",
+          "value": "rider"
+        },
+        {
+          "label": "RubyMine",
+          "value": "rubymine"
+        },
+        {
+          "label": "RustRover",
+          "value": "rustrover"
+        },
+        {
+          "label": "WebStorm",
+          "value": "webstorm"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "documentFileOpenTarget",
-      "title": "HTML, Markdown and images",
-      "subtitle": "Choose where HTML, Markdown and picture files open from Quick Access, agent chat, the terminal and `ghostex open`: Files, VS Code, the system app (your computer's default app for that file type), or an editor app installed on this computer.",
+      "title": "Markdown and images",
+      "subtitle": "Choose where Markdown and picture files open from Quick Access, agent chat, the terminal and `ghostex open`: Files, VS Code, the system app (your computer's default app for that file type), or an editor app installed on this computer.",
       "tab": "tools",
       "tabTitle": "Files & Links",
       "section": "fileOpening",
@@ -10028,6 +10138,34 @@
       "default": false,
       "agentWritable": true,
       "availability": "Only on macOS."
+    },
+    {
+      "key": "scrollbars",
+      "title": "Scrollbars",
+      "subtitle": "When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them.",
+      "tab": "windowLayout",
+      "tabTitle": "Window & Layout",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "enum",
+      "default": "system",
+      "options": [
+        {
+          "label": "System",
+          "value": "system"
+        },
+        {
+          "label": "Always",
+          "value": "always"
+        },
+        {
+          "label": "While scrolling",
+          "value": "scrolling"
+        }
+      ],
+      "agentWritable": true
     },
     {
       "key": "showActivePaneOutline",

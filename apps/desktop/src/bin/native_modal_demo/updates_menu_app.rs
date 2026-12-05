@@ -309,6 +309,7 @@ pub(crate) mod helpers {
         if Theme::global(cx).mode != mode {
             Theme::change(mode, None, cx);
         }
+        crate::native_modal_kit::set_app_scrollbar_light(light);
         let menu: Hsla = demo_modal_surface_rgba(light).into();
         let ink: Hsla = rgb(if light { 0x000000 } else { 0xffffff }).into();
         let theme = Theme::global_mut(cx);

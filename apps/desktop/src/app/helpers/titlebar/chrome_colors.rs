@@ -294,6 +294,7 @@ pub(crate) fn apply_gpui_component_theme(cx: &mut App) {
     .into();
     theme.tokens.scrollbar_thumb = thumb.into();
     theme.tokens.scrollbar_thumb_hover = thumb.into();
+    crate::app::window::native_modal_kit::set_app_scrollbar_light(titlebar_uses_light_theme());
     crate::app::native_docs::data_table::apply_table_theme(theme, titlebar_uses_light_theme());
 }
 

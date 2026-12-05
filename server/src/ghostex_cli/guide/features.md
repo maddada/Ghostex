@@ -710,19 +710,24 @@ view from the strip.
   file selected in File Explorer (Finder on a Mac).
   Browser links stop working when Ghostex restarts; open the file again for a new one.
   Settings > File opening decides where a file opens from Quick Access, a chat
-  link, a terminal link or `ghostex open <file>`: one dropdown for HTML,
-  Markdown and images, one for every other file (code and text). Both offer Files (the default), the built-in
+  link, a terminal link or `ghostex open <file>`: one dropdown for HTML, SVG
+  and PDF, one for Markdown and images, one for every other file (code and
+  text). HTML, SVG and PDF open in a browser by default, the one Settings >
+  Browser > Open links in picks, through a private link from the computer that
+  has the file, so a page's scripts, styles and pictures load, and a chat on
+  another computer opens the same way; pick Files or an app there to change it.
+  The other two offer Files (the default), the built-in
   VS Code view, System App (the app your computer opens that file type with, on
   Windows, macOS and Linux), and the editor apps Ghostex knows (VS Code, Cursor, Zed, the
   JetBrains IDEs and the rest); an editor that is not installed on this computer
   is listed but cannot be picked. A remote session's file cannot reach this
   computer's apps, so System App opens it in VS Code instead. A chat file link can be a
   plain path, a `file://` URL or, on Windows, `C:/...`, `/C:/...` or
-  `file:///C:/...`; all of them open the same file. If you had changed the old Markdown, HTML or
-  Images setting, the first dropdown reads As before and keeps those choices
+  `file:///C:/...`; all of them open the same file. If you had changed the old Markdown or
+  Images setting, the Markdown and images dropdown reads As before and keeps those choices
   until you pick something else. Videos and audio keep their own Files or system
-  app choice; AVIF pictures follow the first dropdown, and PDFs, fonts and
-  SQLite databases the second. HEIC and JPEG XL pictures, and videos or audio
+  app choice; AVIF pictures follow the Markdown and images dropdown, and fonts and
+  SQLite databases the last. HEIC and JPEG XL pictures, and videos or audio
   Files cannot play, open in the system app. A
   file on this computer that Files cannot show as text (a binary file such as a
   zip or an Office file) opens in the system app instead; a remote
@@ -769,7 +774,7 @@ view from the strip.
   terminal toggle still open that pane, and both can be open at once.
 
 Related settings: `terminalViewWidthMode`, `webLinkOpenTarget`,
-`documentFileOpenTarget`, `otherFileOpenTarget`, `videoFileOpenTarget`,
+`browserFileOpenTarget`, `documentFileOpenTarget`, `otherFileOpenTarget`, `videoFileOpenTarget`,
 `audioFileOpenTarget`, `docsOpenFilesAsTabs`, `filesZoomPercent`, the Auto Sleep rows
 (`autoSleep*IdleMinutes`, `keepViewsLoaded`), the Search in Files hotkey (`searchProjectFiles`), and
 Settings > Extensions.
@@ -3584,9 +3589,14 @@ its reference text. Every file the chat shows has Copy Path and the location row
 right-click a file reference, a file edit row, a tool row that names a file, a
 picture or an attachment for Open in VS Code, Open in Files (every file except
 folders and media), Copy Path, or the location row, and each file in Files & Links has
-copy and location buttons. The location row is left out for a remote session's
-files (they are on the other computer) and in Ghostex web; on the phone, hold the
-file for Copy Path.
+copy and location buttons. Files a browser shows well (HTML, SVG, PDF, Markdown,
+pictures, video, audio, plain text, logs, CSV, JSON and XML) also get Open in
+Embedded Browser and Open in External Browser at the top of that menu, as a web
+link's menu has, for a chat on this computer or another one; Ghostex web shows
+Open in External Browser only, which opens a new tab. The location row is left out
+for a remote session's files (they are on the other computer) and in Ghostex web;
+on the phone, hold the file for Copy Path, and for Open in Browser, which shows
+it in the Web preview (when the computer runs a Ghostex that has it).
 In chat the location row names what the path is (Open File Location, Open Folder
 Location, Open Image Location, Open Video Location); elsewhere it reads Open File/Folder
 Location. It appears directly below the path-copy actions
@@ -5275,15 +5285,12 @@ version of the Projects features in Cursor and Claude Code.
   coordinator.
 - **Threads in the Project sidebar**: a coordinator's row shows the coordinator crown (a three-point outline) in
   place of its agent's logo (Ghostex AI and department leads keep their filled crown), and a crew icon
-  with one number: how many sessions under it (its threads' threads too) are
-  stuck waiting for your approval; when none, how many of its threads are
-  waiting on you; when none are waiting, how many are working; when neither,
-  how many threads it lists. The icon and number are red when the number counts
-  sessions waiting for approval, light blue when it counts threads waiting on
-  you, orange when it counts working threads, and grey otherwise. Point at the
+  with one number: in red, how many sessions under it (its threads' threads too)
+  are stuck waiting for your approval; when none, in orange, how many of its
+  threads are working. When neither, the crew icon is hidden. Point at the
   crown or the crew icon for a tooltip that says what they mean. The crown shows
   even with **Card details: agent icon** (`hideSessionAgentIconUntilHover`) on. Its
-  threads sit indented right under it with their own status dots: the ones
+  threads sit indented right under it, without status dots of their own: the ones
   working, waiting, or active in the last 2 hours. Older threads wait behind an
   "N older threads" row at the end, which lists them all (and "Hide older
   threads" tucks them away again; both remembered across restarts). A thread
@@ -5293,15 +5300,13 @@ version of the Projects features in Cursor and Claude Code.
   that replaces the crown when you hover the coordinator folds its threads away
   and back (folding it while one of its threads is the open chat switches that
   window to the coordinator's chat), and a folded coordinator keeps its number
-  and colour. While its
-  threads are folded, the coordinator's row shows their status dots (with its
-  own) overlapping in place of its time, like a computer tile's dots, so a thread
-  that is working, finished or asking something is never hidden (a thread
-  waiting for your approval is the red dot, one waiting on you for anything
-  else is the pink dot). Opening an
-  coordinator marks its finished threads as seen, so their blue dots clear
-  (a thread waiting on a question or approval keeps its dot); otherwise opening
-  its chat leaves the fold and the older threads as you set them; opening one of its threads
+  and colour. Folded or not, the coordinator's row speaks for its threads: it
+  shows the yellow working dot while any thread under it is working, even when
+  the coordinator itself is idle, and the red dot while a thread waits on you for
+  something only you can do, such as a sign-in (a thread waiting for your
+  approval turns the number red instead). The coordinator's own red dot or
+  question still shows over the yellow one. Opening the coordinator's chat
+  leaves the fold and the older threads as you set them; opening one of its threads
   unfolds the coordinator so the thread shows. A thread always shows right
   under its coordinator, whichever project, worktree or session group it runs
   in: it has no Park, Pin or Snooze (in its menu, its hover buttons or by
@@ -5395,13 +5400,17 @@ version of the Projects features in Cursor and Claude Code.
   permission prompt or a folder-trust question) carries an amber "Needs your
   approval" tag, and the pill shows an amber dot. Click the pill again, or outside
   the menu, to close it. It shows on the phone and in the browser too.
-- **Answer a thread's approvals from the coordinator's chat**: when a thread
-  stops on a Connectors card ("Allow this agent to run … through Composio?"),
-  a Claude Code or Codex permission prompt, or a folder-trust question, the
-  same card shows in the coordinator's chat, so you don't have to open the
-  thread. It sits under the thread's "waiting for an answer" report, in a red
-  **Approvals** pill at the left of the pills above the chat box (its menu
-  lists every waiting card), and as buttons on the thread's card on the board.
+- **Answer a thread's approvals and other waits from the coordinator's chat**:
+  when a thread stops on a Connectors card ("Allow this agent to run … through
+  Composio?"), a Claude Code or Codex permission prompt, a folder-trust
+  question, its account card at a usage limit (Use another account, Wait,
+  Stop), a sign-in, a dialog on its screen ("Enter plan mode?") or a screen
+  Ghostex can't read (answered with keys), the same card shows in the
+  coordinator's chat, so you don't have to open the thread. It sits under the
+  thread's "waiting for an answer" report, in a red **Needs you** pill at the
+  left of the pills above the chat box (its menu lists every waiting card), and
+  as buttons on the thread's card on the board and on its Needs you row above
+  the chat box, in place of Open approval.
   Each shows the thread's name, what it asks, the command or arguments (four
   lines, "Show N more lines" for the rest) and the thread's own buttons, such
   as Approve / Always allow / Deny or Yes / Yes, and don't ask again / No.
@@ -5416,7 +5425,12 @@ version of the Projects features in Cursor and Claude Code.
   answered in the thread (when you answered it there instead), expired (a
   Connectors card waits 30 minutes, an Executor one 14) or moved on (the thread stopped asking).
   A click on a card that changed in the meantime is refused and the card shows
-  the current one. Threads on another computer are answered in that thread.
+  the current one. An OMP approval that only shows in its terminal has Open
+  terminal, which opens that thread's terminal, where you answer it. A thread
+  on another computer gets the same cards and your answer goes back to it there
+  (when that computer runs an older Ghostex, answer it in the thread); an agent
+  that exited is restarted by the coordinator. An older
+  phone app or Ghostex shows only the approval cards there until it is updated.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
   the ball (you, the coordinator or a thread) and one of six statuses: **Needs
@@ -5624,7 +5638,9 @@ version of the Projects features in Cursor and Claude Code.
   after its title in reports, and reports back like any thread. A thread there
   that shows no new output for 8 minutes is nudged and reported to its
   coordinator like a thread on this computer, and one whose turn ended without
-  that computer saying so is reported finished from its transcript. While the
+  that computer saying so is reported finished from its transcript. Its
+  approvals, usage limits, sign-ins and screen questions show their cards in the
+  coordinator's chat like a thread here. While the
   computer is not connected, its reports wait; you can still mark it done. From a terminal: `ghostex
   coordinator start-thread --computer <name> --title "<title>" --task "<task>"
   [--project-id <id>]`.
@@ -6198,11 +6214,21 @@ stays on one line: search is an icon until you press it (then the field takes th
   child** opens it with that epic chosen.
 - **Board**: the board you know from the Kanban, drawn in the same quiet style:
   lanes follow the statuses (backlog, open, in progress, test, review, done),
-  you drag cards between lanes, and **Start work** on a card dispatches an agent
-  to it (`ghostex board start-work <bead-id>`); the agent is linked to the card
-  and the card shows who is working it. An agent started by hand links itself
-  with `gx board associate <bead-id>`. On the Board, New bead also has the
-  estimate and **Create & Start**. Opening a card shows **Blocked by** and
+  you drag cards between lanes, and the open card's Start work button sends it
+  to work. In a project with a coordinator the button is **Send to coordinator** or **Start
+  new session**, with an arrow beside it to pick the other way; picking a row
+  sends the bead now and becomes that project's default (the tick marks it), kept
+  on the computer that owns the project, so the desktop, the web page and the
+  phone all use it. A project with no coordinator has a plain **Start new
+  session** button. A new session starts at once (`ghostex board start-work
+  <bead-id>`), is linked to the card and moves it to In Progress. **Send to
+  coordinator** hands the bead to the project's main coordinator (`ghostex board
+  start-work <bead-id> --coordinator --project-id <id>`); the card stays in its
+  lane until the coordinator starts a session and links it, then moves to In
+  Progress and shows that session. The card's right-click menu and **Create &
+  Start** follow the same default. An agent started by hand links itself with
+  `gx board associate <bead-id>`. On the Board, New bead also has the estimate
+  and **Create & Start**. Opening a card shows **Blocked by** and
   **Blocks**; pick one under Add, search by title or ID and click to link; the x
   removes a link, and a link that would make cards wait on each other in a loop
   is refused. When the lanes do not fit, the board scrolls sideways (swipe,
@@ -6229,7 +6255,10 @@ stays on one line: search is an icon until you press it (then the field takes th
   menu and the terminal's ⋯ menu. It shows the same tree with the filters
   (scroll them sideways), search, **Show done** (finished epics and their
   beads) and the sync pill (tap it for Pull and Push). Tap a bead to open it full screen: close, defer, claim, answer a
-  decision, change its priority, labels and links, and comment. Links can be
+  decision, change its priority, labels and links, and comment. Its **Send to
+  coordinator** or **Start new session** button works like the Board's, with the
+  arrow opening the same two choices (it shows when the computer runs a Ghostex
+  that has it). Links can be
   changed only when that computer runs a Ghostex that supports them; the
   phone needs Ghostex 11.5 or later on the computer, and a newer one when it
   connects over SSH.
@@ -7697,8 +7726,10 @@ agents, a connection from either side is enough.
   only the Docs folders. A link to a text file or a picture outside the project
   (an agent's log, a draft or a diagram in another folder, say) opens in Files
   too, read-only, when that session's own chat links to it: text up to 2 MB,
-  pictures up to 12 MB, on Mac, Linux and Windows computers alike. Another
-  binary or larger file says so; open it in the VS Code view instead. A link to
+  pictures up to 12 MB, on Mac, Linux and Windows computers alike. A larger
+  file shows "File too big for Files" with an Open in VS Code button, and
+  another binary file says so; HTML, SVG and PDF open in a browser at any size
+  (see File opening). A link to
   a file on a network share (`\\server\share\…`) doesn't open in Files. When a
   link can't open, Ghostex says why: the file is gone, the computer is offline,
   or it runs an older Ghostex (update Ghostex there). On the phone a chat's
@@ -9246,8 +9277,16 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   limit, the accounts closest to a limit first; a limit with 15% or less left turns
   warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
   Usage opens, and the hub's accounts show under Limits. Usage counts the
-  records Claude and Codex keep on each computer; Antigravity's cost and tokens
-  come from its own files on each computer. A computer
+  records each agent keeps on each computer, nothing else: Claude, Codex,
+  Antigravity, OpenCode, Grok Build, OpenClaude, Pi, OMP, Kimi Code, Command Code,
+  CodeBuddy, DeepSeek Harness, ZCode, Hermes and Empryo, each listed once a
+  computer has its records. Cost is the public API price for every agent; for a
+  model with no public price, the cost the agent recorded itself is used (Grok
+  Build, OpenCode, Pi, OMP, Command Code, Hermes and Empryo record one; a recorded
+  cost of 0 counts as $0 only for a local model Empryo runs, such as LM Studio or
+  Ollama, since the other agents also write 0 when they have no price), and a model
+  with neither shows as Unpriced. ZCode and Hermes delete old records themselves, so their older
+  days count only from what Ghostex read while it was running. A computer
   with an older Ghostex says to update it. On the phone, the Usage button in the
   bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
@@ -10164,7 +10203,7 @@ the palettes, Terminal background and its colour, Terminal background opacity, a
 background image); **Text & Fonts** (`--tab textFonts`): Fonts, Terminal text (the terminal's
 font weight, bold text, line height and letter spacing) and Text; **Size & Zoom** (`--tab
 sizeZoom`): Size (Scale and More size options); **Window & Layout** (`--tab windowLayout`): Window frame
-(Layout, Close buttons), Panes (the active pane
+(Layout, Close buttons, Scrollbars), Panes (the active pane
 outline) and Panels (Animations, Commands pane side). Each page keeps its rarely needed rows
 in Power User Flags at its bottom, shown on Experience > Advanced: Menu blur on Themes; Text
 strength, Show thinking in grey and Bold text uses a heavier font on Text & Fonts; the sidebar's
@@ -10234,6 +10273,7 @@ flat to the window's edges; the sidebar rail sits on the work area's background.
 at least 196pt wide either way.
 Show the window buttons when the sidebar is collapsed (Window & Layout > Power User Flags, macOS, on by default) keeps the red, yellow and green window buttons in the window's top left while the sidebar is collapsed; off hides them until you open the floating sidebar, which then carries them in its top row (`showWindowButtonsWhenSidebarCollapsed`). Full screen keeps its own title bar either way.
 Under them, Close buttons: Left / Right (macOS, Left by default) says where the X that closes a dialog or a pop-up message sits. Left is the top left, where macOS puts a window's close button: the corner X of every dialog and of the dialogs inside Settings, the X in the header of the Markdown table, Mermaid diagram and page windows and of the picture viewer, and the X of the messages that pop up at the bottom of the window (`closeButtonsOnRight`). On Windows and Linux the X stays at the top right.
+Scrollbars: System / Always / While scrolling (Window & Layout > Window frame, System by default) says when the scrollbars of the chat, Settings, the sidebar's session list, Quick Access, the Beads view and terminals show. System follows the computer: they stay on screen when Windows' "Always show scrollbars" is on, macOS's "Show scroll bars" is set to Always, or GNOME's overlay scrolling is off, and otherwise show only while you scroll or point at them. Always keeps them on screen everywhere; While scrolling shows them while a list moves or the pointer is on them. A change in the computer's setting applies without a restart. Each bar is a thin line that widens when the pointer comes near, so it is easy to grab (`scrollbars`). A terminal's own Scrollbar setting (Terminal > Behavior: System or Never) still hides its bar with Never; System follows this row (`terminalScrollbar`).
 The chosen theme colors the
 sidebar and window chrome, the sidebar's dropdown menus, and the chat view
 background (chat keeps following its own Chat theme setting, so a light chat in a
@@ -10634,5 +10674,5 @@ terminalViewWidthMode match-chat`.
   menu bar badges (always on; remove the item from the menu bar itself), and the
   sidebar bell (kept visible with `notificationsTitlebarButtonHidden false`)
   lists every finished turn with what the agent said.
-- "What does the Beads view do, and how do I start work on a bead?" (also asked as "What does the Kanban board do"): see Beads view (was Kanban); on the Board, Start work on a card dispatches an agent to it, and from the command line `ghostex board start-work <bead-id>`.
-- "Does a coordinator use the Kanban board?": not on its own. A coordinator's Work panel is its own list of work (see Coordinators, Work items and The Work panel); the Beads view shows the Beads issues in the repository (Beads view). Tell the coordinator "use Beads to manage the work" (it reads `ghostex board guide`) or "work the high-priority beads on the board" and it keeps tasks as cards and starts a thread per card. Docs: ghostex.dev/docs/workflows/orchestrators.
+- "What does the Beads view do, and how do I start work on a bead?" (also asked as "What does the Kanban board do"): see Beads view (was Kanban); on the Board, a card's Send to coordinator or Start new session button sends it to the project's coordinator or starts a new session for it (the arrow beside it picks the other way and makes it the project's default), and from the command line `ghostex board start-work <bead-id>` (add `--coordinator --project-id <id>` to send it to the coordinator).
+- "Does a coordinator use the Kanban board?": not on its own. A coordinator's Work panel is its own list of work (see Coordinators, Work items and The Work panel); the Beads view shows the Beads issues in the repository (Beads view). Tell the coordinator "use Beads to manage the work" (it reads `ghostex board guide`) or "work the high-priority beads on the board" and it keeps tasks as cards and starts a session for each card; a card you send it from the Board with **Send to coordinator** gets one too. Docs: ghostex.dev/docs/workflows/orchestrators.

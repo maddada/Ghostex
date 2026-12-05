@@ -660,6 +660,9 @@ impl ThemeTab {
                 cx,
             ));
         }
+        if t.visible(panels::SCROLLBARS_KEY) {
+            rows.push(self.scrollbars_row(t, cx));
+        }
         settings_section(
             &p,
             t.section_title("windowFrame", "Window frame"),

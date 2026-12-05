@@ -861,7 +861,8 @@ pub(super) async fn route_sessions_http(
         | "/api/coordinatorBoard"
         | "/api/coordinatorWork"
         | "/api/setMainCoordinator"
-        | "/api/checkAgentSessionWrite" => {
+        | "/api/checkAgentSessionWrite"
+        | crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT => {
             let path = endpoint.path.clone();
             // Which computer a check came from, said by gxserver, never by the caller: a thread on
             // another computer is found by it (coordinators/thread_messages.rs, GitHub #554), and a
@@ -869,6 +870,7 @@ pub(super) async fn route_sessions_http(
             let mut body_json = body_json;
             if path == "/api/checkAgentSessionWrite"
                 || path == crate::coordinators::RENAME_THREAD_ENDPOINT
+                || path == crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
             {
                 if let Some(params) = body_json.get_mut("params").and_then(Value::as_object_mut) {
                     params.remove(crate::coordinators::SENDER_SERVER_ID_PARAM);
