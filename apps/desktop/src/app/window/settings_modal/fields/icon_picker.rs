@@ -243,13 +243,14 @@ pub(crate) fn command_icon_dropdown<V: 'static>(
         .into_iter()
         .map(|position| choices[position])
         .collect();
-    let (highlight, focus, trigger_bounds) =
-        (list.highlight, list.focus.clone(), list.trigger.clone());
-    let focused = focus.is_focused(window);
     let selected_choice: Option<usize> = match (selected, &none) {
         (None, Some(_)) => None,
         (selected, _) => Some(icon_index(selected.unwrap_or_default())),
     };
+    list.reveal_chosen(results.iter().position(|choice| *choice == selected_choice));
+    let (highlight, focus, trigger_bounds) =
+        (list.highlight, list.focus.clone(), list.trigger.clone());
+    let focused = focus.is_focused(window);
     let choice_mark = |choice: Option<usize>| match choice {
         Some(index) => command_icon(SPACE_EDITOR_ICONS[index].id, 16.0, p.foreground),
         None => none

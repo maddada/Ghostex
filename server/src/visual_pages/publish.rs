@@ -12,7 +12,7 @@ use crate::{
 use super::{
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{
-        clip_chars, note_awaits_seen, write_page, VISUAL_PAGE_MAX_BYTES,
+        clip_chars, note_awaits_seen, read_page, read_record, write_page, VISUAL_PAGE_MAX_BYTES,
         VISUAL_PAGE_TITLE_MAX_CHARS,
     },
 };
@@ -133,7 +133,7 @@ pub(crate) fn publish_page(
         });
     let tags = super::questions::page_tags(html);
     if let (Some(key), false) = (&publisher, tags.is_empty()) {
-        if let Some(refusal) = taken_tag_refusal(state, key, &tags) {
+        if let Some(refusal) = taken_tag_refusal(state, key, &tags, source) {
             return Err(PublishError::Refused(refusal));
         }
     }
@@ -145,11 +145,16 @@ pub(crate) fn publish_page(
     if let Some(source) = source {
         super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
     }
-    // Its tags are taken from now on, before the chat even shows the page: an ask or `next-tag`
-    // right after gives the tag after them.
-    if let (Some(key), Some(highest)) = (&publisher, highest_tag(&tags)) {
+    if let Some(key) = &publisher {
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-            let _ = crate::session_needs_you::hold_tags(&db, key, highest);
+            // Remember that `key` published this page so gxserver can still put it in Needs you
+            // if the agent ends its turn without pasting the ```visual block (Card 2).
+            crate::session_chat_open_questions::note_published_page(state, &db, key, &id);
+            // Its tags are taken from now on, before the chat even shows the page: an ask or
+            // `next-tag` right after gives the tag after them.
+            if let Some(highest) = highest_tag(&tags) {
+                let _ = crate::session_needs_you::hold_tags(&db, key, highest);
+            }
         }
     }
     // A page the user was waiting for leaves their Being built list now that it is shown
@@ -162,6 +167,84 @@ pub(crate) fn publish_page(
     Ok(id)
 }
 
+/// Metadata read back from `<id>.json` and `<id>.html` for a page published via `ghostex show`.
+pub(crate) struct PublishedPageSummary {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) tags: Vec<String>,
+    pub(crate) awaits_seen: bool,
+    pub(crate) created_ms: Option<i64>,
+    pub(crate) answered: bool,
+    pub(crate) retired: bool,
+    pub(crate) source_path: Option<String>,
+}
+
+/// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
+/// created from a cover's link).
+pub(crate) fn published_page_summary(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    project_id: &str,
+    session_id: &str,
+) -> Option<PublishedPageSummary> {
+    let record = read_record(gxserver_state_dir, id)?;
+    if record.get("openedFromFile") == Some(&Value::Bool(true))
+        || super::file_page::linked_from(&record).is_some()
+    {
+        return None;
+    }
+    let (project, session) = crate::agent_hooks::probing::parse_global_session_ref(
+        record.get("sessionRef").and_then(Value::as_str)?,
+    );
+    if project.as_deref() != Some(project_id) || session.as_deref() != Some(session_id) {
+        return None;
+    }
+    let html = read_page(gxserver_state_dir, id)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
+    let tags = super::questions::page_tags(&html);
+    let title = record
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or("Live page")
+        .to_string();
+    let created_ms = record
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.timestamp_millis());
+    let source_path = record
+        .get("sourcePath")
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    Some(PublishedPageSummary {
+        id: id.to_string(),
+        title,
+        tags,
+        awaits_seen: record.get("awaitsSeen") == Some(&Value::Bool(true)),
+        created_ms,
+        answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),
+        retired: record.get("retiredAt").is_some_and(|at| !at.is_null()),
+        source_path,
+    })
+}
+
+fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
+    let (Some(left), Some(right)) = (source, other) else {
+        return false;
+    };
+    let right_path = std::path::Path::new(right);
+    match (
+        std::fs::canonicalize(left),
+        std::fs::canonicalize(right_path),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => left == right_path,
+    }
+}
+
 /// The highest `Q` number among `tags`.
 fn highest_tag(tags: &[String]) -> Option<u64> {
     tags.iter()
@@ -170,29 +253,92 @@ fn highest_tag(tags: &[String]) -> Option<u64> {
 }
 
 /// Why the page may not be published into the chat of `key`, or `None`: one of its question tags
-/// already belongs to another question there, a work item's ask with its own card or a Needs you
-/// to-do. A tag means one question, and the page's answer would settle that other one.
+/// already belongs to another question there (a work item's own ask, a Needs you to-do, another
+/// form or page in the transcript, or another published page from a different file). Republishing
+/// a newer version of the same unanswered HTML file is allowed because `retire_earlier_from_same_file`
+/// replaces the earlier copy.
 ///
 /// CDXC:Coordinators 2026-11-25 WHY:
-/// A thread's Live page tagged Q4846 was shown in the coordinator's chat while W1026's own ask
-/// "Post this reply on issue #746?" was Q4846; the user's answer on the page ("Keep the dot")
-/// settled the ask, which left Needs you unanswered. The page is refused with the next free tag.
-/// SEE-ALSO: server/src/coordinators/work.rs (`own_ask_holding`, `WorkAsk::chat_question`),
-/// server/src/session_chat_open_questions.rs (`read_question_tags`, `next-tag`).
-fn taken_tag_refusal(state: &AppState, key: &(String, String), tags: &[String]) -> Option<String> {
+/// A thread's Live page tagged Q4846 collided with W1026's own ask Q4846.
+/// CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 2):
+/// Three consecutive pages reused colliding tags Q1-Q6 after compaction, knocking open questions
+/// out of the dock. Now also checks open and settled chat tags and previously published pages
+/// from other files (including same-turn `ghostex show` calls not yet pasted into chat).
+fn taken_tag_refusal(
+    state: &AppState,
+    key: &(String, String),
+    tags: &[String],
+    source: Option<&std::path::Path>,
+) -> Option<String> {
     let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
     let todos = crate::session_needs_you::todo_tags(&db, key);
+    let chat_tags = crate::session_chat_open_questions::asked_question_tags(&key.0, &key.1);
+    let published_ids =
+        crate::session_chat_open_questions::read_published_page_ids(&db, &key.0, &key.1);
+    let published: Vec<PublishedPageSummary> = published_ids
+        .iter()
+        .filter_map(|id| published_page_summary(&state.paths.root_dir, id, &key.0, &key.1))
+        .collect();
+    // Tags on an earlier unanswered copy of this exact file are replaced on republish, not taken.
+    let same_file_open_tags: std::collections::HashSet<String> = published
+        .iter()
+        .filter(|page| {
+            !page.retired && !page.answered && same_source_file(source, page.source_path.as_deref())
+        })
+        .flat_map(|page| page.tags.iter().map(|tag| tag.to_ascii_uppercase()))
+        .collect();
+    // Also allow republishing an earlier unanswered page in the transcript from the exact same
+    // file when it was published before `sessionChatPublishedPages` existed.
+    let mut same_file_open_tags = same_file_open_tags;
+    if let Some(src) = source {
+        let entries = crate::session_chat_resources::read_entries(&db, &key.0, &key.1);
+        for entry in entries {
+            if entry.kind != "page" || entry.status != "waiting" {
+                continue;
+            }
+            if let Some(summary) =
+                published_page_summary(&state.paths.root_dir, &entry.id, &key.0, &key.1)
+            {
+                if !summary.retired
+                    && !summary.answered
+                    && same_source_file(Some(src), summary.source_path.as_deref())
+                {
+                    same_file_open_tags
+                        .extend(summary.tags.into_iter().map(|t| t.to_ascii_uppercase()));
+                }
+            }
+        }
+    }
     let taken: Vec<String> = tags
         .iter()
         .filter_map(|tag| {
-            crate::coordinators::own_ask_holding(&db, key, tag)
-                .map(|holder| format!("{tag} is {holder}"))
-                .or_else(|| {
-                    todos
-                        .iter()
-                        .any(|todo| todo == tag)
-                        .then(|| format!("{tag} is a Needs you to-do"))
-                })
+            let upper = tag.to_ascii_uppercase();
+            if let Some(holder) = crate::coordinators::own_ask_holding(&db, key, &upper) {
+                return Some(format!("{upper} is {holder}"));
+            }
+            if todos.iter().any(|todo| todo == &upper) {
+                return Some(format!("{upper} is a Needs you to-do"));
+            }
+            if let Some(other) = published.iter().find(|page| {
+                !page.retired
+                    && (page.answered || !same_source_file(source, page.source_path.as_deref()))
+                    && page.tags.iter().any(|t| t.eq_ignore_ascii_case(&upper))
+            }) {
+                return Some(if other.answered {
+                    format!("{upper} was already answered on page “{}”", other.title)
+                } else {
+                    format!("{upper} is already on published page “{}”", other.title)
+                });
+            }
+            match chat_tags.get(&upper) {
+                Some(true) => Some(format!(
+                    "{upper} was already answered or settled in this chat"
+                )),
+                Some(false) if !same_file_open_tags.contains(&upper) => Some(format!(
+                    "{upper} is already open on another page or form in this chat"
+                )),
+                _ => None,
+            }
         })
         .collect();
     if taken.is_empty() {
@@ -203,12 +349,17 @@ fn taken_tag_refusal(state: &AppState, key: &(String, String), tags: &[String]) 
         .iter()
         .flat_map(|item| item.asks.iter().map(|ask| ask.tag.to_ascii_uppercase()))
         .collect();
+    let published_tags: Vec<String> = published
+        .iter()
+        .flat_map(|page| page.tags.iter().map(|tag| tag.to_ascii_uppercase()))
+        .collect();
     let floor = crate::session_chat_open_questions::highest_question_tag(&key.0, &key.1)
         .max(crate::session_needs_you::highest_tag(&db, key))
         .max(highest_tag(&asked).unwrap_or(0))
+        .max(highest_tag(&published_tags).unwrap_or(0))
         .max(highest_tag(tags).unwrap_or(0));
     Some(format!(
-        "This page's question tag is already taken in that chat: {}. A tag means one question, and an answer on the page would settle that one. Give the page's question a new tag (Q{} is free; `ghostex coordinator next-tag` gives one) and publish it again.",
+        "This page's question tag is already taken in that chat: {}. A tag means one question, and an answer on the page would settle or overwrite that one. Give the page's question a new tag (Q{} is free; `ghostex coordinator next-tag` gives one) and publish it again.",
         taken.join("; "),
         floor + 1
     ))

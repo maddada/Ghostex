@@ -364,11 +364,16 @@ WORK ITEMS
   chat) or an event clears itself once that finishes, is answered or happens
   (the coordinator has the ball again). A wait on words never clears: item
   list and status name it for a recheck after 2 days without a change, a
-  Later item whose threads are all done until you change it, and a Later
+  Later item whose threads are all finished, sleeping, closed or done until
+  you change it, and a Later
   item with no running thread after 3 days without a change (start it, ask
-  or drop it); any item command on it counts as a recheck. Who has the ball (You, the coordinator, a
+  or drop it); any item command on it counts as a recheck. Ghostex also sends
+  open item problems automatically in <ghostex-system> when they change (and
+  every 5 turns while unresolved), plus a short context reset summary after a
+  compaction or /clear. Who has the ball (You, the coordinator, a
   thread, what it waits on) follows from the status.
-  add starts an item (Later until something moves it; --now starts it In progress)
+  add starts an item (Later until something moves it; --now or --thread starts
+  it In progress unless --later or --status is passed)
   and prints its W number; --thread attaches a thread (repeat it for more).
   now replaces the line saying where it stands and makes it In progress: never
   append, say where it stands now. In progress means a thread or you are on it
@@ -418,11 +423,20 @@ WORK ITEMS
   stops until they do it. An ask settles when the user answers it (its card,
   or "Q12: yes" in the chat for a tag asked there), with --done Q12 when the
   user did it, or --withdraw Q12. wait replaces what it waits on: W8 (another
-  item), Q12 (an ask, or a question a page or form asked), release (the next
+  item), Q12 (an open ask, to-do, chat form/page question, or active published
+  Live page; tags never sent or already settled are refused), release (the next
   release of this project), ota (the next phone update), rebuild (the next
-  rebuild or update of Ghostex on this computer) or words for something
-  outside (never the user: that is an ask), with --until for when it's
-  expected; repeat --on for each thing.
+  rebuild or update of Ghostex on this computer), or a due date (--until
+  YYYY-MM-DD, with optional --every 7d|1w|14d|30d|daily|weekly|monthly for
+  repeating chores); plain free-text waits like "after 12.9.0" are refused.
+  repeat --on for each thing. A question wait unanswered for 24 hours moves to
+  Needs you. Due dates fire on the day (listed first in item list --check), and
+  item done re-arms a repeating chore to its next due date (pass --final to stop
+  repeating). Dropped items clear their waits and never return as delivered.
+  ghostex show refuses pages whose
+  question tags collide with another ask, to-do, or open/settled page or form
+  (republishing the same unanswered file keeps working), and puts any unpasted
+  published page into Needs you automatically.
   An event clears the wait when it happens after the wait was set: a rebuild
   when gxserver restarts on a newer build, a release or ota when the release
   flow runs `item delivered release v11.7.1` (it can't be seen from here).

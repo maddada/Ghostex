@@ -484,36 +484,98 @@ impl GpuiNoticeModalWindow {
         )
     }
 
+    /// "⌘ ↩ to approve" (Ctrl ↩ off the Mac) at the left of an approval's footer: the chord
+    /// `on_key_down` approves with, which every approval takes.
+    ///
+    /// CDXC:AppModal 2026-12-06 DECISION:
+    /// User picked option B of the approve shortcut mockups (Q621): a quiet key cap and "to
+    /// approve" on the left of the footer, Deny and Approve at their natural width (at least
+    /// 112px) on the right. "the text for the hotkey doesn't look right the glyphs are touching
+    /// fix": the cap draws each key as its own glyph with a gap between them, never "⌘↩" run
+    /// together. The cap is a faint wash of the text colour, with no border, colour or accent.
+    /// The words follow the approve button's first word ("to trust" beside Trust this project).
+    fn approve_shortcut_hint(&self, approve_label: &str, cx: &App) -> AnyElement {
+        let p = self.palette;
+        // The same test as the chord itself (`Modifiers::secondary` in `on_key_down`).
+        let mac = cx.platform_info().is_mac();
+        let keys: [&'static str; 2] = [if mac { "⌘" } else { "Ctrl" }, "↩"];
+        let verb = approve_label
+            .split_whitespace()
+            .next()
+            .unwrap_or("Approve")
+            .to_lowercase();
+        let cap = h_flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap(px(4.0))
+            .h(px(20.0))
+            .min_w(px(20.0))
+            .px(px(6.0))
+            .rounded(px(5.0))
+            .bg(hsla(p.foreground).opacity(0.1))
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(hsla(p.foreground).opacity(0.8))
+            .children(keys.map(|key| div().flex_none().child(key)));
+        h_flex()
+            .id("notice-modal-approve-hint")
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.0))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(cap)
+            .child(
+                Self::text(12.0, 16.0, p.muted, format!("to {verb}"))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis(),
+            )
+            .into_any_element()
+    }
+
     fn footer(&self, item: &NoticeModalItem, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         if item.tone == NoticeModalTone::Approval {
             // Deny answers Enter or Space when focused; Approve only a click, and Cmd+Enter
             // (Ctrl+Enter off the Mac) from `on_key_down` sends the same `Act` (CDXC:AppModal
-            // 2026-12-06 above).
-            return modal_footer(vec![
-                modal_focusable_action_button(
+            // 2026-12-06 above). The chord's hint takes the left of the row
+            // (`approve_shortcut_hint`), so the two buttons keep their natural width.
+            let approve_label = item
+                .action_label
+                .clone()
+                .unwrap_or_else(|| "Approve".into());
+            return h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(8.0))
+                .child(self.approve_shortcut_hint(&approve_label, cx))
+                .child(modal_focusable_action_button(
                     &p,
                     "notice-modal-deny",
                     item.deny_label.clone().unwrap_or_else(|| "Deny".into()),
                     ModalButtonTone::Neutral,
                     &self.deny_focus,
                     true,
+                    true,
                     |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Deny { id }, cx),
                     cx,
-                ),
-                modal_focusable_action_button(
+                ))
+                .child(modal_focusable_action_button(
                     &p,
                     "notice-modal-approve",
-                    item.action_label
-                        .clone()
-                        .unwrap_or_else(|| "Approve".into()),
+                    approve_label,
                     ModalButtonTone::Primary,
                     &self.approve_focus,
                     false,
+                    true,
                     |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Act { id }, cx),
                     cx,
-                ),
-            ]);
+                ))
+                .into_any_element();
         }
         // Copy details joins the row: a full half-width button beside a lone Close, an icon
         // button ahead of Close and the notice's own button (`copy_details_button`).

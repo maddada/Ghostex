@@ -374,7 +374,9 @@ view from the strip.
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
   Project, a group's Close and Close All, Delete in the Files list and on a
-  Kanban card, Close Other Tabs, Quick Access's Delete Session) asks instead:
+  Kanban card, Close Other Tabs, Quick Access's Delete Session, a department's
+  Remove Department, and Restart, Quit and Quit & BG Service in the sidebar's
+  menu) asks instead:
   it changes to "Are you sure?" in the same spot on the first click and acts on
   the second. A second click faster than a fifth of a second is ignored, and
   the row goes back after about 4 seconds or when the menu closes.
@@ -5692,6 +5694,23 @@ version of the Projects features in Cursor and Claude Code.
   repeated, so an answer may hold a comma; asking the same question again while
   it is still open prints the open one's tag instead of asking twice), `item wait`, `item done` and `item
   drop` change them; the older `ghostex coordinator board` commands still work.
+  Adding or editing an item with `--thread` starts it as In progress unless
+  `--later` is passed, and Later items whose threads finished, went to sleep or
+  closed are flagged for recheck. Ghostex also pushes open work-item problems to
+  the coordinator on its own whenever they change (and every 5 turns while
+  unresolved), plus a short summary of open work, next free question tag,
+  memory/override counts and open problems after a compaction or `/clear`.
+  Live pages published with `ghostex show` whose card was never pasted into chat
+  are still placed in Needs you automatically (and flagged in `item list --check`);
+  reusing a question tag that is already open or settled on another page, form,
+  ask or to-do is refused (republishing the same unanswered file still works),
+  and `item wait --on Q<n>` refuses questions that were never sent or are already
+  settled. Every wait must name a real target (`Q<n>`, `W<n>`, `release`, `ota`,
+  `rebuild`, or a due date with `--until YYYY-MM-DD`); plain-text waits such as
+  `"after 12.9.0"` are refused. Question waits unanswered for 24 hours move to
+  Needs you automatically, due dates fire on the day, `--every 7d` repeats
+  weekly chores when marked done (`--final` stops the repeat), and dropped items
+  clear their waits so they never come back as delivered.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
@@ -6652,8 +6671,8 @@ you turn them back on.
   department can have one lead, marked with a small crown, who hands the
   others work and may change their instructions (nothing else). Under Ghostex AI a
   department is a small heading under GBots that folds its bots; right-click
-  it for Department Settings… or Remove Department… (its GBots stay, in no
-  department). Set a GBot's department, whether it leads, and the department's
+  it for Department Settings… or Remove Department (it asks "Are you sure?" in
+  its row; its GBots stay, in no department). Set a GBot's department, whether it leads, and the department's
   name and shared instructions in the Department tab of GBot Settings (on the
   phone too), where you can also add a new department. Only you and Ghostex
   AI change departments. From a terminal: `ghostex gbots department

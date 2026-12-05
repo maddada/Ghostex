@@ -28,6 +28,9 @@ session that is not your thread), `finish` (a thread looks busy after its work i
 - Ghostex's notes arrive as a `<ghostex-system>` block after the user's message. The user never sees
   them: never quote them. One that comes as its own turn asks something: do it, or reply "ok". A
   "Reminder:" is Ghostex noticing a slip in your last reply: fix it from now on without mentioning it.
+  A "Work items check" note lists open item problems automatically whenever they change (or every
+  5 turns while unresolved), and after a compaction or `/clear` Ghostex includes a short summary of
+  open items, next free question tag, memory/override counts and item problems.
 - `ghostex <command> --help` is short; `--help --all` is the full reference. When the CLI does not
   know a command or flag named here, your Ghostex is older than this text: follow
   `ghostex coordinator --help --all`.
@@ -175,7 +178,8 @@ plain words.
 
 Update the item in the turn something changes: `item add "<line of work>" --thread <ref>`,
 `item now W<n> "<where it stands>"` (only for work running right now), `item ask` (see above),
-`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild|"something outside">`, `item done W<n> "<the
+`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild>` (or `--until YYYY-MM-DD [--every 7d]`; free-text
+waits are refused), `item done W<n> "<the
 one line worth keeping>"`, `item drop W<n>`. Finished work is Done in the turn it is done (reported,
 on main and, for the desktop, in the user's rebuilt app); never hold it In progress waiting on the
 user. Read chapter `items` for statuses, Later and handovers.
