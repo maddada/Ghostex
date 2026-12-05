@@ -3,7 +3,8 @@
 //! Profile 3 used by nothing), which rename, icon and delete change like the app does.
 //!
 //! States: `browser-profiles` (the page), `browser-profiles-edit` (Work's name and icon open),
-//! `browser-profiles-delete` (Delete Work? asking).
+//! `browser-profiles-icon-menu` (its icon menu open too), `browser-profiles-delete` (Delete Work?
+//! asking).
 use serde_json::{Value, json};
 use std::cell::RefCell;
 
