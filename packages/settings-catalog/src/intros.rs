@@ -19,6 +19,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("notifications", "Sounds and alerts when an agent finishes or needs you."),
     ("tools", "Where files, links and dev servers open: in Ghostex, your browser or your editor."),
     ("browser", "The Browser view: how agents and links open pages in it, how its pages run, and its sign-ins."),
+    ("browserProfiles", "Rename the Browser's profiles, give each an icon, and delete the ones you no longer need."),
     ("system", "What Ghostex does when your computer starts, when idle views sleep, and keeping the computer awake."),
     ("dictation", "Talk instead of typing: the engine that turns speech into text, the hotkey and past recordings."),
     ("voiceAgent", "A spoken conversation about your sessions: its provider, voice, speed and memory."),

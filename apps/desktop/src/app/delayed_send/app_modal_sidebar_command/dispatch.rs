@@ -241,6 +241,10 @@ impl GhostexGpuiApp {
             "searchPreviousSessionsByText" => {
                 self.handle_gpui_app_modal_previous_sessions_command(command_type, command, cx);
             }
+            // Settings > Browser Profiles (app/browser_profile_settings.rs).
+            "browserProfiles" => {
+                self.handle_browser_profiles_command(command, cx);
+            }
             // The Workspaces settings page's "Sign out of all sites" (workspace_browser.rs).
             "clearWorkspaceBrowserSignins" => {
                 if let Some(workspace_id) = command

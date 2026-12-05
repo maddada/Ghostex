@@ -461,7 +461,8 @@ fn connect(endpoint: &Endpoint, handshake_timeout: Duration) -> Result<WebSocket
         eprintln!("ghostex-gx-chat-socket: {error}");
         return Err(());
     }
-    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|_| ())?;
+    let stream = ghostex_paths::loopback_connect::connect_timeout(&address, CONNECT_TIMEOUT)
+        .map_err(|_| ())?;
     stream.set_nodelay(true).map_err(|_| ())?;
     stream
         .set_read_timeout(Some(handshake_timeout))

@@ -304,6 +304,8 @@ impl NativeChatView {
             "hook" => "titlebar/barrier-block.svg",
             // A compact delivery-failure notice (gx-chat-core `transcript/delivery_notice.rs`).
             "delivery" => "titlebar/alert-circle.svg",
+            // A message a watched PR sent the agent (gx-chat-core `transcript/pr_watch.rs`).
+            "prWatch" => "titlebar/eye.svg",
             _ => "titlebar/adjustments-horizontal.svg",
         };
         let tile = match tone_name {

@@ -619,6 +619,12 @@ How to use this file:
 ### Notes
 
 - **Send to Grok Bot** `grokBotSends` (one of asks | asksAndBlockers | everything; default asksAndBlockers): Which of your agents' notes reach Grok Bot: Asks only (questions and approvals), Asks and blockers (also a blocker only you can clear; the default) or Everything (finished-work notes too). The rest stay in Ghostex: the agent's chat, Needs you and the Work panel. Notes sent within a minute of each other arrive as one summary. Option labels: asks = Asks only, asksAndBlockers = Asks and blockers, everything = Everything.
+## Browser Profiles (tab `browserProfiles`)
+
+### Profiles
+
+- **Browser profiles** `browserProfilesList` (Settings UI row without a settings key; use `ghostex settings open`): Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.
+- **Delete a profile** `browserProfileDelete` (Settings UI row without a settings key; use `ghostex settings open`): Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.
 ## Cloud Boxes (tab `cloudBoxes`)
 
 ### Providers

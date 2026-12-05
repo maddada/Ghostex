@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -849,7 +848,7 @@ fn result_of(status: u16, body: &str) -> Option<Value> {
 fn remote_server_id(target: &GpuiRemoteGxserverRequestTarget) -> Option<String> {
     let address = format!("127.0.0.1:{}", target.local_port);
     ghostex_paths::loopback_owner::check_host_port("127.0.0.1", target.local_port).ok()?;
-    let mut stream = TcpStream::connect(address.as_str()).ok()?;
+    let mut stream = ghostex_paths::loopback_connect::connect(address.as_str()).ok()?;
     stream.set_read_timeout(Some(RPC_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(RPC_TIMEOUT)).ok()?;
     let request = format!(

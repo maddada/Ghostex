@@ -7,7 +7,6 @@
 use std::{
     collections::HashSet,
     io::{Read, Write},
-    net::TcpStream,
     time::Duration,
 };
 
@@ -168,7 +167,7 @@ fn gpui_remote_gxserver_post_attempt(
     let address = format!("127.0.0.1:{}", target.local_port);
     ghostex_paths::loopback_owner::check_host_port("127.0.0.1", target.local_port)
         .map_err(|error| error.to_string())?;
-    let mut stream = TcpStream::connect(&address)
+    let mut stream = ghostex_paths::loopback_connect::connect(&address)
         .map_err(|_| "Remote gxserver tunnel is not reachable.".to_string())?;
     stream
         .set_read_timeout(Some(timeout))
