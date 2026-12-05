@@ -207,7 +207,17 @@ impl NativeChatView {
                 title,
                 detail: text(card, "approvalDetail"),
                 trailing: if pending { Vec::new() } else { vec![dismiss] },
-                body: super::tone_card::dim_pending(body, pending),
+                body: super::tone_card::dim_pending(
+                    body.into_iter()
+                        .chain(self.autopilot_card_line(
+                            "approval-card",
+                            &self.snapshot["questionCard"]["autopilot"],
+                            p,
+                            cx,
+                        ))
+                        .collect(),
+                    pending,
+                ),
                 footer_start,
                 footer_note: None,
                 footer_end,

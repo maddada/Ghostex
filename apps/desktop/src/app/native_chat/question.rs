@@ -227,6 +227,13 @@ impl NativeChatView {
                 self.snapshot["questionCard"]["reconnecting"] == true,
                 |body| body.child(reconnecting_note(p)),
             )
+            // Autopilot's line, at the bottom of the card (`autopilot_cards.rs`).
+            .children(self.autopilot_card_line(
+                "question",
+                &self.snapshot["questionCard"]["autopilot"],
+                p,
+                cx,
+            ))
             .into_any_element();
         let mut footer = Vec::new();
         if index > 0 {

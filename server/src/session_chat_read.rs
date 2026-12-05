@@ -282,6 +282,8 @@ pub(crate) fn resolve_session_chat_read_state(
     crate::secret_requests::secret_requests_identity(project_id, session_id).hash(&mut hasher);
     // A Needs you to-do opening or closing too (session_needs_you/).
     crate::session_needs_you::needs_you_identity(project_id, session_id).hash(&mut hasher);
+    // Autopilot's line on the waiting card and its "Autopilot did" rows (autopilot/card.rs).
+    crate::autopilot::card::identity(project_id, session_id).hash(&mut hasher);
     /*
     CDXC:AgentScreenDetection 2026-08-22:
     The progress row DOES hash its numbers, unlike the notice above. A notice

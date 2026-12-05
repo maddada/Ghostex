@@ -1,0 +1,155 @@
+//! What the chat says about Autopilot's work on it, from gxserver's `autopilot.card` and
+//! `autopilot.actions` (server/src/autopilot/card.rs):
+//!
+//! - The line at the bottom of the card that waits on the user (the approval's dock row, the
+//!   question card): "Autopilot is looking at this.", "Autopilot is asking its supervisor.",
+//!   "Autopilot answers this at 3:42 PM if you don't." or "Autopilot won't run this: <reason>.",
+//!   with "Leave it to me" while Autopilot has not decided.
+//! - What Autopilot did, read by transcript/autopilot_runs.rs into the "Autopilot did 3 things"
+//!   card.
+//!
+//! CDXC:Autopilot 2026-12-05 DECISION:
+//! User, round 2 Autopilot page (Q523 C): the card's line uses the "Looking at this" words: while checking "Autopilot is looking at this.", while the supervisor is asked "Autopilot is asking its supervisor.", and when it won't do it "Autopilot won't run this: <reason>." "Leave it to me" shows while it checks and while the supervisor is asked, and is gone once Autopilot has decided. A question in its wait says when Autopilot answers it, with "Leave it to me" too.
+//!
+//! SEE-ALSO: apps/desktop/src/app/native_chat/work_cards.rs and question_card (desktop), apps/mobile/app/src/chat/native/cards/WorkCards.tsx and the phone's question card.
+
+use serde_json::{json, Value};
+
+use crate::effect::Effect;
+use crate::state::{ChatContext, ChatState};
+
+/// The core command "Leave it to me" sends.
+pub const LEAVE_COMMAND: &str = "leaveAutopilotCard";
+
+fn autopilot(state: &ChatState) -> Option<&Value> {
+    state.session.autopilot.as_ref()
+}
+
+fn on_here(state: &ChatState) -> bool {
+    autopilot(state).is_some_and(|autopilot| {
+        autopilot["on"] == true && autopilot["covered"] == true && autopilot["offline"] != true
+    })
+}
+
+/// The line under the waiting card, `{ text, leave }` (`leave` the button, or null), or `None`
+/// when Autopilot says nothing about it (off, not covering this chat, an older gxserver).
+pub fn line(state: &ChatState, context: &ChatContext) -> Option<Value> {
+    if !on_here(state) {
+        return None;
+    }
+    let card = autopilot(state)?.get("card")?;
+    let text = match card["state"].as_str()? {
+        "looking" => "Autopilot is looking at this.".to_string(),
+        "supervisor" => "Autopilot is asking its supervisor.".to_string(),
+        "answersAt" => {
+            let at = crate::jstime::parse_iso_millis_utc(card["at"].as_str()?)?;
+            if at <= context.now_ms {
+                "Autopilot is looking at this.".to_string()
+            } else {
+                format!(
+                    "Autopilot answers this at {} if you don't.",
+                    crate::menus::context::time::clock_time(at, context.utc_offset_minutes)
+                )
+            }
+        }
+        "wontRun" => {
+            let reason = card["reason"].as_str().unwrap_or_default().trim();
+            if reason.is_empty() {
+                "Autopilot won't run this.".to_string()
+            } else {
+                format!(
+                    "Autopilot won't run this: {}.",
+                    reason.trim_end_matches('.')
+                )
+            }
+        }
+        _ => return None,
+    };
+    let leave = (card["leave"] == true).then(|| {
+        json!({
+            "label": "Leave it to me",
+            "command": { "type": LEAVE_COMMAND },
+        })
+    });
+    Some(json!({ "text": text, "leave": leave }))
+}
+
+/// `leaveAutopilotCard`: the line goes at once and gxserver is told the card is the user's; a
+/// refusal puts it back with a toast (`autopilot::settle_toggle`).
+pub fn leave(state: &mut ChatState, request_id: u64) -> Vec<Effect> {
+    let Some(previous) = state.session.autopilot.clone() else {
+        return Vec::new();
+    };
+    if previous.get("card").is_none() {
+        return Vec::new();
+    }
+    if let Some(Value::Object(autopilot)) = state.session.autopilot.as_mut() {
+        autopilot.remove("card");
+    }
+    state.extras.panels.autopilot_request = Some((request_id, Some(previous)));
+    vec![Effect::SendRpc {
+        request_id,
+        method: crate::wire::ChatRpcMethod::Autopilot,
+        params: Box::new(json!({
+            "op": "leaveCard",
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+        })),
+    }]
+}
+
+/// One thing Autopilot did in this chat (`autopilot.actions`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutopilotAction {
+    pub id: String,
+    pub at_ms: i64,
+    /// `plane` for what it did, `block` for what it declined or left for the user.
+    pub icon: String,
+    pub title: String,
+    pub asked: String,
+    pub answer: String,
+    pub why: String,
+}
+
+/// What Autopilot did in this chat, oldest first.
+pub fn actions(state: &ChatState) -> Vec<AutopilotAction> {
+    let Some(list) = autopilot(state)
+        .and_then(|autopilot| autopilot.get("actions"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_string();
+    let mut actions: Vec<AutopilotAction> = list
+        .iter()
+        .filter_map(|action| {
+            let at = crate::jstime::parse_iso_millis_utc(action["at"].as_str()?)?;
+            Some(AutopilotAction {
+                id: text(action, "id"),
+                at_ms: at as i64,
+                icon: if action["icon"] == "block" {
+                    "block".to_string()
+                } else {
+                    "plane".to_string()
+                },
+                title: text(action, "title"),
+                asked: text(action, "asked"),
+                answer: text(action, "answer"),
+                why: text(action, "why"),
+            })
+        })
+        .filter(|action| !action.title.is_empty())
+        .collect();
+    actions.sort_by_key(|action| action.at_ms);
+    actions
+}
+
+/// Whether the run card offers "Turn off for this chat": Autopilot covers this chat, and this is
+/// no coordinator (whose pill turns all of Autopilot off).
+pub fn can_turn_off_here(state: &ChatState) -> bool {
+    autopilot(state)
+        .is_some_and(|autopilot| autopilot["on"] == true && autopilot["covered"] == true)
+        && !crate::extras::coordinator_threads::is_coordinator(
+            state.session.coordinator_threads.as_deref(),
+        )
+}

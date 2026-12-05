@@ -11314,7 +11314,7 @@
     {
       "key": "autopilotEnabled",
       "title": "Autopilot",
-      "subtitle": "Off, Careful, Full or Custom. It keeps sessions going while you are away: carries on a session that stopped mid-task or while its background job finished, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, restarts one whose terminal ended. Careful also answers questions after 15 minutes and approves safe steps; Full answers questions after 10 minutes and approves anything that is not a hard limit. Stays on until you turn it off. Also from a coordinator's chat (its Autopilot pill) and ghostex autopilot on|off.",
+      "subtitle": "Off, Careful, Full or Custom. It keeps sessions going while you are away: carries on a session that stopped mid-task or while its background job finished, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, restarts one whose terminal ended. Careful also answers questions after 15 minutes and approves safe steps at once; Full answers questions after 10 minutes and approves anything that is not a hard limit at once. While it looks at a card, the card says so, with Leave it to me to keep that one card for yourself. Stays on until you turn it off. Also from a coordinator's chat (its Autopilot pill) and ghostex autopilot on|off.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "switch",
@@ -11336,7 +11336,7 @@
     {
       "key": "autopilotAnswerQuestions",
       "title": "When it asks a question",
-      "subtitle": "Wait for me, or after 5, 10 or 15 minutes without your answer pick each question's recommended choice (a question with none goes to the supervisor).",
+      "subtitle": "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each question's recommended choice (a question with none goes to the supervisor).",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -11347,7 +11347,7 @@
     {
       "key": "autopilotApprovals",
       "title": "When it asks permission",
-      "subtitle": "Permission prompts, Connectors cards and folder trust: Wait for me, Safe steps (after a minute, approve reads, builds, tests, edits and local commits inside the project; anything else waits for you) or All but limits (after a minute, approve anything that is not a hard limit). A read-only thread stays in plan mode: its reads are approved, a request to stop planning gets \"No, keep planning\", and its edits and commands are declined.",
+      "subtitle": "Permission prompts, Connectors cards and folder trust: Wait for me, Safe steps (as soon as one shows, approve reads, builds, tests, edits and local commits inside the project; anything else waits for you) or All but limits (as soon as one shows, approve anything that is not a hard limit). A read-only thread stays in plan mode: its reads are approved, a request to stop planning gets \"No, keep planning\", and its edits and commands are declined.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -11369,7 +11369,7 @@
     {
       "key": "autopilotFlaggedRemovals",
       "title": "Removals Claude flags as dangerous",
-      "subtitle": "Leave for me (the default) or Approve dangerous commands after checking with supervisor model. Commands like rm -rf . that Claude's own safety check stops are never approved by Autopilot's rules. With the supervisor option, after a minute without your answer the supervisor checks the whole command, the folder it runs in and Claude's warning, then approves it or declines it and tells the agent to do it another way; if the supervisor can't answer, the card waits for you. Hard limits are still declined first. Only you can turn the supervisor option on, and only you or the supervisor can approve these cards. Shows on All but limits; on Safe steps these always wait for you. Also ghostex autopilot flagged-removals leave|supervisor.",
+      "subtitle": "Leave for me (the default) or Approve dangerous commands after checking with supervisor model. Commands like rm -rf . that Claude's own safety check stops are never approved by Autopilot's rules. With the supervisor option, the supervisor checks the whole command, the folder it runs in and Claude's warning, then approves it or declines it and tells the agent to do it another way; if the supervisor can't answer, the card waits for you. Hard limits are still declined first. Only you can turn the supervisor option on, and only you or the supervisor can approve these cards. Shows on All but limits; on Safe steps these always wait for you. Also ghostex autopilot flagged-removals leave|supervisor.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -11402,7 +11402,7 @@
     {
       "key": "autopilotGhCommands",
       "title": "GitHub commands",
-      "subtitle": "With All but limits only. What Autopilot does with the GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor (after a minute without your answer the supervisor checks each one, approves it or declines it and tells the agent what to do instead; if it can't answer, the card waits for you; Native chats only) or Hold the risky ones (deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out; the rest are approved). A held command is declined and the agent carries on without it. Merging, creating pull requests and comments, releases and running workflows are hard limits of their own. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.",
+      "subtitle": "With All but limits only. What Autopilot does with the GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor (the supervisor checks each one, approves it or declines it and tells the agent what to do instead; if it can't answer, the card waits for you; Native chats only) or Hold the risky ones (deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out; the rest are approved). A held command is declined and the agent carries on without it. Merging, creating pull requests and comments, releases and running workflows are hard limits of their own. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",

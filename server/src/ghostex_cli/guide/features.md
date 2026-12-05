@@ -5907,17 +5907,18 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 - **Restarts a session whose terminal ended** when Ghostex's own restarts gave
   up, and **skips Codex's update prompt** when it holds a session.
 - **Answers questions for you**, as **When it asks a question** says: **Wait
-  for me** (the default), or after you leave a question unanswered for 5, 10 or
-  15 minutes it picks each question's recommended choice, for an agent's own
-  question and for a question form in its chat alike.
+  for me** (the default), **Right away**, or after you leave a question
+  unanswered for 5, 10 or 15 minutes it picks each question's recommended
+  choice, for an agent's own question and for a question form in its chat
+  alike.
 - **Answers approval cards** (permission prompts, Connectors cards and folder
   trust), as **When it asks permission** says: **Wait for me** (only your click
   answers them), **Safe steps** (approves reads, builds, tests, edits and local
   commits inside the project, and a chained or piped command only when every
   part of it is one; anything else waits for you and every hard limit is
   declined) or **All but limits** (the default; approves anything that
-  crosses no hard limit). Each card waits a minute for you first, so at your
-  desk you answer it yourself. An approval Antigravity shows on its own screen
+  crosses no hard limit). Autopilot answers a card as soon as it shows, with no
+  wait first. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
   off the screen, always wait for you. In a chat that is not Native, Autopilot
   approves a card only while the agent's terminal shows a permission prompt for
@@ -5936,7 +5937,7 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   steps these always wait for you): a command like `rm -rf .` that Claude's own safety check
   stops is never approved by Autopilot's rules. **Leave for me** (the default)
   leaves the card for you. **Approve dangerous commands after checking with
-  supervisor model** hands it, after the card's minute, to the supervisor with
+  supervisor model** hands it to the supervisor with
   the whole command, the folder it runs in, the project folder and Claude's
   warning: it approves the card, or declines it and tells the agent the command
   was flagged as dangerous and to do it another way (for example remove the
@@ -5948,6 +5949,19 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   supervisor can approve one of these cards; other agents can decline it but
   not approve it. Only you can turn the supervisor option on; anyone can turn
   it off. Also `ghostex autopilot flagged-removals leave|supervisor`.
+- **What the chat shows.** While Autopilot works on a card that waits for
+  you, a line at the bottom of the card says so: "Autopilot is looking at
+  this.", "Autopilot is asking its supervisor.", "Autopilot answers this at
+  3:42 PM if you don't." for a question in its wait, or "Autopilot won't run
+  this:" and the reason. **Leave it to me** on that line keeps that one card
+  for you; Autopilot still covers the rest of the chat. What Autopilot did
+  shows in the chat as one card for each run of actions ("Autopilot did 3
+  things"), which opens to a row each with what was asked, the answer and why:
+  a plane for what it did, a block for what it declined or left for you. The
+  card offers **Turn off for this chat** and **Open Autopilot log** (on the
+  phone, hold the card). When Autopilot moves a chat to another account at a
+  usage limit, the switch card says "Autopilot is switching to Work", then
+  "Autopilot switched to Work".
 - **Use a limit reset when an account hits its limit** (off by default): when a
   session Autopilot covers waits on its Claude account's usage limit and no
   other account has room, Autopilot uses one of that account's limit resets,
@@ -6004,8 +6018,7 @@ GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
 commenting is a public post, moving a branch is a push. **GitHub commands**,
 under the switches, is one choice for the other `gh` commands that change
 something on GitHub: **Allow all** (the default) approves them; **Check them
-with the supervisor** hands each one to the supervisor after a minute without
-your answer, which approves it or declines it and tells the agent what to do
+with the supervisor** hands each one to the supervisor, which approves it or declines it and tells the agent what to do
 instead (if the supervisor can't answer in ten minutes the card waits for you,
 as does a card of a chat that runs in a terminal); **Hold the risky ones**
 declines the ones that are hard to undo or touch access (deleting anything,

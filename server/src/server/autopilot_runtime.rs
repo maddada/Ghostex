@@ -198,6 +198,7 @@ fn log_network(state: &AppState, gate: &NetworkGate, now: i64) {
             saw,
             did,
             rule: "offline".to_string(),
+            why: String::new(),
             outcome: Outcome::Waited,
         },
     );
@@ -213,6 +214,8 @@ struct Plan {
     act: Act,
     /// The quiet stretch it acts on, for a stuck session.
     quiet_since: Option<i64>,
+    /// Why it did it, in the user's words, for the chat's "Autopilot did" rows.
+    why: String,
 }
 
 enum Act {
@@ -404,6 +407,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
                         did: "Picked Skip; the update waits for you.".to_string(),
                     },
                     quiet_since: None,
+                    why: String::new(),
                 });
             }
             continue;
@@ -700,6 +704,7 @@ fn decide(
             saw,
             act,
             quiet_since: None,
+            why: String::new(),
         })
     };
     // A question, a form or an approval waits on the user: what the user's choices allow, else
@@ -714,6 +719,23 @@ fn decide(
         now,
     ) {
         use super::autopilot_answers::PromptAct;
+        use crate::autopilot::card::{self, Line};
+        let fingerprint = super::autopilot_answers::current_fingerprint(&pilot.prompts);
+        let mut changed = card::seen(&key.0, &key.1, fingerprint.as_deref());
+        let line = match &prompt.act {
+            PromptAct::Wait | PromptAct::Forms => None,
+            PromptAct::Hold { after_ms } => Some(Line::AnswersAt(now + after_ms)),
+            PromptAct::Answer { .. } | PromptAct::Decline { .. } => Some(Line::Looking),
+            PromptAct::Leave { note } => Some(Line::WontRun(card::wont_run_reason(note))),
+            PromptAct::Judge { .. } | PromptAct::Check { .. } => Some(Line::Supervisor),
+        };
+        if let (Some(line), Some(fingerprint)) = (line, fingerprint.as_deref()) {
+            changed |= card::set_line(&key.0, &key.1, fingerprint, line);
+        }
+        if changed {
+            crate::server::republish_session_chat(state, &key.0, &key.1);
+        }
+        let why = pilot.prompts.why.take().unwrap_or_default();
         let act = match prompt.act {
             PromptAct::Wait => return None,
             PromptAct::Hold { after_ms } => {
@@ -737,8 +759,16 @@ fn decide(
             PromptAct::Judge { why, detail } => Act::Judge { why, detail },
             PromptAct::Check { why, detail, check } => Act::Check { why, detail, check },
         };
-        pilot.deciding = super::autopilot_answers::current_fingerprint(&pilot.prompts);
-        return plan(prompt.rule, prompt.saw, act);
+        pilot.deciding = fingerprint;
+        let mut decided = plan(prompt.rule, prompt.saw, act);
+        if let Some(decided) = decided.as_mut() {
+            decided.why = why;
+        }
+        return decided;
+    }
+    // Nothing waits on the user: no line to show.
+    if crate::autopilot::card::seen(&key.0, &key.1, None) {
+        crate::server::republish_session_chat(state, &key.0, &key.1);
     }
     let lifecycle = effective_lifecycle_state(session);
     // The terminal ended under the agent and Ghostex's own restarts gave up.
@@ -778,11 +808,17 @@ fn decide(
             pilot.limit_parked = true;
             return None;
         }
-        return plan(
+        let mut switch = plan(
             "limit",
             "It reached its account's usage limit.".to_string(),
             Act::Switch,
         );
+        if let Some(switch) = switch.as_mut() {
+            switch.why =
+                "Its account reached its usage limit, and another signed-in account had room."
+                    .to_string();
+        }
+        return switch;
     }
     // If this session's bound account is at 100% and zero eligible auto-switchable accounts have
     // room for its provider, park quietly until an account resets rather than sending blind
@@ -1375,9 +1411,16 @@ fn log(state: &AppState, plan: &Plan, did: &str, outcome: Outcome) {
             saw: plan.saw.clone(),
             did: did.to_string(),
             rule: plan.rule.to_string(),
+            why: if outcome == Outcome::Done {
+                plan.why.clone()
+            } else {
+                String::new()
+            },
             outcome,
         },
     );
+    // The chat's "Autopilot did" rows (autopilot/card.rs).
+    crate::server::republish_session_chat(state, &plan.key.0, &plan.key.1);
     let _ = state.logger.log_routine(
         crate::logging::DiagnosticLogScenario::ServerLifecycle,
         GxserverLogInput {

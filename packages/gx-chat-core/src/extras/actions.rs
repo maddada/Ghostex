@@ -100,6 +100,9 @@ pub fn handle_with_ids(
             crate::extras::coordinator_board::insert_reference(&action.params)
         }
         ActionKind::ToggleAutopilot => crate::extras::autopilot::toggle(state, next_request_id()),
+        ActionKind::LeaveAutopilotCard => {
+            crate::extras::autopilot_card::leave(state, next_request_id())
+        }
         ActionKind::DismissCoordinatorQuality => crate::extras::coordinator_quality::dismiss(state),
         ActionKind::SetCollabGuest => crate::extras::collab::set_guest(state, action),
         ActionKind::ResolveCollabMessage => {

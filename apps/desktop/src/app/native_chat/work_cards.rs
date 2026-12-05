@@ -2565,6 +2565,16 @@ impl NativeChatView {
                 .into_any_element();
         }
         let shown = key.clone();
+        // Autopilot's line at the bottom of the approval it is looking at (`autopilot_cards.rs`).
+        let autopilot = self
+            .autopilot_card_line(&key, &row["autopilot"], p, cx)
+            .map(|line| {
+                div()
+                    .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
+                    .pr(px(DOCK_ROW_PAD_X * s))
+                    .pb(px(8.0 * s))
+                    .child(line)
+            });
         div()
             .w_full()
             .child(press.on_click(cx.listener(move |this, _, window, cx| {
@@ -2578,6 +2588,7 @@ impl NativeChatView {
                     .pr(px(DOCK_ROW_PAD_X * s))
                     .pb(px(6.0 * s))
             }))
+            .children(autopilot)
             .children(dupe_subrows)
             .into_any_element()
     }

@@ -140,16 +140,20 @@ pub(crate) fn dispatch_agent_http_blocking(
                     }
                 }
             }
+            let flag = |key: &str| result.get(key).and_then(Value::as_bool) == Some(true);
+            // A turn that ended, or a card the hooks just stored: Autopilot looks at once instead
+            // of at its next sweep (CDXC:Autopilot 2026-12-05 in autopilot_answers.rs).
+            let card_stored = flag("sessionChatPromptChanged");
             if endpoint_path == "/api/ingestAgentHookEvent"
-                && result
-                    .get("sessionChatActivityChanged")
-                    .and_then(Value::as_bool)
-                    == Some(true)
+                && (flag("sessionChatActivityChanged") || card_stored)
             {
                 if let (Some(project_id), Some(session_id)) = (
                     params.get("projectId").and_then(Value::as_str),
                     params.get("sessionId").and_then(Value::as_str),
                 ) {
+                    if card_stored {
+                        crate::autopilot::card::card_stored(project_id, session_id);
+                    }
                     crate::autopilot::signal_turn_ended(project_id, session_id);
                 }
             }

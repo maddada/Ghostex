@@ -379,9 +379,12 @@ fn expire_flagged_checks(state: &AppState, config: &AutopilotConfig, now: i64) {
                 ),
                 did: format!("Left it for you: {why}, so nothing approved it."),
                 rule: taken.kind.rule().to_string(),
+                why: String::new(),
                 outcome: autopilot::Outcome::Parked,
             },
         );
+        autopilot::card::supervisor_left(&key.0, &key.1, why);
+        crate::server::republish_session_chat(state, &key.0, &key.1);
     }
 }
 
@@ -645,6 +648,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
                         did: "Paused supervisor wakes until an eligible account resets."
                             .to_string(),
                         rule: "supervisor-limit".to_string(),
+                        why: String::new(),
                         outcome: autopilot::Outcome::Waited,
                     },
                 );
@@ -783,6 +787,7 @@ async fn wake(
                             supervisor_name(&switched.agent, switched.model())
                         ),
                         rule: "supervisor-switch".to_string(),
+                        why: String::new(),
                         outcome: autopilot::Outcome::Done,
                     },
                 );
@@ -950,6 +955,7 @@ pub(super) async fn maybe_compact(state: Arc<AppState>) {
             saw: format!("Its conversation reached {size} tokens."),
             did,
             rule: "supervisor-compact".to_string(),
+            why: String::new(),
             outcome,
         },
     );
@@ -1078,6 +1084,7 @@ fn log_failure(state: &AppState, items: &[JudgmentItem], error: &str, delay: i64
                 retry_words(delay)
             ),
             rule: "supervisor".to_string(),
+            why: String::new(),
             outcome: autopilot::Outcome::Failed,
         },
     );

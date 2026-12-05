@@ -366,6 +366,7 @@ impl AutopilotTab {
             "autopilotAnswerQuestions",
             RowSpec::new("When it asks a question").description(match question.as_str() {
                 "wait" => "Questions wait for you.".to_string(),
+                "0" => "As soon as a question shows, it picks each question's recommended choice and says so in the chat. A question with none goes to the supervisor.".to_string(),
                 minutes => format!(
                     "After {minutes} {} without your answer, it picks each question's recommended choice and says so in the chat. A question with none goes to the supervisor.",
                     if minutes == "1" { "minute" } else { "minutes" }
@@ -374,6 +375,7 @@ impl AutopilotTab {
             None,
             &[
                 option("Wait for me", "wait"),
+                option("Right away", "0"),
                 option("5 min", "5"),
                 option("10 min", "10"),
                 option("15 min", "15"),
@@ -388,8 +390,8 @@ impl AutopilotTab {
             p,
             "autopilotApprovals",
             RowSpec::new("When it asks permission").description(match permission {
-                "safe" => "Permission prompts, Connectors cards and folder trust. After a minute without your answer, it approves reads, builds, tests, edits and local commits inside the project; anything else waits for you, and hard limits are declined. A read-only thread stays in plan mode: its reads are approved, the rest declined.",
-                "all" => "Permission prompts, Connectors cards and folder trust. After a minute without your answer, it approves anything that is not a hard limit below and declines the rest. A read-only thread stays in plan mode: its reads are approved, the rest declined.",
+                "safe" => "Permission prompts, Connectors cards and folder trust. As soon as one shows, it approves reads, builds, tests, edits and local commits inside the project; anything else waits for you, and hard limits are declined. A read-only thread stays in plan mode: its reads are approved, the rest declined.",
+                "all" => "Permission prompts, Connectors cards and folder trust. As soon as one shows, it approves anything that is not a hard limit below and declines the rest. A read-only thread stays in plan mode: its reads are approved, the rest declined.",
                 _ => "Permission prompts, Connectors cards and folder trust wait for you.",
             }),
             None,
@@ -432,7 +434,7 @@ impl AutopilotTab {
                     "autopilotFlaggedRemovals",
                     RowSpec::new("Removals Claude flags as dangerous")
                         .description(if flagged == "askSupervisor" {
-                            "After a minute without your answer, the supervisor checks the whole command first: it approves it, or declines it and tells the agent to do it another way. If the supervisor can't answer, the card waits for you."
+                            "The supervisor checks the whole command first: it approves it, or declines it and tells the agent to do it another way. If the supervisor can't answer, the card waits for you."
                         } else {
                             "Commands like rm -rf . that Claude's own safety check stops always wait for you."
                         })
@@ -508,7 +510,7 @@ impl AutopilotTab {
                 p,
                 "autopilotGhCommands",
                 RowSpec::new("GitHub commands").description(match held.as_str() {
-                    "checkSupervisor" => "After a minute without your answer, the supervisor checks each gh command that changes something on GitHub: it approves it, or declines it and tells the agent what to do instead. If the supervisor can't answer, the card waits for you. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
+                    "checkSupervisor" => "The supervisor checks each gh command that changes something on GitHub: it approves it, or declines it and tells the agent what to do instead. If the supervisor can't answer, the card waits for you. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
                     "holdRisky" => "Autopilot declines gh commands that are hard to undo or touch access: deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out. It approves the rest. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
                     _ => "Autopilot approves the other gh commands: closing or editing pull requests and issues, gists, runs, workflows, secrets, repository settings, deleting. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
                 }),
@@ -816,11 +818,9 @@ fn preset_of(config: &Value) -> &'static str {
 /// The preset's sentence at the start of the switch row's line.
 fn preset_line(preset: &str) -> &'static str {
     match preset {
-        "careful" => {
-            "Careful: answers questions after 15 minutes and approves safe steps after a minute."
-        }
+        "careful" => "Careful: answers questions after 15 minutes and approves safe steps at once.",
         "full" => {
-            "Full: answers questions after 10 minutes and approves anything that is not a hard limit after a minute."
+            "Full: answers questions after 10 minutes and approves anything that is not a hard limit at once."
         }
         _ => "Custom: your own choices below.",
     }
@@ -857,7 +857,7 @@ fn question_choice(config: &Value) -> String {
         return "wait".to_string();
     }
     match config["answerAfterMinutes"].as_u64() {
-        Some(minutes @ (5 | 15)) => minutes.to_string(),
+        Some(minutes @ (0 | 5 | 15)) => minutes.to_string(),
         _ => "10".to_string(),
     }
 }

@@ -2,6 +2,7 @@
 //! its decision log (log.rs); the watcher that acts on stuck sessions is
 //! server/src/server/autopilot_runtime.rs and its calls are server/src/server/autopilot_http.rs.
 
+pub mod card;
 mod config;
 mod log;
 mod notes;
@@ -14,7 +15,7 @@ use serde_json::{json, Map, Value};
 
 pub use config::{
     apply_patch, read_config, update_config, AutopilotConfig, FlaggedRemovals, GhCommands,
-    HardLimits, Membership, Scope, SupervisorPick, Tier, CHECKUP_MINUTES,
+    HardLimits, Membership, Scope, SupervisorPick, Tier, ANSWER_WAITS, CHECKUP_MINUTES,
 };
 pub use log::{append as append_log, read_recent as read_log, summary, LogEntry, Outcome};
 pub use notes::{ensure_notes, next_wake_number, notes_dir, write_wake};
@@ -90,9 +91,11 @@ pub fn project_presentation(project: &Value) -> Option<bool> {
     Some(config.project_in(project_id, None))
 }
 
-/// `autopilot` on a chat frame: `{ on, covered, offline }`. A coordinator's chat draws the switch
-/// from `on`; every other chat draws its own pill while `on`, from `covered`; `offline` while this
-/// computer is offline, when Autopilot waits (CDXC:OfflineHold in network_status).
+/// `autopilot` on a chat frame: `{ on, covered, offline, card?, actions? }`. A coordinator's chat
+/// draws the switch from `on`; every other chat draws its own pill while `on`, from `covered`;
+/// `offline` while this computer is offline, when Autopilot waits (CDXC:OfflineHold in
+/// network_status). `card` and `actions` are the waiting card's line and what Autopilot did in
+/// the chat (card.rs); older chat cores ignore them.
 pub fn insert_chat_autopilot(frame: &mut Map<String, Value>, project_id: &str, session_id: &str) {
     let config = current();
     frame.insert(
@@ -107,6 +110,9 @@ pub fn insert_chat_autopilot(frame: &mut Map<String, Value>, project_id: &str, s
             "offline": crate::network_status::is_offline(),
         }),
     );
+    if let Some(Value::Object(autopilot)) = frame.get_mut("autopilot") {
+        card::insert(autopilot, project_id, session_id);
+    }
     // The pill's "Open supervisor" row, once there is a supervisor and this chat is not it.
     if let Some((supervisor_project, supervisor_session)) = supervisor_session() {
         if (supervisor_project.as_str(), supervisor_session.as_str()) != (project_id, session_id) {

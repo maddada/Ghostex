@@ -456,6 +456,9 @@ pub fn switch_card_presentation(
     // of a failed switch to the account the session already reached is still an account switch.
     let same_account =
         progress.from_account_id.is_some() && progress.from_account_id == progress.to_account_id;
+    // CDXC:Autopilot 2026-12-05 DECISION: User (Q513 A, Q524 A): an Autopilot switch names Autopilot while it switches and after ("Autopilot is switching to Work", then "Autopilot switched to Work"), and continues like an automatic switch, so it never says "Send your next message" (server/src/accounts/autopilot.rs `switching`).
+    let autopilot = progress.source == "autopilot";
+    let automatic = autopilot || progress.source == "automatic";
     let mut labels = vec![
         if same_account && progress.model.is_some() {
             "Switch model"
@@ -465,7 +468,7 @@ pub fn switch_card_presentation(
         .to_string(),
         "Resume conversation".to_string(),
     ];
-    if progress.source == "automatic" {
+    if automatic {
         labels.push("Continue Session".to_string());
     }
     let current: i64 = if phase == "switching" {
@@ -476,22 +479,6 @@ pub fn switch_card_presentation(
         labels.len() as i64 - 1
     } else {
         2
-    };
-    let heading = if phase == "failed" {
-        if verified {
-            "Couldn\u{2019}t continue the session"
-        } else {
-            "Couldn\u{2019}t complete the switch"
-        }
-        .to_string()
-    } else if let Some(model) = progress.model.as_deref() {
-        format!("Continuing on {model}")
-    } else if progress.note.is_some() {
-        "Started on another account".to_string()
-    } else if settled {
-        "Account switched".to_string()
-    } else {
-        format!("Switching {provider_name} account")
     };
     let find = |id: Option<&String>| {
         id.and_then(|id| {
@@ -511,6 +498,26 @@ pub fn switch_card_presentation(
         true,
         now_ms,
     );
+    let heading = if phase == "failed" {
+        if verified {
+            "Couldn\u{2019}t continue the session"
+        } else {
+            "Couldn\u{2019}t complete the switch"
+        }
+        .to_string()
+    } else if let Some(model) = progress.model.as_deref() {
+        format!("Continuing on {model}")
+    } else if progress.note.is_some() {
+        "Started on another account".to_string()
+    } else if autopilot && settled {
+        format!("Autopilot switched to {}", to.label)
+    } else if autopilot {
+        format!("Autopilot is switching to {}", to.label)
+    } else if settled {
+        "Account switched".to_string()
+    } else {
+        format!("Switching {provider_name} account")
+    };
     // CDXC:AgentProviders 2026-11-13 DECISION: User: when Fable runs out on every account the
     // session continues on Opus by itself and "the chat shows a calm one-line notice that it did
     // so": the switch card's one line names both models (server/src/accounts/model_fallback.rs).
@@ -539,7 +546,7 @@ pub fn switch_card_presentation(
         // restart the session because the agent would not exit says so in one quiet line, not as
         // an error.
         let note = format!("Switched to {} with a reload.", to.label);
-        if progress.source == "automatic" {
+        if automatic {
             format!("{note} Your task is continuing.")
         } else {
             note
@@ -549,7 +556,7 @@ pub fn switch_card_presentation(
     } else if let Some(note) = progress.note.clone() {
         note
     } else if settled {
-        if progress.source == "automatic" {
+        if automatic {
             "Your task is continuing on the new account."
         } else {
             "Ready whenever you are. Send your next message."
@@ -557,7 +564,7 @@ pub fn switch_card_presentation(
         .to_string()
     } else if finishing {
         "Loading your conversation on the new account.".to_string()
-    } else if progress.source == "automatic" {
+    } else if automatic {
         "Usage limit reached. Continuing on an available account.".to_string()
     } else {
         "Your conversation will be ready for your next message.".to_string()

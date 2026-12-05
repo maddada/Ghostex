@@ -15,6 +15,7 @@
 
 ### 🧭 Coordinators
 
+- **Autopilot answers at once and says what it is doing:** no more minute-long wait before it answers a card. The card it is looking at says so, with Leave it to me to keep that one for yourself, what it did shows as one "Autopilot did 3 things" card you can open, the usage-limit switch card says Autopilot made the switch, and When it asks a question adds Right away. On the computer and the phone.
 - **Settings > Coordinators:** pick the agent, model and effort threads use for large, focused and simple work, what happens when usage runs low, and which computers threads run on, once for every coordinator. A new coordinator skips the setup questions, and the page shows which coordinators missed a rules change, with Tell it to re-read.
 - **Recent remembers a whole day of answers:** the drawer under Needs you keeps everything you answered in the last 24 hours, with the same icon each item had while it waited, in green. It shows the newest five, See all answers opens the rest with a search, and clicking an answer shows it again, read only: the question, its details and what you picked or typed. On the computer and the phone.
 

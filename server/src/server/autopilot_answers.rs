@@ -3,7 +3,7 @@
 //! Ghostex question form (the same), and approval cards: a permission prompt (stored by the hooks
 //! or read off the screen), a Connectors card, or folder trust. Approvals are answered by Ghostex
 //! itself, never by an agent, only while "When it asks permission" is Safe steps or All but limits,
-//! after the user's minute, and never across a hard limit (which counts only on All but limits);
+//! as soon as Autopilot sees them, and never across a hard limit (which counts only on All but limits);
 //! one that would cross it, or that only a human can do (sign in, 2FA, identity, payment), is
 //! declined and the agent is told to carry on without it. A removal Claude flagged as dangerous is
 //! never approved by these rules: it waits for the user, or with "Approve dangerous commands after
@@ -46,7 +46,7 @@ pub(super) enum PromptAct {
     },
     /// Leave it for the user, logged once with this note.
     Leave { note: String },
-    /// An approval card in the user's minute: nothing yet, look again in this many milliseconds.
+    /// A question in the user's wait: nothing yet, look again in this many milliseconds.
     Hold { after_ms: i64 },
     /// Answer the session's open Ghostex forms with their recommended choices.
     Forms,
@@ -79,6 +79,9 @@ pub(super) struct PromptMemory {
     rewrites: Vec<String>,
     /// When it declined one for that, for the hour's cap: an approval does not empty this.
     rewrite_times: Vec<i64>,
+    /// Why the last decision approved or answered, in the user's words, for the chat's
+    /// "Autopilot did" rows (server/src/autopilot/card.rs).
+    pub(super) why: Option<String>,
 }
 
 impl PromptMemory {
@@ -331,26 +334,10 @@ enum Verdict {
     /// supervisor's answer (autopilot_github_check.rs).
     Supervisor,
     Wait,
-    /// What it would do, held for the user's minute: look again in this many milliseconds.
-    Hold(i64),
 }
 
-/// How long an approval card waits for the user before Autopilot answers it.
-///
-/// CDXC:Autopilot 2026-11-14 DECISION:
-/// User, on the Autopilot design page (Q3034, "1 minute"): approval cards were answered at Autopilot's next look, so a card for `rm -rf build/` could be approved while the user sat reading it. Every card (approve or decline) now waits a minute from when Autopilot first sees it, so a user at the desk answers it themselves; away, it is answered a minute later.
-const APPROVAL_WAIT_MS: i64 = 60_000;
-
-/// Holds a verdict that would act until the card has waited its minute.
-fn after_users_minute(verdict: Verdict, waited: i64) -> Verdict {
-    let wait = crate::coordinators::test_scaled(APPROVAL_WAIT_MS);
-    match verdict {
-        Verdict::Wait => Verdict::Wait,
-        _ if waited < wait => Verdict::Hold(wait - waited),
-        verdict => verdict,
-    }
-}
-
+/// CDXC:Autopilot 2026-12-05 DECISION:
+/// User, on the round 2 Autopilot page: "i think lets just get rid of the timer for auto pilot". Supersedes the 2026-11-14 decision (Q3034) that held every approval card a minute for the user: Autopilot checks a card as soon as it is stored (agent_http.rs wakes it) and answers it at once. The card says so while it checks ("Autopilot is looking at this.", server/src/autopilot/card.rs) and "Leave it to me" takes it back. Questions keep their own wait, which may now be "Right away" (config.rs `ANSWER_WAITS`).
 /// What the user's choices make of one approval. `read_only` is a card of a read-only thread that
 /// stays read-only (not its folder trust), and `reads` says the card only reads.
 ///
@@ -418,6 +405,46 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
     }
 }
 
+/// Why Autopilot approves a card of this class, for the chat's "Autopilot did" rows.
+fn approve_why(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool) -> String {
+    match class {
+        _ if read_only && reads => "It only reads, so a read-only thread may do it.",
+        Class::Safe => {
+            "It's a safe step: a read, build, test, edit or local commit inside the project."
+        }
+        Class::Limit(_) => "It crosses a hard limit you allowed in Settings > Autopilot.",
+        _ if config.tier == Tier::Everything => {
+            "It crosses none of your hard limits, and Autopilot is set to All but limits."
+        }
+        _ => "It's a safe step inside the project.",
+    }
+    .to_string()
+}
+
+/// ", and you didn't answer for 10 minutes", or nothing when questions are answered right away.
+fn unanswered_for(config: &AutopilotConfig) -> String {
+    if config.answer_after_minutes == 0 {
+        String::new()
+    } else {
+        format!(
+            " and you didn't answer for {}",
+            ghostex_gx_protocol::plural(config.answer_after_minutes, "minute", "minutes")
+        )
+    }
+}
+
+/// Why Autopilot answers a question now, for the chat's "Autopilot did" rows.
+fn question_why(config: &AutopilotConfig) -> String {
+    if config.answer_after_minutes == 0 {
+        "You set questions to be answered right away, with the recommended choice.".to_string()
+    } else {
+        format!(
+            "You didn't answer for {}, so it took the recommended choice.",
+            ghostex_gx_protocol::plural(config.answer_after_minutes, "minute", "minutes")
+        )
+    }
+}
+
 /// Whether what stops an approval is only the "GitHub commands" choice set to the supervisor's
 /// check (a hard limit left off comes first in [`refused_limit`]).
 fn gh_checked(config: &AutopilotConfig, class: Class) -> bool {
@@ -449,16 +476,9 @@ fn plan_exit(
     read_only: bool,
     is_acp: bool,
     dialog: Option<&crate::session_chat_terminal_dialog::TerminalDialog>,
-    waited: i64,
 ) -> PromptAct {
     if !config.answer_approvals || config.tier == Tier::Heal {
         return PromptAct::Wait;
-    }
-    let wait = crate::coordinators::test_scaled(APPROVAL_WAIT_MS);
-    if waited < wait {
-        return PromptAct::Hold {
-            after_ms: wait - waited,
-        };
     }
     let row = |wanted: &dyn Fn(&str) -> bool| {
         dialog.and_then(|dialog| {
@@ -577,7 +597,7 @@ fn flagged_stays_with_user(folder: &str, project_path: Option<&str>, warning: &s
 }
 
 /// The card's id when the session's waiting card is a removal Claude flagged as dangerous that
-/// Autopilot, under `config` as it is now, would still hand to the supervisor: the user's minute
+/// Autopilot, under `config` as it is now, would still hand to the supervisor: the question's wait
 /// counts as passed, so only the rules and the settings decide.
 pub(super) fn flagged_hands_over_now(
     state: &super::AppState,
@@ -602,6 +622,11 @@ pub(super) fn flagged_hands_over_now(
         PromptAct::Check { check, .. } => Some(check.tool_use_id),
         _ => None,
     }
+}
+
+/// The fingerprint Autopilot keeps for a stored card (`decide_prompt`), for "Leave it to me".
+pub(super) fn stored_fingerprint(stored: &str) -> String {
+    fingerprint(stored)
 }
 
 fn fingerprint(text: &str) -> String {
@@ -782,6 +807,16 @@ pub(super) fn decide_prompt(
             act: PromptAct::Wait,
         });
     }
+    // The user pressed "Leave it to me" on this card: it is theirs.
+    if crate::autopilot::card::taken_back(&key.0, &key.1, &fingerprint) {
+        memory.mark_done(&fingerprint);
+        return Some(PromptDecision {
+            rule: "",
+            saw: String::new(),
+            act: PromptAct::Wait,
+        });
+    }
+    memory.why = None;
     let first_seen = match &memory.seen {
         Some((seen, at)) if *seen == fingerprint => *at,
         _ => {
@@ -835,23 +870,16 @@ pub(super) fn decide_prompt(
                             "selections": [{ "indices": [index], "other": null }],
                         })
                     };
-                    return match after_users_minute(
-                        rewrite_guard(
-                            memory,
-                            &fingerprint,
-                            verdict(
-                                config,
-                                classify(config, "connector", &text, project_path),
-                                read_only,
-                                false,
-                            ),
-                            read_only,
-                            now,
-                        ),
-                        waited,
+                    let class = classify(config, "connector", &text, project_path);
+                    memory.why = Some(approve_why(config, class, read_only, false));
+                    return match rewrite_guard(
+                        memory,
+                        &fingerprint,
+                        verdict(config, class, read_only, false),
+                        read_only,
+                        now,
                     ) {
                         Verdict::Wait => wait(),
-                        Verdict::Hold(after_ms) => hold(after_ms),
                         Verdict::Rewrite(why) => {
                             memory.declined_unread(&fingerprint, now);
                             decision("unread", saw, rewrite(body(2), why))
@@ -889,7 +917,7 @@ pub(super) fn decide_prompt(
                     return wait();
                 }
                 if waited < question_wait {
-                    return wait();
+                    return hold(question_wait - waited);
                 }
                 // CDXC:Autopilot 2026-11-29 WHY: Antigravity's question is answered with digits typed into its panel, and its permission panel reads the same digits ("1" is "Yes, run command"), so while one is on screen the question is left for the user (the security review of #866; gxserver refuses such an answer too, answer_http.rs).
                 if is_antigravity(session)
@@ -925,14 +953,15 @@ pub(super) fn decide_prompt(
                     .collect::<Vec<_>>()
                     .join("\n");
                 let saw = format!(
-                    "It asked {} and you didn't answer for {}.",
+                    "It asked {}{}.",
                     if questions.len() == 1 {
                         "a question".to_string()
                     } else {
                         format!("{} questions", questions.len())
                     },
-                    ghostex_gx_protocol::plural(config.answer_after_minutes, "minute", "minutes")
+                    unanswered_for(config)
                 );
+                memory.why = Some(question_why(config));
                 if picks.iter().all(Option::is_some) && !questions.is_empty() {
                     let labels: Vec<String> = questions
                         .iter()
@@ -963,12 +992,8 @@ pub(super) fn decide_prompt(
                     saw,
                     PromptAct::Judge {
                         why: format!(
-                            "It asked a question with no recommended choice, and the user didn't answer for {}.",
-                            ghostex_gx_protocol::plural(
-                                config.answer_after_minutes,
-                                "minute",
-                                "minutes"
-                            )
+                            "It asked a question with no recommended choice{}.",
+                            unanswered_for(config).replace(" you ", " the user ")
                         ),
                         detail: format!("Its question:\n{asked}"),
                     },
@@ -991,10 +1016,8 @@ pub(super) fn decide_prompt(
                         read_only,
                         crate::acp::session_is_acp(session),
                         plan_dialog,
-                        waited,
                     ) {
                         PromptAct::Wait => wait(),
-                        PromptAct::Hold { after_ms } => hold(after_ms),
                         act => decision("approval", saw, act),
                     };
                 }
@@ -1012,6 +1035,12 @@ pub(super) fn decide_prompt(
                 User, after the security review of the Codex Native network ask: "Autopilot must always leave Codex managed-network asks (the 'Network access to host (protocol)' cards) to the user, at every Autopilot level, including for sub-agents." The card is Codex enforcing the user's, or their admin's, network allowlist, so only a person answers it: Autopilot neither approves it (All but limits approved it as a plain command) nor declines it (a read-only thread declined it). It is known by the reason the Codex driver gives it (`crate::acp::CODEX_NETWORK_ASK_REASON`), which a sub-agent's ask carries too. Where Autopilot answers no approvals it waits as before.
                 */
                 let flagged = crate::acp::is_claude_flagged_removal(reason.as_deref());
+                memory.why = Some(approve_why(
+                    config,
+                    class,
+                    read_only,
+                    reads_only(&tool, &text),
+                ));
                 let judged = match rewrite_guard(
                     memory,
                     &fingerprint,
@@ -1056,9 +1085,8 @@ pub(super) fn decide_prompt(
                 // Native chat's card is its host's own request (above), and OMP's answer is checked
                 // against its dialog at the answer (omp_approval_answer.rs).
                 let terminal = !crate::acp::session_is_acp(session) && !is_omp(session);
-                return match after_users_minute(judged, waited) {
+                return match judged {
                     Verdict::Wait => wait(),
-                    Verdict::Hold(after_ms) => hold(after_ms),
                     // A GitHub command the user has the supervisor check first. The answer the
                     // supervisor gives goes to the card's own request, which only a Native chat
                     // has.
@@ -1305,6 +1333,11 @@ pub(super) fn decide_prompt(
         let body = |index: usize| answer_body(&notice, index);
         // Trusting the project folder lets the agent start; it is not a step out of read-only.
         let reads = !trust && reads_only(&tool, &text);
+        memory.why = Some(if trust {
+            "Trusting its own project folder lets it start.".to_string()
+        } else {
+            approve_why(config, class, read_only, reads)
+        });
         let judged = match rewrite_guard(
             memory,
             &fingerprint,
@@ -1331,9 +1364,8 @@ pub(super) fn decide_prompt(
             ),
             judged => judged,
         };
-        return match after_users_minute(judged, waited) {
+        return match judged {
             Verdict::Wait => wait(),
-            Verdict::Hold(after_ms) => hold(after_ms),
             Verdict::Rewrite(why) => match no {
                 Some(index) => {
                     memory.declined_unread(&fingerprint, now);
@@ -1395,29 +1427,31 @@ pub(super) fn decide_prompt(
             read_only,
             crate::acp::session_is_acp(session),
             plan_dialog,
-            waited,
         ) {
             PromptAct::Wait => wait(),
-            PromptAct::Hold { after_ms } => hold(after_ms),
             act => decision("approval", saw, act),
         };
     }
 
     // Ghostex question forms the agent printed in its chat.
     if open_forms > 0 {
-        if !config.answer_questions || config.tier == Tier::Heal || waited < question_wait {
+        if !config.answer_questions || config.tier == Tier::Heal {
             return wait();
         }
+        if waited < question_wait {
+            return hold(question_wait - waited);
+        }
+        memory.why = Some(question_why(config));
         return decision(
             "question",
             format!(
-                "Its chat asks {} and you didn't answer for {}.",
+                "Its chat asks {}{}.",
                 if open_forms == 1 {
                     "a question".to_string()
                 } else {
                     format!("{open_forms} questions")
                 },
-                ghostex_gx_protocol::plural(config.answer_after_minutes, "minute", "minutes")
+                unanswered_for(config)
             ),
             PromptAct::Forms,
         );
