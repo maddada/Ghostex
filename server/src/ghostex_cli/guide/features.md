@@ -5942,9 +5942,8 @@ the others, that holds every chat that doesn't belong to a project. Its chats
 work in your home folder (`~`), with your secret folders kept out of reach as
 for every agent Ghostex starts there (Settings > Agents > Home folder). It is
 made by Ghostex in its own empty folder, so it has no Git, branches or
-worktrees. It is always in the list, even with no chats, and ends with a quiet
-**New Chat** row; its header's menu is New Chat and Hide (on the phone, New
-Chat). Terminals and coordinators started in your home folder go there too.
+worktrees. It is always in the list, even with no chats; its header's menu is
+New Chat and Hide (on the phone, New Chat). Terminals and coordinators started in your home folder go there too.
 When you update, the chats, terminals and coordinators that were under Main Hub
 move into it once, with their history (a session that is running then moves at
 a later start, once it is idle; a coordinator is never moved during a turn).
