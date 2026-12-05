@@ -35,7 +35,7 @@
 /// The fit's look; after the kit's style, so its narrow-screen rules win over the kit's defaults.
 pub(super) const FIT_STYLE: &str = r#"<style id="ghostex-fit">
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
-:where(gx-page,gx-questions) :where(img,video,canvas){max-width:100%;height:auto}
+:where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(img,video,canvas){max-width:100%;height:auto}
 .gx-send{flex-wrap:nowrap}
 .gx-send-status{flex:1 1 0}
 .gx-skip-all{flex:none}
@@ -47,7 +47,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .gx-fit-scroll{overflow-x:auto!important;overscroll-behavior-x:contain;max-width:100%;min-width:0;box-sizing:border-box}
 .gx-fit-safe{justify-content:safe center!important}
 .gx-frame{overscroll-behavior-x:contain;min-width:0!important;max-width:100%!important;box-sizing:border-box}
-:where(gx-page,gx-questions) :where(iframe,pre,table){max-width:100%}
+:where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(iframe,pre,table){max-width:100%}
 .gx-send-status{min-width:20px}
 .gx-more-right{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
 .gx-more-left{-webkit-mask-image:linear-gradient(90deg,transparent,#000 36px);mask-image:linear-gradient(90deg,transparent,#000 36px)}
@@ -57,8 +57,11 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 html{overflow-x:clip}
 body:has(>gx-page,>gx-questions){padding-left:0!important;padding-right:0!important;margin-left:0!important;margin-right:0!important}
 gx-page,gx-questions{padding:32px 0 56px;row-gap:18px}
-:where(gx-page,gx-questions) :where(h1){font-size:26px}
-:where(gx-page,gx-questions) :where(h2){margin-top:18px;font-size:20px}
+html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding:32px 0 56px;row-gap:18px;margin-left:0!important;margin-right:0!important}
+:where(html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main){row-gap:18px}
+html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide){row-gap:18px}
+:where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h1){font-size:26px}
+:where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h2){margin-top:18px;font-size:20px}
 .gx-lede{font-size:16px}
 gx-question{padding:12px 12px 12px}
 .gx-choice{gap:10px;padding:10px}
@@ -74,13 +77,15 @@ gx-question{padding:12px 12px 12px}
 /// page: what it changed the last time is put back first.
 pub(super) const FIT_SCRIPT: &str = r##"<script>(function(){
 var MARK="data-gx-fit",PHONE=640,CHIP_CHARS=24,lastWidth=-1,queued=0,running=false,watched=new WeakSet();
-var report={width:0,stacked:[],widened:[],nowrap:[],scroll:[],overflow:[]};
+var report={width:0,autoColumn:false,stacked:[],widened:[],nowrap:[],scroll:[],overflow:[]};
 window.__ghostexFit=report;
+function isAutoColumn(){return !document.documentElement.hasAttribute("data-gx-app")&&!document.querySelector("gx-page,gx-questions:not([data-gx-seen])");}
+function isAutoWrapper(e){return isAutoColumn()&&e.parentElement===document.body&&!!e.querySelector(":scope>gx-wide");}
 function name(e){var s=e.tagName.toLowerCase(),c=typeof e.className==="string"?e.className.trim().split(/\s+/).filter(function(x){return x&&!/^gx-(fit|more)/.test(x);}).slice(0,2):[];return e.id?s+"#"+e.id:c.length?s+"."+c.join("."):s;}
 function said(e){var t=(e.textContent||"").replace(/\s+/g," ").trim();return t.length>40?t.slice(0,39)+"…":t;}
 function entry(e){return{element:name(e),text:said(e)};}
 /* The kit's own parts already fit; only the page's own markup is fitted. */
-function kitOwned(e){return !!(e.closest&&e.closest("gx-question,.gx-send,.gx-theme-switch,#gx-tip,#gx-layout-notice,.gx-seg,.gx-tally,.gx-tally-room"));}
+function kitOwned(e){return !!(e.closest&&e.closest("gx-question,.gx-send,.gx-theme-switch,#gx-tip,#gx-layout-notice,#gx-answered,.gx-outside-bar,.gx-seg,.gx-tally,.gx-tally-room"));}
 function undo(){
   Array.prototype.forEach.call(document.querySelectorAll("["+MARK+"]"),function(e){
     if(e.getAttribute(MARK)==="wrap"){var child=e.firstElementChild;if(child)e.replaceWith(child);else e.remove();return;}
@@ -166,7 +171,7 @@ function stackGrids(){
   if(document.documentElement.clientWidth>PHONE)return;
   var all=document.body.querySelectorAll("*"),n=Math.min(all.length,8000);
   for(var i=0;i<n;i++){
-    var e=all[i];if(/^(GX-PAGE|GX-QUESTIONS|GX-WIDE|SCRIPT|STYLE|SVG)$/i.test(e.tagName)||kitOwned(e))continue;
+    var e=all[i];if(/^(GX-PAGE|GX-QUESTIONS|GX-WIDE|SCRIPT|STYLE|SVG)$/i.test(e.tagName)||kitOwned(e)||isAutoWrapper(e))continue;
     var d=getComputedStyle(e).display;if(d!=="grid"&&d!=="inline-grid")continue;
     if(columns(e)<2||e.children.length<2||!overflows(e))continue;
     e.classList.add("gx-fit-stack");mark(e,"stack");report.stacked.push(entry(e));
@@ -177,7 +182,7 @@ function clips(e){var o=getComputedStyle(e).overflowX;return o==="hidden"||o==="
 /* How wide a child of the container may be: the template's column, a wide band's width, or the body's. */
 function room(container){
   var cs=getComputedStyle(container);
-  if(/^GX-(PAGE|QUESTIONS)$/.test(container.tagName)){var tracks=cs.gridTemplateColumns.split(/\s+/);if(tracks.length===3)return parseFloat(tracks[1]);}
+  if(/^GX-(PAGE|QUESTIONS)$/.test(container.tagName)||(isAutoColumn()&&(container===document.body||isAutoWrapper(container))&&cs.display==="grid")){var tracks=cs.gridTemplateColumns.split(/\s+/);if(tracks.length===3)return parseFloat(tracks[1]);}
   return container.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);
 }
 /* Inside a block that scrolls sideways, rows keep their real width: short labels stay on one line, and a row grows to hold its items so its own border and fill reach past the screen with them. */
@@ -194,12 +199,15 @@ function fade(e){
 }
 function shade(e){var max=e.scrollWidth-e.clientWidth;e.classList.toggle("gx-more-left",max>1&&e.scrollLeft>1);e.classList.toggle("gx-more-right",max>1&&e.scrollLeft<max-1);}
 function contain(){
-  var containers=Array.prototype.slice.call(document.querySelectorAll("gx-page,gx-questions,gx-wide"));
-  if(!containers.length&&document.body)containers=[document.body];
+  var containers=Array.prototype.slice.call(document.querySelectorAll("gx-page,gx-questions:not([data-gx-seen]),gx-wide"));
+  if(isAutoColumn()&&document.body){
+    containers.push(document.body);
+    Array.prototype.forEach.call(document.body.children,function(c){if(isAutoWrapper(c))containers.push(c);});
+  }else if(!containers.length&&document.body)containers=[document.body];
   containers.forEach(function(container){
     var width=room(container);
     Array.prototype.slice.call(container.children).forEach(function(c){
-      if(/^(SCRIPT|STYLE|TEMPLATE|GX-WIDE|LINK|META)$/.test(c.tagName)||kitOwned(c))return;
+      if(/^(SCRIPT|STYLE|TEMPLATE|GX-WIDE|LINK|META)$/.test(c.tagName)||kitOwned(c)||isAutoWrapper(c))return;
       var cs=getComputedStyle(c);if(cs.display==="none"||cs.position==="absolute"||cs.position==="fixed")return;
       if(scrolls(c)){mark(c,"fade");fade(c);return;}
       if(clips(c))return;
@@ -227,7 +235,7 @@ function fit(){
   if(running||!document.body||document.readyState==="loading")return;running=true;
   try{
     undo();report.stacked=[];report.widened=[];report.nowrap=[];report.scroll=[];
-    lastWidth=document.documentElement.clientWidth;report.width=lastWidth;
+    lastWidth=document.documentElement.clientWidth;report.width=lastWidth;report.autoColumn=isAutoColumn();
     keepChipsWhole(document.body,false);widenColumns();stackGrids();contain();safeCentres();
     report.overflow=leftovers();
   }finally{running=false;}

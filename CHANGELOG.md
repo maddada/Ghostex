@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🩹 Fixes and polish
+
+- **Live pages always show at the reading column width:** a Live page written with `<main>` or another wrapper instead of `<gx-page>` or `<gx-questions>` no longer stretches across the whole window; Ghostex gives it the same 720px centred column, gutters and header layout automatically (while keeping `<gx-wide>` sections wide), including for pages already published and older phone apps.
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.
