@@ -17,6 +17,8 @@
 ### 🐧 Linux
 
 - **Ghostex no longer crashes on Linux when no X11 display answers:** starting Ghostex with an unreachable `DISPLAY` (such as a stale `:0` after XWayland stopped) now prints a clear message and exits cleanly instead of crashing with a panic on startup ([#1246](https://github.com/maddada/Ghostex/issues/1246), [#1262](https://github.com/maddada/Ghostex/issues/1262)).
+### 🩹 Fixes and polish
+- **Connecting a computer to a Windows PC running Ghostex in WSL finishes again:** after you approved the code on the PC, the Mac or iPad could wait on "Waiting for you to approve" forever, because WSL's network dropped Easy Connect's larger packets. Easy Connect now uses its relay on such a network, and if the other computer stops answering after approval the dialog says so and suggests Add a computer > SSH details instead of waiting ([#1271](https://github.com/maddada/Ghostex/issues/1271)).
 
 ## 12.11.0 - 2026-12-05
 
