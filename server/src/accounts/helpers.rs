@@ -356,19 +356,21 @@ fn reread_signed_out_default_account(home: &Path, data: &mut Value) {
         *row = saved_row.clone();
     }
 }
-/// The login file a Claude account's token renews in (`runtime::watch_token_renewal`): its own
-/// Claude Swap profile, or the default profile for the account `claude` starts on by default.
+/// The login files a Claude account's token renews in (`runtime::watch_token_renewal`): its own
+/// Claude Swap profile's, whether it exists yet or not, and also the default profile's when the
+/// account is the one plain `claude` starts on. `.credentials.json` exists only on Linux and
+/// Windows; on macOS Claude keeps the token in the Keychain, so this watches nothing there.
 fn watch_claude_login(home: &Path, selector: &str, active: bool) {
-    let profile = super::claude_resets::ClaudeSlot::read(home, selector)
-        .ok()
-        .map(|slot| PathBuf::from(slot.session_dir()).join(".credentials.json"))
-        .filter(|path| path.is_file());
-    let default = || {
-        let path = ghostex_paths::agent_homes::claude_default_home(home).join(".credentials.json");
-        (active && path.is_file()).then_some(path)
+    let Ok(slot) = super::claude_resets::ClaudeSlot::read(home, selector) else {
+        return;
     };
-    if let Some(path) = profile.or_else(default) {
-        super::runtime::watch_token_renewal(selector, path);
+    super::runtime::watch_token_renewal(
+        PathBuf::from(slot.session_dir()).join(".credentials.json"),
+    );
+    if active && slot.names_default_login(home) {
+        super::runtime::watch_token_renewal(
+            ghostex_paths::agent_homes::claude_default_home(home).join(".credentials.json"),
+        );
     }
 }
 fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<DiscoveredAccount> {
