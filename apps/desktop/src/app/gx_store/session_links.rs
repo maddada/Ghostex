@@ -8,14 +8,20 @@ use ghostex_gx_core::SessionKey;
 use serde_json::{Value, json};
 
 use super::gx_rpc;
+use super::gx_rpc_with_timeout;
 use crate::GhostexGpuiApp;
 use crate::app::model::{GpuiBrowserRendererOpenReuse, GpuiSidebarOpenBrowserUrlMessage};
+
+/// A merge or a Fix task runs several `gh` calls on the server (the repo's merge method, the
+/// failing logs), each allowed up to 45 seconds.
+const PULL_REQUEST_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
 impl GhostexGpuiApp {
     /// Answers `openSessionLink {url, sessionId}`, `removeSessionLink {sessionId, key}`, `removeSessionLinks {sessionId, keys}`,
     /// `restoreSessionLink {sessionId, key}`, `pinSessionLink {sessionId, key, pinned}` and
-    /// `addSessionLink {sessionId, link}`; the session is
-    /// named by its sidebar id.
+    /// `addSessionLink {sessionId, link}`, `watchSessionLink {sessionId, key, watched}`,
+    /// `sessionPullRequestAction {sessionId, key, action}` and
+    /// `sessionPullRequestTask {sessionId, key, kind}`; the session is named by its sidebar id.
     pub(crate) fn gx_store_run_session_links(
         &mut self,
         command: &Value,
@@ -110,9 +116,115 @@ impl GhostexGpuiApp {
                 .detach();
                 true
             }
+            // Merge, Ready for review or Close on a PR row (Q5404): gxserver runs it with the
+            // machine's own gh, and the toast says how it went.
+            Some("sessionPullRequestAction") => {
+                let Some(session) = command
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .and_then(SessionKey::parse_sidebar_session_id)
+                else {
+                    return true;
+                };
+                let Some(remote) = self.session_links_machine(&session) else {
+                    return true;
+                };
+                let action = command
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let failure = match action.as_str() {
+                    "merge" => "Couldn't merge the PR",
+                    "ready" => "Couldn't mark the PR ready",
+                    _ => "Couldn't close the PR",
+                };
+                let params = json!({
+                    "projectId": session.project_id,
+                    "sessionId": session.session_id,
+                    "key": command.get("key").cloned().unwrap_or(Value::Null),
+                    "action": action,
+                });
+                cx.spawn(async move |this, cx| {
+                    let answer = gx_rpc_with_timeout(
+                        remote,
+                        "/api/sessionPullRequestAction",
+                        params,
+                        PULL_REQUEST_RPC_TIMEOUT,
+                    )
+                    .await;
+                    let _ = this.update(cx, |this, cx| match answer {
+                        Ok(answer) => {
+                            let result = answer.get("result").unwrap_or(&answer);
+                            let message = result
+                                .get("message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Done.")
+                                .to_string();
+                            this.dispatch_gpui_workspace_action_toast("info", &message, "", cx);
+                        }
+                        Err(error) => this.dispatch_gpui_workspace_action_toast(
+                            "error",
+                            failure,
+                            &error.message,
+                            cx,
+                        ),
+                    });
+                })
+                .detach();
+                true
+            }
+            // Fix or Resolve on a PR row (Q5403): gxserver writes the task and it goes after
+            // what is in the session's chat box, for the person to read and send.
+            Some("sessionPullRequestTask") => {
+                let Some(session) = command
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .and_then(SessionKey::parse_sidebar_session_id)
+                else {
+                    return true;
+                };
+                let Some(remote) = self.session_links_machine(&session) else {
+                    return true;
+                };
+                let params = json!({
+                    "projectId": session.project_id,
+                    "sessionId": session.session_id,
+                    "key": command.get("key").cloned().unwrap_or(Value::Null),
+                    "kind": command.get("kind").cloned().unwrap_or(Value::Null),
+                });
+                cx.spawn(async move |this, cx| {
+                    let answer = gx_rpc_with_timeout(
+                        remote,
+                        "/api/sessionPullRequestTask",
+                        params,
+                        PULL_REQUEST_RPC_TIMEOUT,
+                    )
+                    .await;
+                    let _ = this.update(cx, |this, cx| match answer {
+                        Ok(answer) => {
+                            let result = answer.get("result").unwrap_or(&answer);
+                            let text = result
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string();
+                            this.put_pull_request_task_in_chat(&session, &text, cx);
+                        }
+                        Err(error) => this.dispatch_gpui_workspace_action_toast(
+                            "error",
+                            "Couldn't write the task",
+                            &error.message,
+                            cx,
+                        ),
+                    });
+                })
+                .detach();
+                true
+            }
             Some(
                 kind @ ("removeSessionLink" | "addSessionLink" | "restoreSessionLink"
-                | "pinSessionLink"),
+                | "pinSessionLink" | "watchSessionLink"),
             ) => {
                 let Some(session) = command
                     .get("sessionId")
@@ -134,6 +246,17 @@ impl GhostexGpuiApp {
                             "pinned": command.get("pinned").and_then(Value::as_bool).unwrap_or(true),
                         }),
                         "Couldn't pin the link",
+                    )
+                } else if kind == "watchSessionLink" {
+                    (
+                        "/api/watchSessionLink",
+                        json!({
+                            "projectId": session.project_id,
+                            "sessionId": session.session_id,
+                            "key": command.get("key").cloned().unwrap_or(Value::Null),
+                            "watched": command.get("watched").and_then(Value::as_bool).unwrap_or(true),
+                        }),
+                        "Couldn't change Watch for the PR",
                     )
                 } else if kind == "restoreSessionLink" {
                     (
@@ -183,6 +306,45 @@ impl GhostexGpuiApp {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// A Fix or Resolve task in the session's chat box, after what is there; when the session has
+    /// no chat in this window, on the clipboard with a toast that says so.
+    fn put_pull_request_task_in_chat(
+        &mut self,
+        session: &SessionKey,
+        text: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if text.trim().is_empty() {
+            return;
+        }
+        // The browser build keeps one chat view per session it shows.
+        #[cfg(ghostex_web)]
+        let put = match self.native_chats.get(session).map(|(_, view)| view.clone()) {
+            Some(view) => {
+                view.update(cx, |view, cx| view.append_prompt(text, cx));
+                true
+            }
+            None => false,
+        };
+        #[cfg(not(ghostex_web))]
+        let put = match self.session_popup_shell_session(session) {
+            Some(shell) => {
+                self.append_to_session_chat_composer(shell, text, cx);
+                true
+            }
+            None => false,
+        };
+        if !put {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+            self.dispatch_gpui_workspace_action_toast(
+                "info",
+                "Task copied",
+                "Open the chat and paste it there.",
+                cx,
+            );
         }
     }
 
