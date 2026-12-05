@@ -217,8 +217,15 @@ fn describe(outcome: &Value) -> Value {
         .get("status")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
+    // How long the user chose to keep it; a gxserver that sends no choice deletes it after a day.
+    let kept = match outcome.get("keep").and_then(Value::as_str) {
+        Some("always") => "kept with no expiry",
+        Some("week") => "deleted after 1 week",
+        Some("month") => "deleted after 1 month",
+        _ => "deleted after 24 hours",
+    };
     let next = match status {
-        "saved" => "The secret is in this owner-only file (deleted after 24 hours). Read it only inside the command that needs it, e.g. TOKEN=\"$(cat '<file>')\" some-cli …, or `sudo -k -S -p '' <command> < '<file>'` after `sudo -n <command>` failed for lack of a password. Never print, echo, copy or commit it, and never repeat it in chat.",
+        "saved" => "The secret is in this owner-only file (<kept>). Read it only inside the command that needs it, e.g. TOKEN=\"$(cat '<file>')\" some-cli …, or `sudo -k -S -p '' <command> < '<file>'` after `sudo -n <command>` failed for lack of a password. Never print, echo, copy or commit it, and never repeat it in chat.",
         "declined" => "The user chose not to give it. Do not ask again unless they say so; carry on without it or ask how they want to proceed.",
         "timedOut" => "The user did not answer in time and the card closed. Ask again only if it is still needed.",
         "cancelled" => "The request ended before it was answered.",
@@ -227,7 +234,10 @@ fn describe(outcome: &Value) -> Value {
     let mut result = json!({ "status": status, "next": next });
     if let Some(file) = outcome.get("file").and_then(Value::as_str) {
         result["file"] = json!(file);
-        result["next"] = json!(next.replace("<file>", file));
+        result["next"] = json!(next.replace("<file>", file).replace("<kept>", kept));
+        if let Some(keep) = outcome.get("keep").and_then(Value::as_str) {
+            result["keep"] = json!(keep);
+        }
     }
     result
 }

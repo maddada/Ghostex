@@ -579,8 +579,7 @@ impl NativeChatView {
             .when_some(pictures, |bar, pictures| {
                 bar.child(
                     div()
-                        .border_t(px(s))
-                        .border_color(card.hairline(p))
+                        .map(|strip| card.open_body(strip, p))
                         .px(px(card.padding_x * s))
                         .py(px(8.0 * s))
                         .child(pictures),
