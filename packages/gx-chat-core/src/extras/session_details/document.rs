@@ -937,12 +937,25 @@ fn background(
     if running.is_empty() && finished.is_empty() {
         return None;
     }
+    // CDXC:SessionDetails 2026-12-05 DECISION:
+    // From the "Background tasks: a tidier card" page (Q573, option A, taken as recommended): the card's title row says how many are running and holds a small neutral Stop all button; the list below holds only tasks, every row on one grid (icon, name, time, stop), and the red "Stop background work" row is gone from the card (the Background pill's menu keeps it). `buttonLabel` is that button's words; the rest of `stop` is the pill's row model.
     let stop = (!running.is_empty()).then(|| {
-        crate::extras::background_tasks::stop_row(
+        let mut stop = crate::extras::background_tasks::stop_row(
             crate::extras::background_tasks::background_for_state(state),
             state.session.agent.as_deref(),
             details.stopping_all,
-        )
+        );
+        if let Some(stop) = stop.as_object_mut() {
+            stop.insert(
+                "buttonLabel".into(),
+                json!(if details.stopping_all {
+                    "Stopping\u{2026}"
+                } else {
+                    "Stop all"
+                }),
+            );
+        }
+        stop
     });
     Some(json!({
         "meta": (!running.is_empty()).then(|| format!("{} running", running.len())),

@@ -21,6 +21,7 @@
 //! SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (open and close), apps/desktop/src/app/native_chat/visual.rs (the card), packages/gx-visual (the `open` mark).
 pub(crate) mod frame;
 mod glass;
+pub(crate) mod kept_draft;
 mod live_backdrop;
 mod more_menu;
 mod more_menu_panel;
@@ -81,7 +82,7 @@ pub(crate) const VISUAL_PAGE_CEF_PROFILE_ID: &str = "visual-pages";
 /// `__flush`, server/src/visual_pages/theme.rs).
 const FLUSH_DRAFT: &str = "window.ghostex&&ghostex.__flush&&ghostex.__flush();";
 /// How long the app's quit waits for the page's flush, inside GPUI's 200 ms `SHUTDOWN_TIMEOUT`.
-const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
+pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 
 pub(crate) enum VisualPageModalCommand {
     /// Escape, the close button, or the page closing itself once its answers were sent.
@@ -215,6 +216,9 @@ pub(crate) struct GpuiVisualPageModalWindow {
     _click_away: Vec<Subscription>,
     /// The page's draft is flushed when the app quits and when the window goes away.
     _flush_draft: [Subscription; 2],
+    /// What the page typed that its computer does not have yet, kept on disk (`kept_draft.rs`).
+    kept: kept_draft::KeptDraft,
+    _open: crate::app::visual_page_quit::OpenPageWindow,
 }
 
 /// Which side of the floating window's top band holds its controls, as the page's
@@ -241,6 +245,8 @@ impl GpuiVisualPageModalWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let page_id = page::page_id(&url);
+        let page_id_for_kept = page_id.clone();
+        let remote_machine = remote.as_ref().map(|remote| remote.machine_id.clone());
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let theme = if palette.light { "light" } else { "dark" };
@@ -323,7 +329,14 @@ impl GpuiVisualPageModalWindow {
             _frame_save: None,
             _click_away: click_away,
             _flush_draft: flush_draft,
+            kept: kept_draft::KeptDraft::new(
+                page_id_for_kept.as_deref(),
+                remote_machine.as_deref(),
+            ),
+            _open: crate::app::visual_page_quit::OpenPageWindow::new(),
         };
+        modal.send_kept_draft_first(window, cx);
+        modal.watch_pending_draft(cx);
         modal.watch_page_source(cx);
         // The window opens on its glass; the page, made on a later frame, appears on it.
         modal.sync_page_glass(false, window, cx);
@@ -331,7 +344,7 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// Asks the page to save its draft now (`FLUSH_DRAFT`).
-    fn flush_draft(&self, cx: &mut App) {
+    pub(crate) fn flush_draft(&self, cx: &mut App) {
         if let Some(surface) = &self.surface {
             surface.update(cx, |surface, _| {
                 surface.execute_app_owned_script(FLUSH_DRAFT)
@@ -366,7 +379,7 @@ impl GpuiVisualPageModalWindow {
 
     /// Creates the page's browser under the header.
     fn create_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.surface.is_some() || self.error.is_some() {
+        if self.surface.is_some() || self.error.is_some() || self.kept.holds_page() {
             return;
         }
         open_timing::mark("pageCreateStarted");
@@ -461,6 +474,28 @@ impl GpuiVisualPageModalWindow {
                                         cx,
                                     );
                                 });
+                            })
+                            .detach();
+                        return;
+                    }
+                    /*
+                    CDXC:ContextMenus 2026-12-05 WHY:
+                    User: "when i right click on an image inside the live page pop up and click on copy image that doesn't work ... make sure all copy actions in menu work in the live page pop up". The menu's Copy image, Copy link address and Copy image address rows hand what they copy to the page's owner (`run_browser_context_menu_command` in cef/shell/browser_handlers.rs), and this window dropped it, so they did nothing while the picture's own copy button, which copies inside the page, worked. It goes on the clipboard here the way every Browser page's does.
+                    */
+                    cef::BrowserPageMetadataEvent::CopyToClipboard(item) => {
+                        let async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                async_cx.update(|cx| gpui_copy_to_clipboard(item, cx));
+                            })
+                            .detach();
+                        return;
+                    }
+                    cef::BrowserPageMetadataEvent::CopyFailed(message) => {
+                        let async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                async_cx.update(|cx| gpui_copy_failed_feedback(message, cx));
                             })
                             .detach();
                         return;
@@ -592,6 +627,10 @@ impl GpuiVisualPageModalWindow {
                 // On Windows a Live page window showed a flat grey box over its glass for about half a second before the page (reported 2026-12-03): the browser's view was on screen in its default background colour until the page's first frame, over a surface filled with the same colour. The view is now held see-through until the page has painted (cef/shell/page_first_paint.rs) and the surface fills nothing, so the window's backdrop (`glass.rs`, from its first frame on) shows until the page appears on it.
                 CefSurface::hold_until_first_paint(&surface, cx);
                 surface.read(cx).add_page_script(page::PAGE_SCRIPT);
+                #[cfg(not(target_os = "macos"))]
+                surface
+                    .read(cx)
+                    .add_page_script(page::PAGE_SCROLLBARS_SCRIPT);
                 report_page_presses(&surface, window, cx);
                 // Dictate starts only while this window is shown and the active one.
                 let shown: crate::app::page_dictation::PageShown = {
@@ -634,56 +673,14 @@ impl GpuiVisualPageModalWindow {
     /// CDXC:SessionChat 2026-11-19 WHY:
     /// User: "im not able to close the inline html that's on top of ghostex pls fix". A window hidden while it was still settling (a click away right after a drag or a minimise) was shown again by the move back: Windows' move (`set_window_frame`) shows the window it moves. The app still counted the page as hidden, so its ×, – and ⋯ were ignored (`handle_gpui_visual_page_modal_command` acts only for the shown page) and it stayed over Ghostex until a restart. A hidden window is neither kept nor moved back; only the app shows it again (`show_hidden_visual_page`).
     fn keep_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A minimised window (Windows) reports where Windows parks it, far off every display;
-        // keeping that or "putting it back" would move the window it is restored to.
-        if self.hidden || minimized(window) {
+        if self.hidden {
             return;
         }
-        let frame = frame::shared_frame(window);
-        let Some(main) = main_window_frame(cx) else {
-            return;
-        };
-        if !frame::keep(main, frame) {
-            return;
+        if let Some(save) =
+            frame::keep_moved_frame(&frame::PAGE_WINDOW, window, cx, |this: &Self| !this.hidden)
+        {
+            self._frame_save = Some(save);
         }
-        self._frame_save = Some(cx.spawn_in(window, async move |this, cx| {
-            // Still while the button is held is a pause in the drag, not its end.
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(500))
-                    .await;
-                if !crate::app::ghostex_capture::platform::primary_mouse_button_down() {
-                    break;
-                }
-            }
-            let back = this
-                .update_in(cx, |this, window, cx| {
-                    if this.hidden || minimized(window) {
-                        return None;
-                    }
-                    let main = main_window_frame(cx)?;
-                    let native = crate::app::helpers::cef_parent_native_view(window).ok()?;
-                    // Left on another display, it is a window of its own there and stays
-                    // (CDXC:SessionChat 2026-12-01 in frame.rs).
-                    let held_by_main =
-                        crate::app::ghostex_capture::platform::has_parent(native as usize);
-                    let to = frame::settle(
-                        main,
-                        frame::shared_frame(window),
-                        &frame::Screens::now(main, held_by_main, cx),
-                    )?;
-                    Some((native as usize, to, window.scale_factor()))
-                })
-                .ok()
-                .flatten();
-            // Moved outside any update: AppKit reports the new frame to GPUI synchronously, and
-            // GPUI drops that report while the app is borrowed. The move is seen and kept as any
-            // other move is.
-            if let Some((native, to, scale)) = back {
-                crate::app::ghostex_capture::platform::set_window_frame(native, to, scale);
-            }
-            frame::save();
-        }));
     }
 
     /// A click away hides the window (CDXC:SessionChat 2026-11-11 DECISION above), unless the Keep
@@ -1063,25 +1060,11 @@ impl Render for GpuiVisualPageModalWindow {
     }
 }
 
-/// Whether the page window is minimised (only Windows minimises it on its own).
-fn minimized(window: &Window) -> bool {
-    cef_parent_native_view(window).is_ok_and(|native| {
-        crate::app::ghostex_capture::platform::window_minimized(native as usize)
-    })
-}
-
-/// The main window's frame in the space all displays share (`frame::shared_frame`).
-fn main_window_frame(cx: &mut App) -> Option<gpui::Bounds<gpui::Pixels>> {
-    crate::app::helpers::main_window_handle(cx)?
-        .update(cx, |_, window, _| frame::shared_frame(window))
-        .ok()
-}
-
 impl Drop for GpuiVisualPageModalWindow {
     /// A window closed right after it was moved or resized still leaves its frame for the next one.
     fn drop(&mut self) {
         if self._frame_save.take().is_some() {
-            frame::save();
+            frame::PAGE_WINDOW.save();
         }
     }
 }

@@ -30,6 +30,7 @@ pub mod intros;
 pub mod json;
 pub mod layout;
 pub mod modules;
+pub mod never_stop;
 mod pages;
 pub mod platform_text;
 pub mod power_user_flags;

@@ -561,7 +561,7 @@ mod tests {
         crate::coordinators::set_thread_resolved(&db, &project_id, &done, true).expect("resolve");
         let coordinator_key = (project_id.clone(), coordinator.clone());
 
-        // Closing the coordinator takes its two open threads, not the done one.
+        // Closing the coordinator takes its three open threads, the done one included.
         let open = crate::coordinators::threads_open_under(&db, &repository, &coordinator_key)
             .expect("open threads");
         let mut open_ids: Vec<String> = open
@@ -569,7 +569,7 @@ mod tests {
             .map(|thread| thread.session_id.clone())
             .collect();
         open_ids.sort();
-        let mut expected = vec![working.clone(), asleep.clone()];
+        let mut expected = vec![working.clone(), asleep.clone(), done.clone()];
         expected.sort();
         assert_eq!(open_ids, expected);
         close(&coordinator);
@@ -620,7 +620,8 @@ mod tests {
             .expect("restored threads");
         assert_eq!(restored_threads.len(), 2);
 
-        // Both come back under the restored coordinator, unmarked and not done; the done one stays done.
+        // The two that were not done come back under the restored coordinator, unmarked and not
+        // done; the done one stays done and closed.
         let threads =
             crate::coordinators::list_threads_for(&db, &restored.0, &restored.1).expect("threads");
         let open_now: Vec<_> = threads

@@ -98,12 +98,12 @@ pub(crate) mod helpers {
     pub(crate) const INDICATOR_MAX_FPS: f32 = 30.0;
 
     /// The demo paints no theme artwork, so Settings never draws its frosted glass over one
-    /// (app/helpers/window_art.rs `window_art_frosted` and `frosted_glass_backdrop`), unless
+    /// (app/helpers/window_art.rs `art_window_glass_ready` and `art_window_glass_backdrop`), unless
     /// `GHOSTEX_NATIVE_MODAL_DEMO_ARTWORK` names an artwork file (a `.webp` from
     /// components/theme-art): then Settings, GBot Settings and the theme editor take their
     /// over-artwork palette, and the backdrop is that picture blurred under the app's three fills.
-    pub(crate) fn window_art_frosted() -> Option<()> {
-        demo_frosted_art().map(|_| ())
+    pub(crate) fn art_window_glass_ready() -> bool {
+        demo_frosted_art().is_some()
     }
 
     fn demo_frosted_art() -> Option<std::sync::Arc<gpui::RenderImage>> {
@@ -141,9 +141,9 @@ pub(crate) mod helpers {
         std::env::var_os("GHOSTEX_DEMO_SSH_SIGN_IN").is_some()
     }
 
-    /// app/helpers/window_art.rs `frosted_glass_backdrop` over the demo artwork: the picture
+    /// app/helpers/window_art.rs `art_window_glass_backdrop` over the demo artwork: the picture
     /// covering the window, its dimming (30%), black smoke in dark mode and the theme tint.
-    pub(crate) fn frosted_glass_backdrop(
+    pub(crate) fn art_window_glass_backdrop(
         radii: gpui::Corners<gpui::Pixels>,
         light: bool,
     ) -> Option<gpui::AnyElement> {

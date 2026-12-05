@@ -53,6 +53,7 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
     "agentAcceptAllEnabled",
     "agentSessionMode",
     "agentDefaultModels",
+    "agentDefaultEfforts",
     "nativeSwitchOfferDismissedAgents",
     "showQuickModelPickerInTerminal",
 ];

@@ -445,6 +445,17 @@ pub(crate) fn create_bot_chat_with(
     .as_object()
     .cloned()
     .unwrap_or_default();
+    if family.as_deref() == Some("opencode")
+        && bot.model.is_none()
+        && bot.effort.is_none()
+        && crate::session_chat_opencode::terminal_launch_default(
+            &crate::agents::read_agent_settings(db)?,
+        )
+        .is_some()
+    {
+        params.remove("agentModel");
+        params.remove("agentEffort");
+    }
     if let Some(coordinator) = params.get_mut("coordinator").and_then(Value::as_object_mut) {
         coordinator.insert(
             "instructions".to_string(),
@@ -520,6 +531,7 @@ pub(crate) fn create_bot_chat_with(
     // instructions and memory reach an agent that reads no instruction file. The session exists:
     // a message that would not queue is reported by the chat, not a reason to leave a session
     // nobody started. Its playbook comes from `ghostex gbots guide`.
+    crate::session_chat_opencode::queue_start_model(db, &project, &session);
     let family = crate::agents::session_agent_family_id(&project, &session).or(family);
     let first = first_message(bot, family.as_deref(), task);
     // On an agent Ghostex can't watch, the first message waits for the user's Start

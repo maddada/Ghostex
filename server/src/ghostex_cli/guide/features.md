@@ -2465,7 +2465,7 @@ more often). Hover the microphone to see what will transcribe:
 "Dictate · Hex, Parakeet v3" (or "OpenAI gpt-4o-transcribe", "xAI speech to
 text") over the hotkey, or what is missing, such as Hex not running or no key.
 
-Settings > Dictation, under App in the Settings sidebar with Voice Agent right
+Settings > Dictation, under Input in the Settings sidebar with Voice Agent right
 below it, holds Dictate. Speech to text comes first: Engine (Hex, where Hex 3
 runs on that computer, OpenAI or xAI), right under it the key the picked cloud
 engine needs (OpenAI API key or xAI API key; the Voice Agent uses the same key,
@@ -2836,7 +2836,10 @@ on only when you have not picked an OpenCode theme yourself; to go back, pick
 another theme in OpenCode (Ctrl+P, then Switch theme).
 The model picker shows the models available from your OpenCode providers and
 their reasoning levels; the mode control selects Build or Plan. Left-click a
-model to save the default, or right-click to apply it only to this session.
+model to make it the one new OpenCode chats start on, or right-click to apply it
+only to this session. A pick never changes OpenCode's own settings file, so
+OpenCode started outside Ghostex keeps its own default; Settings > Agents >
+OpenCode's Default model and Default effort win over the last pick.
 Use `/compact` to summarize the conversation. Forms with conditional fields or
 external sign-in steps offer an Open terminal action. Commands:
 `ghostex send-session-chat-message`, `ghostex answer-session-chat-prompt`.
@@ -3196,7 +3199,8 @@ again shows what you sent. The desktop's floating page window, a form's popup (t
 list) and the phone's page and form sheet fade out and close once your answers are
 sent, and stay open on your answers with the error if they could not be; in the Files view or your browser the page stays open. Until you send,
 what you picked and typed is kept, in a form and on a page alike, even when
-you close the page or the chat, switch sessions, or restart. A small "?"
+you close the page or the chat, switch sessions, restart, or lose the connection
+to the page's computer for a while. A small "?"
 button sits on the working card just above the chat box, left of the other
 pills (after Scroll to bottom when that shows), while a Ghostex form or
 page in the chat is still waiting for your answers (desktop, web and
@@ -3772,13 +3776,15 @@ connected apps and every MCP server the session loaded, green when ready, amber
 while connecting or needing a sign-in; Manage opens Settings > Connectors);
 Skills (the ones the session used, then all of them; click one to open it in
 Agents Hub); Memory files (the CLAUDE.md and AGENTS.md files Claude loaded;
-click to open); Background tasks (each running command with its latest activity
-line, time and a stop button, then the finished ones; clicking the chat's
-Background pill opens the panel at this card or, without the panel or on the
-phone, opens the Background menu with each task's latest activity line and a
-Stop background work row for agents that support stopping background tasks, and
-the pill hides while the panel shows; Stop background work ends every running
-command and says so when one is still running, and a watch Claude set up, the
+click to open); Background tasks (its title row says how many are running and has
+a Stop all button; then each running command with its latest activity line, time
+and a stop button, then the finished ones; clicking the chat's Background pill
+opens the panel scrolled to this card and flashes its outline or, without the
+panel or on the phone, opens the Background menu with each task's latest activity
+line and a Stop background work row for agents that support stopping background
+tasks, and the pill hides while the panel shows; Stop all, like Stop background
+work, ends every running command and says so when one is still running, and a
+watch Claude set up, the
 rows that read Watching, has no stop button: ask Claude to stop it); and Agent
 (the agent's other settings). Limits holds Plan limits (each limit with when it
 resets), Cost and time and Cache, each showing every row the agent reports, and
@@ -4377,8 +4383,10 @@ prints one line per account with its room, window reset times, available limit
 resets with each expiry, and whether an agent may move a thread to it (`windows`
 and `limitResets` in `--json`), and `ghostex coordinator status usage` prints the
 same per-account room, window reset times and limit resets under each agent
-(`accountDetails` in `--json`); limit resets are read-only in the CLI and are the
-user's to use; `ghostex agents switch-account <session> --account
+(`accountDetails` in `--json`); agents must never spend a limit reset on their own,
+and when you ask for one, `ghostex accounts use-reset <number or email> [--agent
+claude|codex] [--reset <n>] [--json]` spends one available reset (soonest expiring
+by default) and prints the outcome and updated usage reading; `ghostex agents switch-account <session> --account
 <number or email>` moves a session to another account and resumes its
 conversation there, also when it could not start, and refuses an account that
 needs signing in (and a session in the middle of a turn, unless `--force` ends
@@ -4777,7 +4785,9 @@ variable or other flags, changing an agent's icon, and deleting a custom agent.
 An agent asked to do one of these for you is refused and told to ask you. Expand an agent row to edit
 its name, command, permission mode, **Default model** (`agentDefaultModels`,
 which overrides the last model picked in chat for new chats and threads of that
-agent) and default view, duplicate it as a custom
+agent; OpenCode's row also has **Default effort**, `agentDefaultEfforts`, shown
+once a Default model is chosen and listing only that model's levels) and default
+view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
 that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,
@@ -4886,13 +4896,25 @@ When Claude runs in its own accept-edits or auto mode it also edits in that fold
 without asking. In Full permissions Claude runs everything except two things. A removal
 of a whole home, system or project folder (such as `rm -rf ~` or `rm -rf .`, also after a
 `cd` or inside a longer command) is refused and Claude is told to go on without it. A
-command that one of your Claude ask rules matches is asked; with an ask rule for shell
-commands, a `cd` followed by other commands is asked too, because Claude does not say
-which part matched. Autopilot answers these cards like any other, except one: a card
+command that one of your Claude ask rules matches is asked, also when the rule matches
+only one part of a longer command (such as `cd app && git push`), and the card names the
+rule and the part. A part Ghostex can't read (a program taken from a variable, `eval`, a
+script fed to a shell) is asked too, with the reason on the card; other longer commands
+run without a card. Autopilot answers these cards like any other, except one: a card
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
 with "This removal was flagged as dangerous.") is never approved by its rules; it waits
 for you, or goes to Autopilot's supervisor first (Settings > Autopilot, **Removals
 Claude flags as dangerous**).
+To have Native chats in Full permissions never stop for a card, turn on **Never stop for
+approvals** in Settings > Agents > Defaults (below Agent approvals), or on your phone's
+page for that computer. Every command and edit then runs right away, as in Terminal-based
+chats: your Claude ask rules, Claude's own safety checks and Codex's network asks no
+longer show a card. Removing a whole home, system or project folder is still refused,
+and the chat goes on without it. Questions, a plan's "Ready to code?", sign-in and
+folder trust still show. Use it at your own risk. Turning it on asks you to confirm, then
+for Touch ID, Windows Hello or your password on that computer (Face ID or your
+fingerprint on the phone); an agent or the CLI can only turn it off. Setting:
+`nativeNeverStopApprovals`.
 Kiro CLI runs Native too (`kiro-cli acp`): the model picker shows Kiro's own models and
 efforts, its Agent button picks the Kiro agent the chat runs (Default, Spec, Plan and the
 ones in `~/.kiro/agents`), Full permissions turns on Kiro's autopilot, and a
@@ -7094,7 +7116,7 @@ the computer: a Waiting music switch (off until you turn it on), its own volume 
 switch is off. Calls from the desktop have no waiting music.
 
 The voice agent is a built-in extension, on by default; its settings are
-Settings > Voice Agent, under App in the Settings sidebar right below Dictation.
+Settings > Voice Agent, under Input in the Settings sidebar right below Dictation.
 Turn it off with its switch on Settings > Extensions (the Voice
 agent card) and the headset and its arrow leave the top
 of the window, the voice agent hotkeys stop working and leave Settings >
@@ -9096,20 +9118,16 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
 
 ## Extensions, Open In, and integrations
 
-- The **Extensions** row at the bottom of the Settings sidebar, below About,
-  opens the Extensions page. Under it, a small chevron row (*N extension
-  pages*) folds and unfolds the add-on pages: Voice agent, Workspaces, Cloud
-  Boxes, Connectors, Actions, Open In, OS Integration and Debugging, each only
-  while it is shown. Debugging is a built-in extension, on by default, with its
-  switch in the Extensions page's Built-in tab; Connectors and OS Integration are
-  experimental, off by default, with switches in its Experimental tab
-  (`connectorsHidden`, `osIntegrationHidden`, `debuggingHidden`). **Experience >
-  Advanced** never hides a page: it only shows or hides the Power User Flags
-  inside pages. The pages start folded and Settings remembers whether you left
-  them open; a search opens them and lists only the pages that match, and opening
-  one of them from elsewhere (a link, a menu, a turned-off message) opens
-  them too. While they are folded over the page you are on, the chevron row is
-  highlighted.
+- The **Extensions** group on the Settings icon rail, just above About at the
+  bottom, lists the Extensions page first and then the add-on pages: Workspaces,
+  Cloud Boxes, Connectors, Actions, Open In, Beads, OS Integration and
+  Debugging, each only while it is shown. Debugging is a built-in extension, on
+  by default, with its switch in the Extensions page's Built-in tab; Connectors
+  and OS Integration are experimental, off by default, with switches in its
+  Experimental tab (`connectorsHidden`, `osIntegrationHidden`,
+  `debuggingHidden`). **Experience > Advanced** never hides a page: it only shows
+  or hides the Power User Flags inside pages. A search lists only the pages that
+  match.
 - Settings > Extensions is in tabs: **On** (everything that is on, from every
   other tab, grouped under the tab it belongs to with how many are on there;
   something limited to some projects or Spaces says so on its row, and
@@ -9276,13 +9294,13 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   the live limits; the shared history remains the same. Totals come from saved
   conversation logs, so they may omit usage whose logs are missing.
 - **Usage** shows Claude, Codex and Antigravity usage from this computer and every
-  connected computer together, filling the main window the way the Agents Hub
-  does from the rail. Open it with the line chart at the rail's foot
+  connected computer together, in the main area where the chat shows: the side
+  panel and the Commands pane step aside and the sidebar stays as it was. Open it with the line chart at the rail's foot
   (third from the bottom, over the Account usage switch; pinned by default, unpin
   it from its right-click menu and pin it again from ⋯), **Open Usage** in
   Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
   default); the same opens and closes it, and so do Escape, another page from the
-  rail, showing the sidebar or opening a session. Pick Limits, Cost or Tokens at the top, and for
+  rail or opening a session, which bring back what was there before. Pick Limits, Cost or Tokens at the top, and for
   Cost and Tokens, Today (by hour), 7, 30 or 90 days on the left (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
   the public API prices, also on a subscription. The Computers card at the top
   shows each computer's figure as it is counted ("1 of 3 computers counted"),
@@ -9296,8 +9314,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   price per million tokens, cache hit). A model the public price list lacks shows
   as Unpriced: set your own prices per million tokens under Set price, saved on
   every computer. Filter Cost and Tokens by computer and by agent. Limits shows
-  every account on every computer as a card with how much is left of its closest
-  limit, the accounts closest to a limit first; a limit with 15% or less left turns
+  each account once, however many computers read it, as a card with how much is
+  left of its closest limit (from the newest reading any computer has), the accounts closest to a limit first; a limit with 15% or less left turns
   warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
   Usage opens, and the hub's accounts show under Limits. Usage counts the
   records each agent keeps on each computer, nothing else: Claude, Codex,
@@ -9840,8 +9858,8 @@ brings it back when it is already in a popup.
 
 ## Updates (Settings > Updates)
 
-Settings > Updates (`ghostex settings open --tab updates`, first in the Settings
-list, with a count beside it) shows everything this computer uses that Ghostex
+Settings > Updates (`ghostex settings open --tab updates`, first on the Settings
+icon rail, with the count in its corner) shows everything this computer uses that Ghostex
 can update, as a grid of cards: Ghostex itself, your remote machines' Ghostex,
 the agent CLIs you have turned on in Settings > Agents (an agent you turned off
 is never checked, not even for its version), Claude Swap and
@@ -10205,10 +10223,10 @@ which stays see-through on window glass, or a colour (#7dd3fc, or #7dd3fc80 with
 one not set keeps the theme's own. Links follow the accent while Links is empty, and the chat's
 pill dots take the accent (questions), warning (working) and danger (approvals) once those are
 set. Agents set them with `ghostex theme set` ("the borders are too bright" becomes
-`ghostex theme set --dark border=4%`), and you can in Settings > Themes. **Chat colours** has Chat theme, a live chat preview and
-Your messages, Chat box, Cards and Accent; Your messages' slider says how see-through your bubble is, so the glass shows through it.
-**Fine-tune colours**, further down, has the rest under More theme colours (Borders, Dividers,
-Text, Grey text and the others), closed each time the app starts; opened or closed, it stays that
+`ghostex theme set --dark border=4%`), and you can in Settings > Themes. **Chat colours** has Chat theme and a live chat preview.
+**Fine-tune colours**, further down, has every colour under More theme colours: Your messages, Chat box, Cards and Accent first
+(Your messages' slider says how see-through your bubble is, so the glass shows through it), then Borders, Dividers,
+Text, Grey text and the others. It is closed each time the app starts; opened or closed, it stays that
 way until you quit, and its summary says how many of them are set. Every colour
 has a swatch that opens the colour picker, a box for an exact value, an opacity slider once it is
 set and Reset, with one line per appearance the app shows. After an agent-made look is applied, the

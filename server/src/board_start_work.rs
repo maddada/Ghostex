@@ -189,6 +189,7 @@ pub fn start_board_work(
             .and_then(Value::as_str),
         &agent_id,
     )?;
+    crate::session_chat_opencode::queue_start_model(&transaction, &board_project, &session);
     drop(transaction_repository);
     transaction.commit().map_err(|error| DomainStateError {
         code: "internalError",

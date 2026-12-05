@@ -85,18 +85,22 @@ hotkeys Every shortcut and its default binding
   back at the next launch.
 - **Quick Access** (Cmd+Shift+P): search every command, pane action, settings
   shortcut, and recent session. Cmd+P opens it on Recent Sessions.
-- **Settings** (Cmd+,): a narrow icon rail on the left for the eight groups beside a page list
-  for the selected group: **General** (Updates with how many updates count, Experience, About),
-  **Interface** (Themes, Text & Fonts, Size & Zoom, Window & Layout), **Working** (Chat, Boosts,
-  Sidebar & Sessions, Terminal, Files & Links, Browser, Projects), **Keys** / **Keyboard & voice**
-  (Hotkeys, Dictation, Voice Agent), **Agents** / **Agents & accounts** (Agents, Accounts,
+- **Settings** (Cmd+,): a narrow icon rail on the left with a page list beside it for the
+  selected group. **Updates** (with how many updates count) and **Experience** sit on the rail by
+  themselves at the top, and **About** by itself at the bottom; each opens its page with no list
+  beside it. The groups are **Interface** (Themes, Text & Fonts, Size & Zoom, Window & Layout),
+  **Working** (Chat, Boosts, Sidebar & Sessions, Terminal, Files & Links, Browser, Projects),
+  **Input** (Hotkeys, Dictation, Voice Agent), **Agents** / **Agents & accounts** (Agents, Accounts,
   Autopilot, Secrets, Integrations, Grok Bot), **Connect** / **Connections** (Remote, Sync,
   Collab, Sharing), **System** (Notifications, Power & Sleep, Security) and **Extensions** (the
   Extensions catalog first, followed by each enabled extension's page: Workspaces, Cloud Boxes,
   Connectors, Actions, Open In, Beads, OS Integration and Debugging while each is turned on). A
   group icon shows only while at least one of its pages does, and one search box finds rows on
   every page. Every page starts with its title and a one-line intro saying what the page is for.
-- **Dialogs** such as Quick Access, Settings and Add Project open
+  Settings is a window of its own: drag it by its top edge anywhere, onto another screen too,
+  and it opens where you left it next time. It stays open while you work in Ghostex or another
+  app, and closes only with its round × or Escape.
+- **Dialogs** such as Quick Access and Add Project open
   over the middle of the window and stay open when you click somewhere else. Close
   one with Escape or the round × in its top-right corner, which appears while the
   pointer is over the dialog.

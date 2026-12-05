@@ -378,6 +378,14 @@ fn create_chief_session(
         );
     }
     let model = family.and_then(|family| super::model::for_new_chat(family, hand_pick.as_ref()));
+    // The coordinator's automatic catalog pick would count as an explicit model, bypassing
+    // the Terminal-based OpenCode launch default. Keep a model the person picked for Chief.
+    let opencode_default =
+        if family == Some("opencode") && !model.as_ref().is_some_and(|model| model.by_hand) {
+            crate::session_chat_opencode::terminal_launch_default(&read_agent_settings(db)?)
+        } else {
+            None
+        };
     let mut params = coordinator_create_params(CoordinatorLaunch {
         agent_rows: &agent_rows,
         project_id: &project_id,
@@ -391,6 +399,10 @@ fn create_chief_session(
     .as_object()
     .cloned()
     .unwrap_or_default();
+    if opencode_default.is_some() {
+        params.remove("agentModel");
+        params.remove("agentEffort");
+    }
     // CDXC:Chief 2026-11-21 DECISION:
     // User, via Chief of Staff: "pls dont send the prompt to the chief of staff instead put it in the chat box like we do for coordinator thread and wait for the user to hit send/start on it ok? so that we dont cost him tokens unnecessarily". Every Chief of Staff chat Ghostex starts (first open, New Chat, Change Agent) holds its first message on the chat's Start card, like New Coordinator (session_chat_first_message.rs); nothing reaches the agent until the user starts it. Until then it counts as a chat with no conversation (agents/no_conversation.rs), so its agent and model switch in place.
     if let Some(coordinator) = params.get_mut("coordinator").and_then(Value::as_object_mut) {
@@ -424,9 +436,18 @@ fn create_chief_session(
         created_at: now_iso(),
         earlier,
         // What this chat starts on; with none to pick, an earlier hand pick stays remembered.
-        model: model.or(hand_pick),
+        model: opencode_default
+            .map(|pin| super::model::ChiefModel {
+                family: "opencode".to_string(),
+                model: pin.model,
+                effort: pin.effort,
+                by_hand: false,
+            })
+            .or(model)
+            .or(hand_pick),
     };
     write_record(db, &state.paths, &record)?;
+    crate::session_chat_opencode::queue_start_model(db, &project, &session);
     if let Some(family) = crate::agents::session_agent_family_id(&project, &session) {
         // The record is written: a failed skill install or queue is the role's problem to report,
         // not a reason to leave a session nobody points at.

@@ -87,17 +87,18 @@ pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), DomainSta
     Ok(())
 }
 
-pub(crate) fn save_default_model(model: Value) -> Result<(), DomainStateError> {
+/// OpenCode's global config file (`opencode.jsonc`, else `opencode.json`, in its config folder),
+/// where its own default model lives. Ghostex only reads it, to notice a default changed in
+/// OpenCode (`agent_model_pins::settings_snapshot`).
+pub(crate) fn global_config_path() -> Option<std::path::PathBuf> {
     let directory = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| crate::resume_lookup::home_dir().join(".config"))
         .join("opencode");
-    let path = if directory.join("opencode.jsonc").is_file() {
-        directory.join("opencode.jsonc")
-    } else {
-        directory.join("opencode.json")
-    };
-    patch_config(&path, "model", &model)
+    ["opencode.jsonc", "opencode.json"]
+        .into_iter()
+        .map(|name| directory.join(name))
+        .find(|path| path.is_file())
 }
 
 /// The bytes that open the TUI's prompt editor, read from OpenCode 2's own keybinds in `cli.json`
