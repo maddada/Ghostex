@@ -21,6 +21,7 @@ use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::app::native_sidebar::drag::SidebarDrag;
+use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -102,7 +103,7 @@ impl GhostexGpuiApp {
                     .child(Self::cached_native_chat(view))
                     .into_any_element()
             }
-            None => self.render_session_chat_surface_content(session_id),
+            None => self.render_session_chat_surface_content(session_id, cx),
         };
         self.render_agents_session_chat_body_frame(pane_id, session_id, content, cx)
     }
@@ -113,6 +114,7 @@ impl GhostexGpuiApp {
     pub(crate) fn render_session_chat_surface_content(
         &self,
         session_id: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let switching = self.session_account_switch_placeholder_progress(session_id);
         self.record_session_chat_render(session_id);
@@ -131,21 +133,17 @@ impl GhostexGpuiApp {
                 .into_any_element();
         }
         {
-            let bootstrap_missing = self.sidebar_gxserver_bootstrap.is_none();
-            let (title, message) = if let Some(progress) = switching {
-                (progress.title.as_str(), progress.email.as_str())
-            } else if bootstrap_missing {
-                (
-                    "Chat unavailable",
-                    "Session Chat needs the local Ghostex server. Start it from the sidebar, then toggle Chat View again.",
-                )
-            } else {
+            let Some(progress) = switching else {
+                if self.sidebar_gxserver_bootstrap.is_none() {
+                    return self.render_session_chat_server_missing(session_id, cx);
+                }
                 // A chat-mode tab whose native view does not exist yet: the session is still being
                 // created or mapped, so the pane shows the transcript skeleton, not a sentence.
                 return self.render_session_chat_skeleton();
             };
+            let (title, message) = (progress.title.as_str(), progress.email.as_str());
             let hide_emails = crate::app::screenshot_mode::account_emails_hidden();
-            let message = if switching.is_some() && hide_emails {
+            let message = if hide_emails {
                 match message.split_once('@') {
                     Some((address, _)) => {
                         let chars: Vec<_> = address.chars().collect();
@@ -195,7 +193,7 @@ impl GhostexGpuiApp {
                                     .line_height(px(18.0))
                                     .text_color(workspace_terminal_placeholder_message_color())
                                     .flex().items_center().gap(px(8.0))
-                                    .when_some(switching, |this, progress| {
+                                    .map(|this| {
                                         let labelled = !progress.indicator.is_empty() && progress.indicator != "-";
                                         let size = if labelled { 19.2 } else { 18.0 };
                                         this.child(
@@ -215,7 +213,7 @@ impl GhostexGpuiApp {
                                     .child(message.clone()),
                             )
                         })
-                        .when(!bootstrap_missing, |this| {
+                        .map(|this| {
                             // The spinner reads the clock itself; the throttled animation
                             // redraws it at the shared indicator rate instead of asking for every
                             // display frame from its own paint.
@@ -241,6 +239,38 @@ impl GhostexGpuiApp {
                 )
                 .into_any_element()
         }
+    }
+
+    /// The chat pane while this computer's Ghostex server is not running: the chat cannot load,
+    /// so the card offers starting the server, or the tab's terminal instead.
+    fn render_session_chat_server_missing(
+        &self,
+        session_id: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let card = NoticeCard::new(
+            format!("session-chat-server-missing-{}", session_id.0),
+            "titlebar/server.svg",
+            "Chat can't start",
+        )
+        .body("Chat needs the Ghostex server on this computer, and it isn't running.")
+        .action(NoticeAction::primary(
+            "Start the server",
+            bind_press(cx, |this: &mut Self, _window, cx| {
+                this.start_gpui_local_gxserver_bootstrap(true, cx);
+            }),
+        ))
+        .action(NoticeAction::secondary(
+            "Show the terminal",
+            bind_press(cx, move |this: &mut Self, _window, cx| {
+                this.handoff_agents_session_chat_mode(session_id, cx);
+            }),
+        ))
+        .render(&super::terminal_placeholders_and_editor_shell::workspace_pane_notice_colors());
+        super::terminal_placeholders_and_editor_shell::workspace_pane_notice(
+            format!("ghostex-gpui-session-chat-placeholder-{}", session_id.0),
+            card,
+        )
     }
 
     pub(crate) fn render_agents_session_chat_body_frame(

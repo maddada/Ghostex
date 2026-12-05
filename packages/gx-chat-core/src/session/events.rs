@@ -432,6 +432,7 @@ pub fn boot_read(
         state.messages.authoritative_revision += 1;
         // The host handed this fold over; writing it straight back would only restamp it.
         state.messages.persisted_revision = state.messages.authoritative_revision;
+        crate::extras::saved_copy::painted(state, context.now_ms);
     }
 
     // The stall watchdog runs for as long as the chat is open. Nothing below the socket reports a
@@ -831,6 +832,12 @@ fn light_seed_settled(
             .is_some_and(|epoch| read.epoch < epoch)
     {
         return request_resync(state, context);
+    }
+    // A saved copy at the very place Ghostex reports is the chat as it is now, even when no
+    // snapshot follows (a resumed subscription that was already current sends none).
+    if state.messages.position.epoch == Some(read.epoch) && state.messages.position.seq == read.seq
+    {
+        crate::extras::saved_copy::confirmed(state);
     }
     let before = FrameIdentity::capture(state);
     let moved = carries_new_agents(read);

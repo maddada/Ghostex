@@ -13,6 +13,9 @@ pub(crate) struct GpuiCommandTerminalCreateInput {
     pub(crate) project_id: String,
     pub(crate) startup_text: Option<String>,
     pub(crate) title: String,
+    /// Typed at the new shell's first prompt without Enter (a chat's Paste in terminal), where
+    /// `startup_text` runs before the shell ever shows one.
+    pub(crate) typed_text: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

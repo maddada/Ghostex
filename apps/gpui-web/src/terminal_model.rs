@@ -36,6 +36,8 @@ struct Link {
     /// The zmx state this client claims (`visible`, `chat` or `parked`, the states of server/src/terminal_ws.rs's `visibility` control), and the state and grid last sent, so an unchanged claim is not sent again.
     state: &'static str,
     announced: Option<(&'static str, u16, u16)>,
+    /// Whether gxserver's `ready` said it takes a `clearLine` control (server/src/terminal_ws.rs); an older gxserver never says so and gets Ctrl-U.
+    line_clear_control: bool,
 }
 
 impl Link {
@@ -125,6 +127,7 @@ impl TerminalModel {
             size: (config.cols, config.rows),
             state: "visible",
             announced: None,
+            line_clear_control: false,
         }))));
 
         let mut vt = VtTerminal::new(config.cols, config.rows, config.max_scrollback)?;
@@ -169,6 +172,7 @@ impl TerminalModel {
         let feed_terminal = Arc::clone(&terminal);
         let feed_events = Arc::clone(&events);
         let feed_exit = Arc::clone(&exit);
+        let ready_link = Arc::clone(&link);
         let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
             let data = event.data();
             if let Ok(buffer) = data.clone().dyn_into::<js_sys::ArrayBuffer>() {
@@ -185,6 +189,10 @@ impl TerminalModel {
                 && let Ok(control) = serde_json::from_str::<serde_json::Value>(&text)
             {
                 match control["type"].as_str() {
+                    Some("ready") => {
+                        ready_link.0.borrow_mut().line_clear_control =
+                            control["lineClear"].as_bool() == Some(true);
+                    }
                     Some("exit") => {
                         let code = control["code"].as_i64().map(|code| code as u32);
                         let status = TerminalExit {
@@ -231,6 +239,17 @@ impl TerminalModel {
     fn queue_input(&self, request: PtyWriteRequest) -> std::io::Result<()> {
         self.link.0.borrow_mut().send(&request.bytes);
         Ok(())
+    }
+
+    /// Clear the line typed at the prompt (Cmd+Backspace on a Mac keyboard). gxserver types the session shell's own clear, which on a native Windows computer is not Ctrl-U (CDXC:Terminal 2026-12-03 in server/src/terminal_ws.rs).
+    pub fn write_line_clear(&self) -> std::io::Result<()> {
+        let link = self.link.0.borrow();
+        if link.open && link.line_clear_control {
+            link.send_control(serde_json::json!({"type": "clearLine"}));
+            return Ok(());
+        }
+        drop(link);
+        self.write_input(b"\x15")
     }
 
     pub fn has_pending_input(&self) -> bool {

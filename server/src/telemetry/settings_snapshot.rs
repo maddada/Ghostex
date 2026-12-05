@@ -240,6 +240,7 @@ pub const FIELDS: &[Field] = &[
         Kind::Toggle,
     ),
     field("unified_session_order", "unifiedSessionOrder", Kind::Choice),
+    field("project_session_order", "projectSessionOrder", Kind::Choice),
     field("pinned_session_order", "pinnedSessionOrder", Kind::Choice),
     field(
         "group_working_sessions",

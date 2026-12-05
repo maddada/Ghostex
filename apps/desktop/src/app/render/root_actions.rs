@@ -50,12 +50,22 @@ impl GhostexGpuiApp {
             .on_action(cx.listener(|this, action: &crate::app::native_sidebar::actions::NativeSidebarAction, window, cx| {
                 this.handle_native_sidebar_action(action, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::app::actions::TryWebRuntimeDownloadAgain, _, cx| {
+                this.try_web_runtime_download_again(cx);
+            }))
             /*
             CDXC:ContextMenus 2026-10-01 WHY:
             The Files view's menus (`+` New Markdown/HTML/drawing/folder, the overflow menu, a row's right-click menu, the formatting bar's overflow) open over the main window and dispatch from whatever held focus there. With the files list floating in its drawer window, or focus left in a terminal or chat, that is not inside the Docs view, so the row fell back to the root handle and did nothing (New Markdown created no file, reported 2026-10-01). Like the sidebar's action it is handled here, where every menu row reaches.
             */
             .on_action(cx.listener(|this, action: &crate::app::native_docs::actions::NativeDocsAction, window, cx| {
                 this.handle_native_docs_action(action, window, cx);
+            }))
+            // Cmd+Z undoes the chat list's last action while its notice shows and nothing was typed
+            // since, before the focused text field sees it (native_sidebar/undo.rs).
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Undo, _window, cx| {
+                if this.run_sidebar_undo(None, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenBrowserHistory, window, cx| {
                 this.show_browser_history_popup(this.browser_tabs.focused_pane, window, cx);

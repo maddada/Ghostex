@@ -199,7 +199,9 @@ impl GhostexGpuiApp {
                         .child(total.to_string()),
                 )
             })
-            .tooltip(|window, cx| titlebar_tooltip("Annotations list", window, cx))
+            .tooltip(|window, cx| {
+                titlebar_tooltip(ghostex_i18n::tr("Annotations list"), window, cx)
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.native_docs.notes_list_open = !this.native_docs.notes_list_open;
                 this.native_docs_notify(cx);
@@ -213,7 +215,9 @@ impl GhostexGpuiApp {
                 p,
             )
             .child(probe(&GLOBAL_COMMENT_ANCHOR))
-            .tooltip(|window, cx| titlebar_tooltip("Add global comment", window, cx))
+            .tooltip(|window, cx| {
+                titlebar_tooltip(ghostex_i18n::tr("Add global comment"), window, cx)
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 let anchor = GLOBAL_COMMENT_ANCHOR.with(|cell| cell.get());
                 this.native_docs_open_composer(Some(anchor), None, "", cx);
@@ -247,7 +251,7 @@ impl GhostexGpuiApp {
                 total == 0,
                 p,
             )
-            .tooltip(|window, cx| titlebar_tooltip("Copy feedback", window, cx))
+            .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("Copy feedback"), window, cx))
             .when(total > 0, |this| {
                 this.on_click(cx.listener(|this, _, _, cx| this.native_docs_copy_feedback(cx)))
             })
@@ -905,8 +909,7 @@ impl GhostexGpuiApp {
                                         .gap(px(3.0))
                                         .text_color(p.subtle)
                                         .tooltip(|window, cx| {
-                                            titlebar_tooltip(
-                                                "Already sent to the agent; editing sends it again",
+                                            titlebar_tooltip(ghostex_i18n::tr("Already sent to the agent; editing sends it again"),
                                                 window,
                                                 cx,
                                             )
@@ -1229,7 +1232,9 @@ impl GhostexGpuiApp {
                         14.0,
                         color.opacity(0.7),
                     ))
-                    .tooltip(|window, cx| titlebar_tooltip("Remove annotation", window, cx))
+                    .tooltip(|window, cx| {
+                        titlebar_tooltip(ghostex_i18n::tr("Remove annotation"), window, cx)
+                    })
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();

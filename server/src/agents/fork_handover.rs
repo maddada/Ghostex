@@ -207,6 +207,7 @@ pub(crate) fn fork_session_at_message_via_handover(
         context,
         settings,
     )?;
+    crate::session_chat_opencode::queue_start_model(db, project, &created_session);
     let session = provider
         .result
         .get("session")

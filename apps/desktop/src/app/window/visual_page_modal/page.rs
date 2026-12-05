@@ -8,6 +8,11 @@
 /// Added to every document the page window loads.
 pub(super) const PAGE_SCRIPT: &str = include_str!("page_script.js");
 
+/// CDXC:SessionChat 2026-12-05 DECISION:
+/// User: "i really hate the scroll bar showing this kind of background behind it and showing the arrows up at the top and bottom please don't show these when i hover over the scorllbar (im seeing them on windows inside the live page pop up basically) ... i want the scrollbar to just show the bar i can drag itself". On Windows and Linux the page window's scrollers show only the app's rounded thumb (`page_scrollbars.js`), at rest and on hover, instead of Chromium's overlay scrollbar (cef/windows.rs, cef/linux_x11.rs), which grows into a track with arrow buttons under the pointer. No track or arrows anywhere in the page: the page's own scroller, whether the window or a `<body>` that scrolls itself, gets a thumb drawn over the page: a scrollbar that takes room showed a strip of the page's background colour beside the glass picture. Only this window's pages get it; Files, browser tabs and other CEF pages keep the overlay scrollbar. macOS keeps its system overlay scrollbar, which never shows a track or arrows. A page that styles its own scrollbars keeps them.
+#[cfg(not(target_os = "macos"))]
+pub(super) const PAGE_SCROLLBARS_SCRIPT: &str = include_str!("page_scrollbars.js");
+
 /// The page's id when `url` is a page gxserver serves (`…/visual/<32 hex>`).
 pub(crate) fn page_id(url: &str) -> Option<String> {
     let path = url.split(['?', '#']).next().unwrap_or_default();

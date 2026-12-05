@@ -16,7 +16,7 @@ pub(crate) fn agent_reads() -> Section {
         "What Ghostex reads",
         vec![
             row("agentSignIns", "Claude and Codex sign-ins", "Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, switch accounts at a limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working."),
-            row("readChatsOutsideGhostex", "Read chats from outside Ghostex", "Search by Prompt, Import Sessions, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex."),
+            row("readChatsOutsideGhostex", "Read chats from outside Ghostex", "Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex."),
         ],
     )
 }
@@ -26,8 +26,8 @@ pub(crate) fn accounts() -> Section {
         "accounts",
         "Configuration",
         vec![
-            row("accounts", "Accounts, usage stats and automatic continuation", "Current CLI login, Claude cswap, Codex xswap, add account, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings."),
-            row("accountTitlebarUsage", "Account usage in the sidebar", "Show or hide usage stats for saved Claude, Codex, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there."),
+            row("accounts", "Accounts, usage stats and automatic continuation", "Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings."),
+            row("accountTitlebarUsage", "Account usage in the sidebar", "Show or hide usage stats for saved Claude, Codex, Grok Build, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there."),
             row("claudeFableFallbackToOpus", "Continue on Opus when Fable runs out", "When a Claude session on Fable hits its limit and no account with Auto-switch on has Fable usage left, Ghostex continues it on Opus, at the same effort, on an account that has room. It never picks an account set to manual only, and it stays on Opus until you pick Fable again."),
             row("claudeAutoRedeemExpiringResets", "Auto-redeem expiring Claude resets", "Ghostex automatically uses a banked Claude reset 5 minutes before it expires, so it isn't lost."),
             row("claudeAutoRedeemResetsAtLimit", "Also use expiring Claude resets at a limit", "When you hit a Claude usage limit and a banked reset expires within 24 hours, Ghostex automatically uses it right away instead of waiting for its last 5 minutes. Needs Auto-redeem expiring Claude resets."),

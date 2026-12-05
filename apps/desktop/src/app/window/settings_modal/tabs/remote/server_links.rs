@@ -233,7 +233,7 @@ pub(super) fn server_links_panel(
                 .text_size(px(14.0))
                 .line_height(px(20.0))
                 .text_color(gpui::Hsla::from(t.foreground))
-                .child("Paired computers"),
+                .child(ghostex_i18n::tr("Paired computers")),
         )
         .child(detail(
             t,

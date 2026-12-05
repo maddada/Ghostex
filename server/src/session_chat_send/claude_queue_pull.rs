@@ -303,7 +303,7 @@ fn restore_sent_pictures(project_id: &str, session_id: &str, message: &str) -> S
 }
 
 /// The next `[Image #N]` marker not followed by `(`: its start and end.
-fn next_bare_image_marker(text: &str) -> Option<(usize, usize)> {
+pub(crate) fn next_bare_image_marker(text: &str) -> Option<(usize, usize)> {
     const OPEN: &str = "[Image #";
     let mut from = 0;
     while let Some(found) = text[from..].find(OPEN) {

@@ -179,6 +179,43 @@ impl SettingsValues {
         Rc::make_mut(&mut self.settings).insert(key.to_string(), value);
     }
 
+    /// The values as the `light` setup (or the dark one) shows them: each split look setting reads
+    /// its own setup's value under its dark key, and Transparency reads `frosted` (on) or `opaque`
+    /// (off) for that setup.
+    ///
+    /// CDXC:Theming 2026-12-03 WHY:
+    /// The Themes page, the Theme editor and the Window & Layout outline row read and save the look under the keys they always used; the store gives them the shown setup's values and saves to that setup (`setup_patch`), so every row edits one setup without each row knowing about the light-mode twins (packages/settings-catalog/src/setups.rs).
+    pub(crate) fn setup_view(&self, light: bool) -> SettingsValues {
+        use ghostex_settings_catalog::setups;
+        let mut map = (*self.settings).clone();
+        if light {
+            for (dark, twin) in setups::SETUP_SPLIT_KEYS {
+                match self.settings.get(*twin).cloned() {
+                    Some(value) => {
+                        map.insert((*dark).to_string(), value);
+                    }
+                    None => {
+                        map.remove(*dark);
+                    }
+                }
+            }
+        }
+        let on =
+            setups::window_glass_on(setups::window_glass_saved(&self.settings).as_deref(), light);
+        map.insert(
+            "windowGlass".to_string(),
+            Value::String(
+                if on {
+                    setups::WINDOW_GLASS_BOTH
+                } else {
+                    setups::WINDOW_GLASS_OFF
+                }
+                .to_string(),
+            ),
+        );
+        SettingsValues::from_map(map)
+    }
+
     /// The draft value of `key`, or its default (`normalizeghostexSettings` falls back the same way).
     pub(crate) fn value(&self, key: &str) -> Value {
         self.settings
@@ -273,6 +310,12 @@ pub(crate) struct SettingsStore {
     trackers: HashMap<SettingsTabId, Rc<RefCell<SectionTracker>>>,
     /// `pendingSettingsPatchRef`: debounced numeric edits not yet posted.
     pending_patch: Option<Map<String, Value>>,
+    /// Which setup the Themes page shows while Ghostex uses Auto, once its sun or moon button
+    /// flipped it (`None`: the one the computer shows). CDXC:Theming 2026-12-03 in
+    /// packages/settings-catalog/src/setups.rs.
+    auto_setup: Option<bool>,
+    /// `values()` for the shown setup, kept until the settings or the setup change.
+    setup_view_cache: RefCell<Option<(bool, SettingsValues)>>,
     pending_patch_task: Option<Task<()>>,
     navigation_task: Option<Task<()>>,
     /// The scroll top restored for each page on its first frame, so it is applied once.
@@ -343,6 +386,8 @@ impl SettingsStore {
             scroll_handles: HashMap::new(),
             trackers: HashMap::new(),
             pending_patch: None,
+            auto_setup: None,
+            setup_view_cache: RefCell::new(None),
             pending_patch_task: None,
             navigation_task: None,
             restored_scroll: HashMap::new(),
@@ -374,6 +419,9 @@ impl SettingsStore {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        if let Some(tab) = store.request.initial_extensions_tab.clone() {
+            store.extensions_tab = tab;
+        }
         store.active_tab = store.initial_tab();
         store
             .group_last_tab
@@ -403,28 +451,137 @@ impl SettingsStore {
 
     /// A cheap snapshot of the draft for a page's render (the store cannot stay borrowed while
     /// the page builds its listeners).
+    ///
+    /// The look settings read as the shown setup has them (`SettingsValues::setup_view`).
     pub(crate) fn values(&self) -> SettingsValues {
+        let light = self.setup_light();
+        if let Some((cached_light, view)) = self.setup_view_cache.borrow().as_ref()
+            && *cached_light == light
+        {
+            return view.clone();
+        }
+        let view = self.settings.setup_view(light);
+        *self.setup_view_cache.borrow_mut() = Some((light, view.clone()));
+        view
+    }
+
+    /// The saved settings as they are, both setups under their own keys (a whole look's snapshot,
+    /// Your themes).
+    pub(crate) fn raw_values(&self) -> SettingsValues {
         self.settings.clone()
     }
 
     pub(crate) fn value(&self, key: &str) -> Value {
-        self.settings.value(key)
+        self.values().value(key)
     }
 
     pub(crate) fn bool(&self, key: &str) -> bool {
-        self.settings.bool(key)
+        self.values().bool(key)
     }
 
     pub(crate) fn f64(&self, key: &str) -> f64 {
-        self.settings.f64(key)
+        self.values().f64(key)
     }
 
     pub(crate) fn string(&self, key: &str) -> String {
-        self.settings.string(key)
+        self.values().string(key)
     }
 
     pub(crate) fn is_modified(&self, key: &str) -> bool {
-        self.settings.is_modified(key)
+        self.values().is_modified(key)
+    }
+
+    // ---- the Dark and Light setups (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs)
+
+    /// What Ghostex uses: `dark-2`, `plain-light` or `system` (Auto).
+    pub(crate) fn appearance_mode(&self) -> String {
+        self.settings.string("sidebarTheme")
+    }
+
+    /// Whether Ghostex uses Auto, where the Themes page offers its sun or moon button.
+    pub(crate) fn appearance_is_auto(&self) -> bool {
+        !matches!(self.appearance_mode().as_str(), "dark-2" | "plain-light")
+    }
+
+    /// Whether the look settings read and save the Light setup: Light uses it, Dark the Dark
+    /// setup, and Auto the one the computer shows until the Themes page flips it.
+    pub(crate) fn setup_light(&self) -> bool {
+        match self.appearance_mode().as_str() {
+            "plain-light" => true,
+            "dark-2" => false,
+            _ => self
+                .auto_setup
+                .unwrap_or_else(crate::app::helpers::real_system_uses_light_appearance),
+        }
+    }
+
+    /// The Themes page's sun or moon button (Auto only): shows the other setup, and the app draws
+    /// it while it is not the one the computer shows (Q5956 "Show it while you edit it").
+    pub(crate) fn flip_setup(&mut self, cx: &mut Context<Self>) {
+        if !self.appearance_is_auto() {
+            return;
+        }
+        let next = !self.setup_light();
+        let system_light = crate::app::helpers::real_system_uses_light_appearance();
+        self.auto_setup = Some(next);
+        self.setup_view_cache.borrow_mut().take();
+        (self.host)(
+            SettingsModalCommand::PreviewAppearance((next != system_light).then_some(next)),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Back to the setup the computer shows, and the app back to what the computer asks for:
+    /// leaving Themes, closing Settings, or picking what Ghostex uses.
+    pub(crate) fn end_setup_preview(&mut self, cx: &mut Context<Self>) {
+        if self.auto_setup.take().is_some() {
+            self.setup_view_cache.borrow_mut().take();
+            (self.host)(SettingsModalCommand::PreviewAppearance(None), cx);
+        }
+    }
+
+    /// A control's patch in the shown setup's keys: a split look setting goes to its light-mode
+    /// twin in the Light setup (unless the patch names the twin itself), Transparency turns on or
+    /// off in the shown setup only, and a glass setting of light mode keeps Same as dark off.
+    fn setup_patch(&self, patch: Map<String, Value>) -> Map<String, Value> {
+        use ghostex_settings_catalog::setups;
+        let light = self.setup_light();
+        let mut out = Map::new();
+        for (key, value) in &patch {
+            if key == "windowGlass" {
+                let on = setups::window_glass_on(value.as_str(), light);
+                out.insert(
+                    key.clone(),
+                    Value::String(
+                        setups::window_glass_with(self.settings.map(), light, on).to_string(),
+                    ),
+                );
+                continue;
+            }
+            let target = setups::setup_key(key, light);
+            if target != key.as_str() && patch.contains_key(target) {
+                out.insert(key.clone(), value.clone());
+            } else {
+                out.insert(target.to_string(), value.clone());
+            }
+        }
+        if !self
+            .settings
+            .map()
+            .contains_key("windowGlassSameForLightAndDark")
+            && out.keys().any(|key| {
+                ghostex_settings_catalog::WINDOW_GLASS_LIGHT_DARK_PAIRS
+                    .iter()
+                    .any(|(_, light_key)| key == light_key)
+            })
+        {
+            out.insert(
+                "windowGlassSameForLightAndDark".to_string(),
+                Value::Bool(false),
+            );
+        }
+        out
     }
 
     /// The whole draft (for `applySettings` callers that start from it).
@@ -447,6 +604,15 @@ impl SettingsStore {
         source: &str,
         cx: &mut Context<Self>,
     ) {
+        // A control saves to the shown setup; a bulk save (a whole look, an import) is kept as it is.
+        let patch = if source == "settings:control" {
+            self.setup_patch(patch)
+        } else {
+            patch
+        };
+        if patch.contains_key("sidebarTheme") {
+            self.end_setup_preview(cx);
+        }
         // A debounced edit still waiting is saved with this patch instead of being dropped.
         let mut patch = patch;
         if let Some(pending) = self.pending_patch.take() {
@@ -457,6 +623,7 @@ impl SettingsStore {
         for (key, value) in &patch {
             self.settings.set(key, value.clone());
         }
+        self.setup_view_cache.borrow_mut().take();
         self.pending_patch_task = None;
         self.refresh_search();
         cx.notify();
@@ -480,7 +647,9 @@ impl SettingsStore {
         value: Value,
         cx: &mut Context<Self>,
     ) {
+        let key = ghostex_settings_catalog::setups::setup_key(key, self.setup_light());
         self.settings.set(key, value.clone());
+        self.setup_view_cache.borrow_mut().take();
         self.pending_patch
             .get_or_insert_with(Map::new)
             .insert(key.to_string(), value);
@@ -518,6 +687,7 @@ impl SettingsStore {
         cx: &mut Context<Self>,
     ) {
         self.settings = SettingsValues::from_map(settings.clone());
+        self.setup_view_cache.borrow_mut().take();
         self.pending_patch = None;
         self.pending_patch_task = None;
         self.refresh_search();
@@ -536,6 +706,7 @@ impl SettingsStore {
     pub(crate) fn revert_settings(&mut self, values: Map<String, Value>, cx: &mut Context<Self>) {
         for (key, value) in values {
             self.settings.set(&key, value);
+            self.setup_view_cache.borrow_mut().take();
         }
         self.refresh_search();
         cx.notify();
@@ -603,6 +774,7 @@ impl SettingsStore {
                 }
             }
             self.settings = SettingsValues::from_map(settings);
+            self.setup_view_cache.borrow_mut().take();
         }
         self.sidebar_state = message;
         self.refresh_search();
@@ -646,6 +818,10 @@ impl SettingsStore {
             cx.emit(SettingsStoreEvent::HostPayload(format!("{kind}:partial")));
             cx.notify();
             return;
+        }
+        if kind == "settingsSyncChanged" {
+            let store = cx.entity();
+            super::fields::primary_line::refresh_followed_settings(&store, cx);
         }
         self.apply_host_answer(&kind, &payload, cx);
         self.host_payloads.insert(kind.clone(), payload);
@@ -976,6 +1152,10 @@ impl SettingsStore {
         cx: &mut Context<Self>,
     ) {
         let tab = self.resolve_tab(tab);
+        // The other setup's preview lasts while the Themes page shows it.
+        if tab != SettingsTabId::Theme {
+            self.end_setup_preview(cx);
+        }
         if self.page_history.get(self.page_history_index) != Some(&tab) {
             self.page_history.truncate(self.page_history_index + 1);
             self.page_history.push(tab);
@@ -1150,13 +1330,15 @@ impl SettingsStore {
     }
 
     /// Whether page `tab` shows its Power User Flags section: on Experience > Advanced, or while
-    /// one of its flags differs from its default (CDXC:Settings 2026-11-27 in the settings
-    /// catalog's power_user_flags.rs).
+    /// one of its flags this platform shows differs from its default (CDXC:Settings 2026-12-05 in
+    /// the settings catalog's power_user_flags.rs).
     pub(crate) fn power_user_flags_shown(&self, tab: SettingsTabId) -> bool {
         ghostex_settings_catalog::power_user_flags::page_shown(
             tab.id(),
             self.power_user_flags_on(),
+            ghostex_settings_catalog::Platform::current(),
             &|key| self.is_modified(key),
+            &|key| Some(self.string(key)),
         )
     }
 
@@ -1164,7 +1346,9 @@ impl SettingsStore {
     pub(crate) fn hidden_power_user_flags(&self) -> Vec<&'static str> {
         ghostex_settings_catalog::power_user_flags::hidden_keys(
             self.power_user_flags_on(),
+            ghostex_settings_catalog::Platform::current(),
             &|key| self.is_modified(key),
+            &|key| Some(self.string(key)),
         )
     }
 
@@ -1252,6 +1436,7 @@ impl SettingsStore {
         let mut patch = pending.unwrap_or_default();
         if navigation_changed {
             self.settings.set("settingsModalNavigation", next.clone());
+            self.setup_view_cache.borrow_mut().take();
             patch.insert("settingsModalNavigation".to_string(), next);
         }
         (self.host)(
@@ -1312,6 +1497,7 @@ impl SettingsStore {
             return;
         }
         self.closed = true;
+        self.end_setup_preview(cx);
         self.remember_active_scroll();
         self.persist_navigation(cx);
         (self.host)(SettingsModalCommand::Close, cx);
@@ -1510,5 +1696,7 @@ pub(crate) fn new_settings_store(
     );
     // The rail lists Settings > Collab only while Collab is installed.
     refresh_collab_component(&store, cx);
+    // The rows' "From <primary>" line (fields/primary_line.rs).
+    super::fields::primary_line::refresh_followed_settings(&store, cx);
     store
 }

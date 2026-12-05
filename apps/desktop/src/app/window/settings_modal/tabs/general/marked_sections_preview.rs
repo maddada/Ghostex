@@ -6,7 +6,7 @@
 //! CDXC:MarkedHandovers 2026-10-13 DECISION:
 //! User: a dropdown under Marked handovers picks the style (coloured labels by default), with a Preview button that opens a modal showing all three styles side by side on the same sample message; both are hidden while Marked handovers is off (the chat keeps colouring orchestrators' and threads' marked handovers in the saved style). 2026-10-13, superseding the icon-only eye button and the style-first order: "please swap these 2 and move the eye icon to the left of the dropdown and name it "Preview"" (Show marker emojis comes first; the button is the eye icon with the text Preview, left of the dropdown).
 //!
-//! CDXC:MarkedHandovers 2026-10-11 WHY: the preview is a dialog nested in the Settings window, not an app modal of its own: opening another app modal replaces the open one (`open_native_app_modal`), which would close Settings under the reader. It draws with the chat's own look file, included here as a module of its own because the Settings page also builds into the standalone modal demo, which has no chat renderer.
+//! CDXC:MarkedHandovers 2026-10-11 WHY: the preview is a dialog nested in the Settings window, not an app modal of its own: opening another app modal replaced the open one (`open_native_app_modal`), which closed Settings under the reader until Settings got a slot of its own (CDXC:Settings 2026-12-05). It draws with the chat's own look file, included here as a module of its own because the Settings page also builds into the standalone modal demo, which has no chat renderer.
 
 #[allow(dead_code)]
 #[path = "../../../../native_chat/marked_look.rs"]
@@ -207,7 +207,7 @@ impl GeneralTab {
                                 div()
                                     .text_size(px(12.0))
                                     .text_color(hsla(g.p.muted))
-                                    .child("In use"),
+                                    .child(ghostex_i18n::tr("In use")),
                             )
                         }),
                 )
@@ -241,7 +241,7 @@ impl GeneralTab {
             "Marked sections styles",
             Some(
                 div()
-                    .child("The same reply in each style.")
+                    .child(ghostex_i18n::tr("The same reply in each style."))
                     .into_any_element(),
             ),
             1180.0,

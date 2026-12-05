@@ -16,7 +16,6 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{SettingsValues, post_store_message, store_gxserver_rpc};
 use super::ThemeTab;
-use super::colours::preview_scheme_dark;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Image, ImageFormat, IntoElement, ObjectFit, ParentElement as _,
@@ -357,14 +356,14 @@ fn applied_line(
 }
 
 impl ThemeTab {
-    /// Change them: Chat colours in view, and More theme colours open under it.
+    /// Change them: More theme colours open and in view.
     fn show_theme_colours(&mut self, cx: &mut Context<Self>) {
         self.set_more_open(super::MoreGroup::ThemeColours, true, cx);
         let store = self.store.clone();
         store.update(cx, |store, cx| {
             store.scroll_to_section(
                 super::super::super::model::SettingsTabId::Theme,
-                "chatColours",
+                "themeColours",
                 cx,
             )
         });
@@ -397,13 +396,15 @@ impl ThemeTab {
             return;
         };
         // No theme names a font (CDXC:Theming 2026-11-21 in theme_gallery.rs): the user's fonts stay.
-        let mut changes = theme.apply_changes();
-        let values = self.store.read(cx).values();
-        if !theme.dark {
-            self.picked_light = true;
-        } else if !preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark) {
-            changes.insert("sidebarTheme".into(), json!("dark-2"));
-        }
+        // The library lists only the setup on show's themes, so the theme fills that setup and
+        // Ghostex uses stays as it is (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs).
+        let raw = self.store.read(cx).raw_values();
+        let mut changes = ghostex_settings_catalog::setups::setup_changes(
+            &theme.apply_changes(),
+            !theme.dark,
+            raw.map(),
+        );
+        changes.remove("sidebarTheme");
         self.theme_call(
             id,
             json!({ "op": "set", "changes": changes }),

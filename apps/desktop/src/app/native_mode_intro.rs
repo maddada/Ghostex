@@ -23,11 +23,11 @@ use crate::app::window::{
 };
 
 const SETTINGS_INTRO_KEY: &str = "nativeModeIntro";
-const NATIVE_FAMILIES: [&str; 11] = [
+// No `cursor`: Cursor CLI is no longer offered for new chats (server/src/agents/retired.rs).
+const NATIVE_FAMILIES: [&str; 10] = [
     "antigravity",
     "claude",
     "codex",
-    "cursor",
     "grok",
     "hermes",
     "kiro",
@@ -95,7 +95,7 @@ pub(crate) fn format_bulk_switch_summary(summary: &BulkSwitchSummary) -> String 
             chat_word(s)
         ),
         (0, false) => format!("Native mode is on for new chats. {}.", notes.join("; ")),
-        _ => "Native mode is on for new chats with Claude Code, Codex, Antigravity, OpenCode, Pi, OMP, Hermes Agent, Cursor CLI and Grok Build.".to_string(),
+        _ => "Native mode is on for new chats with Claude Code, Codex, Antigravity, OpenCode, Pi, OMP, Hermes Agent and Grok Build.".to_string(),
     }
 }
 

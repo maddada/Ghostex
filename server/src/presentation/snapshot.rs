@@ -95,8 +95,45 @@ pub fn list_previous_sessions_with_chat_matches(
     let mut previous_params = params.clone();
     previous_params.insert("includeActive".to_string(), Value::Bool(false));
     previous_params.insert("includePrevious".to_string(), Value::Bool(true));
+    // Coordinator threads are left out of Previous Sessions and its search, chat matches included
+    // (CDXC:Coordinators 2026-12-05 DECISION in coordinators/user_lists.rs). A query that is the
+    // session's own id still finds it: that is how every lookup by id asks (the restore of a
+    // thread, a coordinator's `reopen`, a session link), on this version and older clients alike.
+    let id_query = params
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    let threads = crate::coordinators::ThreadSessions::read(db);
+    let is_hidden_thread = |session: &Value| {
+        string_field(session, "sessionId").as_deref() != Some(id_query.as_str())
+            && threads.contains(session)
+    };
+    let hidden_keys = sessions
+        .iter()
+        .filter(|session| is_hidden_thread(session))
+        .map(|session| {
+            (
+                string_field(session, "projectId").unwrap_or_default(),
+                string_field(session, "sessionId").unwrap_or_default(),
+            )
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let chat_matches = chat_matches
+        .iter()
+        .filter(|found| {
+            !hidden_keys.contains(&(
+                string_field(found, "projectId").unwrap_or_default(),
+                string_field(found, "sessionId").unwrap_or_default(),
+            ))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let chat_matches = chat_matches.as_slice();
     let session_project_ids = sessions
         .iter()
+        .filter(|session| !is_hidden_thread(session))
         .filter_map(|session| session.get("projectId").and_then(Value::as_str))
         .collect::<std::collections::HashSet<_>>();
     let project_options = projects
@@ -119,6 +156,7 @@ pub fn list_previous_sessions_with_chat_matches(
         sessions,
         &previous_params,
         chat_matches,
+        &is_hidden_thread,
     )?;
     result["projects"] = json!(project_options);
     if !chat_matches.is_empty() {
@@ -458,6 +496,12 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         "sessionGitStatus": sidebar_v2_selected,
         "sessionSettlement": true,
         "sessionSnooze": true,
+        /*
+        CDXC:Sidebar 2026-12-05 DECISION:
+        User (Q507, "A, hide"): the phone offers the Project sidebar's Session order (`projectSessionOrder`) only for a computer that can take it, and otherwise keeps recent activity and says what to update. `projectSessionOrder` promises this computer orders its Project sidebar by that setting and syncs it (Sidebar organization sync); a phone ignores a flag it does not know.
+        SEE-ALSO: apps/mobile/app/src/settingsSync/sidebarOrganization.ts (`takesProjectSessionOrder`).
+        */
+        "projectSessionOrder": true,
         /*
         CDXC:Spaces 2026-08-27:
         `spaces` promises `/api/readSidebarSpaces` and `/api/updateSidebarSpaces`

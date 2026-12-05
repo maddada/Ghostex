@@ -20,12 +20,20 @@ use super::item::MenuItem;
 use super::layout::{self, SessionMenuSpot};
 use super::text::transcript_agent;
 
-/// The four snooze presets and their labels.
-const SNOOZE_PRESETS: [(&str, &str); 4] = [
-    ("oneHour", "1 Hour"),
-    ("threeHours", "3 Hours"),
-    ("tomorrow", "Tomorrow"),
-    ("nextWeek", "Next Week"),
+/// The Snooze submenu's Pick a time… row: the desktop opens its Snooze until window.
+pub const SNOOZE_PICK_TIME_ACTION: &str = "snoozePickTime";
+
+/// The four snooze presets, their labels and their icons.
+///
+/// CDXC:Sessions 2026-12-03 DECISION: User, of the Snooze submenu with Pick a time…: "i dont like just
+/// pick a time having icon, remove that make them all same pls (either all with icon or all witohut
+/// icon)". Every row of the session menu and its other submenus wears an icon, so the presets get one
+/// too and Pick a time… keeps its alarm.
+const SNOOZE_PRESETS: [(&str, &str, &str); 4] = [
+    ("oneHour", "1 Hour", "clock"),
+    ("threeHours", "3 Hours", "clock"),
+    ("tomorrow", "Tomorrow", "moon"),
+    ("nextWeek", "Next Week", "calendar-clock"),
 ];
 
 /// The Postpone By presets.
@@ -235,7 +243,7 @@ fn action_rows(
     } else {
         SNOOZE_PRESETS
             .iter()
-            .map(|(preset, label)| {
+            .map(|(preset, label, icon)| {
                 if settings.show_tag_menu_when_parking && caps.can_tag_session && !tags.is_empty() {
                     let mut children = vec![
                         MenuItem::row("No Tag Change", "alarm", MenuCommand::snooze(id, preset)),
@@ -247,17 +255,26 @@ fn action_rows(
                     );
                     MenuItem {
                         label: Some((*label).to_string()),
+                        icon: Some((*icon).to_string()),
                         children: Some(children),
                         ..MenuItem::default()
                     }
                 } else {
-                    MenuItem {
-                        label: Some((*label).to_string()),
-                        command: Some(MenuCommand::snooze(id, preset)),
-                        ..MenuItem::default()
-                    }
+                    MenuItem::row(label, icon, MenuCommand::snooze(id, preset))
                 }
             })
+            .chain([
+                MenuItem::separator(),
+                // CDXC:Sessions 2026-12-03 DECISION: User (Q5401, "Build now" on 3 Dec): "Snooze gets a
+                // Custom row with a small date and time picker." It opens the Snooze until window
+                // (apps/desktop window/snooze_until_modal.rs), which snoozes like a preset; the
+                // window holds a date and a time (options page Q5886, user's pick: "date and time").
+                MenuItem::row(
+                    "Pick a time…",
+                    "alarm",
+                    MenuCommand::snooze_pick_time(id),
+                ),
+            ])
             .collect()
     };
     let sleeping = row.lifecycle_state == "sleeping";

@@ -174,6 +174,19 @@ impl GhostexGpuiApp {
                 self.pending_export_transcript_reveal_path = None;
                 self.release_native_app_modal_window(kind, cx);
             }
+            ExportTranscriptModalCommand::ConnectComputer => {
+                self.forward_gpui_export_transcript_modal_command_to_sidebar(
+                    "cancelExportSessionTranscript",
+                    &message,
+                    cx,
+                );
+                self.pending_export_transcript_reveal_path = None;
+                self.release_native_app_modal_window(kind, cx);
+                self.open_app_modal_from_bridge(
+                    serde_json::json!({ "type": "open", "modal": "remoteSetup", "device": "computer" }),
+                    cx,
+                );
+            }
             ExportTranscriptModalCommand::Reveal => {
                 self.reveal_gpui_exported_transcript(cx);
                 self.pending_export_transcript_reveal_path = None;

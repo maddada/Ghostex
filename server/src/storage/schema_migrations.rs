@@ -1412,4 +1412,16 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0090_project_git_remote_cache",
         sql: include_str!("migrations/0090_project_git_remote_cache.sql"),
     },
+    Migration {
+        id: "0091_lead_links_reported_turn",
+        sql: include_str!("migrations/0091_lead_links_reported_turn.sql"),
+    },
+    Migration {
+        id: "0092_chat_import_receipts",
+        sql: include_str!("migrations/0092_chat_import_receipts.sql"),
+    },
+    Migration {
+        id: "0093_coordinator_remote_close_threads",
+        sql: include_str!("migrations/0093_coordinator_remote_close_threads.sql"),
+    },
 ];

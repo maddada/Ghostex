@@ -6,12 +6,14 @@
 //! CDXC:AgentHooks 2026-10-06 DECISION:
 //! User: "ok implement the plan" for the Agents page redesign. The bulk hook tools leave the top of the agent list for this card at the bottom; the list keeps only a summary line (counting agents that are on) with Fix all. This replaces the 2026-08-28 roster toolbar ("quiet whole-set controls, a readiness chip and an info tooltip"), because a "3/23 hooks ready" count of every supported agent named agents the user never turned on.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, SettingsDialogSpec, card_inset, dialog_footer, settings_button,
     settings_button_sized, settings_dialog, settings_icon, settings_icon_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
+use super::super::super::store::post_store_message;
 use super::AgentsTab;
 use super::icons;
 use super::model::{any_hook_removable, hook_agent_id};
@@ -22,6 +24,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px,
 };
 use gpui_component::{h_flex, v_flex};
+use serde_json::json;
 
 impl AgentsTab {
     pub(super) fn render_hooks_card(
@@ -65,6 +68,8 @@ impl AgentsTab {
         on_hooks.sort();
         on_hooks.dedup();
         let mut rows: Vec<AnyElement> = Vec::new();
+        // The picked machine, when its Ghostex is too old to answer for its hooks.
+        let mut older_remote: Option<String> = None;
         if should_show_setting(&section, "agentResumeHooks", None) {
             let ready = status.as_ref().map_or(0, |status| {
                 on_hooks
@@ -226,25 +231,27 @@ impl AgentsTab {
                         // CDXC:AgentHooks 2026-11-13 WHY: Claude Code, Codex and OpenCode need no
                         // hook (server/src/agent_hooks/hook_free.rs), so the card no longer says
                         // hooks are what make resume work; Use agent hooks is in the Advanced fold.
-                        .child("Claude Code, Codex and OpenCode need no hook. Other agents use one to resume the exact conversation after sleep, reload or restart."),
+                        .child(ghostex_i18n::tr("Claude Code, Codex and OpenCode need no hook. Other agents use one to resume the exact conversation after sleep, reload or restart.")),
                 )
                 .child(small(summary));
             if let Some(status) = &status {
                 if let Some(message) = &status.error_message {
                     // CDXC:AgentHooks 2026-11-08 WHY: a machine on an older Ghostex showed that
                     // message twice, here in red under the same words at the top of the page (the
-                    // remote tile audit, finding 6). The card says only what it means for hooks.
-                    text = text.child(if message.contains("runs an older Ghostex") {
-                        small(format!(
-                            "Needs a newer Ghostex on {}.",
-                            self.cli_machine_label()
-                        ))
+                    // remote tile audit, finding 6). The card says only what it means for hooks:
+                    // a notice card under it with Update (`older_remote_notice`).
+                    if message.contains("runs an older Ghostex")
+                        && let Some(machine_id) = self.shown_machine.clone()
+                    {
+                        older_remote = Some(machine_id);
                     } else {
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(hsla(p.destructive))
-                            .child(message.clone())
-                    });
+                        text = text.child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(hsla(p.destructive))
+                                .child(message.clone()),
+                        );
+                    }
                 }
                 // The hook folder's path is not shown here (finding 7: a raw path in the card).
             }
@@ -262,7 +269,52 @@ impl AgentsTab {
         }
         // Install the hook when I turn on an agent is in the page's Power User Flags since
         // CDXC:Settings 2026-11-27 (config.rs `render_agents_advanced`).
-        settings_section(p, "Session resume hooks", None, None, rows)
+        let section = settings_section(p, "Session resume hooks", None, None, rows)?;
+        Some(match older_remote {
+            Some(machine_id) => v_flex()
+                .w_full()
+                .gap(px(12.0))
+                .child(section)
+                .child(self.older_remote_notice(p, machine_id, cx)),
+            None => section,
+        })
+    }
+
+    /// The picked machine runs a Ghostex too old to set hooks from here: Update installs the
+    /// newer one there, as its Update button in Settings > Remote does.
+    fn older_remote_notice(
+        &mut self,
+        p: &SettingsPalette,
+        machine_id: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let machine = self.cli_machine_label();
+        let card = NoticeCard::new(
+            "agents-hooks-older-remote",
+            "titlebar/download.svg",
+            format!("Update Ghostex on {machine}"),
+        )
+        .body("It needs a newer Ghostex to set hooks from here.");
+        crate::app::remote_conn::app_update::with_remote_update_action(
+            card,
+            &machine_id,
+            &machine,
+            |op| {
+                let machine_id = machine_id.clone();
+                bind_press(cx, move |page: &mut Self, _window, cx| {
+                    post_store_message(
+                        &page.store,
+                        json!({
+                            "type": "remoteAppUpdate",
+                            "op": op,
+                            "remoteMachineId": machine_id,
+                        }),
+                        cx,
+                    );
+                })
+            },
+        )
+        .render(&settings_notice_colors(p))
     }
 
     /// The ⋯ menu under its trigger: one row, Uninstall all.
@@ -307,7 +359,7 @@ impl AgentsTab {
                     16.0,
                     p.foreground,
                 ))
-                .child("Copy hook folder")
+                .child(ghostex_i18n::tr("Copy hook folder"))
         });
         let row = h_flex()
             .id("agents-hooks-uninstall-all")
@@ -332,7 +384,7 @@ impl AgentsTab {
                 cx.notify();
             })
             .child(settings_icon(icons::TRASH, 16.0, p.foreground))
-            .child("Uninstall all");
+            .child(ghostex_i18n::tr("Uninstall all"));
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)

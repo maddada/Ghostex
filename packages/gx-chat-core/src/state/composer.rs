@@ -144,6 +144,9 @@ pub struct ComposerState {
     /// `delivery_card::RETRIED_LIMIT`: one that fails again says "Still not sent" and leads with
     /// Fix it (`composer/delivery_card.rs`).
     pub retried_prompt_ids: Vec<String>,
+    /// The suggested next message Esc hid (`composer/next_message.rs`), until the agent makes
+    /// another.
+    pub next_message_dismissed: Option<String>,
     /// The Ask-on-Enter compact-before-sending prompt is open above the chat box
     /// (`composer/compact_prompt.rs`).
     pub compact_prompt_open: bool,
@@ -184,6 +187,8 @@ pub struct ComposerSuggestionState {
     pub skill_active: bool,
     /// Whether the `@` list was active last frame, which is what asks for the file catalog.
     pub file_active: bool,
+    /// Whether the `#` pull request list was active last frame, which asks for the list again.
+    pub pull_request_active: bool,
     /// The draft and caret the dismissals were judged against.
     pub text: String,
     pub caret: usize,

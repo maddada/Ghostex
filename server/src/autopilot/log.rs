@@ -45,6 +45,10 @@ pub struct LogEntry {
     /// The rule that decided it (`parked-job-finished`, `hung`, `frozen`, `limit`, `ended`).
     pub rule: String,
     pub outcome: Outcome,
+    /// Why it did it, in the user's words, for the chat's "Autopilot did" rows; empty on lines
+    /// without one (and on lines older gxservers wrote).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
 }
 
 fn lock() -> &'static Mutex<()> {
@@ -70,6 +74,7 @@ pub fn append(paths: &GxserverPaths, entry: &LogEntry) {
     {
         let _ = writeln!(file, "{}", serde_json::to_string(entry).unwrap_or_default());
     }
+    super::card::note_action(paths, entry);
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > TRIM_OVER_BYTES) {
         let cutoff = chrono::Utc::now().timestamp_millis() - KEEP_MS;
         let kept: Vec<String> = read_all_unlocked(paths)
@@ -81,7 +86,7 @@ pub fn append(paths: &GxserverPaths, entry: &LogEntry) {
     }
 }
 
-fn read_all_unlocked(paths: &GxserverPaths) -> Vec<LogEntry> {
+pub(super) fn read_all_unlocked(paths: &GxserverPaths) -> Vec<LogEntry> {
     std::fs::read_to_string(paths.app_state_dir.join(LOG_FILE))
         .unwrap_or_default()
         .lines()

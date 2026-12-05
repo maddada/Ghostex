@@ -94,13 +94,14 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// The usage panel's Refresh now: reads the account's usage again on the gxserver that owns it
-    /// (`readUsageNow`), then refreshes every account button and tells the panel.
+    /// The usage panel's Refresh now and Usage > Limits' Try again: reads the account's usage
+    /// again on the gxserver that owns it (`readUsageNow`), then refreshes every account button and
+    /// calls `done`.
     pub(crate) fn refresh_account_usage_now(
         &mut self,
         titlebar_key: &str,
-        panel: gpui::WeakEntity<AccountUsagePanel>,
         cx: &mut gpui::Context<Self>,
+        done: impl FnOnce(&mut gpui::AsyncApp) + 'static,
     ) {
         let account = self
             .titlebar_accounts
@@ -145,7 +146,7 @@ impl GhostexGpuiApp {
                     this.refresh_titlebar_accounts(cx);
                 });
             }
-            let _ = panel.update(cx, |panel, cx| panel.finish_refresh(cx));
+            done(cx);
         })
         .detach();
     }

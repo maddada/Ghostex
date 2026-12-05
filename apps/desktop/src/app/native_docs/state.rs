@@ -558,6 +558,10 @@ pub(crate) struct NativeDocsState {
     /// The microphone the open page's text boxes dictate with (app/page_dictation.rs), for the
     /// browser that shows pages.
     pub(crate) page_dictation: Option<crate::app::page_dictation::PageDictation>,
+    /// Pages whose copy kept from before is being sent; their browser waits (page_kept_draft.rs).
+    pub(crate) page_drafts_sending: std::collections::HashSet<String>,
+    /// Reads what the page browser's page has not saved yet (page_kept_draft.rs).
+    pub(crate) page_draft_watch: Option<gpui::Task<()>>,
     /// Open File was asked for before Files drew; its next draw shows the search box.
     pub(crate) open_file_prompt: bool,
     /// The Rename item dialog, while open.
@@ -584,6 +588,9 @@ pub(crate) struct NativeDocsState {
     pub(crate) notes_save_timer: Option<Task<()>>,
     /// The editor's note highlights need recomputing (text or notes changed).
     pub(crate) highlights_stale: bool,
+    /// `code_grammars::loaded_generation()` as the open editors were last coloured with; a change
+    /// means the downloaded languages just arrived and editors drawn plain colour again.
+    pub(crate) code_grammars_seen: u64,
     /// The document whose highlights were last computed.
     pub(crate) highlighted_path: Option<String>,
     /// Where that document's notes sit in its text, as last computed with the highlights.

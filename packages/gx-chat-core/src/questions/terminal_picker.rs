@@ -10,7 +10,7 @@ use crate::questions::model::{TerminalDialog, TerminalNotice};
 
 /// The keys a picker card hands to the agent, in the order the phone draws them as buttons.
 const PICKER_KEYS: [&str; 6] = ["up", "down", "enter", "escape", "pageUp", "pageDown"];
-const PASSTHROUGH_KEYS: [&str; 6] = ["up", "down", "left", "right", "enter", "escape"];
+pub(crate) const PASSTHROUGH_KEYS: [&str; 6] = ["up", "down", "left", "right", "enter", "escape"];
 
 fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -96,7 +96,7 @@ const PASSTHROUGH_SCREEN_LINES: usize = 16;
 
 /// The bottom of the screen tail, with the wide gaps a terminal uses to right-align a hint closed
 /// up, so the card shows the picker without scrolling or wrapping a 200-column row.
-fn passthrough_screen(tail: &str) -> String {
+pub(crate) fn passthrough_screen(tail: &str) -> String {
     let lines: Vec<&str> = tail.lines().collect();
     let start = lines.len().saturating_sub(PASSTHROUGH_SCREEN_LINES);
     lines[start..]

@@ -103,8 +103,13 @@ fn resolve(path: &str) -> Option<PathBuf> {
                 return None;
             }
             let file = fs::canonicalize(root.join(relative)).ok()?;
-            (file.starts_with(&root) && file.is_file() && !super::protected::is_protected(&file))
-                .then_some(file)
+            // Checked again on the real path: a link inside the folder may point at `.env` or
+            // `.git/config` beside it.
+            let inside = file.strip_prefix(&root).ok()?;
+            (!super::protected::names_hidden_entry(inside)
+                && file.is_file()
+                && !super::protected::is_protected(&file))
+            .then_some(file)
         }
         // A one-file link answers its own name only.
         super::registry::Grant::File(file) => {

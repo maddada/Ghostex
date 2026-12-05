@@ -94,6 +94,8 @@ pub struct PanelsState {
     pub threads_all_request: Option<(u64, String)>,
     /// The `openCoordinatorThread` in flight for a clicked thread row; a newer click replaces it.
     pub threads_open_request: Option<u64>,
+    /// Whether that click opens the thread on its terminal (a relayed card's Open terminal).
+    pub threads_open_terminal: bool,
     /// The side chat call in flight (`extras::side_chats`): Bring back or Delete, and the side
     /// chat it names.
     pub side_chat_request: Option<(u64, crate::extras::side_chats::SideChatCall)>,
@@ -101,6 +103,9 @@ pub struct PanelsState {
     /// last refusal of each card by its id. Never the typed value.
     pub secret_request_calls: std::collections::BTreeMap<u64, String>,
     pub secret_request_errors: std::collections::BTreeMap<String, String>,
+    /// How long each open card's answer is to be kept (`extras::secret_requests::KEEP_CHOICES`),
+    /// by request id, once the user picked something other than the default.
+    pub secret_request_keep: std::collections::BTreeMap<String, String>,
     /// The cards above the chat box the core makes itself (`extras::composer_cards`): Agent not
     /// responding and Branch changed.
     pub composer_cards: crate::extras::composer_cards::ComposerCardsState,
@@ -181,9 +186,11 @@ impl Default for PanelsState {
             threads_all: None,
             threads_all_request: None,
             threads_open_request: None,
+            threads_open_terminal: false,
             side_chat_request: None,
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),
+            secret_request_keep: Default::default(),
             composer_cards: Default::default(),
             background_tasks_open: false,
             board_toggled: Default::default(),

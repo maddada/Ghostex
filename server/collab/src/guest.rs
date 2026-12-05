@@ -305,8 +305,8 @@ async fn guest_page_answers(
     let message = match host::call_async(HostCall::GuestPageAnswersMessage {
         project_id: share.project_id.clone(),
         session_id: share.session_id.clone(),
-        page_id,
-        answers,
+        page_id: page_id.clone(),
+        answers: answers.clone(),
     })
     .await
     {
@@ -328,7 +328,45 @@ async fn guest_page_answers(
             "These answers are too long to send to a shared chat. Shorten the notes and try again.",
         );
     }
-    send_guest_words(share, viewer, message, Vec::new()).await
+    if share.mode == GuestMode::Approve {
+        return send_guest_words(share, viewer, message, Vec::new()).await;
+    }
+    if !shares::allow_message(&share.id, &viewer.id) {
+        return fail(
+            429,
+            "collabRateLimited",
+            "You're sending messages too fast. Wait a moment and try again.",
+        );
+    }
+    match host::call_async(HostCall::SubmitGuestPageAnswers {
+        project_id: share.project_id.clone(),
+        session_id: share.session_id.clone(),
+        page_id,
+        answers,
+        guest: viewer.name.clone(),
+        submission_id: text(params, "submissionId"),
+    })
+    .await
+    {
+        Ok(saved) => {
+            shares::note_typing(&share.id, Some(&viewer.id), false);
+            crate::sync::chat_changed(&share.project_id, &share.session_id);
+            crate::audit::record(
+                share,
+                &share_title(share),
+                "message",
+                &viewer.name,
+                Some(&message),
+                0,
+                Some("accepted"),
+            );
+            ok(json!({
+                "collab": { "held": false, "deliveryPending": true },
+                "answeredAt": saved["answeredAt"],
+            }))
+        }
+        Err(reason) => fail(409, "pageNotAnswerable", reason),
+    }
 }
 
 /// A guest's pasted picture: saved by gxserver like the owner's own (`saveSessionChatImage`),

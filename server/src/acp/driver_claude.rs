@@ -24,6 +24,7 @@ use super::approval::{
     canonicalize_writable_roots, classify_tool_call, evaluate_permission, AcpApprovalLevel,
     AcpPermissionOption, PermissionDecision, ToolCategory,
 };
+use super::claude_ask_rules::{check as check_ask_rules, shell_rules};
 use super::claude_flagged::{
     decide as decide_claude_ask, read_stays_inside, ClaudeAsk, ClaudeAskDecision, ClaudeFlag,
     ShellFacts,
@@ -316,6 +317,11 @@ struct ClaudeState {
     last_turn_interrupted: bool,
     turn_interrupt_requested: bool,
     last_turn_stop_error: Option<String>,
+    /// The turn in flight was started by a message that begins with `/`.
+    turn_is_command: bool,
+    /// That command's turn ended without a model reply (CDXC:Notifications 2026-12-05 in
+    /// agents/command_turns.rs).
+    turn_ran_no_model: bool,
     last_auth_error: Option<String>,
     last_error: Option<(Option<String>, String)>,
     compacting: bool,
@@ -349,15 +355,18 @@ struct ClaudeState {
     child_exited: bool,
     /// This chat's own channel to gxserver, for asking what its coordinator handed it to read.
     gxserver: Option<GxserverEndpoint>,
-    /// Whether a Claude ask rule for shell commands is in force (`refresh_claude_ask_rules`);
-    /// `None` until Claude says, and when it does not.
-    shell_ask_rules: Option<bool>,
+    /// The Claude ask rules for shell commands in force (`refresh_claude_ask_rules`); `None`
+    /// until Claude says, and when it does not.
+    shell_ask_rules: Option<Vec<String>>,
     /// Claude left `get_settings` unanswered until its time ran out.
     ask_rules_unanswered: bool,
     /// Row a rewind resumed Claude at, kept for every restart until the next turn finishes.
     resume_session_at: Option<String>,
     /// Id of the empty conversation a rewind to the first prompt started, until its first turn.
     fresh_session_id: Option<String>,
+    /// Claude's guess at the user's next message after the last turn (`prompt_suggestion`), until
+    /// the next turn starts (see [`PROMPT_SUGGESTION_ENV`]).
+    prompt_suggestion: Option<String>,
 }
 
 impl ClaudeState {
@@ -390,6 +399,8 @@ impl ClaudeState {
             last_turn_interrupted: false,
             turn_interrupt_requested: false,
             last_turn_stop_error: None,
+            turn_is_command: false,
+            turn_ran_no_model: false,
             last_auth_error: None,
             last_error: None,
             compacting: false,
@@ -426,10 +437,12 @@ impl ClaudeState {
             ask_rules_unanswered: false,
             resume_session_at: None,
             fresh_session_id: None,
+            prompt_suggestion: None,
         }
     }
 
     fn clear_live_turn_output(&mut self) {
+        self.prompt_suggestion = None;
         self.live_stream_text.clear();
         self.live_stream_started_at = None;
         self.live_thought_text.clear();
@@ -529,6 +542,7 @@ impl ClaudeState {
             "pendingPermissionCount": self.pending_requests.len(),
             "liveActivity": self.live_activity_json(),
             "contextUsage": self.context_usage_json(),
+            "promptSuggestion": self.prompt_suggestion,
             "lastEventAtMs": self.last_event_at_ms,
             "transcriptPath": transcript_path,
             "childPid": self.child_pid,
@@ -555,6 +569,8 @@ impl ClaudeActivityReporter {
                 while rx.try_recv().is_ok() {}
                 let (act, sid, perm, interrupted, stop_error) = {
                     let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                    ep.no_model_turn
+                        .store(s.turn_ran_no_model, Ordering::Relaxed);
                     let front = s
                         .pending_requests
                         .front()
@@ -593,6 +609,8 @@ impl ClaudeActivityReporter {
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             let (act, sid, perm, interrupted, stop_error) = {
                                 let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                                ep.no_model_turn
+                                    .store(s.turn_ran_no_model, Ordering::Relaxed);
                                 let front = s
                                     .pending_requests
                                     .front()
@@ -1053,15 +1071,15 @@ fn apply_claude_approval_level(
     }
 }
 
-/// Asks Claude which ask rules are in force and keeps whether one is for shell commands.
+/// Asks Claude which ask rules are in force and keeps those for shell commands.
 ///
 /// At Full permissions Ghostex approves what Claude's bypass mode would run, and bypass mode
 /// still asks when one of the user's ask rules matches. Inside a compound command Claude sends
-/// that request without naming the rule (acp/claude_removal.rs), so Ghostex has to know whether
-/// there are such rules at all. `get_settings` answers with the rules of every settings file and
-/// flag merged (Claude Code 2.1.332); an older Claude Code that does not know the request leaves
-/// this `None`. Never called from the output reader: it waits for that thread to deliver the
-/// answer.
+/// that request without naming the rule (acp/claude_removal.rs), so Ghostex checks each part of
+/// the command against the rules itself (acp/claude_ask_rules.rs). `get_settings` answers with
+/// the rules of every settings file and flag merged (Claude Code 2.1.332); an older Claude Code
+/// that does not know the request leaves this `None`. Never called from the output reader: it
+/// waits for that thread to deliver the answer.
 fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeState>) {
     // A Claude that let the request run out once is not asked again: each turn would start that
     // much later. One that refuses it answers at once and costs nothing.
@@ -1088,12 +1106,8 @@ fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeSta
             effective
                 .pointer("/permissions/ask")
                 .and_then(Value::as_array)
-                .is_some_and(|rules| {
-                    rules
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .any(|rule| rule.trim_start().starts_with("Bash"))
-                })
+                .map(|rules| shell_rules(rules.iter().filter_map(Value::as_str)))
+                .unwrap_or_default()
         })
     });
     state
@@ -1151,6 +1165,13 @@ fn stop_claude_gracefully(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// CDXC:SessionChat 2026-12-03 DECISION:
+/// User (build page Q5820 "faint", Q5821 ["claude"]; note: "Keep in mind all care about is native chat no need support this for terminal based"): after a reply, a Native chat shows the agent's guess at the next message as faint text in the empty chat box, Tab puts it in the box and Esc dismisses it, for Claude only (Codex would need an extra request per reply). Native Claude asks Claude Code for it with `--prompt-suggestions true`, and it arrives as a `prompt_suggestion` message after each `result`. Claude Code also drops it when the account's `promptSuggestionEnabled` setting is false, so this variable turns it on for the Claude Ghostex starts in Native chats only; Terminal-based chats are left alone.
+/// Since Q5936 Ghostex's own switch decides, on or off, whatever the account's setting says
+/// (CDXC:SessionChat 2026-12-03 DECISION in server/src/agents/claude_prompt_suggestions.rs).
+/// SEE-ALSO: `promptSuggestion` in server/src/session_chat_options/detection.rs, packages/gx-chat-core/src/composer/next_message.rs.
+const PROMPT_SUGGESTION_ENV: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
+
 fn spawn_and_init_claude(
     spec: &AcpAgentSpec,
     parsed: &HostArgs,
@@ -1242,6 +1263,14 @@ fn spawn_and_init_claude(
     if super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog) {
         argv.push("--chrome".to_string());
     }
+    let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
+    let prompt_suggestions =
+        suggestions_on && super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(&prog));
+    if prompt_suggestions {
+        // The value is required: a bare flag takes the next argument as its value.
+        argv.push("--prompt-suggestions".to_string());
+        argv.push("true".to_string());
+    }
     // A coordinator's Claude starts without its own question tool: a question goes to the user's
     // Needs you instead (CDXC:Coordinators 2026-12-03 in coordinators/question_ping.rs).
     if crate::coordinators::launched_as_coordinator() {
@@ -1262,6 +1291,12 @@ fn spawn_and_init_claude(
             .any(|(key, _)| key == "MCP_CONNECTION_NONBLOCKING")
     {
         command.env("MCP_CONNECTION_NONBLOCKING", "0");
+    }
+    if prompt_suggestions {
+        command.env(PROMPT_SUGGESTION_ENV, "1");
+    } else if !suggestions_on {
+        // Off in Ghostex: off whatever the account's own `promptSuggestionEnabled` says.
+        command.env(PROMPT_SUGGESTION_ENV, "false");
     }
     let mut child = super::child_lifetime::end_with_host(&mut command)
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
@@ -1349,16 +1384,27 @@ fn spawn_and_init_claude(
                     if gen_out.load(Ordering::Acquire) != my_gen {
                         return;
                     }
-                    {
+                    /*
+                    CDXC:SessionIdentity 2026-12-03 WHY:
+                    A fresh Claude prints its conversation id only once the first message reaches it, after the turn's `working` report already went out without one, and with Full permissions (or a turn without tools) nothing else reports until Stop. gxserver then had no transcript for the whole first turn, so the chat showed only the sent message and, after 30 s, called it "Not confirmed" (seen on Windows, a 69 s turn). Report the id the moment it is learned or changes.
+                    */
+                    let learned_session_id = {
                         let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                         s.last_event_at_ms = now_ms();
-                        if let Some(sid) = msg
+                        match msg
                             .get("session_id")
                             .and_then(Value::as_str)
                             .filter(|v| !v.is_empty())
                         {
-                            s.native_session_id = Some(sid.to_string());
+                            Some(sid) if s.native_session_id.as_deref() != Some(sid) => {
+                                s.native_session_id = Some(sid.to_string());
+                                true
+                            }
+                            _ => false,
                         }
+                    };
+                    if learned_session_id {
+                        act_out.sync();
                     }
 
                     let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or_default();
@@ -1434,7 +1480,7 @@ fn spawn_and_init_claude(
                                             s.cwd.clone(),
                                             claude_native_mode_to_approval_level(&s.native_mode)
                                                 == AcpApprovalLevel::FullAccess,
-                                            s.shell_ask_rules,
+                                            s.shell_ask_rules.clone(),
                                         )
                                     };
                                     let synthetic =
@@ -1476,7 +1522,9 @@ fn spawn_and_init_claude(
                                                     &cwd,
                                                     home.is_absolute().then_some(home.as_path()),
                                                 ),
-                                                ask_rules: shell_ask_rules,
+                                                ask_rules: shell_ask_rules
+                                                    .as_deref()
+                                                    .map(|rules| check_ask_rules(command, rules)),
                                             }
                                         });
                                     // A file Ghostex itself gave this chat is read without
@@ -1660,6 +1708,8 @@ fn spawn_and_init_claude(
                                             s.working = true;
                                             s.last_turn_interrupted = false;
                                             s.turn_interrupt_requested = false;
+                                            s.turn_is_command = false;
+                                            s.turn_ran_no_model = false;
                                             s.last_turn_stop_error = None;
                                             s.last_auth_error = None;
                                             s.last_error = None;
@@ -1758,6 +1808,8 @@ fn spawn_and_init_claude(
                                         end_live_segment!(s);
                                         let flipped = if !s.working && !s.last_turn_interrupted {
                                             s.working = true;
+                                            s.turn_is_command = false;
+                                            s.turn_ran_no_model = false;
                                             s.turn_interrupt_requested = false;
                                             s.last_turn_stop_error = None;
                                             s.last_auth_error = None;
@@ -1862,6 +1914,21 @@ fn spawn_and_init_claude(
                                         },
                                     ));
                                 }
+                            }
+                        }
+                        "prompt_suggestion" => {
+                            let suggestion = msg
+                                .get("suggestion")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|text| !text.is_empty())
+                                .map(str::to_string);
+                            let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            // A guess that lands after the next turn started is stale.
+                            if !s.working && suggestion.is_some() {
+                                s.prompt_suggestion = suggestion;
+                                drop(s);
+                                act_out.sync();
                             }
                         }
                         "result" => {
@@ -2048,6 +2115,10 @@ fn spawn_and_init_claude(
                                     if result_interrupted {
                                         s.last_turn_interrupted = true;
                                     }
+                                    // Claude counts no turns for a command it answers itself
+                                    // (`/compact`, `/clear`, `/context`).
+                                    s.turn_ran_no_model = s.turn_is_command
+                                        && msg.get("num_turns").and_then(Value::as_u64) == Some(0);
                                     s.clear_live_turn_output();
                                     (false, s.pending_requests.drain(..).collect(), false)
                                 }
@@ -3314,6 +3385,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     let sid = {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.working = true;
+                        s.turn_is_command = text.trim_start().starts_with('/');
+                        s.turn_ran_no_model = false;
                         s.compacting = false;
                         s.compacting_started_at = None;
                         s.last_turn_interrupted = false;

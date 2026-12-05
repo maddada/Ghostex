@@ -277,6 +277,9 @@ pub(crate) struct NativeChatView {
     /// The message whose ⋯ menu was opened last: its ⋯ stays shown while that menu is up
     /// (message_actions.rs).
     pub(super) message_menu: Option<String>,
+    /// The table whose ⋯ copy menu was opened last: its toolbar stays shown while that menu is up
+    /// (rich_markdown.rs).
+    pub(super) table_menu: Option<String>,
     /// Agent work Quiet: the work button and opened steps of the reply row being drawn, which
     /// that reply's hover row takes (hidden_work.rs).
     pub(super) hidden_work: Option<super::hidden_work::HiddenWork>,
@@ -395,6 +398,8 @@ pub(crate) struct NativeChatView {
     /// The draft's markdown references, and the draft they were parsed from.
     pub(super) composer_references: Vec<super::composer_references::ComposerReference>,
     pub(super) composer_reference_draft: Option<String>,
+    /// The chat box's code panels and code colours (`composer_code.rs`).
+    pub(super) composer_code: super::composer_code::ComposerCode,
     pub(super) composer_reference_click: u64,
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
     /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
@@ -668,6 +673,9 @@ pub(crate) struct NativeChatView {
     /// The transcript starts at the window's top edge under the floating work area header, so its
     /// first row reserves the header's height (`set_under_workarea_header`).
     pub(crate) under_workarea_header: bool,
+    /// How far a resize rail's grab strip on the pane's right reaches into it; the pane keeps
+    /// that much room so the strip never covers the scrollbar (`set_right_rail_reach`).
+    pub(crate) right_rail_reach: f32,
     /// The where pill is on screen in the chat box's strip and shows the project, not cut down to
     /// the computer's icon (`set_where_pill_shows_project`, read by the work area header).
     pub(crate) where_pill_shows_project: bool,
@@ -826,6 +834,7 @@ impl NativeChatView {
             hovered_message: None,
             closing_rail: Default::default(),
             message_menu: None,
+            table_menu: None,
             hidden_work: None,
             disclosure_motion: Default::default(),
             transcript_focus_follow: Default::default(),
@@ -888,6 +897,7 @@ impl NativeChatView {
             input_caret: None,
             composer_references: Vec::new(),
             composer_reference_draft: None,
+            composer_code: Default::default(),
             composer_reference_click: 0,
             composer_reference_task: None,
             quote_drag: None,
@@ -1016,6 +1026,7 @@ impl NativeChatView {
             api_error_tick: std::cell::Cell::new(false),
             tool_clock_tick: std::cell::Cell::new(false),
             under_workarea_header: false,
+            right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,
         }
@@ -1286,10 +1297,23 @@ impl NativeChatView {
     ) {
         use gpui::EntityInputHandler as _;
 
-        if keys.is_empty()
-            || self.open_secret_field().is_some()
-            || self.other_chat_text_field_focused(window, cx)
-        {
+        if keys.is_empty() {
+            return;
+        }
+        let secret_open = self.open_secret_field().is_some();
+        if secret_open || self.other_chat_text_field_focused(window, cx) {
+            // Typing that never reaches the chat box is the loss #1116 is about, so it is kept
+            // without the Diagnostic logs switches (a "warning" level always writes). Counts only.
+            crate::support_logs::append(
+                crate::support_logs::GpuiSupportLog::SessionChat,
+                "sessionChat.pendingTypedKeysDropped",
+                serde_json::json!({
+                    "level": "warning",
+                    "sessionId": self.config.shell_session_id.0,
+                    "keyCount": keys.len(),
+                    "reason": if secret_open { "secretCardOpen" } else { "otherChatFieldFocused" },
+                }),
+            );
             return;
         }
         if (self.input.is_none() || self.input_needs_sync) && self.maximized_window.is_none() {

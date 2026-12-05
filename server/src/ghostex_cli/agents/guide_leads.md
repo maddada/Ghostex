@@ -19,6 +19,9 @@ reports to its coordinator, without the coordinator role:
   (a question or an approval, which the user answers in that session), when it
   has had no new output for 8 minutes, and when it was closed before it
   reported.
+- When the session ends such a turn waiting on a background job of its own
+  (a Claude Code background agent, say), the turn the job's result starts is
+  reported too, as the rest of the same task.
 - Turns the user starts in the linked session are never forwarded.
 - Both stay ordinary sessions: each keeps its own work items and replies, and
   the linked session can still `ghostex agents send` its lead.

@@ -4,7 +4,8 @@
  * (tooling/release-mobile/ota-server/), signing each manifest or directive with the private key.
  *
  *   ota-publish.mjs publish <bundle-dir> [--channel production] [--dry-run]
- *       Publishes every platform folder ota-export.sh wrote into <bundle-dir>.
+ *       Uploads the files the app downloads when first needed (<bundle-dir>/downloads/), then
+ *       publishes every platform folder ota-export.sh wrote into <bundle-dir>.
  *   ota-publish.mjs rollback-to-embedded --platform <android|ios> --runtime <version> [--channel production]
  *       Phones on that runtime version drop their downloaded update and run the code inside the app.
  *   ota-publish.mjs republish --platform <p> --runtime <r> --from <history-name> [--channel production]
@@ -41,6 +42,7 @@ const CONTENT_TYPES = {
   woff2: 'font/woff2',
   json: 'application/json',
   mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
   wav: 'audio/wav',
   mp4: 'video/mp4',
   html: 'text/html',
@@ -176,6 +178,39 @@ function buildUpdate(platformDir) {
   return { info, manifest, uploads };
 }
 
+/** Puts `bytes` at /v1/assets/<hex> unless the server has it already (the same bytes, by their hash). */
+async function uploadAsset({ hex, bytes, contentType }) {
+  const head = await api('HEAD', `/v1/assets/${hex}`, { auth: false, expect: [200, 404] });
+  if (head.status === 200) return false;
+  await api('PUT', `/v1/admin/assets/${hex}`, { body: bytes, headers: { 'content-type': contentType } });
+  return true;
+}
+
+/**
+ * The files ota-export.sh copied into <bundle-dir>/downloads/: ones the app no longer carries and
+ * downloads from /v1/assets/<sha256> the first time it needs them (the voice chat music, Q5945),
+ * each checked against the size and SHA-256 the app checks it against. None for an export from
+ * before 2026-12-03.
+ */
+function downloadsToUpload(bundleDir) {
+  const dir = path.join(bundleDir, 'downloads');
+  const listFile = path.join(dir, 'downloads.json');
+  if (!existsSync(listFile)) return [];
+  return JSON.parse(readFileSync(listFile, 'utf8')).map((item) => {
+    const file = path.join(dir, item.file);
+    if (!existsSync(file)) fail(`${file} is missing; downloads.json names it`);
+    const bytes = readFileSync(file);
+    const { hex } = sha256(bytes);
+    if (bytes.length !== item.sizeBytes || hex !== item.sha256) {
+      fail(
+        `${item.file} has ${bytes.length} bytes and SHA-256 ${hex}; the app expects ${item.sizeBytes} and ${item.sha256}`
+      );
+    }
+    const ext = path.extname(item.file).slice(1);
+    return { name: item.file, hex, bytes, contentType: CONTENT_TYPES[ext] || 'application/octet-stream' };
+  });
+}
+
 async function postRecord({ channel, platform, runtime, record, dryRun }) {
   const route = `/v1/admin/updates/${channel}/${platform}/${encodeURIComponent(runtime)}`;
   if (dryRun) {
@@ -189,6 +224,30 @@ async function postRecord({ channel, platform, runtime, record, dryRun }) {
   console.log(`Published ${platform} ${record.kind} for runtime ${runtime}: ${JSON.stringify(await response.json())}`);
 }
 
+/**
+ * The phone's language files (ota-export.sh's <out>/languages/<sha256>.json), uploaded before any update names them.
+ * They are not update assets: the phone downloads only the language it picks, checked against the fingerprint its
+ * bundle carries (apps/mobile/app/src/i18n/languageFile.ts).
+ *
+ * CDXC:Languages 2026-12-03 DECISION: the user picked "Phone: download its language too (not bundled)", from the same
+ * server as phone updates.
+ */
+async function uploadLanguageFiles(bundleDir, options) {
+  const dir = path.join(bundleDir, 'languages');
+  if (!existsSync(dir)) return;
+  const files = readdirSync(dir).filter((name) => /^[0-9a-f]{64}\.json$/u.test(name));
+  for (const name of files) {
+    const bytes = readFileSync(path.join(dir, name));
+    const { hex } = sha256(bytes);
+    if (`${hex}.json` !== name) fail(`languages/${name} hashes to ${hex}`);
+    if (options.dryRun) continue;
+    const head = await api('HEAD', `/v1/assets/${hex}`, { auth: false, expect: [200, 404] });
+    if (head.status === 200) continue;
+    await api('PUT', `/v1/admin/assets/${hex}`, { body: bytes, headers: { 'content-type': 'application/json' } });
+  }
+  console.log(`Language files: ${files.length}${options.dryRun ? ' (dry run, not uploaded)' : ' on the server'}`);
+}
+
 async function publish(options) {
   const bundleDir = options.positional[0];
   if (!bundleDir) fail('publish needs the bundle folder ota-export.sh wrote');
@@ -196,6 +255,19 @@ async function publish(options) {
     .filter((item) => item.isDirectory() && existsSync(path.join(bundleDir, item.name, 'ota.json')))
     .map((item) => item.name);
   if (platforms.length === 0) fail(`${bundleDir} holds no platform folder with an ota.json`);
+
+  await uploadLanguageFiles(bundleDir, options);
+
+  // CDXC:VoiceMode 2026-12-03 WHY: An update (or an app built from the same JavaScript) asks for
+  // these files by hash, so they go up first: no manifest is posted while one is still missing.
+  for (const item of downloadsToUpload(bundleDir)) {
+    if (options.dryRun) {
+      console.log(`[dry run] ${item.name}: ${item.bytes.length} bytes, SHA-256 ${item.hex}`);
+      continue;
+    }
+    const uploaded = await uploadAsset(item);
+    console.log(`${item.name}: ${uploaded ? 'uploaded' : 'already on the server'} (${item.hex})`);
+  }
 
   for (const platform of platforms) {
     const { info, manifest, uploads } = buildUpdate(path.join(bundleDir, platform));
@@ -207,12 +279,7 @@ async function publish(options) {
     );
     for (const upload of uploads) {
       if (options.dryRun) continue;
-      const head = await api('HEAD', `/v1/assets/${upload.hex}`, { auth: false, expect: [200, 404] });
-      if (head.status === 200) continue;
-      await api('PUT', `/v1/admin/assets/${upload.hex}`, {
-        body: upload.bytes,
-        headers: { 'content-type': upload.contentType },
-      });
+      await uploadAsset(upload);
     }
     await postRecord({
       channel: options.channel,

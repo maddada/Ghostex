@@ -128,6 +128,9 @@ pub struct OptionMenuParams {
     pub non_cli_mode: bool,
     /// The Mode menu's "Claude in Chrome" switch (menus/chrome_switch.rs).
     pub claude_chrome: ghostex_gx_protocol::ClaudeChromeSwitch,
+    /// This Native chat offers no way to Terminal-based (extras/native_switch.rs), so the model
+    /// menu has no Switch model in CLI row.
+    pub switch_to_terminal_hidden: bool,
 }
 
 fn command(descriptor_id: &str) -> Map<String, Value> {
@@ -281,13 +284,15 @@ pub fn native_option_menus(
         CDXC:SessionChat 2026-10-04 DECISION:
         User: Freebuff's model dropdown listed no models; "least we can do is to say switch model in cli button for freebuff in the models dropdown, and when we click on that then we just switch to terminal view from chat view". Every agent whose models chat cannot list gets the row.
         */
-        let mut terminal = NativeChatMenuItem::new("switchModelInCli");
-        terminal.label = Some("Switch model in CLI".to_string());
-        terminal.command = Some(Map::from_iter([(
-            "type".to_string(),
-            json!("switchToTerminal"),
-        )]));
-        model.push(terminal);
+        if !params.switch_to_terminal_hidden {
+            let mut terminal = NativeChatMenuItem::new("switchModelInCli");
+            terminal.label = Some("Switch model in CLI".to_string());
+            terminal.command = Some(Map::from_iter([(
+                "type".to_string(),
+                json!("switchToTerminal"),
+            )]));
+            model.push(terminal);
+        }
         return NativeOptionMenus {
             model,
             options: Vec::new(),

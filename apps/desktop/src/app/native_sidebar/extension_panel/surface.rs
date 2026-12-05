@@ -194,7 +194,7 @@ impl GhostexGpuiApp {
                         .px(px(8.0 * scale))
                         .py(px(6.0 * scale))
                         .text_color(appearance.muted)
-                        .child("Nothing here yet."),
+                        .child(ghostex_i18n::tr("Nothing here yet.")),
                 )
             })
             .children(

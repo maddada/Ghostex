@@ -20,6 +20,29 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+/// The chat a page window belongs to, by the ids gxserver knows the chat by: its computer
+/// (`"local"` or the saved machine's id), its project and its session.
+///
+/// CDXC:SessionChat 2026-12-05 DECISION:
+/// User, of a hidden page's pill showing above the chat box of a chat in another project: "Live pages that are shown minimized in the pills bar should be just shown for the specific session that has them, not other sessions". A page remembers the chat whose card opened it by these ids, never by the chat's `TerminalSessionId`: that number counts from 1 in every project, so the third chat of one project matched the third chat of another. A page opened without a chat (a plain link, a notification) has no owner and shows no pill in any chat; it is brought back by opening it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PageOwnerChat {
+    pub(crate) machine_id: String,
+    pub(crate) project_id: String,
+    pub(crate) session_id: String,
+}
+
+impl PageOwnerChat {
+    /// The chat a chat view shows, once it is bound to a session.
+    pub(crate) fn of_chat(config: &super::state::NativeChatConfig) -> Option<Self> {
+        (!config.session_id.is_empty()).then(|| Self {
+            machine_id: config.machine_id.clone(),
+            project_id: config.project_id.clone(),
+            session_id: config.session_id.clone(),
+        })
+    }
+}
+
 /// A hidden page, as its pill shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MinimizedPage {
@@ -127,13 +150,16 @@ impl NativeChatView {
         let Some(app) = self.config.app.clone() else {
             return;
         };
-        let session = self.config.shell_session_id;
+        let owner = PageOwnerChat::of_chat(&self.config);
         let chat = cx.weak_entity();
         cx.defer(move |cx| {
             let Some(app) = app.upgrade() else {
                 return;
             };
-            let pages = super::visual_popup::minimized_pages(&app, session, cx);
+            let pages = owner
+                .as_ref()
+                .map(|owner| super::visual_popup::minimized_pages(&app, owner, cx))
+                .unwrap_or_default();
             let _ = chat.update(cx, |chat, cx| {
                 if chat.minimized_pages != pages {
                     chat.minimized_pages = pages;

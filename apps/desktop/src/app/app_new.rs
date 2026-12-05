@@ -39,6 +39,9 @@ impl GhostexGpuiApp {
         let system_color_scheme_is_light = refresh_gpui_system_appearance(cx);
         refresh_gpui_visual_settings(&shared_settings::shared_sidebar_settings_snapshot());
         apply_gpui_component_theme(cx);
+        crate::app::scrollbar_system::refresh_system_scrollbars(cx);
+        #[cfg(not(target_os = "linux"))]
+        crate::app::scrollbar_system::watch_system_scrollbars(cx);
         let parent = cef_parent_native_view(window)?;
         let main_window_handle =
             cfg!(target_os = "linux").then(|| gpui::Window::window_handle(window));
@@ -295,6 +298,7 @@ impl GhostexGpuiApp {
                 view_panel_picker_open: shell_layout_state.view_panel_picker_open,
                 claude_takeover: shell_layout_state.claude_takeover,
                 agents_hub_takeover: None,
+                usage_takeover: None,
                 sidebar_rail: Default::default(),
                 view_picker_scroll: ScrollHandle::new(),
                 view_strip_drop_index: None,
@@ -386,6 +390,7 @@ impl GhostexGpuiApp {
                 sidebar_primary_agent_launcher_id:
                     crate::app::gx_store::read_primary_agent_launcher_id(),
                 native_app_modal: None,
+                settings_window: None,
                 hidden_visual_pages: Vec::new(),
                 native_automate: None,
                 native_changes: None,
@@ -437,6 +442,7 @@ impl GhostexGpuiApp {
                 terminal_text_focus_handle: cx.focus_handle().tab_stop(false),
                 terminal_text_marked_range: None,
                 pending_keyboard_handoff: None,
+                keyboard_handoff_requested_at: None,
                 pending_keyboard_handoff_returns_from_modal: false,
                 composited_terminal_keyboard_owner: None,
                 agents_terminal_startup_body_slot_geometries: HashMap::new(),
@@ -498,8 +504,6 @@ impl GhostexGpuiApp {
                 plugin_settings_action_progress: HashMap::new(),
                 plugin_settings_action_errors: HashMap::new(),
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-                cef_component_window: None,
-                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 cef_component_install_generation: 0,
                 main_window_bounds,
                 main_window_display_id,
@@ -511,6 +515,7 @@ impl GhostexGpuiApp {
                 app_toast_id_counter: 0,
                 app_notices: Default::default(),
                 security_upgrade_notice_checked: false,
+                easy_connect_helper_notice: Default::default(),
                 security_notice_code_shown: false,
                 security_notice_computer_pairing: Vec::new(),
                 agents_terminal_runtime_osc_states: HashMap::new(),
@@ -559,6 +564,7 @@ impl GhostexGpuiApp {
                 native_kanban: Default::default(),
                 session_popups: Default::default(),
                 side_panel_windows: crate::app::side_panel_window::SidePanelWindows::load(),
+                side_panel_instance: None,
                 native_beads: None,
                 floating_reveal: Default::default(),
                 ghostex_capture: Default::default(),
@@ -599,6 +605,12 @@ impl GhostexGpuiApp {
                         this.handle_gpui_app_modal_window_closed(window_id, cx);
                     });
                 });
+            })
+            .detach();
+            // A chat box that stops being drawn while it holds the keyboard hands it back
+            // (session_chat_focus.rs, `move_keyboard_off_hidden_chat_field`).
+            cx.on_focus_lost(window, |this, window, cx| {
+                this.move_keyboard_off_hidden_chat_field(window, cx);
             })
             .detach();
             if lead {
@@ -657,6 +669,7 @@ impl GhostexGpuiApp {
             this.start_prompt_editor_daemon_polling(cx);
             this.start_gpui_remote_gxserver_watchdog(cx);
             this.start_updates_watch(cx);
+            this.start_project_file_trust_asks(cx);
             this.sync_gx_store_transport(cx);
             this.refresh_titlebar_actions_in_background(cx);
             this.refresh_extensions_in_background(cx);
@@ -666,6 +679,8 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
+                // Cursor CLI is now Grok Build: the one-time note (app/cursor_retired_note.rs).
+                this.show_cursor_retired_note_if_due(cx);
             }
         });
 

@@ -26,9 +26,11 @@ const ICON_SUFFIX: &str = "/icon";
 /// from a plain link, an old phone, a browser) `available` is false and every call is refused with
 /// a reason the app can show.
 ///
+/// It also marks `<html>` with `data-gx-app`, so the page theme leaves an app's own page colour alone (theme.rs, CDXC:SessionChat 2026-12-04).
+///
 /// CDXC:GhostexApps 2026-11-25 SEE-ALSO:
 /// The calls are answered by server/src/ghostex_apps/bridge.rs and described to agents in server/src/ghostex_cli/ghostex_app_guide.md. Change them together.
-const APP_API: &str = r#"<script>(function(){var tok="",base=location.pathname.replace(/\/+$/,"");try{var m=/[#&]gx-app-token=(gxa_[0-9a-f]{32})/.exec(location.hash);if(m)tok=m[1];}catch(e){}
+const APP_API: &str = r#"<script>(function(){document.documentElement.setAttribute("data-gx-app","");var tok="",base=location.pathname.replace(/\/+$/,"");try{var m=/[#&]gx-app-token=(gxa_[0-9a-f]{32})/.exec(location.hash);if(m)tok=m[1];}catch(e){}
 function call(op,args){return new Promise(function(resolve,reject){if(!tok){var n=new Error("Open this app from Ghostex to use ghostex.app.");n.permission=null;reject(n);return;}var b={op:op};for(var k in args)b[k]=args[k];
 fetch(base+"/bridge",{method:"POST",headers:{"X-Ghostex-App-Token":tok},body:JSON.stringify(b)}).then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok){resolve(j);return;}var e=new Error(j.error||"Ghostex did not answer.");e.permission=j.permission||null;reject(e);});},function(){reject(new Error("Could not reach Ghostex."));});});}
 var app={available:!!tok,

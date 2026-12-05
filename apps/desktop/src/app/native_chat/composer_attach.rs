@@ -363,7 +363,12 @@ impl NativeChatView {
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
                     .then(|| std::fs::metadata(&path).ok())
                     .flatten()
-                    .filter(|metadata| metadata.is_file() && metadata.len() <= 256 * 1024)
+                    .filter(|metadata| {
+                        metadata.is_file()
+                            && metadata.len()
+                                <= ghostex_gx_chat_core::questions::page_import::EXPORTED_MAX_BYTES
+                                    as u64
+                    })
                     .and_then(|_| std::fs::read_to_string(&path).ok())
                     .filter(|text| {
                         ghostex_gx_chat_core::questions::page_import::is_exported_answers(text)
@@ -389,6 +394,13 @@ impl NativeChatView {
     /// them with. Each picture or file is its own upload with its own tile, so one that fails
     /// stays in the chat box on its own while the others land. The uploading tiles show on this
     /// frame.
+    /// Files dropped on this chat's row in the sidebar (native_sidebar/file_drop.rs), attached as a
+    /// drop on the chat box attaches them.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn attach_dropped_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        self.attach_to_composer(Vec::new(), paths, cx);
+    }
+
     pub(super) fn attach_to_composer(
         &mut self,
         images: Vec<gpui::Image>,

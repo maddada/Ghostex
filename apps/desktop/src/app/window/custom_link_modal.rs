@@ -388,7 +388,7 @@ impl GpuiCustomLinkModalWindow {
                 .text_center()
                 .text_size(px(12.0))
                 .text_color(hsla(p.muted))
-                .child("No matching icons")
+                .child(ghostex_i18n::tr("No matching icons"))
                 .into_any_element()
         } else {
             div()

@@ -661,3 +661,79 @@ pub(crate) struct RemoteAppUpdateBadge {
     /// The context menu's Update item, absent while an update runs.
     pub(crate) menu_label: Option<String>,
 }
+
+/// What a notice card's update button does for a computer whose Ghostex is too old for something
+/// (the board's links, the Agents page's hooks, Integrations' tools).
+pub(crate) struct RemoteUpdateNoticeButton {
+    /// The button's label and the `remoteAppUpdate` op it sends; none when that computer cannot be
+    /// updated from here (a build without its updater, a Linux package).
+    pub(crate) action: Option<(String, &'static str)>,
+    /// An update or a check is running there.
+    pub(crate) busy: bool,
+    /// What happened, for the card's small line: progress, or why the last try failed.
+    pub(crate) detail: Option<String>,
+}
+
+/// The card's button for `machine_id`, from the same answer Settings > Remote's Update button reads.
+///
+/// CDXC:RemoteMachines 2026-12-05 WHY: a card's Update sent `install` blindly, so on a computer
+/// with no update downloaded yet the refusal went only to Settings > Remote and the card looked
+/// unchanged. It installs only when that computer has an update; otherwise it checks first (the
+/// button then turns into Update), and the card shows the progress and the reason it failed.
+pub(crate) fn remote_update_notice_button(
+    machine_id: &str,
+    name: &str,
+) -> RemoteUpdateNoticeButton {
+    let id = gpui_normalize_remote_machine_id(machine_id).unwrap_or_else(|| machine_id.to_string());
+    let Some(update) = remote_app_update(&id) else {
+        return RemoteUpdateNoticeButton {
+            action: Some((format!("Check {name} for updates"), "check")),
+            busy: false,
+            detail: None,
+        };
+    };
+    let view = remote_app_update_view(&update);
+    let busy = view.get("busy").and_then(Value::as_bool) == Some(true);
+    let warning = text(&view, "tone") == Some("warning");
+    let detail = (busy || warning)
+        .then(|| text(&view, "detail").map(str::to_string))
+        .flatten();
+    let action = view.get("action").and_then(|action| {
+        let op = match text(action, "op")? {
+            "install" => "install",
+            "check" => "check",
+            "refresh" => "refresh",
+            _ => return None,
+        };
+        let label = match op {
+            "install" => format!("Update {name}"),
+            "check" => format!("Check {name} for updates"),
+            _ => "Try again".to_string(),
+        };
+        Some((label, op))
+    });
+    RemoteUpdateNoticeButton {
+        action,
+        busy,
+        detail,
+    }
+}
+
+/// Adds [`remote_update_notice_button`]'s button, progress and failure to `card`; `press` makes the
+/// button send its `remoteAppUpdate` op the way the card's surface reaches the app.
+pub(crate) fn with_remote_update_action(
+    card: crate::app::window::native_modal_kit::NoticeCard,
+    machine_id: &str,
+    name: &str,
+    press: impl Fn(&'static str) -> crate::app::window::native_modal_kit::BoundPress,
+) -> crate::app::window::native_modal_kit::NoticeCard {
+    use crate::app::window::native_modal_kit::NoticeAction;
+    let button = remote_update_notice_button(machine_id, name);
+    let card = card.detail(button.detail);
+    match button.action {
+        Some((label, op)) => card.action(NoticeAction::primary(label, press(op)).busy(button.busy)),
+        None if button.busy => card
+            .action(NoticeAction::primary(format!("Updating {name}"), press("refresh")).busy(true)),
+        None => card,
+    }
+}

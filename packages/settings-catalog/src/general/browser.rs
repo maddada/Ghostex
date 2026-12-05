@@ -58,7 +58,7 @@ pub(crate) fn web_runtime() -> Section {
         "browserRuntime",
         "Web runtime",
         vec![
-            row("webRuntime", "Chromium runtime (CEF)", "Install, reinstall or uninstall the optional web runtime used by the Browser, the VS Code view, website and extension views, and HTML files in Files. It also installs from the first view that needs it."),
+            row("webRuntime", "Chromium runtime (CEF)", "The web runtime (Chromium) behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own; Reinstall downloads a clean copy."),
         ],
     )
 }

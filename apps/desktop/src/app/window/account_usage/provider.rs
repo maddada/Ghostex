@@ -20,6 +20,7 @@ pub(super) enum UsageProvider {
     Antigravity,
     Cursor,
     Copilot,
+    Grok,
 }
 
 impl UsageProvider {
@@ -29,6 +30,7 @@ impl UsageProvider {
             "antigravity" => Self::Antigravity,
             "cursor" => Self::Cursor,
             "copilot" => Self::Copilot,
+            "grok" => Self::Grok,
             _ => Self::Claude,
         }
     }
@@ -40,12 +42,17 @@ impl UsageProvider {
             Self::Antigravity => "Antigravity",
             Self::Cursor => "Cursor",
             Self::Copilot => "Copilot",
+            Self::Grok => "Grok Build",
         }
     }
 
-    /// Cursor, Antigravity and Copilot only show usage: no resets, Extra usage or shared history.
+    /// Cursor, Antigravity, Copilot and Grok Build only show usage: no resets, Extra usage or
+    /// shared history.
     pub(super) fn usage_only(self) -> bool {
-        matches!(self, Self::Antigravity | Self::Cursor | Self::Copilot)
+        matches!(
+            self,
+            Self::Antigravity | Self::Cursor | Self::Copilot | Self::Grok
+        )
     }
 
     /// The header's Status and Dashboard pages.
@@ -64,7 +71,8 @@ impl UsageProvider {
                 "https://www.githubstatus.com",
                 "https://github.com/settings/copilot",
             ]),
-            Self::Antigravity => None,
+            // Grok Build's usage page is a tab of grok.com's Settings with no link of its own.
+            Self::Antigravity | Self::Grok => None,
         }
     }
 
@@ -75,7 +83,7 @@ impl UsageProvider {
             Self::Claude => Some((0xd97757, 0x9c4328)),
             Self::Codex => Some((0x8cbbe8, 0x285b8c)),
             Self::Antigravity => Some((0x749bff, 0x2f5bd3)),
-            Self::Cursor | Self::Copilot => None,
+            Self::Cursor | Self::Copilot | Self::Grok => None,
         }
     }
 
@@ -91,6 +99,7 @@ impl UsageProvider {
                 return crate::app::titlebar::account_usage::usage_only_icon(match other {
                     Self::Antigravity => "antigravity",
                     Self::Cursor => "cursor",
+                    Self::Grok => "grok",
                     _ => "copilot",
                 });
             }

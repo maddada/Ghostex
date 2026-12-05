@@ -189,6 +189,7 @@ pub fn start_board_work(
             .and_then(Value::as_str),
         &agent_id,
     )?;
+    crate::session_chat_opencode::queue_start_model(&transaction, &board_project, &session);
     drop(transaction_repository);
     transaction.commit().map_err(|error| DomainStateError {
         code: "internalError",
@@ -256,14 +257,15 @@ pub fn associate_board_session(
     which is the one in the project the session lives in — writing on some other
     row of the same board would store a link nobody looking at the card reads.
     */
-    let link_project =
-        select_link_store_projects(&board_project, &projects, &global_beads_directory)
-            .into_iter()
-            .find(|project| {
-                project.get("projectId").and_then(Value::as_str)
-                    == Some(session_project_id.as_str())
-            })
-            .unwrap_or(board_project);
+    let store_projects =
+        select_link_store_projects(&board_project, &projects, &global_beads_directory);
+    let link_project = store_projects
+        .iter()
+        .find(|project| {
+            project.get("projectId").and_then(Value::as_str) == Some(session_project_id.as_str())
+        })
+        .cloned()
+        .unwrap_or(board_project);
     let board_project_id = project_id_of(&link_project)?;
     let session = repository
         .get_session(&session_project_id, &session_id)?
@@ -289,11 +291,19 @@ pub fn associate_board_session(
         agent_name.as_deref(),
         &agent_id,
     )?;
+    let moved_to_in_progress = crate::board_start_work_target::settle_coordinator_link(
+        repository,
+        &store_projects,
+        &bead,
+        &canonical_bead_id,
+        bd_executable_path,
+    );
     Ok(json!({
         "beadId": canonical_bead_id,
         "projectId": board_project_id,
         "sessionId": session_id,
         "sessionProjectId": session_project_id,
+        "movedToInProgress": moved_to_in_progress,
     }))
 }
 
@@ -308,7 +318,7 @@ several projects mount is represented by the project whose own path IS the store
 never by whichever sibling happens to sort first.
 */
 /// Resolve the requested bead and the project that should own its worker.
-fn resolve_board_project_and_bead(
+pub(crate) fn resolve_board_project_and_bead(
     projects: &[Value],
     params: &Map<String, Value>,
     bead_id: &str,
@@ -619,7 +629,7 @@ same cascade `/api/runBeadsAction` resolves is what keeps the links a card shows
 in step with the tickets it shows: without it, every default-board project is
 its own island and a link written from one is invisible from the next.
 */
-fn link_store_key(project: &Value, global_beads_directory: &str) -> String {
+pub(crate) fn link_store_key(project: &Value, global_beads_directory: &str) -> String {
     let configured = project
         .get("projectBoardConfig")
         .and_then(Value::as_object)
@@ -644,11 +654,11 @@ fn link_store_key(project: &Value, global_beads_directory: &str) -> String {
 
 /// The Global Default Beads directory every project without its own falls back
 /// to, read once per request like the board's own ticket reads do.
-fn global_beads_directory() -> String {
+pub(crate) fn global_beads_directory() -> String {
     crate::global_project_defaults::read_global_project_defaults().beads_directory
 }
 
-fn select_link_store_projects(
+pub(crate) fn select_link_store_projects(
     board_project: &Value,
     projects: &[Value],
     global_beads_directory: &str,
@@ -672,7 +682,7 @@ fn select_link_store_projects(
 /// Trailing-suffix bead match key, as in packages/gx-core/src/session_create/board_links.rs:
 /// Beads prefix renames rewrite `zmux-95421485` to `ghostex-95421485`, so
 /// links match on the suffix after the last `-`.
-fn bead_link_match_key(bead_id: &str) -> String {
+pub(crate) fn bead_link_match_key(bead_id: &str) -> String {
     let normalized = bead_id.trim().to_lowercase();
     match normalized.rfind('-') {
         Some(index) if index > 0 && index + 1 < normalized.len() => {
@@ -802,7 +812,7 @@ whose row is gone is still usable when the daemon's previous-session history can
 restore it. Unqualified requests may reuse a worker from any project sharing the
 board, while an explicit selector restricts reuse to that selected project.
 */
-fn find_usable_linked_session(
+pub(crate) fn find_usable_linked_session(
     repository: &DomainRepository<'_>,
     db: &rusqlite::Connection,
     server_id: &str,
@@ -982,12 +992,12 @@ fn sanitize_link_id_part(part: &str) -> String {
     sanitized.trim_matches('-').to_string()
 }
 
-fn project_id_of(project: &Value) -> Result<String, DomainStateError> {
+pub(crate) fn project_id_of(project: &Value) -> Result<String, DomainStateError> {
     read_trimmed_value(project, "projectId")
         .ok_or_else(|| DomainStateError::corrupt_state("Project missing projectId."))
 }
 
-fn read_trimmed(params: &Map<String, Value>, key: &str) -> Option<String> {
+pub(crate) fn read_trimmed(params: &Map<String, Value>, key: &str) -> Option<String> {
     params
         .get(key)
         .and_then(Value::as_str)
@@ -1006,7 +1016,7 @@ fn read_session_identity_field(session: &Value, key: &str) -> Option<String> {
     })
 }
 
-fn read_trimmed_value(value: &Value, key: &str) -> Option<String> {
+pub(crate) fn read_trimmed_value(value: &Value, key: &str) -> Option<String> {
     value
         .get(key)
         .and_then(Value::as_str)

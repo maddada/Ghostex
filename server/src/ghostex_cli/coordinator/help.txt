@@ -14,6 +14,7 @@ USAGE
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator start-thread --title <title> (--task <text> | --body-file <path|->)
+                              [--work <large|focused|simple>]
                               [--agent <agent-id> [--allow-hidden]] [--model <m>] [--effort <e>]
                               [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
                               [--worktree [--base-branch <branch>]]
@@ -62,7 +63,7 @@ USAGE
   ghostex coordinator set-instructions (<text> | --body-file <path|->) [--coordinator <ref>]
   ghostex coordinator edit [--goal=<text>] [--instructions=<text>] [--notes-json=<json>]
                               [--coordinator <ref>] [--json]
-  ghostex coordinator guide [--project-id <id>] [--changes]
+  ghostex coordinator guide [<chapter>] [--project-id <id>] [--changes]
   ghostex coordinator playbook [--project-id <id> | --this-project]
                               [--overrides | --text | --default] [--json]
   ghostex coordinator playbook --set-overrides (<text> | --body-file <path|->) [--json]
@@ -73,13 +74,9 @@ USAGE
   ghostex coordinator playbook --remove-override <n>
   ghostex coordinator set-playbook (--use-ghostex | --reset | --off | --on)
                               [--project-id <id> | --this-project] [--json]
-  ghostex coordinator setup welcome [--coordinator <ref>]
-  ghostex coordinator setup page [--out <file>] [--setup-file <json>] [--coordinator <ref>]
-  ghostex coordinator setup save --body-file <file|-> [--json] [--coordinator <ref>]
-  ghostex coordinator setup copy <coordinator ref> [--coordinator <ref>]
-  ghostex coordinator setup show [--json] [--coordinator <ref>]
+  ghostex coordinator setup show [--json]
+  ghostex coordinator setup welcome
   ghostex coordinator setup explain [--json] [--browser]
-  ghostex coordinator setup suggest [--coordinator <ref>]
   ghostex coordinator setup weekly-cap [<percent> | off] [--json]
 
 WHAT A COORDINATOR IS
@@ -110,7 +107,10 @@ WHAT A COORDINATOR IS
   user's playbook overrides. guide --changes prints only what changed since
   the calling coordinator last read it (the full guide when it never read
   one or most of it changed); a coordinator runs it when the line Ghostex
-  adds under its next message, or status, says its playbook changed.
+  adds under its next message, status, or item list --check says its
+  playbook changed. The playbook is a lean core; guide <chapter> prints one
+  of its chapters (heal, usage, asking, items, briefs, wide, finish,
+  memory), which the core names where a coordinator needs one.
 
 CREATE
   create starts a coordinator in your project (--project-id picks another;
@@ -183,14 +183,25 @@ STATUS
   usable; one usable account of several left is only a note. `status usage`
   (and `status --full`) also prints one line per account with each window's
   reset time and any available limit resets with their expiry times (`accountDetails`
-  under `usageRoom` with --json). Limit resets are read-only here and are the
-  user's to use: never spend them.
+  under `usageRoom` with --json). Never spend a limit reset on your own; only run
+  `ghostex accounts use-reset` when the user asks for it.
 
 THREADS
   start-thread creates an agent session in the coordinator's project, links it,
   and sends it the task. Ghostex appends the goal, the standing instructions
   and the reporting rules to every task (your memory notes stay yours: add what
-  a thread needs to its task), so write only the task itself. The agent defaults to the coordinator's own agent; an --agent turned off
+  a thread needs to its task), so write only the task itself. When the
+  standing instructions or Ghostex's rules for threads change later, the
+  coordinator's next message to each running thread carries the lines that
+  changed. --work large|focused|simple (focused when no --agent is given)
+  starts it on the agent, model and effort the user set for that kind of work
+  in Settings > Coordinators, with their When usage runs low choice applied:
+  Switch agent moves new threads to the agent they named once every account of
+  the usual one is low, Ask me tells the coordinator to ask, Wait for reset
+  stays. The receipt says what was picked. --agent, --model and --effort still
+  win when passed. A computer the user turned off there is refused. Without
+  --work, an --agent passed alone starts on that agent as before. The agent
+  otherwise defaults to the coordinator's own agent; an --agent turned off
   in Settings > Agents is refused unless --allow-hidden is passed. --worktree gives the
   thread its own git worktree and branch (from --base-branch, or the default
   branch). --model and --effort apply to this thread only (Claude, Codex, Pi, OMP,
@@ -472,42 +483,24 @@ MEMORY AND INSTRUCTIONS
   a coordinator's sidebar menu save.
 
 SETUP
-  The setup interview tells a coordinator which agent, model and effort each
-  kind of work gets (large and complex, hard and focused, simple), what to do
-  when usage runs low, which accounts threads never use and which computers
-  they may run on. Until one is saved, a coordinator's threads run on its own
-  agent and model, at High, Medium and Low effort by kind of work.
-  setup welcome prints a new coordinator's first message: a welcome with one
-  question (go through the setup?), how to copy another coordinator's setup
-  (+ in the chat box) and the defaults it uses otherwise. Status asks for it
-  on a new coordinator's first turn.
-  setup page writes the interview as a Live page and prints its path; show it
-  with ghostex show <path>. It offers every agent turned on here that can run
-  a coordinator's threads, with only current models (no Flash, Lite, Mini or
-  Composer tiers, nothing under Legacy models), prefilled from this
-  coordinator's setup, else the user's default, else its own agent and model.
-  --setup-file prefills it from a setup JSON instead, to preview one.
-  setup save takes the page's answers (the JSON in the answers message, or
-  the whole message) and saves them as this coordinator's "Setup:" memory
-  notes, replacing the old ones, and as the user's default for every new
-  coordinator, synced to their other computers. Accounts picked to never use
-  need "Only when I pick it" in Settings > Accounts; only the user can set
-  that, so the coordinator asks them to. It then prints the next step:
-  setup explain, or setup suggest once the user has seen that page.
-  setup copy copies another coordinator's "Setup:" notes to this one and
-  prints the same next step.
-  setup show prints the setup in effect and where it came from.
+  The setup every coordinator shares lives in Settings > Coordinators, and
+  only the user changes it there: the agent, model and effort for large,
+  focused and simple work, what happens when usage runs low (switch agent,
+  ask, or wait for the reset), the weekly cap and the computers threads may
+  run on. A coordinator that should differ (say "use Codex for this
+  project") keeps that as a memory note once the user says so. There is no
+  setup interview: a new coordinator starts its first reply with the one
+  line status hands it, naming the models threads use and where to change
+  them, then does what the user asked.
+  setup show prints the shared setup.
+  setup welcome prints that first reply line.
   setup explain shows "How coordinators work", the page Ghostex ships, in
-  this chat like ghostex show; it waits under Needs you until the user marks
-  it seen. Once they have, on any of their computers, no coordinator offers
-  it again.
+  this chat like ghostex show, only when the user asks for it; Settings >
+  Coordinators links it too.
   setup weekly-cap prints the user's weekly cap for thread accounts, or sets it
-  (a percent from 1 to 100, or off): start-thread never picks an account at or
-  over it. It is kept with the user's default setup, so every coordinator and
-  their other computers have it, and setup save keeps it.
-  setup suggest prints the last question after the setup: which of three
-  features the coordinator found for this app should get a short Live page of
-  5 questions, for the coordinator to fill in and send.
+  (a percent from 1 to 100, or off), for when the user states one in words:
+  start-thread never picks an account at or over it.
+  setup page, save, copy and suggest are gone and say where the setup went.
 
 COORDINATOR PLAYBOOK
   The coordinator playbook is how every coordinator works. It ships inside
@@ -551,7 +544,7 @@ COORDINATOR PLAYBOOK
   it but stops using it, --on uses it again (--project-id <id> or
   --this-project for a project's copy).
   In the app: the Playbook overrides row of the New Coordinator dialog,
-  Settings > Chat > Coordinator playbook, and Playbook overrides… on a
+  Settings > Coordinators > Coordinator playbook, and Playbook overrides… on a
   coordinator's sidebar menu. View playbook (on a coordinator's sidebar
   menu, its chat's More actions menu and Settings) shows what guide prints.
 

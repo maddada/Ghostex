@@ -20,8 +20,9 @@ ghostex secret request \
 
 The command waits for the answer and prints JSON:
 
-- `{"status":"saved","file":"<path>","next":"…"}`: the value is in that file
-  (owner-only, deleted after 24 hours).
+- `{"status":"saved","file":"<path>","keep":"…","next":"…"}`: the value is in
+  that file (owner-only). The user picks how long it is kept on the card: no
+  expiry (the default), 1 week or 1 month; `keep` and `next` say which.
 - `{"status":"declined"|"timedOut"|"cancelled",…}` with exit code 1: the user
   chose not to, did not answer in time, or the request ended. After
   `declined`, do not ask again unless the user says so.

@@ -14,7 +14,7 @@ fn labels(rows: &[ghostex_gx_chat_core::composer::reference_menu::ReferenceMenuR
 
 #[test]
 fn reply_comes_before_add_to_chat_when_text_is_selected() {
-    let rows = transcript_menu_rows(None, "the selected words", false, true);
+    let rows = transcript_menu_rows(None, "the selected words", false, true, false);
     assert_eq!(
         labels(&rows),
         ["Copy", "Reply", "Add to Chat", "Save as Boost"]
@@ -37,10 +37,10 @@ fn reply_comes_before_add_to_chat_when_text_is_selected() {
 #[test]
 fn reply_is_absent_without_a_selection_and_disabled_with_add_to_chat() {
     assert_eq!(
-        labels(&transcript_menu_rows(None, "", false, true)),
+        labels(&transcript_menu_rows(None, "", false, true, false)),
         ["Copy"]
     );
-    let rows = transcript_menu_rows(None, "words", true, true);
+    let rows = transcript_menu_rows(None, "words", true, true, false);
     let disabled: Vec<_> = rows.iter().map(|row| row.disabled).collect();
     // Save as Boost leaves the chat box alone, so an open question does not turn it off.
     assert_eq!(disabled, [Some(false), Some(true), Some(true), Some(false)]);
@@ -66,16 +66,17 @@ fn a_reply_goes_under_the_quote_at_the_end_of_the_draft() {
 
 #[test]
 fn an_empty_reply_adds_what_add_to_chat_adds() {
-    let quote = serde_json::to_value(&transcript_menu_rows(None, "words", false, true)[1]).unwrap()
-        ["command"]["quote"]
+    let quote = serde_json::to_value(&transcript_menu_rows(None, "words", false, true, false)[1])
+        .unwrap()["command"]["quote"]
         .as_str()
         .unwrap()
         .to_string();
-    let add_to_chat = serde_json::to_value(&transcript_menu_rows(None, "words", false, true)[2])
-        .unwrap()["command"]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let add_to_chat =
+        serde_json::to_value(&transcript_menu_rows(None, "words", false, true, false)[2]).unwrap()
+            ["command"]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
     for current in ["", "draft", "draft\n", "draft\n\n"] {
         assert_eq!(
             transcript_reply_draft(current, &quote, " \n "),

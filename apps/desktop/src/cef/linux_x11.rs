@@ -73,43 +73,24 @@ static PUMP_WORK_PENDING: AtomicBool = AtomicBool::new(false);
 static PUMP_WORK_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PUMP_REENTRANCY_DETECTED: AtomicBool = AtomicBool::new(false);
 
-/// The release bootstrap starts this runtime with the verified component
-/// directory on LD_LIBRARY_PATH, allowing the ELF loader to resolve libcef.so
-/// before Rust enters main. Development layouts keep the library beside the
-/// executable and use the existing $ORIGIN rpath.
+/// The libcef.so this process loaded from the runtime folder (cef/linux_libcef_loader.rs).
 pub(super) struct PlatformCefRuntime;
 
 impl PlatformCefRuntime {
-    /// The file the dynamic loader mapped libcef from.
+    /// The file the libcef loader opened.
     pub(super) fn library_path(&self) -> Option<std::path::PathBuf> {
-        use std::os::unix::ffi::OsStrExt as _;
-        // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name only looks the symbol up, and
-        // dladdr fills `info` with pointers into the loader's own tables, read before returning.
-        unsafe {
-            let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"cef_api_hash".as_ptr());
-            if symbol.is_null() {
-                return None;
-            }
-            let mut info = std::mem::zeroed::<libc::Dl_info>();
-            if libc::dladdr(symbol, &mut info) == 0 || info.dli_fname.is_null() {
-                return None;
-            }
-            let path = std::ffi::CStr::from_ptr(info.dli_fname);
-            Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
-                path.to_bytes(),
-            )))
-        }
+        super::linux_libcef_loader::loaded_libcef()
     }
 }
 
 pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
-    let runtime_dir = std::env::var_os(crate::cef_component_window::CEF_RUNTIME_DIR_ENV)
-        .map(std::path::PathBuf::from)
+    let runtime_dir = crate::cef_component_window::cef_runtime_dir()
         .context("verified CEF runtime directory is not configured")?;
     let library = runtime_dir.join("libcef.so");
     if !library.is_file() {
         anyhow::bail!("verified CEF runtime is missing {}", library.display());
     }
+    super::linux_libcef_loader::load_libcef(&library).map_err(anyhow::Error::msg)?;
     if crate::shared_settings::shared_sidebar_settings_snapshot().debugging_mode()
         && crate::support_logs::scenario_id_enabled("native.host.lifecycle")
     {
@@ -325,8 +306,9 @@ produced (windows stayed black while the DOM ran fine). Draining the default
 context around each pump step is the same integration contract cefclient's
 external pump documents, expressed without GTK.
 
-glib symbols are resolved from the already-loaded libglib-2.0 (libcef.so
-hard-depends on it), so this adds no link-time or packaging dependency.
+glib symbols are resolved from the already-loaded libglib-2.0 (libcef.so, loaded
+before CEF initializes, hard-depends on it), so this adds no link-time or
+packaging dependency.
 */
 fn dispatch_pending_glib_main_context_sources() {
     struct GlibMainContext {
@@ -401,8 +383,7 @@ pub(super) fn apply_platform_settings(settings: &mut cef::Settings) {
         .expect("GPUI executable path has no parent directory")
         .join("ghostex-gpui-cef-helper");
     settings.browser_subprocess_path = cef::CefString::from(helper.to_string_lossy().as_ref());
-    let runtime_dir = std::env::var_os(crate::cef_component_window::CEF_RUNTIME_DIR_ENV)
-        .map(std::path::PathBuf::from)
+    let runtime_dir = crate::cef_component_window::cef_runtime_dir()
         .expect("verified CEF runtime directory must be configured before CEF initialization");
     settings.resources_dir_path = cef::CefString::from(runtime_dir.to_string_lossy().as_ref());
     settings.locales_dir_path =
@@ -1007,6 +988,13 @@ pub(super) fn set_native_view_motion_hidden(
     _fade_in_seconds: f64,
 ) {
     set_native_view_visible(native_view, !hidden);
+}
+
+/// A child X window cannot be made see-through, and an unmapped one is one Chromium may stop
+/// drawing, so a page is never held out of sight until it paints here (CDXC:CefRuntime 2026-12-03
+/// in cef/shell/page_first_paint.rs).
+pub(super) fn set_native_view_paint_held(_native_view: *mut c_void, _held: bool) -> bool {
+    false
 }
 
 pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {

@@ -157,6 +157,23 @@ pub(crate) fn delayed_send(
     })
 }
 
+/// [`SessionRow::is_worker`] read off the session itself: a coordinator's thread (not a session
+/// linked to a lead, not a browser tab). The machine tabs count with it (`machines.rs`).
+pub(crate) fn session_is_worker(session: &PresentationSession) -> bool {
+    session.coordinator_project_id.is_some()
+        && session.coordinator_session_id.is_some()
+        && session_kind(&session.kind) != "browser"
+}
+
+/// [`SessionRow::needs_user_only`]: an approval (its own or a side chat's), or a red dot that
+/// alerts the user (`blocked_alerts`, `stuck_alerts`).
+pub(crate) fn needs_user_only(session: &PresentationSession, side_chat_approval: bool) -> bool {
+    session.awaiting_approval
+        || side_chat_approval
+        || crate::alert_rule::blocked_alerts(session)
+        || crate::alert_rule::stuck_alerts(session)
+}
+
 /// A daemon session as a sidebar row.
 /// The row draws the red failed dot ([`SessionRow::has_failed`]), read off the session itself: a
 /// failed model change or send, blocked, a program error it has not been seen past, or stuck. The
@@ -365,6 +382,7 @@ pub(crate) fn session_row(
         awaiting_answer: session.awaiting_answer || side_chats.awaiting_answer,
         awaiting_approval: session.awaiting_approval || side_chats.approval,
         stuck,
+        needs_user_only: needs_user_only(session, side_chats.approval),
         quota_resets_at: session.quota_resets_at.clone(),
         quota_wait_state: session.quota_wait_state.clone(),
         attention_kind: session
@@ -444,6 +462,7 @@ pub(crate) fn session_row(
         is_coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
         is_main_coordinator: session.is_main_coordinator
             && session.coordinator_role.as_deref() == Some("coordinator"),
+        started_by_coordinator: session.started_by_coordinator,
         coordinator_parent: match (
             session.coordinator_project_id.as_deref(),
             session.coordinator_session_id.as_deref(),

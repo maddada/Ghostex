@@ -144,7 +144,7 @@ fn ask_head_led(
         .children(trailing)
 }
 
-/// The head of an answered card that folds to one line: `ask_head` in the 44px row, led by the
+/// The head of an answered card that folds to one line: `ask_head` in the one-line row, led by the
 /// question-bubble tile in the shared title type (`SINGLE_LINE_CARD`, cards.rs).
 pub(super) fn single_line_ask_head(
     title: String,
@@ -439,16 +439,20 @@ impl NativeChatView {
     ) -> AnyElement {
         let shape = &*SINGLE_LINE_CARD;
         let shell = shape.shell(div(), p);
-        self.ask_card_in(
-            shell,
-            shape.padding_x,
-            head,
-            body,
-            Vec::new(),
-            motion,
-            None,
-            p,
-        )
+        let s = p.scale;
+        // Opened, the body sits indented under the head with the hairline on its left
+        // (`SingleLineCard::open_body`), so it carries its own padding.
+        let body = body.map(|body| {
+            shape
+                .open_body(div().min_w_0(), p)
+                .pl(px(12.0 * s))
+                .pr(px(shape.padding_x * s))
+                .pt(px(4.0 * s))
+                .pb(px(8.0 * s))
+                .child(body)
+                .into_any_element()
+        });
+        self.ask_card_in(shell, 0.0, head, body, Vec::new(), motion, None, p)
     }
 
     #[allow(clippy::too_many_arguments)]

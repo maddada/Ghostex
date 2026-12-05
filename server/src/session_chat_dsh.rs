@@ -141,13 +141,23 @@ fn is_compressed(path: &Path) -> bool {
 /// frame per batch and a write can be cut off mid-frame, so decoding stops at the first frame that
 /// does not decode and keeps what came before it; `max_frames` reads only the leading frames.
 fn decode_frames(bytes: &[u8], max_frames: Option<usize>) -> Vec<u8> {
+    decode_frames_up_to(bytes, max_frames, usize::MAX).unwrap_or_default()
+}
+
+/// `decode_frames`, or None once the decoded bytes would pass `max_output`.
+fn decode_frames_up_to(
+    bytes: &[u8],
+    max_frames: Option<usize>,
+    max_output: usize,
+) -> Option<Vec<u8>> {
     let mut input = bytes;
     let mut output = Vec::new();
     let mut frames = 0;
     while !input.is_empty() && max_frames.is_none_or(|max| frames < max) {
         let mut frame = Vec::new();
+        let room = max_output.saturating_sub(output.len()).saturating_add(1) as u64;
         let decoded = match StreamingDecoder::new(&mut input) {
-            Ok(mut decoder) => decoder.read_to_end(&mut frame).map(|_| true),
+            Ok(decoder) => decoder.take(room).read_to_end(&mut frame).map(|_| true),
             Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame {
                 length,
                 ..
@@ -160,6 +170,9 @@ fn decode_frames(bytes: &[u8], max_frames: Option<usize>) -> Vec<u8> {
         };
         match decoded {
             Ok(true) => {
+                if output.len().saturating_add(frame.len()) > max_output {
+                    return None;
+                }
                 output.extend_from_slice(&frame);
                 frames += 1;
             }
@@ -167,7 +180,7 @@ fn decode_frames(bytes: &[u8], max_frames: Option<usize>) -> Vec<u8> {
             Err(_) => break,
         }
     }
-    output
+    Some(output)
 }
 
 /// The log's complete lines: a torn last line (a write in progress) is left for the next read.
@@ -177,6 +190,30 @@ fn complete_lines(bytes: &[u8]) -> String {
         .rposition(|byte| *byte == b'\n')
         .map_or(0, |index| index + 1);
     String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
+/// A session log's complete lines, or None when the file is bigger than `max_file` bytes or
+/// decodes to more than `max_decoded` (Usage reads every log on the computer, so it bounds them).
+pub(crate) fn read_dsh_log_bounded(
+    path: &Path,
+    max_file: u64,
+    max_decoded: usize,
+) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > max_file {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    if is_compressed(path) {
+        Some(complete_lines(&decode_frames_up_to(
+            &bytes,
+            None,
+            max_decoded,
+        )?))
+    } else {
+        (bytes.len() <= max_decoded).then(|| complete_lines(&bytes))
+    }
 }
 
 pub(crate) fn read_dsh_log(path: &Path) -> Option<String> {

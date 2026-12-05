@@ -50,11 +50,16 @@ pub(crate) fn parse_relay_path(path: &str) -> Option<(&str, &str)> {
 /// `/api/sendCoordinatorThreadNote` names the thread sending the note by its ids, which only the
 /// gxserver of the computer it runs on vouches for (server/coordinator_remote_note.rs), so it is
 /// never relayed either.
+/// `/api/readRemoteThreadWait` hands back a thread's card (its question, screen notice and the
+/// saved account names it offers) and makes the other computer watch that thread's screen; only
+/// the coordinator's own gxserver reads it, for the coordinator's chat
+/// (server/coordinator_remote_runtime.rs), so an agent here never may.
 pub(crate) fn relay_forwards(forwarded: &str) -> bool {
     !forwarded.starts_with(RELAY_ROUTE_PREFIX)
         && forwarded != crate::gbots::GBOTS_REMOTE_ENDPOINT
         && forwarded != crate::settings_sync::EXCHANGE_ENDPOINT
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
+        && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
         && super::scope::is_peer_allowed(forwarded)
 }
 
@@ -376,6 +381,7 @@ pub(crate) async fn relay(
     // The mark rides in a header only this relay sets, so an older sender's body can't pass it.
     let user_send = crate::session_chat_send::sender_mark::MESSAGE_ROUTES.contains(&forwarded)
         && crate::session_chat_send::sender_mark::is_users_caller(caller);
+    let user_header = relayed_user_header(forwarded, caller, user_send);
     let protocol = header_text(&headers, GXSERVER_PROTOCOL_HEADER);
     let content_type = header_text(&headers, header::CONTENT_TYPE.as_str());
     let url = format!("{}{forwarded}", computer.base_url);
@@ -411,7 +417,7 @@ pub(crate) async fn relay(
             protocol.as_deref(),
             content_type.as_deref(),
             &call.request_id,
-            user_send,
+            user_header,
             bytes.to_vec(),
         );
         let failure = call.finish_forward(&blocking_name, &result);
@@ -565,6 +571,22 @@ pub(crate) fn access_off_message(computer: &super::ConnectedComputer) -> String 
     }
 }
 
+/// The header that tells the other computer one of the user's own callers here sent `forwarded`,
+/// if any: a message's `userSend` mark (`user_send`), or a built-in extension switch the user
+/// flips there (CDXC:Extensions 2026-12-03 in machine_extensions.rs). Only this relay sets either.
+pub(crate) fn relayed_user_header(
+    forwarded: &str,
+    caller: &Principal,
+    user_send: bool,
+) -> Option<&'static str> {
+    if user_send {
+        return Some(crate::session_chat_send::sender_mark::RELAYED_USER_SEND_HEADER);
+    }
+    (forwarded == crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT
+        && crate::machine_extensions::may_switch(caller))
+    .then_some(crate::machine_extensions::RELAYED_FROM_USER_HEADER)
+}
+
 fn forward(
     method: &Method,
     url: &str,
@@ -572,7 +594,7 @@ fn forward(
     protocol: Option<&str>,
     content_type: Option<&str>,
     request_id: &str,
-    user_send: bool,
+    user_header: Option<&'static str>,
     body: Vec<u8>,
 ) -> Result<(u16, Option<String>, Vec<u8>), ureq::Error> {
     let agent = crate::http_agent::answering_agent();
@@ -599,11 +621,8 @@ fn forward(
         if let Some(protocol) = protocol {
             request = request.header(GXSERVER_PROTOCOL_HEADER, protocol);
         }
-        if user_send {
-            request = request.header(
-                crate::session_chat_send::sender_mark::RELAYED_USER_SEND_HEADER,
-                "1",
-            );
+        if let Some(header) = user_header {
+            request = request.header(header, "1");
         }
         // Long polls (`read-session-chat --wait-ms`) wait on the other computer, so the relay
         // leaves the time limit to the CLI that asked.

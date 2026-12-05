@@ -158,6 +158,13 @@ pub(crate) enum BeadsRequest {
         issue: Value,
     },
     InstallBeads,
+    /// The update hint's button: check for or install the Ghostex update on the computer that owns
+    /// the project (`op` for `handle_remote_app_update_command`, desktop only).
+    #[cfg(not(ghostex_web))]
+    UpdateComputer {
+        machine_id: String,
+        op: &'static str,
+    },
 }
 
 pub(crate) type BeadsHostFn = Rc<dyn Fn(BeadsRequest, &mut Window, &mut App)>;
@@ -202,6 +209,9 @@ pub(crate) struct BeadsView {
     pub(crate) tree: BeadsTreeModel,
     pub(crate) items: Vec<TreeItem>,
     pub(crate) list: ListState,
+    /// The details column's and the New bead form's scroll positions, for their scrollbars.
+    pub(crate) details_scroll: gpui::ScrollHandle,
+    pub(crate) create_scroll: gpui::ScrollHandle,
     pub(crate) search: Entity<InputState>,
     pub(crate) details: Option<Details>,
     pub(crate) create: Option<CreateForm>,
@@ -277,6 +287,8 @@ impl BeadsView {
             tree: BeadsTreeModel::default(),
             items: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            details_scroll: gpui::ScrollHandle::new(),
+            create_scroll: gpui::ScrollHandle::new(),
             search,
             details: None,
             create: None,

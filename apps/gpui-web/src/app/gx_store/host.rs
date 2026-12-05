@@ -264,6 +264,8 @@ impl GhostexGpuiApp {
             StreamEvent::Open => {
                 self.gx_store_subscribe(true);
                 self.gx_store_read_shared_settings(cx);
+                // The Language's file, once the page reaches gxserver (started once).
+                super::language_files::start(cx);
             }
             StreamEvent::Frame(text) => {
                 if text.contains(super::shared_settings_sync::SHARED_SETTINGS_CHANGED_FRAME) {

@@ -76,6 +76,8 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) app_notices: crate::app::notice_modal_host::AppNotices,
     /// The native dialog open over the page, under the desktop's field name so its modal files compile unchanged.
     pub(crate) native_app_modal: Option<crate::app::native_app_modal_lifecycle::NativeAppModal>,
+    /// The desktop's Settings window slot; a page never opens Settings, so it stays empty.
+    pub(crate) settings_window: Option<crate::app::native_app_modal_lifecycle::NativeAppModal>,
     /// The Git menu the header's Git button opens, as the desktop's titlebar holds it (`gx_store/git/hud.rs` writes it).
     pub(crate) titlebar_git_menu_state: Option<crate::app::model::GpuiTitlebarGitMenuState>,
     /// The Changes view (the desktop's `app/native_changes/`), drawn beside the chat while
@@ -169,6 +171,7 @@ impl GhostexGpuiApp {
             web_host: Default::default(),
             app_notices: Default::default(),
             native_app_modal: None,
+            settings_window: None,
             titlebar_git_menu_state: None,
             pending_export_transcript_reveal_path: None,
             new_thread_picker_agents: None,
@@ -276,6 +279,21 @@ impl GhostexGpuiApp {
             "nextChatPrompt" => view.update(cx, |view, cx| view.step_prompt_from_hotkey(false, cx)),
             _ => false,
         }
+    }
+
+    /// The desktop's `focused_chat_waiting_count` (focused_chat_hotkeys.rs, not linked here): how
+    /// many items the open chat's Session Inbox lists, for Quick Access's Questions and pages
+    /// group; zero while the work area shows the terminal.
+    pub(crate) fn focused_chat_waiting_count(&self, cx: &gpui::App) -> u32 {
+        if self.show_terminal {
+            return 0;
+        }
+        let Some(open) = self.open_session.as_ref() else {
+            return 0;
+        };
+        self.native_chats
+            .get(open)
+            .map_or(0, |(_, view)| view.read(cx).waiting_inbox_count())
     }
 
     /// The desktop's model picker hotkey; the chat's own model pill opens the picker here.

@@ -344,11 +344,18 @@ impl AgentsTab {
             icon: Some(ACP_ICON.to_string()),
         });
         let is_acp = icon == ACP_ICON;
-        type_options.extend(default_agents().iter().map(|agent| DropdownOption {
-            value: agent.icon.clone(),
-            label: agent.name.clone(),
-            icon: Some(agent.icon.clone()),
-        }));
+        // Not Cursor CLI, which is no longer offered for new chats (server/src/agents/retired.rs),
+        // unless this agent already works like it.
+        type_options.extend(
+            default_agents()
+                .iter()
+                .filter(|agent| agent.icon != "cursor-cli" || icon == "cursor-cli")
+                .map(|agent| DropdownOption {
+                    value: agent.icon.clone(),
+                    label: agent.name.clone(),
+                    icon: Some(agent.icon.clone()),
+                }),
+        );
         let type_select = self.dropdown(
             p,
             "agent-editor-type",

@@ -119,7 +119,7 @@ impl GpuiOnboardingWindow {
         );
         out.push(
             sub(s, 46.0, 214.0, 670.0, 16.0, false)
-                .child("Sessions run on the computer that holds them. Your phone and your other computers connect to it and see the same sidebar.")
+                .child(ghostex_i18n::tr("Sessions run on the computer that holds them. Your phone and your other computers connect to it and see the same sidebar."))
                 .into_any_element(),
         );
         // Alerts stay on without a switch here, so a computer that cannot show them says why
@@ -202,10 +202,18 @@ impl GpuiOnboardingWindow {
         out.push(
             abs(s, 46.0, 756.0, None, None)
                 .flex()
-                .child(sans(s, 15.5, 400.0, hex(0xaeb6c4)).child("Anytime later: "))
-                .child(sans(s, 15.5, 600.0, hex(0xeef1f7)).child("Ghostex menu → Connect a Phone"))
+                .child(
+                    sans(s, 15.5, 400.0, hex(0xaeb6c4)).child(ghostex_i18n::tr("Anytime later: ")),
+                )
+                .child(
+                    sans(s, 15.5, 600.0, hex(0xeef1f7))
+                        .child(ghostex_i18n::tr("Ghostex menu → Connect a Phone")),
+                )
                 .child(sans(s, 15.5, 400.0, hex(0xaeb6c4)).child(", or "))
-                .child(sans(s, 15.5, 600.0, hex(0xeef1f7)).child("Settings → Remote"))
+                .child(
+                    sans(s, 15.5, 600.0, hex(0xeef1f7))
+                        .child(ghostex_i18n::tr("Settings → Remote")),
+                )
                 .child(sans(s, 15.5, 400.0, hex(0xaeb6c4)).child("."))
                 .into_any_element(),
         );

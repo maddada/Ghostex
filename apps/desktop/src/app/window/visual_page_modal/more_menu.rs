@@ -31,7 +31,8 @@ use std::rc::Rc;
 const MENU_GAP: f32 = 6.0;
 const SUBMENU_GAP: f32 = 4.0;
 /// The answers an exported page gives are at most this long (gx-chat-core `page_import.rs`).
-const ANSWERS_MAX_BYTES: u64 = 256 * 1024;
+const ANSWERS_MAX_BYTES: u64 =
+    ghostex_gx_chat_core::questions::page_import::EXPORTED_MAX_BYTES as u64;
 
 #[derive(Clone, Copy)]
 enum MoreAction {
@@ -95,7 +96,7 @@ impl GpuiVisualPageModalWindow {
     /// knows the chat whose card opened it).
     fn reference_rows(&self) -> (bool, bool) {
         let copy = self.page_id.is_some();
-        (copy, copy && self.source_session.is_some())
+        (copy, copy && self.owner_chat.is_some())
     }
 
     /// The page's link for the chat box: `[<its title>](page:<id>)` (gx-chat-core
@@ -312,13 +313,9 @@ impl GpuiVisualPageModalWindow {
             // The page's pill at the end of the chat box of the chat that opened it; the window is
             // put aside so the chat box is in reach.
             MoreAction::ReferenceInChat => {
-                if let (Some(text), Some(session)) =
-                    (self.page_reference(), self.source_session.clone())
+                if let (Some(text), Some(owner)) = (self.page_reference(), self.owner_chat.clone())
                 {
-                    (self.host)(
-                        VisualPageModalCommand::ReferenceInChat { session, text },
-                        cx,
-                    );
+                    (self.host)(VisualPageModalCommand::ReferenceInChat { owner, text }, cx);
                     (self.host)(VisualPageModalCommand::Hide, cx);
                 }
             }

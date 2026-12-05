@@ -30,6 +30,12 @@ pub(super) struct SuggestionPopupSpec {
     pub(super) retry_height_px: f32,
     pub(super) retry_padding_inline_px: f32,
     pub(super) retry_radius_px: f32,
+    pub(super) detail_font_size_px: f32,
+    pub(super) detail_line_height_px: f32,
+    pub(super) two_line_gap_px: f32,
+    pub(super) note_font_size_px: f32,
+    pub(super) note_line_height_px: f32,
+    pub(super) note_padding_block_px: f32,
     pub(super) shadows: Vec<SuggestionShadow>,
 }
 
@@ -85,6 +91,22 @@ impl SuggestionPopupSpec {
         )
     }
 
+    /// A `#` pull request row: its number and title, then its branch, checks and reviews in the
+    /// smaller detail line (CDXC:SessionChat 2026-12-03 in gx-chat-core composer/pull_requests.rs).
+    pub(super) fn two_line_row_height(&self, scale: f32) -> Pixels {
+        px((self.row_padding_block_px * 2.0
+            + self.row_line_height_px
+            + self.two_line_gap_px
+            + self.detail_line_height_px)
+            * scale
+            + self.row_border_px * 2.0)
+    }
+
+    /// The note pinned under the `#` list, below its scrolling rows and above the card's border.
+    pub(super) fn note_height(&self, scale: f32) -> Pixels {
+        px((self.note_padding_block_px * 2.0 + self.note_line_height_px) * scale)
+    }
+
     /// The loading, empty or error row, which was a plain `div` in React and so has no outline.
     pub(super) fn status_height(&self, retry: bool, scale: f32) -> Pixels {
         let content = if retry {
@@ -113,11 +135,22 @@ pub(in crate::app::native_chat) fn suggestion_panel_height(
     } else {
         px(0.0)
     };
+    let row = if projection["kind"] == "pullRequest" {
+        spec.two_line_row_height(scale)
+    } else {
+        spec.row_height(scale)
+    };
+    // The `#` list's note sits outside the scrolling list, so the cap leaves it in view.
+    let note = if projection["note"].is_string() {
+        spec.note_height(scale) + px(spec.border_px)
+    } else {
+        px(0.0)
+    };
     let list = px(spec.list_padding_px * 2.0 * scale)
         + spec.heading_height(scale) * (1.0 + sections)
-        + spec.row_height(scale) * rows
+        + row * rows
         + status;
-    list.min(px(spec.list_max_height_px * scale)) + px(spec.border_px * 2.0)
+    list.min(px(spec.list_max_height_px * scale)) + note + px(spec.border_px * 2.0)
 }
 
 /// The top edge of the panels kept inside the composer's field above the card (task list,

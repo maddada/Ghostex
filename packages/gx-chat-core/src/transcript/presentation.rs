@@ -577,6 +577,32 @@ fn project_message_quoting(
                 }
                 Value::Object(card)
             }
+            // The run's time, "2:43 to 3:12 PM" for several, and each row's.
+            Value::Object(mut card)
+                if card.get("kind") == Some(&Value::String("autopilot-run".into())) =>
+            {
+                let label = |at: Option<i64>| {
+                    crate::transcript::message_time::message_time(at, context)["label"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                let last = card.get("lastAtMs").and_then(Value::as_i64);
+                let first = label(message.timestamp);
+                let time = match last {
+                    Some(last) if Some(last) != message.timestamp && label(Some(last)) != first => {
+                        format!("{first} to {}", label(Some(last)))
+                    }
+                    _ => first,
+                };
+                card.insert("time".to_string(), time.into());
+                if let Some(rows) = card.get_mut("rows").and_then(Value::as_array_mut) {
+                    for row in rows {
+                        row["time"] = label(row["atMs"].as_i64()).into();
+                    }
+                }
+                Value::Object(card)
+            }
             Value::Object(mut card)
                 if card.get("kind") == Some(&Value::String("advisor".into())) =>
             {

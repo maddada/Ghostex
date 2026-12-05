@@ -377,7 +377,7 @@ impl BoostsTab {
                     .py(px(14.0))
                     .child(static_note(
                         p,
-                        "None yet. Select words in a message or the chat box and choose Save as Boost, or press New Boost.",
+                        "None yet. Select words in one of your messages or the chat box and choose Save as Boost, or press New Boost.",
                         false,
                     ))
                     .into_any_element(),

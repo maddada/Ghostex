@@ -381,6 +381,14 @@ impl Render for GpuiTitlebarPopupWindow {
                 },
             ))
             .on_action(cx.listener(
+                |this, _: &crate::app::render::workarea_header::header_pins::CustomizeWorkareaHeaderButtons, window, cx| {
+                    this.close_from_popup_window(window, cx);
+                    this.update_main_window(cx, |app, main_window, cx| {
+                        app.open_gpui_settings_header_buttons(Some(main_window), cx);
+                    });
+                },
+            ))
+            .on_action(cx.listener(
                 |this, action: &crate::app::render::workarea_header::header_pins::PinWorkareaHeaderSlot, _window, cx| {
                     let Some(slot) =
                         crate::app::render::workarea_header::header_pins::HeaderSlot::from_key(&action.slot)

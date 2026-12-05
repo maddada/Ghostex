@@ -165,7 +165,7 @@ pub(crate) fn ignored_ports_field<V: SettingsPage>(
         div()
             .text_size(px(14.0))
             .text_color(hsla(p.muted))
-            .child("No ignored ports.")
+            .child(ghostex_i18n::tr("No ignored ports."))
             .into_any_element()
     } else {
         v_flex()

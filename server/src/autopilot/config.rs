@@ -21,8 +21,12 @@ const CONFIG_FILE: &str = "autopilot.json";
 pub const SWEEP_DEFAULT_SECS: u64 = 120;
 pub const SWEEP_MIN_SECS: u64 = 60;
 pub const SWEEP_MAX_SECS: u64 = 600;
-/// The waits a question may get before Autopilot picks its recommended choice, in minutes.
-pub const ANSWER_WAITS: [u64; 3] = [5, 10, 15];
+/// The waits a question may get before Autopilot picks its recommended choice, in minutes; 0 is
+/// Right away.
+///
+/// CDXC:Autopilot 2026-12-05 DECISION:
+/// User (Q522, round 2 Autopilot page, option C): add "Right away" to the question wait; the default stays 10 minutes. An older gxserver reads a saved 0 as 10 (`normalized`).
+pub const ANSWER_WAITS: [u64; 4] = [0, 5, 10, 15];
 /// The supervisor check-up's periods in minutes; 0 is Off.
 pub const CHECKUP_MINUTES: [u64; 5] = [0, 10, 20, 30, 60];
 pub const CHECKUP_DEFAULT_MINUTES: u64 = 10;

@@ -469,6 +469,10 @@ impl NativeChatView {
             }
             return;
         }
+        // The history window stays while Recent changes under it (recent_panel.rs).
+        if key == super::recent_panel::RECENT_HISTORY_KEY {
+            return;
+        }
         match self.dock_ask_row() {
             Some(row) if text(&row, "replied") == self.board.dock_modal_replied => {}
             // The Reply sent from the panel was taken: the reader did it, no toast.
@@ -696,6 +700,8 @@ impl NativeChatView {
     /// Closes the panel, back to the dock; the chat box takes the keyboard back.
     pub(super) fn close_dock_ask_modal(&mut self, cx: &mut Context<Self>) {
         let shown = self.board.dock_modal.take().is_some();
+        self.board.recent_search = None;
+        self.board.recent_back = false;
         self.board.dock_modal_closed = None;
         let Some(handle) = self.board.dock_modal_window.take() else {
             if shown {
@@ -864,12 +870,15 @@ impl NativeChatView {
         &mut self,
         p: &ChatAppearance,
         measured: Rc<Cell<(f32, f32, f32)>>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let key = self.board.dock_modal.clone()?;
         if let Some(prompt_id) = key.strip_prefix(super::queued_prompt_panel::QUEUED_PANEL_PREFIX) {
             return self.queued_prompt_panel(prompt_id, p, measured, cx);
+        }
+        if key == super::recent_panel::RECENT_HISTORY_KEY {
+            return self.recent_history_panel(p, measured, window, cx);
         }
         let row = self.dock_ask_row();
         let replied = row.as_ref().map(|row| text(row, "replied"));
@@ -883,6 +892,10 @@ impl NativeChatView {
             return None;
         }
         let row = row?;
+        // An answered row of the Recent drawer: its read-only view (recent_panel.rs).
+        if row["readOnly"].is_object() {
+            return self.recent_answer_panel(&row, p, measured, cx);
+        }
         let s = p.scale;
         let key = text(&row, "key");
         let (icon, color) = row_mark(&row, p);
@@ -1028,7 +1041,7 @@ impl NativeChatView {
         // drawn as live text here (CDXC:SessionChat 2026-11-29 in gx-chat-core
         // extras/dock_approvals.rs).
         let approval_command = (row["commandLines"] == true)
-            .then(|| self.approval_command_column(&format!("dock-ask:{key}"), &row, p, cx))
+            .then(|| self.approval_command_column(&format!("dock-ask:{key}"), &row, false, p, cx))
             .flatten();
         let has_approval_command = approval_command.is_some();
         if let Some(block) = approval_command {
@@ -1080,7 +1093,7 @@ impl NativeChatView {
         }
         // The approval's command is already above; its copy chip would show it twice.
         let command_strip = (!has_approval_command)
-            .then(|| self.needs_you_command_strip(&key, &row, false, p, cx))
+            .then(|| self.needs_you_command_strip(&key, &row, false, false, p, cx))
             .flatten();
         let has_command_strip = command_strip.is_some();
         if let Some(strip) = command_strip {

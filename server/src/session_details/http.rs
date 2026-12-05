@@ -94,7 +94,17 @@ pub(crate) async fn handle_read_session_details_http(
         }
         let state = state.clone();
         tokio::task::spawn_blocking(move || {
-            read_details(&state, &project_id, &session_id, mode, progressive)
+            let mut result = read_details(&state, &project_id, &session_id, mode, progressive)?;
+            // The Related card's earlier agents (session_handovers.rs `handed_over_from`).
+            if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+                result["handedOverFrom"] = json!(crate::session_handovers::handed_over_from(
+                    &db,
+                    state.metadata.server_id.as_str(),
+                    &project_id,
+                    &session_id,
+                ));
+            }
+            Ok(result)
         })
         .await
         .map_err(|error| failure("internalError", error.to_string()))?

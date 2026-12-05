@@ -163,6 +163,8 @@ pub enum BrowserPageMetadataEvent {
     TitleChanged(String),
     /// A page context-menu copy (link/image address, or the image itself).
     CopyToClipboard(gpui::ClipboardItem),
+    /// A page context-menu copy that could not be made, in the words the user sees.
+    CopyFailed(&'static str),
     /// A right-click on the page, shown in Ghostex's own menu instead of CEF's.
     ContextMenuRequested(BrowserPageContextMenu),
 }
