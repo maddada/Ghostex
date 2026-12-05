@@ -423,12 +423,15 @@ pub(crate) fn nest_threads(
     // status, and the red dot while a worker under it waits on the user alone; a worker's own dot
     // never (CDXC:Coordinators 2026-12-04 in view.rs `SessionRow::is_worker`). No red dot while a
     // worker waits for approval: the crew badge is red then and says it already (`tally_threads`).
+    // A coordinator draws the yellow dot while a worker under it works and none waits on the user
+    // (`SessionRow::crew_working_dot`).
     let team_status: HashMap<usize, FoldedStatus> = (0..sessions.len())
         .filter(|index| children.contains_key(index))
         .map(|index| {
             let mut status = FoldedStatus::default();
             let mut linked = false;
             let mut workers_need_you = false;
+            let mut workers_working = false;
             let mut badge_is_red = false;
             let mut stack: Vec<usize> = children
                 .get(&index)
@@ -441,6 +444,7 @@ pub(crate) fn nest_threads(
                 if row.thread_state.as_deref() != Some("done") {
                     if row.is_worker() {
                         workers_need_you |= row.needs_user_only;
+                        workers_working |= row.worker_is_working();
                         badge_is_red |= row.awaiting_approval;
                     } else {
                         status.add(row);
@@ -451,6 +455,11 @@ pub(crate) fn nest_threads(
             }
             if linked {
                 status.add(&sessions[index].row);
+            } else if let Some(dot) = sessions[index]
+                .row
+                .crew_working_dot(workers_working, workers_need_you)
+            {
+                status = dot;
             }
             status.approval |= workers_need_you && !badge_is_red;
             (index, status)
@@ -623,19 +632,20 @@ mod tests {
                 .unwrap()
                 .nesting
         };
+        // A worker working: the yellow dot on its coordinator, folded or open (2026-12-05).
+        let yellow = FoldedStatus {
+            working: true,
+            ..FoldedStatus::default()
+        };
         let folded = nest(sessions(), &["lead"]);
-        assert_eq!(
-            by_id(&folded, "lead").folded_status,
-            FoldedStatus::default()
-        );
+        assert_eq!(by_id(&folded, "lead").folded_status, yellow);
         assert!(folded
             .iter()
             .filter(|session| session.nesting.depth > 0)
             .all(|session| session.nesting.folded));
         let open = nest(sessions(), &[]);
-        assert!(open
-            .iter()
-            .all(|session| !session.nesting.team_status.any()));
+        assert_eq!(by_id(&open, "lead").team_status, yellow);
+        assert!(!by_id(&open, "done").team_status.any());
 
         // A worker blocked on the user alone (a sign-in, used-up accounts): the red dot on every
         // coordinator above it, folded or open.
