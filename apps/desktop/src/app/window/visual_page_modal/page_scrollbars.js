@@ -3,13 +3,15 @@
 // scrollbar colour (packages/components/ui/scrollbar-theme.css), with no track and no arrow buttons,
 // 6px wide in a 12px grab column and 8px under the pointer.
 //
-// The page's own scroller gets a thumb drawn over the page, shown while the pointer is over the
-// page, because a scrollbar that takes room leaves a strip of the page's background colour beside
-// the window's glass picture (the kit paints the picture with `background-attachment: fixed`,
-// which stops short of the scrollbar). Boxes inside the page that scroll get the same thumb from
-// `::-webkit-scrollbar` rules, always shown: Chromium does not repaint a box's scrollbar when only
-// the box's hover changes, so a thumb shown on `:hover` stayed hidden. `<body>` gets no rules:
-// Chromium takes the window's scrollbar style from `<body>` whenever body has one.
+// The page's own scroller (the window, or `<body>` when `<html>` clips and body scrolls) gets a
+// thumb drawn over the page, shown while the pointer is over the page, because a scrollbar that
+// takes room leaves a strip of the page's background colour beside the window's glass picture
+// (the kit paints the picture with `background-attachment: fixed`, which stops short of the
+// scrollbar). Both get a zero-width scrollbar: Chromium takes the window's scrollbar style from
+// `<body>` whenever body has one, so body's must match the root's. Boxes inside the page that
+// scroll get the same thumb from `::-webkit-scrollbar` rules, always shown: Chromium does not
+// repaint a box's scrollbar when only the box's hover changes, so a thumb shown on `:hover`
+// stayed hidden.
 //
 // A page that styles its own scrollbars keeps them: the rules sit in a cascade layer, which any
 // rule the page writes wins over, `scrollbar-width` or `scrollbar-color` on an element turns the
@@ -35,7 +37,7 @@
     :root[data-gx-theme='light'] { --gx-page-scrollbar-thumb: ${LIGHT}; }
     @media (prefers-color-scheme: light) { :root:not([data-gx-theme]) { --gx-page-scrollbar-thumb: ${LIGHT}; } }
     :not(body)::-webkit-scrollbar { width: ${COLUMN}px; height: ${COLUMN}px; background: transparent; }
-    :root::-webkit-scrollbar { width: 0; height: 0; }
+    :root::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
     :not(body)::-webkit-scrollbar-track, :not(body)::-webkit-scrollbar-track-piece, :not(body)::-webkit-scrollbar-corner { background: transparent; }
     :not(body)::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
     :not(body)::-webkit-scrollbar-thumb { min-width: ${MIN_LENGTH}px; min-height: ${MIN_LENGTH}px; border: ${(COLUMN - THUMB) / 2}px solid transparent; border-radius: 999px; background: var(--gx-page-scrollbar-thumb) padding-box; }
@@ -58,10 +60,10 @@
       touch-action: none; }
     .thumb.shown { opacity: 1; pointer-events: auto; }
     .thumb::before { content: ''; position: absolute; border-radius: 999px; background: var(--thumb); }
-    .y { right: 0; width: ${COLUMN}px; }
+    .y { width: ${COLUMN}px; }
     .y::before { top: 0; bottom: 0; right: ${(COLUMN - THUMB) / 2}px; width: ${THUMB}px; }
     .y:hover::before, .y.dragging::before { right: ${(COLUMN - THUMB_HOVER) / 2}px; width: ${THUMB_HOVER}px; }
-    .x { bottom: 0; height: ${COLUMN}px; }
+    .x { height: ${COLUMN}px; }
     .x::before { left: 0; right: 0; bottom: ${(COLUMN - THUMB) / 2}px; height: ${THUMB}px; }
     .x:hover::before, .x.dragging::before { bottom: ${(COLUMN - THUMB_HOVER) / 2}px; height: ${THUMB_HOVER}px; }
   `;
@@ -79,29 +81,31 @@
       const thumb = document.createElement('div');
       thumb.className = 'thumb ' + (vertical ? 'y' : 'x');
       root.append(thumb);
-      const scroller = () => document.scrollingElement || html;
-      // The page's size and how far it scrolls on this axis.
-      const measure = () => {
-        const s = scroller();
-        const view = vertical ? html.clientHeight : html.clientWidth;
-        const total = vertical ? s.scrollHeight : s.scrollWidth;
-        const track = view - 2 * END_GAP;
+      // The page's size and how far it scrolls on this axis; the thumb runs along the part of the
+      // scroller's box that is on screen.
+      const measure = (f) => {
+        const view = vertical ? f.viewHeight : f.viewWidth;
+        const total = vertical ? f.el.scrollHeight : f.el.scrollWidth;
+        const track = (vertical ? f.height : f.width) - 2 * END_GAP;
         const length = Math.max(MIN_LENGTH, Math.round((track * view) / Math.max(total, 1)));
         return { view, total, track, length, range: Math.max(total - view, 0) };
       };
       const place = () => {
-        const m = measure();
-        if (m.range <= 1 || !allowed(vertical)) {
+        const f = scrollerBox(vertical);
+        const m = measure(f);
+        if (m.range <= 1 || !allowed(vertical, f)) {
           thumb.classList.remove('shown');
           return;
         }
-        const position = vertical ? scroller().scrollTop : scroller().scrollLeft;
+        const position = vertical ? f.el.scrollTop : f.el.scrollLeft;
         const offset = END_GAP + Math.round(((m.track - m.length) * Math.min(position, m.range)) / m.range);
         if (vertical) {
-          thumb.style.top = offset + 'px';
+          thumb.style.left = f.left + f.width - COLUMN + 'px';
+          thumb.style.top = f.top + offset + 'px';
           thumb.style.height = m.length + 'px';
         } else {
-          thumb.style.left = offset + 'px';
+          thumb.style.top = f.top + f.height - COLUMN + 'px';
+          thumb.style.left = f.left + offset + 'px';
           thumb.style.width = m.length + 'px';
         }
         thumb.classList.toggle('shown', inside || dragging === thumb);
@@ -111,14 +115,15 @@
         event.preventDefault();
         event.stopPropagation();
         thumb.setPointerCapture(event.pointerId);
-        const m = measure();
-        const s = scroller();
+        const f = scrollerBox(vertical);
+        const m = measure(f);
         dragging = thumb;
         thumb.classList.add('dragging');
         thumb.drag = {
           id: event.pointerId,
+          el: f.el,
           from: vertical ? event.clientY : event.clientX,
-          at: vertical ? s.scrollTop : s.scrollLeft,
+          at: vertical ? f.el.scrollTop : f.el.scrollLeft,
           ratio: m.range / Math.max(m.track - m.length, 1),
         };
       });
@@ -127,7 +132,7 @@
         if (!drag || drag.id !== event.pointerId) return;
         const moved = (vertical ? event.clientY : event.clientX) - drag.from;
         const to = drag.at + moved * drag.ratio;
-        scrollTo(vertical ? { top: to, behavior: 'instant' } : { left: to, behavior: 'instant' });
+        drag.el.scrollTo(vertical ? { top: to, behavior: 'instant' } : { left: to, behavior: 'instant' });
       });
       const release = (event) => {
         if (!thumb.drag || thumb.drag.id !== event.pointerId) return;
@@ -141,9 +146,43 @@
       return place;
     };
 
+    // What scrolls the page on this axis: `<body>` when `<html>` clips and body scrolls itself
+    // (html{overflow:hidden} with body{overflow:auto}), otherwise the window.
+    const scrollerBox = (vertical) => {
+      const body = document.body;
+      const key = vertical ? 'overflowY' : 'overflowX';
+      if (body && document.scrollingElement !== body && getComputedStyle(html)[key] !== 'visible') {
+        const used = getComputedStyle(body)[key];
+        const range = vertical ? body.scrollHeight - body.clientHeight : body.scrollWidth - body.clientWidth;
+        if ((used === 'auto' || used === 'scroll') && range > 1) {
+          // `<html>` clips body, so only the part of body inside the window is on screen.
+          const box = body.getBoundingClientRect();
+          const x = box.left + body.clientLeft;
+          const y = box.top + body.clientTop;
+          const left = Math.max(x, 0);
+          const top = Math.max(y, 0);
+          const right = Math.min(x + body.clientWidth, innerWidth);
+          const bottom = Math.min(y + body.clientHeight, innerHeight);
+          return { el: body, body: true, left, top, width: right - left, height: bottom - top, viewWidth: body.clientWidth, viewHeight: body.clientHeight };
+        }
+      }
+      const width = html.clientWidth;
+      const height = html.clientHeight;
+      return { el: document.scrollingElement || html, body: false, left: 0, top: 0, width, height, viewWidth: width, viewHeight: height };
+    };
+
     // The page draws its own scrollbar: it set the standard properties, or a scrollbar of its own
     // takes room beside the page.
-    const allowed = (vertical) => {
+    const allowed = (vertical, f) => {
+      if (f.body) {
+        const body = document.body;
+        const style = getComputedStyle(body);
+        if (style.scrollbarWidth !== 'auto' || style.scrollbarColor !== 'auto') return false;
+        const room = vertical
+          ? body.offsetWidth - body.clientWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
+          : body.offsetHeight - body.clientHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
+        return room < 1;
+      }
       const style = getComputedStyle(html);
       if (style.scrollbarWidth !== 'auto' || style.scrollbarColor !== 'auto') return false;
       const room = vertical ? innerWidth - html.clientWidth : innerHeight - html.clientHeight;
@@ -168,7 +207,8 @@
       });
     };
 
-    addEventListener('scroll', refresh, { passive: true });
+    // Capture: a scrolling `<body>` fires its scroll events on body, which do not bubble.
+    addEventListener('scroll', refresh, { capture: true, passive: true });
     addEventListener('resize', refresh);
     document.addEventListener('pointerover', () => {
       if (!inside) {
@@ -184,8 +224,21 @@
     }, true);
     const sizes = new ResizeObserver(refresh);
     sizes.observe(html);
-    if (document.body) sizes.observe(document.body);
+    // A `<body>` that scrolls keeps its size while its content grows, so its children are watched too.
+    const watchBody = () => {
+      const body = document.body;
+      if (!body) return;
+      sizes.observe(body);
+      for (const child of body.children) sizes.observe(child);
+    };
+    watchBody();
     new MutationObserver(refresh).observe(html, { attributes: true, attributeFilter: ['data-gx-theme', 'class', 'style'] });
+    if (document.body) {
+      new MutationObserver(() => {
+        watchBody();
+        refresh();
+      }).observe(document.body, { childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+    }
     html.append(host);
     refresh();
   };
