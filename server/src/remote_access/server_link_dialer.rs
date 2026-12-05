@@ -1,4 +1,4 @@
-//! Server links, the dialing side (GitHub #674; the decision is CDXC:ServerLinks 2026-11-19 in
+//! Server links, the dialing side (GitHub #674; the decision is CDXC:ServerLinks 2026-12-05 in
 //! server_links.rs): this gxserver keeps an Easy Connect tunnel to each computer it linked with,
 //! asks it for its agents' grant every minute (signed with this computer's pairing device key),
 //! registers it as a connected computer, and, after `ghostex computers add` here, asks it to pair
@@ -427,6 +427,10 @@ fn poll_pairing(state: &AppState, link: &OutgoingLink) {
 }
 
 fn end(paths: &GxserverPaths, link: &OutgoingLink, why: &str) {
+    // An owner's approval held for this link's way back goes with it (server_link_back.rs).
+    if let Some(server_id) = &link.server_id {
+        super::server_link_back::forget(server_id);
+    }
     let address = link.address.clone();
     links::update(paths, |file| {
         if let Some(saved) = file.outgoing.iter_mut().find(|l| l.address == address) {
@@ -757,9 +761,11 @@ pub fn forget_link(paths: &GxserverPaths, link: &OutgoingLink, tell: bool) -> bo
     told
 }
 
-/// A link that ends (or starts again) waits on no timer of the one before it.
+/// A link that ends (or starts again) waits on no timer of the one before it, and an owner's
+/// approval held for its way back goes with it (review of #1258, finding 1).
 fn forget_retry_timers(server_id: Option<&str>) {
     if let Some(server_id) = server_id {
+        super::server_link_back::forget(server_id);
         connect_back_tries()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

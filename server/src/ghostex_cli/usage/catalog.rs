@@ -259,7 +259,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "computers add <code> | remove <name> [--force] | access <name> on|off",
-            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer, so a computer with no owner yet can't approve one (add says so at once and points to Connect a Computer); remove ends it on both, and leaves a link that still waits for your approval alone unless --force; run it in your own terminal, not in a Ghostex session",
+            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer (one Approve links both ways when the app you approve in owns both), so a computer with no owner yet can't approve one (add says so at once and points to Connect a Computer); remove ends it on both, and leaves a link that still waits for your approval alone unless --force; run it in your own terminal, not in a Ghostex session",
         ),
         format_help_command(
             "autopilot [status|on|off|log [--last n]|project <id> on|off|session <project-id> <session-id> on|off|read-only-plan on|off] [--json]",

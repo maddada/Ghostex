@@ -1516,7 +1516,7 @@ fn log_read_when_changed(state: &AppState, caller: &Principal, id: &str, answer:
 }
 
 /// How a click that approved is named in the security log: what kind of device it came from.
-fn approved_on(caller: &Principal) -> String {
+pub(crate) fn approved_on(caller: &Principal) -> String {
     match caller {
         Principal::Owner { .. } => "Approved in the Ghostex app (its owner session)".to_string(),
         Principal::Device { .. } => "Approved on a paired phone".to_string(),
