@@ -99,9 +99,9 @@ pub fn spawn(
             }
             drop(cap);
             let _ = encode.join();
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             let display_request = hub.display_req.lock().take();
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if let Some(request) = display_request {
                 // A resize for the old monitor must not be applied to the new one.
                 hub.resize_req.lock().take();
@@ -127,6 +127,31 @@ pub fn spawn(
         })
         .unwrap();
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn switch_display(
+    request: crate::linux::DisplayRequest,
+    cfg: &VideoConfig,
+    hub: &Arc<Hub>,
+    _screen: &mut Option<crate::screen::Screen>,
+) -> Result<Pipeline, String> {
+    let previous = crate::linux::current_display_id();
+    let open = |id| {
+        crate::linux::select_display(id)?;
+        build(cfg, hub)
+    };
+    let attempt = request
+        .ready
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(|e| e.to_string())
+        .and_then(|_| open(request.id));
+    let pipeline = attempt.or_else(|e| {
+        log::warn!("display switch: {e}; restoring the previous display");
+        open(previous)
+    })?;
+    *hub.input.lock() = Some(request.sender);
+    Ok(pipeline)
 }
 
 #[cfg(target_os = "macos")]
@@ -226,6 +251,15 @@ fn build(cfg: &VideoConfig, hub: &Arc<Hub>) -> Result<Pipeline, String> {
         .name("encode".into())
         .spawn(move || encode_loop(stripes, job_rx, ret_tx, hub2, crf, po_crf))
         .unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let mut extra = hub.hello_extra.lock();
+        if let Some(info) = crate::linux::display_info() {
+            extra.insert("displays".into(), info);
+        } else {
+            extra.remove("displays");
+        }
+    }
     #[cfg(target_os = "macos")]
     {
         let resizing = hub.resize_max.lock().is_some();
@@ -554,7 +588,7 @@ fn capture_loop(
     let debug_marker = std::env::var("VOXL_DEBUG_MARKER").is_ok();
 
     loop {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if hub.display_req.lock().is_some() {
             return Ok(());
         }

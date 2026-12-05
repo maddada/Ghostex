@@ -155,6 +155,11 @@ pub(crate) async fn start(
     if let Some(max_pixels) = options.max_pixels {
         command.arg(format!("--max-capture-pixels={max_pixels}"));
     }
+    #[cfg(target_os = "linux")]
+    {
+        let token_path = paths.app_state_dir.join("remote-screen-portal-token");
+        command.arg(format!("--portal-token-file={}", token_path.display()));
+    }
     let mut child = command.spawn().map_err(|error| {
         StartError::Failed(format!("Could not start {}: {error}", binary.display()))
     })?;

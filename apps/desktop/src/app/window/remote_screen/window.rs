@@ -15,6 +15,9 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+#[cfg(target_os = "linux")]
+use super::native_viewer::NativeRemoteScreenViewer;
+#[cfg(not(target_os = "linux"))]
 use super::web_view::RemoteScreenWebView;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{
@@ -96,12 +99,18 @@ impl ScreenServer {
 }
 
 struct RemoteScreenWindowRoot {
+    #[cfg(not(target_os = "linux"))]
     web_view: Option<RemoteScreenWebView>,
+    #[cfg(target_os = "linux")]
+    native_viewer: Option<gpui::Entity<NativeRemoteScreenViewer>>,
     error: Option<String>,
 }
 
 impl Render for RemoteScreenWindowRoot {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "linux")]
+        let _ = window;
+        #[cfg(not(target_os = "linux"))]
         if let Some(web_view) = &self.web_view {
             web_view.place(Bounds {
                 origin: point(px(0.0), px(0.0)),
@@ -116,7 +125,13 @@ impl Render for RemoteScreenWindowRoot {
                 .justify_center()
                 .text_color(rgb(0xd0d0d0))
                 .child(error.clone()),
-            None => root,
+            None => {
+                #[cfg(target_os = "linux")]
+                if let Some(viewer) = &self.native_viewer {
+                    return root.child(viewer.clone());
+                }
+                root
+            }
         }
     }
 }
@@ -130,7 +145,11 @@ impl GhostexGpuiApp {
         viewer_url: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if !RemoteScreenWebView::SUPPORTED {
+        #[cfg(not(target_os = "linux"))]
+        let supported = RemoteScreenWebView::SUPPORTED;
+        #[cfg(target_os = "linux")]
+        let supported = true;
+        if !supported {
             return Err(
                 "The remote screen window is not available on this platform yet.".to_string(),
             );
@@ -194,17 +213,27 @@ fn open_window(
     };
     let opened = cx.open_window(options, move |window, cx| {
         window.set_window_title(&title);
-        let (web_view, error) = match &address {
+        #[cfg(not(target_os = "linux"))]
+        let (web_view, error, streaming) = match &address {
             Ok(url) => match RemoteScreenWebView::new(window, url) {
-                Ok(web_view) => (Some(web_view), None),
+                Ok(web_view) => (Some(web_view), None, true),
                 Err(error) => (
                     None,
                     Some(format!("The screen could not be shown: {error}")),
+                    true,
                 ),
             },
-            Err(error) => (None, Some(error.clone())),
+            Err(error) => (None, Some(error.clone()), false),
         };
-        let streaming = web_view.is_some() || address.is_ok();
+        #[cfg(target_os = "linux")]
+        let (native_viewer, error, streaming) = match &address {
+            Ok(url) => {
+                let url = url.clone();
+                let viewer = cx.new(|cx| NativeRemoteScreenViewer::new(url, window, cx));
+                (Some(viewer), None, true)
+            }
+            Err(error) => (None, Some(error.clone()), false),
+        };
         // The window's own close ends the stream on that computer, off the main thread.
         window.on_window_should_close(cx, move |_, cx| {
             if streaming {
@@ -215,7 +244,13 @@ fn open_window(
             }
             true
         });
-        cx.new(|_| RemoteScreenWindowRoot { web_view, error })
+        cx.new(|_| RemoteScreenWindowRoot {
+            #[cfg(not(target_os = "linux"))]
+            web_view,
+            #[cfg(target_os = "linux")]
+            native_viewer,
+            error,
+        })
     });
     if let Err(error) = opened {
         log::warn!("remote screen window did not open: {error}");
