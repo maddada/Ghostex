@@ -459,6 +459,12 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         "sessionSettlement": true,
         "sessionSnooze": true,
         /*
+        CDXC:Sidebar 2026-12-05 DECISION:
+        User (Q507, "A, hide"): the phone offers the Project sidebar's Session order (`projectSessionOrder`) only for a computer that can take it, and otherwise keeps recent activity and says what to update. `projectSessionOrder` promises this computer orders its Project sidebar by that setting and syncs it (Sidebar organization sync); a phone ignores a flag it does not know.
+        SEE-ALSO: apps/mobile/app/src/settingsSync/sidebarOrganization.ts (`takesProjectSessionOrder`).
+        */
+        "projectSessionOrder": true,
+        /*
         CDXC:Spaces 2026-08-27:
         `spaces` promises `/api/readSidebarSpaces` and `/api/updateSidebarSpaces`
         exist on this machine, so a client can render this daemon's Space row and

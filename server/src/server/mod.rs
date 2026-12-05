@@ -171,6 +171,7 @@ mod memory_guard_runtime;
 mod network_status_runtime;
 mod open_conversation_http;
 mod peer_http;
+mod phone_link_log;
 pub mod presentation_delta;
 mod previous_session_restore_http;
 mod project_docs_http;

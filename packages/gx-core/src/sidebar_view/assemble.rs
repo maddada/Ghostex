@@ -356,7 +356,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
                     if !session_ids.insert(session.row.sidebar_session_id.as_str()) {
                         continue;
                     }
-                    counts.count(session.row.tile_status());
+                    counts.count(session.row.counted_tile_status());
                 }
             }
             // The Hermes button is the selected slot while Bots is showing.
@@ -682,7 +682,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             .iter()
             .filter(|session| !session.row.is_borrowed_thread())
         {
-            machine_summary.count(session.row.tile_status());
+            machine_summary.count(session.row.counted_tile_status());
         }
     }
     // The selected machine's tab draws the counts of the list just built; every other tab draws the

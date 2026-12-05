@@ -1243,6 +1243,22 @@ its agent stops. The session you have open, and a working session with an
 unanswered question (pink), stay in Sessions. Pinned, draft, parked and snoozed
 sessions keep their own sections (`groupWorkingSessions`).
 
+**Session order** in the Project sidebar (More menu > Sort & Filter, and
+Settings > Sidebar while the Project sidebar is selected, `projectSessionOrder`)
+sets how the Working and Sessions sections are sorted. Recent activity, the
+default, moves a session up when it needs you, starts working or you send it a
+message. For a list that stays put, pick Alphabetical (by title) or Created
+(newest first): a session then keeps its place when it works, finishes or you
+open it. Manual never moves a session on its own: drag a session (one on
+another computer too) to where you want it, and a new session appears at the
+top until you move it. With Group working sessions on, a session still moves
+between Working and Sessions when it starts or stops working; the order within
+each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions are not
+affected. The phone's project list follows the same order, and you can change
+it from the phone too (its Settings > Sidebar & Sessions, or Sort & Filter in
+its Ghostex menu), which changes it on your computers. A computer with an older
+Ghostex keeps recent activity, and the phone says to update it.
+
 **Hide projects without sessions** (same two places, off by default,
 `sidebarHideProjectsWithoutSessions`) leaves projects with no session in any state
 out of the Project sidebar. The open project always stays, and a Show all projects
@@ -3584,6 +3600,8 @@ A call that is still running shows a light sweeping across its words in every lo
 
 **Steps only you can do (Needs you to-dos).** When an agent hits a step only you can do (a sudo command, a tap on your phone, a sign-in, a check by eye), it puts it in the list above the chat box as a to-do, on its own, without being asked. The to-do says what to do; a command to run shows under it as a chip, and clicking (or tapping) the chip copies it (Copy command is also in the row's ⋯ menu, or its long-press menu on the phone). Press Done when you've done it, pick one of its answers if the agent offered some (such as Works or Something's off), or press Reply to say something else; the agent gets "Q61: Done" (or your words) as a message, after its current turn if it is working. Dismiss in the row's menu takes it away. A to-do stays until you answer it or the agent sees it done itself, even if you clear the chat, and it turns the session's sidebar dot pink and alerts you like an open question does (Settings > Notifications decides). In a coordinator's worker, the to-do goes to the coordinator's Needs you list instead, and your answer still reaches the worker. Agents use `ghostex needs-you add "<what to do>" [--command "…"]`, `ghostex needs-you list`, `ghostex needs-you done Q<n>` and `ghostex needs-you drop Q<n>`.
 
+**What you answered (Recent).** Under the list above the chat box, the Recent drawer keeps everything you answered in the last 24 hours: questions, to-dos, Live pages, forms and approvals, each with the icon it had while it waited, in green (a denied approval stays red). It shows the newest five; See all answers opens the whole day with a search. Click one to see it again, read only: a question or to-do shows its details, its choices with your pick marked and what you typed, a Live page opens with your picks and notes, and a form opens with your answers. Nothing there can be changed or sent again; Show in chat takes you to where it was asked. The phone has the same drawer.
+
 Chat look (Settings > Chat > Power User Flags) has four opt-in settings for a quieter, Slack or Claude Code style chat. With all four at Default the chat looks as it always has. Message layout set to Left aligned starts every message at the same left edge instead of putting yours on the right. Your messages set to Band puts yours on a soft full-width strip and also left-aligns them. Chat box matches transcript width makes the chat box as wide as the transcript when Transcript width is set to a percentage (computer only). Message spacing set to Compact puts messages closer together and keeps a small row under each message for its time and ⋯ menu; on the phone that row shows the time. On a tablet (an iPad, or an Android tablet) the phone's transcript uses the full width by default; with Custom Transcript Width on (Settings > Advanced on the phone), its percentage applies instead, and phones keep the standard column. The phone follows the computer's choices for all but the chat box width, and picks up a changed look the next time a chat opens or catches up after a lost connection (`chatMessageLayout`, `chatUserMessageStyle`, `chatComposerMatchesTranscriptWidth`, `chatMessageSpacing`).
 
 Quiet View makes a chat read as the conversation: your messages, the agent's replies, Live pages and forms, questions and your answers, approvals waiting on you, errors and messages that were not sent stay in view, and everything between two of them (reports from threads, messages sent to them, tool calls, the line that says which work items changed, turns that ended without a reply) folds into one quiet line that counts it, for example "3 reports · 1 message sent · 3 tool calls · 1 item updated". Click the line to see all of it in order, as the full chat shows it; an open line drops its counts and says only "Working", how long the agent worked, or "Reports", since what it holds is in view. Inside, a single turn's card says what it did ("4 tool calls") instead of repeating the time, and when the line holds several turns their tool calls sit right under it, with a small "Then · 22s" mark where the agent picked up again. Click it again to shut it. While the agent works the line counts up instead of the cards piling up. Every chat opens in Quiet View; More actions > View > Quiet View turns it on or off for any chat, and the chat remembers that choice. When a chat's view differs from its default, a small Quiet view or Full view chip at the left of the chat box's pill row switches it back in one click. Summary view, which folds more, wins while it is on, and Detailed view is Quiet View with every line open. Agent work Reduced and Quiet and the Tool call cards preview are gone: Quiet View replaced them, and a chat that used one of them opens in Quiet View. Settings > Chat > Advanced has the defaults: Coordinators open in Quiet View (on), Other chats open in Quiet View (on; turn it off to have other chats open in the full Normal view), and Expand the last turn in Quiet View (on), which shows the work after the newest reply, or the running turn, open until a newer reply comes. Quiet View is on the computer, in Ghostex in a browser and on the phone, which follows the computer's three settings and has the same Quiet View row in its chat box's More actions > View; with a computer on an older Ghostex the phone shows the full chat (`chatQuietViewCoordinators`, `chatQuietViewChats`, `chatQuietViewExpandLast`).
@@ -4162,9 +4180,13 @@ the sidebar, on the account's page, and under Other usage in a chat's Accounts &
 limits panel on the computer and the phone; clicking one in the sidebar opens
 Settings > Accounts. Their ⋯ menu holds Sign in again (Switch Google account for
 Antigravity), Turn off and Remove….
-**CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default; turn
-it on in Settings > Extensions > Built-in; nothing about it shows while it is
-off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its
+**CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default and
+switched per computer; turn it on in Settings > Extensions > Built-in, or from a
+terminal on that computer, over SSH too, with `ghostex extensions builtin
+cliproxyapi on`, or from a computer connected to it in Settings > Remote with
+`--computer <name>` (a link made with `ghostex computers add` can't switch it);
+only the user can, so an agent asked to turn it on gives the user the command;
+nothing about it shows while it is off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its
 address, one of its client keys (`api-keys` in its config) and, optionally, its
 management key and a name. Ghostex stays hands-off: it never installs, starts or
 reconfigures CLIProxyAPI, and never copies your Claude Swap or Codex Swap logins
@@ -4202,8 +4224,9 @@ and continues by itself. `ghostex accounts hub add --address <url>
 --client-key-file <path|->` adds a hub from a terminal on the computer that
 uses it, reading keys only from a file or standard input (for example piped
 over `ssh` from the hub), never from the command line; `ghostex accounts hub`
-lists hubs and their accounts, `update` and `remove` change them. Setting:
-`cliProxyApiEnabled`.
+lists hubs and their accounts, `update` and `remove` change them.
+`ghostex extensions builtin cliproxyapi off` turns it off again (saved hubs are
+kept). Setting: `cliProxyApiEnabled`.
 Each Codex login is its own account with its own name and settings, also when
 two people sign in to the same ChatGPT Business workspace or one person has
 several workspaces; this needs Codex Swap 0.3.2 or later (its Update is in the ⋯
@@ -5169,7 +5192,7 @@ version of the Projects features in Cursor and Claude Code.
   A project can have several coordinators, one per stream of work. In a
   coordinator's chat the effort picker offers the same Low, Medium, High and XHigh only.
   To pick from every level the agent has (Max, Ultra and the like), turn on
-  **Every effort level in coordinator pickers** (an advanced setting in Settings > Chat);
+  **Every effort level in coordinator pickers** (Settings > Coordinators > Playbook);
   a coordinator works best on High or XHigh. From a terminal: `ghostex coordinator
   create [--agent <id>] [--goal <text>] [--task <first request>]
   [--model <model>] [--effort <effort>]` (without `--model` or `--effort` it
@@ -5516,7 +5539,7 @@ version of the Projects features in Cursor and Claude Code.
   link's card) and **Drop** (**Restore** brings
   it back for 7 days). Drag a card onto another group to move it. The panel
   opens beside the chat (a floating card when the chat is narrow) or as columns
-  over the chat (Settings > Chat > **Coordinator board opens as**); in columns,
+  over the chat (Settings > Coordinators > **Coordinator board opens as**); in columns,
   click a column's header to fold it to a strip, and the row scrolls sideways
   when the open columns don't fit. The phone shows the panel as a sheet. From a
   terminal: `ghostex coordinator item list` prints the items, and `item add`,
@@ -5598,13 +5621,13 @@ version of the Projects features in Cursor and Claude Code.
   rules". Coordinators read them after Ghostex's playbook, and they take
   precedence over it: the playbook is written for everyone, the overrides are
   yours. Ghostex's playbook itself is never edited, so its updates keep
-  arriving. Edit them in **Settings > Chat > Coordinator playbook** (Edit
+  arriving. Edit them in **Settings > Coordinators > Coordinator playbook** (Edit
   overrides…), from the **Playbook overrides** row of the New Coordinator
   dialog (Edit), or by right-clicking a coordinator and choosing **Playbook
   overrides…**. To read the playbook a coordinator follows, right-click it in
   the sidebar (long-press on the phone) and choose **Coordinator > View Playbook**, or
   choose the same in its chat's More actions menu (…); it is also in
-  **Settings > Chat > Coordinator playbook**, in the New Coordinator dialog and
+  **Settings > Coordinators > Coordinator playbook**, in the New Coordinator dialog and
   in the overrides editor. It shows Ghostex's playbook with the reply format
   you chose, read-only, then your overrides in their own box marked as yours,
   with **Edit overrides** to change them (on the phone it is read-only; edit
@@ -5636,24 +5659,32 @@ version of the Projects features in Cursor and Claude Code.
   can save one too: give it a lasting rule for every coordinator and it proposes
   the wording, then saves it once you confirm. `ghostex coordinator set-playbook
   --use-ghostex` moves off an old copy.
-- **A new coordinator's first message**: a short welcome that offers a
-  one-minute setup (recommended), answered with one click. The setup is a Live
-  page, already filled in, that picks which signed-in agent, model and effort
-  does large, focused and simple work, what to do when usage runs low, which
-  accounts never to use and which computers threads may run on. Your answers
-  become the default for every new coordinator (synced to your other
-  computers), and each coordinator keeps its own copy; ask it to "redo the
-  setup" any time. To reuse another coordinator's choices instead, type **+**
-  in the chat box, pick that coordinator and ask to copy its setup. Or skip it
-  and just ask for something: until there is a setup, threads use the
-  coordinator's own agent and model, at High effort for large work, Medium for
-  focused work and Low for simple work.
-- **How coordinators work**: after the setup is saved, the coordinator sends a
-  page about working with it, waiting in Needs you. Once you've read it, press
-  **Archive** at the end of the page (or **Seen** in its Inbox row) and the
-  coordinator offers three features it could add to your project, each as a
-  short Live page of questions; pick the ones you want. After that, no other
-  coordinator sends the page again, on any of your computers.
+- **Settings > Coordinators**: one setup every coordinator shares. **Thread
+  models** picks the agent, model and effort a coordinator starts a thread on
+  for large and complex, hard and focused, and simple work. **When usage runs
+  low** picks what new threads do once every account of their agent has little
+  room left: **Switch agent** (to the agent you pick in **Switch to**, on its
+  model for each kind of work), **Ask me** (the coordinator asks you once) or
+  **Wait for reset**; **Keep every account under** sets the weekly cap no new
+  thread starts above. **Where threads run** turns each computer on or off for
+  threads (which accounts they may use is set on each account in Settings >
+  Accounts). **Playbook** holds the coordinator playbook, **How coordinators
+  work** (a short page about working with a coordinator, opened in your
+  browser), every effort level in pickers, how the board opens and Quiet View
+  for coordinators. **Your coordinators** lists each one with whether it
+  follows the newest rules; **Tell it to re-read** sends one that is behind a
+  message to read them again. A change reaches every coordinator at once. To
+  have one coordinator work differently ("use Codex for this project"), tell
+  it; it keeps that as a note. From a terminal: `ghostex coordinator setup
+  show` prints the setup and `ghostex coordinator start-thread --work
+  large|focused|simple` uses it.
+- **A new coordinator's first message**: one line naming the models its threads
+  use and where to change them, then it gets on with what you asked. There
+  are no setup steps.
+- **Rules that change**: when Ghostex's playbook, your overrides or a
+  coordinator's standing instructions change, a coordinator is reminded at
+  the end of each turn until it reads them again, and the coordinator's next
+  message to each running thread carries the lines that changed.
 - **Just ask**: "run these three as separate threads", "use worktrees", "give me
   a status of every thread", "use a cheaper model for threads", "don't merge
   anything without asking" all work in plain words.
@@ -7335,6 +7366,23 @@ agents, a connection from either side is enough.
   in the Ghostex app (or on a paired phone) within a minute instead. In a
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
+  Server links link two computers' Ghostex servers directly, with no app
+  holding the link (two headless servers, say): run `ghostex computers add
+  <code>` on one with the code `ghostex computer-code` prints on the other. The
+  link is approved only in Ghostex on a computer or phone that owns the other
+  computer, never in a terminal, so a computer with no owner yet (no Ghostex
+  app enrolled and no phone paired) can't approve one: `ghostex computers add`
+  says so at once and points to the way that works, connecting it from your
+  other computer's Settings > Remote > Connect a Computer with its code (the
+  code isn't used up), or pairing your phone with it first. When the computer
+  you run it on has no owner yet, the link works one way only until it has one.
+  To approve a link on the phone, open Settings, tap the computer that asks,
+  then Approvals, and approve it there when its words match. `ghostex
+  computers` lists the links, `ghostex computers access <name> on|off` turns
+  their agents' access off or on, and `ghostex computers remove <name>` ends a
+  link on both computers; while a link still waits for your approval, remove
+  leaves it alone and says so, and `--force` cancels it (its code then stops
+  working).
   Only the Ghostex app on a computer, or a phone paired with it, makes its
   pairing codes, approves new phones and computers and removes a paired phone.
   Another of your computers' apps can do it too once you approved "Let <that
@@ -7708,7 +7756,7 @@ agents, a connection from either side is enough.
   order), project groups, Project or Unified sidebar, Computers,
   Merge copies of the same repository, Worktree sessions, the Spaces switch, Show Ghostex AI on all Spaces, Hide projects
   without sessions, Group working sessions, session parking, Pinned order, the
-  Unified sidebar's Moving section, Session order, Group by project, Group
+  Project sidebar's Session order, the Unified sidebar's Moving section, Session order, Group by project, Group
   sessions by tags and project order, and your Session Tags (the tags you made
   and the tag list's order, including where the status entries stand). A change
   shows on your other computers within a minute, without a restart. A project
@@ -7755,6 +7803,21 @@ agents, a connection from either side is enough.
   never connect to each other still match (phone Settings > Sync > Carry
   settings between computers, on by default); a computer's Settings > Sync
   lists the phone, and Remove stops it there. Sign-ins and secrets never sync.
+  To have one computer decide, pick it under Settings > Sync > Primary
+  computer > Use settings from (No primary by default). The pick holds for
+  all your computers and phones, and you can make it on any computer. The Sync
+  switches then become the primary's on every computer (the section reads
+  What follows <name>), the primary's settings replace the others' for what is
+  on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows "From <name>" in Settings on the
+  other computers and on the phone (phone Settings > Sync shows the primary).
+  Changing such a setting on another computer changes it on the primary too.
+  While the primary is offline the others keep the settings they got from it
+  and can still change them; when it is back, a setting it changed in the
+  meantime wins. Settings that belong to one computer (the glass picture or
+  video, interface scale and zoom, keyboard shortcuts on another system) and
+  sign-ins stay on each computer, and a computer or phone with an older
+  Ghostex follows the primary through the switches it has on. With No primary,
+  sync works as described above.
   Settings:
   `syncSpaces` (Sidebar organization, on by default), `syncAppearance`, `syncAgentDefaults`,
   `syncSoundsAndNotifications`, `syncKeybindings`, `syncCoordinator`,
@@ -9114,26 +9177,30 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Claude and Codex histories stay separate. Switching account buttons changes
   the live limits; the shared history remains the same. Totals come from saved
   conversation logs, so they may omit usage whose logs are missing.
-- **Usage** shows Claude and Codex usage from this computer and every
+- **Usage** shows Claude, Codex and Antigravity usage from this computer and every
   connected computer together, filling the main window the way the Agents Hub
   does from the rail. Open it with the line chart at the rail's foot
   (third from the bottom, over the Account usage switch; pinned by default, unpin
   it from its right-click menu and pin it again from ⋯), **Open Usage** in
   Commands, or a hotkey you set for **Open Usage** in Settings > Keys (none by
   default); the same opens and closes it, and so do Escape, another page from the
-  rail, showing the sidebar or opening a session. Pick Today (by hour), 7, 30 or 90 days
-  on the left, and Limits, Cost or Tokens at the top (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
+  rail, showing the sidebar or opening a session. Pick Limits, Cost or Tokens at the top, and for
+  Cost and Tokens, Today (by hour), 7, 30 or 90 days on the left (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
   the public API prices, also on a subscription. It shows the total and sessions,
   a row per agent and per computer, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
   breakdown by model, day or computer; click a model for its card (cost, tokens,
   price per million tokens, cache hit). A model the public price list lacks shows
   as Unpriced: set your own prices per million tokens under Set price, saved on
-  every computer. Filter by computer and by agent. Limits lists your accounts'
-  limits with a mark where even spending would be. With CLIProxyAPI the same
-  Usage counts the records Claude and Codex keep on each computer. A computer
-  with an older Ghostex says to update it. On the phone, a usage pane (and its
-  full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
+  every computer. Filter Cost and Tokens by computer and by agent. Limits shows
+  every account on every computer as a card with how much is left of its closest
+  limit, the accounts closest to a limit first; a limit with 15% or less left turns
+  warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
+  Usage opens, and the hub's accounts show under Limits. Usage counts the
+  records Claude and Codex keep on each computer; Antigravity's cost and tokens
+  come from its own files on each computer. A computer
+  with an older Ghostex says to update it. On the phone, the Usage button in the
+  bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
   every paired computer together. Press and drag on the chart to read a day, and
   tap a model to see its details and set its price. Each pane opens on the tab

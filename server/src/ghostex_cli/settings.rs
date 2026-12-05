@@ -27,46 +27,8 @@ const SETTINGS_WRITE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
 const SETTINGS_WRITE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const SETTINGS_UPDATE_SOURCE: &str = "cli:settings";
 
-/// The tabs `--tab` may name. Keep in lockstep with `SETTINGS_MODAL_TABS` in
-/// packages/gx-core/src/renderer_commands/verbs.rs, which the desktop app checks again.
-const SETTINGS_MODAL_TABS: &[&str] = &[
-    "settings",
-    "experience",
-    "chat",
-    "sidebar",
-    "terminal",
-    "notifications",
-    "tools",
-    "browser",
-    "system",
-    "theme",
-    "interface",
-    "textFonts",
-    "sizeZoom",
-    "windowLayout",
-    "integrations",
-    "grokBot",
-    "voiceAgent",
-    "voice",
-    "connectors",
-    "collab",
-    "workspaces",
-    "cloudBoxes",
-    "extensions",
-    "osIntegration",
-    "remote",
-    "projects",
-    "agents",
-    "accounts",
-    "secrets",
-    "security",
-    "actions",
-    "openTargets",
-    "beads",
-    "hotkeys",
-    "debugging",
-    "about",
-];
+// The tabs `--tab` may name: the desktop app's own list, so the two never drift apart.
+use ghostex_gx_core::SETTINGS_MODAL_TABS;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct CatalogOption {
@@ -575,7 +537,8 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
     ))
 }
 
-fn parse_boolean(raw: &str) -> Option<bool> {
+/// A yes/no word (`on`, `false`, `1`…); `None` when it is neither.
+pub(crate) fn parse_boolean(raw: &str) -> Option<bool> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "true" | "on" | "yes" | "1" | "enabled" | "enable" => Some(true),
         "false" | "off" | "no" | "0" | "disabled" | "disable" => Some(false),

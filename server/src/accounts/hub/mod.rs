@@ -42,9 +42,11 @@ pub(crate) fn enabled(paths: &GxserverPaths) -> bool {
 }
 
 fn turned_off() -> DomainStateError {
-    DomainStateError::bad_request(built_in_extensions::turned_off_on_message(
-        CLI_PROXY_API,
-        &crate::connected_computers::this_computer_name(),
+    let computer = crate::connected_computers::this_computer_name();
+    DomainStateError::bad_request(format!(
+        "{}{}",
+        built_in_extensions::turned_off_on_message(CLI_PROXY_API, &computer),
+        crate::machine_extensions::terminal_hint(CLI_PROXY_API, &computer)
     ))
 }
 

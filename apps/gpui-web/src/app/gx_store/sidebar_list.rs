@@ -89,7 +89,8 @@ impl SidebarList {
             self.settings_hash = saved.content_hash();
             self.last_inputs.settings = SidebarSettings::from_settings_json(
                 &Value::Object(saved.object().clone()),
-                self.last_inputs.settings.sort_mode,
+                // Not the stored mode: Manual session order derives Manual from the setting.
+                ghostex_gx_core::SessionSortMode::LastActivity,
             );
         }
         // The page's own machine is the gxserver that serves it and the page has no settings file,

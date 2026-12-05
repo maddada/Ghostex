@@ -520,7 +520,9 @@ impl AccountUsagePanel {
         let (id, app, panel) = (self.id, self.main_app.clone(), cx.entity().downgrade());
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.refresh_account_usage_now(id.as_str(), panel, cx);
+                app.refresh_account_usage_now(id.as_str(), cx, move |cx| {
+                    let _ = panel.update(cx, |panel, cx| panel.finish_refresh(cx));
+                });
             });
         });
     }

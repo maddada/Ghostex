@@ -438,12 +438,26 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             value
         }).collect::<Vec<_>>(),
-        "settled": record.settled.iter().map(|item| json!({
-            "tag": item.tag,
-            "title": item.title,
-            "outcome": item.outcome,
-            "answer": item.answer,
-            "at": item.at,
-        })).collect::<Vec<_>>(),
+        // A settled to-do's details, command and choices feed its read-only view in the dock's
+        // Recent drawer (gx-chat-core extras/recent_answers.rs). Additive: older clients ignore
+        // them.
+        "settled": record.settled.iter().map(|item| {
+            let mut value = json!({
+                "tag": item.tag,
+                "title": item.title,
+                "outcome": item.outcome,
+                "answer": item.answer,
+                "at": item.at,
+            });
+            for (key, words) in [("detail", &item.detail), ("command", &item.command)] {
+                if !words.is_empty() {
+                    value[key] = json!(words);
+                }
+            }
+            if !item.answers.is_empty() {
+                value["answers"] = json!(item.answers);
+            }
+            value
+        }).collect::<Vec<_>>(),
     })
 }

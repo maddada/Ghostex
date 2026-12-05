@@ -58,6 +58,7 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     */
     "sessionSettlement",
     "sessionSnooze",
+    "projectSessionOrder",
     /*
     CDXC:Git 2026-07-29-00:00:
     Sidebar V2's card row hides its branch/PR affordances against daemons that

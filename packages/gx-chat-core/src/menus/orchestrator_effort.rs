@@ -13,16 +13,22 @@
 /// Levels above XHigh that an orchestrator is never offered.
 const BEYOND_ORCHESTRATOR: [&str; 3] = ["max", "ultra", "ultracode"];
 
-/// The levels Ghostex offers an orchestrator out of `efforts` (an agent's levels, lowest first): Low
-/// up to the agent's highest level below Max (Low, Medium, High and XHigh where it has them). An
-/// agent without a Low level starts at Medium, and one without a Medium level is offered its three
+/// The levels Ghostex offers an orchestrator out of `efforts` (an agent's levels): Low up to the
+/// agent's highest level below Max (Low, Medium, High and XHigh where it has them). An agent
+/// without a Low level starts at Medium, and one without a Medium level is offered its three
 /// highest levels below Max.
+///
+/// CDXC:Coordinators 2026-12-04 WHY:
+/// GitHub #1165: OpenCode lists a model's variants in its own order (`[high, low, max]`), and reading that list as lowest first offered a coordinator only Low, dropping High. Levels whose rank is known are put lowest first before the range is taken; a list with a level of unknown rank keeps its order, as before.
 fn recommended_orchestrator_efforts<T: AsRef<str>>(efforts: &[T]) -> Vec<String> {
-    let offered: Vec<&str> = efforts
+    let mut offered: Vec<&str> = efforts
         .iter()
         .map(AsRef::as_ref)
         .filter(|effort| !BEYOND_ORCHESTRATOR.contains(effort))
         .collect();
+    if offered.iter().all(|effort| effort_rank(effort).is_some()) {
+        offered.sort_by_key(|effort| effort_rank(effort));
+    }
     let start = ["low", "medium"]
         .into_iter()
         .find_map(|level| offered.iter().position(|effort| *effort == level))
@@ -31,6 +37,14 @@ fn recommended_orchestrator_efforts<T: AsRef<str>>(efforts: &[T]) -> Vec<String>
         .iter()
         .map(|effort| effort.to_string())
         .collect()
+}
+
+/// Where a level below Max sits, lowest first; `None` for a level Ghostex does not know.
+fn effort_rank(effort: &str) -> Option<u8> {
+    ["none", "off", "minimal", "low", "medium", "high", "xhigh"]
+        .iter()
+        .position(|level| *level == effort)
+        .map(|rank| rank as u8)
 }
 
 /// The levels an orchestrator's effort pickers list out of `efforts` (an agent's levels, lowest
