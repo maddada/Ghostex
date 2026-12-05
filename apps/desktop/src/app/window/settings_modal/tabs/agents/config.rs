@@ -1,7 +1,8 @@
 //! The Defaults card of Settings > Agents: Remember the agent you pick, Default Prompt Agent, Title Generation Agent (the exact
 //! command in its info tooltip), Custom Title Command, Agent approvals
 //! (`AgentApprovalPolicyControl`, packages/core-ui/agent-approval-policy-control.tsx (deleted 2026-10-01)) with its
-//! Skip permissions? confirmation, and Trust project folders automatically (folder_trust_switch.rs).
+//! Skip permissions? confirmation, Never stop for approvals (never_stop_switch.rs) and Trust
+//! project folders automatically (folder_trust_switch.rs).
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
     ButtonVariant, PageAction, RowSpec, SELECT_WIDTH, SettingsDialogSpec, dialog_footer,
@@ -45,6 +46,7 @@ const TITLE_AGENT: &str = "sessionTitleGenerationAgent";
 const CUSTOM_TITLE_COMMAND: &str = "customSessionTitleGenerationCommand";
 const ACCEPT_ALL: &str = "agentAcceptAllEnabled";
 const TRUST_PROJECT_FOLDERS: &str = "trustProjectFoldersAutomatically";
+const NEVER_STOP: &str = ghostex_settings_catalog::never_stop::NEVER_STOP_SETTING;
 const SHOW_ON_ALL_SPACES: &str = "chiefShowOnAllSpaces";
 const CONFIRM_NEW_CHAT: &str = "chiefConfirmNewChat";
 /// Whether Chief of Staff adds GBots without asking (server/src/server/security_gates.rs).
@@ -334,6 +336,9 @@ impl AgentsTab {
                 control,
                 cx,
             ));
+        }
+        if should_show_setting(&section, NEVER_STOP, None) {
+            rows.push(self.never_stop_row(p, &values, cx));
         }
         if should_show_setting(&section, TRUST_PROJECT_FOLDERS, None) {
             rows.push(self.folder_trust_row(p, &values, cx));

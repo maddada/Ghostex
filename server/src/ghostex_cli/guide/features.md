@@ -4896,6 +4896,16 @@ for a removal that Claude's safety check or Ghostex called dangerous (its note s
 with "This removal was flagged as dangerous.") is never approved by its rules; it waits
 for you, or goes to Autopilot's supervisor first (Settings > Autopilot, **Removals
 Claude flags as dangerous**).
+To have Native chats in Full permissions never stop for a card, turn on **Never stop for
+approvals** in Settings > Agents > Defaults (below Agent approvals), or on your phone's
+page for that computer. Every command and edit then runs right away, as in Terminal-based
+chats: your Claude ask rules, Claude's own safety checks and Codex's network asks no
+longer show a card. Removing a whole home, system or project folder is still refused,
+and the chat goes on without it. Questions, a plan's "Ready to code?", sign-in and
+folder trust still show. Use it at your own risk. Turning it on asks you to confirm, then
+for Touch ID, Windows Hello or your password on that computer (Face ID or your
+fingerprint on the phone); an agent or the CLI can only turn it off. Setting:
+`nativeNeverStopApprovals`.
 Kiro CLI runs Native too (`kiro-cli acp`): the model picker shows Kiro's own models and
 efforts, its Agent button picks the Kiro agent the chat runs (Default, Spec, Plan and the
 ones in `~/.kiro/agents`), Full permissions turns on Kiro's autopilot, and a
