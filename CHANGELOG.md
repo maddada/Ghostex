@@ -33,7 +33,7 @@
 
 ### 🔒 Security
 
-- **Approval cards work from the keyboard:** Tab and Shift+Tab move between Deny and Approve with a visible ring, Enter or Space on Deny denies, and Cmd+Enter (Ctrl+Enter on Windows and Linux) approves; plain Enter or Space never approves.
+- **Approval cards work from the keyboard:** Tab and Shift+Tab move between Deny and Approve with a visible ring, Enter or Space on Deny denies, and Cmd+Enter (Ctrl+Enter on Windows and Linux) approves, shown as a small "⌘ ↩ to approve" key cap at the left of the buttons; plain Enter or Space never approves.
 - **Your phones hear about a device or computer waiting to pair or link:** when a phone or computer asks to pair with a computer, or another computer asks to link its agents with it, that computer's paired phones get a notification ("A device asks to pair with <computer>" or "A computer asks to link with <computer>"); tapping it opens that computer's Approvals, where you compare the words and approve.
 - **One approval links two of your computers both ways:** with `ghostex computers add`, when the Ghostex app you approve the first ask in also owns the computer you ran it on, the same Approve links back too; when that computer requires Touch ID or your password to approve, Ghostex asks for it first.
 
