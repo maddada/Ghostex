@@ -179,8 +179,6 @@ fn parse_questions(html: &str) -> Vec<PageQuestion> {
 /// The page's questions with only the `<gx-choice>` lines the author wrote, no rows added: what
 /// `ghostex visual check` judges a question's own list by (ghostex_cli/visual_choice_mix.rs).
 pub(crate) fn written_questions(html: &str) -> Vec<PageQuestion> {
-    let html = markup_only(html);
-    let html = html.as_ref();
     let mut questions = Vec::new();
     let mut used: Vec<String> = Vec::new();
     let mut rest = html;
@@ -416,41 +414,6 @@ fn parse_choices(body: &str) -> Vec<PageChoice> {
 }
 
 /// Where `<name` starts as a whole tag name.
-/// The page's markup without its scripts, styles and comments, where the questions the reader sees
-/// are (`page_rows` skips those on its own).
-///
-/// CDXC:SessionChat 2026-12-05 WHY: a published page carries the question kit's own script, whose comments name `<gx-question>` in text. Read as a question, that one swallowed the page's first real question, so every answer from a shared link was refused ("Answers include a field that does not belong to this page's questions.", whatever its length) and the first question's tag was lost from the message to the agent.
-fn markup_only(html: &str) -> std::borrow::Cow<'_, str> {
-    const CODE: [(&str, &str); 3] = [
-        ("<script", "</script>"),
-        ("<style", "</style>"),
-        ("<!--", "-->"),
-    ];
-    // ASCII lowercasing keeps every byte where it was, so offsets in `lower` fit `html`.
-    let lower = html.to_ascii_lowercase();
-    let mut out = String::new();
-    let mut at = 0;
-    while let Some((start, close)) = CODE
-        .iter()
-        .filter_map(|(open, close)| lower[at..].find(open).map(|found| (at + found, *close)))
-        .min_by_key(|(start, _)| *start)
-    {
-        out.push_str(&html[at..start]);
-        match lower[start..].find(close) {
-            Some(end) => at = start + end + close.len(),
-            None => {
-                at = html.len();
-                break;
-            }
-        }
-    }
-    if at == 0 {
-        return std::borrow::Cow::Borrowed(html);
-    }
-    out.push_str(&html[at..]);
-    std::borrow::Cow::Owned(out)
-}
-
 fn find_tag(text: &str, name: &str) -> Option<usize> {
     let open = format!("<{name}");
     let mut from = 0;
