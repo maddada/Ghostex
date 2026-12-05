@@ -1113,7 +1113,7 @@ impl GpuiConnectDeviceWindow {
     /// What turning SSH access on does on this computer's OS, in one sentence.
     pub(super) fn ssh_turn_on_sentence() -> &'static str {
         if cfg!(windows) {
-            "If OpenSSH Server isn't installed, Ghostex installs it and allows port 22 in the firewall, after an admin prompt."
+            "Ghostex installs OpenSSH Server if it's missing, starts it and allows it in the firewall, after one Windows admin prompt. The first install can take a few minutes."
         } else if cfg!(target_os = "macos") {
             "Ghostex turns on Remote Login, after your Mac asks for your password."
         } else {
@@ -1127,6 +1127,26 @@ impl GpuiConnectDeviceWindow {
         let p = self.palette;
         let computer = self.kind() == ConnectDeviceKind::Computer;
         match self.ssh {
+            // Windows shows an admin prompt, not a password, and Add-WindowsCapability downloads
+            // OpenSSH Server from Windows Update, which can take minutes with nothing else on screen.
+            // A gxserver in WSL sends the Linux facts (`installed`) and turns on WSL's own server.
+            SshAccess::TurningOn if cfg!(windows) && self.ssh_server.installed.is_none() => {
+                return v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(16.0))
+                    .text_center()
+                    .child(self.spinner_line("Turning on SSH…"))
+                    .child(
+                        self.muted(
+                            "Click Yes when Windows asks. Installing OpenSSH Server can take a few minutes, so keep this window open.",
+                        )
+                        .w_full(),
+                    )
+                    .into_any_element();
+            }
             SshAccess::TurningOn => {
                 return self
                     .spinner_line("Turning on SSH. Your computer may ask for your password.");

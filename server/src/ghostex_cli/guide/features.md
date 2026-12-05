@@ -8131,7 +8131,8 @@ Install Ghostex on Windows, enable SSH, and add the Windows address with your
 Windows username and the Windows account password (a Microsoft account's
 password when you sign in with one; SSH never accepts the Windows Hello PIN).
 Turning SSH on in Windows Ghostex installs and starts Windows' OpenSSH Server
-feature after one administrator prompt; if Windows needs a restart to finish,
+feature after one administrator prompt (the first install downloads it from
+Windows Update and can take a few minutes); if Windows needs a restart to finish,
 or another SSH server is already installed, the message under the button says
 what to do. On a Windows administrator account, pairing a phone with Easy
 Connect (and removing it from Paired devices) shows one more administrator
