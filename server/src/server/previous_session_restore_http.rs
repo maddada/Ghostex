@@ -25,13 +25,30 @@ pub(crate) async fn handle_restore_previous_session_http(
             |repository, db, params, _| {
                 let request = RestorePreviousSessionRequest::read(params)?;
                 let token = worker_state.auth_token.clone();
-                restore_previous_session(
+                let answer = restore_previous_session(
                     &request,
                     repository,
                     db,
                     is_user_device,
                     &|path, params| super::open_conversation_http::loopback(&token, path, params),
-                )
+                )?;
+                // A restored coordinator's threads on other computers that its close took with it
+                // wake there (CDXC:Coordinators 2026-12-05 DECISION in coordinator_close.rs).
+                let restored = (
+                    answer["projectId"].as_str().unwrap_or_default().to_string(),
+                    answer["sessionId"].as_str().unwrap_or_default().to_string(),
+                );
+                if crate::coordinators::read_coordinator(db, &restored.0, &restored.1)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    super::coordinator_close::wake_remote_threads_closed_with_coordinator(
+                        &worker_state,
+                        restored,
+                    );
+                }
+                Ok(answer)
             },
         )
     })

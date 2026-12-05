@@ -217,4 +217,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0090_project_git_remote_cache",
     "0091_lead_links_reported_turn",
     "0092_chat_import_receipts",
+    "0093_coordinator_remote_close_threads",
 ];
