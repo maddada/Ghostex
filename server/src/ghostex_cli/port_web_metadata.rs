@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use ureq::config::Config;
 use ureq::http::{Response, Uri};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::NextTimeout;
 use ureq::Body;
 use url::Url;
 
@@ -51,7 +51,7 @@ pub(super) fn inspect_ports(listeners: &[TcpListenerDetail]) -> BTreeMap<u16, Va
                         .max_redirects(0)
                         .http_status_as_error(false)
                         .build(),
-                    DefaultConnector::default(),
+                    crate::http_agent::connector(),
                     ListenerResolver { targets },
                 );
                 while Instant::now() < deadline {

@@ -712,7 +712,7 @@ async fn read_state_with(
 ) -> Result<Value, DomainStateError> {
     let _permit = PROBES.acquire().await.map_err(error)?;
     let owned_home = home.to_path_buf();
-    let (executable, methods, detected_method, path_directory, mise_tool, system) =
+    let (executable, mut methods, detected_method, path_directory, mise_tool, system) =
         tokio::task::spawn_blocking(move || {
             crate::agent_hooks::probing::refresh_cli_environment(&owned_home);
             let install_dirs = definition.install_dirs(&owned_home);
@@ -858,6 +858,9 @@ async fn read_state_with(
                 .find(|line| !line.is_empty() && line.chars().any(|ch| ch.is_ascii_digit()))
             {
                 state["version"] = json!(line.chars().take(160).collect::<String>());
+                // Grok on the unified build updates with plain `grok update` (catalog.rs `on_channel`).
+                definition.update_on_channel(line, &mut methods);
+                state["methods"] = json!(methods);
                 // A new agy version is when its model list is read again (Q5210).
                 if definition.agent_id == "antigravity" {
                     crate::agent_model_catalog::note_agy_version(line);

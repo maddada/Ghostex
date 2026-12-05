@@ -10798,6 +10798,7 @@
         "agentsHub",
         "allAutomations",
         "hermes",
+        "autopilot",
         "claude",
         "grok",
         "usage",
@@ -11932,6 +11933,32 @@
       "agentWritable": true
     },
     {
+      "key": "chatStatusLineCommandEnabled",
+      "title": "Run a status line command",
+      "subtitle": "Run a command of your own in Claude chats and show its first line as Status command, a detail you can pin to the Chat Status Line. Off by default. Only you can turn it on, here in Settings; it can be turned off from anywhere.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatStatusLineCommand",
+      "title": "Status line command",
+      "subtitle": "The command to run. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin, at most once every 5 seconds per chat. Changes take effect when you press Save or Enter; Escape puts back the saved one. Claude sessions only.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "string",
+      "default": "",
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
       "key": "claudeMemory",
       "title": "Claude memory",
       "subtitle": "Claude Code saves notes about you and your projects and reads them back at the start of every new chat. In Claude Code's row, for the computer picked at the top: Ghostex sets autoMemoryEnabled in every Claude account's settings there, so it applies to Claude run outside Ghostex too. While memory is on for any account, or a project's own .claude/settings.json turns it back on, Claude Code's row says Memory is on with a yellow triangle; Dismiss hides it on that computer.",
@@ -12888,6 +12915,28 @@
         }
       ],
       "agentWritable": true
+    },
+    {
+      "key": "browserProfilesList",
+      "title": "Browser profiles",
+      "subtitle": "Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.",
+      "tab": "browserProfiles",
+      "tabTitle": "Browser Profiles",
+      "section": "profiles",
+      "sectionTitle": "Profiles",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "browserProfileDelete",
+      "title": "Delete a profile",
+      "subtitle": "Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.",
+      "tab": "browserProfiles",
+      "tabTitle": "Browser Profiles",
+      "section": "profiles",
+      "sectionTitle": "Profiles",
+      "type": "ui",
+      "agentWritable": false
     },
     {
       "key": "cloudBoxesInstabox",
@@ -14901,6 +14950,17 @@
       "agentWritable": false
     },
     {
+      "key": "computerShortName",
+      "title": "Short name",
+      "subtitle": "The name this computer's Ghostex AI and Autopilot rows show; kept on the computer, so your phone and other computers show it too. Empty, it is the computer's name without \"(2)\" or the owner's name.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "currentMachine",
+      "sectionTitle": "The computer you're on",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "computerIcon",
       "title": "Icon",
       "subtitle": "The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too.",
@@ -15448,7 +15508,7 @@
     {
       "key": "secretRequests",
       "title": "Private secret requests",
-      "subtitle": "When an agent needs a password, API key or token, it asks in a private card above the chat box instead of in the chat. What you type goes to a private file only that agent's commands can read, deleted after 24 hours; it never appears in the chat or reaches the model. With a 1Password account added, you can answer with an op:// reference instead.",
+      "subtitle": "When an agent needs a password, API key or token, it asks in a private card above the chat box instead of in the chat. What you type goes to a private file only that agent's commands can read; it never appears in the chat or reaches the model. The card's Keep menu sets how long the file is kept: no expiry (the default), 1 week or 1 month. With a 1Password account added, you can answer with an op:// reference instead.",
       "tab": "secrets",
       "tabTitle": "Secrets",
       "section": "requests",

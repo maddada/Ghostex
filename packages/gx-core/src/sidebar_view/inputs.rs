@@ -29,6 +29,9 @@ pub struct MachineTabInput {
     pub label: String,
     /// Its short name for the sidebar's pills (`machine_short_names.rs`); the label's when empty.
     pub short_name: String,
+    /// The short name picked for it, kept by its gxserver (`computer_short_names.rs`), which its
+    /// Ghostex AI and Autopilot rows read; `None` when none is picked or not read yet.
+    pub picked_short_name: Option<String>,
     /// The host's connection state word (`connected`, `connecting`, `disconnected`, `sshFailed`,
     /// and the rest of the connect ladder). Always `connected` for this computer.
     pub state: String,
@@ -183,6 +186,8 @@ pub enum SidebarMode {
     #[default]
     Projects,
     Bots,
+    /// Only the Autopilot rows, one per computer (`chief.rs` `split_autopilot_rows`).
+    Autopilot,
     Extension(String),
 }
 
@@ -191,6 +196,7 @@ impl SidebarMode {
         match value {
             "projects" => Some(SidebarMode::Projects),
             "bots" => Some(SidebarMode::Bots),
+            "autopilot" => Some(SidebarMode::Autopilot),
             other => other
                 .strip_prefix(EXTENSION_MODE_PREFIX)
                 .filter(|id| !id.is_empty())
@@ -203,6 +209,7 @@ impl SidebarMode {
         match self {
             SidebarMode::Projects => "projects".to_string(),
             SidebarMode::Bots => "bots".to_string(),
+            SidebarMode::Autopilot => "autopilot".to_string(),
             SidebarMode::Extension(id) => format!("{EXTENSION_MODE_PREFIX}{id}"),
         }
     }
@@ -906,6 +913,9 @@ pub(crate) fn effective_sidebar_mode(
 ) -> SidebarMode {
     match &ui.collapse.sidebar_mode {
         SidebarMode::Bots if settings.bots_enabled => SidebarMode::Bots,
+        // Autopilot's list is the projects' with only the Autopilot rows kept (`chief.rs`
+        // `split_autopilot_rows`), which knows whether any computer has one.
+        SidebarMode::Autopilot => SidebarMode::Autopilot,
         // The list under an extension's mode is the projects (`extension_panel.rs` draws the mode).
         _ => SidebarMode::Projects,
     }

@@ -657,6 +657,9 @@ impl GhostexGpuiApp {
             machine_id: ghostex_gx_core::LOCAL_MACHINE_ID.to_string(),
             label: super::machine_short_names::local_computer_name(),
             short_name: short_name(ghostex_gx_core::LOCAL_MACHINE_ID),
+            picked_short_name: super::computer_icons::computer_picked_short_name(
+                ghostex_gx_core::LOCAL_MACHINE_ID,
+            ),
             state: MACHINE_STATE_CONNECTED.to_string(),
             message: None,
             fed: true,
@@ -667,6 +670,7 @@ impl GhostexGpuiApp {
                 machine_id: machine_id.clone(),
                 label: label.clone(),
                 short_name: short_name(machine_id),
+                picked_short_name: super::computer_icons::computer_picked_short_name(machine_id),
                 state: self
                     .remote_machine_connect_states
                     .get(machine_id.as_str())

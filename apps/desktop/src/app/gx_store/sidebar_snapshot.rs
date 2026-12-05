@@ -420,6 +420,13 @@ pub(super) fn snapshot_from_view(
         spaces_enabled: view.spaces_enabled,
         bots_enabled: view.bots_enabled,
         bots_mode: view.bots_mode,
+        autopilot_available: view.autopilot_available,
+        autopilot_mode: view.autopilot_mode,
+        autopilot_needs_you: view.autopilot_counts.approval_count
+            + view.autopilot_counts.question_count
+            + view.autopilot_counts.failed_count
+            + view.autopilot_counts.attention_count
+            > 0,
         automations_row: view.automations_row,
         automations_today: view.automations_today,
         collections,

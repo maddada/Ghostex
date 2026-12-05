@@ -272,10 +272,18 @@ impl GhostexGpuiApp {
                 confirm_label: "Switch to Terminal-based".to_string(),
             }
         };
+        // Confirm acts on this tab's session even when another project is shown by then, whose
+        // tabs reuse its number; with its project gone from screen there is nothing to switch.
+        let chat = self.workspace_terminal_key_for_shell_session(session_id);
         self.gx_store_confirm_in_app(
             confirmation,
             Box::new(move |app, cx| {
-                app.confirm_switch_session_non_cli_to_terminal(session_id, stay_in_chat, cx);
+                if let Some(session_id) = chat
+                    .as_ref()
+                    .and_then(|chat| app.shell_session_if_still(session_id, chat))
+                {
+                    app.confirm_switch_session_non_cli_to_terminal(session_id, stay_in_chat, cx);
+                }
             }),
             cx,
         );
@@ -361,6 +369,9 @@ impl GhostexGpuiApp {
             self.toggle_agents_session_chat_mode(session_id, cx);
             return;
         };
+        // The tab by computer, project and session: another project shown meanwhile reuses its
+        // number.
+        let chat = self.workspace_terminal_key_for_shell_session(session_id);
         cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |this, cx| match result {
@@ -369,7 +380,13 @@ impl GhostexGpuiApp {
                 User: switching a chat to Terminal-based "shows the terminal view, but it should show the chat view". The chat's own Switch to Terminal-based keeps the session in its chat view, now over the Terminal-based agent with the same conversation, and the chat box keeps its draft; it used to flip the tab to the terminal and hand the draft to it, which also put up the sleeping pill and its Resume button while the terminal came back. A switch made to work in the CLI (a model picked there, the core's `switchToTerminal`) still shows the terminal.
                 */
                 Ok(_) => {
-                    if !stay_in_chat && this.agents_chat_mode_sessions.contains(&session_id) {
+                    let shown = chat
+                        .as_ref()
+                        .and_then(|chat| this.shell_session_if_still(session_id, chat));
+                    if !stay_in_chat
+                        && let Some(session_id) = shown
+                        && this.agents_chat_mode_sessions.contains(&session_id)
+                    {
                         this.toggle_agents_session_chat_mode(session_id, cx);
                     }
                 }
@@ -418,11 +435,19 @@ impl GhostexGpuiApp {
         };
         let checkbox = (!native_default)
             .then(|| (format!("Use Native for new chats with {agent_name}"), true));
+        // As in `ask_and_switch_non_cli_session_to_terminal`: by the session, not its tab number.
+        let chat = self.workspace_terminal_key_for_shell_session(session_id);
         self.gx_store_confirm_with_checkbox(
             confirmation,
             checkbox,
             true,
             Box::new(move |app, use_as_default, cx| {
+                let Some(session_id) = chat
+                    .as_ref()
+                    .and_then(|chat| app.shell_session_if_still(session_id, chat))
+                else {
+                    return;
+                };
                 app.confirm_switch_session_to_native(
                     session_id,
                     family,
@@ -872,6 +897,8 @@ impl GhostexGpuiApp {
     /// The view's own `composer_ready` decides, not `session_chat_composer_ready_sessions`: a
     /// prewarmed view reports ready before its session is in Chat, so that set could miss a
     /// composer the user was typing in, and every comment was held until the next click.
+    /// `session_id` may be a side chat's (a Live page opened from one names it), whose view lives
+    /// beside the Agents tabs' (`native_chat_view_for_shell_session`).
     pub(crate) fn append_to_session_chat_composer(
         &mut self,
         session_id: TerminalSessionId,
@@ -879,10 +906,8 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let view = self
-            .native_chat_views
-            .get(&session_id)
-            .filter(|view| view.read(cx).composer_ready)
-            .cloned();
+            .native_chat_view_for_shell_session(session_id)
+            .filter(|view| view.read(cx).composer_ready);
         match view {
             Some(view) => view.update(cx, |view, cx| view.append_prompt(content, cx)),
             None => self.hold_for_session_chat_composer(session_id, content),
@@ -900,24 +925,19 @@ impl GhostexGpuiApp {
         session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self
-            .pending_session_chat_composer_insert
-            .contains_key(&session_id)
-        {
-            return;
-        }
-        let Some(view) = self
-            .native_chat_views
-            .get(&session_id)
-            .filter(|view| view.read(cx).composer_ready)
-            .cloned()
+        let Some(key) = self
+            .workspace_terminal_key_for_shell_session(session_id)
+            .filter(|key| self.pending_session_chat_composer_insert.contains_key(key))
         else {
             return;
         };
-        if let Some(content) = self
-            .pending_session_chat_composer_insert
-            .remove(&session_id)
-        {
+        let Some(view) = self
+            .native_chat_view_for_shell_session(session_id)
+            .filter(|view| view.read(cx).composer_ready)
+        else {
+            return;
+        };
+        if let Some(content) = self.pending_session_chat_composer_insert.remove(&key) {
             view.update(cx, |view, cx| view.append_prompt(&content, cx));
             self.help_chat_timing_tab_step(
                 session_id,
@@ -928,16 +948,39 @@ impl GhostexGpuiApp {
     }
 
     /// Keeps `content` for a chat box that cannot take it yet, after whatever already waits there.
+    /// A tab with no gxserver session behind it has no chat box to wait for.
     pub(crate) fn hold_for_session_chat_composer(
         &mut self,
         session_id: TerminalSessionId,
         content: &str,
     ) {
-        hold_composer_text(
-            &mut self.pending_session_chat_composer_insert,
-            session_id,
-            content,
-        );
+        if let Some(key) = self.workspace_terminal_key_for_shell_session(session_id) {
+            self.hold_for_chat_composer_of(key, content);
+        }
+    }
+
+    /// The same for the chat `key` names, which may be in a project that is not shown now.
+    pub(crate) fn hold_for_chat_composer_of(
+        &mut self,
+        key: GpuiWorkspaceTerminalSessionKey,
+        content: &str,
+    ) {
+        hold_composer_text(&mut self.pending_session_chat_composer_insert, key, content);
+    }
+
+    /// `session_id` when it still names the session `key` names. A tab's number restarts in every
+    /// project, so after a wait (a gxserver answer, a confirmation) it may name another project's
+    /// tab; with the session's own project no longer shown this is `None`.
+    pub(crate) fn shell_session_if_still(
+        &self,
+        session_id: TerminalSessionId,
+        key: &GpuiWorkspaceTerminalSessionKey,
+    ) -> Option<TerminalSessionId> {
+        (self
+            .workspace_terminal_key_for_shell_session(session_id)
+            .as_ref()
+            == Some(key))
+        .then_some(session_id)
     }
 }
 
@@ -988,6 +1031,11 @@ impl GhostexGpuiApp {
         session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
+        // The chat the answer belongs to, by computer, project and session: the user may move to
+        // another project while gxserver answers, and its tabs reuse this tab's number.
+        let Some(chat) = self.workspace_terminal_key_for_shell_session(session_id) else {
+            return;
+        };
         let request = if let Some(key) = self.agents_chat_local_key_for_session(session_id) {
             let params = serde_json::json!({
                 "projectId": key.project_id,
@@ -1048,7 +1096,14 @@ impl GhostexGpuiApp {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                this.deliver_session_chat_composer_insert(session_id, content, cx);
+                match this.shell_session_if_still(session_id, &chat) {
+                    Some(session_id) => {
+                        this.deliver_session_chat_composer_insert(session_id, content, cx)
+                    }
+                    // Its project was left meanwhile. gxserver has handed the draft over, so it
+                    // waits for this chat's box when the project is shown again.
+                    None => this.hold_for_chat_composer_of(chat, &content),
+                }
             });
         })
         .detach();

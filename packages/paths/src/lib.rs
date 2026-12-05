@@ -9,6 +9,7 @@ pub mod agent_homes;
 pub mod computer_ssh_key;
 pub mod durable_file;
 pub mod folder_below;
+pub mod loopback_connect;
 pub mod loopback_owner;
 #[cfg(target_os = "macos")]
 pub mod macos_launch_agent;
@@ -215,6 +216,12 @@ impl GhostexPaths {
     /// pins (`migrate_sidebar_rail_usage_once` in the desktop app).
     pub fn sidebar_rail_usage_marker_file(&self) -> PathBuf {
         self.state_dir.join("sidebar-rail-usage-pinned")
+    }
+
+    /// Written once Autopilot has been pinned on the rail's saved pins
+    /// (`migrate_sidebar_rail_autopilot_once` in the desktop app).
+    pub fn sidebar_rail_autopilot_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-autopilot-pinned")
     }
 
     pub fn hub_secret_folders_marker_file(&self) -> PathBuf {

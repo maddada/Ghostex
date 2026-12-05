@@ -452,6 +452,14 @@ view from the strip.
   loads dark (#121212) and gets light text (or white under it when its own text is
   dark), in Light it is white with dark text as in any browser. A site that sets
   its own background looks the same in both.
+  The toolbar's **Profile** button (the person) picks the page's Browser
+  profile: each profile keeps its own cookies, sign-ins and history, so a site
+  can be signed in as two accounts. **New Profile...** adds one and
+  **Modify...** opens Settings > Browser Profiles, where you rename a profile,
+  pick an icon for it (shown on the Profile button and on its pages' tabs) or
+  delete it. Delete asks first and names the projects and links still using the
+  profile; their pages move to Default and the profile's cookies, sign-ins and
+  history are removed. Default can't be deleted.
   Right-click a link or image in a page to open it in a new tab, save it
   (Save link as / Save image as ask where to save), copy its address, or copy
   the image itself; any page download also asks where to save.
@@ -786,8 +794,12 @@ Settings > Extensions.
 
 The rail is a narrow column of icons at the window's left edge, left of the
 sidebar. It stays when you hide the sidebar. By default it holds Search,
-Ghostex AI, Agents Hub, All Automations, Hermes, Claude and Grok Bot (each only
-while its feature is on), then ⋯. The rail is for agents, hubs and your own links:
+Ghostex AI, Agents Hub, All Automations, Hermes, Autopilot, Claude and Grok Bot
+(each only while its feature is on), then ⋯. **Autopilot** (the plane) shows
+while any of your computers has an Autopilot chat: click it and the sidebar
+lists only Autopilot's chats, one per computer, named by the computer; click
+them to open them, and click Autopilot again (or a Space) to go back to your
+projects. It gets a small red dot while one of those chats needs you. The rail is for agents, hubs and your own links:
 its ⋯ menu, which opens right beside ⋯, lists those, Commands, Settings, Voice Call,
 Links, Layout (Add separator / Add separator at bottom, and Remove separators while
 the rail has any) and, last, Appearance
@@ -3318,6 +3330,20 @@ Reset to recommended returns to the pins above.
 Items without a value are hidden until their data is available again;
 your starred selections stay saved. Wrapped rows are centered and balanced where
 space allows, with separators only between items on the same row.
+To show something of your own in a Claude chat's status line (the account
+you run on, a badge your terminal status line prints), turn on Advanced in
+Settings > Experience, turn on Settings > Agents > Claude Code > Chat > Run a
+status line command, type the command in Status line command and press Save (or
+Enter; Escape puts back the saved one), then pin Status command in Customize
+session details. The command runs like a Claude Code statusLine command, in the
+agent's own environment with Claude's status JSON on stdin, after Claude updates
+its status line, at most once every 5 seconds per chat; its first line shows,
+without colors, up to 120 characters. It gets 1.5 seconds: a command still
+running then is stopped, with everything it started, and shows nothing, as does
+one that fails or prints nothing. Only you can turn the
+switch on or change the command, in Ghostex's Settings window; an agent or the
+phone can turn it off. Settings keys: `chatStatusLineCommandEnabled`,
+`chatStatusLineCommand`.
 
 Codex can ask questions while it keeps working. These appear above the composer,
 so you can keep writing your next message. Choose a suggested answer or write
@@ -5837,8 +5863,8 @@ collapsed.
 
 The project at your home folder (`~`, `C:\Users\<name>` on Windows) is
 **Ghostex AI**, with the Ghostex flower on its header: the home of each
-computer's Ghostex AI agent, GBots (when enabled) and Autopilot's supervisor
-sessions. Chats, terminals and coordinators started without a project are in
+computer's Ghostex AI agent and GBots (when enabled). Autopilot's chats are not
+here: they are behind the rail's Autopilot button (see The rail). Chats, terminals and coordinators started without a project are in
 **No project** (below). If you already had a project there, it becomes Ghostex
 AI as it is, with its settings and history. Rest the pointer on its header and
 a card beside the sidebar says what it is.
@@ -5859,8 +5885,8 @@ drawn with its computer icon, this computer first.
   folder with `ghostex create-session --no-project` (`ghostex create-agent
   --no-project` starts a chat). It sits at the top of the Space it is in, or of every Space with
   **Show Ghostex AI on all Spaces** (Settings > Agents > Home folder).
-- **Autopilot**: Autopilot's supervisor chats are in their own Autopilot section
-  under Ghostex AI, folded until you open it.
+- **Autopilot**: Autopilot's chats left Ghostex AI for their own place: click
+  **Autopilot** (the plane) on the rail.
 - **First open**: before Ghostex AI runs, its row says "Start here". Click it
   and Ghostex AI starts on your default agent (Settings > Agents, the one setup
   showed or you picked there) when it is installed, otherwise on the first
@@ -5924,8 +5950,14 @@ drawn with its computer icon, this computer first.
   start); other agents are not. Ghostex AI on Codex runs without asking, because Codex's sandbox would
   otherwise stop it reaching Ghostex; Codex still keeps it out of these folders.
 - **Several computers**: with computers combined, every computer's home is one
-  Ghostex AI header with one row per computer, each named by its computer
-  (there is no "+N" fold for them; Autopilot's rows still fold).
+  Ghostex AI header with one row per computer, each named by the computer's
+  short name (there is no "+N" fold for them). Rest the pointer on a row for
+  the computer's full name. Set a computer's short name in **Settings > Remote**:
+  under The computer you're on for this one, in a saved computer's dialog for
+  the others (connect to it first). It is kept on that computer, so your phone
+  and your other computers show the same name. Left empty, it is the computer's
+  name without "(2)", ".local" or the owner's name ("Mohamad's MacBook Pro (2)"
+  reads "MacBook Pro"). Autopilot's rows use it too.
 - **Chats from the menu's Ask Ghostex AI** (when Ghostex AI isn't running to
   take the question) are listed under Ghostex AI too. They run in Ghostex's settings folder,
   never in your home folder.
@@ -5942,9 +5974,8 @@ the others, that holds every chat that doesn't belong to a project. Its chats
 work in your home folder (`~`), with your secret folders kept out of reach as
 for every agent Ghostex starts there (Settings > Agents > Home folder). It is
 made by Ghostex in its own empty folder, so it has no Git, branches or
-worktrees. It is always in the list, even with no chats, and ends with a quiet
-**New Chat** row; its header's menu is New Chat and Hide (on the phone, New
-Chat). Terminals and coordinators started in your home folder go there too.
+worktrees. It is always in the list, even with no chats; its header's menu is
+New Chat and Hide (on the phone, New Chat). Terminals and coordinators started in your home folder go there too.
 When you update, the chats, terminals and coordinators that were under Main Hub
 move into it once, with their history (a session that is running then moves at
 a later start, once it is idle; a coordinator is never moved during a turn).
@@ -8266,8 +8297,9 @@ When an agent needs a password, an API key or a token from you, it asks in a
 private card above the chat box instead of in the chat: the card says what it
 needs and why, and has a hidden field with Save privately and Decline. What you
 type never shows in the chat, the transcript or the agent's context: Ghostex
-writes it to a private file that only that agent's commands can read, and
-deletes the file after 24 hours. This works for every agent Ghostex runs
+writes it to a private file that only that agent's commands can read. The
+card's Keep menu sets how long that file is kept: No expiry (the default), 1
+week or 1 month. This works for every agent Ghostex runs
 (Claude, Codex, OpenCode and the rest), in the chat on the computer and on the
 phone, and covers a sudo password too. The card closes on its own when the
 agent stops waiting (10 minutes unless it asked for longer). Once saved, its
@@ -9308,12 +9340,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   default); the same opens and closes it, and so do Escape, another page from the
   rail or opening a session, which bring back what was there before. Pick Limits, Cost or Tokens at the top, and for
   Cost and Tokens, Today (by hour), 7, 30 or 90 days on the left (keys L, C and T; Usage opens on Limits). Cost is what the same tokens would cost at
-  the public API prices, also on a subscription. The Computers card at the top
-  shows each computer's figure as it is counted ("1 of 3 computers counted"),
-  with Update for a computer whose Ghostex is too old and Try again for one that
-  didn't answer, and folds away once every computer is counted. While a computer
-  is still being read, its figures from last time show with a note that they
-  aren't the latest yet. Below it are the total and sessions,
+  the public API prices, also on a subscription. While computers are read, the top
+  bar says so after the dates ("Reading 2 computers…", then "1 computer not read"
+  if one couldn't be counted); hover it for each computer's figure as it is
+  counted, with Update for a computer whose Ghostex is too old and Try again for
+  one that didn't answer. While a computer is still being read, its figures from
+  last time show with a note that they aren't the latest yet. Below are the total and sessions,
   a row per agent, a line per agent on the chart (hover for each
   day's figures), token totals with cache savings, cost or tokens by type, and a
   breakdown by model, day or computer; click a model for its card (cost, tokens,
@@ -9336,7 +9368,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   days count only from what Ghostex read while it was running. On the phone, the Usage button in the
   bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
-  every paired computer together, with the same Computers card. Press and drag on the chart to read a day, and
+  every paired computer together, with a Computers card at the top that shows each computer as it is read. Press and drag on the chart to read a day, and
   tap a model to see its details and set its price. Each pane opens on the tab
   it showed last, and on Limits the first time.
 - An extension you install from Settings > Extensions opens where it says on its card. A view

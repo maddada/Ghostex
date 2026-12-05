@@ -628,9 +628,21 @@ pub(crate) async fn handle_remote_access_http(
                 it waited and restarted the helpers, dropping paired phones' links twice. Only a
                 phone or computer pairing through Easy Connect lifts it now.
                 */
-                let over_ssh = pairing_runtime
-                    .pending(&ask.id, crate::security::now_ms())
-                    .is_some_and(|pending| pending.over_ssh);
+                let pending = pairing_runtime.pending(&ask.id, crate::security::now_ms());
+                let over_ssh = pending.as_ref().is_some_and(|pending| pending.over_ssh);
+                /*
+                CDXC:RemotePairing 2026-12-06 WHY:
+                GitHub #1271: a computer's approved answer carried the Easy Connect address list
+                (up to four full addresses, about a kilobyte, after waiting up to 15 s for the
+                helpers that just started again), which only phones read; no Ghostex computer did
+                (computer_pairing.rs). It was the one large answer of a computer's pairing, and
+                a link that drops full-size packets (a WSL2 network, CDXC:RemotePairing 2026-12-06
+                in packages/paths/src/tailcat_forward.rs) delivered every small "pending" answer
+                and never this one. A computer's approved answer is now as small as those.
+                */
+                let computer = pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.kind == PairingDeviceKind::Computer);
                 let answer = pairing_status(&context, ask)?;
                 if answer.status == PairingStatus::Pending && !over_ssh {
                     hold_tailcat_pairing_window_open(&paths, &tailcat_runtime);
@@ -640,6 +652,9 @@ pub(crate) async fn handle_remote_access_http(
                     (result.as_object_mut(), answer.approved)
                 {
                     object.extend(approved);
+                    if computer {
+                        return Ok(result);
+                    }
                     // The approval may just have started the helpers again with the new key.
                     tailcat_runtime.wait_for_main_addresses(MAIN_ADDRESSES_TIMEOUT);
                     let status = read_tailcat_status_payload_for_paths(&paths, &tailcat_runtime);

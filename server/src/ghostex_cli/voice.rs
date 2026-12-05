@@ -252,7 +252,7 @@ fn connect(mode: &str, options: &Options) -> CliResult<WebSocket<TcpStream>> {
             .parse()
             .map_err(|_| CliError::Other("The gxserver token is not a valid header.".into()))?,
     );
-    let stream = TcpStream::connect(&host).map_err(|error| {
+    let stream = ghostex_paths::loopback_connect::connect(&host).map_err(|error| {
         CliError::Connection(format!("Couldn't reach gxserver at {host}: {error}"))
     })?;
     let (socket, _) = tungstenite::client(request, stream)

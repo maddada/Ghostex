@@ -21,7 +21,6 @@
 use std::{
     collections::HashMap,
     io::{ErrorKind, Read, Write},
-    net::TcpStream,
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -171,7 +170,7 @@ pub(crate) fn gpui_remote_health_probe(
     if ghostex_paths::loopback_owner::check_host_port("127.0.0.1", local_port).is_err() {
         return GpuiRemoteHealthProbe::Refused;
     }
-    let Ok(mut stream) = TcpStream::connect(address.as_str()) else {
+    let Ok(mut stream) = ghostex_paths::loopback_connect::connect(address.as_str()) else {
         return GpuiRemoteHealthProbe::Refused;
     };
     let timeout = timeout.max(Duration::from_millis(1));

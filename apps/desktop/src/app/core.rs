@@ -621,7 +621,12 @@ pub struct GhostexGpuiApp {
     /// entry means the state is unknown (report lost or page never loaded) and
     /// unknown must never read as "empty" to a pass that destroys pages.
     pub(crate) session_chat_composer_empty_reports: HashMap<TerminalSessionId, bool>,
-    pub(crate) pending_session_chat_composer_insert: HashMap<TerminalSessionId, String>,
+    /// Text waiting for a chat box that cannot take it yet (`hold_for_session_chat_composer`).
+    ///
+    /// CDXC:Drafts 2026-12-05 WHY:
+    /// Keyed by the chat's computer, project and session, never its `TerminalSessionId`: that number restarts in every project, and text can arrive after a project switch (a launch draft gxserver hands over while the user moves to another project), so a number key put it into the other project's chat with the same number. Being keyed this way it also needs no parking with its project.
+    pub(crate) pending_session_chat_composer_insert:
+        HashMap<GpuiWorkspaceTerminalSessionKey, String>,
     /// Keystrokes typed right after switching to a chat while its view was still mounting,
     /// drained in order into the composer once it exists.
     pub(crate) pending_session_chat_typed_keys: HashMap<

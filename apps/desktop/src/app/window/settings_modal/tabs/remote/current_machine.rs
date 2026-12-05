@@ -170,8 +170,9 @@ pub(super) fn this_computer_rows(
         ),
     );
     let icon_row = icon_row(tab, t, cx);
+    let short_name_row = short_name_row(tab, t, window, cx);
     let ssh_row = ssh_row(tab, t, window, cx);
-    vec![name_row, icon_row, ssh_row]
+    vec![name_row, short_name_row, icon_row, ssh_row]
 }
 
 /// This computer's icon (CDXC:RemoteMachines 2026-11-12 in gx-core computer_icons.rs): kept on
@@ -195,6 +196,39 @@ fn icon_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> A
                 ghostex_gx_core::LOCAL_MACHINE_ID,
                 cx,
             ))
+            .into_any_element(),
+        None,
+    )
+}
+
+/// This computer's short name (CDXC:RemoteMachines 2026-12-05 in gx-core
+/// computer_short_names.rs): kept on this computer by its gxserver, so the phone and other
+/// computers read it too.
+fn short_name_row(
+    tab: &mut RemoteTab,
+    t: &RemoteTokens,
+    window: &mut Window,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let field = super::computer_icon::computer_short_name_field(
+        tab,
+        t,
+        ghostex_gx_core::LOCAL_MACHINE_ID,
+        window,
+        cx,
+    );
+    remote_row(
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(10.0))
+            .py(px(10.0))
+            .child(row_main(
+                t,
+                "Short name",
+                "What this computer's Ghostex AI and Autopilot rows say, on every device. Leave it empty to use the name shown greyed.",
+            ))
+            .child(field)
             .into_any_element(),
         None,
     )

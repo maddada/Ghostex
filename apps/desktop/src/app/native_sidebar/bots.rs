@@ -46,6 +46,20 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Swaps the list between the projects and only Autopilot's rows (the rail's Autopilot
+    /// button, CDXC:Autopilot 2026-12-05 in gx-core sidebar_view/chief.rs).
+    pub(crate) fn toggle_native_sidebar_autopilot_mode(&mut self, cx: &mut gpui::Context<Self>) {
+        let entering = !self
+            .native_sidebar
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.autopilot_mode);
+        self.dispatch_native_sidebar_ui(
+            json!({"type": "setSidebarMode", "mode": if entering { "autopilot" } else { "projects" }}),
+            cx,
+        );
+    }
+
     /// The last slot of the Space row: a Space-sized tile, selected while Bots is showing.
     pub(crate) fn render_native_sidebar_bots_space_slot(
         &self,

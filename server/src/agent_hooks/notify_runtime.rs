@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     io::{Read, Write},
-    net::{TcpStream, ToSocketAddrs},
+    net::ToSocketAddrs,
     path::Path,
     time::{Duration, Instant},
 };
@@ -849,7 +849,7 @@ fn post_json_once(
         "Agent hook host resolved to no addresses",
     ));
     for address in addresses {
-        connection = TcpStream::connect_timeout(&address, remaining()?);
+        connection = ghostex_paths::loopback_connect::connect_timeout(&address, remaining()?);
         if connection.is_ok() {
             break;
         }

@@ -2,9 +2,9 @@
 // Drives the page in headless Chrome over the DevTools protocol (no dependencies): waits in real time so the gxserver WebSocket can deliver, prints the page's console, and saves a screenshot.
 // usage: node shot.mjs <out.png> [--wait ms] [--timeout ms] [--size WxH] [--url url] [--click x,y]... [--wheel x,y,deltaY] [--type text] [--insert text] [--key Enter] [--shot mid.png]
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const args = process.argv.slice(2);
 const out = args.shift();
@@ -100,6 +100,16 @@ function chromeBinary() {
   return '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 }
 
+// The Vulkan loader driven by `--use-angle=vulkan` would otherwise load every installed driver and open the graphics card. Chrome ships its SwiftShader driver's manifest beside the real binary; the system ones in /usr/bin can be launcher scripts, with the files in /usr/lib/chromium or /opt/google/chrome.
+function softwareVulkanEnv(binary) {
+  if (process.platform !== 'linux') return process.env;
+  const installed = basename(binary).startsWith('google-chrome') ? '/opt/google/chrome' : join('/usr/lib', basename(binary));
+  const manifest = [dirname(realpathSync(binary)), installed]
+    .map((directory) => join(directory, 'vk_swiftshader_icd.json'))
+    .find((candidate) => existsSync(candidate));
+  return manifest ? { ...process.env, VK_DRIVER_FILES: manifest, VK_ICD_FILENAMES: manifest } : process.env;
+}
+
 // Safely remove abandoned gpui-web-shot-* temp profiles older than 24 h from earlier crashed runs.
 function pruneStaleProfiles() {
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
@@ -133,25 +143,24 @@ const chrome = spawn(
     '--password-store=basic',
     // Prevent macOS Chrome from APFS-cloning its ~2 GB app bundle into /var/folders/.../X.
     ...(process.platform === 'darwin' && !isHeadlessShell ? ['--disable-features=MacAppCodeSignClone'] : []),
+    // CDXC:WebGpui 2026-12-05 WHY: Menus, the model picker and dialogs are further canvases, which gpui_web can only open on WebGPU (on WebGL2 they fail with "Window didn't open"). On Linux, headless Chrome with only --enable-unsafe-webgpu draws WebGPU canvases that screenshot black, so WebGPU and the compositor both run on Chrome's bundled SwiftShader Vulkan, with only that driver visible (softwareVulkanEnv): no GPU needed or used. Dropping any of the --enable-features=Vulkan, --use-angle=vulkan or --use-vulkan flags brings the black screenshots back.
+    '--enable-unsafe-webgpu',
     ...(process.platform === 'linux'
       ? [
-          '--disable-webgpu',
-          '--disable-vulkan',
-          '--use-gl=angle',
-          '--use-angle=swiftshader',
-          '--enable-webgl',
+          '--enable-features=Vulkan',
+          '--use-angle=vulkan',
+          '--use-vulkan=swiftshader',
+          '--use-webgpu-adapter=swiftshader',
           '--ignore-gpu-blocklist',
         ]
-      : [
-          '--enable-unsafe-webgpu',
-          ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
-        ]),
+      : []),
+    ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
     '--remote-debugging-port=0',
     `--user-data-dir=${profileDir}`,
     `--window-size=${width},${height}`,
     'about:blank',
   ],
-  { stdio: ['ignore', 'ignore', process.env.SHOT_CHROME_LOG ? 'inherit' : 'ignore'], windowsHide: true },
+  { env: softwareVulkanEnv(binary), stdio: ['ignore', 'ignore', process.env.SHOT_CHROME_LOG ? 'inherit' : 'ignore'], windowsHide: true },
 );
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const exited = new Promise((resolve) => {
