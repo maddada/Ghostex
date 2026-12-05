@@ -40,6 +40,8 @@ pub enum DiagnosticLogScenario {
     /// Every bd process the Beads view and the Board start (one line each), for proving an idle
     /// view starts none.
     BeadsCalls,
+    /// Every folder watch a Git answer cache starts (platform/folder_watch.rs), with how long it took.
+    FolderWatchStarts,
 }
 
 impl DiagnosticLogScenario {
@@ -53,9 +55,10 @@ impl DiagnosticLogScenario {
         match self {
             Self::SessionChatDrafts => "gpui.sessionChat.viewState",
             Self::AgentActivity | Self::AgentDetection => "gxserver.agentActivity",
-            Self::ApiRequests | Self::RepositoryClone | Self::TypedOperations => {
-                "gxserver.requests"
-            }
+            Self::ApiRequests
+            | Self::RepositoryClone
+            | Self::TypedOperations
+            | Self::FolderWatchStarts => "gxserver.requests",
             Self::ServerLifecycle => "native.host.lifecycle",
             Self::TerminalFocus => "native.terminal.focus",
             Self::ProgramStatusMismatch => "gxserver.programStatusMismatch",

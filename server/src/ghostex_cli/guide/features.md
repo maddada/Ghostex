@@ -4887,9 +4887,11 @@ When Claude runs in its own accept-edits or auto mode it also edits in that fold
 without asking. In Full permissions Claude runs everything except two things. A removal
 of a whole home, system or project folder (such as `rm -rf ~` or `rm -rf .`, also after a
 `cd` or inside a longer command) is refused and Claude is told to go on without it. A
-command that one of your Claude ask rules matches is asked; with an ask rule for shell
-commands, a `cd` followed by other commands is asked too, because Claude does not say
-which part matched. Autopilot answers these cards like any other, except one: a card
+command that one of your Claude ask rules matches is asked, also when the rule matches
+only one part of a longer command (such as `cd app && git push`), and the card names the
+rule and the part. A part Ghostex can't read (a program taken from a variable, `eval`, a
+script fed to a shell) is asked too, with the reason on the card; other longer commands
+run without a card. Autopilot answers these cards like any other, except one: a card
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
 with "This removal was flagged as dangerous.") is never approved by its rules; it waits
 for you, or goes to Autopilot's supervisor first (Settings > Autopilot, **Removals
@@ -10014,7 +10016,8 @@ Advanced also shows every Settings page's Power User Flags, the rarely needed ro
 each page keeps together in a collapsed section at its bottom. Chill or Regular hide
 them again, except on a page where one of them differs from its default, so you never
 lose a setting you changed. Settings search finds a flag only while its page shows it.
-Picking a level for one area (Chat box, Chat, Sessions list) does not change it.
+Picking levels one area at a time (Chat box, Chat, Sessions list) saves the level too
+once all three areas are on the same one.
 While the whole app is on Regular, a Native chat offers no **Switch to Terminal-based**
 (not in its `•••` menu, not on its cards, not by shortcut); a Terminal-based chat
 still offers **Switch to Native**. Chill, Advanced and Custom offer both.

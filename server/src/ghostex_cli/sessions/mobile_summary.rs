@@ -919,6 +919,13 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "coordinatorRole", &[s("coordinatorRole")]);
     // Its project's main coordinator (coordinators/main_coordinator.rs): the phone's "Main" tag.
     insert_js(&mut map, "isMainCoordinator", &[s("isMainCoordinator")]);
+    // The phone's session search leaves a coordinator's thread out, also one a coordinator on
+    // another computer started here (CDXC:Coordinators 2026-12-05 DECISION in coordinators/user_lists.rs).
+    insert_js(
+        &mut map,
+        "startedByCoordinator",
+        &[s("startedByCoordinator")],
+    );
     // The same second-whitelist trap for Chief's flag (cli_session.rs).
     insert_js(&mut map, "isChief", &[s("isChief")]);
     insert_js(&mut map, "chiefEarlier", &[s("chiefEarlier")]);

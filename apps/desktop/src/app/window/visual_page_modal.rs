@@ -605,6 +605,10 @@ impl GpuiVisualPageModalWindow {
                 // On Windows a Live page window showed a flat grey box over its glass for about half a second before the page (reported 2026-12-03): the browser's view was on screen in its default background colour until the page's first frame, over a surface filled with the same colour. The view is now held see-through until the page has painted (cef/shell/page_first_paint.rs) and the surface fills nothing, so the window's backdrop (`glass.rs`, from its first frame on) shows until the page appears on it.
                 CefSurface::hold_until_first_paint(&surface, cx);
                 surface.read(cx).add_page_script(page::PAGE_SCRIPT);
+                #[cfg(not(target_os = "macos"))]
+                surface
+                    .read(cx)
+                    .add_page_script(page::PAGE_SCROLLBARS_SCRIPT);
                 report_page_presses(&surface, window, cx);
                 // Dictate starts only while this window is shown and the active one.
                 let shown: crate::app::page_dictation::PageShown = {

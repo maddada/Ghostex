@@ -31,7 +31,8 @@ use std::rc::Rc;
 const MENU_GAP: f32 = 6.0;
 const SUBMENU_GAP: f32 = 4.0;
 /// The answers an exported page gives are at most this long (gx-chat-core `page_import.rs`).
-const ANSWERS_MAX_BYTES: u64 = 256 * 1024;
+const ANSWERS_MAX_BYTES: u64 =
+    ghostex_gx_chat_core::questions::page_import::EXPORTED_MAX_BYTES as u64;
 
 #[derive(Clone, Copy)]
 enum MoreAction {

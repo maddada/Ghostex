@@ -3,12 +3,13 @@
 use rusqlite::{params, Connection};
 
 use super::records::{list_threads_for, now_iso, sql_error, SessionKey, ThreadRecord};
+use super::remote_threads::{list_remote_threads_for, RemoteThreadKey};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::presentation::effective_lifecycle_state;
 
-/// The threads of a coordinator that are open in the sidebar: not done, and with a session that is
-/// running or asleep. These are the ones closing the coordinator closes, and the ones the close
-/// confirmation counts.
+/// The threads of a coordinator that are open in the sidebar, Done ones included: a session that
+/// is running or asleep. These are the ones closing the coordinator closes, and the ones the close
+/// confirmation counts (CDXC:Coordinators 2026-12-05 DECISION in server/coordinator_close.rs).
 pub fn threads_open_under(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -16,7 +17,7 @@ pub fn threads_open_under(
 ) -> Result<Vec<ThreadRecord>, DomainStateError> {
     Ok(list_threads_for(db, &coordinator.0, &coordinator.1)?
         .into_iter()
-        .filter(|thread| !thread.is_resolved() && thread.key() != *coordinator)
+        .filter(|thread| thread.key() != *coordinator)
         .filter(|thread| {
             repository
                 .get_session(&thread.project_id, &thread.session_id)
@@ -32,8 +33,8 @@ pub fn threads_open_under(
         .collect())
 }
 
-/// Marks a thread as closed by its coordinator's close, so the restore brings it back and the
-/// supervisor leaves it alone until then.
+/// Marks a thread as closed by its coordinator's close, so the restore brings it back (when it is
+/// not done) and the supervisor leaves it alone until then.
 pub fn mark_thread_closed_with_coordinator(
     db: &Connection,
     thread: &SessionKey,
@@ -79,4 +80,67 @@ pub fn clear_threads_closed_with_coordinator(
     )
     .map_err(sql_error)?;
     Ok(())
+}
+
+/// The coordinator's threads on other computers, Done ones included: the ones closing it asks
+/// their own computers to close (server/coordinator_close.rs).
+pub fn remote_threads_under(
+    db: &Connection,
+    coordinator: &SessionKey,
+) -> Result<Vec<RemoteThreadKey>, DomainStateError> {
+    Ok(list_remote_threads_for(db, coordinator)?
+        .into_iter()
+        .map(|thread| thread.key())
+        .collect())
+}
+
+/// Marks a thread on another computer as closed by its coordinator's close, so the restore wakes
+/// it when it is not done.
+pub fn mark_remote_thread_closed_with_coordinator(
+    db: &Connection,
+    thread: &RemoteThreadKey,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        r#"
+        UPDATE coordinator_remote_threads SET closedWithCoordinatorAt = ?4
+        WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3
+        "#,
+        params![thread.0, thread.1, thread.2, now_iso()],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+/// The coordinator's threads on other computers that its last close took with it and that are
+/// still not done (the ones its restore wakes), clearing every mark under it.
+pub fn take_remote_threads_closed_with_coordinator(
+    db: &Connection,
+    coordinator: &SessionKey,
+) -> Result<Vec<RemoteThreadKey>, DomainStateError> {
+    let mut statement = db
+        .prepare(
+            r#"
+            SELECT serverId, projectId, sessionId FROM coordinator_remote_threads
+            WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
+              AND closedWithCoordinatorAt IS NOT NULL AND resolvedAt IS NULL
+            "#,
+        )
+        .map_err(sql_error)?;
+    let threads = statement
+        .query_map(params![coordinator.0, coordinator.1], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .map_err(sql_error)?
+        .collect::<Result<Vec<RemoteThreadKey>, _>>()
+        .map_err(sql_error)?;
+    db.execute(
+        r#"
+        UPDATE coordinator_remote_threads SET closedWithCoordinatorAt = NULL
+        WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
+          AND closedWithCoordinatorAt IS NOT NULL
+        "#,
+        params![coordinator.0, coordinator.1],
+    )
+    .map_err(sql_error)?;
+    Ok(threads)
 }

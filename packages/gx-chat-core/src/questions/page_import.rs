@@ -14,8 +14,10 @@ use crate::effect::Effect;
 use crate::state::ChatState;
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
-/// The answers an exported page gives are at most this long; anything longer is not one.
-const EXPORTED_MAX_BYTES: usize = 256 * 1024;
+/// The answers an exported page gives are at most this long; anything longer is not one. gxserver's
+/// `EXPORTED_ANSWERS_MAX_BYTES` (server/src/visual_pages/import.rs); the desktop's Import answers
+/// and the chat box's dropped, pasted or picked `.json` read files up to it.
+pub const EXPORTED_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 /// Whether `text` is the JSON an exported page's Export answers gave: one object with the
 /// `ghostexPageAnswers` mark and an `answers` object.
