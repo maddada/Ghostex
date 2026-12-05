@@ -9218,8 +9218,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   limit, the accounts closest to a limit first; a limit with 15% or less left turns
   warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
   Usage opens, and the hub's accounts show under Limits. Usage counts the
-  records Claude and Codex keep on each computer; Antigravity's cost and tokens
-  come from its own files on each computer. A computer
+  records each agent keeps on each computer, nothing else: Claude, Codex,
+  Antigravity, OpenCode, Grok Build, OpenClaude, Pi and OMP, each listed once a
+  computer has its records. Cost is the public API price for every agent; for a
+  model with no public price, the cost the agent recorded itself is used (Grok
+  Build and OpenCode record one), and a model with neither shows as Unpriced. A computer
   with an older Ghostex says to update it. On the phone, the Usage button in the
   bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
