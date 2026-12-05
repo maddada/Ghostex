@@ -23,7 +23,6 @@
 
 ### 🧰 For contributors
 
-- **Menus show up in Linux screenshots:** the web build's screenshot script (`apps/gpui-web/shot.mjs`) now opens chat menus, the model picker and dialogs on Linux, with or without a graphics card.
 
 ## 12.10.1 - 2026-12-05
 
