@@ -244,12 +244,17 @@ fn written(text: &str, asks: &mut Asks) {
 
 /// The words a program's name, a plain word or an option is made of: split where a capital
 /// starts a new word, then at anything that is no letter or digit (`send-email`,
-/// `usageSignInStart`).
+/// `usageSignInStart`). A digit followed by an uppercase acronym (`2FA`) stays one word, while
+/// a digit followed by TitleCase (`v2Login`) still splits.
 pub(in crate::server) fn parts(text: &str) -> Vec<String> {
     let mut spaced = String::with_capacity(text.len() + 8);
     let mut before = ' ';
-    for c in text.chars() {
-        if c.is_ascii_uppercase() && (before.is_ascii_lowercase() || before.is_ascii_digit()) {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let next_is_lower = chars.peek().is_some_and(char::is_ascii_lowercase);
+        if c.is_ascii_uppercase()
+            && (before.is_ascii_lowercase() || (before.is_ascii_digit() && next_is_lower))
+        {
             spaced.push(' ');
         }
         spaced.push(c.to_ascii_lowercase());

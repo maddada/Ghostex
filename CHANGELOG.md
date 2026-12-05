@@ -27,6 +27,7 @@
 - **Text for a chat no longer lands in another project's chat:** a chat's starting text, or Files view notes sent to an agent, could end up in a chat of another project if you switched projects at that moment; now it only goes to its own chat.
 - **Live page answers send without the wait:** Ghostex saves your answers right away and keeps trying in the background. If the answers still cannot reach the chat, Ghostex tells you why and lets you send the saved answers again.
 - **Autopilot no longer treats a connector message's text as a sign-in or payment:** sending a Discord, Slack, email, issue or doc message whose wording happens to mention "login", "billing", "checkout" or the like is no longer declined as a sign-in or payment. Sign-in, connection setup and payment actions stay blocked, and public posting still follows your Post publicly switch.
+- **Autopilot no longer treats git or GitHub commands quoted in a connector message as hard limits:** mentioning `git push origin main`, `gh pr merge` or similar commands inside a Discord, Slack, email, issue or doc message no longer triggers the push, merge or release hard limits. Actions that actually merge, push or release still follow your hard-limit switches.
 
 ### 🧰 For contributors
 
