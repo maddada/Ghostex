@@ -41,6 +41,7 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
             json!({"ok": false, "error": "No such page."}),
         );
     };
+    let started = std::time::Instant::now();
     let Ok(bytes) = axum::body::to_bytes(body, SESSION_CHAT_IMAGE_MAX_BYTES).await else {
         return reply(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -53,6 +54,7 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
             json!({"ok": false, "error": "Only PNG, JPEG, GIF, WebP and BMP images can be pasted here."}),
         );
     }
+    let received = started.elapsed();
     let state_dir = state.paths.root_dir.clone();
     let data_dir = state.paths.app_data_dir.clone();
     let saved = tokio::task::spawn_blocking(move || {
@@ -71,6 +73,12 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
             .map_err(|_| "The pasted image could not be saved.")
     })
     .await;
+    super::delivery::log_timing(
+        &state,
+        "visualPageImageSaved",
+        started.elapsed(),
+        json!({"receiveMs": received.as_millis(), "storeMs": (started.elapsed() - received).as_millis()}),
+    );
     match saved {
         Ok(Ok(path)) => reply(
             StatusCode::OK,

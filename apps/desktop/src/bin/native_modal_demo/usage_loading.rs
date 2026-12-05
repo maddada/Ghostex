@@ -3,7 +3,9 @@
 //! M7-Desktop and m7-arch. `GHOSTEX_NATIVE_MODAL_DEMO_STATE` picks the moment: `reading` (none has
 //! answered and nothing is saved), `some` (Macbook 16 counted, M7-Desktop still read and showing
 //! its figures saved 3 hours ago, m7-arch too old to count), `problem` (M7-Desktop didn't answer,
-//! m7-arch too old) or `all` (every computer counted). Clicks print what the app would run.
+//! m7-arch too old), `stuck` (no computer could be counted) or `all` (every computer counted). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
+//! opens the top bar's list of computers as if the pointer were over its reading status. Clicks
+//! print what the app would run.
 use std::collections::BTreeSet;
 
 use gpui::{
@@ -59,12 +61,15 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) hovered_bucket: Option<usize>,
     pub(crate) accounts: Vec<Value>,
     pub(crate) retrying: BTreeSet<String>,
-    pub(crate) computers_card_open: Option<bool>,
+    pub(crate) reading_status_hovered: bool,
+    pub(crate) reading_list_hovered: bool,
 }
 
-const AGENTS: [(&str, &str, &str, &str, &str, f64); 3] = [
-    ("claude", "Claude", "#d97757", "#b85a3a", "claude", 0.64),
-    ("codex", "Codex", "#8cbbe8", "#285b8c", "codex", 0.31),
+/// Five agents, so the Agents list runs taller than the chart's least height and the chart
+/// stretches to meet it.
+const AGENTS: [(&str, &str, &str, &str, &str, f64); 5] = [
+    ("claude", "Claude", "#d97757", "#b85a3a", "claude", 0.6),
+    ("codex", "Codex", "#8cbbe8", "#285b8c", "codex", 0.3),
     (
         "antigravity",
         "Antigravity",
@@ -72,6 +77,17 @@ const AGENTS: [(&str, &str, &str, &str, &str, f64); 3] = [
         "#2f8a4e",
         "antigravity-cli",
         0.05,
+    ),
+    (
+        "grok",
+        "Grok Build",
+        "#e2c46b",
+        "#9a7b1f",
+        "grok-build",
+        0.03,
+    ),
+    (
+        "opencode", "OpenCode", "#b48ead", "#7a4f73", "opencode", 0.02,
     ),
 ];
 
@@ -161,6 +177,15 @@ fn computers(state: &str) -> Vec<Computer> {
             ),
             computer("m3", "m7-arch", false, ComputerState::Outdated),
         ],
+        "stuck" => vec![
+            computer(
+                "local",
+                "Macbook 16",
+                true,
+                ComputerState::Failed("The computer did not answer in time.".into()),
+            ),
+            computer("m3", "m7-arch", false, ComputerState::Outdated),
+        ],
         "all" => vec![
             computer("local", "Macbook 16", true, counted(42.18, 61.0, 1)),
             computer("m2", "M7-Desktop", false, counted(58.9, 76.0, 2)),
@@ -192,7 +217,8 @@ impl UsageWindowRoot {
             hovered_bucket: None,
             accounts: Vec::new(),
             retrying: BTreeSet::new(),
-            computers_card_open: None,
+            reading_status_hovered: std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST").is_ok(),
+            reading_list_hovered: false,
         }
     }
 
@@ -234,11 +260,6 @@ impl UsageWindowRoot {
         if !self.hidden_agents.remove(agent) {
             self.hidden_agents.insert(agent.to_owned());
         }
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_computers_card(&mut self, open_now: bool, cx: &mut Context<Self>) {
-        self.computers_card_open = Some(!open_now);
         cx.notify();
     }
 

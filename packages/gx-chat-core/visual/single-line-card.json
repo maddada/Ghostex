@@ -1,7 +1,7 @@
 {
-  "height": 44,
-  "radius": 10,
-  "paddingX": 12,
+  "height": 36,
+  "radius": 8,
+  "paddingX": 8,
   "titleSize": 14,
   "titleLineHeight": 20,
   "titleWeight": 500,
@@ -18,19 +18,19 @@
     "borderAlpha": 0.1
   },
   "tile": {
-    "size": 28,
-    "radius": 8,
-    "glyphSize": 17,
-    "fillAlpha": 0.06,
+    "size": 22,
+    "radius": 6,
+    "glyphSize": 13,
+    "fillAlpha": 0.05,
     "glyphAlpha": 0.8,
-    "numberSize": 13,
+    "numberSize": 11,
     "numberWeight": 600
   },
   "badge": {
-    "size": 12,
+    "size": 10,
     "ring": 2,
-    "offset": -4,
-    "glyphSize": 6,
+    "offset": -3,
+    "glyphSize": 5,
     "fill": "#16a34a",
     "errorFill": "#dc2626",
     "askFill": "#F472B6",

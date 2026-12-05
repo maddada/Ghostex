@@ -110,8 +110,4 @@ pub fn split_image_references(text: &str) -> (String, Vec<String>) {
     (words.trim().to_string(), paths)
 }
 
-/// What the agent reads: the guest's words, labelled with their name so it knows they did not
-/// come from the owner.
-pub fn labelled_guest_text(name: &str, text: &str) -> String {
-    format!("{name} (a guest in Ghostex Collab) says:\n{text}")
-}
+pub use ghostex_gx_protocol::collab_component::labelled_guest_text;

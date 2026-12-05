@@ -395,7 +395,7 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// OMP's advisor notes: one 44px row (the info tile, "Advisor shared notes", the time and one pill
+    /// OMP's advisor notes: one one-line row (the info tile, "Advisor shared notes", the time and one pill
     /// per severity) that opens to the notes, each with its severity word and icon. The core
     /// decides the notes, their order, their words and tones; this lays them out in the one-line
     /// card every transcript card shares (`SINGLE_LINE_CARD`, cards.rs), body like an opened
@@ -412,7 +412,6 @@ impl NativeChatView {
         let key = format!("advisor:{id}");
         let expanded = self.expanded.contains(&key);
         let motion = self.disclosure_frame(&key, expanded, cx);
-        let hairline = p.foreground.opacity(if p.light { 0.08 } else { 0.05 });
         let time = text(card, "time");
         let pills = div()
             .flex_1()
@@ -474,8 +473,7 @@ impl NativeChatView {
             }));
         let opened = (expanded || motion.is_some()).then(|| {
             let notes = div()
-                .border_t_1()
-                .border_color(hairline)
+                .map(|body| shape.open_body(body, p))
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))

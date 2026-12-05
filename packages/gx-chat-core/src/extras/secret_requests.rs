@@ -21,8 +21,43 @@ use crate::wire::ChatRpcMethod;
 
 const DEFAULT_PLACEHOLDER: &str = "Paste the secret";
 const REFERENCE_PLACEHOLDER: &str = "Paste the secret or an op:// reference";
-const PRIVACY_NOTE: &str =
+/// The note of a card from a gxserver that keeps every file a day and offers no choice.
+const LEGACY_PRIVACY_NOTE: &str =
     "Kept out of the chat. Saved to a private file only this agent's commands can read, deleted after 24 hours.";
+const KEEP_LABEL: &str = "Keep";
+
+/// How long a saved secret's file is kept: `(value, menu label, the card's note, the saved
+/// card's line)`, the default first.
+///
+/// CDXC:Secrets 2026-12-05 DECISION:
+/// User: "lets please make it not save for 24h by default. let the user pick, but by default make it save without expiry but user can pick to save for 1 week or 1 month if they want from dropdown in the card". The open card has a Keep menu (No expiry, preselected; 1 week; 1 month) whose pick is sent as `answer.keep` with Save. The menu shows only when gxserver says it keeps the file for the time picked (`keepChoice` on the row); an older gxserver keeps today's 24 hour note and no menu.
+/// SEE-ALSO: server/src/secret_requests/store.rs (`SecretKeep`, the sweep), apps/desktop/src/app/native_chat/secret_request.rs, apps/mobile/app/src/chat/native/cards/SecretRequestCard.tsx.
+const KEEP_CHOICES: [(&str, &str, &str, &str); 3] = [
+    (
+        "always",
+        "No expiry",
+        "Kept out of the chat. Saved to a private file only this agent's commands can read, with no expiry.",
+        "Saved privately, no expiry",
+    ),
+    (
+        "week",
+        "1 week",
+        "Kept out of the chat. Saved to a private file only this agent's commands can read, deleted after 1 week.",
+        "Saved privately for 1 week",
+    ),
+    (
+        "month",
+        "1 month",
+        "Kept out of the chat. Saved to a private file only this agent's commands can read, deleted after 1 month.",
+        "Saved privately for 1 month",
+    ),
+];
+
+fn keep_choice(
+    value: &str,
+) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
+    KEEP_CHOICES.iter().find(|choice| choice.0 == value)
+}
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -42,11 +77,18 @@ pub fn receive(state: &mut ChatState, requests: Value) {
         let now = status_of(Some(&requests), id);
         matches!(now.as_str(), "pending" | "saved") && now == status_of(previous.as_ref(), id)
     });
+    state
+        .extras
+        .panels
+        .secret_request_keep
+        .retain(|id, _| status_of(Some(&requests), id) == "pending");
     state.session.secret_requests = Some(requests);
 }
 
 /// The cards, oldest first: `[{ id, label, reason, placeholder, status, open, saved, dismissible,
-/// busy, error, note, closedLabel, closeLabel }]`. Answered cards linger briefly so a second
+/// busy, error, note, closedLabel, closeLabel, keepChoice, keep, keepLabel, keepValueLabel,
+/// keepMenu }]`. `keepMenu` rows are `{ value, label, checked, command }`, `command` being the
+/// action that picks the row. Answered cards linger briefly so a second
 /// client sees them close; a saved one closes for good on its Got it.
 pub fn project(state: &ChatState) -> Value {
     let panels = &state.extras.panels;
@@ -74,8 +116,36 @@ pub fn project(state: &ChatState) -> Value {
                 "" => DEFAULT_PLACEHOLDER,
                 placeholder => placeholder,
             };
+            // A gxserver that keeps the file for the time picked says so; older ones keep a day.
+            let keep_choice_shown = open && row.get("keepChoice") == Some(&Value::Bool(true));
+            let picked = panels
+                .secret_request_keep
+                .get(id)
+                .and_then(|value| keep_choice(value))
+                .unwrap_or(&KEEP_CHOICES[0]);
+            let saved_for = keep_choice(text(row, "keep"));
+            let note = if keep_choice_shown {
+                picked.2
+            } else {
+                LEGACY_PRIVACY_NOTE
+            };
+            let keep_menu: Vec<Value> = KEEP_CHOICES
+                .iter()
+                .map(|choice| {
+                    json!({
+                        "value": choice.0,
+                        "label": choice.1,
+                        "checked": choice.0 == picked.0,
+                        "command": {
+                            "type": "answerSecretRequest",
+                            "requestId": id,
+                            "keep": choice.0,
+                        },
+                    })
+                })
+                .collect();
             let closed_label = match status {
-                "saved" => "Saved privately",
+                "saved" => saved_for.map_or("Saved privately", |choice| choice.3),
                 "declined" => "Declined",
                 "timedOut" => "Timed out: the agent stopped waiting",
                 "cancelled" => "Ended: the agent stopped waiting",
@@ -94,7 +164,12 @@ pub fn project(state: &ChatState) -> Value {
                 "closeLabel": "Got it",
                 "busy": busy,
                 "error": panels.secret_request_errors.get(id).cloned().unwrap_or_default(),
-                "note": PRIVACY_NOTE,
+                "note": note,
+                "keepChoice": keep_choice_shown,
+                "keep": picked.0,
+                "keepLabel": KEEP_LABEL,
+                "keepValueLabel": picked.1,
+                "keepMenu": if keep_choice_shown { Value::Array(keep_menu) } else { Value::Null },
                 "saveLabel": if busy { "Saving…" } else { "Save privately" },
                 "declineLabel": "Decline",
                 "closedLabel": closed_label,
@@ -107,7 +182,8 @@ pub fn project(state: &ChatState) -> Value {
 
 /// Save (`{ requestId, secret }`), Decline (`{ requestId, decline: true }`) or, once saved,
 /// Got it (`{ requestId, dismiss: true }`) of one card. An empty Save does nothing; the renderer
-/// keeps its Save button off until the field has text.
+/// keeps its Save button off until the field has text. `{ requestId, keep }` alone picks how long
+/// an open card's answer is kept and sends nothing; Save sends that pick as `answer.keep`.
 pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Option<Effect> {
     let id = action
         .param("requestId")
@@ -116,6 +192,32 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         .filter(|id| !id.is_empty())?
         .to_string();
     let dismiss = action.param("dismiss") == Some(&Value::Bool(true));
+    let decline = action.param("decline") == Some(&Value::Bool(true));
+    let row_of = |state: &ChatState| -> Option<Value> {
+        state
+            .session
+            .secret_requests
+            .as_ref()
+            .and_then(Value::as_array)
+            .and_then(|rows| rows.iter().find(|row| text(row, "id") == id).cloned())
+    };
+    let keep_offered = row_of(state).is_some_and(|row| {
+        text(&row, "status") == "pending" && row.get("keepChoice") == Some(&Value::Bool(true))
+    });
+    let picked_keep = action
+        .param("keep")
+        .and_then(Value::as_str)
+        .and_then(keep_choice);
+    if !dismiss && !decline && action.param("secret").is_none() {
+        if let Some(choice) = picked_keep.filter(|_| keep_offered) {
+            state
+                .extras
+                .panels
+                .secret_request_keep
+                .insert(id, choice.0.to_string());
+        }
+        return None;
+    }
     let answerable = state
         .session
         .secret_requests
@@ -141,7 +243,6 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
     {
         return None;
     }
-    let decline = action.param("decline") == Some(&Value::Bool(true));
     let answer = if dismiss {
         json!({ "type": "dismiss" })
     } else if decline {
@@ -151,7 +252,15 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         if secret.trim().is_empty() {
             return None;
         }
-        json!({ "type": "save", "secret": secret })
+        let mut save = json!({ "type": "save", "secret": secret });
+        if keep_offered {
+            let keep = panels
+                .secret_request_keep
+                .get(&id)
+                .map_or(KEEP_CHOICES[0].0, String::as_str);
+            save["keep"] = json!(keep);
+        }
+        save
     };
     panels.secret_request_errors.remove(&id);
     panels.secret_request_calls.insert(request_id, id.clone());

@@ -244,6 +244,16 @@ pub enum HostCall {
         page_id: String,
         answers: Value,
     },
+    /// Persists a guest's answers and schedules delivery in Send mode.
+    #[serde(rename_all = "camelCase")]
+    SubmitGuestPageAnswers {
+        project_id: String,
+        session_id: String,
+        page_id: String,
+        answers: Value,
+        guest: String,
+        submission_id: Option<String>,
+    },
     /// A guest joined: a row in the owner's notifications. → `{}`.
     #[serde(rename_all = "camelCase")]
     NotifyGuestJoined {
@@ -251,4 +261,9 @@ pub enum HostCall {
         session_id: String,
         guest: String,
     },
+}
+
+/// What the agent reads when the author is a guest in a shared chat.
+pub fn labelled_guest_text(name: &str, text: &str) -> String {
+    format!("{name} (a guest in Ghostex Collab) says:\n{text}")
 }

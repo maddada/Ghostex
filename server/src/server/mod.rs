@@ -151,6 +151,7 @@ mod coordinator_compaction;
 mod coordinator_open_http;
 mod coordinator_remote_note;
 mod coordinator_remote_runtime;
+pub(crate) use coordinator_remote_runtime::deliver_remote_page_answers;
 mod coordinator_report_retry;
 mod coordinator_resolve;
 mod coordinator_runtime;

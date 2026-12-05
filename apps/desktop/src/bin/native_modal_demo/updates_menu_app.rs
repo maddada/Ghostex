@@ -361,6 +361,20 @@ pub(crate) mod helpers {
         gpui::svg().size(px(icon_size)).path(path).text_color(color)
     }
 
+    /// app/helpers/floating_glass.rs: the preview paints no theme artwork, so floating pieces
+    /// (Usage's list of computers) take their solid colour.
+    pub(crate) fn floating_glass_active(_window: &gpui::Window) -> bool {
+        false
+    }
+
+    pub(crate) fn floating_glass_backdrop(
+        _radii: gpui::Corners<gpui::Pixels>,
+        _fill: Hsla,
+        _light: bool,
+    ) -> Option<gpui::AnyElement> {
+        None
+    }
+
     /// app/helpers/window_glass.rs without window glass: the work area's dark colour.
     pub(crate) fn workspace_column_background() -> Hsla {
         chrome_color(0x0d0d0d, 0xffffff).into()
