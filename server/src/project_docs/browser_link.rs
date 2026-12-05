@@ -7,7 +7,7 @@
 //! SEE-ALSO: packages/gx-chat-core/src/composer/reference_pills.rs (`opens_in_browser`, the same kinds), server/src/file_links/ (what the link serves), apps/desktop/src/app/session_chat/file_open.rs, apps/gpui-web/src/app/chat_host.rs, apps/mobile/app/src/docs/openComputerFile.ts.
 //!
 //! CDXC:SessionChat 2026-12-05 WHY:
-//! A browser link opens with no gxserver token and can be copied, so only the user's own apps make one (an agent's session token is refused), and it reaches as little as it can. A file inside the project gets the project's folder link, as Files' Open in Browser does. A file outside it opens for a phone only when the session's chat names it (the rule `chat_file.rs` keeps for Files, through the phone's device token or its SSH bridge, which marks its calls `chatOnly`), and for an agent's `ghostex` in a Ghostex terminal the same way; the desktop and web apps on this computer's token (here, or a connected computer's desktop) open any file they are asked to, since the person chose it (`ghostex open`, a terminal link, a chat link) and that token already reaches every file here. An outside page that loads files beside it (HTML, SVG, Markdown) gets a link to its own folder and below, the folder rule Files' HTML viewer has (CDXC:Docs 2026-11-14 in html-viewer.tsx), only when that folder is a folder of its own: never a hidden file or a folder with a hidden part (`~/.config/…`, `~/.local/share/…`), the home folder or one right under it (`~/Downloads`, `~/Desktop`, `~/Documents`), anything in `~/Library` or `~/AppData`, a temp folder itself (`/tmp`, `/var/tmp`, the system's temp folder) or a folder right under the top of the disk. Every other file gets a link to that one file (Neon review of PR #1197: a folder link for `~/Downloads` or `~/.config` read everything in it).
+//! A browser link opens with no gxserver token and can be copied, so only the user's own apps make one (an agent's session token is refused), and it reaches as little as it can. A file inside the project gets the project's folder link, as Files' Open in Browser does. A file outside it opens for a phone only when the session's chat names it (the rule `chat_file.rs` keeps for Files: a phone's device token never counts as this computer's, and the phone app and its SSH bridge both mark their calls `chatOnly`, since a phone set up over SSH alone calls with this computer's own token), and for an agent's `ghostex` in a Ghostex terminal the same way; the desktop and web apps on this computer's token (here, or a connected computer's desktop) open any file they are asked to, since the person chose it (`ghostex open`, a terminal link, a chat link) and that token already reaches every file here. An outside page that loads files beside it (HTML, SVG, Markdown) gets a link to its own folder and below, the folder rule Files' HTML viewer has (CDXC:Docs 2026-11-14 in html-viewer.tsx), only when that folder is a folder of its own: never a hidden file or a folder with a hidden part (`~/.config/…`, `~/.local/share/…`), the home folder or one right under it (`~/Downloads`, `~/Desktop`, `~/Documents`), anything in `~/Library` or `~/AppData`, a temp folder itself (`/tmp`, `/var/tmp`, the system's temp folder) or a folder right under the top of the disk. Every other file gets a link to that one file (Neon review of PR #1197: a folder link for `~/Downloads` or `~/.config` read everything in it).
 
 use std::path::{Path, PathBuf};
 
@@ -44,11 +44,11 @@ pub struct BrowserLinkRequest {
     pub project_id: String,
     pub session_id: String,
     pub path: String,
-    /// Set by the phone's SSH bridge: the chat rule applies whoever's token carried it.
+    /// Set by the phone app and its SSH bridge: the chat rule applies whoever's token carried it.
     pub chat_only: bool,
 }
 
-/// The parameter the phone's SSH bridge sets on its Files calls.
+/// The parameter the phone app and its SSH bridge set on their browser link calls.
 pub const BROWSER_LINK_CHAT_ONLY: &str = "chatOnly";
 
 /// What a `browserLink` path is, once resolved against the project.
