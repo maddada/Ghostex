@@ -207,6 +207,16 @@ fn line_json(line: &Line) -> Value {
     }
 }
 
+/// The chat's line, as its frame's `card` carries it.
+pub fn line_of(project_id: &str, session_id: &str) -> Option<Value> {
+    cards()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .lines
+        .get(&key(project_id, session_id))
+        .map(|(_, line)| line_json(line))
+}
+
 /// Each chat's newest actions, from the log; loaded once, then kept by `note_action`.
 fn actions() -> &'static Mutex<Option<HashMap<Key, Vec<LogEntry>>>> {
     static ACTIONS: OnceLock<Mutex<Option<HashMap<Key, Vec<LogEntry>>>>> = OnceLock::new();
@@ -378,13 +388,7 @@ fn action_json(entry: &LogEntry) -> Value {
 
 /// Adds `card` and `actions` to a chat frame's `autopilot` object.
 pub fn insert(autopilot: &mut serde_json::Map<String, Value>, project_id: &str, session_id: &str) {
-    let line = cards()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .lines
-        .get(&key(project_id, session_id))
-        .map(|(_, line)| line_json(line));
-    if let Some(line) = line {
+    if let Some(line) = line_of(project_id, session_id) {
         autopilot.insert("card".to_string(), line);
     }
     // Tests never read this computer's own Autopilot log.

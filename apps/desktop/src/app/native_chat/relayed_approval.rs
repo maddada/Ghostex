@@ -189,6 +189,12 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
+        // Autopilot's line, as on the thread's own card.
+        if let Some(line) =
+            self.autopilot_card_line(&format!("relay:{place}:{key}"), &card["autopilot"], p, cx)
+        {
+            body.push(line);
+        }
         let busy = card["busy"] == true;
         let footer_end = self.relayed_buttons(card, place, busy, p, cx);
         // The answer on its way: the card dims and holds with "Sending…" until gxserver applied
@@ -200,7 +206,9 @@ impl NativeChatView {
             "projectId": text(card, "projectId"),
             "sessionId": text(card, "sessionId"),
         });
-        let mut footer_start = vec![
+        let note = text(card, "note");
+        let mut footer_start = Vec::new();
+        footer_start.extend((!note.is_empty()).then(|| {
             div()
                 .id(gpui::SharedString::from(format!(
                     "relay-open:{place}:{key}"
@@ -213,13 +221,13 @@ impl NativeChatView {
                 .tooltip(|window, cx| {
                     gpui_component::tooltip::Tooltip::new("Open the thread").build(window, cx)
                 })
-                .child(text(card, "note"))
+                .child(note)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.invoke(open_thread.clone(), cx);
                 }))
-                .into_any_element(),
-        ];
+                .into_any_element()
+        }));
         if busy {
             footer_start = vec![super::tone_card::pending_answer_note(
                 "relay-pending",
@@ -487,6 +495,8 @@ impl NativeChatView {
         };
         height += wrapped(text(&card["reason"], "text"));
         height += wrapped(text(card, "error"));
+        // Autopilot's line, a little more for its "Leave it to me" button.
+        height += wrapped(text(&card["autopilot"], "text"));
         if card["autoBlockAt"]
             .as_str()
             .is_some_and(|at| !at.is_empty())

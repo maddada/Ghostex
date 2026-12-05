@@ -38,6 +38,33 @@ pub fn line(state: &ChatState, context: &ChatContext) -> Option<Value> {
         return None;
     }
     let card = autopilot(state)?.get("card")?;
+    worded(card, context, json!({ "type": LEAVE_COMMAND }))
+}
+
+/// The line of a thread's card relayed to its coordinator's chat (`autopilot` on the relayed card,
+/// which gxserver sends only while Autopilot covers the thread). Its "Leave it to me" names the
+/// thread and the card (`leave_relayed`).
+pub fn relayed_line(
+    card: &Value,
+    context: &ChatContext,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+) -> Option<Value> {
+    worded(
+        card.get("autopilot")?,
+        context,
+        json!({
+            "type": LEAVE_COMMAND,
+            "projectId": project_id,
+            "sessionId": session_id,
+            "key": key,
+        }),
+    )
+}
+
+/// gxserver's `{ state, reason?, at?, leave }` in words, with "Leave it to me" sending `command`.
+fn worded(card: &Value, context: &ChatContext, command: Value) -> Option<Value> {
     let text = match card["state"].as_str()? {
         "looking" => "Autopilot is looking at this.".to_string(),
         "supervisor" => "Autopilot is asking its supervisor.".to_string(),
@@ -68,10 +95,38 @@ pub fn line(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let leave = (card["leave"] == true).then(|| {
         json!({
             "label": "Leave it to me",
-            "command": { "type": LEAVE_COMMAND },
+            "command": command,
         })
     });
     Some(json!({ "text": text, "leave": leave }))
+}
+
+/// "Leave it to me" on a relayed card: the line goes from that card at once and gxserver is told
+/// the thread's card is the user's.
+pub fn leave_relayed(
+    state: &mut ChatState,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    request_id: u64,
+) -> Vec<Effect> {
+    if project_id.is_empty() || session_id.is_empty() {
+        return Vec::new();
+    }
+    state
+        .extras
+        .relayed_approvals
+        .autopilot_left
+        .insert(key.to_string());
+    vec![Effect::SendRpc {
+        request_id,
+        method: crate::wire::ChatRpcMethod::Autopilot,
+        params: Box::new(json!({
+            "op": "leaveCard",
+            "projectId": project_id,
+            "sessionId": session_id,
+        })),
+    }]
 }
 
 /// `leaveAutopilotCard`: the line goes at once and gxserver is told the card is the user's; a

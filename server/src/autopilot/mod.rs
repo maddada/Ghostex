@@ -126,6 +126,24 @@ pub fn insert_chat_autopilot(frame: &mut Map<String, Value>, project_id: &str, s
     }
 }
 
+/// The line of a thread's waiting card for its card relayed to the coordinator's chat
+/// (coordinators/relay.rs), `{ state, reason?, at?, leave }` as on the thread's own frame, while
+/// Autopilot is on, covers the thread and this computer is online.
+pub fn relayed_card_line(project_id: &str, session_id: &str) -> Option<Value> {
+    let config = current();
+    if !config.enabled
+        || crate::network_status::is_offline()
+        || !config.covers(
+            project_id,
+            remembered_main_project(project_id).as_deref(),
+            session_id,
+        )
+    {
+        return None;
+    }
+    card::line_of(project_id, session_id)
+}
+
 /// How long a session the user stopped by hand is left alone.
 pub const HANDS_OFF_MS: i64 = 30 * 60_000;
 
