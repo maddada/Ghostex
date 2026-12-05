@@ -64,7 +64,7 @@ fn read_exported(value: &Value) -> Result<Imported, &'static str> {
         .cloned()
         .ok_or("The file has no answers in it.")?;
     if answers.to_string().len() > ANSWERS_BODY_MAX_BYTES {
-        return Err("The answers are larger than 64 KiB.");
+        return Err("The answers are larger than 1 MiB.");
     }
     let page = object
         .get("page")

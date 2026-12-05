@@ -32,7 +32,7 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
     let Ok(bytes) = axum::body::to_bytes(body, ANSWERS_BODY_MAX_BYTES).await else {
         return reply(
             StatusCode::PAYLOAD_TOO_LARGE,
-            json!({"ok": false, "error": "The draft is larger than 64 KiB."}),
+            json!({"ok": false, "error": "The draft is larger than 1 MiB."}),
         );
     };
     let (draft, edited_at) = match serde_json::from_slice::<Value>(&bytes) {

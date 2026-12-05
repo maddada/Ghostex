@@ -15,8 +15,12 @@ use super::{
 };
 
 pub(crate) const VISUAL_PAGE_ANSWERS_SUFFIX: &str = "/answers";
-/// The page's `{answers}` body; answers are form fields, not files.
-pub(super) const ANSWERS_BODY_MAX_BYTES: usize = 64 * 1024;
+/// The page's `{answers}` body, and its `{draft}` (drafts.rs): picks and what the reader typed, not
+/// files (pasted images go through the `/image` route).
+///
+/// CDXC:SessionChat 2026-12-05 WHY:
+/// 1 MiB is about 19 hours of nonstop dictation or 36 hours of typing into one page, so no reader reaches it, while a runaway page still cannot grow a record without end. The 64 KiB it replaced was reached by a page of long notes: the draft stopped saving and Send was refused (CDXC:SessionChat 2026-12-05 DECISION in theme.rs).
+pub(super) const ANSWERS_BODY_MAX_BYTES: usize = 1024 * 1024;
 
 /// Whether `POST <path>` is a page's answers route, `/visual/<id>/answers`.
 pub(crate) fn is_answers_route(path: &str) -> bool {
@@ -47,7 +51,7 @@ pub(crate) async fn submit(
     let Ok(bytes) = axum::body::to_bytes(body, ANSWERS_BODY_MAX_BYTES).await else {
         return reply(
             StatusCode::PAYLOAD_TOO_LARGE,
-            json!({"ok": false, "error": "The answers are larger than 64 KiB."}),
+            json!({"ok": false, "error": "The answers are larger than 1 MiB."}),
         );
     };
     let answers = match serde_json::from_slice::<Value>(&bytes) {
