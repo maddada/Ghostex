@@ -440,7 +440,7 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
 }
 
 /// The project header tooltip: title, kind (with the repo count of a project that spans several
-/// repos), path, git numbers, and the session and worktree counts. A bot's has no git or worktree line, because a bot is not a repo, and names its
+/// repos), path, git numbers (left out for such a project when it has none), and the session and worktree counts. A bot's has no git or worktree line, because a bot is not a repo, and names its
 /// gateway state, which its row's dot shows.
 fn project_title_tooltip(
     plan: &GroupPlan,
@@ -471,11 +471,22 @@ fn project_title_tooltip(
         0 => kind.to_string(),
         repos => format!("{kind} · {repos} {}", count_label(repos as i64, "repo")),
     };
+    // CDXC:MultiRepo 2026-12-05 DECISION:
+    // User picked Q568 A: drop the tooltip's "Git: not a repository" line for a project made of several repos, whose folder is no repo itself; the repo count already says what it is. Its git line shows only when it has real numbers, so it also skips "Git: loading changes", which would only turn into that line.
+    let multi_repo_without_git =
+        !project.repos.is_empty() && (project.diff_stats.is_loading || !project.diff_stats.is_repo);
+    let git = if multi_repo_without_git {
+        String::new()
+    } else {
+        format!(
+            "{}\n",
+            format_project_tooltip_git_stats(&project.diff_stats)
+        )
+    };
     format!(
-        "{}\n{kind}\n{}\n{}\n{session_count} {} · {} {}",
+        "{}\n{kind}\n{}\n{git}{session_count} {} · {} {}",
         plan.title,
         project.path,
-        format_project_tooltip_git_stats(&project.diff_stats),
         count_label(session_count as i64, "session"),
         project.worktree_count,
         count_label(project.worktree_count as i64, "worktree"),
