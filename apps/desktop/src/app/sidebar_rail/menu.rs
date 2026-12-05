@@ -330,10 +330,12 @@ impl GhostexGpuiApp {
                 "disabled": false,
             }));
             rows.push(json!({ "separator": true }));
+            // Asks "Are you sure?" in its own row (gx-core confirm_in_place.rs).
             rows.push(json!({
                 "label": "Remove",
                 "icon": "trash",
                 "danger": true,
+                "confirm": true,
                 "command": {
                     "type": SIDEBAR_RAIL_COMMAND_TYPE,
                     "op": "pin",

@@ -5,7 +5,7 @@
 //! terminal"; it retires against the agent's own record of the same command.
 
 use crate::state::ChatRow;
-use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource};
+use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource, CustomMessage};
 
 use crate::session::constants::{
     COMMAND_MARKER_ID_PREFIX, COMMAND_MARKER_LIMIT, INTERRUPT_MARKER_COMMAND,
@@ -24,6 +24,12 @@ pub fn append_marker(markers: &[CommandMarker], marker: CommandMarker) -> Vec<Co
         next
     }
 }
+
+/// The `customMessage` type of a sent `/clear`'s row, drawn as the New session divider
+/// (`transcript/system_cards.rs`).
+pub const NEW_SESSION_CUSTOM_TYPE: &str = "ghostex-new-session";
+/// The divider's words.
+pub const NEW_SESSION_LABEL: &str = "New session";
 
 /// `sessionChatCommandMarkersAsMessages`.
 ///
@@ -53,6 +59,12 @@ pub fn markers_as_messages(markers: &[CommandMarker], compaction_records: usize)
                 return None;
             }
             let user_typed = marker.label.is_none();
+            // CDXC:SessionChat 2026-12-03 DECISION: a sent `/clear` reads as a New session divider
+            // at the top of the fresh conversation, not as the typed command (the user's Q5400
+            // pick, quoted on composer/clear_arm.rs).
+            if is_clear_command(&marker.command) {
+                return Some(new_session_row(marker));
+            }
             Some(ChatMessage {
                 id: format!("{COMMAND_MARKER_ID_PREFIX}{}", marker.id),
                 // Composer commands are user turns, just like the line the terminal displays.
@@ -89,6 +101,35 @@ pub fn markers_as_messages(markers: &[CommandMarker], compaction_records: usize)
         })
         .map(std::sync::Arc::new)
         .collect()
+}
+
+/// The New session divider of a sent `/clear`, in its marker's place and time.
+fn new_session_row(marker: &CommandMarker) -> ChatMessage {
+    ChatMessage {
+        id: format!("{COMMAND_MARKER_ID_PREFIX}{}", marker.id),
+        role: ChatRole::System,
+        blocks: vec![ChatBlock::Text {
+            text: NEW_SESSION_LABEL.to_string(),
+        }],
+        async_questions: None,
+        timestamp: Some(marker.sent_at_ms),
+        source: ChatSource::Client,
+        turn_id: None,
+        byte_offset: None,
+        queued: false,
+        deferred_work: None,
+        startup_delivery: None,
+        api_error: None,
+        mention_paths: None,
+        custom_message: Some(CustomMessage {
+            custom_type: NEW_SESSION_CUSTOM_TYPE.to_string(),
+            details: None,
+        }),
+        message_number: None,
+        message_ref: None,
+        held_notes: None,
+        compaction: None,
+    }
 }
 
 /// `applySessionChatCommandMarkerBoundaries`.

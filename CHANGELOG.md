@@ -19,13 +19,24 @@
 - **Ghostex no longer crashes on Linux when no X11 display answers:** starting Ghostex with an unreachable `DISPLAY` (such as a stale `:0` after XWayland stopped) now prints a clear message and exits cleanly instead of crashing with a panic on startup ([#1246](https://github.com/maddada/Ghostex/issues/1246), [#1262](https://github.com/maddada/Ghostex/issues/1262)).
 - **Clients no longer hold port 58744 by connecting to themselves:** while Ghostex's background service is stopped, clients retrying the local port on Linux could be assigned port 58744 as their own local port and connect to themselves, blocking the service from starting until a reboot. Every Ghostex client now detects and resets a self-connected socket immediately before retrying, and the background service explains that case plainly if another program holds the port that way ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
 
+### 💬 Chat
+
+- **Return sends from a hardware keyboard on the phone:** with a keyboard attached to your phone or tablet, the chat box follows the same Settings > Chat > Send with as the computer: Return sends and Shift+Return adds a new line, or Cmd+Return (Ctrl+Return on Android) sends and Return adds a new line. It comes with the next phone app build.
+- **/clear waits for your next message, with undo:** in a Claude Code or Codex chat, /clear now puts "Your next message starts a fresh session." on top of the chat box with Keep this session, and your next message clears and sends. A sent /clear shows as a "New session" divider.
+- **See a new worktree's setup as it runs:** a new chat moving into a worktree shows its steps (create the worktree, the project's setup command, start the agent), with the setup command's last lines behind a chevron; afterwards a "Worktree ready from main in 27 s" line stays at the top of the chat and shows the steps again when clicked.
+
+### 🧭 Sidebar
+
+- **A warning when your computer is slowing the agents down:** a chip in the sidebar's top row says "Memory low" or "Disk almost full" (under 20 GB free), with the reason on hover; clicking it opens Resources, and it goes away by itself once there is room again.
 ### 🔒 Security
 
 - **Your phones hear about a device or computer waiting to pair or link:** when a phone or computer asks to pair with a computer, or another computer asks to link its agents with it, that computer's paired phones get a notification ("A device asks to pair with <computer>" or "A computer asks to link with <computer>"); tapping it opens that computer's Approvals, where you compare the words and approve.
 
+
 ### 🩹 Fixes and polish
 
 - **Connecting a computer to a Windows PC running Ghostex in WSL finishes again:** after you approved the code on the PC, the Mac or iPad could wait on "Waiting for you to approve" forever, because WSL's network dropped Easy Connect's larger packets. Easy Connect now uses its relay on such a network, and if the other computer stops answering after approval the dialog says so and suggests Add a computer > SSH details instead of waiting ([#1271](https://github.com/maddada/Ghostex/issues/1271)).
+- **Menus ask "Are you sure?" right in the row:** in the computer's right-click and ⋯ menus, a row that closes, deletes or removes something (a session's Close, Close Below, Close Inactive, Close Project, a group's Close, Close All, Delete in the Files list and on a Kanban card, Close Other Tabs, Delete in Quick Access and more) now changes to "Are you sure?" in the same spot on the first click, with the menu still open, and acts on the second click. Two quick clicks in a row don't count, and the row goes back after a few seconds. This replaces the Close group dialog.
 
 ## 12.11.0 - 2026-12-05
 

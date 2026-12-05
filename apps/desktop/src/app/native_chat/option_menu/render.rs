@@ -19,7 +19,8 @@ impl ChatOptionMenuPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(row) = self.rows.get(index) else {
+        let rows = self.rows.clone();
+        let Some(row) = rows.get(index) else {
             return;
         };
         // A pick-several ask's box ticks or clears and leaves the menu up; its foot's Send answers.
@@ -91,7 +92,21 @@ impl ChatOptionMenuPanel {
                 )
             });
         } else if let Some(command) = row.get("command") {
-            let command = command.clone();
+            let confirm = row["confirm"] == true;
+            if confirm && !self.press_confirm(index, cx) {
+                return;
+            }
+            let mut command = command.clone();
+            if confirm {
+                // Confirmed in its row: a busy close does not ask its dialog as well. A shared
+                // session row carries the sidebar's own command inside `sidebarMenu`.
+                use ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE;
+                if command["type"] == "sidebarMenu" {
+                    command["command"][CONFIRMED_IN_PLACE] = true.into();
+                } else {
+                    command[CONFIRMED_IN_PLACE] = true.into();
+                }
+            }
             if row["keepOpen"] == true {
                 // A select opened from a panel: apply the pick, close only the list.
                 let depth = self.depth;
@@ -104,6 +119,46 @@ impl ChatOptionMenuPanel {
                     .update(cx, |menu, cx| menu.close(Some(command), cx));
             }
         }
+    }
+
+    /// A press on a row that asks "Are you sure?" in its own place (gx-core confirm_in_place.rs,
+    /// as the sidebar's menus do): true when this press runs it. The first press arms it and the
+    /// menu stays up; a second under 200 ms counts for nothing; it stands down after 4 s.
+    fn press_confirm(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        use ghostex_gx_core::confirm_in_place::{
+            CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
+        };
+        let since = self
+            .armed
+            .filter(|(armed, _)| *armed == index)
+            .map(|(_, at)| at.elapsed());
+        match confirm_press(since) {
+            ConfirmPress::Arm => {
+                self.armed = Some((index, web_time::Instant::now()));
+                cx.spawn(async move |panel, cx| {
+                    cx.background_executor()
+                        .timer(CONFIRM_IN_PLACE_TIMEOUT)
+                        .await;
+                    let _ = panel.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+                cx.notify();
+                false
+            }
+            ConfirmPress::Ignore => false,
+            ConfirmPress::Run => {
+                self.armed = None;
+                true
+            }
+        }
+    }
+
+    /// Whether row `index` reads "Are you sure?".
+    fn row_is_armed(&self, index: usize) -> bool {
+        self.armed.is_some_and(|(armed, at)| {
+            armed == index
+                && at.elapsed() < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
+        })
     }
 
     /// The labels of the ticked boxes, in the order the menu shows them.
@@ -537,7 +592,12 @@ impl Render for ChatOptionMenuPanel {
                 body = body.child(self.render_pick_send(index, &appearance, border, cx));
                 continue;
             }
-            let label = row["label"].as_str().unwrap_or_default().to_owned();
+            let label = if self.row_is_armed(index) {
+                ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
+            } else {
+                row["label"].as_str().unwrap_or_default()
+            }
+            .to_owned();
             let description = row["description"].as_str().map(str::to_owned);
             let badge = row["badge"].as_str().map(str::to_owned);
             if row["heading"] == true {

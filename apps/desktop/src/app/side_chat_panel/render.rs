@@ -181,6 +181,7 @@ impl GhostexGpuiApp {
                 "Delete",
                 Box::new(DeleteGpuiSideChatTab { tab_id: tab_id.0 }),
             )
+            .confirm_in_place()
             .separator()
             .menu(
                 "Close tab",

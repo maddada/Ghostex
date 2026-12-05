@@ -109,8 +109,9 @@ pub(crate) const SIDEBAR_MENU_QUICK_ROW_HEIGHT: f32 = 54.0;
 /// What a quick row grows by when a tile's label takes a second line.
 const QUICK_ROW_SECOND_LINE: f32 = 14.0;
 
-/// How long a row's armed Remove button waits for its second click.
-pub(crate) const SIDEBAR_MENU_ARM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long an armed row or Remove button waits for its second click (gx-core confirm_in_place.rs).
+pub(crate) const SIDEBAR_MENU_ARM_TIMEOUT: std::time::Duration =
+    ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT;
 
 /// A menu narrowed by typing. Its first row asks for it with `search`.
 ///
@@ -197,6 +198,12 @@ fn confirm_id(item: &Value) -> Option<String> {
     (secondary["confirm"] == true).then(|| secondary["command"].to_string())
 }
 
+/// A row that asks "Are you sure?" in its own place (its `confirm`), by what it runs; apart from
+/// its two-click button's id, so arming one never arms the other.
+fn row_confirm_id(item: &Value) -> Option<String> {
+    (item["confirm"] == true).then(|| format!("row:{}", item["command"]))
+}
+
 #[derive(Clone)]
 pub(crate) struct SidebarMenuPanel {
     pub(crate) items: Vec<Value>,
@@ -217,6 +224,8 @@ pub(crate) struct SidebarMenuPanel {
     /// The row whose two-click button took its first click (`confirm_id`), and which arming
     /// that was, so an older arming's timer doesn't disarm a newer one.
     pub(crate) armed: Option<(String, u64)>,
+    /// When `armed` took its first click: a second one sooner than 200 ms counts for nothing.
+    pub(crate) armed_at: Option<web_time::Instant>,
     /// The panel's width (before the zoom) and how many quick-row tiles it fits, from the last
     /// `fit_quick_tiles`; rows swapped in later keep that fit.
     pub(crate) quick_fit: Option<(f32, usize)>,
@@ -263,6 +272,7 @@ impl SidebarMenuPanel {
             max_height: None,
             search: None,
             armed: None,
+            armed_at: None,
             quick_fit: None,
             #[cfg(test)]
             back_to_top: 0,
@@ -363,12 +373,69 @@ impl SidebarMenuPanel {
     }
 
     /// The first click of a two-click button, or `false` when `item` has none.
+    #[cfg(test)]
     pub(crate) fn arm_row(&mut self, item: &Value, arming: u64) -> bool {
         let Some(id) = confirm_id(item) else {
             return false;
         };
         self.armed = Some((id, arming));
+        self.armed_at = Some(web_time::Instant::now());
         true
+    }
+
+    /// Whether this row reads "Are you sure?", waiting for its second click.
+    pub(crate) fn row_confirm_is_armed(&self, item: &Value) -> bool {
+        self.armed
+            .as_ref()
+            .is_some_and(|(armed, _)| row_confirm_id(item).as_ref() == Some(armed))
+    }
+
+    /// A click on a row or a two-click button that confirms in place (gx-core
+    /// `confirm_in_place::confirm_press`): `id` is what it is armed by. Arms it on the first
+    /// click (`arming` names the arming, for its timer), ignores a second one under 200 ms, and
+    /// stands it down on the click that runs it.
+    fn press_confirm(
+        &mut self,
+        id: String,
+        arming: u64,
+    ) -> ghostex_gx_core::confirm_in_place::ConfirmPress {
+        use ghostex_gx_core::confirm_in_place::{ConfirmPress, confirm_press};
+        let since = self
+            .armed
+            .as_ref()
+            .filter(|(armed, _)| *armed == id)
+            .and(self.armed_at)
+            .map(|at| at.elapsed());
+        let press = confirm_press(since);
+        match press {
+            ConfirmPress::Arm => {
+                self.armed = Some((id, arming));
+                self.armed_at = Some(web_time::Instant::now());
+            }
+            ConfirmPress::Ignore => {}
+            ConfirmPress::Run => self.armed = None,
+        }
+        press
+    }
+
+    /// A click on a row with `confirm`, or `None` when the row has none and runs at once.
+    pub(crate) fn press_confirm_row(
+        &mut self,
+        item: &Value,
+        arming: u64,
+    ) -> Option<ghostex_gx_core::confirm_in_place::ConfirmPress> {
+        let id = row_confirm_id(item)?;
+        Some(self.press_confirm(id, arming))
+    }
+
+    /// A click on a row's two-click button, or `None` when it has none.
+    pub(crate) fn press_confirm_secondary(
+        &mut self,
+        item: &Value,
+        arming: u64,
+    ) -> Option<ghostex_gx_core::confirm_in_place::ConfirmPress> {
+        let id = confirm_id(item)?;
+        Some(self.press_confirm(id, arming))
     }
 
     /// Takes the query to `query`: the rows narrow, the first one is picked and the list goes back

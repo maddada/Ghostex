@@ -71,6 +71,7 @@ pub(crate) fn action_item(
         icon: QuickAccessIcon::asset(icon, None),
         hotkey,
         danger,
+        confirm: danger,
         disabled,
         separator: false,
     }
@@ -94,6 +95,7 @@ pub(crate) fn separator() -> QuickAccessMenuItem {
         icon: QuickAccessIcon::None,
         hotkey: String::new(),
         danger: false,
+        confirm: false,
         disabled: false,
         separator: true,
     }
