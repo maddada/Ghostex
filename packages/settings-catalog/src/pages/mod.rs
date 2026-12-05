@@ -5,6 +5,7 @@ mod actions;
 mod agents;
 mod autopilot;
 mod beads;
+mod browser_profiles;
 mod cloud_boxes;
 mod collab;
 mod connectors;
@@ -42,6 +43,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         agents::page(),
         integrations::page(),
         grok_bot::page(),
+        browser_profiles::page(),
         cloud_boxes::page(),
         extensions::page(platform),
         open_targets::page(),

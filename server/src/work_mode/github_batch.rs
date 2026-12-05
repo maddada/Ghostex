@@ -254,6 +254,7 @@ pub(crate) fn batch_query(owner: &str, name: &str, reads: &[&GithubRead]) -> Str
         if read.pull_request {
             fields.push_str(&format!(
                 "{alias}: pullRequest(number: {}) {{ number state isDraft url title reviewDecision headRefName \
+                 baseRefName mergeable reviews {{ totalCount }} comments {{ totalCount }} \
                  closingIssuesReferences(first: 20) {{ nodes {{ url }} }} \
                  commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(first: 100) \
                  {{ nodes {{ __typename ... on CheckRun {{ status conclusion }} \
@@ -296,6 +297,14 @@ pub(crate) fn pull_request_value_of_node(node: &Value) -> Value {
         "title": node.get("title"),
         "reviewDecision": node.get("reviewDecision"),
         "headRefName": node.get("headRefName"),
+        "baseRefName": node.get("baseRefName"),
+        "mergeable": node.get("mergeable"),
+        // Reviews and comments together; Watch only needs to see that the number grew.
+        "activity": node
+            .pointer("/reviews/totalCount")
+            .and_then(Value::as_u64)
+            .zip(node.pointer("/comments/totalCount").and_then(Value::as_u64))
+            .map(|(reviews, comments)| reviews + comments),
         "statusCheckRollup": rollup,
         "closingIssuesReferences": node
             .pointer("/closingIssuesReferences/nodes")
@@ -518,6 +527,9 @@ pub(crate) fn seed_github_read(read: &GithubRead, snapshot: &Map<String, Value>)
             },
             closing_issues: Vec::new(),
             head_ref: text("branch"),
+            base_ref: None,
+            conflicts: None,
+            activity: None,
         };
         cache.pull_requests.insert(
             key,

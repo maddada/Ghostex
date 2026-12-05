@@ -255,10 +255,14 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         match message.get("action").and_then(serde_json::Value::as_str) {
+            // Text sent to this chat before its box was ready ("Add to chat" from a Live page it
+            // opened) goes in now.
+            Some("composerReady") => {
+                self.deliver_held_session_chat_composer_text(shell_session_id, cx)
+            }
             // Composer readiness and draft handoffs are the Agents tab's bookkeeping, keyed by tab.
             Some(
-                "composerReady"
-                | "composerDraftState"
+                "composerDraftState"
                 | "draftHandoffToChatComplete"
                 | "draftHandoffToChatRetry"
                 | "draftHandoffToTerminalComplete"

@@ -136,6 +136,14 @@ impl GpuiBrowserMediaPermissionDecisions {
     }
 }
 
+impl GpuiBrowserMediaPermissionDecisions {
+    /// Drops every answer kept for a deleted Browser profile.
+    pub(crate) fn forget_profile(&mut self, profile_id: BrowserProfileId) {
+        let prefix = format!("{}|", profile_id.cef_profile_string());
+        self.origins.retain(|key, _| !key.starts_with(&prefix));
+    }
+}
+
 pub(crate) fn gpui_browser_media_permission_key(
     profile_id: BrowserProfileId,
     origin: &str,

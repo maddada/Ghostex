@@ -103,6 +103,9 @@ fn linear_workspace_list() -> Value {
             review: None,
             closing_issues: Vec::new(),
             head_ref: Some("leandro/acm-7-work".to_string()),
+            base_ref: None,
+            conflicts: None,
+            activity: None,
         }],
     );
     stable_list(build_work_list(&projects, &plan))
