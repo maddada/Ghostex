@@ -21,7 +21,7 @@
 //! SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (open and close), apps/desktop/src/app/native_chat/visual.rs (the card), packages/gx-visual (the `open` mark).
 pub(crate) mod frame;
 mod glass;
-mod kept_draft;
+pub(crate) mod kept_draft;
 mod live_backdrop;
 mod more_menu;
 mod more_menu_panel;
@@ -218,6 +218,7 @@ pub(crate) struct GpuiVisualPageModalWindow {
     _flush_draft: [Subscription; 2],
     /// What the page typed that its computer does not have yet, kept on disk (`kept_draft.rs`).
     kept: kept_draft::KeptDraft,
+    _open: crate::app::visual_page_quit::OpenPageWindow,
 }
 
 /// Which side of the floating window's top band holds its controls, as the page's
@@ -332,6 +333,7 @@ impl GpuiVisualPageModalWindow {
                 page_id_for_kept.as_deref(),
                 remote_machine.as_deref(),
             ),
+            _open: crate::app::visual_page_quit::OpenPageWindow::new(),
         };
         modal.send_kept_draft_first(window, cx);
         modal.watch_pending_draft(cx);

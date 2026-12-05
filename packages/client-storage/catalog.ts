@@ -573,7 +573,7 @@ export const storageCatalog = Object.freeze({
     desktop + 'src/app/window/visual_page_modal/kept_draft.rs',
     'ghostex.visualPage.keptDraft.',
     objectCodec,
-    { ...protectedDisk, maxEntryBytes: 4 * MiB, maxBytes: 32 * MiB, maxEntries: 500 }
+    { ...protectedDisk, maxEntryBytes: 4 * MiB, maxBytes: 32 * MiB, maxEntries: 500, maxAgeMs: 30 * day }
   ),
   commitAgent: define(
     'commitAgent',
