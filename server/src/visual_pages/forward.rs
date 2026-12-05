@@ -183,8 +183,9 @@ pub(crate) fn page_question_tags(source: &str) -> Option<Vec<String>> {
         return None;
     }
     let mut tags: Vec<String> = Vec::new();
-    for (at, _) in markup.match_indices("<gx-question") {
-        let rest = &markup[at + "<gx-question".len()..];
+    let form = super::questions::question_form(&markup);
+    for (at, _) in form.match_indices("<gx-question") {
+        let rest = &form[at + "<gx-question".len()..];
         if !rest.starts_with(|character: char| character.is_whitespace() || character == '>') {
             continue;
         }

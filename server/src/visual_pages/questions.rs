@@ -172,7 +172,8 @@ pub(crate) fn page_overview(gxserver_state_dir: &Path, id: &str) -> Option<PageO
 
 fn parse_questions(html: &str) -> Vec<PageQuestion> {
     let markup = rendered_markup(html);
-    let mut questions = read_questions(&markup);
+    let mut questions = read_questions(question_form(&markup));
+    // Rows are read from the whole page, as the kit's `rowNodes` reads the whole document.
     add_row_choices(&mut questions, &page_rows(&markup));
     questions
 }
@@ -180,7 +181,21 @@ fn parse_questions(html: &str) -> Vec<PageQuestion> {
 /// The page's questions with only the `<gx-choice>` lines the author wrote, no rows added: what
 /// `ghostex visual check` judges a question's own list by (ghostex_cli/visual_choice_mix.rs).
 pub(crate) fn written_questions(html: &str) -> Vec<PageQuestion> {
-    read_questions(&rendered_markup(html))
+    read_questions(question_form(&rendered_markup(html)))
+}
+
+/// What is inside the page's first `<gx-questions>` (to its closing tag, else the end), the one
+/// element the kit's `init()` turns into the form and reads `<gx-question>`s from; empty when the
+/// page has none. A `<gx-question>` outside it is never asked in the browser, so it is not here.
+pub(crate) fn question_form(markup: &str) -> &str {
+    let Some(start) = find_tag(markup, "gx-questions") else {
+        return "";
+    };
+    let inner = start_tag_end(markup, start);
+    let end = markup[inner..]
+        .find("</gx-questions")
+        .map_or(markup.len(), |end| inner + end);
+    &markup[inner..end]
 }
 
 /// [`written_questions`] of markup [`rendered_markup`] already cleaned.
