@@ -95,7 +95,8 @@ pub(crate) fn child_window_drag_region<E: InteractiveElement>(element: E) -> E {
 }
 
 /// `child_window_drag_region` for a window that is moved but never zoomed (Settings, which keeps
-/// its size): a double click on it does nothing.
+/// its size): a double click on it does nothing. The web build draws no Settings window.
+#[cfg_attr(ghostex_web, allow(dead_code))]
 pub(crate) fn child_window_move_region<E: InteractiveElement>(element: E) -> E {
     drag_region(element, true, false)
 }
