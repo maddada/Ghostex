@@ -379,7 +379,11 @@ view from the strip.
   menu) asks instead:
   it changes to "Are you sure?" in the same spot on the first click and acts on
   the second. A second click faster than a fifth of a second is ignored, and
-  the row goes back after about 4 seconds or when the menu closes.
+  the row goes back after about 4 seconds or when the menu closes. Quick
+  Access's Commands do the same for Session: Close, Restart Ghostex, Quit
+  Ghostex and Quit Ghostex & BG Service: the first Enter or click changes the
+  row to "Are you sure?" and Quick Access stays open; the second runs it. The
+  row goes back when you move to another row or type.
   Starting a new session always creates a new one; empty sessions stay in the
   sidebar until you close them. A Power User Flag on Settings > Sidebar &
   Sessions, Close empty sessions when starting a new one
@@ -6658,7 +6662,8 @@ you turn them back on.
   it for Department Settings… or Remove Department (it asks "Are you sure?" in
   its row; its GBots stay, in no department). Set a GBot's department, whether it leads, and the department's
   name and shared instructions in the Department tab of GBot Settings (on the
-  phone too), where you can also add a new department. Only you and Ghostex
+  phone too), where you can also add a new department; its Remove Department
+  button also asks "Are you sure?" in its place on the computer. Only you and Ghostex
   AI change departments. From a terminal: `ghostex gbots department
   list|show|create|edit|set-lead|remove`, and `ghostex gbots edit <bot>
   --department <name>|none [--lead]` to move a GBot.
