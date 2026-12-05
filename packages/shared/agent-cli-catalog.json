@@ -135,8 +135,8 @@
     "versionArgs": ["version"],
     "native": {
       "install": "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
-      "update": "case \"$(grok version 2>/dev/null)\" in *\"[unified]\"*) grok update ;; *) grok update --channel unified ;; esac",
-      "windowsUpdate": "if ((grok version 2>$null) -match '\\[unified\\]') { grok update } else { grok update --channel unified }",
+      "update": "grok update --channel unified",
+      "onChannel": { "versionMarker": "[unified]", "update": "grok update" },
       "windowsInstall": "irm https://x.ai/cli/unified/install.ps1 | iex"
     },
     "miseTool": "grok",

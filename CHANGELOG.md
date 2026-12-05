@@ -4,7 +4,7 @@
 
 ### 🩹 Fixes and polish
 
-- **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update`, and only an older build is switched to the unified channel.
+- **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update` there, and only switches an older build to the unified channel.
 
 ## 12.10.1 - 2026-12-05
 
