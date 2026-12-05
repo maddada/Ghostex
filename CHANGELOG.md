@@ -24,9 +24,9 @@
 - **Slimmer cards in the chat:** the one-line cards (edited files, tool call groups, messages to other agents, the "Worked for" fold and the like) are as compact as the tool calls inside them, with no background; an opened card's contents sit indented under a thin line. The phone matches.
 - **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update` there, and only switches an older build to the unified channel.
 - **Live page answers send without the wait:** Ghostex saves your answers right away and keeps trying in the background. If the answers still cannot reach the chat, Ghostex tells you why and lets you send the saved answers again.
+- **Autopilot no longer treats a connector message's text as a sign-in or payment:** sending a Discord, Slack, email, issue or doc message whose wording happens to mention "login", "billing", "checkout" or the like is no longer declined as a sign-in or payment. Sign-in, connection setup and payment actions stay blocked, and public posting still follows your Post publicly switch.
 
 ### 🧰 For contributors
-
 
 ## 12.10.1 - 2026-12-05
 
