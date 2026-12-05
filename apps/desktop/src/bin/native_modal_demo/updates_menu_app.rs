@@ -546,9 +546,39 @@ pub(crate) mod window_activation {
     }
 }
 
+pub(crate) mod render {
+    pub(crate) mod window_drag_region {
+        pub(crate) fn child_window_move_region<E: gpui::InteractiveElement>(element: E) -> E {
+            element
+        }
+    }
+}
+
 pub(crate) mod window {
     pub(crate) use crate::native_modal_kit;
     pub(crate) use crate::round_close_button;
+
+    /// Settings previews leave the window position out of saved app state.
+    pub(crate) mod visual_page_modal {
+        pub(crate) mod frame {
+            pub(crate) struct FrameMemory;
+
+            pub(crate) static SETTINGS_WINDOW: FrameMemory = FrameMemory;
+
+            impl FrameMemory {
+                pub(crate) fn save(&self) {}
+            }
+
+            pub(crate) fn keep_moved_frame<T: 'static>(
+                _memory: &'static FrameMemory,
+                _window: &mut gpui::Window,
+                _cx: &mut gpui::Context<T>,
+                _shown: fn(&T) -> bool,
+            ) -> Option<gpui::Task<()>> {
+                None
+            }
+        }
+    }
 
     /// app/window/resources_style.rs's card colours without window glass or a Borders role.
     pub(crate) mod resources_style {
