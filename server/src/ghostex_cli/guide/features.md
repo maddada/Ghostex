@@ -3773,13 +3773,15 @@ connected apps and every MCP server the session loaded, green when ready, amber
 while connecting or needing a sign-in; Manage opens Settings > Connectors);
 Skills (the ones the session used, then all of them; click one to open it in
 Agents Hub); Memory files (the CLAUDE.md and AGENTS.md files Claude loaded;
-click to open); Background tasks (each running command with its latest activity
-line, time and a stop button, then the finished ones; clicking the chat's
-Background pill opens the panel at this card or, without the panel or on the
-phone, opens the Background menu with each task's latest activity line and a
-Stop background work row for agents that support stopping background tasks, and
-the pill hides while the panel shows; Stop background work ends every running
-command and says so when one is still running, and a watch Claude set up, the
+click to open); Background tasks (its title row says how many are running and has
+a Stop all button; then each running command with its latest activity line, time
+and a stop button, then the finished ones; clicking the chat's Background pill
+opens the panel scrolled to this card and flashes its outline or, without the
+panel or on the phone, opens the Background menu with each task's latest activity
+line and a Stop background work row for agents that support stopping background
+tasks, and the pill hides while the panel shows; Stop all, like Stop background
+work, ends every running command and says so when one is still running, and a
+watch Claude set up, the
 rows that read Watching, has no stop button: ask Claude to stop it); and Agent
 (the agent's other settings). Limits holds Plan limits (each limit with when it
 resets), Cost and time and Cache, each showing every row the agent reports, and
