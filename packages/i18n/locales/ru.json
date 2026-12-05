@@ -1611,7 +1611,7 @@
  "Enter the report directory.": "Введите папку отчётов.",
  "Enter the username and password you sign in with there.": "Введите имя пользователя и пароль, с которыми вы входите там.",
  "Enter this code on GitHub to list your repositories here.": "Введите этот код на GitHub, чтобы увидеть здесь ваши репозитории.",
- "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.": "Enter: Enter отправляет сообщение, а Shift+Enter добавляет новую строку. Cmd+Enter (Ctrl+Enter в Linux и Windows): Cmd+Enter отправляет, а Enter добавляет новую строку.",
+ "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.": "Enter: Enter отправляет сообщение, а Shift+Enter добавляет новую строку. Cmd+Enter (Ctrl+Enter в Linux и Windows): Cmd+Enter отправляет, а Enter добавляет новую строку. Также действует для аппаратной клавиатуры на телефоне.",
  "Entry page": "Страница входа",
  "Error": "Ошибка",
  "Errors, and buttons that remove or delete.": "Ошибки и кнопки, которые убирают или удаляют.",

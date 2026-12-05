@@ -149,6 +149,23 @@ pub fn list_session_fork_branches(
     if let Some(forked_from) = forked_from(&repository, &project_of, &project_id, &session_id)? {
         output.insert("forkedFrom".to_string(), forked_from);
     }
+    // The "Worktree ready" line of a chat that started in a new worktree (CDXC:Worktrees
+    // 2026-12-03, server/worktree_ops/draft_move_steps.rs `ready_record`). Additive like
+    // `forkedFrom`: an older chat ignores it.
+    if let Some(record) = repository
+        .get_session(&project_id, &session_id)?
+        .and_then(|session| {
+            session
+                .pointer(&format!(
+                    "/runtimeSettings/{}",
+                    crate::server::worktree_ops::draft_worktree::WORKTREE_SETUP_RUNTIME_SETTINGS_KEY
+                ))
+                .filter(|record| record.is_object())
+                .cloned()
+        })
+    {
+        output.insert("worktreeSetup".to_string(), record);
+    }
     Ok(Value::Object(output))
 }
 

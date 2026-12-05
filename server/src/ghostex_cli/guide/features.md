@@ -368,10 +368,16 @@ view from the strip.
   Closing a session that is busy (an agent in the middle of a turn, waiting on
   your answer to a question or approval, or still running background work) or
   a coordinator asks first, naming what closes; an idle session closes at once.
-  Every way to close asks the same way: the sidebar's Close button and menu, a
-  tab's x, Cmd+W, the tab menu's Close Others, Left and Right, Running Sessions,
-  and the phone's Close. A closed session's conversation stays in Previous
-  Sessions, where you can restore it.
+  The sidebar row's x, a tab's x, Cmd+W, the tab menu's Close Others, Left and
+  Right, and Running Sessions all ask that way. A closed session's conversation
+  stays in Previous Sessions, where you can restore it. In a right-click or ⋯
+  menu (on the computer) and in the phone's menus, a row that closes, deletes
+  or removes something (Close, busy or not, Close Below, Close Inactive, Close
+  Project, a group's Close and Close All, Delete in the Files list and on a
+  Kanban card, Close Other Tabs, Quick Access's Delete Session) asks instead:
+  it changes to "Are you sure?" in the same spot on the first click and acts on
+  the second. A second click faster than a fifth of a second is ignored, and
+  the row goes back after about 4 seconds or when the menu closes.
   Starting a new session always creates a new one; empty sessions stay in the
   sidebar until you close them. A Power User Flag on Settings > Sidebar &
   Sessions, Close empty sessions when starting a new one
@@ -1132,7 +1138,8 @@ session menu's More > Move to Group page lists the project's groups: pick
 one to move the session there, or Remove from Group to put it back in the
 project's own list. A group's right-click menu has Ungroup, which removes the
 group and keeps its sessions open in the project's own list, and Close, which
-asks first and closes the group's sessions too. Dragging a session onto another of its project's groups,
+reads "Are you sure?" after the first click and closes the group's sessions too
+on the second. Dragging a session onto another of its project's groups,
 or onto the project's list, does the same (its header, its rows, or a heading
 such as the project's Sessions heading, even while that heading is collapsed;
 a pinned session stays pinned), and dropping it in the empty space
@@ -1904,6 +1911,11 @@ is saved in ZCode's own session store once its session row exists (after the
 first prompt), and ZCode's automatic naming will not replace it. Before that,
 the rename is saved only in Ghostex and ZCode's later automatic naming may
 replace it.
+Sending `/clear` in a Claude Code or Codex Native chat on the computer does not
+clear at once: a line on top of the chat box says "Your next message starts a
+fresh session" with Keep this session to take it back. Your next message clears
+the conversation first and then goes, under a New session divider. If the clear
+fails, the message comes back to the box with the reason.
 `ghostex clear-command <session>` starts a Claude Code or Codex session's
 conversation over in the same session (it types the agent's own `/clear`, in
 Native and Terminal-based chats alike), so
@@ -5401,8 +5413,9 @@ version of the Projects features in Cursor and Claude Code.
   (start a session there that does the work and reports back).
 - **Closing a coordinator** closes its threads that are open in the sidebar
   too (working, waiting, finished or asleep; done threads are left alone), and
-  Ghostex asks first: "Close Main Coordinator and its 3 open threads?". Every
-  thread keeps its conversation. Restoring the coordinator from Previous
+  Ghostex asks first: "Close Main Coordinator and its 3 open threads?" (from a
+  right-click or ⋯ menu, the Close row asks "Are you sure?" in its place
+  instead). Every thread keeps its conversation. Restoring the coordinator from Previous
   Sessions brings those threads back under it, each on its own conversation.
   `ghostex kill` on a coordinator closes its open threads the same way.
   The phone's session list shows the same
@@ -7217,7 +7230,11 @@ agents, a connection from either side is enough.
   computer) first. It works from this computer to a remote one, back, and
   between two remote ones. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that
-  computer's own sessions.
+  computer's own sessions. When this computer is low on memory (memory
+  pressure at the system's warning level) or has under 20 GB of disk free, a
+  chip in the sidebar's top row says so ("Memory low", "Disk almost full"),
+  with the reason on hover; click it to open Resources. It goes by itself once
+  there is room again.
 - **One sidebar, shared projects (yes, the default)**: with Separate by
   machine off (Settings > Sidebar & Sessions, `sidebarSeparateByMachine`, off
   by default) every connected computer's projects and sessions are in one
@@ -8808,7 +8825,13 @@ branch is named for you from the message: `spx-123-fix-copy-link` when it names
 a ticket, issue or PR (`SPX-123`, `#123`, `owner/repo#123` or their links, using
 the title when Ghostex already knows it), else its first words. If the worktree
 cannot be made, nothing is sent and the message stays in the box with the
-reason and Try again. Each project remembers the last choice.
+reason and Try again. While the worktree is made the bar lists each step
+(create the worktree, the project's setup command when it has one, start the
+agent) with its time; the chevron on the running step shows the setup command's
+last three lines of output, so a long setup shows it is moving, and a step that
+fails shows its output under the reason. Once it works, the new chat starts with
+a "Worktree ready from main in 27 s" line; click it to see the steps again.
+Each project remembers the last choice.
 
 On a narrow chat the path moves to two lines lined up like a grid (project and
 computer over where and branch) and sits in the middle of the bar; a name too

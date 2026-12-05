@@ -62,42 +62,69 @@ pub(crate) async fn run_project_setup_command(
             }
         }
     };
-    let mut last = None;
-    for command_text in commands {
-        let command_text = normalize_project_setup_command(Some(&Value::String(command_text)))?;
-        if command_text.is_empty() {
-            continue;
-        }
-        let shell = command_shell();
-        let command = ProcessCommand {
-            args: vec![shell.command_flag(false).to_string(), command_text],
-            cwd: context.cwd.clone(),
-            env: env.clone(),
-            executable: shell.executable.clone(),
-            preserve_stdout_whitespace: false,
-            result_command: Some(CommandSummary {
-                args: vec![
-                    shell.command_flag(false).to_string(),
-                    if action == "worktreeCleanupCommand" {
-                        "<worktree cleanup command>"
-                    } else {
-                        "<worktree setup command>"
-                    }
-                    .to_string(),
-                ],
-                cwd: context.cwd.clone(),
-                executable: shell.executable.clone(),
-            }),
-            stdin: None,
-        };
-        let output = run_process_command(&command, context).await?;
-        let failed = output.exit_code != 0;
-        last = Some(typed_result(action, &command, output));
-        // One after another, as Cursor runs a file's list; the first that fails stops the rest.
-        if failed {
-            break;
-        }
+    // The new chat's setup card shows the setup commands' last lines as they are printed
+    // (worktree_setup_progress.rs); a cleanup command has no card.
+    let progress_folder = (action == "worktreeSetupCommand").then(|| context.cwd.clone());
+    if let Some(folder) = &progress_folder {
+        crate::worktree_setup_progress::begin(folder);
     }
+    let mut last = None;
+    let ran = async {
+        for command_text in commands {
+            let command_text = normalize_project_setup_command(Some(&Value::String(command_text)))?;
+            if command_text.is_empty() {
+                continue;
+            }
+            let shell = command_shell();
+            let command = ProcessCommand {
+                args: vec![shell.command_flag(false).to_string(), command_text],
+                cwd: context.cwd.clone(),
+                env: env.clone(),
+                executable: shell.executable.clone(),
+                preserve_stdout_whitespace: false,
+                result_command: Some(CommandSummary {
+                    args: vec![
+                        shell.command_flag(false).to_string(),
+                        if action == "worktreeCleanupCommand" {
+                            "<worktree cleanup command>"
+                        } else {
+                            "<worktree setup command>"
+                        }
+                        .to_string(),
+                    ],
+                    cwd: context.cwd.clone(),
+                    executable: shell.executable.clone(),
+                }),
+                stdin: None,
+            };
+            let output = match &progress_folder {
+                Some(folder) => {
+                    let sink_folder = folder.clone();
+                    super::live_output::run_process_command_with_live_output(
+                        &command,
+                        context,
+                        std::sync::Arc::new(move |line: &str| {
+                            crate::worktree_setup_progress::push_line(&sink_folder, line)
+                        }),
+                    )
+                    .await?
+                }
+                None => run_process_command(&command, context).await?,
+            };
+            let failed = output.exit_code != 0;
+            last = Some(typed_result(action, &command, output));
+            // One after another, as Cursor runs a file's list; the first that fails stops the rest.
+            if failed {
+                break;
+            }
+        }
+        Ok::<(), TypedOperationError>(())
+    }
+    .await;
+    if let Some(folder) = &progress_folder {
+        crate::worktree_setup_progress::end(folder);
+    }
+    ran?;
     Ok(last.unwrap_or_else(|| {
         json!({
             "action": action,

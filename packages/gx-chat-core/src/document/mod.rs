@@ -19,9 +19,9 @@ pub use crate::document::composer::{
 };
 pub use crate::document::frame::{Frame, ItemsSplice, MinimapMarker, RowDetails};
 pub use crate::document::panels::{
-    AccountStatus, ChatPill, CompactBeforeSendOffer, CompactHint, DeferredWorkRow, HostAction,
-    NativeSwitchOffer, PillDot, SavedDraftPill, TerminalTail, TerminalTailNotice, ViewChip,
-    WorkingCard, WorkingStrip,
+    AccountStatus, ChatPill, ClearArmedLine, CompactBeforeSendOffer, CompactHint, DeferredWorkRow,
+    HostAction, NativeSwitchOffer, PillDot, SavedDraftPill, TerminalTail, TerminalTailNotice,
+    ViewChip, WorkingCard, WorkingStrip,
 };
 pub use crate::document::question::{
     AsyncQuestions, PendingAsyncQuestion, QuestionCard, QuestionControls, QuestionDraft,
