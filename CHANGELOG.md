@@ -12,6 +12,7 @@
 
 ### 🩹 Fixes and polish
 
+- **Queued messages no longer show picture paths:** a queued message's row above the chat box, and the text it shows on hover, now say "Image #1" for a pasted picture instead of the picture's whole file path, on the computer and the phone.
 - **Pick how long a secret is kept:** the private secret card now has a Keep menu. Secrets you give an agent are kept with no expiry by default, or for 1 week or 1 month if you pick it, instead of being deleted after 24 hours.
 - **No project no longer ends with a New Chat row:** the sidebar's No project list shows only its chats, on the computer and the phone. Start a chat there from its header's New Chat, the New session button or the sidebar menu.
 - **Slimmer cards in the chat:** the one-line cards (edited files, tool call groups, messages to other agents, the "Worked for" fold and the like) are as compact as the tool calls inside them, with no background; an opened card's contents sit indented under a thin line. The phone matches.
