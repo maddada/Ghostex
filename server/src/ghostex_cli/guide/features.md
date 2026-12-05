@@ -5377,9 +5377,10 @@ version of the Projects features in Cursor and Claude Code.
   Connectors card waits 30 minutes, an Executor one 14) or moved on (the thread stopped asking).
   A click on a card that changed in the meantime is refused and the card shows
   the current one. An OMP approval that only shows in its terminal has Open
-  terminal, which opens that thread's terminal, where you answer it. Threads on
-  another computer are answered in that thread; an agent that exited is
-  restarted by the coordinator. An older
+  terminal, which opens that thread's terminal, where you answer it. A thread
+  on another computer gets the same cards and your answer goes back to it there
+  (when that computer runs an older Ghostex, answer it in the thread); an agent
+  that exited is restarted by the coordinator. An older
   phone app or Ghostex shows only the approval cards there until it is updated.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
@@ -5588,7 +5589,9 @@ version of the Projects features in Cursor and Claude Code.
   after its title in reports, and reports back like any thread. A thread there
   that shows no new output for 8 minutes is nudged and reported to its
   coordinator like a thread on this computer, and one whose turn ended without
-  that computer saying so is reported finished from its transcript. While the
+  that computer saying so is reported finished from its transcript. Its
+  approvals, usage limits, sign-ins and screen questions show their cards in the
+  coordinator's chat like a thread here. While the
   computer is not connected, its reports wait; you can still mark it done. From a terminal: `ghostex
   coordinator start-thread --computer <name> --title "<title>" --task "<task>"
   [--project-id <id>]`.

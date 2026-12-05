@@ -40,6 +40,7 @@ pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/coordinatorBoard",
     "/api/coordinatorWork",
     "/api/setMainCoordinator",
+    super::remote_relay::READ_REMOTE_THREAD_WAIT_ENDPOINT,
 ];
 
 fn text(params: &Map<String, Value>, key: &str) -> Option<String> {
@@ -490,6 +491,10 @@ pub fn handle_coordinator_endpoint(
         }),
         "/api/checkAgentSessionWrite" => Ok(CoordinatorEndpointOutput {
             result: super::thread_messages::read_agent_session_write_check(db, params)?,
+            changed_sessions: Vec::new(),
+        }),
+        super::remote_relay::READ_REMOTE_THREAD_WAIT_ENDPOINT => Ok(CoordinatorEndpointOutput {
+            result: super::remote_relay::read_remote_thread_wait(repository, params)?,
             changed_sessions: Vec::new(),
         }),
         _ => Err(DomainStateError::not_found(format!(
