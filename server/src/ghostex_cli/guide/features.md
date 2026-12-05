@@ -58,23 +58,24 @@ expand button **expands it fully**, hiding the sidebar as well
 back.
 
 The third part of that button, **Pop out side panel**, moves the whole side
-panel, its tabs and every page in them, into a window of its own, for a second
-monitor. Pages keep running as they move: nothing reloads, and you stay signed
-in. The window's title bar is the panel's tab strip, with the project's name
-before the tabs and two buttons after them: the pin keeps the window above
-other apps (**Keep on Top**; not on Linux Wayland) and **Bring Back** puts the
-panel back on the right of the main window. Closing the window brings it back
-too. Each project has its own window, and it stays open on its project while
-the main window shows another one, so two projects' panels can sit in two
-windows. A window whose project is not in the main window keeps its browser
-pages live and usable; its other tabs (Files, Changes, Code) are hidden there
-and come back once that project is back in the main window, and its shortcuts
-do nothing meanwhile. A window that
-was open when Ghostex quit opens again with its project. While the panel is
-out, the main window's side panel button
-(highlighted, with a small arrow) brings its window to the front. Pop out and
-bring back is also in Cmd+Shift+P (**Pop Out Side Panel**, `popOutSidePanel`,
-no key by default; set one in Settings > Keyboard).
+panel, its tabs and every view in them, into a window of its own, for a second
+monitor. Web pages load once more as they move, so a page that was mid-form
+starts that form again. The window's title bar is the panel's tab strip, with
+the project's name before the tabs and two buttons after them: the pin keeps
+the window above other apps (**Keep on Top**; not on Linux Wayland) and **Bring
+Back** puts the panel back on the right of the main window with the same tabs.
+Closing the window brings it back too. Each project has its own window, and it
+keeps showing that project, every tab working as usual (Browser, Files,
+Changes, Code and the rest), while the main window shows another one, so two
+projects' panels can sit in two windows. A window that was open when Ghostex
+quit opens again with its project. While the panel is out, the main window's
+side panel button (highlighted, with a small arrow) brings its window to the
+front, and a view or link opened for that project from the main window opens
+in that window. The **pop out button** right of that toggle in the work area
+header is always there: it pops the project's side panel out, or brings its
+window to the front when it is already out. Pop out and bring back is also in
+Cmd+Shift+P (**Pop Out Side Panel**, `popOutSidePanel`, no key by default; set
+one in Settings > Keyboard).
 
 To pop out one browser tab instead, right-click it and pick **Pop Out**. Its
 page moves live into a small window with its title, the pin (**Keep on Top**)

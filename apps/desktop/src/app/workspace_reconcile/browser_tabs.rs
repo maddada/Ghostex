@@ -364,7 +364,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn reload_loaded_browser_tabs_matching(
+    pub(crate) fn reload_loaded_browser_tabs_matching(
         &mut self,
         filter_remote_machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,

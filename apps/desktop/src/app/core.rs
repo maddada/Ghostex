@@ -1046,6 +1046,9 @@ pub struct GhostexGpuiApp {
     pub(crate) session_popups: crate::app::session_popup::SessionPopups,
     /// The side panel in a window of its own; see app/side_panel_window/.
     pub(crate) side_panel_windows: crate::app::side_panel_window::SidePanelWindows,
+    /// Set when this app is a popped-out side panel's own, drawing only that panel
+    /// (app/side_panel_window/instance.rs).
+    pub(crate) side_panel_instance: Option<crate::app::side_panel_window::SidePanelInstance>,
     /// The Beads view (the side panel's view that was the Kanban); see app/native_beads/.
     pub(crate) native_beads: Option<gpui::Entity<crate::app::native_beads::BeadsView>>,
     pub(crate) floating_reveal: crate::app::floating_reveal::model::FloatingRevealState,

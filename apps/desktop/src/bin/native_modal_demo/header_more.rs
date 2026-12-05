@@ -2,9 +2,9 @@
 //! own look file (app/helpers/titlebar/header_pins_look.rs): the 16px icon rule, the icon-only
 //! button and the ⋯ rows with their pin. The header strip around them is laid out as
 //! render/workarea_header/action_buttons.rs lays it out (Start and Commit in one outline, Work,
-//! the context ring, ⋯, the divider and the two panel toggles); the menu shows Share and Open in a
-//! popup, a divider, then Claude (on), Grok Bot and Voice, with no group titles, and last, under a
-//! divider, Customize header buttons. Point at a row
+//! the context ring, ⋯, the divider, the two panel toggles and the side panel's pop-out button); the
+//! menu shows Share and Open in a popup, a divider, then Claude (on), Grok Bot and Voice, with no
+//! group titles, and last, under a divider, Customize header buttons. Point at a row
 //! (`GHOSTEX_NATIVE_MODAL_DEMO_HOVER`) to see its pin. Dark theme only.
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, Hsla, InteractiveElement as _,
@@ -58,6 +58,7 @@ const TITLEBAR_ICON_FOLDER_OPEN: &str = "titlebar/folder-open.svg";
 const TITLEBAR_ICON_GIT_COMMIT: &str = "titlebar/git-commit.svg";
 const TITLEBAR_ICON_PANEL_BOTTOM: &str = "titlebar/panel-bottom.svg";
 const TITLEBAR_ICON_PANEL_RIGHT: &str = "titlebar/panel-right.svg";
+const TITLEBAR_ICON_PANEL_POP_OUT: &str = "titlebar/panel-pop-out.svg";
 const TITLEBAR_ICON_CHEVRON_DOWN: &str = "titlebar/chevron-down.svg";
 const TITLEBAR_ICON_DOTS: &str = "titlebar/dots.svg";
 
@@ -347,6 +348,10 @@ impl Render for HeaderMoreDemo {
                     .child(
                         header_icon_button("demo-side", true)
                             .child(header_icon(TITLEBAR_ICON_PANEL_RIGHT, text)),
+                    )
+                    .child(
+                        header_icon_button("demo-side-pop-out", false)
+                            .child(header_icon(TITLEBAR_ICON_PANEL_POP_OUT, text)),
                     ),
             );
         div()

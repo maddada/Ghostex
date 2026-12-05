@@ -35,6 +35,20 @@ impl GhostexGpuiApp {
         if let Some(place) = crate::app::claude_web::WebPlace::from_mode(mode) {
             return self.show_web_place(place, cx);
         }
+        // While the project's side panel is in its own window, its views open there; the main
+        // window keeps no copy of the panel (app/side_panel_window/mod.rs).
+        if mode != TitlebarMode::Agents
+            && let Some(panel) = self.popped_out_side_panel_app()
+        {
+            cx.defer(move |cx| {
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.activate_mode(mode, cx);
+                    cx.notify();
+                });
+            });
+            self.focus_side_panel_window(cx);
+            return true;
+        }
 
         let previous_mode = self.active_mode;
         /*

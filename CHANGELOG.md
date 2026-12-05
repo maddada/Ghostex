@@ -63,6 +63,11 @@
 
 - **Pick a primary computer for your settings:** in Settings > Sync, Use settings from picks one computer whose settings your other computers and phones use, for everything that syncs. The pick holds everywhere, settings that follow it show "From" and its name, a change made on another computer changes it on the primary too, and while it is offline the others keep what they got. Settings that belong to one computer, like the glass picture and zoom, stay on each computer.
 
+### 🪟 Side panel
+
+- **Pop out the side panel from the work area header:** a new button right of the side panel toggle, always shown, puts the project's side panel in its own window, or brings that window to the front when it is already out.
+- **A popped-out side panel keeps its project:** switching the main window to another project leaves the window showing its own project's tabs, all of them working, and each project's panel can be out in a window of its own at the same time.
+
 ### 🩹 Fixes and polish
 
 - **Settings stays dark over a Picture artwork:** with an artwork's Style set to Picture, Settings no longer turns light grey; it is the same dark blurred glass as with ASCII or Dither, and follows your Dimming.
