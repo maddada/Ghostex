@@ -183,8 +183,8 @@ STATUS
   usable; one usable account of several left is only a note. `status usage`
   (and `status --full`) also prints one line per account with each window's
   reset time and any available limit resets with their expiry times (`accountDetails`
-  under `usageRoom` with --json). Limit resets are read-only here and are the
-  user's to use: never spend them.
+  under `usageRoom` with --json). Never spend a limit reset on your own; only run
+  `ghostex accounts use-reset` when the user asks for it.
 
 THREADS
   start-thread creates an agent session in the coordinator's project, links it,

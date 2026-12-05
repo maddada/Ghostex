@@ -4377,8 +4377,10 @@ prints one line per account with its room, window reset times, available limit
 resets with each expiry, and whether an agent may move a thread to it (`windows`
 and `limitResets` in `--json`), and `ghostex coordinator status usage` prints the
 same per-account room, window reset times and limit resets under each agent
-(`accountDetails` in `--json`); limit resets are read-only in the CLI and are the
-user's to use; `ghostex agents switch-account <session> --account
+(`accountDetails` in `--json`); agents must never spend a limit reset on their own,
+and when you ask for one, `ghostex accounts use-reset <number or email> [--agent
+claude|codex] [--reset <n>] [--json]` spends one available reset (soonest expiring
+by default) and prints the outcome and updated usage reading; `ghostex agents switch-account <session> --account
 <number or email>` moves a session to another account and resumes its
 conversation there, also when it could not start, and refuses an account that
 needs signing in (and a session in the middle of a turn, unless `--force` ends

@@ -53,8 +53,8 @@ who runs on it. LOW means every usable account of an agent in use has its 7d at 
 at 95% or more with an hour or more before it resets; OUT means none has room. "(manual only: #2 has
 room, ask the user)" names one you may offer in an ask, never use on your own. "Only one usable
 account is left" is information, not a reason to ask. `ghostex accounts status` and
-`ghostex coordinator status usage` have every account's room, its resets and any limit resets (only
-the user spends those).
+`ghostex coordinator status usage` have every account's room, its resets and any limit resets
+(never spend one on your own; only run `ghostex accounts use-reset` when the user asks).
 
 The user's When usage runs low choice (Settings > Coordinators) decides what happens on LOW or OUT,
 and `start-thread --work` applies it:
@@ -71,8 +71,9 @@ and `start-thread --work` applies it:
   and `--effort` from it.
 
 Either way running threads keep their model and account, so move work by starting new ones. You never
-switch a running thread's account, spread work over accounts to save usage, or use a limit reset.
-When the user asks you to move a thread to an account, do it (chapter `heal`, step 5).
+switch a running thread's account, spread work over accounts to save usage, or use a limit reset on
+your own. When the user asks you to move a thread to an account, do it (chapter `heal`, step 5);
+when the user asks you to use a limit reset, run `ghostex accounts use-reset <number|email> [--agent claude|codex]`.
 
 <!-- chapter: asking -->
 # Asking the user, in full
