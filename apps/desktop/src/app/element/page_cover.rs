@@ -64,11 +64,10 @@ fn cover(bounds: Bounds<Pixels>, window: &Window) {
 }
 
 /// Lets an in-window tooltip that has no room beside a page cover it (the rail's tooltips with
-/// the sidebar collapsed beside a page; CDXC:Tooltips 2026-12-05 on gpui-component's
-/// `TooltipNativeCover`): the page shows its picture under the tooltip while it is up.
+/// the sidebar collapsed beside a page; CDXC:Tooltips 2026-12-05 on gpui's `NativeViewCover`):
+/// the page shows its picture under the tooltip while it is up.
 pub(crate) fn install_tooltip_cover(cx: &mut gpui::App) {
-    gpui_component::tooltip::TooltipNativeCover::new(|bounds, window| cover(bounds, window))
-        .install(cx);
+    gpui::NativeViewCover::new(|bounds, window| cover(bounds, window)).install(cx);
 }
 
 /// A page's prepaint: a list a page already read belonged to the last frame.
