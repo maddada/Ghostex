@@ -218,6 +218,8 @@ pub fn strip_agent_message_header(text: &str) -> &str {
 /// A thread's final message goes to its orchestrator, not to the user, and threads always mark their handovers, so the brief says that report is a handover too and gets the markers, which the orchestrator can keep when it passes the report on.
 /// CDXC:Coordinators 2026-11-07 DECISION:
 /// The brief no longer appends the coordinator's memory notes ("Notes to keep in mind:"). Every note went to every thread, about 5,500 characters for 26 notes, most of them about the coordinator's own job. User (gx page "Thread briefs: which coordinator notes threads get"): "no need for this kind of system [audiences per note]. let the coordinator pick what it sends to the worker threads" and "we need to just tell the coordinator to manage this, we shouldn't inject notes ourselves automatically like we're doing now". The coordinator words what it adds, after the task, with no size limit; project rules belong in the project's AGENTS.md. The goal, the standing instructions (the user's explicit settings for threads) and the rules below stay.
+/// CDXC:Coordinators 2026-12-06 DECISION:
+/// User (Q618 "use"): replaced the fixed thread rules with the trimmed wording, dropping the retired Parked marker (CDXC:MarkedHandovers 2026-11-05) while keeping every rule and the optional worktree paragraph.
 /// SEE-ALSO: server/src/coordinators/playbook.md "Briefing a thread" (the coordinator picks the notes a thread needs).
 pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
     let mut brief = task.trim().to_string();
@@ -236,21 +238,20 @@ pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
         );
     }
     brief.push_str(
-        "\n\nYour session title names your latest task in 3 to 6 words (`ghostex agents whoami` shows it). Whenever a message from your coordinator starts a task your title does not describe, rename yourself before you start: `ghostex coordinator rename-self \"<3 to 6 words>\"` (each of its messages ends with a reminder naming your current title). If it answers that the user renamed you, keep that name.",
+        "\n\nMatch your title to your latest task: before starting a different one, run `ghostex coordinator rename-self \"<3 to 6 words>\"` (keep it if the user renamed you).",
     );
     brief.push_str(
-        "\n\nWhen you are done:\n\
-- End your turn with a final report: what you did, where (files, branch, pull request), how you verified it, and anything left or blocked. Ghostex forwards your final message to the coordinator automatically. Never use `ghostex agents send`, `send-session-chat-message`, `send-text` or the like on your coordinator (Ghostex refuses them).\n\
-- Right after every push, send a short note with `ghostex coordinator note \"<commit> <one line on what landed>\"`, then keep going and still end your turn with the full report.\n\
-- When a message gives you several tasks, finish them all and then end your turn with one report on all of them, unless it asks you to report after each one; then end your turn after the first with its report, and wait for the coordinator to tell you to go on.\n\
-- If you need a decision you cannot make, ask it plainly in your final message and stop. The coordinator answers in this chat. Give each question a title that names its subject (never \"it\" or \"this\" alone) and a line on what it is about and why: the user reads it in the coordinator's Needs you list, not in your report.\n\
-- When the user must paste, post or run something, put the whole text and its link in the question's description, not only in the report.\n\
-- The user talks only to the coordinator. Never ask the user directly or publish a page for them (`ghostex show`): put questions, mockups and the full path of any page file in your final report, and the coordinator publishes it (also from another computer), shows it to the user and sends you the answers. Link what each question is about (a PR, issue, file, page or commit: a Markdown link with the full URL, or a file path link) so the user can check it.\n\
-- Do not merge, push, or delete anything unless this brief asks for it.",
+        "\n\nRules:\n\
+- End your turn with your report (what you did, files/branch/PR, verification, left/blocked). Ghostex forwards it; never message the coordinator (`ghostex agents send`, `send-session-chat-message`, `send-text`).\n\
+- After every push, run `ghostex coordinator note \"<commit> <one line>\"`, then keep going.\n\
+- Multiple tasks: finish all for one report, unless told to report after each (report the first and wait).\n\
+- Never ask the user directly or run `ghostex show`; put questions, mockups and full page file paths in your report and stop.\n\
+- Each question needs a subject title (never \"it\"/\"this\"), a short what/why line, a Markdown link (full URL or file path), and any full text to paste, post or run.\n\
+- Do not merge, push or delete anything unless asked.",
     );
     // CDXC:AgentSkills 2026-11-17 WHY: `ghostex-secrets` no longer loads on its own (agents/ghostex_note.rs `SECRETS_NOTE`) and a thread takes no launch note, so the brief names the verb.
     brief.push_str(
-        "\n- If a step needs a secret only the user has (a password, an API key or token), run `ghostex secret request --label <what> --reason <why>`: the user types it on a private card. Never ask for it in your report.\n- Never ask the user to run or paste a Ghostex command you can run yourself (setup, connect, sign-in, `ghostex settings open`): run it yourself and ask only for the step that needs their hands (Touch ID or fingerprint, clicking Approve, signing in in the browser window that opened, or filling in a private secret card). Never approve permission, Keychain, consent, pairing or sign-in prompts for the user, and never type passwords or 2FA.",
+        "\n- For a secret (password, API key, token), run `ghostex secret request --label <what> --reason <why>`; never ask in your report.\n- Run Ghostex commands yourself; ask only for hands-on steps (Touch ID, Approve, browser sign-in, secret card). Never approve permission, Keychain, consent, pairing or sign-in prompts or type passwords/2FA.",
     );
     // CDXC:Coordinators 2026-11-18 WHY: a thread (S90:P3lv0:G76dp) reported, then a background
     // "Wait for the PR diff reader to finish" it no longer needed ended; its task notification
@@ -258,11 +259,11 @@ pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
     // coordinator as a second report and woke it. Part of the user's "A + C" (Q3887): a message
     // that needs nothing should not wake an agent, so the thread stops leftover waits first.
     brief.push_str(
-        "\n- Never end your turn mid-task to wait for something you can wait on in the background (a build, a test run, a job). If you do end your turn while a background job still runs, say so plainly in your last line, so the coordinator does not take it as finished.\n- Before your final report, stop every background command or wait you no longer need (one waiting on a subagent that already reported, a watcher): one that ends after your report wakes you for a new turn, and that turn's last message reaches the coordinator as another report.\n- Your final report is a handover: start each relevant section of it with one of the markers, only for sections that have something. Status sections first: ✅ Done, 🚀 Shipped, 📣 Comms, 🛫 Kicked off, 🔄 In progress, ⏸️ Parked, 📦 Held for release, 🧪 Untested. Actionable sections last: ⚠️ Read this, 🛑 Blocked, 💡 Suggestions, then ❓ Needs you at the very end. Start every bullet and sub-bullet with a capital letter, even when it continues a lead-in sentence.",
+        "\n- Don't end mid-task waiting on background jobs; if one still runs, say so on your last line. Stop unneeded background commands and waits before reporting so they don't wake a stray report.\n- Mark your final report as a handover (non-empty sections; capitalize bullets and sub-bullets): ✅ Done, 🚀 Shipped, 📣 Comms, 🛫 Kicked off, 🔄 In progress, 📦 Held for release, 🧪 Untested; then ⚠️ Read this, 🛑 Blocked, 💡 Suggestions, ❓ Needs you (last).",
     );
     // CDXC:Coordinators 2026-11-20 WHY: user: "people really love screenshots ... when a coordinator has a worker use cua-driver (or test a website, any GUI work), it should tell the worker to take screenshots". The coordinator playbook asks for them in its brief; this line makes the thread do it even when the brief forgot, but only when it already drives a GUI, where they cost nothing.
     brief.push_str(
-        "\n- If you drove an app or a browser (cua-driver, the embedded browser, Playwright or headless Chrome), save a screenshot of every state of the UI as it changes (before, each step, after) under `~/.local/share/ghostex/i/` and link them in your final report, so the coordinator can show them to the user. Never tiny: at least 1650x962 points, so size the window or viewport first (`--window-size=1650,962` or larger, cua-driver `set_window_frame`). For a desktop app, every once in a while also take a full-screen screenshot of the whole app on the desktop (wallpaper and glass included, not just its window), saved with `-fullscreen` in the name. Take none when you did no GUI work.",
+        "\n- Only when driving an app or browser: size it to at least 1650x962 points, save screenshots of each UI state (before, each step, after) to `~/.local/share/ghostex/i/` and link them. For desktop apps, include occasional full-desktop shots (`-fullscreen` in the name).",
     );
     brief
 }
@@ -613,8 +614,8 @@ mod tests {
         assert!(brief.contains("You work in your own git worktree."));
         assert!(brief.contains("ghostex coordinator rename-self"));
         assert!(brief.contains("ghostex coordinator note"));
-        assert!(brief.contains("When you are done:"));
-        assert!(brief.contains("Your final report is a handover"));
+        assert!(brief.contains("Rules:"));
+        assert!(brief.contains("Mark your final report as a handover"));
         assert!(!brief.contains("Notes to keep in mind"));
     }
 
@@ -631,6 +632,6 @@ mod tests {
         assert!(!brief.contains("The overall goal"));
         assert!(!brief.contains("Standing instructions"));
         assert!(!brief.contains("git worktree"));
-        assert!(brief.contains("When you are done:"));
+        assert!(brief.contains("Rules:"));
     }
 }
