@@ -445,6 +445,17 @@ pub(crate) async fn handle_remote_access_http(
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
                 let device_name = params.device_name.clone();
+                // What asks, in the log and in the push a waiting ask sends (CDXC:Security
+                // 2026-12-05 in audit/notify.rs): a computer used to read as "A new phone".
+                let summary = match (params.kind, params.server_link.is_some()) {
+                    (_, true) => "A computer asked to link its agents with this computer",
+                    (super::pair_device::PairingDeviceKind::Computer, false) => {
+                        "A computer asked to pair with this computer"
+                    }
+                    (super::pair_device::PairingDeviceKind::Phone, false) => {
+                        "A new phone asked to pair with this computer"
+                    }
+                };
                 let started = begin_pairing(
                     &db,
                     &pairing_runtime,
@@ -455,11 +466,8 @@ pub(crate) async fn handle_remote_access_http(
                 );
                 // The phone asks with the code alone; the log names it.
                 crate::audit::record(
-                    crate::audit::Action::new(
-                        "pairing.request",
-                        "A new phone asked to pair with this computer",
-                    )
-                    .target(device_name.clone()),
+                    crate::audit::Action::new("pairing.request", summary)
+                        .target(device_name.clone()),
                     crate::audit::Actor::PairedDevice {
                         id: None,
                         name: device_name,

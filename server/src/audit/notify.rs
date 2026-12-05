@@ -4,6 +4,8 @@
 //!
 //! CDXC:Security 2026-11-08 DECISION:
 //! User: "i don't get why i see these notifications? please don't make them show blue dot there for these and make them only show essential stuff not basic ones here in notifications (can be still in settings logs but notification only for important security stuff not all", then "I mean the enable collab one is important i guess". So the bell and the phone hear about: anything that opens this computer to other people or devices (Collab on, sharing a chat, Send mode, pairing a phone, SSH for phones, Easy Connect on or widened, a computer let in for the first time or widened), a new owner or approver key, security weakened (a security-relaxing setting, Autopilot widened, GBots on or given a bot), even when you did it; anything an agent's session token, a phone, another computer, an extension or a Collab guest did; the same action refused or denied three times in ten minutes; and a broken log chain. They don't hear about what you did yourself on this computer otherwise, a request still waiting for your approval (its card in the Needs you pill already asks), renewing a computer's grant, Autopilot answering a prompt it was allowed to answer, or settings sync from your own computers.
+//! CDXC:Security 2026-12-05 DECISION:
+//! User, after a new Linux computer's ask to link its agents with an existing one showed no Approve on the phone: "Yes, add the push". A request that lets a new device or computer in (a phone or a computer pairing, a server link: the `pairing.request` entry while it waits) now reaches the bell and pushes the paired phones, as an exception to "a request still waiting for your approval" above; every other waiting request still doesn't. The push names the asking device or computer by the name it gives itself and never carries the three words. Tapping it only opens that computer's Approvals page on the phone (`data.url` `ghostex://approvals`, apps/mobile/app/src/app/deepLinkHandler.ts); it never approves and has no approve action, so approving stays the person's own tap there.
 //! CDXC:Security 2026-11-08 WHY: the shared token is used by this computer's own app as much as by agents, so on its own it does not make an action "someone else's"; the sensitive ones it can reach go through a signed approval, which the rule above already covers by action.
 
 use std::sync::{Arc, OnceLock};
@@ -130,8 +132,9 @@ pub(crate) fn notifies(entry: &StoredEntry, earlier: &[StoredEntry]) -> bool {
     }
     let ended = matches!(entry.outcome.as_str(), "done" | "approved" | "denied");
     match entry.outcome.as_str() {
-        // The approval card already asks; the outcome notifies once it comes.
-        "pending" => false,
+        // The approval card already asks; the outcome notifies once it comes. A device or
+        // computer waiting to be let in pushes too (CDXC:Security 2026-12-05 at the top).
+        "pending" => is_waiting_door_request(entry),
         // A refusal on its own is the gate working; only a repeat (above) is news.
         "refused" => false,
         // How a request ended (approved, expired, replaced, withdrawn) is for reading the log;
@@ -241,9 +244,26 @@ fn alert_broken_chain(state: &AppState) {
         "Security".to_string(),
         body,
         chrono::Utc::now().timestamp_millis(),
+        AlertShape {
+            kind: crate::push::message::AlertKind::Security,
+            leading_name: "Ghostex".to_string(),
+            url: None,
+        },
     ) {
         let _ = std::fs::write(&marker, key);
     }
+}
+
+/// The log's action for a phone or computer asking to pair or link here (remote_access/http.rs).
+const PAIRING_REQUEST_ACTION: &str = "pairing.request";
+
+/// Where a waiting pairing's push opens on the phone: its computer's Approvals page, only.
+const APPROVALS_LINK: &str = "ghostex://approvals";
+
+/// Whether `entry` is a phone or computer waiting to pair or link here (CDXC:Security 2026-12-05
+/// at the top): the one waiting request that notifies.
+pub(crate) fn is_waiting_door_request(entry: &StoredEntry) -> bool {
+    entry.action == PAIRING_REQUEST_ACTION && entry.outcome == "pending"
 }
 
 /// The feed row's `sessionId`: one row per entry, never superseded by the next one.
@@ -296,7 +316,40 @@ pub(super) fn announce(entry: &StoredEntry) {
         subtitle,
         body,
         entry.at_ms,
+        alert_shape(entry),
     );
+}
+
+/// What a security notice's push says first and where its tap goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AlertShape {
+    pub(crate) kind: crate::push::message::AlertKind,
+    /// The push title's first name ("Ghostex", or the asking device's own name).
+    pub(crate) leading_name: String,
+    pub(crate) url: Option<String>,
+}
+
+/// A waiting pairing or link names what asks, says it waits and opens Approvals; any other
+/// notice is "Ghostex", "Security: check this was you", and opens as before.
+pub(crate) fn alert_shape(entry: &StoredEntry) -> AlertShape {
+    if is_waiting_door_request(entry) {
+        let asking = entry
+            .target
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Ghostex");
+        return AlertShape {
+            kind: crate::push::message::AlertKind::ApprovalWaiting,
+            leading_name: asking.to_string(),
+            url: Some(APPROVALS_LINK.to_string()),
+        };
+    }
+    AlertShape {
+        kind: crate::push::message::AlertKind::Security,
+        leading_name: "Ghostex".to_string(),
+        url: None,
+    }
 }
 
 /// Writes the bell row and pushes it to the paired phones; false when the row could not be written.
@@ -307,6 +360,7 @@ fn notify_feed_and_phones(
     subtitle: String,
     body: String,
     occurred_at_ms: i64,
+    shape: AlertShape,
 ) -> bool {
     let row = crate::storage::open_gxserver_database(&state.paths)
         .map_err(|error| error.to_string())
@@ -335,17 +389,17 @@ fn notify_feed_and_phones(
                 .unwrap_or_default()
                 .to_string();
             state.push.enqueue_alert(crate::push::message::AlertEvent {
-                kind: crate::push::message::AlertKind::Security,
+                kind: shape.kind,
                 project_id: SECURITY_NOTIFICATION_PROJECT_ID.into(),
                 session_id,
                 notification_id: id,
-                agent_name: "Ghostex".to_string(),
+                agent_name: shape.leading_name,
                 project_name: title,
                 session_title: String::new(),
                 occurred_at_ms,
                 worker: false,
                 open_session_id: None,
-                url: None,
+                url: shape.url,
             });
             true
         }

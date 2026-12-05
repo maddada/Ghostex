@@ -25,6 +25,10 @@ pub(crate) enum AlertKind {
     Failed,
     /// A sensitive action recorded in the security log (server/src/audit/notify.rs).
     Security,
+    /// A device or computer waiting for your approval to pair or link here
+    /// (CDXC:Security 2026-12-05 in server/src/audit/notify.rs): `security` on the wire, so phones
+    /// of every version show it, with words that say it waits; its tap opens Approvals (`url`).
+    ApprovalWaiting,
     /// A session not moving that nobody heals (the red dot): the phone's Error switch, as `failed`.
     Stuck,
     /// A session blocked on every account being out of usage (the red dot): the phone's Error
@@ -53,7 +57,7 @@ impl AlertKind {
             Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
                 "failed"
             }
-            Self::Security => "security",
+            Self::Security | Self::ApprovalWaiting => "security",
             Self::ThreadReport => "threadReport",
         }
     }
@@ -65,6 +69,7 @@ impl AlertKind {
             Self::NeedsInput => "Waiting for you",
             Self::Failed => "Ended with an error",
             Self::Security => "Security: check this was you",
+            Self::ApprovalWaiting => "Waiting for your approval: tap to open Approvals",
             Self::Stuck => "Not moving: it may be stuck",
             Self::Blocked => "Blocked: out of usage on every account",
             Self::ThreadReport => "Reported to its coordinator",
@@ -82,7 +87,7 @@ impl AlertKind {
                 kinds.error
             }
             // CDXC:Security 2026-11-08 WHY: the point of the notice is that the owner sees every sensitive action at once, so no per-kind switch turns it off.
-            Self::Security => true,
+            Self::Security | Self::ApprovalWaiting => true,
             // A phone older than the choices never asked for thread reports.
             Self::ThreadReport => false,
         }
@@ -109,7 +114,7 @@ impl AlertKind {
                 alerts.errors
             }
             Self::ThreadReport => alerts.thread_reports,
-            Self::Security => match alerts.needs_you {
+            Self::Security | Self::ApprovalWaiting => match alerts.needs_you {
                 AlertChoice::Off => AlertChoice::Silent,
                 choice => choice,
             },
