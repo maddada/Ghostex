@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🔒 Security
+
+- **Approval cards work from the keyboard:** Tab and Shift+Tab move between Deny and Approve with a visible ring, Enter or Space on Deny denies, and Cmd+Enter (Ctrl+Enter on Windows and Linux) approves; plain Enter or Space never approves.
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.

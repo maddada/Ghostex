@@ -406,16 +406,20 @@ pub(crate) fn modal_action_button<V: 'static>(
     )
 }
 
-/// [`modal_action_button`] that is a keyboard stop: it takes focus through `focus`, shows the
+/// [`modal_action_button`] that is a keyboard stop: it takes focus through `focus` and shows the
 /// focus ring whenever it has focus (not only after a key press, so a keyboard-only user sees
-/// where they are as soon as the dialog opens), and GPUI presses it on Enter or Space while it is
-/// focused. The caller decides how focus moves between its buttons.
+/// where they are as soon as the dialog opens). With `keys_press`, GPUI presses it on Enter or
+/// Space while it is focused; without, Enter and Space do nothing on it and only a click (or an
+/// accessibility press) runs `on_click` (an approval's Approve, CDXC:AppModal 2026-12-06 in
+/// window/notice_modal.rs). The caller decides how focus moves between its buttons.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn modal_focusable_action_button<V: 'static>(
     p: &ModalPalette,
     id: &'static str,
     label: impl Into<SharedString>,
     tone: ModalButtonTone,
     focus: &gpui::FocusHandle,
+    keys_press: bool,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
@@ -427,7 +431,7 @@ pub(crate) fn modal_focusable_action_button<V: 'static>(
         tone,
         false,
         bind_press(cx, on_click),
-        Some(focus.clone()),
+        Some((focus.clone(), keys_press)),
     )
 }
 
@@ -439,7 +443,7 @@ fn modal_action_button_bound(
     tone: ModalButtonTone,
     disabled: bool,
     on_click: BoundPress,
-    focus: Option<gpui::FocusHandle>,
+    focus: Option<(gpui::FocusHandle, bool)>,
 ) -> AnyElement {
     let p = *p;
     let (fills, text) = match tone {
@@ -473,12 +477,27 @@ fn modal_action_button_bound(
         .whitespace_nowrap()
         .when(disabled, |this| this.opacity(0.5).cursor_default())
         .when(!disabled, |this| {
-            this.cursor_pointer()
+            let this = this
+                .cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
-                .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_bound_press(on_click)
+                .active(move |this| this.bg(hsla(fills.pressed)));
+            if focus.as_ref().is_some_and(|(_, keys_press)| !keys_press) {
+                // GPUI turns Enter or Space on a focused element into a keyboard click; this
+                // button answers only a pointer click or an accessibility press.
+                let click = Rc::clone(&on_click);
+                this.on_click(move |event: &ClickEvent, window, app| {
+                    if !event.is_keyboard() {
+                        click(window, app);
+                    }
+                })
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, app| {
+                    on_click(window, app)
+                })
+            } else {
+                this.on_bound_press(on_click)
+            }
         })
-        .when_some(focus.filter(|_| !disabled), |this, focus| {
+        .when_some(focus.filter(|_| !disabled), |this, (focus, _)| {
             // The ring stays on the edge (the border plus an inset line): an outer shadow shows
             // through the neutral fill, which made a focused Deny look like the primary button.
             let ring = p.focus_border;

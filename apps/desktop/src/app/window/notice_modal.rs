@@ -2,10 +2,10 @@
 //! Copy details), shown in the middle of the window instead of as a toast.
 //!
 //! CDXC:AppModal 2026-11-08 DECISION:
-//! User: "please 1 thing we must fix is to never show toasts with buttons inside them 1- they look ugly 2- they can be missed. show a nice modal middle of screen for all such cases so the user doesnt' miss it and make sure the dialog looks nice please". On Windows they nearly missed a Windows Hello approval that came as a toast while adding a remote computer. Every app toast that carries a button (`GpuiAppToast::has_buttons`) opens this modal instead, centred over the main window in the dialog style: an icon, a clear title, one or two plain lines, who asked and on which computer when there is one, and the buttons. Several waiting show one at a time with "1 of 3" and move on after each answer; they never stack. Escape, Close or the corner X only puts an approval aside, still waiting, until the next notice arrives (a pairing card's Escape denies since 2026-12-03, below). Toasts stay for plain information with no button.
+//! User: "please 1 thing we must fix is to never show toasts with buttons inside them 1- they look ugly 2- they can be missed. show a nice modal middle of screen for all such cases so the user doesnt' miss it and make sure the dialog looks nice please". On Windows they nearly missed a Windows Hello approval that came as a toast while adding a remote computer. Every app toast that carries a button (`GpuiAppToast::has_buttons`) opens this modal instead, centred over the main window in the dialog style: an icon, a clear title, one or two plain lines, who asked and on which computer when there is one, and the buttons. Several waiting show one at a time with "1 of 3" and move on after each answer; they never stack. An approval never approves on Enter: only a click on Approve (and then the system prompt) does (and since 2026-12-06 Cmd+Enter or Ctrl+Enter, below), and Escape, Close or the corner X only puts it aside, still waiting, until the next notice arrives (a pairing card's Escape denies, below). Toasts stay for plain information with no button.
 //!
-//! CDXC:AppModal 2026-12-03 DECISION:
-//! User, on Warchief (Hyprland, no mouse): the "Let <computer> link its agents with this computer?" card had focus but Tab did nothing, so Approve couldn't be reached. "Tab/Shift+Tab move focus between Deny and Approve with a visible focus ring, Enter/Space activate the focused button, and Escape = Deny. Keep the 'real user input only' safety check intact." This supersedes "an approval never approves on Enter" of 2026-11-08: an approval card opens with Deny focused, so a stray Enter or Space can only deny; Approve takes a deliberate Tab first. Deny and Approve are the window's only GPUI tab stops; Tab did nothing before because the window's `Root` binds Tab and Shift+Tab to walk tab stops and the card had none, so do not handle Tab in the card. Escape denies on a card with three words to compare (a phone or computer pairing, a server link); any other approval keeps Escape as put aside. A keyboard Approve sends the same `Act` as a click, so gxserver's check of who approved (`link_approval` in server/src/remote_access/server_links.rs: only this app's owner session or a paired phone, never a terminal or an agent) and Settings > Security's Touch ID or password apply to it unchanged.
+//! CDXC:AppModal 2026-12-06 DECISION:
+//! User: "Approve only with Ctrl+Enter (Cmd+Enter on Mac)". On Warchief (Hyprland, no mouse) the "Let <computer> link its agents with this computer?" card had focus but Tab did nothing, so Approve couldn't be reached. This keeps the 2026-11-08 rule above (an approval never approves on Enter) and replaces the 2026-12-03 wording that let Enter or Space press a focused Approve. Tab and Shift+Tab move a visible focus ring between Deny and Approve, the window's only GPUI tab stops (the window's `Root` binds Tab and Shift+Tab to walk tab stops, so the card does not handle Tab). An approval opens with Deny focused. Plain Enter or Space never approves: on a focused Deny they deny, on a focused Approve they do nothing. Approve takes a click or Cmd+Enter (Ctrl+Enter off the Mac) with no other modifier, from either button; a held key's repeats do not count. Escape denies on a card with three words to compare (a phone or computer pairing, a server link); any other approval keeps Escape as put aside. A keyboard Approve sends the same `Act` as a click, so gxserver's check of who approved (`link_approval` in server/src/remote_access/server_links.rs: only this app's owner session or a paired phone, never a terminal or an agent) and Settings > Security's Touch ID or password apply to it unchanged.
 //!
 //! The view only draws the notices it is given and reports clicks; the app keeps the queue
 //! (app/notice_modal_host.rs). It holds no app types, so the native-modal-demo draws it too.
@@ -46,7 +46,8 @@ pub(crate) enum NoticeModalTone {
     Success,
     Warning,
     Error,
-    /// An owner approval: Deny and Approve as keyboard stops, Deny focused first.
+    /// An owner approval: Deny and Approve as keyboard stops, Deny focused first; only a click or
+    /// Cmd+Enter (Ctrl+Enter off the Mac) approves.
     Approval,
 }
 
@@ -101,14 +102,16 @@ pub(crate) enum NoticeModalCommand {
 
 pub(crate) type NoticeModalHost = Rc<dyn Fn(NoticeModalCommand, &mut App)>;
 
-/// What a key pressed on the notice modal does (CDXC:AppModal 2026-12-03 above).
+/// What a key pressed on the notice modal does (CDXC:AppModal 2026-12-06 above).
 ///
 /// Tab and Shift+Tab never come here: the window's `Root` binds them and walks GPUI's tab stops,
-/// which on an approval are Deny and Approve alone, wrapping round. Enter and Space don't either:
-/// GPUI presses the focused button itself, on the key's release and only when the key went down
-/// on that same button, so they reach exactly the button the ring is on.
+/// which on an approval are Deny and Approve alone, wrapping round. Plain Enter and Space don't
+/// either: GPUI presses a focused Deny itself, on the key's release and only when the key went
+/// down on it, and Approve ignores them (`modal_focusable_action_button` without `keys_press`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NoticeKey {
+    /// Cmd+Enter (Ctrl+Enter off the Mac) on an approval.
+    Approve,
     /// Escape on a card with three words to compare.
     Deny,
     /// Escape (an approval is put aside, still waiting), or Enter on a notice that is no approval.
@@ -117,20 +120,41 @@ pub(crate) enum NoticeKey {
     Pass,
 }
 
+/// The modifiers on a key the notice modal reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoticeKeyMods {
+    /// No modifier at all.
+    Plain,
+    /// The approve chord's modifier alone: Cmd on the Mac, Ctrl elsewhere.
+    ApproveChord,
+    /// Anything else.
+    Other,
+}
+
 /// Whether the shown notice opens with Deny focused: every approval does, so a stray Enter or
 /// Space never approves. Any other notice gives the dialog itself the keys.
 pub(crate) fn opens_on_deny(item: Option<&NoticeModalItem>) -> bool {
     item.is_some_and(|item| item.tone == NoticeModalTone::Approval)
 }
 
-/// What `key` does on the shown notice `item`. `plain` is no modifier at all.
-pub(crate) fn notice_key(item: Option<&NoticeModalItem>, key: &str, plain: bool) -> NoticeKey {
+/// What `key` does on the shown notice `item`. `held` is a key repeat.
+pub(crate) fn notice_key(
+    item: Option<&NoticeModalItem>,
+    key: &str,
+    mods: NoticeKeyMods,
+    held: bool,
+) -> NoticeKey {
     let Some(item) = item else {
         return NoticeKey::Pass;
     };
     let approval = item.tone == NoticeModalTone::Approval;
     match key {
-        "escape" if approval && item.pairing.is_some() && plain => NoticeKey::Deny,
+        // A held chord (Cmd+Enter from the chat composer as the card opened) repeats here
+        // without a press of its own on the card, so only a fresh press approves.
+        "enter" if approval && mods == NoticeKeyMods::ApproveChord && !held => NoticeKey::Approve,
+        "escape" if approval && item.pairing.is_some() && mods == NoticeKeyMods::Plain => {
+            NoticeKey::Deny
+        }
         "escape" => NoticeKey::Close,
         // Enter on a notice that is no approval closes it, as its Close button does.
         "enter" if !approval => NoticeKey::Close,
@@ -231,11 +255,21 @@ impl GpuiNoticeModalWindow {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+        let mods = if !modifiers.modified() {
+            NoticeKeyMods::Plain
+        } else if modifiers.secondary(cx) && modifiers.number_of_modifiers() == 1 {
+            NoticeKeyMods::ApproveChord
+        } else {
+            NoticeKeyMods::Other
+        };
         match notice_key(
             self.items.first(),
             keystroke.key.as_str(),
-            !keystroke.modifiers.modified(),
+            mods,
+            event.is_held,
         ) {
+            NoticeKey::Approve => self.send(|id| NoticeModalCommand::Act { id }, cx),
             NoticeKey::Deny => self.send(|id| NoticeModalCommand::Deny { id }, cx),
             NoticeKey::Close => self.close_current(cx),
             NoticeKey::Pass => return,
@@ -453,8 +487,9 @@ impl GpuiNoticeModalWindow {
     fn footer(&self, item: &NoticeModalItem, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         if item.tone == NoticeModalTone::Approval {
-            // A click and Enter or Space on the focused button run the same handler, so a key
-            // press is approved exactly as a click is (CDXC:AppModal 2026-12-03 above).
+            // Deny answers Enter or Space when focused; Approve only a click, and Cmd+Enter
+            // (Ctrl+Enter off the Mac) from `on_key_down` sends the same `Act` (CDXC:AppModal
+            // 2026-12-06 above).
             return modal_footer(vec![
                 modal_focusable_action_button(
                     &p,
@@ -462,6 +497,7 @@ impl GpuiNoticeModalWindow {
                     item.deny_label.clone().unwrap_or_else(|| "Deny".into()),
                     ModalButtonTone::Neutral,
                     &self.deny_focus,
+                    true,
                     |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Deny { id }, cx),
                     cx,
                 ),
@@ -473,6 +509,7 @@ impl GpuiNoticeModalWindow {
                         .unwrap_or_else(|| "Approve".into()),
                     ModalButtonTone::Primary,
                     &self.approve_focus,
+                    false,
                     |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Act { id }, cx),
                     cx,
                 ),
@@ -586,8 +623,9 @@ impl ModalCornerClose for GpuiNoticeModalWindow {
 
 #[cfg(test)]
 mod tests {
-    //! The notice modal's keyboard (CDXC:AppModal 2026-12-03 above): Deny focused first, Tab and
-    //! Shift+Tab between Deny and Approve, Enter and Space on the focused button, Escape.
+    //! The notice modal's keyboard (CDXC:AppModal 2026-12-06 above): Deny focused first, Tab and
+    //! Shift+Tab between Deny and Approve, Enter and Space deny on Deny and do nothing on Approve,
+    //! Cmd+Enter (Ctrl+Enter off the Mac) approves, Escape.
     //!
     //! The key map is tested as a plain function. The `window` tests open the real view inside
     //! gpui-component's `Root`, as the app's notice window does (Root owns Tab and Shift+Tab), and
@@ -643,27 +681,62 @@ mod tests {
         assert!(!opens_on_deny(None));
     }
 
+    use NoticeKeyMods::{ApproveChord, Other, Plain};
+
     #[test]
-    fn enter_space_and_tab_are_left_to_gpui_on_an_approval() {
+    fn plain_enter_space_and_tab_are_left_to_gpui_on_an_approval() {
         let card = approval("a", true);
         for key in ["enter", "space", "tab"] {
-            assert_eq!(notice_key(Some(&card), key, true), NoticeKey::Pass, "{key}");
+            assert_eq!(
+                notice_key(Some(&card), key, Plain, false),
+                NoticeKey::Pass,
+                "{key}"
+            );
         }
+    }
+
+    #[test]
+    fn only_a_fresh_approve_chord_on_enter_approves() {
+        for words in [true, false] {
+            let card = approval("a", words);
+            assert_eq!(
+                notice_key(Some(&card), "enter", ApproveChord, false),
+                NoticeKey::Approve
+            );
+            // A held chord's repeats, another chord, or the chord on Space never approve.
+            assert_eq!(
+                notice_key(Some(&card), "enter", ApproveChord, true),
+                NoticeKey::Pass
+            );
+            assert_eq!(
+                notice_key(Some(&card), "enter", Other, false),
+                NoticeKey::Pass
+            );
+            assert_eq!(
+                notice_key(Some(&card), "space", ApproveChord, false),
+                NoticeKey::Pass
+            );
+        }
+        // On a notice that is no approval the chord is no Approve.
+        assert_ne!(
+            notice_key(Some(&info("i")), "enter", ApproveChord, false),
+            NoticeKey::Approve
+        );
     }
 
     #[test]
     fn escape_denies_a_card_with_words_and_puts_any_other_approval_aside() {
         assert_eq!(
-            notice_key(Some(&approval("a", true)), "escape", true),
+            notice_key(Some(&approval("a", true)), "escape", Plain, false),
             NoticeKey::Deny
         );
         // Shift+Escape or another chord is no Deny; it only puts the card aside.
         assert_eq!(
-            notice_key(Some(&approval("a", true)), "escape", false),
+            notice_key(Some(&approval("a", true)), "escape", Other, false),
             NoticeKey::Close
         );
         assert_eq!(
-            notice_key(Some(&approval("a", false)), "escape", true),
+            notice_key(Some(&approval("a", false)), "escape", Plain, false),
             NoticeKey::Close
         );
     }
@@ -671,15 +744,18 @@ mod tests {
     #[test]
     fn notices_that_are_no_approval_keep_their_keys() {
         assert_eq!(
-            notice_key(Some(&info("i")), "enter", true),
+            notice_key(Some(&info("i")), "enter", Plain, false),
             NoticeKey::Close
         );
         assert_eq!(
-            notice_key(Some(&info("i")), "escape", true),
+            notice_key(Some(&info("i")), "escape", Plain, false),
             NoticeKey::Close
         );
-        assert_eq!(notice_key(Some(&info("i")), "tab", true), NoticeKey::Pass);
-        assert_eq!(notice_key(None, "escape", true), NoticeKey::Pass);
+        assert_eq!(
+            notice_key(Some(&info("i")), "tab", Plain, false),
+            NoticeKey::Pass
+        );
+        assert_eq!(notice_key(None, "escape", Plain, false), NoticeKey::Pass);
     }
 
     #[cfg(feature = "modal-demo-snapshot")]
@@ -763,16 +839,43 @@ mod tests {
             );
         }
 
+        /// The approve chord on the test platform: Cmd+Enter on the Mac, Ctrl+Enter elsewhere.
+        fn approve_chord(cx: &mut VisualTestContext) -> &'static str {
+            if cx.update(|_, cx| cx.platform_info().is_mac()) {
+                "cmd-enter"
+            } else {
+                "ctrl-enter"
+            }
+        }
+
         #[gpui::test]
-        fn tab_then_enter_approves(cx: &mut TestAppContext) {
+        fn enter_or_space_on_a_focused_approve_does_nothing(cx: &mut TestAppContext) {
             let (view, cx, sent) = open(vec![approval("link", true)], cx);
             press(cx, "tab");
             assert_eq!(focused(&view, cx), Some(Approve));
-            assert!(sent.borrow().is_empty(), "Tab only moves the focus");
             press(cx, "enter");
+            press(cx, "space");
+            assert!(
+                sent.borrow().is_empty(),
+                "plain Enter or Space never approves"
+            );
+        }
+
+        #[gpui::test]
+        fn the_approve_chord_approves_from_either_button(cx: &mut TestAppContext) {
+            let (_, cx, sent) = open(vec![approval("link", true)], cx);
+            let chord = approve_chord(cx);
+            press(cx, chord);
             assert_eq!(
                 *sent.borrow(),
                 vec![NoticeModalCommand::Act { id: "link".into() }]
+            );
+            press(cx, "tab");
+            press(cx, chord);
+            assert_eq!(sent.borrow().len(), 2);
+            assert_eq!(
+                sent.borrow()[1],
+                NoticeModalCommand::Act { id: "link".into() }
             );
         }
 
@@ -790,17 +893,14 @@ mod tests {
         }
 
         #[gpui::test]
-        fn space_presses_the_focused_button(cx: &mut TestAppContext) {
+        fn space_on_deny_denies_and_on_approve_does_nothing(cx: &mut TestAppContext) {
             let (_, cx, sent) = open(vec![approval("link", true)], cx);
             press(cx, "space");
             press(cx, "tab");
             press(cx, "space");
             assert_eq!(
                 *sent.borrow(),
-                vec![
-                    NoticeModalCommand::Deny { id: "link".into() },
-                    NoticeModalCommand::Act { id: "link".into() },
-                ]
+                vec![NoticeModalCommand::Deny { id: "link".into() }]
             );
         }
 
