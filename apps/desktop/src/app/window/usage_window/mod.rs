@@ -96,6 +96,8 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) computers_card_open: Option<bool>,
     /// Each computer's last counted answer per period (its id and the days), as saved.rs keeps it.
     last_answers: BTreeMap<(String, i64), Saved>,
+    /// The Update buttons as last drawn (`update_buttons_shown`).
+    update_buttons_seen: Vec<(String, String, bool)>,
 }
 
 impl UsageWindowRoot {
@@ -119,6 +121,7 @@ impl UsageWindowRoot {
             retrying: BTreeSet::new(),
             computers_card_open: None,
             last_answers: BTreeMap::new(),
+            update_buttons_seen: Vec::new(),
         }
     }
 
@@ -179,20 +182,24 @@ impl UsageWindowRoot {
         // Every computer is read again; until it answers, its last counted answer for this period
         // (this run's, else the one saved before) shows with a note that it is not the latest.
         let days = self.period.days();
+        self.last_answers.retain(|_, saved| saved::fresh(saved));
         self.computers = targets
             .iter()
             .map(|(computer, _)| {
                 let mut computer = computer.clone();
-                let key = (computer.id.clone(), days);
-                if !self.last_answers.contains_key(&key) {
-                    if let Some(saved) = saved::read(&computer.id, days) {
-                        self.last_answers.insert(key.clone(), saved);
-                    }
-                }
-                computer.saved = self.last_answers.get(&key).cloned();
+                computer.saved = self.last_answers.get(&(computer.id.clone(), days)).cloned();
                 computer
             })
             .collect();
+        let unread: Vec<String> = self
+            .computers
+            .iter()
+            .filter(|c| c.saved.is_none())
+            .map(|c| c.id.clone())
+            .collect();
+        if !unread.is_empty() {
+            self.read_saved(unread, days, generation, cx);
+        }
         // The card opens while computers are read and folds once they are counted.
         self.computers_card_open = None;
         let offset = chrono::Local::now().offset().local_minus_utc() / 60;
@@ -208,6 +215,41 @@ impl UsageWindowRoot {
             self.ask(computer.id, target, params.clone(), generation, cx);
         }
         cx.notify();
+    }
+
+    /// Reads the saved answers this run does not hold yet off the UI thread (the storage file can be
+    /// busy with another write), then shows each on its computer while that one is still read. An
+    /// answer counted meanwhile is newer and stays.
+    fn read_saved(&mut self, ids: Vec<String>, days: i64, generation: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found: Vec<(String, Saved)> = cx
+                .background_executor()
+                .spawn(async move {
+                    ids.into_iter()
+                        .filter_map(|id| saved::read(&id, days).map(|saved| (id, saved)))
+                        .collect()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                for (id, saved) in found {
+                    let saved = this
+                        .last_answers
+                        .entry((id.clone(), days))
+                        .or_insert(saved)
+                        .clone();
+                    if this.generation != generation {
+                        continue;
+                    }
+                    if let Some(computer) = this.computers.iter_mut().find(|c| c.id == id) {
+                        if computer.saved.is_none() {
+                            computer.saved = Some(saved);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn ask(
@@ -412,6 +454,19 @@ impl UsageWindowRoot {
             }),
             None => None,
         }
+    }
+
+    /// What the Computers card's Update buttons say now (computer, label, busy), so the app's
+    /// changes redraw Usage only when one of them changed.
+    fn update_buttons_shown(&self) -> Vec<(String, String, bool)> {
+        self.computers
+            .iter()
+            .filter(|c| c.phase() == Phase::Outdated)
+            .filter_map(|c| {
+                self.update_button(c)
+                    .map(|button| (c.id.clone(), button.label, button.busy))
+            })
+            .collect()
     }
 
     /// Update on a computer whose Ghostex is too old: checks for or installs its update as
@@ -650,10 +705,18 @@ impl GhostexGpuiApp {
             // The Limits view follows the app's account readings, and a Computers card row's
             // Update button the computer's update as it checks, downloads and installs.
             cx.observe(&app, |root: &mut UsageWindowRoot, app, cx| {
+                if app.read(cx).takeover_page_on() != Some(TakeoverPage::Usage) {
+                    return;
+                }
                 let limits_changed = root.metric == Metric::Limits
                     && root.accounts != app.read(cx).titlebar_accounts;
-                let updating = root.metric != Metric::Limits
-                    && root.computers.iter().any(|c| c.phase() == Phase::Outdated);
+                let buttons = if root.metric == Metric::Limits {
+                    Vec::new()
+                } else {
+                    root.update_buttons_shown()
+                };
+                let updating = buttons != root.update_buttons_seen;
+                root.update_buttons_seen = buttons;
                 if limits_changed || updating {
                     cx.notify();
                 }

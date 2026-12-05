@@ -13,19 +13,23 @@ impl UsageWindowRoot {
     /// Computers list moves to the top and replaces the notes above the figures; its first line says
     /// "Reading <computer>…", "1 of 3 computers counted" or "All 3 computers counted"; grey
     /// placeholders shaped like the figures show until a computer answers; nothing shows twice, so
-    /// the computer picker lists no state. Same on the phone (src/usage/CostView.tsx).
+    /// the computer picker lists no state. Same on the phone (src/usage/CostView.tsx). With no
+    /// computer chosen there is nothing to sum up, so there is no card.
     pub(super) fn render_computers_card(
         &self,
         view: &View,
         p: Ink,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         let metric = self.metric;
         let chosen: Vec<&data::Computer> = self
             .computers
             .iter()
             .filter(|c| self.chosen_computers.contains(&c.id))
             .collect();
+        if chosen.is_empty() {
+            return None;
+        }
         let reading: Vec<&data::Computer> = chosen
             .iter()
             .copied()
@@ -56,7 +60,11 @@ impl UsageWindowRoot {
             ),
             ([], _) => (
                 state_icon(Phase::Outdated, p),
-                format!("{counted} of {} computers counted", chosen.len()),
+                format!(
+                    "{counted} of {} computer{} counted",
+                    chosen.len(),
+                    if chosen.len() == 1 { "" } else { "s" }
+                ),
             ),
         };
         let now = super::saved::now_ms();
@@ -168,7 +176,7 @@ impl UsageWindowRoot {
                 })
                 .into_any_element()
         });
-        card(p)
+        let card = card(p)
             .w_full()
             .overflow_hidden()
             .child(
@@ -204,7 +212,8 @@ impl UsageWindowRoot {
                     })),
             )
             .when(open, |this| this.children(rows))
-            .into_any_element()
+            .into_any_element();
+        Some(card)
     }
 }
 

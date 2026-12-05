@@ -427,7 +427,7 @@ impl UsageWindowRoot {
                     v_flex()
                         .w(px(LEFT_COLUMN))
                         .flex_shrink_0()
-                        .child(computers_card)
+                        .children(computers_card)
                         .when(reading, |this| this.child(placeholder_left(p))),
                 )
                 .when(reading, |this| this.child(placeholder_chart(p)))
@@ -447,7 +447,7 @@ impl UsageWindowRoot {
         let left = v_flex()
             .w(px(LEFT_COLUMN))
             .flex_shrink_0()
-            .child(computers_card)
+            .children(computers_card)
             .child(
                 div()
                     .mt(px(14.0))

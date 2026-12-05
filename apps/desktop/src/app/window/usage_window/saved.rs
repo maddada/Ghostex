@@ -32,7 +32,16 @@ pub(super) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// The computer's saved answer for `days`, if there is one.
+/// Whether a saved answer is still young enough to show: the store's own 30 days, checked again
+/// for an answer this run already holds.
+pub(super) fn fresh(saved: &Saved) -> bool {
+    STORE
+        .max_age_ms
+        .is_none_or(|max| now_ms() - saved.at_ms <= max)
+}
+
+/// The computer's saved answer for `days`, if there is one. It reads the app's storage file, so
+/// it runs on a background thread.
 pub(super) fn read(computer: &str, days: i64) -> Option<Saved> {
     let RecordRead::Payload(raw) = read_record_raw(STORE, &key(computer, days), now_ms()).ok()?
     else {
