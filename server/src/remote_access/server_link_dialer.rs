@@ -418,6 +418,11 @@ fn poll_pairing(state: &AppState, link: &OutgoingLink) {
             end(&state.paths, link, why);
         }
         "denied" => end(&state.paths, link, "It was denied on the other computer."),
+        "unreachable" => end(
+            &state.paths,
+            link,
+            "The other computer stopped answering before the link finished. Run ghostex computers add again with a new code.",
+        ),
         _ => end(
             &state.paths,
             link,

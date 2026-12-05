@@ -7,6 +7,7 @@
 //! SEE-ALSO: apps/desktop/src/app/connect_computer_lifecycle.rs (the gxserver calls), server/src/remote_access/computer_pairing.rs.
 use super::*;
 use gpui_component::input::{InputEvent, InputState};
+use std::time::Instant;
 
 const ICON_ALERT_COMPUTER: &str = "modals/settings/alert-triangle.svg";
 const ICON_STEP_DONE: &str = "modals/settings/circle-check-filled.svg";
@@ -15,6 +16,8 @@ const JOIN_POLL_EVERY: Duration = Duration::from_secs(1);
 /// How many asks a failure left from the attempt before a password or Reconnect is not taken as
 /// the new attempt's answer (the new attempt starts within a second or two).
 const STALE_FAILURE_POLLS: u8 = 8;
+/// How long signing in to a computer that let this one in may only wait (not install).
+const SIGN_IN_PATIENCE: Duration = Duration::from_secs(90);
 
 /// What the headless server's terminal runs to print its code.
 const HEADLESS_COMMAND: &str = "ghostex computer-code";
@@ -99,6 +102,8 @@ pub(crate) enum JoinStep {
     /// Approved: saved here and signing in.
     SigningIn {
         remote_machine_id: String,
+        /// When this sign-in started, for [`SIGN_IN_PATIENCE`].
+        since: Instant,
     },
     /// The other computer runs an older Ghostex: its password, once.
     NeedsPassword {
@@ -309,6 +314,17 @@ impl GpuiConnectDeviceWindow {
                     fix: JoinFix::NewCode,
                 });
             }
+            // gxserver asked again for a minute and heard nothing: it may have been approved there
+            // (CDXC:RemotePairing 2026-12-06 in server/src/remote_access/computer_pairing.rs).
+            (Some("unreachable"), _) => {
+                flow.step = JoinStep::Failed(JoinFailure {
+                    title: format!("Lost touch with {name}"),
+                    message: format!(
+                        "If it was approved there, {name} couldn't be reached to finish. Try Add a computer > SSH details instead."
+                    ),
+                    fix: JoinFix::NewCode,
+                });
+            }
             (_, Err(message)) => {
                 flow.step = JoinStep::Failed(JoinFailure {
                     title: format!("Lost touch with {name}"),
@@ -340,7 +356,10 @@ impl GpuiConnectDeviceWindow {
             return;
         };
         if key_installed {
-            flow.step = JoinStep::SigningIn { remote_machine_id };
+            flow.step = JoinStep::SigningIn {
+                remote_machine_id,
+                since: Instant::now(),
+            };
         } else {
             let user = flow
                 .target
@@ -370,10 +389,15 @@ impl GpuiConnectDeviceWindow {
         let Some(flow) = self.join.as_mut() else {
             return;
         };
-        let JoinStep::SigningIn { remote_machine_id } = &flow.step else {
+        let JoinStep::SigningIn {
+            remote_machine_id,
+            since,
+        } = &flow.step
+        else {
             return;
         };
         let remote_machine_id = remote_machine_id.clone();
+        let since = *since;
         let name = flow.computer_name.clone();
         // Right after a password or a Reconnect the last attempt's failure still stands until the
         // new attempt starts: it is not this attempt's answer.
@@ -410,6 +434,10 @@ impl GpuiConnectDeviceWindow {
                     saving: false,
                 };
             }
+            // That computer let this one in, and it can't be reached to sign in.
+            Some("sshFailed" | "tunnelFailed") => {
+                flow.step = JoinStep::Failed(approved_unreachable(&name, remote_machine_id));
+            }
             Some(state) if ghostex_gx_core::machine_state_is_failure(state) => {
                 let (_, reason) = ghostex_gx_core::machine_state_copy(state);
                 flow.step = JoinStep::Failed(JoinFailure {
@@ -419,6 +447,12 @@ impl GpuiConnectDeviceWindow {
                         .unwrap_or_else(|| "The connection didn't work.".to_string()),
                     fix: JoinFix::Reconnect(remote_machine_id),
                 });
+            }
+            // Installing gxserver there takes as long as it takes; a sign-in that only waits
+            // stops at `SIGN_IN_PATIENCE` (CDXC:RemotePairing 2026-12-06 at `approved_unreachable`).
+            Some("installing" | "downloadingRemoteServerPackage") => {}
+            _ if since.elapsed() >= SIGN_IN_PATIENCE => {
+                flow.step = JoinStep::Failed(approved_unreachable(&name, remote_machine_id));
             }
             _ => {}
         }
@@ -562,7 +596,9 @@ impl GpuiConnectDeviceWindow {
             Some(JoinStep::Waiting { pending_id, .. }) => ConnectDeviceCommand::JoinStatus {
                 pending_id: pending_id.clone(),
             },
-            Some(JoinStep::SigningIn { remote_machine_id }) => ConnectDeviceCommand::ReadSignIn {
+            Some(JoinStep::SigningIn {
+                remote_machine_id, ..
+            }) => ConnectDeviceCommand::ReadSignIn {
                 remote_machine_id: remote_machine_id.clone(),
             },
             Some(JoinStep::Asking | JoinStep::NeedsPassword { .. }) => return true,
@@ -610,6 +646,7 @@ impl GpuiConnectDeviceWindow {
         }
         flow.step = JoinStep::SigningIn {
             remote_machine_id: remote_machine_id.clone(),
+            since: Instant::now(),
         };
         self.stale_failure_polls = STALE_FAILURE_POLLS;
         self.start_join_polling(cx);
@@ -671,6 +708,7 @@ impl GpuiConnectDeviceWindow {
                 if let Some(flow) = self.join.as_mut() {
                     flow.step = JoinStep::SigningIn {
                         remote_machine_id: remote_machine_id.clone(),
+                        since: Instant::now(),
                     };
                 }
                 self.stale_failure_polls = STALE_FAILURE_POLLS;
@@ -1431,6 +1469,21 @@ fn new_code_hint(name: &str) -> String {
     format!(
         "Copy a new code on {name} and try again. If it has no screen, run ghostex computer-code there again."
     )
+}
+
+/*
+CDXC:RemotePairing 2026-12-06 WHY:
+GitHub #1271: after "Approved" on the other computer this window could wait with no end and no word (on "Waiting for you to approve" while the approved answer never arrived, and on "Signing in" while the connection only waited). A pairing that was approved but can't be finished now says so plainly ("Approved, but <computer> couldn't be reached to finish. Try Add a computer > SSH details."): when signing in can't reach it, or only waits for 90 s (installing gxserver there is not cut short), and, worded as "if it was approved", when gxserver heard nothing for a minute while waiting (`unreachable`, server/src/remote_access/computer_pairing.rs). SSH details reaches a computer over its own SSH, which works where the Easy Connect link doesn't (a gxserver in WSL2 behind Windows, in the report).
+*/
+/// An approved pairing whose computer can't be reached to sign in.
+fn approved_unreachable(name: &str, remote_machine_id: String) -> JoinFailure {
+    JoinFailure {
+        title: format!("Can't reach {name}"),
+        message: format!(
+            "Approved, but {name} couldn't be reached to finish. Try Add a computer > SSH details."
+        ),
+        fix: JoinFix::Reconnect(remote_machine_id),
+    }
 }
 
 /// Why `/api/pairComputer` didn't start, in the window's words.

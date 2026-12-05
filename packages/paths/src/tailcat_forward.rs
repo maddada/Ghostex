@@ -509,6 +509,73 @@ pub fn apply_tailcat_link_environment(command: &mut Command) {
     for (name, value) in tailcat_link_environment_for(std::env::consts::OS) {
         command.env(name, value);
     }
+    if let Some(mtu) = wsl_link_too_small_for_tailcat() {
+        command.env(TAILCAT_ALWAYS_USE_RELAY_ENV, "true");
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            eprintln!("[ghostex] Easy Connect: this WSL network carries packets of {mtu} bytes, smaller than Easy Connect's {TAILCAT_FULL_PACKET_BYTES}, so Easy Connect uses its relay only here");
+        }
+    }
+}
+
+/// The Tailscale knob that turns off tailcat's direct UDP paths, so every packet goes through its
+/// relay over TCP (`debugAlwaysDERP` in Tailscale's magicsock).
+pub const TAILCAT_ALWAYS_USE_RELAY_ENV: &str = "TS_DEBUG_ALWAYS_USE_DERP";
+
+/// The smallest packet a full tailcat packet needs on the wire: its tunnel's 1280-byte IPv6 MTU
+/// (which tailcat can't lower: IPv6 needs 1280) plus WireGuard's 80 bytes (Tailscale's
+/// `TUNToWireMTU(1280)`).
+pub const TAILCAT_FULL_PACKET_BYTES: u32 = 1360;
+
+/*
+CDXC:RemotePairing 2026-12-06 WHY:
+GitHub #1271: a Mac and an iPad pairing with a PC whose gxserver runs in WSL2 (default NAT networking) stayed on "Waiting for you to approve" after the PC approved, six times, while SSH details to the same PC worked. Measured on a Windows PC with WSL2 in NAT mode: WSL's eth0 had an MTU of 1280, so every full-size tailcat packet (about 1340 bytes) left WSL as IP fragments (984 fragments for 600 KB through one link), and fragmented UDP from WSL never got through Windows' NAT (STUN requests of up to 1252 bytes were answered from WSL and every larger one was not, while the Windows host itself got answers at every size). The Windows host itself reassembles them, so a link from the host to WSL worked; a computer or phone on the network got the small answers (the words, "pending") and never the first large one (the approved answer), and SSH over that link would have stalled the same way. tailcat can't send smaller packets (its tunnel is IPv6, which needs 1280; with `TS_DEBUG_MTU=1200` on the WSL side the link carried nothing at all), so on such a WSL network its helpers use the relay only, over TCP, which carried 200 KB per fetch with no fragments in the same test. Direct paths stay on wherever the link carries full packets (WSL in mirrored mode, a WSL whose eth0 is 1500, every other computer).
+SEE-ALSO: server/src/tailcat/supervisor.rs (`spawn_tailcat_serve`), server/src/remote_access/computer_pairing.rs (the asker no longer waits for minutes on a lost answer).
+*/
+/// The MTU of WSL's default network link when it is too small for a full tailcat packet; `None`
+/// outside WSL, or when the link is big enough or can't be read.
+pub fn wsl_link_too_small_for_tailcat() -> Option<u32> {
+    if !cfg!(target_os = "linux") || !running_in_wsl() {
+        return None;
+    }
+    let route = std::fs::read_to_string("/proc/net/route").ok()?;
+    let interface = default_route_interface(&route)?;
+    let mtu: u32 = std::fs::read_to_string(format!("/sys/class/net/{interface}/mtu"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    (mtu < TAILCAT_FULL_PACKET_BYTES).then_some(mtu)
+}
+
+fn running_in_wsl() -> bool {
+    std::env::var_os("WSL_DISTRO_NAME").is_some()
+        || std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .is_ok_and(|release| release.to_ascii_lowercase().contains("microsoft"))
+}
+
+/// The interface of the IPv4 default route with the lowest metric in `/proc/net/route`.
+fn default_route_interface(route: &str) -> Option<String> {
+    route
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let (interface, destination, metric, mask) = (
+                fields.first()?,
+                fields.get(1)?,
+                fields.get(6)?,
+                fields.get(7)?,
+            );
+            (*destination == "00000000" && *mask == "00000000").then(|| {
+                (
+                    metric.parse::<u32>().unwrap_or(u32::MAX),
+                    interface.to_string(),
+                )
+            })
+        })
+        .min()
+        .map(|(_, interface)| interface)
 }
 
 /// `tailcat [--key=<file>] forward --bind=127.0.0.1 <address> 0:<port>`, tied to this process.
