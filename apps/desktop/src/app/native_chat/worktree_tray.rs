@@ -877,7 +877,7 @@ impl NativeChatView {
                         .children(status_line)
                         .children(folder_prompt)
                         .when(status["card"].is_object(), |tray| {
-                            tray.child(self.render_cloud_box_card(&status["card"], p))
+                            tray.child(self.render_cloud_box_card(&status["card"], p, cx))
                         }),
                 )
                 .into_any_element(),

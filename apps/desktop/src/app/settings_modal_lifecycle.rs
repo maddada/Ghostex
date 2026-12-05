@@ -85,7 +85,7 @@ fn settings_modal_http_get(url: &str) -> Result<Vec<u8>, String> {
         .http_status_as_error(false)
         .tls_config(tls_config)
         .build();
-    let mut response = ureq::Agent::new_with_config(config)
+    let mut response = ghostex_gx_client::loopback_safe_agent(config)
         .get(&url)
         .call()
         .map_err(|error| error.to_string())?;
@@ -306,13 +306,24 @@ impl GhostexGpuiApp {
                 .detach();
             }
             SettingsModalCommand::ApproveRequest { id, reply } => {
-                // The system prompt, then the signed approval; never on the main thread.
+                // The system prompt, then the signed approval; never on the main thread. A server
+                // link's link back goes with the same click where this app owns the computer that
+                // asked (CDXC:ServerLinks 2026-12-05 in owner_security/server_link_back.rs).
+                let candidates: Vec<crate::app::owner_security::Transport> = self
+                    .remote_gxserver_connections
+                    .values()
+                    .map(|connection| {
+                        crate::app::owner_security::Transport::Remote(connection.request_target())
+                    })
+                    .collect();
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |_, cx| {
                     let result = background
                         .spawn(async move {
-                            crate::app::owner_security::approve_local_request_id(&id)
-                                .map(|()| serde_json::json!({ "approved": true }))
+                            crate::app::owner_security::approve_local_request_id_and_link_back(
+                                &id, candidates,
+                            )
+                            .map(|()| serde_json::json!({ "approved": true }))
                         })
                         .await;
                     cx.update(|cx| reply(result, cx));

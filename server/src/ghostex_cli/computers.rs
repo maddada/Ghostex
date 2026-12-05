@@ -80,8 +80,9 @@ Agent access switch is off.
 
 Server links connect two computers without the desktop app, for example two servers that run only
 gxserver. Run ghostex computer-code on one, then ghostex computers add <its code> on the other, in
-your own terminal. You approve twice, in Ghostex or on your phone: once for each computer to let
-the other's agents in. A terminal can't approve a link, so a computer with no owner yet (no
+your own terminal. You approve in Ghostex or on your phone, once for each computer, to let the
+other's agents in; when the Ghostex app you approve the first one in owns both computers, that one
+Approve links both ways. A terminal can't approve a link, so a computer with no owner yet (no
 Ghostex app enrolled, no phone paired) can't take one: add says so at once, before anything waits,
 and says to connect it from your other computer's Settings > Remote > Connect a Computer with its
 code instead. The link stays up while both computers run gxserver. It gives no sign-in to either

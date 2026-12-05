@@ -13,6 +13,7 @@ pub mod paired_devices;
 pub mod pairing_code;
 pub mod probe_cache;
 pub mod repository;
+pub mod server_link_back;
 pub mod server_link_dialer;
 pub mod server_links;
 pub mod ssh_enable;

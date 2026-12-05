@@ -5,7 +5,9 @@
 //! agent), shows a confirmation first, on every way to close it; idle sessions close as today, and
 //! the dialog names what will close ("Close Main Coordinator and its 3 open threads?"). No "don't
 //! ask again": no other confirmation here has one. A Main Coordinator closed by a stray tab close
-//! on 2026-11-02 is what asked for it.
+//! on 2026-11-02 is what asked for it. Since 2026-12-06 a Close row in a right-click or ⋯ menu asks
+//! "Are you sure?" in its own row instead, busy or not, and this dialog then stays away
+//! (CDXC:ContextMenus 2026-12-06 in confirm_in_place.rs); every other way to close still asks it.
 //! SEE-ALSO: apps/desktop/src/app/gx_store/sidebar_close_confirm.rs (the desktop and web doors that
 //! ask), apps/mobile/app/src/screens/sessions-screen/close-confirm.ts (the phone's words), server/src/server/coordinator_close.rs
 //! (closing a coordinator closes its open threads).

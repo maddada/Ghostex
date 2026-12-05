@@ -11,12 +11,14 @@
 
 mod linear_workspaces;
 mod presentation;
+mod pull_request_actions;
 mod reference;
 mod store;
 mod transcript_scan;
 
 pub(crate) use linear_workspaces::*;
 pub(crate) use presentation::*;
+pub(crate) use pull_request_actions::*;
 pub(crate) use reference::*;
 pub(crate) use store::*;
 pub(crate) use transcript_scan::*;

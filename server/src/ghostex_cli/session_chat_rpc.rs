@@ -107,7 +107,8 @@ const SESSION_CHAT_RPC_METHODS: [&str; 61] = [
 /// `changesDiff` patch the desktop Changes tab shows and never reverts, stages or commits, so the
 /// bridge refuses every other Git action instead of opening `runGitAction` whole.
 /// SEE-ALSO: server/src/typed_operations/git_changes.rs, apps/mobile/app/src/changes/client.ts
-const READ_ONLY_GIT_ACTIONS: [&str; 1] = ["changesDiff"];
+/// `changesRefs` lists the branches and commits the compare picker offers (Q5407); it reads only.
+const READ_ONLY_GIT_ACTIONS: [&str; 2] = ["changesDiff", "changesRefs"];
 
 /// The Beads actions `runBeadsAction` may run through this verb: the ones the desktop Beads view's
 /// Tree sends (reading a bead, the details' writes, New bead, Pull and Push).

@@ -1613,7 +1613,7 @@
  "Enter the report directory.": "Rapor dizinini girin.",
  "Enter the username and password you sign in with there.": "Orada oturum açtığınız kullanıcı adını ve parolayı girin.",
  "Enter this code on GitHub to list your repositories here.": "Depolarınızı burada listelemek için bu kodu GitHub'a girin.",
- "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.": "Enter: Enter mesajınızı gönderir ve Shift+Enter yeni satır ekler. Cmd+Enter (Linux ve Windows'ta Ctrl+Enter): Cmd+Enter gönderir ve Enter yeni satır ekler.",
+ "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.": "Enter: Enter mesajınızı gönderir ve Shift+Enter yeni satır ekler. Cmd+Enter (Linux ve Windows'ta Ctrl+Enter): Cmd+Enter gönderir ve Enter yeni satır ekler. Telefondaki donanım klavyesi için de geçerlidir.",
  "Entry page": "Giriş sayfası",
  "Error": "Hata",
  "Errors, and buttons that remove or delete.": "Hatalar ve kaldıran veya silen düğmeler.",

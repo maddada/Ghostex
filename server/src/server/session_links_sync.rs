@@ -276,6 +276,7 @@ pub(crate) fn run_session_links_refresh_once(
         &linear_keys,
         linear_budget,
     );
+    super::session_links_watch::run_pull_request_watch(state, &db, &projects_by_id, &sessions)?;
 
     let mut changed = Vec::new();
     if let Ok(mut published) = published_links().lock() {
@@ -408,7 +409,8 @@ fn refresh_link_caches(
         let idle = session_is_idle(session, now);
         let is_wanted = wanted.contains(&(project_id.to_string(), session_id.to_string()));
         // What a restart forgot comes back from what the session kept (`sessionLinks.read`).
-        let kept = stored_session_links(session).read;
+        let stored = stored_session_links(session);
+        let kept = stored.read.clone();
         for entry in session_link_entries(project, session) {
             match &entry.link {
                 SessionLinkRef::Github { kind, .. } => {
@@ -431,8 +433,11 @@ fn refresh_link_caches(
                         cached_work_github_issue_url(&read.selector)
                             .is_some_and(|info| info.state.as_deref() == Some("closed"))
                     };
-                    let max_age =
-                        (!finished).then(|| github_read_max_age(pull_request, idle, is_wanted));
+                    // A watched PR is read as often as one of a session in use, even when its
+                    // session sits idle, so Watch hears of a change within minutes (Q5405).
+                    let watched = stored.is_watched(&entry.link.key());
+                    let max_age = (!finished)
+                        .then(|| github_read_max_age(pull_request, idle && !watched, is_wanted));
                     want(read, max_age);
                 }
                 SessionLinkRef::Linear { identifier } => {

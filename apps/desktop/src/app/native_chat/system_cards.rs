@@ -51,6 +51,7 @@ impl NativeChatView {
             "auto-named" => self.auto_named_card(card, p),
             "fork-boundary" => self.fork_boundary_row(card, p),
             "forked-from" => self.forked_from_row(id, card, p, cx),
+            "worktree-ready" => self.worktree_ready_row(id, card, p, cx),
             "goal" => self.goal_card(id, card, p, cx),
             "command-output" => self.command_output_card(id, card, p, cx),
             "agent-message" => {
@@ -225,6 +226,117 @@ impl NativeChatView {
                     ),
             )
             .child(rule())
+            .into_any_element()
+    }
+
+    /// The "Worktree ready from main in 27 s" line at the top of a chat that started in a new
+    /// worktree (gx-chat-core `transcript/worktree_ready.rs`, CDXC:Worktrees 2026-12-03 Q5904): the
+    /// done check and the words in the muted tone, a click opening the setup steps it took under it.
+    fn worktree_ready_row(
+        &self,
+        id: &str,
+        card: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let key = format!("worktree-ready:{id}");
+        let expanded = self.expanded.contains(&key);
+        let label = text(card, "label");
+        let steps: Vec<(String, Option<String>)> = card["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|step| {
+                (
+                    text(step, "label"),
+                    step["seconds"]
+                        .as_f64()
+                        .map(|seconds| format!("{seconds:.1} s")),
+                )
+            })
+            .collect();
+        let check = || {
+            gpui::svg()
+                .path("titlebar/check.svg")
+                .size(px(13.0 * s))
+                .flex_shrink_0()
+                .text_color(gpui::rgb(0x22c55e))
+        };
+        let toggle_key = key.clone();
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .pb(px(12.0 * s))
+            .text_size(px(12.5 * s))
+            .text_color(p.muted)
+            .child(
+                div()
+                    .id(SharedString::from(format!("chat-worktree-ready:{id}")))
+                    .role(gpui::Role::Button)
+                    .aria_label(if expanded {
+                        format!("{label}. Hide the setup steps")
+                    } else {
+                        format!("{label}. Show the setup steps")
+                    })
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap(px(7.0 * s))
+                    .chat_cursor_pointer()
+                    .child(check())
+                    .child(div().min_w_0().truncate().child(label))
+                    .child(
+                        super::disclosure_motion::turned_chevron(
+                            self.fold_turn(&key, expanded, cx),
+                            true,
+                        )
+                        .size(px(12.0 * s))
+                        .flex_shrink_0()
+                        .text_color(p.muted),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if this.expanded.contains(&toggle_key) {
+                            this.expanded.remove(&toggle_key);
+                        } else {
+                            this.expanded.insert(toggle_key.clone());
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(expanded && !steps.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0 * s))
+                        .pt(px(6.0 * s))
+                        .pl(px(20.0 * s))
+                        .text_size(px(12.0 * s))
+                        .children(steps.into_iter().map(|(label, seconds)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .min_w_0()
+                                .gap(px(7.0 * s))
+                                .child(check())
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(p.foreground.opacity(0.85))
+                                        .child(label),
+                                )
+                                .when_some(seconds, |line, seconds| {
+                                    line.child(div().flex_shrink_0().child(seconds))
+                                })
+                        })),
+                )
+            })
             .into_any_element()
     }
 
@@ -552,7 +664,7 @@ impl NativeChatView {
     }
 
     /// The expand control a card wears at the end of its header row.
-    fn card_chevron(
+    pub(super) fn card_chevron(
         &self,
         key: String,
         expanded: bool,

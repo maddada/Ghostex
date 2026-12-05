@@ -161,11 +161,16 @@ pub fn collection_menu(input: &CollectionMenuInput<'_>) -> Vec<MenuItem> {
         "eye-off",
         "hide",
     ));
-    menu.push(intent("Delete Group", "trash", "ungroup").with_danger());
+    menu.push(
+        intent("Delete Group", "trash", "ungroup")
+            .with_danger()
+            .with_confirm(),
+    );
     menu.push(MenuItem {
         label: Some("Close All Sessions".to_string()),
         icon: Some("x".to_string()),
         danger: true,
+        confirm: true,
         disabled: input.sessions.is_empty(),
         command: Some(MenuCommand::command(message::close_sessions(
             &input

@@ -259,7 +259,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "computers add <code> | remove <name> [--force] | access <name> on|off",
-            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer, so a computer with no owner yet can't approve one (add says so at once and points to Connect a Computer); remove ends it on both, and leaves a link that still waits for your approval alone unless --force; run it in your own terminal, not in a Ghostex session",
+            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer (one Approve links both ways when the app you approve in owns both), so a computer with no owner yet can't approve one (add says so at once and points to Connect a Computer); remove ends it on both, and leaves a link that still waits for your approval alone unless --force; run it in your own terminal, not in a Ghostex session",
         ),
         format_help_command(
             "autopilot [status|on|off|log [--last n]|project <id> on|off|session <project-id> <session-id> on|off|read-only-plan on|off] [--json]",
@@ -702,8 +702,8 @@ pub fn usage() -> String {
             "Link a session to a PR, Linear, GitHub or Jira issues, a Linear project or a GitHub Project; --auto goes back to what its branch says; --candidates lists what the Link to picker suggests",
         ),
         format_help_command(
-            "link add|remove|restore|pin|unpin|refresh|list [<url|#123|owner/repo#123|ABC-123>] [--session <session>] [--issue] [--json]",
-            "Add, remove, restore, pin, unpin or list the PRs, GitHub issues and Linear tickets a session is linked to; restore brings back a link you removed, pin keeps one at the top of every list and in the sidebar, refresh reads them now; without --session it is the session the command runs in, so an agent can report the PR or issue it opened",
+            "link add|remove|restore|pin|unpin|watch|unwatch|merge|ready|close|task fix|resolve|refresh|list [<url|#123|owner/repo#123|ABC-123>] [--session <session>] [--issue] [--json]",
+            "Add, remove, restore, pin, unpin or list the PRs, GitHub issues and Linear tickets a session is linked to; restore brings back a link you removed, pin keeps one at the top of every list and in the sidebar, watch makes a PR's changes message the agent, merge, ready and close act on a PR, task fix|resolve prints the Fix or Resolve task for a PR, refresh reads them now; without --session it is the session the command runs in, so an agent can report the PR or issue it opened",
         ),
         format_help_command(
             "tag-session <id> <tag|none>",

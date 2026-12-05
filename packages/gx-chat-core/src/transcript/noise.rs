@@ -942,14 +942,15 @@ pub fn is_setting_status(message: &ChatMessage) -> bool {
 }
 
 /// A row after a turn's reply that belongs between turns rather than in the turn's work: a
-/// compaction, a model or effort change, a forked chat's "Forked from" line, what Autopilot did,
-/// or the line where an imported chat goes on in Ghostex.
+/// compaction, a model or effort change, a forked chat's "Forked from" line, a new worktree's
+/// "Worktree ready" line, what Autopilot did, or the line where an imported chat goes on in Ghostex.
 pub fn is_turn_seam(message: &ChatMessage) -> bool {
     is_compaction_record(message)
         || is_setting_status(message)
         || crate::transcript::forked_from::is_forked_from_row(message)
         || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
         || is_imported_continuation_row(message)
+        || crate::transcript::worktree_ready::is_worktree_ready_row(message)
 }
 
 /// The id gxserver gives the line between an imported chat's history and what was said in
@@ -990,6 +991,11 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
             label: crate::transcript::hook_blocked::hook_blocked_label(&blocked),
             tone: Some("error"),
         });
+    }
+    if message.role == ChatRole::User {
+        if let Some(label) = crate::transcript::pr_watch::pr_watch_label(&text) {
+            return Some(SuppressedTurn::Status { label, tone: None });
+        }
     }
     if let Some(notice) = crate::transcript::delivery_notice::parse_delivery_notice(&text) {
         return Some(SuppressedTurn::Status {
@@ -1225,6 +1231,12 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
     }
     if let Some(blocked) = crate::transcript::hook_blocked::parse_hook_blocked_prompt(message) {
         return hook_blocked_note(&label, &blocked.reason);
+    }
+    if message.role == ChatRole::User {
+        let text = joined_text(&message.blocks);
+        if crate::transcript::pr_watch::pr_watch_label(&text).is_some() {
+            return crate::transcript::pr_watch::pr_watch_note(&label, &text);
+        }
     }
     if let Some(notice) = crate::transcript::delivery_notice::parse_delivery_notice(js_trim(
         &joined_text(&message.blocks),

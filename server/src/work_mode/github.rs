@@ -31,6 +31,14 @@ pub(crate) struct WorkPullRequestInfo {
     pub(crate) closing_issues: Vec<String>,
     /// The PR's branch (`headRefName`), which a link's hover card names under its title.
     pub(crate) head_ref: Option<String>,
+    /// The branch it merges into (`baseRefName`), which Resolve names in its task.
+    pub(crate) base_ref: Option<String>,
+    /// `Some(true)` while the branch conflicts with its base (`mergeable` is `CONFLICTING`),
+    /// `Some(false)` when it merges cleanly, `None` while GitHub has not worked it out yet.
+    pub(crate) conflicts: Option<bool>,
+    /// Reviews plus comments on the PR, which Watch compares between reads to see that someone
+    /// reviewed or commented; `None` when the read did not count them.
+    pub(crate) activity: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -215,7 +223,7 @@ pub(crate) fn refresh_work_pull_request(cwd: &str, selector: &str) -> bool {
             selector,
             "--json",
             // CDXC:SessionLinks 2026-10-24 DECISION: User answered "yes" to reading review status (review requested, approved, changes requested); it comes in the same call, and so do the issues the PR closes, which join the session's links.
-            "number,state,url,isDraft,statusCheckRollup,title,reviewDecision,closingIssuesReferences,headRefName",
+            "number,state,url,isDraft,statusCheckRollup,title,reviewDecision,closingIssuesReferences,headRefName,baseRefName,mergeable",
         ],
     )
     .and_then(|output| parse_pull_request(&output));
@@ -329,6 +337,18 @@ pub(super) fn parse_pull_request_value(value: &Value) -> Option<WorkPullRequestI
             .map(str::trim)
             .filter(|branch| !branch.is_empty())
             .map(str::to_string),
+        base_ref: value
+            .get("baseRefName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|branch| !branch.is_empty())
+            .map(str::to_string),
+        conflicts: match value.get("mergeable").and_then(Value::as_str) {
+            Some("CONFLICTING") => Some(true),
+            Some("MERGEABLE") => Some(false),
+            _ => None,
+        },
+        activity: value.get("activity").and_then(Value::as_u64),
     })
 }
 

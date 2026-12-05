@@ -67,6 +67,8 @@ impl GhostexGpuiApp {
             "jumpToSession" => self.native_kanban_jump_to_session(&text("ticketId"), cx),
             "openTicket" => self.native_kanban_open_ticket(&text("ticketId"), window, cx),
             "deleteTicket" => self.native_kanban_confirm_delete(&text("ticketId"), window, cx),
+            // The card menu's Delete, already confirmed in its row.
+            "deleteTicketConfirmed" => self.native_kanban_delete_ticket(&text("ticketId"), cx),
             _ => {}
         }
         self.native_kanban_notify(cx);
@@ -282,12 +284,14 @@ impl GhostexGpuiApp {
                 action(json!({ "type": "openTicket", "ticketId": ticket_id })),
             )
             .separator()
+            // Asks "Are you sure?" in its own row (`confirm_in_place`) instead of a dialog.
             .menu_with_icon(
                 "Delete",
                 "titlebar/trash.svg",
                 false,
-                action(json!({ "type": "deleteTicket", "ticketId": ticket_id })),
+                action(json!({ "type": "deleteTicketConfirmed", "ticketId": ticket_id })),
             )
+            .confirm_in_place()
             .show(position, window, cx);
     }
 

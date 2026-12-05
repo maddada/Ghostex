@@ -1278,7 +1278,7 @@ fn note_terminal_handover(
 }
 
 /// The Settings > Security switch, read from this computer's settings file.
-fn approvals_require_presence(state: &AppState) -> bool {
+pub(crate) fn approvals_require_presence(state: &AppState) -> bool {
     crate::shared_settings_file::read_shared_settings(&state.paths)
         .and_then(|settings| settings.get(APPROVALS_REQUIRE_PRESENCE)?.as_bool())
         .unwrap_or(false)
@@ -1516,7 +1516,7 @@ fn log_read_when_changed(state: &AppState, caller: &Principal, id: &str, answer:
 }
 
 /// How a click that approved is named in the security log: what kind of device it came from.
-fn approved_on(caller: &Principal) -> String {
+pub(crate) fn approved_on(caller: &Principal) -> String {
     match caller {
         Principal::Owner { .. } => "Approved in the Ghostex app (its owner session)".to_string(),
         Principal::Device { .. } => "Approved on a paired phone".to_string(),

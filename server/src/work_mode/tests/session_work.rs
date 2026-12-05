@@ -414,6 +414,9 @@ fn a_branch_with_a_pr_shows_the_pr_in_the_sessions_work_and_links() {
             review: None,
             closing_issues: vec!["https://github.com/acme/web/issues/7".to_string()],
             head_ref: Some("leandro/7-dark-mode".to_string()),
+            base_ref: None,
+            conflicts: None,
+            activity: None,
         }],
     );
     let project = project(project_id, cwd);

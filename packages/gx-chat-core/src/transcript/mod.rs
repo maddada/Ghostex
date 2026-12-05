@@ -55,6 +55,7 @@ pub mod page_answers;
 pub mod page_thumbnails;
 pub mod pictures;
 pub mod plan_card;
+pub mod pr_watch;
 pub mod presentation;
 pub mod prose;
 pub mod question_exchange;
@@ -94,6 +95,7 @@ pub mod view_level;
 pub mod view_sync;
 pub mod work_summary;
 pub mod workflow_card;
+pub mod worktree_ready;
 
 pub mod settle;
 

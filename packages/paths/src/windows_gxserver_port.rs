@@ -18,7 +18,7 @@
 
 use std::{
     fs, io,
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -145,7 +145,9 @@ fn probe(port: u16) -> Probe {
                 || error.kind() == io::ErrorKind::PermissionDenied =>
         {
             let address = SocketAddr::from(([127, 0, 0, 1], port));
-            if TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok() {
+            if crate::loopback_connect::connect_timeout(&address, Duration::from_millis(300))
+                .is_ok()
+            {
                 Probe::InUse
             } else {
                 Probe::Forbidden

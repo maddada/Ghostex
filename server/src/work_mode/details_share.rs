@@ -92,5 +92,9 @@ fn pull_request_info(pull_request: &Value) -> Option<WorkPullRequestInfo> {
             .get("headBranch")
             .and_then(Value::as_str)
             .map(str::to_string),
+
+        base_ref: None,
+        conflicts: None,
+        activity: None,
     })
 }

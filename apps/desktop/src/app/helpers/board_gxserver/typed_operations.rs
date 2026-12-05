@@ -367,7 +367,7 @@ fn connect_local_gxserver(address: &str, restart_wait: Duration) -> Result<TcpSt
     let crowded_deadline = started + restart_wait.max(GXSERVER_CROWDED_CONNECT_WAIT);
     let mut crowded_attempts = 0_u32;
     loop {
-        match TcpStream::connect(address) {
+        match ghostex_paths::loopback_connect::connect(address) {
             Ok(stream) => return Ok(stream),
             Err(error)
                 if error.kind() == ErrorKind::ConnectionRefused && Instant::now() < deadline =>
@@ -427,9 +427,11 @@ pub(crate) fn gxserver_get_typed_operation(
     ghostex_paths::loopback_owner::check_host_port(GPUI_GXSERVER_LOCAL_API_HOST, port)
         .map_err(|error| error.to_string())?;
     let address = format!("{GPUI_GXSERVER_LOCAL_API_HOST}:{port}");
-    let mut stream =
-        TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), timeout)
-            .map_err(|error| format!("gxserver connection to {address} failed: {error}"))?;
+    let mut stream = ghostex_paths::loopback_connect::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        timeout,
+    )
+    .map_err(|error| format!("gxserver connection to {address} failed: {error}"))?;
     // A connection already gone reads as gxserver not answering, like the POST above.
     let closed = |error: std::io::Error| {
         format!(
