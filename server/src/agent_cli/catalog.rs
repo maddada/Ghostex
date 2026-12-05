@@ -62,6 +62,8 @@ pub(crate) struct NpmCompanion {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Native {
     install: String,
+    /// CDXC:AgentProviders 2026-12-05 WHY:
+    /// User: "pls fix this on my macbook, can't update this" (Updates showed Grok Build failing with `unknown channel "unified"`). `grok update --channel unified` is a channel switch Grok offers only after it confirms the signed-in account is on its unified rollout, so a signed-out Grok already on the unified build failed every update, while plain `grok update` follows the channel the install is on. Grok's update therefore switches only an install whose `grok version` does not end in `[unified]`.
     update: Option<String>,
     windows_install: Option<String>,
     /// CDXC:AgentProviders 2026-10-25 WHY:
