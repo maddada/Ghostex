@@ -69,7 +69,7 @@ async fn read_change_gated<V, F, Fut>(
     read: F,
 ) -> Result<V, TypedOperationError>
 where
-    V: Clone,
+    V: Clone + Send + 'static,
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<V, TypedOperationError>>,
 {
@@ -81,7 +81,7 @@ where
             .and_then(|project| project.get("path"))
             .and_then(Value::as_str);
         if let Some(path) = path {
-            let cache = cache.get_or_init(ChangeGatedCache::new);
+            let cache: &'static ChangeGatedCache<V> = cache.get_or_init(ChangeGatedCache::new);
             let key = format!("{path}\n{key}");
             let folders = if shared_refs {
                 GitFolders::WithSharedRefs
@@ -98,7 +98,11 @@ where
                 Some(lock) => Some(lock.lock().await),
                 None => None,
             };
-            if let Some(answer) = cache.unchanged(&key, std::path::Path::new(path), folders) {
+            let Some(looked) = look_up(cache, &key, path, folders).await else {
+                // The watch did not start in time: this read is not kept.
+                return capped(read).await;
+            };
+            if let Some(answer) = looked {
                 return Ok(answer);
             }
             // A read whose git just timed out answers the requests that waited behind it for a
@@ -163,6 +167,39 @@ where
         }
     }
     read.await
+}
+
+/// The longest a request waits for its cache lookup, which starts the project's folder watch on
+/// the first look (`look_up`).
+#[cfg(any(windows, target_os = "macos"))]
+const MAX_LOOKUP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// `cache.unchanged(...)` on a blocking thread: `Some(answer or None)`, or `None` when it did not
+/// finish within `MAX_LOOKUP_WAIT` (it goes on there, and the watch it starts serves later reads).
+///
+/// CDXC:Git 2026-12-05 WHY:
+/// The lookup ran on gxserver's async threads, and its first call for a project starts a folder
+/// watch (`folder_watch::ChangeGatedCache::unchanged`), which waits on the disk and the system's
+/// file-event service. On a MacBook short on memory, gxserver stopped answering for 30 s and more
+/// about 45 s after a start, its stall watch naming two project Git reads that had run 73 s (past
+/// `MAX_GIT_READ_TIME`, which only times the git part): every chat and terminal open failed
+/// meanwhile. Off the async threads a slow watch holds up only the read that asked, and only for
+/// `MAX_LOOKUP_WAIT`; that read then runs git without keeping its answer.
+#[cfg(any(windows, target_os = "macos"))]
+async fn look_up<V: Clone + Send + 'static>(
+    cache: &'static crate::platform::folder_watch::ChangeGatedCache<V>,
+    key: &str,
+    path: &str,
+    folders: crate::platform::folder_watch::GitFolders,
+) -> Option<Option<V>> {
+    let (key, path) = (key.to_string(), path.to_string());
+    let lookup = tokio::task::spawn_blocking(move || {
+        cache.unchanged(&key, std::path::Path::new(&path), folders)
+    });
+    tokio::time::timeout(MAX_LOOKUP_WAIT, lookup)
+        .await
+        .ok()
+        .and_then(Result::ok)
 }
 
 /// How long a read whose git timed out answers the next requests for the same project.

@@ -77,40 +77,36 @@ impl<V: Clone> ChangeGatedCache<V> {
     }
 
     /// The last answer for `key` when nothing under `project` (and `git`'s folders) changed since it was read. Otherwise the watch is reset, started on the first call, and `None` tells the caller to read and `remember`.
+    ///
+    /// CDXC:Git 2026-12-05 WHY:
+    /// A watch starts and stops off the cache's lock. Starting one (folder checks, `canonicalize`, `FSEventStreamStart`, a change handle on Windows) and stopping one (`FSEventStreamStop`, a wait on the FSEvents queue) wait on the disk and the system's file-event service, and every project's or session's lookup in the cache waited behind that lock: on a MacBook short on memory, gxserver's project Git reads sat over 70 s right after a start while the watches started, and the async threads waiting on the lock stopped the whole server (its stall watch, 2026-12-05). The lock now covers only the table; a watch started for a key another caller filled meanwhile is dropped unused.
     pub(crate) fn unchanged(&self, key: &str, project: &Path, git: GitFolders) -> Option<V> {
-        let mut entries = self.entries.lock().ok()?;
         let now = Instant::now();
-        entries.retain(|_, entry| now.duration_since(entry.used) < UNUSED_FOR);
-        let entry = entries.entry(key.to_string()).or_insert_with(|| {
-            let folders = watched_folders(project, git);
-            // macOS watches a folder in no repository too (`OUTSIDE_REPOSITORY_FOR`).
-            #[cfg(target_os = "macos")]
-            if folders.is_empty() && project.is_dir() {
-                return Entry {
-                    watch: FolderWatch::new(&[project.to_path_buf()]),
-                    answer: None,
-                    used: now,
-                    watched_at: now,
-                    outside_repository_read: None,
-                    outside_repository: true,
-                };
-            }
-            // macOS skips the changes git never sees (`folder_watch_macos::Signal`), once a probe
-            // off this lock names them (`start_skip_probe`).
-            #[cfg(target_os = "macos")]
-            let watch = FolderWatch::skipping(&folders);
-            #[cfg(not(target_os = "macos"))]
-            let watch = FolderWatch::new(&folders);
-            Entry {
-                watch,
-                answer: None,
-                used: now,
-                // When the stream started, for `WATCH_SETTLE`.
-                watched_at: Instant::now(),
-                outside_repository_read: None,
-                outside_repository: false,
-            }
-        });
+        let (known, expired) = {
+            let mut entries = self.entries.lock().ok()?;
+            let expired: Vec<Entry<V>> = entries
+                .extract_if(|_, entry| now.duration_since(entry.used) >= UNUSED_FOR)
+                .map(|(_, entry)| entry)
+                .collect();
+            (entries.contains_key(key), expired)
+        };
+        drop(expired);
+        if !known {
+            let started = new_entry(project, git, now);
+            let unused = {
+                let mut entries = self.entries.lock().ok()?;
+                match entries.entry(key.to_string()) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(started);
+                        None
+                    }
+                    std::collections::hash_map::Entry::Occupied(_) => Some(started),
+                }
+            };
+            drop(unused);
+        }
+        let mut entries = self.entries.lock().ok()?;
+        let entry = entries.get_mut(key)?;
         entry.used = now;
         let watch = entry.watch.as_ref()?;
         if watch.take_changed() {
@@ -159,6 +155,38 @@ impl<V: Clone> ChangeGatedCache<V> {
                 }
             }
         }
+    }
+}
+
+/// A new entry for `project`, its watch started (`ChangeGatedCache::unchanged` calls this off its lock).
+fn new_entry<V>(project: &Path, git: GitFolders, now: Instant) -> Entry<V> {
+    let folders = watched_folders(project, git);
+    // macOS watches a folder in no repository too (`OUTSIDE_REPOSITORY_FOR`).
+    #[cfg(target_os = "macos")]
+    if folders.is_empty() && project.is_dir() {
+        return Entry {
+            watch: FolderWatch::new(&[project.to_path_buf()]),
+            answer: None,
+            used: now,
+            watched_at: now,
+            outside_repository_read: None,
+            outside_repository: true,
+        };
+    }
+    // macOS skips the changes git never sees (`folder_watch_macos::Signal`), once a probe off the
+    // cache's lock names them (`start_skip_probe`).
+    #[cfg(target_os = "macos")]
+    let watch = FolderWatch::skipping(&folders);
+    #[cfg(not(target_os = "macos"))]
+    let watch = FolderWatch::new(&folders);
+    Entry {
+        watch,
+        answer: None,
+        used: now,
+        // When the stream started, for `WATCH_SETTLE`.
+        watched_at: Instant::now(),
+        outside_repository_read: None,
+        outside_repository: false,
     }
 }
 
