@@ -173,6 +173,7 @@ pub fn handle_coordinator_endpoint(
                 // every turn until the coordinator re-reads its guide; the note under a message
                 // still comes once.
                 if !ordinary {
+                    super::work::attach_unpasted_pages(&mut result, db, &key);
                     result["playbookNotice"] = json!(super::playbook::playbook_status_notice(
                         db, repository, &key
                     )?);

@@ -5689,6 +5689,12 @@ version of the Projects features in Cursor and Claude Code.
   the coordinator on its own whenever they change (and every 5 turns while
   unresolved), plus a short summary of open work, next free question tag,
   memory/override counts and open problems after a compaction or `/clear`.
+  Live pages published with `ghostex show` whose card was never pasted into chat
+  are still placed in Needs you automatically (and flagged in `item list --check`);
+  reusing a question tag that is already open or settled on another page, form,
+  ask or to-do is refused (republishing the same unanswered file still works),
+  and `item wait --on Q<n>` refuses questions that were never sent or are already
+  settled.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as

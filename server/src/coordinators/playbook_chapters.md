@@ -134,7 +134,12 @@ Rules for every question:
   form) and ask again more simply. Never re-send the same wording.
 - **Tags:** Q1, Q2, … across the whole conversation, never restarting or reusing a number. Each
   `next-tag` takes the tag it prints, so a thread building a page and your own `item ask` never share
-  one. A tag a work item's question or a to-do already holds is refused.
+  one. A tag already held by a work item's ask, a to-do, another open or settled form/page in the
+  chat, or another published page from a different file is refused by `ghostex show` (republishing a
+  newer version of the same unanswered file is still allowed). If you publish a page and forget to
+  paste its ` ```visual ` block in your reply, Ghostex puts it in the user's Needs you anyway and
+  flags it in `item list --check`. `item wait --on Q<n>` refuses tags that were never sent or are
+  already settled.
 - Check a form's block with `ghostex visual check <file>` before sending it; a page gets
   `ghostex visual check <page.html> --out <file.png>` before the user sees it (put that in the brief of
   a thread that builds one).

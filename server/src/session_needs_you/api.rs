@@ -138,6 +138,35 @@ pub(crate) fn todo_tags(
         .collect()
 }
 
+/// Whether `tag` (`Q12`) is a to-do of `key`: `Some(false)` when still open, `Some(true)` when
+/// settled, `None` when no to-do holds it.
+pub(crate) fn todo_tag_state(
+    db: &rusqlite::Connection,
+    key: &crate::coordinators::SessionKey,
+    tag: &str,
+) -> Option<bool> {
+    let session = DomainRepository::new(db, "")
+        .get_session(&key.0, &key.1)
+        .ok()
+        .flatten()?;
+    let record = NeedsYouRecord::of(&session);
+    if record
+        .open
+        .iter()
+        .any(|item| item.tag.eq_ignore_ascii_case(tag))
+    {
+        return Some(false);
+    }
+    if record
+        .settled
+        .iter()
+        .any(|item| item.tag.eq_ignore_ascii_case(tag))
+    {
+        return Some(true);
+    }
+    None
+}
+
 /// One of the session's to-dos, open or settled, as `ghostex question show` and the quote of a
 /// pointed-at question read it (server/src/chat_item_quotes/question.rs).
 pub(crate) struct TodoQuestion {

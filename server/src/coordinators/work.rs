@@ -881,6 +881,9 @@ pub struct WorkContext<'a> {
     /// The question tags the coordinator's chat asked (a page's, a form's, a one-click answer's),
     /// uppercased, with whether each is settled, so a wait on one clears when it is answered.
     chat_tags: HashMap<String, bool>,
+    /// Question tags on unretired `ghostex show` pages published by this coordinator (even if the
+    /// agent forgot to paste the ```visual block), uppercased, with whether each is answered.
+    published_tags: HashMap<String, bool>,
     /// The events that happened for the coordinator's project (`item delivered`).
     deliveries: ProjectDeliveries,
 }
@@ -895,6 +898,7 @@ impl<'a> WorkContext<'a> {
             items,
             idle_floor: None,
             chat_tags: HashMap::new(),
+            published_tags: HashMap::new(),
             deliveries: ProjectDeliveries::new(),
         }
     }
@@ -904,6 +908,8 @@ impl<'a> WorkContext<'a> {
         if let Some(key) = key {
             self.chat_tags =
                 crate::session_chat_open_questions::asked_question_tags(&key.0, &key.1);
+            self.published_tags =
+                crate::session_chat_open_questions::cached_published_page_tags(&key.0, &key.1);
             self.deliveries = project_deliveries(&key.0);
         }
         self
@@ -999,6 +1005,9 @@ impl<'a> WorkContext<'a> {
             } else if let Some(settled) = self.chat_tags.get(&tag) {
                 // A question the chat asked (a page, a form): it clears once the user answers it.
                 out["open"] = json!(!settled);
+            } else if let Some(answered) = self.published_tags.get(&tag) {
+                // A question on a `ghostex show` page surfaced into Needs you without a pasted block.
+                out["open"] = json!(!answered);
             }
         } else if let Some(kind) = wait_event(&wait.on) {
             out["kind"] = json!("event");
@@ -1857,7 +1866,13 @@ pub struct WorkProblem {
 /// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
 /// `status` and the automatic `<ghostex-system>` note use, and the commands that settle one
 /// (`W<n>` stands for its item).
-pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 6] = [
+pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 7] = [
+    (
+        "page",
+        "Published Live page not pasted in chat (added to Needs you automatically)",
+        "unpasted Live page",
+        "Paste its ```visual block in your reply, or run `ghostex page retire <id>` if obsolete.",
+    ),
     (
         "delivered",
         "Delivered (what it waited on happened)",
@@ -1953,6 +1968,33 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
             add("quiet", quiet);
         }
     }
+    for page in work["unpastedPages"].as_array().into_iter().flatten() {
+        let id = page.get("id").and_then(Value::as_str).unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let short_id: String = id.chars().take(8).collect();
+        let tags: Vec<&str> = page["tags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let detail = if tags.is_empty() {
+            "not pasted in chat; added to Needs you".to_string()
+        } else {
+            format!(
+                "not pasted in chat; added to Needs you ({})",
+                tags.join(", ")
+            )
+        };
+        problems.push(WorkProblem {
+            kind: "page",
+            reference: short_id,
+            title: text(page, "title"),
+            detail,
+        });
+    }
     problems
 }
 
@@ -2018,6 +2060,22 @@ pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkIt
         + 1
 }
 
+/// Attaches any unpasted `ghostex show` pages to `work["unpastedPages"]` so `turn_problems`,
+/// `item list --check` and automatic `<ghostex-system>` notes report them. Older clients ignore
+/// this optional key.
+pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
+    let root = crate::paths::get_gxserver_paths(None).root_dir;
+    let pages = crate::session_chat_open_questions::list_unpasted_pages(&root, db, key);
+    if pages.is_empty() {
+        return;
+    }
+    let rows: Vec<Value> = pages
+        .into_iter()
+        .map(|(id, title, tags)| json!({ "id": id, "title": title, "tags": tags }))
+        .collect();
+    work["unpastedPages"] = json!(rows);
+}
+
 /// A coordinator's cached `work_value` for automatic system notes and post-compaction summaries.
 fn cached_coordinator_work(db: &Connection, key: &SessionKey) -> Option<(Vec<WorkItem>, Value)> {
     load_deliveries(db);
@@ -2025,7 +2083,8 @@ fn cached_coordinator_work(db: &Connection, key: &SessionKey) -> Option<(Vec<Wor
     let threads = super::panel::cached_thread_rows(key);
     let now = Utc::now();
     let floor = super::turns::idle_floor_for(db, key, now);
-    let work = work_value(&threads, &items, false, now, Some(floor), Some(key));
+    let mut work = work_value(&threads, &items, false, now, Some(floor), Some(key));
+    attach_unpasted_pages(&mut work, db, key);
     Some((items, work))
 }
 
@@ -2570,9 +2629,63 @@ pub fn handle_work_request(
                 return Err(bad(refusal));
             }
             let until = param_text(params, "until").unwrap_or_default();
+            let others = list_work_items(db, key)?;
+            let root = crate::paths::get_gxserver_paths(None).root_dir;
+            let published_tags =
+                crate::session_chat_open_questions::published_page_tags(&root, db, key);
+            let mut wait_warnings: Vec<String> = Vec::new();
             for wait in &on {
                 if item_number_of(wait) == Some(item.number) {
                     return Err(bad(format!("{name} cannot wait on itself.")));
+                }
+                // CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 2):
+                // Refuse `--on Q<n>` when the question was never sent to the user (no open ask,
+                // to-do, chat form/page, or active published page) or is already settled.
+                if let Some(tag) = question_tag(wait) {
+                    let ask_match = others
+                        .iter()
+                        .filter(|other| other.dropped_at.is_none())
+                        .find_map(|other| {
+                            other
+                                .asks
+                                .iter()
+                                .find(|ask| ask.tag.eq_ignore_ascii_case(&tag))
+                                .map(|ask| (other.reference(), ask))
+                        });
+                    if let Some((holder_ref, ask)) = ask_match {
+                        if !ask.is_open() {
+                            return Err(bad(format!(
+                                "{tag} on {holder_ref} is already settled, so {name} cannot wait on it."
+                            )));
+                        }
+                    } else if let Some(&settled) = chat_tags.get(&tag) {
+                        if settled {
+                            return Err(bad(format!(
+                                "{tag} was already answered or settled in this chat, so {name} cannot wait on it."
+                            )));
+                        }
+                    } else if let Some(settled) =
+                        crate::session_needs_you::todo_tag_state(db, key, &tag)
+                    {
+                        if settled {
+                            return Err(bad(format!(
+                                "{tag} is already done, so {name} cannot wait on it."
+                            )));
+                        }
+                    } else if let Some((answered, _, title)) = published_tags.get(&tag) {
+                        if *answered {
+                            return Err(bad(format!(
+                                "{tag} on page “{title}” was already answered, so {name} cannot wait on it."
+                            )));
+                        }
+                        wait_warnings.push(format!(
+                            "{tag} is on published page “{title}”, which is not pasted in a chat reply yet. Paste its ```visual block in your reply (Ghostex will also put it in Needs you if missed)."
+                        ));
+                    } else {
+                        return Err(bad(format!(
+                            "{tag} has not been sent to the user (no open ask, to-do, chat form/page, or active Live page has {tag}). Ask it with `ghostex coordinator item ask {name}` or publish the page with `ghostex show` first."
+                        )));
+                    }
                 }
             }
             item.waits = on
@@ -2593,7 +2706,6 @@ pub fn handle_work_request(
             }
             // Named as the user reads them: another item by its title, an ask as "your answer",
             // known events in plain words, never a bare W-ID.
-            let others = list_work_items(db, key)?;
             let words = item
                 .waits
                 .iter()
@@ -2614,6 +2726,13 @@ pub fn handle_work_request(
                 .collect::<Vec<_>>()
                 .join(", ");
             item.record("wait", format!("Waiting on {words}"), &now);
+            if !wait_warnings.is_empty() {
+                write_work_item(db, key, &item)?;
+                prune(db, key)?;
+                let mut out = answer(&item, threads, db, key);
+                out["warning"] = json!(wait_warnings.join(" "));
+                return Ok((out, true));
+            }
         }
         "done" => {
             if let Some(line) = param_text(params, "text") {
