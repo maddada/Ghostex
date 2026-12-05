@@ -11,12 +11,33 @@ use crate::server::{AppState, RoutedResponse};
 use super::{
     questions::page_questions,
     serve::VISUAL_PAGE_ROUTE_PREFIX,
-    store::{note_delivery, store_answers, store_outside_answers, StoreAnswersError},
+    store::{
+        note_delivery, page_exists, read_record, store_answers, store_outside_answers,
+        StoreAnswersError,
+    },
 };
 
 pub(crate) const VISUAL_PAGE_ANSWERS_SUFFIX: &str = "/answers";
-/// The page's `{answers}` body; answers are form fields, not files.
-pub(super) const ANSWERS_BODY_MAX_BYTES: usize = 64 * 1024;
+/// The page's `{answers}` body, and its `{draft}` (drafts.rs): picks and what the reader typed, not
+/// files (pasted images go through the `/image` route).
+///
+/// CDXC:SessionChat 2026-12-05 WHY:
+/// 1 MiB is about 19 hours of nonstop dictation or 36 hours of typing into one page, so no reader reaches it, while a runaway page still cannot grow a record without end. The 64 KiB it replaced was reached by a page of long notes: the draft stopped saving and Send was refused (CDXC:SessionChat 2026-12-05 DECISION in theme.rs).
+pub(crate) const ANSWERS_BODY_MAX_BYTES: usize = 1024 * 1024;
+
+/// What the reader is told when the message their answers make is longer than a send can type
+/// into the agent.
+pub(super) const ANSWERS_TOO_LONG: &str =
+    "Your answers are too long to send to the agent at once. Shorten the longest notes, then send again.";
+
+/// Whether the message the agent would get is longer than a send can type into it
+/// (`GXSERVER_ZMX_SEND_TEXT_LIMIT_BYTES`, which `sendSessionChatMessage` refuses past).
+///
+/// CDXC:SessionChat 2026-12-05 WHY:
+/// A draft can hold 1 MiB, but the answers reach the agent as one message (`<ghostex-page-answers>` around the answers as pretty JSON, a few hundred bytes more for a 35-question page), and a send refuses anything over 512 KiB. Answers stored first and refused at that send left the page answered and closed and the chat with a failed card whose Retry failed again. So the message is measured, exactly, before anything is stored: Send is refused with the reason, the page stays open with the reader's text, and they can shorten it. Import answers (import.rs) and a shared link's answers (`submit_outside_answers`) are checked the same way.
+pub(super) fn too_long_for_agent(message: &str) -> bool {
+    message.len() > crate::zmx::GXSERVER_ZMX_SEND_TEXT_LIMIT_BYTES
+}
 
 /// Whether `POST <path>` is a page's answers route, `/visual/<id>/answers`.
 pub(crate) fn is_answers_route(path: &str) -> bool {
@@ -37,6 +58,8 @@ pub(crate) async fn submit(
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .and_then(|rest| rest.strip_suffix(VISUAL_PAGE_ANSWERS_SUFFIX))
+        // Before the body is read: this route answers before the auth gate.
+        .filter(|id| page_exists(&state.paths.root_dir, id))
         .map(str::to_string)
     else {
         return reply(
@@ -47,7 +70,7 @@ pub(crate) async fn submit(
     let Ok(bytes) = axum::body::to_bytes(body, ANSWERS_BODY_MAX_BYTES).await else {
         return reply(
             StatusCode::PAYLOAD_TOO_LARGE,
-            json!({"ok": false, "error": "The answers are larger than 64 KiB."}),
+            json!({"ok": false, "error": "The answers are larger than 1 MiB."}),
         );
     };
     let answers = match serde_json::from_slice::<Value>(&bytes) {
@@ -62,6 +85,35 @@ pub(crate) async fn submit(
         }
     };
     let state_dir = state.paths.root_dir.clone();
+    // The message the agent will get, built once (it reads the page's record and questions from
+    // disk) and measured before anything is stored.
+    let message = {
+        let (state_dir, id, answers) = (state_dir.clone(), id.clone(), answers.clone());
+        tokio::task::spawn_blocking(move || {
+            let title = read_record(&state_dir, &id)
+                .and_then(|record| {
+                    record
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| "Live page".to_string());
+            tagged_answers_message(&state_dir, &id, &title, &answers)
+        })
+        .await
+    };
+    let Ok(message) = message else {
+        return reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok": false, "error": "The answers could not be saved."}),
+        );
+    };
+    if too_long_for_agent(&message) {
+        return reply(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"ok": false, "error": ANSWERS_TOO_LONG}),
+        );
+    }
     let stored = {
         let state_dir = state_dir.clone();
         let id = id.clone();
@@ -113,12 +165,6 @@ pub(crate) async fn submit(
                    "error": "Saved, but the session that published this page is unknown, so no agent was told."}),
         );
     };
-    let title = record
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("Live page")
-        .to_string();
-    let message = tagged_answers_message(&state_dir, &id, &title, &answers);
     // The stored answers already settle the page (`page_answered`): every client drops it from its
     // lists now, and the page's window closes on this reply, while the answers are still being
     // typed into the agent below.
@@ -379,8 +425,11 @@ pub(crate) fn tagged_answers_message(
 
 /// Maximum sanitized length of an outside visitor's display name.
 const OUTSIDE_NAME_MAX_CHARS: usize = 60;
-/// Maximum length of a single string answer value from an outside visitor.
-const OUTSIDE_VALUE_MAX_CHARS: usize = 8 * 1024;
+/// Maximum length of a single string answer value from an outside visitor: as long as a send
+/// can type into the agent, so a long note is limited by the exact check on the whole message
+/// in `submit_outside_answers` (the 8 Ki characters this replaced refused a long note on a
+/// shared review page).
+const OUTSIDE_VALUE_MAX_CHARS: usize = crate::zmx::GXSERVER_ZMX_SEND_TEXT_LIMIT_BYTES;
 /// Maximum number of entries in an outside answers payload.
 const OUTSIDE_MAX_FIELDS: usize = 80;
 /// Maximum items in a multi-select answer array from an outside visitor.
@@ -500,6 +549,16 @@ pub(crate) async fn submit_outside_answers(
     if let Err(reason) = validate_outside_answers(&answers, &questions) {
         return Err((StatusCode::BAD_REQUEST, reason.to_string()));
     }
+    let keys: Vec<(String, String)> = questions
+        .into_iter()
+        .map(|question| (question.key, question.tag))
+        .collect();
+    let message = ghostex_gx_visual::questions::page_answers_message_outside(
+        id, &title, &answers, &keys, &name,
+    );
+    if too_long_for_agent(&message) {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, ANSWERS_TOO_LONG.to_string()));
+    }
     let state_dir = state.paths.root_dir.clone();
     let id_owned = id.to_string();
     let name_owned = name.clone();
@@ -542,13 +601,6 @@ pub(crate) async fn submit_outside_answers(
             "This page is not linked to an active session.".to_string(),
         ));
     };
-    let keys: Vec<(String, String)> = questions
-        .into_iter()
-        .map(|question| (question.key, question.tag))
-        .collect();
-    let message = ghostex_gx_visual::questions::page_answers_message_outside(
-        id, &title, &answers, &keys, &name,
-    );
     let send_id = format!("visual-page-outside-{id}-{}", uuid::Uuid::new_v4());
     let (error, wait_for_idle) = deliver_outside(
         &state,

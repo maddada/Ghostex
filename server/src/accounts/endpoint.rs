@@ -1177,7 +1177,7 @@ pub(crate) fn select(
         json!({
             "id": uuid::Uuid::new_v4().to_string(),
             "provider": provider,
-            "source": if source == SwitchSource::Automatic { "automatic" } else { "manual" },
+            "source": if super::autopilot::switching() { "autopilot" } else if source == SwitchSource::Automatic { "automatic" } else { "manual" },
             "phase": "switching",
             "fromAccountId": from_account,
             "toAccountId": id,

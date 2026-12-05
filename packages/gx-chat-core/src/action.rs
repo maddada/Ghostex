@@ -97,6 +97,7 @@ action_kinds! {
     ShowWorkDock => "showWorkDock",
     InsertBoardReference => "insertBoardReference",
     ToggleAutopilot => "toggleAutopilot",
+    LeaveAutopilotCard => "leaveAutopilotCard",
     ToggleBoost => "toggleBoost",
     SetBoostTab => "setBoostTab",
     RefreshBoosts => "refreshBoosts",

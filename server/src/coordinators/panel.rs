@@ -215,6 +215,70 @@ pub fn read_coordinator_threads(key: &SessionKey) -> Value {
     }
 }
 
+/// The coordinators whose chat relays an open card of this thread (relay.rs), from their panels.
+fn coordinators_relaying(project_id: &str, session_id: &str) -> Vec<SessionKey> {
+    let Ok(panels) = panels().lock() else {
+        return Vec::new();
+    };
+    panels
+        .iter()
+        .filter(|(_, panel)| {
+            ["approvals", "relayedWaits"].iter().any(|field| {
+                panel.summary[*field].as_array().is_some_and(|cards| {
+                    cards.iter().any(|card| {
+                        card["status"] == "open"
+                            && card["projectId"] == project_id
+                            && card["sessionId"] == session_id
+                    })
+                })
+            })
+        })
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// A thread's Autopilot line changed (or the user took its card back): every coordinator chat
+/// that relays its card sends a frame with the new line (`insert_coordinator_threads`).
+pub(crate) fn republish_relaying_coordinators(
+    state: &crate::server::AppState,
+    project_id: &str,
+    session_id: &str,
+) {
+    for (coordinator_project, coordinator_session) in coordinators_relaying(project_id, session_id)
+    {
+        crate::server::republish_session_chat(state, &coordinator_project, &coordinator_session);
+    }
+}
+
+/// The relayed cards' Autopilot lines as they are now: the panel keeps the line it saw at its last
+/// rebuild, and a line that changed since (the user's "Leave it", Autopilot moving from
+/// looking to its supervisor) is written in here, so a frame never waits for the next rebuild.
+/// Unchanged lines leave the summary as it is, which keeps its digest.
+fn with_current_autopilot_lines(value: &mut Value) {
+    for field in ["approvals", "relayedWaits"] {
+        let Some(cards) = value.get_mut(field).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for card in cards.iter_mut().filter(|card| card["status"] == "open") {
+            let line = crate::autopilot::relayed_card_line(
+                card["projectId"].as_str().unwrap_or_default(),
+                card["sessionId"].as_str().unwrap_or_default(),
+            );
+            let shown = card.get("autopilot").filter(|line| !line.is_null());
+            if shown != line.as_ref() {
+                match line {
+                    Some(line) => card["autopilot"] = line,
+                    None => {
+                        if let Some(card) = card.as_object_mut() {
+                            card.remove("autopilot");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Adds `coordinatorThreads` to a chat frame or read result of a coordinator session.
 pub fn insert_coordinator_threads(
     frame: &mut Map<String, Value>,
@@ -227,6 +291,7 @@ pub fn insert_coordinator_threads(
             .map(|panel| panel.summary.clone())
     });
     if let Some(mut value) = value {
+        with_current_autopilot_lines(&mut value);
         // Chief of Staff's chat says what it is for (gx-chat-core extras/document.rs).
         let chief = crate::chief::chief_key(&crate::paths::get_gxserver_paths(None)).is_some_and(
             |(chief_project, chief_session)| {

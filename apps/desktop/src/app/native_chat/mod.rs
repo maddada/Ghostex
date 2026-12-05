@@ -21,6 +21,7 @@ mod ask_card;
 mod async_questions;
 mod attachment_previews;
 mod attachments;
+mod autopilot_cards;
 mod background_tasks;
 mod binding;
 mod boosts;

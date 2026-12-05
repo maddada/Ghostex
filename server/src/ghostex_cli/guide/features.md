@@ -1274,9 +1274,11 @@ with your computers: Hide Projects Without Sessions in its computer menu (hold
 the title), in Sort & Filter in its ⋯ menu and in its Settings > Sidebar &
 Sessions changes it on your computers too. On the same Sort & Filter page, while Session Tags is on, its last row,
 Show only tagged, opens the tag filters (Favorite, the status tags, your other
-tags and No tag); the row is ticked while one of them filters the list. When
-nothing matches, the list says "No sessions tagged X. Right-click a session >
-Tag As" with a Clear filter button.
+tags and No tag); the row is ticked while one of them filters the list. The
+phone's Sort & Filter has the same Show only tagged row, and its screen ends
+with Clear filter while a tag filters the list. When nothing matches, the list
+says "No sessions tagged X. Right-click a session > Tag As" with a Clear filter
+button.
 
 Workspaces keep different parts of your work apart, for example one per company
 you work for and a Personal one. Workspaces is an experimental built-in
@@ -5974,17 +5976,18 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 - **Restarts a session whose terminal ended** when Ghostex's own restarts gave
   up, and **skips Codex's update prompt** when it holds a session.
 - **Answers questions for you**, as **When it asks a question** says: **Wait
-  for me** (the default), or after you leave a question unanswered for 5, 10 or
-  15 minutes it picks each question's recommended choice, for an agent's own
-  question and for a question form in its chat alike.
+  for me** (the default), **Right away**, or after you leave a question
+  unanswered for 5, 10 or 15 minutes it picks each question's recommended
+  choice, for an agent's own question and for a question form in its chat
+  alike.
 - **Answers approval cards** (permission prompts, Connectors cards and folder
   trust), as **When it asks permission** says: **Wait for me** (only your click
   answers them), **Safe steps** (approves reads, builds, tests, edits and local
   commits inside the project, and a chained or piped command only when every
   part of it is one; anything else waits for you and every hard limit is
   declined) or **All but limits** (the default; approves anything that
-  crosses no hard limit). Each card waits a minute for you first, so at your
-  desk you answer it yourself. An approval Antigravity shows on its own screen
+  crosses no hard limit). Autopilot answers a card as soon as it shows, with no
+  wait first. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
   off the screen, always wait for you. In a chat that is not Native, Autopilot
   approves a card only while the agent's terminal shows a permission prompt for
@@ -6003,7 +6006,7 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   steps these always wait for you): a command like `rm -rf .` that Claude's own safety check
   stops is never approved by Autopilot's rules. **Leave for me** (the default)
   leaves the card for you. **Approve dangerous commands after checking with
-  supervisor model** hands it, after the card's minute, to the supervisor with
+  supervisor model** hands it to the supervisor with
   the whole command, the folder it runs in, the project folder and Claude's
   warning: it approves the card, or declines it and tells the agent the command
   was flagged as dangerous and to do it another way (for example remove the
@@ -6015,6 +6018,20 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   supervisor can approve one of these cards; other agents can decline it but
   not approve it. Only you can turn the supervisor option on; anyone can turn
   it off. Also `ghostex autopilot flagged-removals leave|supervisor`.
+- **What the chat shows.** While Autopilot works on a card that waits for
+  you, a line at the bottom of the card says so: "Autopilot is looking at
+  this.", "Autopilot is asking its supervisor.", "Autopilot answers this at
+  3:42 PM if you don't." for a question in its wait, or "Autopilot won't run
+  this:" and the reason. **Leave it** on that line keeps that one card
+  for you; Autopilot still covers the rest of the chat. A thread's card shown
+  in its coordinator's chat carries the same line and button. What Autopilot did
+  shows in the chat as one card for each run of actions ("Autopilot did 3
+  things"), which opens to a row each with what was asked, the answer and why:
+  a plane for what it did, a block for what it declined or left for you. The
+  card offers **Turn off for this chat** and **Open Autopilot log** (on the
+  phone, hold the card). When Autopilot moves a chat to another account at a
+  usage limit, the switch card says "Autopilot is switching to Work", then
+  "Autopilot switched to Work".
 - **Use a limit reset when an account hits its limit** (off by default): when a
   session Autopilot covers waits on its Claude account's usage limit and no
   other account has room, Autopilot uses one of that account's limit resets,
@@ -6071,8 +6088,7 @@ GitHub's API counts as what it does: `gh api` merging a pull request is a merge,
 commenting is a public post, moving a branch is a push. **GitHub commands**,
 under the switches, is one choice for the other `gh` commands that change
 something on GitHub: **Allow all** (the default) approves them; **Check them
-with the supervisor** hands each one to the supervisor after a minute without
-your answer, which approves it or declines it and tells the agent what to do
+with the supervisor** hands each one to the supervisor, which approves it or declines it and tells the agent what to do
 instead (if the supervisor can't answer in ten minutes the card waits for you,
 as does a card of a chat that runs in a terminal); **Hold the risky ones**
 declines the ones that are hard to undo or touch access (deleting anything,
@@ -9997,7 +10013,8 @@ Advanced also shows every Settings page's Power User Flags, the rarely needed ro
 each page keeps together in a collapsed section at its bottom. Chill or Regular hide
 them again, except on a page where one of them differs from its default, so you never
 lose a setting you changed. Settings search finds a flag only while its page shows it.
-Picking a level for one area (Chat box, Chat, Sessions list) does not change it.
+Picking levels one area at a time (Chat box, Chat, Sessions list) saves the level too
+once all three areas are on the same one.
 While the whole app is on Regular, a Native chat offers no **Switch to Terminal-based**
 (not in its `•••` menu, not on its cards, not by shortcut); a Terminal-based chat
 still offers **Switch to Native**. Chill, Advanced and Custom offer both.

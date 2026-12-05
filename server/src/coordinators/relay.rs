@@ -441,6 +441,11 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
             }
             card["status"] = json!("open");
             card["askedAt"] = json!(iso(live.asked_ms));
+            // Autopilot's line on the thread's card, shown on the relayed one too; older chat
+            // cores ignore the field.
+            if let Some(line) = crate::autopilot::relayed_card_line(&thread.0, &thread.1) {
+                card["autopilot"] = line;
+            }
             live.card = card.clone();
             open.push((live.asked_ms, card));
         }

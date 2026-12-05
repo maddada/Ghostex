@@ -53,18 +53,19 @@ fn pr_cache() -> &'static AsyncSectionCache<(String, String), Option<SessionPull
 
 #[cfg(any(windows, target_os = "macos"))]
 fn folder_watch_dirty(cwd: &str) -> bool {
-    use crate::platform::folder_watch::{ChangeGatedCache, GitFolders};
+    use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Lookup};
     static WATCH: OnceLock<ChangeGatedCache<()>> = OnceLock::new();
-    let watch = WATCH.get_or_init(ChangeGatedCache::new);
+    let watch = WATCH.get_or_init(|| ChangeGatedCache::named("sessionChanges"));
     let folder = Path::new(cwd);
-    if watch
-        .unchanged(cwd, folder, GitFolders::WithSharedRefs)
-        .is_some()
-    {
-        return false;
+    match watch.lookup(cwd, folder, GitFolders::WithSharedRefs) {
+        Lookup::Kept(()) => false,
+        Lookup::Read(ticket) => {
+            if let Some(ticket) = ticket {
+                watch.remember(cwd, ticket, ());
+            }
+            true
+        }
     }
-    watch.remember(cwd, ());
-    true
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
