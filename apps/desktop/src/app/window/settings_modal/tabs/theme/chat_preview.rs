@@ -267,7 +267,7 @@ pub(super) fn chat_colours_preview(p: &SettingsPalette, values: &SettingsValues)
         .gap(px(4.0))
         .child(line(colors.reply_prose(0)).child(ghostex_i18n::tr("Under")))
         .child(line(link).child("Settings \u{203a} Themes"))
-        .child(line(colors.reply_prose(0)).child("in Chat colours:"));
+        .child(line(colors.reply_prose(0)).child("in More theme colours:"));
     let code = div()
         .w_full()
         .rounded(px(12.0))

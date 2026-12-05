@@ -356,14 +356,14 @@ fn applied_line(
 }
 
 impl ThemeTab {
-    /// Change them: Chat colours in view, and More theme colours open under it.
+    /// Change them: More theme colours open and in view.
     fn show_theme_colours(&mut self, cx: &mut Context<Self>) {
         self.set_more_open(super::MoreGroup::ThemeColours, true, cx);
         let store = self.store.clone();
         store.update(cx, |store, cx| {
             store.scroll_to_section(
                 super::super::super::model::SettingsTabId::Theme,
-                "chatColours",
+                "themeColours",
                 cx,
             )
         });

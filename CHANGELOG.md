@@ -36,6 +36,10 @@
 - **Change Session order from the phone:** the phone's Settings > Sidebar & Sessions and its Sort & Filter menu have the same four orders, and a pick there changes it on your computers. A computer with an older Ghostex asks to be updated first.
 - **Tag filters have their own submenu:** in the Project sidebar's Sort & Filter menu, the tag rows moved from the end of the page into Show only tagged, its last row, which is ticked while a tag filters the list. The same on the phone, where Clear filter is at the bottom of Show only tagged.
 
+### ⚙️ Settings
+
+- **A simpler Settings sidebar:** Updates and Experience sit on their own at the top of the icon rail and About at its bottom, Keys is now called Input, and in Themes the chat's colours (Your messages, Chat box, Cards, Accent) moved under More theme colours, which stays closed until you open it.
+
 ### 🔄 Sync
 
 - **Pick a primary computer for your settings:** in Settings > Sync, Use settings from picks one computer whose settings your other computers and phones use, for everything that syncs. The pick holds everywhere, settings that follow it show "From" and its name, a change made on another computer changes it on the primary too, and while it is offline the others keep what they got. Settings that belong to one computer, like the glass picture and zoom, stay on each computer.

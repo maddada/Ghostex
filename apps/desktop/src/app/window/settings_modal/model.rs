@@ -63,25 +63,31 @@ pub(crate) enum SettingsTabId {
     VoiceAgent,
 }
 
-/// The rail's eight groups (CDXC:Settings 2026-12-02 below): one icon button per group in the
-/// narrow icon rail, with that group's pages listed beside it.
+/// The icon rail's entries (CDXC:Settings 2026-12-02 and 2026-12-05 below): seven groups, one icon
+/// button each with the group's pages listed beside it, and three pages that stand on the rail by
+/// themselves (Updates, Experience, About) with no list beside them.
 ///
 /// CDXC:Settings 2026-11-11 DECISION:
 /// User: "notifications under appearance makes 0 sense, same for hotkeys. please adjust the headings for the sections in the sidebar of the settings and move settings around so things make full sense". Q2510 (arrangement A, "Each heading names its pages"): Updates and Interface stand on top with no label; Working (Chat, Sidebar & Sessions, Terminal, Files & Links, Projects), Keyboard & voice (Hotkeys, Dictation, Voice Agent), Agents & accounts (Agents, Accounts, Autopilot, Secrets, Integrations), Connections (Remote, Sync, Collab) and System (Notifications, Power & Sleep, Security, About). Extensions and the pages that fold under it are unchanged, and no page is renamed, split or merged. Every page keeps its own show/hide rule; a group whose pages are all hidden shows no label. Supersedes the six groups of 2026-11-08 (Q1770: Working, Appearance, Voice, Agents & accounts, Connections, Privacy & system) and Q1771's Updates alone on top.
 ///
 /// CDXC:Settings 2026-12-02 DECISION:
-/// User (Q5668 = icon-rail, Q5669 = inside-extensions, for 12.8): the single scrolling sidebar is replaced by two columns: a narrow icon rail (64px) with one neutral icon and short label for each of the eight groups (General, Interface, Working, Keys, Agents, Connect, System, Extensions) beside a sub-page list showing the selected group's pages with full labels under the group's heading. About joins General (Updates, Experience, About); Extensions lists the Extensions page first followed flatly by each enabled extension's page (Workspaces, Cloud Boxes, Connectors, Actions, Open In, Beads, OS Integration, Debugging) with the Installed fold removed. Empty groups (from search, Experience/Power User Flags or disabled extensions) hide their icon. Supersedes the single-column labelled rail of 2026-11-11 and the Installed fold of 2026-10-27.
+/// User (Q5668 = icon-rail, Q5669 = inside-extensions, for 12.8): the single scrolling sidebar is replaced by two columns: a narrow icon rail (64px) with one neutral icon and short label for each of the eight groups (General, Interface, Working, Keys, Agents, Connect, System, Extensions) beside a sub-page list showing the selected group's pages with full labels under the group's heading. About joins General (Updates, Experience, About); Extensions lists the Extensions page first followed flatly by each enabled extension's page (Workspaces, Cloud Boxes, Connectors, Actions, Open In, Beads, OS Integration, Debugging) with the Installed fold removed. Empty groups (from search, Experience/Power User Flags or disabled extensions) hide their icon. Supersedes the single-column labelled rail of 2026-11-11 and the Installed fold of 2026-10-27. The General group and the Keys label are superseded by 2026-12-05 below.
+///
+/// CDXC:Settings 2026-12-05 DECISION:
+/// User: "please make these 3 appear without being under a tag in the sidebar. make about appear bottom of the main settings sidebar rail ... i just dont want general to have these 3 basically, they should be outside on the main rail directly instead", and "doesn't make sense we have the voice agent and dictation under 'keys' call them input instead please". The General group is gone: Updates (with its count) and Experience stand on the icon rail by themselves at the top, where General was, and About stands alone at the rail's bottom; picking one opens its page with no page list beside it. The Keys group (Hotkeys, Dictation, Voice Agent) is called Input, on the rail and as its heading. Page ids are unchanged, so saved navigation and deep links keep working. Supersedes the General group and the Keys / Keyboard & voice labels of 2026-12-02.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RailTier {
-    /// Updates, Experience, About.
-    General,
+    /// Updates on its own, first on the rail.
+    Updates,
+    /// Experience on its own, right under Updates.
+    Experience,
     /// Themes, Text & Fonts, Size & Zoom, Window & Layout (CDXC:Settings 2026-11-18 at
     /// `SettingsTabId::tier`).
     Interface,
     /// Chat, Boosts, Sidebar & Sessions, Terminal, Files & Links, Browser, Projects.
     Working,
-    /// Hotkeys, Dictation, Voice Agent.
-    KeyboardVoice,
+    /// Input: Hotkeys, Dictation, Voice Agent.
+    Input,
     /// Agents, Accounts, Coordinators, Autopilot, Secrets, Integrations, Grok Bot.
     AgentsAccounts,
     /// Remote, Sync, Collab, Sharing.
@@ -90,28 +96,44 @@ pub(crate) enum RailTier {
     System,
     /// Extensions catalog and each enabled built-in extension's page.
     Extensions,
+    /// About on its own, at the rail's bottom.
+    About,
 }
 
 impl RailTier {
-    /// The eight groups in icon-rail order.
-    pub(crate) const ALL: [RailTier; 8] = [
-        RailTier::General,
+    /// The rail's entries in order.
+    pub(crate) const ALL: [RailTier; 10] = [
+        RailTier::Updates,
+        RailTier::Experience,
         RailTier::Interface,
         RailTier::Working,
-        RailTier::KeyboardVoice,
+        RailTier::Input,
         RailTier::AgentsAccounts,
         RailTier::Connections,
         RailTier::System,
         RailTier::Extensions,
+        RailTier::About,
     ];
+
+    /// The page an entry that stands on the rail by itself opens; `None` for a group.
+    pub(crate) fn single_page(self) -> Option<SettingsTabId> {
+        match self {
+            RailTier::Updates => Some(SettingsTabId::Updates),
+            RailTier::Experience => Some(SettingsTabId::Experience),
+            RailTier::About => Some(SettingsTabId::About),
+            _ => None,
+        }
+    }
 
     /// Stable element/accessibility id suffix for the icon-rail button.
     pub(crate) fn id(self) -> &'static str {
         match self {
-            RailTier::General => "general",
+            RailTier::Updates => "updates",
+            RailTier::Experience => "experience",
+            RailTier::About => "about",
             RailTier::Interface => "interface",
             RailTier::Working => "working",
-            RailTier::KeyboardVoice => "keys",
+            RailTier::Input => "input",
             RailTier::AgentsAccounts => "agents",
             RailTier::Connections => "connect",
             RailTier::System => "system",
@@ -122,10 +144,12 @@ impl RailTier {
     /// The short label shown under the icon in the narrow icon rail.
     pub(crate) fn short_label(self) -> &'static str {
         match self {
-            RailTier::General => "General",
+            RailTier::Updates | RailTier::Experience | RailTier::About => {
+                self.single_page().map_or("", SettingsTabId::title)
+            }
             RailTier::Interface => "Interface",
             RailTier::Working => "Working",
-            RailTier::KeyboardVoice => "Keys",
+            RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
             RailTier::Connections => "Connect",
             RailTier::System => "System",
@@ -136,10 +160,10 @@ impl RailTier {
     /// The full heading shown at the top of the group's sub-page list.
     pub(crate) fn title(self) -> &'static str {
         match self {
-            RailTier::General => "General",
+            RailTier::Updates | RailTier::Experience | RailTier::About => self.short_label(),
             RailTier::Interface => "Interface",
             RailTier::Working => "Working",
-            RailTier::KeyboardVoice => "Keyboard & voice",
+            RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents & accounts",
             RailTier::Connections => "Connections",
             RailTier::System => "System",
@@ -150,10 +174,12 @@ impl RailTier {
     /// The icon shown for this group in the icon rail.
     pub(crate) fn icon(self) -> &'static str {
         match self {
-            RailTier::General => "modals/settings/settings.svg",
+            RailTier::Updates | RailTier::Experience | RailTier::About => {
+                self.single_page().map_or("", SettingsTabId::icon)
+            }
             RailTier::Interface => "modals/settings/palette.svg",
             RailTier::Working => "modals/settings/message-circle.svg",
-            RailTier::KeyboardVoice => "modals/settings/keyboard.svg",
+            RailTier::Input => "modals/settings/keyboard.svg",
             RailTier::AgentsAccounts => "modals/settings/code-dots.svg",
             RailTier::Connections => "modals/settings/cloud.svg",
             RailTier::System => "modals/settings/bell.svg",
@@ -163,13 +189,12 @@ impl RailTier {
 }
 
 impl SettingsTabId {
-    /// The rail order across all eight groups (CDXC:Settings 2026-12-02 at `RailTier`). Pages the
+    /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
     pub(crate) const RAIL_ORDER: [SettingsTabId; 40] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
-        SettingsTabId::About,
         SettingsTabId::Theme,
         SettingsTabId::TextFonts,
         SettingsTabId::SizeZoom,
@@ -211,14 +236,15 @@ impl SettingsTabId {
         SettingsTabId::Beads,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
+        SettingsTabId::About,
     ];
 
     /// CDXC:Settings 2026-10-27 DECISION:
     /// User, about the old "Store" row inside the group: "I dont like how store looks like the other ones here and i dont like that it's hidden there and i dont like that it's called store". Q640-Q641: the catalog page is called "Extensions" and is its own rail row at the bottom, drawn like the other top-level rows; clicking it opens the page, and a chevron "below the extensinos button" folds and unfolds the switched-on extensions' pages listed here. About moves up "to be last one with the ones up top so it's not next to extensions". Q642: no update count. Q643: the phone is left alone. This supersedes the 2026-10-19 Q308 decision (the page renamed "Store", first item in the group, a header that only folds); the rest of 2026-10-19 still holds: Q306 the group holds Workspaces, Connectors, Cloud Boxes, Actions, Open In, OS Integration and Debugging; Q307 the fold is "Collapsed the first time, then remembers" (`settingsModalNavigation`); a search opens it and lists only its matching pages; a deep link to one of its pages opens it; folded over the open page, its chevron row shows the selected fill. Q313: Connectors, OS Integration and Debugging are built-in extensions with "Switch on top of the gate" (CDXC:Extensions 2026-10-19 in official_extensions.rs).
-    /// Superseded in layout on 2026-12-02 (CDXC:Settings at `RailTier`): Extensions is its own icon-rail group listing the Extensions page first followed flatly by each enabled extension's page below with no Installed fold, and About sits in General.
+    /// Superseded in layout on 2026-12-02 (CDXC:Settings at `RailTier`): Extensions is its own icon-rail group listing the Extensions page first followed flatly by each enabled extension's page below with no Installed fold; since 2026-12-05 About stands alone at the rail's bottom, below Extensions.
     /// CDXC:VoiceMode 2026-10-25 DECISION:
     /// User: "voice agent needs to be moved under extensions in the sidebar of the settings of the gpui app too". Voice agent is the group's first page now that the voice agent is a built-in extension (official_extensions.rs). Deep links (`initialTab: "voiceAgent"`, the voice panel's Open Settings, `ghostex settings open --tab voiceAgent`) open the group like any page in it.
-    /// CDXC:VoiceMode 2026-11-08 DECISION: User: "we need to call Voice page in settings "Dictation" and have "Voice Agent" as a separate page"; Q1710: Voice Agent sits right under Dictation, both in the App tier after Power & Sleep. Dictation has the new `dictation` id and `voice` opens it; Voice Agent keeps `voiceAgent` and leaves the rail while its extension is off (`settingsPages` in official_extensions.rs), since Dictation now holds the keys it needs and the Dictation history. Supersedes Q1269's single Voice page (2026-11-05) and the 2026-10-25 move under Extensions. The two pages sit in the rail's Keyboard & voice group, after Hotkeys (CDXC:Settings 2026-11-11 at `RailTier`), Voice Agent still right under Dictation.
+    /// CDXC:VoiceMode 2026-11-08 DECISION: User: "we need to call Voice page in settings "Dictation" and have "Voice Agent" as a separate page"; Q1710: Voice Agent sits right under Dictation, both in the App tier after Power & Sleep. Dictation has the new `dictation` id and `voice` opens it; Voice Agent keeps `voiceAgent` and leaves the rail while its extension is off (`settingsPages` in official_extensions.rs), since Dictation now holds the keys it needs and the Dictation history. Supersedes Q1269's single Voice page (2026-11-05) and the 2026-10-25 move under Extensions. The two pages sit in the rail's Input group (Keyboard & voice until 2026-12-05), after Hotkeys (CDXC:Settings 2026-11-11 at `RailTier`), Voice Agent still right under Dictation.
     pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 8] = [
         SettingsTabId::Workspaces,
         SettingsTabId::CloudBoxes,
@@ -238,9 +264,9 @@ impl SettingsTabId {
     /// The rail group the page is listed under (CDXC:Settings 2026-12-02 at `RailTier`).
     pub(crate) fn tier(self) -> RailTier {
         match self {
-            SettingsTabId::Updates | SettingsTabId::Experience | SettingsTabId::About => {
-                RailTier::General
-            }
+            SettingsTabId::Updates => RailTier::Updates,
+            SettingsTabId::Experience => RailTier::Experience,
+            SettingsTabId::About => RailTier::About,
             // CDXC:Settings 2026-11-18 DECISION:
             // User (Q4153 and Q4154's note): the Interface page is four focused pages "under a new section in the sidebar called interface", where Interface was: Themes (themes, colours and glass in one place, keeping the `theme` id), Text & Fonts, Size & Zoom and Window & Layout. Supersedes Interface as one page in the top group (Q2510, 2026-11-11, above).
             SettingsTabId::Theme
@@ -255,7 +281,7 @@ impl SettingsTabId {
             | SettingsTabId::Boosts
             | SettingsTabId::Projects => RailTier::Working,
             SettingsTabId::Hotkeys | SettingsTabId::Dictation | SettingsTabId::VoiceAgent => {
-                RailTier::KeyboardVoice
+                RailTier::Input
             }
             SettingsTabId::Agents
             | SettingsTabId::Accounts
@@ -715,9 +741,9 @@ mod tests {
         }
     }
 
-    /// CDXC:Settings 2026-12-02 (Q5668/Q5669): the eight icon-rail groups in order, each one
-    /// unbroken run in `RAIL_ORDER`, with About in General and Extensions holding the catalog
-    /// page first followed by the eight extension-owned pages.
+    /// CDXC:Settings 2026-12-05: the icon rail's entries in order, each one unbroken run in
+    /// `RAIL_ORDER`: Updates and Experience alone on top, About alone at the bottom, and Extensions
+    /// holding the catalog page first followed by the eight extension-owned pages.
     #[test]
     fn rail_lists_the_top_pages_then_five_groups_then_extensions() {
         let grouped: Vec<(&str, &str, Vec<&str>)> = {
@@ -738,7 +764,8 @@ mod tests {
         assert_eq!(
             grouped,
             [
-                ("General", "General", vec!["Updates", "Experience", "About"]),
+                ("Updates", "Updates", vec!["Updates"]),
+                ("Experience", "Experience", vec!["Experience"]),
                 (
                     "Interface",
                     "Interface",
@@ -758,8 +785,8 @@ mod tests {
                     ]
                 ),
                 (
-                    "Keys",
-                    "Keyboard & voice",
+                    "Input",
+                    "Input",
                     vec!["Hotkeys", "Dictation", "Voice Agent"]
                 ),
                 (
@@ -800,6 +827,7 @@ mod tests {
                         "Debugging"
                     ]
                 ),
+                ("About", "About", vec!["About"]),
             ]
         );
         let mut runs: Vec<RailTier> = SettingsTabId::RAIL_ORDER
@@ -821,7 +849,7 @@ mod tests {
             position(SettingsTabId::Dictation) + 1
         );
         for tab in [SettingsTabId::Dictation, SettingsTabId::VoiceAgent] {
-            assert_eq!(tab.tier(), RailTier::KeyboardVoice);
+            assert_eq!(tab.tier(), RailTier::Input);
             assert!(!tab.in_extensions_group());
         }
         assert_eq!(SettingsTabId::Dictation.title(), "Dictation");
@@ -840,14 +868,15 @@ mod tests {
         );
     }
 
-    /// CDXC:Settings 2026-12-02: About sits in General; Extensions is its own icon-rail group with
+    /// CDXC:Settings 2026-12-05: About stands alone at the bottom; Extensions is its own icon-rail group with
     /// the Extensions page first followed flatly by the extension-owned pages; the page keeps its
     /// `extensions` id for deep links.
     #[test]
     fn extensions_page_sits_below_about_with_its_folding_pages_after_it() {
         let order = SettingsTabId::RAIL_ORDER;
         let position = |tab| order.iter().position(|t| *t == tab).unwrap();
-        assert_eq!(SettingsTabId::About.tier(), RailTier::General);
+        assert_eq!(SettingsTabId::About.tier(), RailTier::About);
+        assert_eq!(order.last(), Some(&SettingsTabId::About));
         assert_eq!(SettingsTabId::Extensions.tier(), RailTier::Extensions);
         assert!(!SettingsTabId::Extensions.in_extensions_group());
         assert!(!SettingsTabId::About.in_extensions_group());
