@@ -5,22 +5,21 @@
 //! page only draws it. The rows are the catalog's
 //! (`packages/settings-catalog/src/pages/browser_profiles.rs`).
 use super::super::super::native_modal_kit::*;
-use super::super::super::space_editor_modal::SPACE_EDITOR_ICONS;
+use super::super::fields::searchable_list::SearchableList;
 use super::super::fields::{
-    ButtonVariant, FieldStates, SettingsDialogSpec, SettingsPage, card_inset, command_icon_glyph,
-    dialog_footer, is_command_icon, settings_button, settings_dialog, settings_icon,
-    settings_icon_button, settings_list_item, settings_section, settings_text_input, tooltip_text,
+    ButtonVariant, FieldStates, NoIconChoice, NoIconMark, SettingsDialogSpec, SettingsPage,
+    card_inset, command_icon_dropdown, command_icon_glyph, dialog_footer, is_command_icon,
+    settings_button, settings_dialog, settings_icon, settings_icon_button, settings_list_item,
+    settings_section, settings_text_input,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, post_store_message};
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
@@ -34,6 +33,8 @@ const ICON_PENCIL: &str = "modals/settings/pencil.svg";
 const ICON_PERSON: &str = "titlebar/user-circle.svg";
 const PROFILES: &str = "browserProfilesList";
 const DELETE: &str = "browserProfileDelete";
+/// The icon dropdown's width: the trigger and the menu under it.
+const ICON_DROPDOWN_WIDTH: f32 = 240.0;
 /// The longest name a profile keeps (`BROWSER_PROFILE_NAME_MAX_CHARS`).
 const NAME_MAX_CHARS: usize = 40;
 
@@ -64,6 +65,8 @@ pub(crate) struct BrowserProfilesTab {
     /// The profile whose name and icon are open for editing.
     editing: Option<u64>,
     name: Entity<InputState>,
+    /// The icon dropdown of the profile being edited.
+    icon_picker: SearchableList,
     /// The profile Delete asks about.
     confirming_delete: Option<u64>,
     confirm_focus: FocusHandle,
@@ -109,11 +112,13 @@ impl BrowserProfilesTab {
             },
         )
         .detach();
+        let icon_picker = SearchableList::new("Search icons", window, cx);
         let page = Self {
             store,
             fields: FieldStates::default(),
             editing: None,
             name,
+            icon_picker,
             confirming_delete: None,
             confirm_focus: cx.focus_handle(),
             preview_applied: false,
@@ -123,8 +128,8 @@ impl BrowserProfilesTab {
     }
 
     /// The preview binary's page states (`preview_state`), once the list is in:
-    /// `browser-profiles-edit` opens profile 2's name and icon, `browser-profiles-delete` asks
-    /// to delete it.
+    /// `browser-profiles-edit` opens profile 2's name and icon, `browser-profiles-icon-menu`
+    /// also opens its icon menu, `browser-profiles-delete` asks to delete it.
     fn apply_preview_state(
         &mut self,
         profiles: &[ProfileRow],
@@ -140,6 +145,10 @@ impl BrowserProfilesTab {
         };
         match self.store.read(cx).request().preview_state.as_deref() {
             Some("browser-profiles-edit") => self.start_editing(&profile, window, cx),
+            Some("browser-profiles-icon-menu") => {
+                self.start_editing(&profile, window, cx);
+                self.icon_picker.open(false, window, cx);
+            }
             Some("browser-profiles-delete") => self.ask_delete(profile.id, window, cx),
             _ => {}
         }
@@ -184,6 +193,7 @@ impl BrowserProfilesTab {
 
     fn start_editing(&mut self, profile: &ProfileRow, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_editing(cx);
+        self.icon_picker.open = false;
         self.editing = Some(profile.id);
         let (name, placeholder) = (profile.name.clone(), profile.default_label.clone());
         self.name.update(cx, |input, cx| {
@@ -200,6 +210,7 @@ impl BrowserProfilesTab {
         let Some(id) = self.editing.take() else {
             return;
         };
+        self.icon_picker.open = false;
         let name: String = self
             .name
             .read(cx)
@@ -319,8 +330,12 @@ impl BrowserProfilesTab {
         )
     }
 
-    /// The open editor under a profile's row: its name field and the icon grid (Default first: the
-    /// number, or the person for the Default profile).
+    /// The open editor under a profile's row: its name field and the icon dropdown (no icon
+    /// first: the number, or the person for the Default profile).
+    ///
+    /// CDXC:Browser 2026-12-06 DECISION: the icon is picked from one dropdown, the Settings icon
+    /// picker the Actions editor uses, never a grid of every icon (user: "Just show a drop down
+    /// for icons not this crap pls").
     fn editor(
         &mut self,
         p: &SettingsPalette,
@@ -328,87 +343,41 @@ impl BrowserProfilesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tile = |key: String,
-                    label: SharedString,
-                    content: AnyElement,
-                    icon: Option<&'static str>,
-                    selected: bool,
-                    cx: &mut Context<Self>| {
-            let id = profile.id;
-            div()
-                .id(SharedString::from(format!(
-                    "browser-profile-icon-{id}-{key}"
-                )))
-                .size(px(32.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(7.0))
-                .border_1()
-                .border_color(hsla(if selected {
-                    css_fade(p.foreground, 0.55)
-                } else {
-                    p.hairline
-                }))
-                .when(selected, |tile| tile.bg(hsla(p.foreground_alpha(0.08))))
-                .cursor_pointer()
-                .hover(|tile| tile.bg(hsla(p.foreground_alpha(0.06))))
-                .on_click(cx.listener(move |page, _: &ClickEvent, _window, cx| {
-                    page.pick_icon(id, icon, cx);
-                }))
-                .tooltip(tooltip_text(label))
-                .child(content)
-                .into_any_element()
-        };
-        let color = |selected: bool| if selected { p.foreground } else { p.muted };
-        let unpicked = profile.icon.is_none();
-        let first = if profile.is_default {
-            settings_icon(ICON_PERSON, 16.0, color(unpicked)).into_any_element()
-        } else {
-            div()
-                .text_size(px(12.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(hsla(color(unpicked)))
-                .child(profile.id.to_string())
-                .into_any_element()
-        };
-        let mut tiles = vec![tile(
-            "none".to_string(),
-            if profile.is_default {
+        let id = profile.id;
+        let none = NoIconChoice {
+            label: if profile.is_default {
                 "Person".into()
             } else {
                 "Number".into()
             },
-            first,
-            None,
-            unpicked,
-            cx,
-        )];
-        for icon in SPACE_EDITOR_ICONS.iter() {
-            let selected = profile.icon.as_deref() == Some(icon.id);
-            tiles.push(tile(
-                icon.id.to_string(),
-                icon.label.into(),
-                settings_icon(command_icon_glyph(icon.id), 16.0, color(selected))
-                    .into_any_element(),
-                Some(icon.id),
-                selected,
-                cx,
-            ));
-        }
-        let label = |text: &'static str| {
-            div()
-                .text_size(px(11.0))
-                .line_height(px(15.7))
-                .text_color(hsla(p.muted))
-                .child(ghostex_i18n::tr(text))
+            mark: if profile.is_default {
+                NoIconMark::Glyph(ICON_PERSON)
+            } else {
+                NoIconMark::Text(profile.id.to_string().into())
+            },
         };
+        let icon = command_icon_dropdown(
+            self,
+            p,
+            &format!("browser-profile-icon-{id}"),
+            icon_picker,
+            profile.icon.as_deref(),
+            Some(none),
+            move |page: &mut Self, icon, _window, cx| page.pick_icon(id, icon, cx),
+            window,
+            cx,
+        );
         card_inset(
             v_flex()
                 .w_full()
                 .gap(px(10.0))
-                .child(label("NAME"))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(px(15.7))
+                        .text_color(hsla(p.muted))
+                        .child(ghostex_i18n::tr("NAME")),
+                )
                 .child(
                     h_flex()
                         .w_full()
@@ -432,8 +401,7 @@ impl BrowserProfilesTab {
                             cx,
                         )),
                 )
-                .child(label("ICON"))
-                .child(h_flex().w_full().flex_wrap().gap(px(6.0)).children(tiles)),
+                .child(div().w(px(ICON_DROPDOWN_WIDTH)).max_w_full().child(icon)),
         )
     }
 
@@ -505,6 +473,10 @@ impl BrowserProfilesTab {
             cx,
         ))
     }
+}
+
+fn icon_picker(page: &mut BrowserProfilesTab) -> &mut SearchableList {
+    &mut page.icon_picker
 }
 
 impl Render for BrowserProfilesTab {
