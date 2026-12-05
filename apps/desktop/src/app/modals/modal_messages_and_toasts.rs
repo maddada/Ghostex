@@ -232,6 +232,30 @@ impl GhostexGpuiApp {
                 self.open_gpui_settings_extensions_page(None, cx);
             }
             GpuiAppToastAction::OpenCanvas => self.open_canvas_from_note(cx),
+            GpuiAppToastAction::OpenChatFileInCode {
+                remote_machine_id,
+                project_id,
+                session_id,
+                path,
+            } => {
+                let key = GpuiRemoteAttachSessionKey {
+                    remote_machine_id: remote_machine_id.clone(),
+                    project_id: project_id.clone(),
+                    session_id: session_id.clone(),
+                };
+                let path = path.clone();
+                self.defer_in_main_window(cx, move |app, window, cx| {
+                    app.open_remote_session_chat_file_for_key(
+                        key,
+                        &path,
+                        None,
+                        None,
+                        Some(shared_settings::SharedChatFileOpenView::Code),
+                        window,
+                        cx,
+                    );
+                });
+            }
             GpuiAppToastAction::OpenAgentSettings => {
                 self.open_gpui_settings_tab("agents", None, cx);
             }

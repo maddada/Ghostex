@@ -710,19 +710,24 @@ view from the strip.
   file selected in File Explorer (Finder on a Mac).
   Browser links stop working when Ghostex restarts; open the file again for a new one.
   Settings > File opening decides where a file opens from Quick Access, a chat
-  link, a terminal link or `ghostex open <file>`: one dropdown for HTML,
-  Markdown and images, one for every other file (code and text). Both offer Files (the default), the built-in
+  link, a terminal link or `ghostex open <file>`: one dropdown for HTML, SVG
+  and PDF, one for Markdown and images, one for every other file (code and
+  text). HTML, SVG and PDF open in a browser by default, the one Settings >
+  Browser > Open links in picks, through a private link from the computer that
+  has the file, so a page's scripts, styles and pictures load, and a chat on
+  another computer opens the same way; pick Files or an app there to change it.
+  The other two offer Files (the default), the built-in
   VS Code view, System App (the app your computer opens that file type with, on
   Windows, macOS and Linux), and the editor apps Ghostex knows (VS Code, Cursor, Zed, the
   JetBrains IDEs and the rest); an editor that is not installed on this computer
   is listed but cannot be picked. A remote session's file cannot reach this
   computer's apps, so System App opens it in VS Code instead. A chat file link can be a
   plain path, a `file://` URL or, on Windows, `C:/...`, `/C:/...` or
-  `file:///C:/...`; all of them open the same file. If you had changed the old Markdown, HTML or
-  Images setting, the first dropdown reads As before and keeps those choices
+  `file:///C:/...`; all of them open the same file. If you had changed the old Markdown or
+  Images setting, the Markdown and images dropdown reads As before and keeps those choices
   until you pick something else. Videos and audio keep their own Files or system
-  app choice; AVIF pictures follow the first dropdown, and PDFs, fonts and
-  SQLite databases the second. HEIC and JPEG XL pictures, and videos or audio
+  app choice; AVIF pictures follow the Markdown and images dropdown, and fonts and
+  SQLite databases the last. HEIC and JPEG XL pictures, and videos or audio
   Files cannot play, open in the system app. A
   file on this computer that Files cannot show as text (a binary file such as a
   zip or an Office file) opens in the system app instead; a remote
@@ -769,7 +774,7 @@ view from the strip.
   terminal toggle still open that pane, and both can be open at once.
 
 Related settings: `terminalViewWidthMode`, `webLinkOpenTarget`,
-`documentFileOpenTarget`, `otherFileOpenTarget`, `videoFileOpenTarget`,
+`browserFileOpenTarget`, `documentFileOpenTarget`, `otherFileOpenTarget`, `videoFileOpenTarget`,
 `audioFileOpenTarget`, `docsOpenFilesAsTabs`, `filesZoomPercent`, the Auto Sleep rows
 (`autoSleep*IdleMinutes`, `keepViewsLoaded`), the Search in Files hotkey (`searchProjectFiles`), and
 Settings > Extensions.
@@ -3535,9 +3540,14 @@ its reference text. Every file the chat shows has Copy Path and the location row
 right-click a file reference, a file edit row, a tool row that names a file, a
 picture or an attachment for Open in VS Code, Open in Files (every file except
 folders and media), Copy Path, or the location row, and each file in Files & Links has
-copy and location buttons. The location row is left out for a remote session's
-files (they are on the other computer) and in Ghostex web; on the phone, hold the
-file for Copy Path.
+copy and location buttons. Files a browser shows well (HTML, SVG, PDF, Markdown,
+pictures, video, audio, plain text, logs, CSV, JSON and XML) also get Open in
+Embedded Browser and Open in External Browser at the top of that menu, as a web
+link's menu has, for a chat on this computer or another one; Ghostex web shows
+Open in External Browser only, which opens a new tab. The location row is left out
+for a remote session's files (they are on the other computer) and in Ghostex web;
+on the phone, hold the file for Copy Path, and for Open in Browser, which shows
+it in the Web preview (when the computer runs a Ghostex that has it).
 In chat the location row names what the path is (Open File Location, Open Folder
 Location, Open Image Location, Open Video Location); elsewhere it reads Open File/Folder
 Location. It appears directly below the path-copy actions
@@ -7669,8 +7679,10 @@ agents, a connection from either side is enough.
   only the Docs folders. A link to a text file or a picture outside the project
   (an agent's log, a draft or a diagram in another folder, say) opens in Files
   too, read-only, when that session's own chat links to it: text up to 2 MB,
-  pictures up to 12 MB, on Mac, Linux and Windows computers alike. Another
-  binary or larger file says so; open it in the VS Code view instead. A link to
+  pictures up to 12 MB, on Mac, Linux and Windows computers alike. A larger
+  file shows "File too big for Files" with an Open in VS Code button, and
+  another binary file says so; HTML, SVG and PDF open in a browser at any size
+  (see File opening). A link to
   a file on a network share (`\\server\share\…`) doesn't open in Files. When a
   link can't open, Ghostex says why: the file is gone, the computer is offline,
   or it runs an older Ghostex (update Ghostex there). On the phone a chat's

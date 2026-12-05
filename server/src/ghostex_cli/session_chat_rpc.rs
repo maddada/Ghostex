@@ -176,7 +176,15 @@ pub fn session_chat_rpc_command(args: &[String]) -> CliResult<()> {
             usage()
         )));
     }
-    let params = read_params(&parsed.flags)?;
+    let mut params = read_params(&parsed.flags)?;
+    // A phone's browser link keeps the chat rule (CDXC:SessionChat 2026-12-05 WHY in
+    // server/src/project_docs/browser_link.rs), though this bridge calls with the token file.
+    if method == "runProjectDocsAction" {
+        params.insert(
+            crate::project_docs::BROWSER_LINK_CHAT_ONLY.to_string(),
+            Value::Bool(true),
+        );
+    }
     if method == "runGitAction" {
         let action = params.get("action").and_then(Value::as_str).unwrap_or("");
         if !READ_ONLY_GIT_ACTIONS.contains(&action) {
