@@ -3739,8 +3739,8 @@ button at the top right of the window, next to the ⋯ menu, is a small context
 ring with its percentage; point at it to see the context's tokens ("250k / 1m"),
 and click it to show or hide the panel of the chat you are in (one switch for
 the whole app, remembered across restarts). To take the button off the header,
-right-click it and pick Unpin from header: it moves into the header's ⋯ menu
-(under This chat), which still opens the panel, and the pin on its row puts it
+right-click it and pick Unpin from header: it moves into the header's ⋯ menu,
+which still opens the panel, and the pin on its row puts it
 back. It opens in the same spot as the
 Work panel, at the same width: when the chat is wide enough the panel sits on
 its right as its own column and the conversation moves over to make room; when

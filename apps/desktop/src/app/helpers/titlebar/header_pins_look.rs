@@ -31,26 +31,19 @@ pub(crate) enum HeaderSlot {
     SidePanel,
 }
 
-/// The ⋯ menu's groups, in order, with the rows each holds in order.
-pub(crate) const HEADER_MORE_SECTIONS: [(&str, &[HeaderSlot]); 4] = [
-    (
-        "This chat",
-        &[
-            HeaderSlot::Work,
-            HeaderSlot::SessionDetails,
-            HeaderSlot::Share,
-            HeaderSlot::Popout,
-        ],
-    ),
-    (
-        "Project",
-        &[HeaderSlot::Start, HeaderSlot::Open, HeaderSlot::Commit],
-    ),
-    (
-        "Agents",
-        &[HeaderSlot::Claude, HeaderSlot::GrokBot, HeaderSlot::Voice],
-    ),
-    ("Panels", &[HeaderSlot::BottomPanel, HeaderSlot::SidePanel]),
+/// The ⋯ menu's groups, in order (this chat, the project, agents, panels), with the rows each
+/// holds in order. The menu draws a divider between groups and no group titles (CDXC:Titlebar
+/// 2026-12-05 in render/workarea_header/header_pins.rs).
+pub(crate) const HEADER_MORE_GROUPS: [&[HeaderSlot]; 4] = [
+    &[
+        HeaderSlot::Work,
+        HeaderSlot::SessionDetails,
+        HeaderSlot::Share,
+        HeaderSlot::Popout,
+    ],
+    &[HeaderSlot::Start, HeaderSlot::Open, HeaderSlot::Commit],
+    &[HeaderSlot::Claude, HeaderSlot::GrokBot, HeaderSlot::Voice],
+    &[HeaderSlot::BottomPanel, HeaderSlot::SidePanel],
 ];
 
 impl HeaderSlot {

@@ -1,7 +1,10 @@
 //! Which of the header's controls are pinned, and the ⋯ menu that holds the rest.
 //!
 //! CDXC:Titlebar 2026-11-19 DECISION:
-//! User (header page, Q4196 C): "too many buttons here, and some of the icons visually look bigger than others". The header keeps the chat's and project's own controls (Start, Open, Commit, Work, the context ring, the two panel toggles) and a ⋯ menu holds the rest (Grok Bot, Claude, Voice, Share, Open in a popup). Then: "when i hover on one of these pls show the pin icon and i should be able to pin some of these", "please allow unpinning any of the buttons that exist now by right clicking on it", "pleas make the 3 dots dropdown organized well". So every control here can be pinned from its ⋯ row (the pin shows on hover) and unpinned by right-clicking it in the header; the choice is `workareaHeaderPins` (control key → pinned) in this computer's settings file, beside the other header settings, so it stays on this computer. A control that is in use (its bot page on, a voice call open, the chat shared) stays in the header while it is, pinned or not, so it can be turned off where it is seen. The ⋯ menu groups its rows under This chat, Project, Agents and Panels, each with what it is doing now. The trailing ⋯ removed on 2026-11-11 (CDXC:Titlebar 2026-11-11 in titlebar/menu_panels.rs) held app menus that stay in the sidebar's menu; this one holds only the header's own controls. This supersedes the 2026-11-10 placement of the bot buttons left of Voice and the 2026-10-20 Voice-first rule while those controls are unpinned; pinned, they keep those places, and Voice keeps its outlined split look ("please keep the voice as it is now when it's pinned").
+//! User (header page, Q4196 C): "too many buttons here, and some of the icons visually look bigger than others". The header keeps the chat's and project's own controls (Start, Open, Commit, Work, the context ring, the two panel toggles) and a ⋯ menu holds the rest (Grok Bot, Claude, Voice, Share, Open in a popup). Then: "when i hover on one of these pls show the pin icon and i should be able to pin some of these", "please allow unpinning any of the buttons that exist now by right clicking on it", "pleas make the 3 dots dropdown organized well". So every control here can be pinned from its ⋯ row (the pin shows on hover) and unpinned by right-clicking it in the header; the choice is `workareaHeaderPins` (control key → pinned) in this computer's settings file, beside the other header settings, so it stays on this computer. A control that is in use (its bot page on, a voice call open, the chat shared) stays in the header while it is, pinned or not, so it can be turned off where it is seen. The ⋯ menu keeps its rows in groups (this chat, the project, agents, panels), each with what it is doing now. The trailing ⋯ removed on 2026-11-11 (CDXC:Titlebar 2026-11-11 in titlebar/menu_panels.rs) held app menus that stay in the sidebar's menu; this one holds only the header's own controls. This supersedes the 2026-11-10 placement of the bot buttons left of Voice and the 2026-10-20 Voice-first rule while those controls are unpinned; pinned, they keep those places, and Voice keeps its outlined split look ("please keep the voice as it is now when it's pinned").
+//!
+//! CDXC:Titlebar 2026-12-05 DECISION:
+//! User, on a screenshot of the ⋯ menu: "please remove the headers for these please". The menu draws no group titles (it had This chat, Project, Agents and Panels); a divider still separates the groups. Supersedes the group titles of the 2026-11-19 decision above.
 //! SEE-ALSO: action_buttons.rs (what each slot gates), titlebar/popup_lifecycle.rs (the popup).
 
 use std::cell::{Cell, RefCell};
@@ -21,7 +24,7 @@ use gpui::Window;
 use gpui::px;
 use gpui_component::ElementExt as _;
 use gpui_component::Side;
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::menu::PopupMenu;
 use serde_json::{Map, Value};
 
 use crate::app::claude_web::{HeaderControl, WebPlace};
@@ -97,9 +100,9 @@ pub(crate) struct HeaderSlotState {
 /// This window's ⋯ menu: kept on the window's app, so two windows never share rows or anchors.
 #[derive(Default)]
 pub(crate) struct HeaderPinsState {
-    /// The ⋯ menu's rows by section, as the header last drew them (the menu is built and measured
+    /// The ⋯ menu's rows by group, as the header last drew them (the menu is built and measured
     /// outside a render, where the chats cannot be read).
-    more_rows: RefCell<Vec<(&'static str, Vec<HeaderMoreRow>)>>,
+    more_rows: RefCell<Vec<Vec<HeaderMoreRow>>>,
     /// Where the ⋯ button was last painted: its menu, and the popovers a row opens, hang from it.
     more_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The Start, Open or Commit menu was opened by right-clicking its button, so it ends with
@@ -280,7 +283,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         let mut sections = Vec::new();
-        for (title, slots) in HEADER_MORE_SECTIONS {
+        for slots in HEADER_MORE_GROUPS {
             let rows: Vec<HeaderMoreRow> = slots
                 .iter()
                 .filter_map(|&slot| {
@@ -293,7 +296,7 @@ impl GhostexGpuiApp {
                 })
                 .collect();
             if !rows.is_empty() {
-                sections.push((title, rows));
+                sections.push(rows);
             }
         }
         let empty = sections.is_empty();
@@ -364,14 +367,11 @@ impl GhostexGpuiApp {
 
     /// The ⋯ menu's height for the rows the header last drew.
     pub(crate) fn header_more_popup_content_height(&self) -> f32 {
-        let label =
-            TITLEBAR_POPUP_GIT_SECTION_LABEL_HEIGHT.max(TITLEBAR_POPUP_MENU_MIN_ITEM_HEIGHT);
         let mut heights = Vec::new();
-        for (index, (_, rows)) in self.header_pins.more_rows.borrow().iter().enumerate() {
+        for (index, rows) in self.header_pins.more_rows.borrow().iter().enumerate() {
             if index > 0 {
                 heights.push(TITLEBAR_POPUP_MENU_SEPARATOR_HEIGHT);
             }
-            heights.push(label);
             heights.extend(std::iter::repeat_n(
                 TITLEBAR_POPUP_MENU_ROW_HEIGHT,
                 rows.len(),
@@ -393,14 +393,10 @@ impl GhostexGpuiApp {
             )
             .check_side(Side::Right);
         let sections = self.header_pins.more_rows.borrow().clone();
-        for (index, (title, rows)) in sections.into_iter().enumerate() {
+        for (index, rows) in sections.into_iter().enumerate() {
             if index > 0 {
                 menu = menu.separator();
             }
-            menu = menu.item(
-                PopupMenuItem::element(move |_, _| titlebar_popup_git_section_label(title))
-                    .disabled(true),
-            );
             for row in rows {
                 let action = RunWorkareaHeaderSlot {
                     slot: row.slot.key().to_string(),
@@ -426,10 +422,10 @@ impl GhostexGpuiApp {
         // The pin just moved a row to the header; drop it from the kept rows before measuring.
         {
             let mut sections = self.header_pins.more_rows.borrow_mut();
-            for (_, rows) in sections.iter_mut() {
+            for rows in sections.iter_mut() {
                 rows.retain(|row| !self.header_slot_pinned(row.slot));
             }
-            sections.retain(|(_, rows)| !rows.is_empty());
+            sections.retain(|rows| !rows.is_empty());
         }
         if self.header_pins.more_rows.borrow().is_empty() {
             self.close_gpui_titlebar_popup(Some(GpuiTitlebarPopupKind::HeaderMore), window, cx);
@@ -666,9 +662,9 @@ mod tests {
     fn every_control_has_one_key_and_one_menu_row() {
         for slot in HeaderSlot::ALL {
             assert_eq!(HeaderSlot::from_key(slot.key()), Some(slot));
-            let rows = HEADER_MORE_SECTIONS
+            let rows = HEADER_MORE_GROUPS
                 .iter()
-                .flat_map(|(_, slots)| slots.iter())
+                .flat_map(|slots| slots.iter())
                 .filter(|candidate| **candidate == slot)
                 .count();
             assert_eq!(rows, 1, "{slot:?}");
