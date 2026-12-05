@@ -57,6 +57,14 @@ pub(crate) struct SearchableList {
     /// search field is not focused.
     pub(crate) focus: FocusHandle,
     last_query: String,
+    /// Set by [`SearchableList::open`]: the next render moves the highlight to the chosen row
+    /// ([`SearchableList::reveal_chosen`]).
+    reveal_pending: bool,
+    /// The row the popover scrolls to the middle of the list the next time it draws the list.
+    reveal_row: Cell<Option<usize>>,
+    /// Children of the scrolled list above the first row (the group heading), so scrolling to a
+    /// row aims at the right child.
+    rows_start: usize,
     _subscription: Subscription,
 }
 
@@ -85,7 +93,39 @@ impl SearchableList {
             trigger: Rc::new(Cell::new(None)),
             focus: cx.focus_handle().tab_stop(true),
             last_query: String::new(),
+            reveal_pending: false,
+            reveal_row: Cell::new(None),
+            rows_start: 0,
             _subscription: subscription,
+        }
+    }
+
+    /// For a popover drawn with a `heading` (`SearchablePopoverSpec::heading`).
+    pub(crate) fn with_heading(mut self) -> Self {
+        self.rows_start = 1;
+        self
+    }
+
+    fn scroll_to_row(&self, row: usize) {
+        self.scroll.scroll_to_item(row + self.rows_start);
+    }
+
+    /// Back to the top of the list, the group heading included.
+    fn scroll_to_top(&self) {
+        self.reveal_row.set(None);
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
+    }
+
+    /// Right after [`SearchableList::open`], highlights the chosen row (its position in the
+    /// filtered list) and scrolls it into view; later calls do nothing, so the arrows and the
+    /// query keep the highlight.
+    pub(crate) fn reveal_chosen(&mut self, chosen: Option<usize>) {
+        if !std::mem::take(&mut self.reveal_pending) {
+            return;
+        }
+        if let Some(chosen) = chosen {
+            self.highlight = chosen;
+            self.reveal_row.set(Some(chosen));
         }
     }
 
@@ -93,14 +133,18 @@ impl SearchableList {
         self.search.read(cx).value().to_string()
     }
 
-    /// Opens with an empty query and the first row highlighted. `focus_search` puts the caret in
+    /// Opens with an empty query and the first row highlighted, until the field's next render
+    /// moves the highlight to the chosen row (`reveal_chosen`). `focus_search` puts the caret in
     /// the search field (the project selector); the icon picker keeps focus on its trigger
     /// (`onOpenAutoFocus` prevented).
+    ///
+    /// CDXC:Settings 2026-12-06 DECISION: a dropdown opens scrolled to the current choice with that row highlighted, not at the top of the list (user, Q619).
     pub(crate) fn open<V>(&mut self, focus_search: bool, window: &mut Window, cx: &mut Context<V>) {
         self.open = true;
         self.highlight = 0;
         self.last_query.clear();
-        self.scroll.scroll_to_item(0);
+        self.reveal_pending = true;
+        self.scroll_to_top();
         self.search.update(cx, |input, cx| {
             input.set_value("", window, cx);
             if focus_search {
@@ -124,7 +168,7 @@ impl SearchableList {
         if query != self.last_query {
             self.last_query = query;
             self.highlight = 0;
-            self.scroll.scroll_to_item(0);
+            self.scroll_to_top();
         }
     }
 
@@ -143,12 +187,16 @@ impl SearchableList {
         match event.keystroke.key.as_str() {
             "down" if count > 0 => {
                 self.highlight = (self.highlight + 1).min(count - 1);
-                self.scroll.scroll_to_item(self.highlight);
+                self.scroll_to_row(self.highlight);
                 SearchableListKey::Moved
             }
             "up" if count > 0 => {
                 self.highlight = self.highlight.saturating_sub(1);
-                self.scroll.scroll_to_item(self.highlight);
+                if self.highlight == 0 {
+                    self.scroll_to_top();
+                } else {
+                    self.scroll_to_row(self.highlight);
+                }
                 SearchableListKey::Moved
             }
             "enter" if count > 0 => SearchableListKey::Choose(self.highlight.min(count - 1)),
@@ -202,8 +250,7 @@ pub(crate) struct SearchablePopoverSpec {
     /// `CommandEmpty`'s look: the icon picker's 12px muted note in 10px padding, or the stock
     /// `py-6 text-center text-sm`.
     pub(crate) empty_compact: bool,
-    /// The natural height of one row, for placing the popover above the trigger when there is
-    /// no room below.
+    /// The natural height of one row, for deciding whether the popover fits below the trigger.
     pub(crate) row_height: f32,
 }
 
@@ -350,8 +397,9 @@ pub(crate) fn searchable_row<V: 'static>(
         .into_any_element()
 }
 
-/// The popover, anchored under its trigger (above it when the room below is too short), as wide
-/// as the trigger. `rows` are the filtered rows in order; `on_dismiss` runs for a click outside
+/// The popover, anchored under its trigger (above it only when it does not fit below but does
+/// above, or the room above is the larger when it fits neither, shrinking the list to fit), as
+/// wide as the trigger. `rows` are the filtered rows in order; `on_dismiss` runs for a click outside
 /// the popover and its trigger; `on_clear` clears the query from the clear button.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn searchable_popover<V: 'static>(
@@ -380,7 +428,8 @@ pub(crate) fn searchable_popover<V: 'static>(
     } else {
         heading_height + rows.len() as f32 * spec.row_height + 8.0
     };
-    let natural = SEARCH_BLOCK_HEIGHT + list_natural + 2.0;
+    // CDXC:Settings 2026-12-06 WHY: the popover's height is the list capped at its max height; comparing the uncapped height of every row (60 icons, about 1,900px) with the room below sent every dropdown in the lower half of the window upward although it fit below.
+    let natural = SEARCH_BLOCK_HEIGHT + list_natural.min(spec.list_max_height) + 2.0;
     let below = f32::from(viewport.height)
         - f32::from(trigger.origin.y + trigger.size.height)
         - spec.side_offset
@@ -416,6 +465,14 @@ pub(crate) fn searchable_popover<V: 'static>(
             .child(spec.empty_text.clone())
             .into_any_element()
     } else {
+        if let Some(row) = list.reveal_row.take() {
+            // CDXC:Settings 2026-12-06 WHY: the offset is set from the rows' known heights because `ScrollHandle::scroll_to_item` measures against the list's bounds from its previous paint, which a list that just opened does not have yet, so the chosen row stayed out of sight.
+            let row_middle = heading_height + 4.0 + (row as f32 + 0.5) * spec.row_height;
+            let offset = (row_middle - list_height / 2.0)
+                .min(list_natural - list_height)
+                .max(0.0);
+            list.scroll.set_offset(point(px(0.0), px(-offset)));
+        }
         v_flex()
             .id(SharedString::from(format!("{}-list", spec.id)))
             .w_full()
