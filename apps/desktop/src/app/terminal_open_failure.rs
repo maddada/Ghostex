@@ -74,8 +74,10 @@ pub(crate) fn terminal_open_failure_words(
             message: "Its background service didn't answer. Wait a moment and open the terminal again, or restart Ghostex.".to_string(),
         };
     }
-    let lower = message.to_ascii_lowercase();
-    if lower.contains("timed out") || lower.contains("timeout") {
+    // CDXC:AppModal 2026-12-05 WHY: only a call that really timed out gets this card: gxserver's
+    // `timeout` code, or a message saying something "timed out". Matching the word "timeout" put it
+    // on "Could not configure gxserver read timeout.", a dropped connection where nothing waited.
+    if code == Some("timeout") || message.to_ascii_lowercase().contains("timed out") {
         return TerminalOpenFailureWords {
             title: "Terminal took too long to open",
             message: "Ghostex didn't answer in time. Open the terminal again.".to_string(),
