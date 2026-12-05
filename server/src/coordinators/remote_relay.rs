@@ -1,0 +1,383 @@
+//! A coordinator's thread on another computer, relayed like a thread on this one: its computer
+//! builds the thread's card and wait (`/api/readRemoteThreadWait`) and takes the answer the user
+//! picked in the coordinator's chat (`answerSessionChatPrompt` with `peerRelay`); the coordinator's
+//! computer shows them and sends the answer back.
+//!
+//! CDXC:Coordinators 2026-12-05 DECISION:
+//! User (Q504 on the coordinator dots page): a worker on another computer gets the same treatment as one on the coordinator's computer, "Build it next, as its own change": its usage limit, sign-in, screen question and approval cards reach the coordinator's chat with the same buttons, and the answer goes back to that computer. Only that computer can build the card (the stored prompt, the screen reading and its own saved accounts are there), so the coordinator's supervisor asks it each pass (server/coordinator_remote_runtime.rs), and the card looks exactly like a local thread's. A computer without this endpoint answers nothing and keeps today's "answer it there".
+//! SEE-ALSO: coordinators/relay.rs (the cards and the relayed answer), server/coordinator_remote_runtime.rs (the read), coordinators/panel.rs (`build_remote_row`), session_chat_send/answer_http.rs (both ends of the answer), server/route_http/dispatch.rs (`drop_unrelayed_card_answer`), server/security_gates.rs (`relayed_card_refusal`).
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+use serde_json::{json, Map, Value};
+
+use super::records::SessionKey;
+use super::remote_threads::RemoteThreadKey;
+use super::state::{
+    classify_thread_session, thread_needs_user_approval, thread_wait_info, ThreadProgress,
+    ThreadState,
+};
+use crate::domain::{DomainRepository, DomainStateError};
+
+/// The worker's computer: a thread's card and wait, for the coordinator on the computer asking.
+pub const READ_REMOTE_THREAD_WAIT_ENDPOINT: &str = "/api/readRemoteThreadWait";
+/// `answerSessionChatPrompt`'s param naming the coordinator and card a user's pick on another
+/// computer answers: `{ coordinator: { projectId, sessionId }, coordinatorTitle, key, label }`.
+pub const PEER_RELAY_PARAM: &str = "peerRelay";
+
+/*
+CDXC:Security 2026-12-05 WHY:
+A relayed answer is the user's click; agents never answer a relayed card (CDXC:Coordinators 2026-11-05 in relay.rs). Another computer reaches this one only as a peer, which its agents use too through its relay, so `peerRelay` alone cannot say who clicked. The coordinator's gxserver sends it on its own call with this header; a relay (this version's or an older one's) passes on only authorization, request id, content type, protocol version and the user-send headers, so an agent there cannot add it, and without it the param is dropped (route_http/dispatch.rs `drop_unrelayed_card_answer`) and the answer is an ordinary peer answer, which a relayed card refuses.
+*/
+/// The header only the coordinator's gxserver sends with `peerRelay` ([`send_relayed_answer`]).
+pub const RELAYED_CARD_ANSWER_HEADER: &str = "x-ghostex-relayed-card-answer";
+
+/// How long after a read a thread here is still in this computer's screen-wait pass.
+const WATCH_MS: i64 = 30_000;
+/// How long after a read showed a card agents are refused its answers here.
+const PEER_LIVE_MS: i64 = 15_000;
+/// How long the coordinator's supervisor leaves a thread whose computer answered no read alone (an
+/// older Ghostex, or one that is not reachable right now).
+const UNSUPPORTED_PAUSE_MS: i64 = 60_000;
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn text(params: &Map<String, Value>, key: &str) -> String {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A thread here another computer's coordinator asked about: when, and the card it was shown.
+struct PeerWatch {
+    asked_ms: i64,
+    live_key: Option<String>,
+}
+
+fn peer_watches() -> &'static Mutex<HashMap<SessionKey, PeerWatch>> {
+    static WATCHES: OnceLock<Mutex<HashMap<SessionKey, PeerWatch>>> = OnceLock::new();
+    WATCHES.get_or_init(Default::default)
+}
+
+/// The threads here another computer's coordinator asked about lately: the screen-wait pass reads
+/// their screens as it reads this computer's own threads (server/coordinator_runtime.rs).
+pub fn watched_peer_threads() -> Vec<SessionKey> {
+    let now = now_ms();
+    let mut watches = peer_watches()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    watches.retain(|_, watch| now - watch.asked_ms < WATCH_MS);
+    watches.keys().cloned().collect()
+}
+
+/// Whether a thread here shows its card in another computer's coordinator's chat: agents are then
+/// refused its answers, as for a thread of a coordinator here (relay.rs `thread_card_waits_on_user`).
+pub(crate) fn peer_card_waits_on_user(project_id: &str, session_id: &str) -> bool {
+    let now = now_ms();
+    peer_watches()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|((project, session), watch)| {
+            session == session_id
+                && (project_id.is_empty() || project == project_id)
+                && watch.live_key.is_some()
+                && now - watch.asked_ms < PEER_LIVE_MS
+        })
+}
+
+/// Whether `session` here was started by the coordinator `coordinator` on the computer
+/// `server_id` (`start-thread --computer`, kept as launch_env.rs `REMOTE_COORDINATOR_THREAD_KEY`).
+pub(crate) fn started_by_peer_coordinator(
+    session: &Value,
+    server_id: &str,
+    coordinator: &SessionKey,
+) -> bool {
+    !server_id.is_empty()
+        && super::remote_coordinator_of_session(session).is_some_and(|started_by| {
+            started_by
+                == crate::ids::create_global_session_ref(server_id, &coordinator.0, &coordinator.1)
+        })
+}
+
+/// The card this computer would relay for `session` now, when it waits on one.
+pub(crate) fn peer_thread_card(session: &Value) -> Option<Value> {
+    let state = classify_thread_session(
+        Some(session),
+        ThreadProgress {
+            resolved: false,
+            has_run: true,
+        },
+        &crate::presentation::now_iso(),
+        false,
+    );
+    (state == ThreadState::Waiting)
+        .then(|| super::relay::relay_card(session))
+        .flatten()
+}
+
+/*
+CDXC:Coordinators 2026-12-05 WHY:
+Right after a relayed answer was applied here, the screen reading the card is built from could still be one taken before the thread redrew (the detector keeps a reading a few seconds), so the coordinator's chat showed the answered prompt again as a new card for two seconds, which then ended as "answered in the thread" in its Recent drawer. For `ANSWER_SETTLE_MS` after an answer from another computer, the read carries no card.
+*/
+/// How long after an answer from another computer a thread here shows that computer no card.
+const ANSWER_SETTLE_MS: i64 = 6_000;
+
+fn answered_threads() -> &'static Mutex<HashMap<SessionKey, i64>> {
+    static ANSWERED: OnceLock<Mutex<HashMap<SessionKey, i64>>> = OnceLock::new();
+    ANSWERED.get_or_init(Default::default)
+}
+
+/// An answer the user picked on another computer was applied to the thread `thread` here.
+pub(crate) fn note_peer_answer_applied(thread: &SessionKey) {
+    let now = now_ms();
+    let mut answered = answered_threads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    answered.retain(|_, at| now - *at < ANSWER_SETTLE_MS);
+    answered.insert(thread.clone(), now);
+}
+
+fn answered_lately(thread: &SessionKey) -> bool {
+    let now = now_ms();
+    answered_threads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(thread)
+        .is_some_and(|at| now - *at < ANSWER_SETTLE_MS)
+}
+
+/// `/api/readRemoteThreadWait`, from the coordinator's computer (`senderServerId`, set by gxserver
+/// from the peer's token): `{ state, wait, needsApproval, card }` for a thread its coordinator
+/// started here, read the way the coordinator's panel reads a thread on its own computer.
+pub fn read_remote_thread_wait(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let sender = text(params, super::SENDER_SERVER_ID_PARAM);
+    let thread = (text(params, "projectId"), text(params, "sessionId"));
+    let coordinator = (
+        text(params, "coordinatorProjectId"),
+        text(params, "coordinatorSessionId"),
+    );
+    let not_a_thread =
+        || DomainStateError::not_found("That session is not a thread of that coordinator.");
+    let session = repository
+        .get_session(&thread.0, &thread.1)?
+        .ok_or_else(not_a_thread)?;
+    if !started_by_peer_coordinator(&session, &sender, &coordinator) {
+        return Err(not_a_thread());
+    }
+    let state = classify_thread_session(
+        Some(&session),
+        ThreadProgress {
+            resolved: false,
+            has_run: true,
+        },
+        &crate::presentation::now_iso(),
+        false,
+    );
+    let wait = thread_wait_info(&session, state).map(|info| {
+        json!({
+            "kind": info.kind.as_str(),
+            "summary": info.summary,
+            "resetsAt": info.resets_at,
+            "autoRecover": info.auto_recover,
+            "needsUser": info.needs_user,
+        })
+    });
+    let card = (state == ThreadState::Waiting && !answered_lately(&thread))
+        .then(|| super::relay::relay_card(&session))
+        .flatten();
+    peer_watches()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(
+            thread,
+            PeerWatch {
+                asked_ms: now_ms(),
+                live_key: card
+                    .as_ref()
+                    .and_then(|card| card["key"].as_str())
+                    .map(str::to_string),
+            },
+        );
+    Ok(json!({
+        "state": state.as_str(),
+        "wait": wait,
+        "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(&session),
+        "card": card,
+    }))
+}
+
+/// What the supervisor last read of a thread on another computer
+/// ([`READ_REMOTE_THREAD_WAIT_ENDPOINT`]'s answer) and when; none when its computer answered no read.
+fn remote_reads() -> &'static Mutex<HashMap<RemoteThreadKey, (Value, i64)>> {
+    static READS: OnceLock<Mutex<HashMap<RemoteThreadKey, (Value, i64)>>> = OnceLock::new();
+    READS.get_or_init(Default::default)
+}
+
+/// Records the supervisor's read of the thread `key` (`None`: nothing to show from it).
+pub fn note_remote_thread_read(key: &RemoteThreadKey, read: Option<Value>) {
+    let mut reads = remote_reads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    match read {
+        Some(read) => {
+            reads.insert(key.clone(), (read, now_ms()));
+        }
+        None => {
+            reads.remove(key);
+        }
+    }
+}
+
+/*
+CDXC:Coordinators 2026-12-05 WHY:
+A read that fails once (the tunnel dropping for a few seconds, the other computer restarting) took the card off the coordinator's chat, which settled it as "answered in the thread", and the next read showed it again as a new card. The last read is kept while the thread's computer does not answer, for at most `HOLD_MS`; a click meanwhile says that computer could not be reached.
+*/
+/// How long the last read of a thread stays while its computer does not answer.
+const HOLD_MS: i64 = 10 * 60_000;
+
+/// Whether the thread `key` has a read to keep while its computer does not answer.
+pub fn hold_remote_thread_read(key: &RemoteThreadKey) -> bool {
+    remote_thread_read(key).is_some()
+}
+
+/// The supervisor's last read of the thread `key`, while it is not older than `HOLD_MS`.
+pub fn remote_thread_read(key: &RemoteThreadKey) -> Option<Value> {
+    let now = now_ms();
+    let mut reads = remote_reads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    reads.retain(|_, (_, at)| now - *at < HOLD_MS);
+    reads.get(key).map(|(read, _)| read.clone())
+}
+
+/// The card the thread `key` on another computer waits on, from the supervisor's last read.
+pub fn remote_thread_card(key: &RemoteThreadKey) -> Option<Value> {
+    remote_thread_read(key)
+        .and_then(|read| read.get("card").cloned())
+        .filter(Value::is_object)
+}
+
+fn unsupported() -> &'static Mutex<HashMap<RemoteThreadKey, i64>> {
+    static UNSUPPORTED: OnceLock<Mutex<HashMap<RemoteThreadKey, i64>>> = OnceLock::new();
+    UNSUPPORTED.get_or_init(Default::default)
+}
+
+/// Whether the supervisor leaves the thread `key` unread for now.
+pub fn remote_relay_paused(key: &RemoteThreadKey) -> bool {
+    unsupported()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(key)
+        .is_some_and(|until| now_ms() < *until)
+}
+
+/// The thread `key`'s computer answered no read (an older Ghostex, or a thread started before it
+/// kept its coordinator): it is left alone for a while and keeps today's "answer it there".
+pub fn pause_remote_relay(key: &RemoteThreadKey) {
+    let now = now_ms();
+    let mut paused = unsupported().lock().unwrap_or_else(PoisonError::into_inner);
+    paused.retain(|_, until| now < *until);
+    paused.insert(key.clone(), now + UNSUPPORTED_PAUSE_MS);
+}
+
+/// Gives a waiting thread's row on another computer what a local thread's row has: the wait its
+/// computer read (kind, summary, reset time, whether it needs the user) and its card, which
+/// `track_approvals` takes off the row. A question stays the coordinator's ("Sent you its
+/// question", panel.rs), and a computer that answered no read leaves the row as it was.
+pub fn decorate_remote_row(row: &mut Value, key: &RemoteThreadKey, unreachable: bool) {
+    // A thread whose computer stopped answering keeps the card it showed (`HOLD_MS`).
+    if unreachable {
+        if let Some(card) = remote_thread_card(key) {
+            row["relay"] = card;
+        }
+        return;
+    }
+    if row["state"] != "waiting" {
+        return;
+    }
+    let Some(read) = remote_thread_read(key) else {
+        return;
+    };
+    if read["state"] != "waiting" {
+        return;
+    }
+    if let Some(wait) = read.get("wait").filter(|wait| wait.is_object()) {
+        if wait["kind"] == "question" {
+            return;
+        }
+        row["waitKind"] = wait["kind"].clone();
+        if let Some(summary) = wait["summary"].as_str().filter(|text| !text.is_empty()) {
+            row["waitSummary"] = json!(summary);
+            row["detail"] = json!(summary);
+        }
+        if let Some(resets_at) = wait["resetsAt"].as_str() {
+            row["waitResetsAt"] = json!(resets_at);
+        }
+        if wait["autoRecover"] == true {
+            row["waitAutoRecover"] = json!(true);
+        }
+        row["waitNeedsUser"] = json!(wait["needsUser"] == true);
+    }
+    if read["needsApproval"] == true {
+        row["needsApproval"] = json!(true);
+    }
+    if let Some(card) = read.get("card").filter(|card| card.is_object()) {
+        row["relay"] = card.clone();
+    }
+}
+
+/// BLOCKING (one request to `computer`): the answer the user picked on a relayed card of the thread
+/// there, with `peerRelay` and [`RELAYED_CARD_ANSWER_HEADER`]. `Err` carries that computer's own
+/// words when it refused, or says it could not be reached.
+pub(crate) fn send_relayed_answer(
+    computer: &crate::connected_computers::ConnectedComputer,
+    params: Value,
+) -> Result<Value, String> {
+    let unreachable = || format!("{} could not be reached. Try again.", computer.name);
+    ghostex_paths::loopback_owner::check_url(&computer.base_url).map_err(|_| unreachable())?;
+    let body = json!({
+        "params": params,
+        "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
+    });
+    let response = crate::http_agent::answering_agent()
+        .post(format!("{}/api/answerSessionChatPrompt", computer.base_url))
+        .header("authorization", format!("Bearer {}", computer.token()))
+        .header("content-type", "application/json")
+        .header(
+            crate::constants::GXSERVER_PROTOCOL_HEADER,
+            crate::constants::GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .header(RELAYED_CARD_ANSWER_HEADER, "1")
+        .config()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .send(body.to_string())
+        .map_err(|_| unreachable())?;
+    let status = response.status();
+    // A refused token (the link dropped, or that computer's Agent access went off) or a failing
+    // server says nothing about the card: the user is told the computer could not be reached.
+    if matches!(status.as_u16(), 401 | 403) || status.is_server_error() {
+        return Err(unreachable());
+    }
+    let envelope: Value = crate::http_agent::read_json(response).map_err(|_| unreachable())?;
+    if status.is_success() {
+        return Ok(envelope.get("result").cloned().unwrap_or(Value::Null));
+    }
+    Err(envelope
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|message| !message.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(unreachable))
+}

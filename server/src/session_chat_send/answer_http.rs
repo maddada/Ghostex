@@ -197,6 +197,49 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
                 }
             }
         }
+        // The user's pick on this thread's card in a coordinator's chat on another computer, sent
+        // by that computer's gxserver (coordinators/remote_relay.rs); `peerRelay` reaches here only
+        // from a peer with the header only that gxserver sets (route_http/dispatch.rs).
+        Ok(params) if params.contains_key(crate::coordinators::PEER_RELAY_PARAM) => {
+            let Some(crate::security::Principal::Peer { server_id, .. }) = caller else {
+                return domain_error_response(
+                    endpoint_path,
+                    request_id,
+                    DomainStateError::bad_request(
+                        "A relayed answer names its coordinator and card.",
+                    ),
+                );
+            };
+            let peer_server = server_id.clone();
+            let worker_state = state.clone();
+            let begun = tokio::task::spawn_blocking(move || {
+                let db = open_gxserver_database(&worker_state.paths).map_err(|error| {
+                    DomainStateError {
+                        code: "internalError",
+                        message: format!("SQLite gxserver state error: {error}"),
+                    }
+                })?;
+                let repository =
+                    DomainRepository::new(&db, worker_state.metadata.server_id.as_str());
+                crate::coordinators::begin_peer_relayed_answer(&repository, &peer_server, &params)
+                    .unwrap_or_else(|| Err(DomainStateError::bad_request("No relayed answer.")))
+            })
+            .await;
+            match begun {
+                Ok(Ok(relayed)) => Some(relayed),
+                Ok(Err(error)) => return domain_error_response(endpoint_path, request_id, error),
+                Err(_) => {
+                    return domain_error_response(
+                        endpoint_path,
+                        request_id,
+                        DomainStateError {
+                            code: "internalError",
+                            message: "Could not check the relayed answer.".to_string(),
+                        },
+                    );
+                }
+            }
+        }
         _ => None,
     };
     // A relayed answer goes to the thread it was picked for, not to the coordinator's chat the
@@ -211,16 +254,76 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
         }
         body
     });
-    let response = answer_session_chat_prompt(
-        state,
-        caller,
-        endpoint_path,
-        request_id,
-        rerouted.as_ref().unwrap_or(body),
-    )
-    .await;
+    let response = match relayed
+        .as_ref()
+        .and_then(|relayed| Some((relayed, relayed.server_id.clone()?)))
+    {
+        // A thread on another computer: the answer goes to that computer, which checks the card
+        // is still the one shown and applies it through its own card's checks.
+        Some((relayed, server_id)) => {
+            let mut params = rerouted
+                .as_ref()
+                .and_then(|body| body.get("params"))
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            if let Some(params) = params.as_object_mut() {
+                params.remove("relayedFrom");
+                params.insert(
+                    crate::coordinators::PEER_RELAY_PARAM.to_string(),
+                    relayed.peer_relay(),
+                );
+            }
+            let sent = tokio::task::spawn_blocking(move || {
+                let Some(computer) = crate::connected_computers::find(&server_id)
+                    .filter(|computer| computer.agent_access)
+                else {
+                    return Err(
+                        "That thread's computer isn't connected. Try again once it is.".to_string(),
+                    );
+                };
+                crate::coordinators::send_relayed_answer(&computer, params)
+            })
+            .await
+            .unwrap_or_else(|_| Err("Could not send the answer.".to_string()));
+            match sent {
+                Ok(result) => routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(message) => domain_error_response(
+                    endpoint_path,
+                    request_id,
+                    DomainStateError {
+                        code: "invalidState",
+                        message,
+                    },
+                ),
+            }
+        }
+        None => {
+            answer_session_chat_prompt(
+                state,
+                caller,
+                endpoint_path,
+                request_id,
+                rerouted.as_ref().unwrap_or(body),
+            )
+            .await
+        }
+    };
     if let Some(relayed) = relayed {
         let applied = response.response.status().is_success();
+        if applied
+            && body
+                .pointer(&format!(
+                    "/params/{}",
+                    crate::coordinators::PEER_RELAY_PARAM
+                ))
+                .is_some()
+        {
+            crate::coordinators::note_peer_answer_applied(&relayed.thread);
+        }
         let worker_state = state.clone();
         let _ = tokio::task::spawn_blocking(move || {
             crate::coordinators::settle_answer(&worker_state, &relayed, applied)

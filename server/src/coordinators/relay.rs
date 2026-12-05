@@ -313,8 +313,17 @@ struct ThreadRelay {
     answered_here: HashMap<String, AnsweredHere>,
 }
 
-fn relays() -> &'static Mutex<HashMap<SessionKey, ThreadRelay>> {
-    static RELAYS: OnceLock<Mutex<HashMap<SessionKey, ThreadRelay>>> = OnceLock::new();
+/// A relayed thread: the computer it runs on (empty for this one, else its gxserver's id), its
+/// project and its session. A thread on another computer is relayed since 2026-12-05 (Q504,
+/// remote_relay.rs).
+type RelayKey = (String, String, String);
+
+fn local_key(thread: &SessionKey) -> RelayKey {
+    (String::new(), thread.0.clone(), thread.1.clone())
+}
+
+fn relays() -> &'static Mutex<HashMap<RelayKey, ThreadRelay>> {
+    static RELAYS: OnceLock<Mutex<HashMap<RelayKey, ThreadRelay>>> = OnceLock::new();
     RELAYS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -370,15 +379,19 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
     let mut open = Vec::new();
     let mut settled = Vec::new();
     for row in rows.iter_mut() {
-        // Threads on another computer are answered there.
-        if row["serverId"].as_str().is_some_and(|id| !id.is_empty()) {
-            continue;
-        }
         let Some(object) = row.as_object_mut() else {
             continue;
         };
         let current = object.remove("relay");
-        let thread: SessionKey = (
+        // A thread on another computer carries the card its computer read (remote_relay.rs), or
+        // none from a computer that answers no read, which keeps "answer it there".
+        let server_id = object
+            .get("serverId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let thread: RelayKey = (
+            server_id,
             object
                 .get("projectId")
                 .and_then(Value::as_str)
@@ -390,13 +403,17 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
                 .unwrap_or_default()
                 .to_string(),
         );
-        let identity = json!({
-            "projectId": thread.0,
-            "sessionId": thread.1,
+        let mut identity = json!({
+            "projectId": thread.1,
+            "sessionId": thread.2,
             "title": object.get("title").cloned().unwrap_or(Value::Null),
             "globalRef": object.get("globalRef").cloned().unwrap_or(Value::Null),
             "agent": object.get("agent").cloned().unwrap_or(Value::Null),
         });
+        if !thread.0.is_empty() {
+            identity["serverId"] = json!(thread.0);
+            identity["computer"] = object.get("computer").cloned().unwrap_or(Value::Null);
+        }
         let relay = relays.entry(thread.clone()).or_default();
         let current_key = current
             .as_ref()
@@ -445,7 +462,7 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
 }
 
 /// The thread's open card, when its key is `key`.
-fn live_card(thread: &SessionKey, key: &str) -> Option<Value> {
+fn live_card(thread: &RelayKey, key: &str) -> Option<Value> {
     relays()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -459,6 +476,9 @@ fn live_card(thread: &SessionKey, key: &str) -> Option<Value> {
 #[derive(Clone, Debug)]
 pub struct RelayedAnswer {
     pub thread: SessionKey,
+    /// The thread's computer when it runs on another one: the answer goes there
+    /// (answer_http.rs), which writes the thread's audit line.
+    pub server_id: Option<String>,
     pub coordinator: SessionKey,
     pub key: String,
     pub label: String,
@@ -472,6 +492,25 @@ pub struct RelayedAnswer {
 }
 
 impl RelayedAnswer {
+    fn relay_key(&self) -> RelayKey {
+        (
+            self.server_id.clone().unwrap_or_default(),
+            self.thread.0.clone(),
+            self.thread.1.clone(),
+        )
+    }
+
+    /// The `peerRelay` param that tells the thread's computer which card and coordinator this
+    /// answer is for (remote_relay.rs `PEER_RELAY_PARAM`).
+    pub fn peer_relay(&self) -> Value {
+        json!({
+            "coordinator": { "projectId": self.coordinator.0, "sessionId": self.coordinator.1 },
+            "coordinatorTitle": self.coordinator_title,
+            "key": self.key,
+            "label": self.label,
+        })
+    }
+
     /// An approval answer that names no card (an older coordinator chat's Deny named none) is
     /// given the tool, summary and call of the card it was clicked on: the relay's snapshot of
     /// that card, never the thread's newest stored card, which can already be the next request.
@@ -504,7 +543,7 @@ fn refused(message: &str) -> DomainStateError {
 
 /*
 CDXC:Coordinators 2026-11-06 FIX:
-User: clicking Allow on a thread's relayed Bash permission card in the Main Coordinator's chat showed "That session is not one of this coordinator's threads." for a thread `coordinator start-thread` had started (its record named that coordinator), and the prompt then timed out in the thread. Cause: the chat core put the thread's projectId/sessionId on the answer, but both chat hosts (desktop native_chat/state.rs `rpc`, the phone's chat/rust/host.ts `sendRpc`) stamp the chat's own session onto every call, so gxserver read the coordinator itself as the thread and found no thread record. Every relayed kind (Connectors card, permission prompt, folder trust) went the same way. The thread is now taken from the relayed answer itself: `relayedFrom.thread` (the chat core names it since this fix), or, from a client that does not, the thread of this coordinator whose open card has the answered key; the answer is then applied to that thread's session (answer_http.rs). Relays never reach threads on another computer (`track_approvals` skips them), so there is no remote case.
+User: clicking Allow on a thread's relayed Bash permission card in the Main Coordinator's chat showed "That session is not one of this coordinator's threads." for a thread `coordinator start-thread` had started (its record named that coordinator), and the prompt then timed out in the thread. Cause: the chat core put the thread's projectId/sessionId on the answer, but both chat hosts (desktop native_chat/state.rs `rpc`, the phone's chat/rust/host.ts `sendRpc`) stamp the chat's own session onto every call, so gxserver read the coordinator itself as the thread and found no thread record. Every relayed kind (Connectors card, permission prompt, folder trust) went the same way. The thread is now taken from the relayed answer itself: `relayedFrom.thread` (the chat core names it since this fix), or, from a client that does not, the thread of this coordinator whose open card has the answered key; the answer is then applied to that thread's session (answer_http.rs). Since 2026-12-05 the thread can be on another computer (remote_relay.rs): the chat core names only its project and session, so it is the relayed thread with those ids whose open card has the answered key (`relayedFrom.thread.serverId`, when a client sends it, names the computer).
 */
 /// The thread a relayed answer is for. The call's own session is the coordinator's chat whenever
 /// a chat host sent it (hosts stamp their session on every call), so the thread comes from
@@ -515,7 +554,7 @@ fn relayed_thread(
     from: &Value,
     coordinator: &SessionKey,
     key: &str,
-) -> Result<SessionKey, DomainStateError> {
+) -> Result<RelayKey, DomainStateError> {
     let named = |field: &str| {
         from["thread"][field]
             .as_str()
@@ -523,29 +562,53 @@ fn relayed_thread(
             .unwrap_or_default()
             .to_string()
     };
-    let named = (named("projectId"), named("sessionId"));
-    if !named.0.is_empty() && !named.1.is_empty() {
-        return Ok(named);
-    }
-    if called != coordinator {
-        return Ok(called.clone());
-    }
-    let carrying: Vec<SessionKey> = relays()
+    let named = (named("serverId"), named("projectId"), named("sessionId"));
+    let carrying: Vec<RelayKey> = relays()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
         .filter(|(_, relay)| relay.live.as_ref().is_some_and(|live| live.key == key))
         .map(|(thread, _)| thread.clone())
         .collect();
+    if !named.1.is_empty() && !named.2.is_empty() {
+        // A chat core names no computer (cores before 2026-12-05 never do): a thread on another
+        // computer is the one of those ids whose open card was clicked.
+        if named.0.is_empty() {
+            if let Some(remote) = carrying
+                .iter()
+                .find(|thread| !thread.0.is_empty() && thread.1 == named.1 && thread.2 == named.2)
+            {
+                return Ok(remote.clone());
+            }
+        }
+        return Ok(named);
+    }
+    if called != coordinator {
+        return Ok(local_key(called));
+    }
     for thread in carrying {
-        let record = super::records::read_thread(db, &thread.0, &thread.1)?;
-        if record.is_some_and(|record| record.coordinator_key() == *coordinator) {
+        if thread_of(db, &thread, coordinator)? {
             return Ok(thread);
         }
     }
     Err(refused(
         "That card changed before your answer arrived. Look at it again.",
     ))
+}
+
+/// Whether `thread` (on this computer or another) is a thread of `coordinator`.
+fn thread_of(
+    db: &rusqlite::Connection,
+    thread: &RelayKey,
+    coordinator: &SessionKey,
+) -> Result<bool, DomainStateError> {
+    Ok(if thread.0.is_empty() {
+        super::records::read_thread(db, &thread.1, &thread.2)?
+            .is_some_and(|record| record.coordinator_key() == *coordinator)
+    } else {
+        super::read_remote_thread(db, thread)?
+            .is_some_and(|record| record.coordinator_key() == *coordinator)
+    })
 }
 
 /// `answerSessionChatPrompt` with `relayedFrom`: the answer is for a coordinator's thread, picked
@@ -585,14 +648,13 @@ pub fn begin_relayed_answer(
             ));
         }
         let non_final = NON_FINAL_KINDS.contains(&kind);
-        let thread = &relayed_thread(db, thread, from, &coordinator, &key)?;
-        let record = super::records::read_thread(db, &thread.0, &thread.1)?;
-        if record.is_none_or(|record| record.coordinator_key() != coordinator) {
+        let relay_key = relayed_thread(db, thread, from, &coordinator, &key)?;
+        if !thread_of(db, &relay_key, &coordinator)? {
             return Err(refused(
                 "That session is not one of this coordinator's threads.",
             ));
         }
-        let Some(card) = live_card(thread, &key) else {
+        let Some(card) = live_card(&relay_key, &key) else {
             return Err(refused(
                 "That card changed before your answer arrived. Look at it again.",
             ));
@@ -628,7 +690,8 @@ pub fn begin_relayed_answer(
                 _ => None,
             });
         let answer = RelayedAnswer {
-            thread: thread.clone(),
+            thread: (relay_key.1.clone(), relay_key.2.clone()),
+            server_id: (!relay_key.0.is_empty()).then(|| relay_key.0.clone()),
             coordinator,
             key: key.clone(),
             label: label.clone(),
@@ -643,7 +706,7 @@ pub fn begin_relayed_answer(
         relays()
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .entry(thread.clone())
+            .entry(relay_key)
             .or_default()
             .answered_here
             .insert(
@@ -656,6 +719,103 @@ pub fn begin_relayed_answer(
                 },
             );
         Ok(answer)
+    })())
+}
+
+/// `answerSessionChatPrompt` with `peerRelay`, from the computer of the coordinator whose chat
+/// shows this thread's card (`peer_server`, from its token; remote_relay.rs): the answer the user
+/// picked there. `None` when the answer is no such one. Checks that the coordinator it names on
+/// that computer started this thread, that the card it was picked on is still the one this
+/// computer would relay, and that the answer is one a card sends. The thread's audit line names
+/// that coordinator once [`settle_answer`] says it was applied. Blocking.
+pub fn begin_peer_relayed_answer(
+    repository: &crate::domain::DomainRepository<'_>,
+    peer_server: &str,
+    params: &Map<String, Value>,
+) -> Option<Result<RelayedAnswer, DomainStateError>> {
+    let peer = params.get(super::PEER_RELAY_PARAM)?;
+    Some((|| {
+        let text = |value: &Value, key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let field = |key: &str| {
+            params
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let thread = (field("projectId"), field("sessionId"));
+        let coordinator = (
+            text(&peer["coordinator"], "projectId"),
+            text(&peer["coordinator"], "sessionId"),
+        );
+        let key = text(peer, "key");
+        let kind = params
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !RELAYED_KINDS.contains(&kind) {
+            return Err(DomainStateError::bad_request(
+                "This card can't send that answer.",
+            ));
+        }
+        let session = repository
+            .get_session(&thread.0, &thread.1)?
+            .filter(|session| {
+                super::started_by_peer_coordinator(session, peer_server, &coordinator)
+            })
+            .ok_or_else(|| refused("That session is not one of this coordinator's threads."))?;
+        let Some(card) = super::peer_thread_card(&session)
+            .filter(|card| card["key"].as_str() == Some(key.as_str()))
+        else {
+            return Err(refused(
+                "That card changed before your answer arrived. Look at it again.",
+            ));
+        };
+        let label = Some(text(peer, "label"))
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| "Answered".to_string())
+            .chars()
+            .take(120)
+            .collect::<String>();
+        let coordinator_title = Some(text(peer, "coordinatorTitle"))
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| "its coordinator".to_string())
+            .chars()
+            .take(120)
+            .collect::<String>();
+        let clicked_approval = card
+            .get("prompt")
+            .map(Value::to_string)
+            .as_deref()
+            .and_then(parse_stored_session_chat_prompt)
+            .and_then(|prompt| match prompt {
+                SessionChatInteractivePrompt::Approval {
+                    tool,
+                    summary,
+                    tool_use_id,
+                    ..
+                } => Some((tool, summary, tool_use_id)),
+                _ => None,
+            });
+        Ok(RelayedAnswer {
+            thread,
+            server_id: None,
+            coordinator,
+            key,
+            label,
+            coordinator_title,
+            question: card_question(&card),
+            clicked_approval,
+            non_final: NON_FINAL_KINDS.contains(&kind),
+        })
     })())
 }
 
@@ -675,8 +835,15 @@ pub fn refuse_agent_answer(
     if !RELAYED_KINDS.contains(&kind) {
         return None;
     }
-    let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
-    relays.get(thread)?.live.as_ref()?;
+    let live = relays()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&local_key(thread))
+        .is_some_and(|relay| relay.live.is_some())
+        || super::peer_card_waits_on_user(&thread.0, &thread.1);
+    if !live {
+        return None;
+    }
     Some(refused(
         "Only the user can answer this thread's approval: it is waiting on its card in the coordinator's chat. Tell the user it is there; never answer it for them.",
     ))
@@ -698,11 +865,13 @@ pub fn thread_card_waits_on_user(project_id: &str, session_id: &str) -> bool {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .any(|((project, session), relay)| {
-            session == session_id
+        .any(|((server, project, session), relay)| {
+            server.is_empty()
+                && session == session_id
                 && (project_id.is_empty() || project == project_id)
                 && relay.live.is_some()
         })
+        || super::peer_card_waits_on_user(project_id, session_id)
 }
 
 /// What the card asked, in a line, for the thread's audit line.
@@ -749,7 +918,7 @@ pub(crate) fn settle_answer(
     if let Some(relay) = relays()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .get_mut(&answer.thread)
+        .get_mut(&answer.relay_key())
     {
         if !applied {
             relay.answered_here.remove(&answer.key);
@@ -758,11 +927,18 @@ pub(crate) fn settle_answer(
                 answered.applied = true;
                 answered.at_ms = now_ms();
             }
-            // The card ended while the answer was pending: it becomes answered here now.
+            // The card ended while the answer was pending: it becomes answered here now. A card
+            // still open ends answered here by itself (`ended`); an earlier card with the same key
+            // (the same command asked again, or one a dropped read ended) is not this answer's.
+            let still_open = relay
+                .live
+                .as_ref()
+                .is_some_and(|live| live.key == answer.key);
             if let Some((_, card)) = relay
                 .settled
                 .iter_mut()
                 .rev()
+                .filter(|_| !still_open)
                 .find(|(_, card)| card["key"] == answer.key.as_str())
             {
                 if let Some(answered) = relay.answered_here.remove(&answer.key) {
@@ -777,6 +953,10 @@ pub(crate) fn settle_answer(
 }
 
 fn record_applied(state: &crate::server::AppState, answer: &RelayedAnswer) {
+    // A thread on another computer: that computer wrote its audit line when it applied the answer.
+    if answer.server_id.is_some() {
+        return;
+    }
     record_audit(
         &state.paths,
         &answer.thread,
@@ -949,7 +1129,7 @@ mod tests {
         relays()
             .lock()
             .unwrap()
-            .get_mut(&("P1".to_string(), "G-track-1".to_string()))
+            .get_mut(&local_key(&("P1".to_string(), "G-track-1".to_string())))
             .unwrap()
             .answered_here
             .insert(
@@ -1034,7 +1214,7 @@ mod tests {
         relays()
             .lock()
             .unwrap()
-            .get_mut(&thread)
+            .get_mut(&local_key(&thread))
             .unwrap()
             .answered_here
             .clear();

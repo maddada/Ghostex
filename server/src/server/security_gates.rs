@@ -616,6 +616,15 @@ fn relayed_card_refusal(
             if params.contains_key("relayedFrom") {
                 return Some(RELAYED_CARD_ONLY_YOU);
             }
+            // The user's pick on this thread's card in a coordinator's chat on another computer,
+            // which that computer's gxserver sends (route_http/dispatch.rs keeps `peerRelay` only
+            // with its header); the thread's own card checks follow (relay.rs
+            // `begin_peer_relayed_answer`).
+            if matches!(caller, Principal::Peer { .. })
+                && params.contains_key(crate::coordinators::PEER_RELAY_PARAM)
+            {
+                return None;
+            }
             let kind = text(params, "kind").unwrap_or_default();
             (crate::coordinators::is_relayed_answer_kind(kind)
                 && crate::coordinators::thread_card_waits_on_user(project_id, session_id))
