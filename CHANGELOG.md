@@ -10,6 +10,7 @@
 - **Usage counts Antigravity too:** Cost and Tokens show Antigravity's cost and tokens next to Claude and Codex, on the computer and the phone, read from the files Antigravity keeps on each computer.
 - **Switching a Native chat to another account works in one click:** the switch no longer fails with "The new account isn't ready yet" while the agent is already busy on the new account.
 - **The "running low" card goes away as soon as a coordinator moves to another account,** or updates when one of its threads still uses the old one.
+- **The "running low" card no longer offers an account that is already out on your model:** an account whose last usage reading shows your model's limit full is named as full, and an account whose usage couldn't be read because its sign-in was renewing reads again as soon as it renews.
 
 ### 💬 Chat
 
