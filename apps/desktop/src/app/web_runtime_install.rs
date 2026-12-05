@@ -429,7 +429,10 @@ impl GhostexGpuiApp {
         self.republish_updates_for_web_runtime(cx);
         // The Plugins status measures the installed component on disk, so it is only rebuilt
         // while something that shows it (Settings) is open.
-        if self.app_modal_window.is_some() || self.native_app_modal.is_some() {
+        if self.app_modal_window.is_some()
+            || self.native_app_modal.is_some()
+            || self.settings_window.is_some()
+        {
             self.refresh_gpui_plugins_modal(cx);
         }
         self.refresh_web_runtime_modal_prompt(cx);

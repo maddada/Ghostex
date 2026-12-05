@@ -47,6 +47,10 @@
 - **The repo count moved into the project's tooltip:** a project that spans several repos no longer shows "12 repos" after its name in the Project sidebar; hover its name to see it.
 - **No more "Git: not a repository" for a project made of several repos:** its tooltip leaves that line out, since the repo count already says what it is.
 
+### ⚙️ Settings
+
+- **Settings is a window you can move:** drag it by its top edge anywhere, onto another screen too, and it opens where you left it next time. It stays open while you click in Ghostex, switch apps or open other dialogs, and closes only with its × or Escape.
+
 ### 🔄 Sync
 
 - **Pick a primary computer for your settings:** in Settings > Sync, Use settings from picks one computer whose settings your other computers and phones use, for everything that syncs. The pick holds everywhere, settings that follow it show "From" and its name, a change made on another computer changes it on the primary too, and while it is offline the others keep what they got. Settings that belong to one computer, like the glass picture and zoom, stay on each computer.
