@@ -3,15 +3,16 @@
 //! CDXC:NativeApprovals 2026-11-29 DECISION:
 //! User, on the page comparing Native chats with another open source agent GUI (pick 4, "Requests Claude itself flags (reads outside the project, dangerous removals)"): "do what [the other agent GUI] does. Autopilot can approve those anyways." That GUI runs Full access as Claude's own bypass mode and treats whatever Claude still sends it there as something bypass refused: a dangerous removal is refused without asking, anything else (an ask rule of the user's, another safety check) is asked; below Full access it asks on everything Claude sends, reads outside the project included. Ghostex keeps Claude in its default mode and decides here, so it reads why Claude asked from the request itself. Supersedes the rule that a read was never asked and that Full permissions approved everything: before this, a Native chat approved `rm -rf ~` at Full permissions and read any file on the computer at every level without a card. The cards are ordinary approval cards, so Autopilot settles them like any other.
 //! WHY the request's own fields: Claude Code 2.1.332 was run against a stand-in API in each permission mode and every request written down. Bypass mode still sends its host exactly the requests carrying `classifier_approvable: false` (a safety check a person must pass: `rm -rf ~`, `rm -rf .`, also inside `cd x && …` and `sh -c`) or a matched ask rule (`decision_reason_type: "rule"`, or `matched_ask_rule` when the rule sits inside a compound command). It runs a read or write outside the project (`workingDir`) and a write to `.git/config`, `.claude/settings.json` or `~/.bashrc` (`safetyCheck` with `classifier_approvable: true`) without asking, where accept-edits mode asks on all three.
-//! CDXC:NativeApprovals 2026-11-30 WHY (security review of PR #880): three things the fields alone got wrong at Full permissions. A removal with an ask rule on any command of the same line arrives with the warning and the rule together, so the removal is tested first and refused whatever rule matched. A removal behind `cd` with an ask rule on `rm` arrives with no warning at all, so Ghostex also reads the command itself (acp/claude_removal.rs) and refuses a removal of a whole home, system or project folder. And a bare compound command may hide an ask rule that bypass mode would have asked about, so Ghostex asks Claude which ask rules are in force (`get_settings`) and, with a shell ask rule, shows a card for each bare compound; people without ask rules see no change.
+//! CDXC:NativeApprovals 2026-11-30 WHY (security review of PR #880): three things the fields alone got wrong at Full permissions. A removal with an ask rule on any command of the same line arrives with the warning and the rule together, so the removal is tested first and refused whatever rule matched. A removal behind `cd` with an ask rule on `rm` arrives with no warning at all, so Ghostex also reads the command itself (acp/claude_removal.rs) and refuses a removal of a whole home, system or project folder. And a bare compound command may hide an ask rule that bypass mode would have asked about, so Ghostex asks Claude which ask rules are in force (`get_settings`) and checks each part of a bare compound against the shell ones itself (acp/claude_ask_rules.rs, since 2026-12-05; before, every bare compound got a card while any shell ask rule was in force); people without ask rules see no change.
 //! WHY not Claude's own bypass mode for Full permissions, which would make the set of asked requests exact: bypass can only be entered by a Claude launched with `--allow-dangerously-skip-permissions` (measured: `set_permission_mode` fails otherwise), Claude refuses that as root, an administrator can switch it off, and a chat raised to Full permissions later would need a restart. Each of those falls back to this file's reading of a default-mode request, so that reading has to be safe on its own first; and even in bypass mode the bare compound carries no warning, so the refusal would still need Ghostex's own look at the command. Running Full permissions as bypass stays a separate change.
-//! SEE-ALSO: server/src/acp/driver_claude.rs (the `can_use_tool` reader, `refresh_claude_ask_rules`), server/src/acp/claude_removal.rs (Ghostex's own reading of a removal), server/src/acp/claude_add_dirs.rs (the folders Claude does not flag), server/src/acp/approval.rs `evaluate_permission` (the levels' own rules), server/src/server/autopilot_answers.rs (Autopilot's answers).
+//! SEE-ALSO: server/src/acp/driver_claude.rs (the `can_use_tool` reader, `refresh_claude_ask_rules`), server/src/acp/claude_ask_rules.rs (which ask rule a command's parts match), server/src/acp/claude_removal.rs (Ghostex's own reading of a removal), server/src/acp/claude_add_dirs.rs (the folders Claude does not flag), server/src/acp/approval.rs `evaluate_permission` (the levels' own rules), server/src/server/autopilot_answers.rs (Autopilot's answers).
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use super::approval::{resolve_path_with_symlinks, AcpApprovalLevel};
+use super::claude_ask_rules::AskRuleCheck;
 
 /// The longest reason text a card's note carries.
 const NOTE_REASON_MAX_CHARS: usize = 400;
@@ -54,6 +55,8 @@ pub(super) struct ClaudeAsk {
     reason: String,
     classifier_approvable: Option<bool>,
     matched_ask_rule: bool,
+    /// The rule `matched_ask_rule` names, when Claude sends it as text.
+    matched_rule_text: Option<String>,
     requires_user_interaction: bool,
 }
 
@@ -73,6 +76,11 @@ impl ClaudeAsk {
             ),
             classifier_approvable: req.get("classifier_approvable").and_then(Value::as_bool),
             matched_ask_rule: req.get("matched_ask_rule").is_some_and(|v| !v.is_null()),
+            matched_rule_text: req
+                .get("matched_ask_rule")
+                .and_then(Value::as_str)
+                .map(plain_text)
+                .filter(|s| !s.is_empty()),
             requires_user_interaction: req
                 .get("requires_user_interaction")
                 .and_then(Value::as_bool)
@@ -130,9 +138,9 @@ impl ClaudeAsk {
 pub(super) struct ShellFacts {
     /// Ghostex's own reading of the command for removals (acp/claude_removal.rs).
     pub(super) removal: super::claude_removal::RemovalScan,
-    /// Whether a Claude ask rule for shell commands is in force, as Claude's `get_settings`
-    /// said; `None` when it did not answer.
-    pub(super) ask_rules: Option<bool>,
+    /// What the Claude ask rules for shell commands in force, as Claude's `get_settings` said,
+    /// make of each part of the command (acp/claude_ask_rules.rs); `None` when it did not answer.
+    pub(super) ask_rules: Option<AskRuleCheck>,
 }
 
 /// Claude Code's warnings for a removal its safety check stops (2.1.332: "Dangerous rm operation
@@ -244,25 +252,33 @@ pub(super) fn decide(
             };
         }
     }
+    let rule = named_ask_rule(ask, shell);
     if flag.survives_bypass() || native_bypass {
         return ClaudeAskDecision::Ask {
-            note: note(flag, ask, full_access || native_bypass, own_removal),
+            note: note(flag, ask, full_access || native_bypass, own_removal, rule),
         };
     }
     if full_access {
         // A bare compound command may hide one of the user's ask rules, which Claude's bypass
-        // mode would have asked about. Ghostex cannot see which, so with a shell ask rule in
-        // force it asks about each; when Claude did not say what rules there are, about those
-        // that remove files.
+        // mode would have asked about. Ghostex checks each part against the shell ask rules in
+        // force (claude_ask_rules.rs) and asks when one matches or a part cannot be read; when
+        // Claude did not say what rules there are, it asks about those that remove files.
         if let Some(shell) = shell.filter(|_| ask.is_bare_compound()) {
-            let note = match shell.ask_rules {
-                Some(true) => Some("Full permissions didn't approve this automatically because one of your Claude ask rules may match a part of this command."),
-                None if shell.removal.names_removal => Some("Full permissions didn't approve this automatically because it removes files inside a longer command, and Claude did not say whether one of your ask rules matches it."),
-                _ => None,
+            let why = match &shell.ask_rules {
+                Some(AskRuleCheck::Matches { rule, part }) => Some(format!(
+                    "{}.",
+                    ask_rule_words((rule.as_str(), Some(part.as_str())), "it")
+                )),
+                Some(AskRuleCheck::Unsure { part, why }) => Some(format!(
+                    "Ghostex could not tell whether your Claude ask rules match \"{part}\": {why}."
+                )),
+                Some(AskRuleCheck::NoMatch) => None,
+                None if shell.removal.names_removal => Some("it removes files inside a longer command, and Claude did not say whether one of your ask rules matches it.".to_string()),
+                None => None,
             };
-            if let Some(note) = note {
+            if let Some(why) = why {
                 return ClaudeAskDecision::Ask {
-                    note: Some(note.to_string()),
+                    note: Some(format!("{}{why}", super::CLAUDE_FULL_PERMISSIONS_NOTE)),
                 };
             }
         }
@@ -279,7 +295,7 @@ pub(super) fn decide(
             ClaudeAskDecision::Approve
         } else {
             ClaudeAskDecision::Ask {
-                note: note(flag, ask, false, None),
+                note: note(flag, ask, false, None, rule),
             }
         };
     }
@@ -287,7 +303,36 @@ pub(super) fn decide(
         return ClaudeAskDecision::Approve;
     }
     ClaudeAskDecision::Ask {
-        note: note(flag, ask, false, own_removal),
+        note: note(flag, ask, false, own_removal, rule),
+    }
+}
+
+/// The ask rule a card names, and the part of the command it matches when Ghostex found it:
+/// the rule Claude names first, else the first one Ghostex's own reading matched.
+fn named_ask_rule<'a>(
+    ask: &'a ClaudeAsk,
+    shell: Option<&'a ShellFacts>,
+) -> Option<(&'a str, Option<&'a str>)> {
+    let found = match shell.and_then(|shell| shell.ask_rules.as_ref()) {
+        Some(AskRuleCheck::Matches { rule, part }) => Some((rule.as_str(), part.as_str())),
+        _ => None,
+    };
+    match (ask.matched_rule_text.as_deref(), found) {
+        (Some(named), Some((rule, part))) if named == rule => Some((rule, Some(part))),
+        (Some(named), _) => Some((named, None)),
+        (None, Some((rule, part))) => Some((rule, Some(part))),
+        (None, None) => None,
+    }
+}
+
+/// "your Claude ask rule Bash(git push:*) matches "git push origin main"", or `fallback` for
+/// what it matches when the part is not known.
+fn ask_rule_words(rule: (&str, Option<&str>), fallback: &str) -> String {
+    let (rule, part) = rule;
+    let rule = cut(&plain_text(rule));
+    match part {
+        Some(part) => format!("your Claude ask rule {rule} matches \"{part}\""),
+        None => format!("your Claude ask rule {rule} matches {fallback}"),
     }
 }
 
@@ -299,6 +344,7 @@ fn note(
     ask: &ClaudeAsk,
     full_access: bool,
     own_removal: Option<&str>,
+    rule: Option<(&str, Option<&str>)>,
 ) -> Option<String> {
     let safety = || {
         if ask.reason.is_empty() {
@@ -329,7 +375,10 @@ fn note(
         let why = match flag {
             ClaudeFlag::None => "Claude asks about it in every mode.".to_string(),
             ClaudeFlag::OutsideFolders => super::CLAUDE_FULL_OUTSIDE_FOLDER.to_string(),
-            ClaudeFlag::AskRule => "one of your Claude ask rules matches it.".to_string(),
+            ClaudeFlag::AskRule => match rule {
+                Some(rule) => format!("{}.", ask_rule_words(rule, "it")),
+                None => "one of your Claude ask rules matches it.".to_string(),
+            },
             ClaudeFlag::PersonOnly => "it needs your own answer.".to_string(),
             ClaudeFlag::SensitiveFile | ClaudeFlag::SafetyCheck | ClaudeFlag::DangerousRemoval => {
                 let detail = safety();
@@ -345,9 +394,10 @@ fn note(
     match flag {
         ClaudeFlag::None => None,
         ClaudeFlag::OutsideFolders => Some(super::CLAUDE_OUTSIDE_FOLDER_NOTE.to_string()),
-        ClaudeFlag::AskRule => {
-            Some("Claude asked because one of your Claude ask rules matches this.".to_string())
-        }
+        ClaudeFlag::AskRule => Some(match rule {
+            Some(rule) => format!("Claude asked because {}.", ask_rule_words(rule, "this")),
+            None => "Claude asked because one of your Claude ask rules matches this.".to_string(),
+        }),
         ClaudeFlag::PersonOnly => {
             Some("Claude asked because this needs your own answer.".to_string())
         }

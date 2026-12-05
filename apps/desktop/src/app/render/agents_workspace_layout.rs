@@ -416,7 +416,17 @@ impl GhostexGpuiApp {
                 self.render_agents_terminal_search_bar(leaf, cx),
                 |this, surface| this.child(surface),
             )
-            .child(self.render_terminal_body_slot(leaf, cx))
+            // A rail on the pane's right reaches into it with its grab strip; the body keeps that
+            // room free so the strip never covers the scrollbar at the body's right edge.
+            .child(self.render_terminal_body_slot(
+                leaf,
+                if rail_edges.right {
+                    RESIZE_RAIL_GRAB_ONE_SIDED_REACH
+                } else {
+                    0.0
+                },
+                cx,
+            ))
             // The agent action bar is a normal sibling *below* the body, the
             // same way the search bar is one above it, so the terminal never
             // renders under it.

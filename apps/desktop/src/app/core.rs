@@ -383,6 +383,9 @@ pub struct GhostexGpuiApp {
     /// The Agents Hub the rail's takeover draws in the sessions column, made the first time it shows
     /// (agents_hub_modal_lifecycle.rs `agents_hub_takeover_view`).
     pub(crate) agents_hub_takeover: Option<Entity<crate::app::window::GpuiAgentsHubModalWindow>>,
+    /// Usage while the rail's Usage takeover is on, made the first time it shows
+    /// (app/window/usage_window/ `usage_takeover_view`).
+    pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The picker's scroll position, so a long list is reachable in a short panel.
@@ -618,7 +621,12 @@ pub struct GhostexGpuiApp {
     /// entry means the state is unknown (report lost or page never loaded) and
     /// unknown must never read as "empty" to a pass that destroys pages.
     pub(crate) session_chat_composer_empty_reports: HashMap<TerminalSessionId, bool>,
-    pub(crate) pending_session_chat_composer_insert: HashMap<TerminalSessionId, String>,
+    /// Text waiting for a chat box that cannot take it yet (`hold_for_session_chat_composer`).
+    ///
+    /// CDXC:Drafts 2026-12-05 WHY:
+    /// Keyed by the chat's computer, project and session, never its `TerminalSessionId`: that number restarts in every project, and text can arrive after a project switch (a launch draft gxserver hands over while the user moves to another project), so a number key put it into the other project's chat with the same number. Being keyed this way it also needs no parking with its project.
+    pub(crate) pending_session_chat_composer_insert:
+        HashMap<GpuiWorkspaceTerminalSessionKey, String>,
     /// Keystrokes typed right after switching to a chat while its view was still mounting,
     /// drained in order into the composer once it exists.
     pub(crate) pending_session_chat_typed_keys: HashMap<
@@ -679,6 +687,9 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_primary_agent_launcher_id: Option<String>,
     /// The open native GPUI app modal, if any; see app/native_app_modal_lifecycle.rs.
     pub(crate) native_app_modal: Option<NativeAppModal>,
+    /// The Settings window, in a slot of its own: opening another modal never closes it
+    /// (CDXC:Settings 2026-12-05 in app/window/settings_modal/shell.rs).
+    pub(crate) settings_window: Option<NativeAppModal>,
     /// Ghostex pages put aside, still running, oldest first; see app/visual_page_hidden.rs.
     pub(crate) hidden_visual_pages: Vec<crate::app::visual_page_hidden::HiddenVisualPage>,
     /// The native Automate view, created the first time the view panel shows Automate; see app/native_automate/.
@@ -826,6 +837,8 @@ pub struct GhostexGpuiApp {
     /// The one outstanding keyboard handoff; see keyboard_owner.rs.
     /// Session and command creation, wake, and chat launch paths become type-ready through it: the request waits until the terminal surface or chat composer actually exists, then focuses it once.
     pub(crate) pending_keyboard_handoff: Option<PendingKeyboardHandoff>,
+    /// When the last keyboard handoff was asked for: the focus log reports how long a switched-to chat took to take the keyboard, and how keys typed in that window were routed.
+    pub(crate) keyboard_handoff_requested_at: Option<std::time::Instant>,
     /// True while the pending handoff is the one a closing modal asked for, which yields to a text field the user focused in the meantime.
     pub(crate) pending_keyboard_handoff_returns_from_modal: bool,
     /// The composited terminal the keyboard router currently treats as owner, with the native root it was claimed on, so a terminal that stops rendering can be released.
@@ -897,9 +910,6 @@ pub struct GhostexGpuiApp {
         HashMap<&'static str, component_store::ComponentStoreProgressPhase>,
     pub(crate) plugin_settings_action_errors: HashMap<&'static str, String>,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    pub(crate) cef_component_window:
-        Option<WindowHandle<cef_component_window::GpuiCefComponentWindow>>,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     pub(crate) cef_component_install_generation: u64,
     /*
     CDXC:AppModal 2026-08-18:
@@ -925,6 +935,10 @@ pub struct GhostexGpuiApp {
     pub(crate) app_notices: crate::app::notice_modal_host::AppNotices,
     /// The 11.0.1 security notice was asked for this run (gx_store/security_notice.rs).
     pub(crate) security_upgrade_notice_checked: bool,
+    /// The Linux Easy Connect helper notice was asked for this run, and whether its Reconnect
+    /// opened Connect a device over it (easy_connect_helper_notice_lifecycle.rs).
+    pub(crate) easy_connect_helper_notice:
+        crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
     /// The open security notice's Easy Connect computer pairings, by Settings > Remote id.
@@ -1035,6 +1049,11 @@ pub struct GhostexGpuiApp {
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
     /// The sessions in windows of their own; see app/session_popup/.
     pub(crate) session_popups: crate::app::session_popup::SessionPopups,
+    /// The side panel in a window of its own; see app/side_panel_window/.
+    pub(crate) side_panel_windows: crate::app::side_panel_window::SidePanelWindows,
+    /// Set when this app is a popped-out side panel's own, drawing only that panel
+    /// (app/side_panel_window/instance.rs).
+    pub(crate) side_panel_instance: Option<crate::app::side_panel_window::SidePanelInstance>,
     /// The Beads view (the side panel's view that was the Kanban); see app/native_beads/.
     pub(crate) native_beads: Option<gpui::Entity<crate::app::native_beads::BeadsView>>,
     pub(crate) floating_reveal: crate::app::floating_reveal::model::FloatingRevealState,

@@ -150,7 +150,7 @@ impl NativeChatView {
         }
         let script = self.workflow_script(id, card, hairline, p, cx);
         shape
-            .shell(div(), p)
+            .boxed_shell(div(), p)
             .id(SharedString::from(format!("workflow:{id}")))
             .role(gpui::Role::Group)
             .aria_label(format!("{}: {}", text(card, "heading"), text(card, "name")))

@@ -104,11 +104,16 @@ pub(crate) fn refresh_gpui_visual_settings(
     );
     // A file that saved no outline colour takes the catalog's (the default dark look's accent
     // since 2026-11-21), not a copy of an older default.
-    let outline_default = ghostex_settings_catalog::default_value("workspaceActivePaneBorderColor")
+    // The shown setup's own colour (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs).
+    let outline_key = ghostex_settings_catalog::setups::setup_key(
+        "workspaceActivePaneBorderColor",
+        CHROME_LIGHT_APPEARANCE.load(Ordering::Relaxed),
+    );
+    let outline_default = ghostex_settings_catalog::default_value(outline_key)
         .and_then(ghostex_settings_catalog::J::as_str)
         .map(|hex| serde_json::Value::String(hex.to_string()));
     ACTIVE_PANE_OUTLINE_RGB.store(
-        gpui_settings_hex_rgb(object.get("workspaceActivePaneBorderColor"))
+        gpui_settings_hex_rgb(object.get(outline_key))
             .or_else(|| gpui_settings_hex_rgb(outline_default.as_ref()))
             .unwrap_or(0x3b82f6),
         Ordering::Relaxed,
@@ -199,6 +204,7 @@ pub(crate) fn refresh_gpui_visual_settings(
     refresh_window_layout(object);
     crate::app::sidebar_rail::note_sidebar_layout(object);
     crate::app::window::round_close_button::refresh_close_button_side(object);
+    crate::app::window::native_modal_kit::refresh_scrollbars_setting(object);
     crate::app::panel_motion::refresh_panel_motion_speed(object);
 }
 

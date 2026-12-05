@@ -16,6 +16,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::ElementExt as _;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
 
 use super::actions::NativeSidebarAction;
@@ -57,6 +58,7 @@ pub(crate) fn native_home(
         group_id: view.group_id.clone(),
         machine_id: view.machine_id.clone(),
         machine_label: view.machine_label.clone(),
+        machine_short_label: view.machine_short_label.clone(),
         chief: view.chief.as_ref().map(native_chief),
     }
 }
@@ -359,8 +361,15 @@ impl GhostexGpuiApp {
         let scale = appearance.scale;
         let command = chief_command("open", &home.machine_id);
         // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): under the Ghostex AI header each computer's
-        // row reads the computer's name, this one before its first open too.
-        let label = home.machine_label.clone();
+        // row reads the computer's name, this one before its first open too. Its short name
+        // (CDXC:RemoteMachines 2026-12-05 in gx-core computer_short_names.rs), the full name on hover.
+        let label = home.machine_short_label.clone();
+        let tooltip = format!(
+            "{} on {}",
+            super::chief_row_view::CHIEF_NAME,
+            home.machine_label
+        );
+        let tooltip_span = self.native_sidebar_tooltip_span(scale);
         let machine_icon = self
             .sidebar_machine_icon_asset(&home.machine_id)
             .unwrap_or("titlebar/device-desktop.svg");
@@ -390,18 +399,35 @@ impl GhostexGpuiApp {
                 ))
                 .child(
                     div()
+                        .id(format!(
+                            "native-sidebar-chief-placeholder-title-{}",
+                            home.machine_id
+                        ))
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .font_weight(gpui::FontWeight::LIGHT)
-                        .child(label),
+                        .child(label.clone())
+                        .managed_discrete_tooltip_with_placement(
+                            tooltip_span.placement(),
+                            appearance.tooltip_delay,
+                            move |window, cx| {
+                                super::tooltips::sidebar_tooltip(
+                                    tooltip.clone(),
+                                    tooltip_span,
+                                    scale,
+                                    window,
+                                    cx,
+                                )
+                            },
+                        ),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
                         .text_size(px(12.0 * scale))
                         .text_color(appearance.muted)
-                        .child("Start here"),
+                        .child(ghostex_i18n::tr("Start here")),
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     cx.stop_propagation();

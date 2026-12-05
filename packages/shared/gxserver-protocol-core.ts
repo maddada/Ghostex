@@ -143,8 +143,8 @@ export type GxserverEndpointPath =
   | '/api/machineIntegrations'
   /**
    * The built-in extension switches gxserver obeys on its own computer (Main Hub, GBots, CLIProxyAPI)
-   * (server/src/machine_extensions.rs), for Settings > Extensions with that computer picked; only
-   * the owner's own apps may flip them.
+   * (server/src/machine_extensions.rs), for Settings > Extensions with that computer picked and
+   * `ghostex extensions builtin`; only the owner's own apps and terminal may flip them.
    */
   | '/api/machineExtensions'
   /**
@@ -242,6 +242,7 @@ export type GxserverEndpointPath =
   | '/api/readSessionChatSent'
   | '/api/readSessionChatSkills'
   | '/api/readSessionChatFiles'
+  | '/api/readSessionChatPullRequests'
   | '/api/sendSessionChatMessage'
   | '/api/saveSessionChatImage'
   | '/api/saveSessionChatAttachment'
@@ -287,6 +288,7 @@ export type GxserverEndpointPath =
   | '/api/listProjectWorktrees'
   | '/api/createProjectWorktree'
   | '/api/openProjectWorktree'
+  | '/api/projectFile'
   | '/api/mergeWorktreeIntoMain'
   | '/api/checkoutProjectNewBranch'
   | '/api/removeProject'

@@ -381,7 +381,9 @@ impl ExtensionsTab {
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(p.muted))
-                .child("No projects or spaces in the sidebar yet.")
+                .child(ghostex_i18n::tr(
+                    "No projects or spaces in the sidebar yet.",
+                ))
                 .into_any_element()
         } else {
             self.render_multi_select(
@@ -835,7 +837,7 @@ impl ExtensionsTab {
                                 })
                             });
                         }))
-                        .child("Clear"),
+                        .child(ghostex_i18n::tr("Clear")),
                 )
             })
             .into_any_element();

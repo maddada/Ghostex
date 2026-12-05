@@ -59,7 +59,7 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .truncate()
                     .font_weight(gpui::FontWeight::LIGHT)
-                    .child("Automations"),
+                    .child(ghostex_i18n::tr("Automations")),
             )
             .when(runs_today > 0, |row| {
                 row.child(

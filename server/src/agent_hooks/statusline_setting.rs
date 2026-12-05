@@ -113,7 +113,13 @@ pub(crate) fn apply(hook_paths: &HookPaths, on: bool) -> Vec<String> {
             changed.push(path_string(&settings));
         }
     }
-    for hooks_path in provider_hook_paths("cursor", hook_paths) {
+    // Cursor CLI is no longer offered (agents/retired.rs): its status line is never registered
+    // again, only removed when this setting is off; cursor_retired.rs takes it out once no Cursor
+    // session runs.
+    for hooks_path in provider_hook_paths("cursor", hook_paths)
+        .into_iter()
+        .filter(|_| !on)
+    {
         if let Some(path) = update_cursor_config(&hooks_path, hook_paths, on, portable) {
             changed.push(path_string(&path));
         }

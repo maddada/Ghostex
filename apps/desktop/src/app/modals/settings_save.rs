@@ -286,6 +286,20 @@ impl GhostexGpuiApp {
         if self.is_lead_window() {
             self.ghostex_capture_settings_changed(settings_snapshot, cx);
         }
+        // Scrollbars redraws every window, cached chat and Beads views included. Back on System,
+        // the computer's answer is read again: it was not followed while Always or While scrolling.
+        {
+            use crate::app::window::native_modal_kit::{
+                ScrollbarsChoice, refresh_scrollbars_setting, scrollbars_choice,
+            };
+            let was_system = scrollbars_choice() == ScrollbarsChoice::System;
+            if refresh_scrollbars_setting(settings_snapshot.object()) {
+                cx.refresh_windows();
+            }
+            if !was_system && scrollbars_choice() == ScrollbarsChoice::System {
+                crate::app::scrollbar_system::refresh_system_scrollbars(cx);
+            }
+        }
         refresh_gpui_visual_settings(settings_snapshot);
         crate::app::view_retention::apply_view_retention_after_settings_change(
             settings_snapshot,

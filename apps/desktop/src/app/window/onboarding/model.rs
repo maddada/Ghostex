@@ -10,15 +10,19 @@ pub(crate) const INSTALL_GUIDE_URL: &str =
 
 /// CDXC:Onboarding 2026-11-24 DECISION:
 /// Primary auto-detected CLIs on Step 1 of the streamlined 3-step Day-0 onboarding: top 4 active
-/// agents (Claude Code, Codex CLI, Antigravity CLI, OpenCode) plus Cursor Agent and Grok Build.
-pub(crate) const PRIMARY_AGENTS: [(&str, &str); 6] = [
+/// agents (Claude Code, Codex CLI, Antigravity CLI, OpenCode) plus Grok Build. Cursor Agent left the
+/// list on 2026-12-03: Cursor CLI is no longer offered for new chats (server/src/agents/retired.rs).
+pub(crate) const PRIMARY_AGENTS: [(&str, &str); 5] = [
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("antigravity", "Antigravity"),
     ("opencode", "OpenCode"),
-    ("cursor", "Cursor Agent"),
     ("grok", "Grok Build"),
 ];
+
+/// Cursor CLI, which onboarding no longer lists or offers as the default agent: it is no longer
+/// offered for new chats (server/src/agents/retired.rs).
+const RETIRED_AGENT_ID: &str = "cursor";
 
 /// The workspace views the Workspace panel toggles, each `<view>ViewTabHidden` in settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -130,6 +134,9 @@ pub(crate) fn detected_agents_from_hook_status(
     rows.iter()
         .filter_map(|row| {
             let agent_id = row.get("agentId").and_then(Value::as_str)?.to_string();
+            if agent_id == RETIRED_AGENT_ID {
+                return None;
+            }
             let detail = row
                 .get("detail")
                 .and_then(Value::as_str)
@@ -1302,15 +1309,18 @@ mod tests {
         let payload = serde_json::json!({ "agents": [
             { "agentId": "claude", "cliInstalled": true, "hookInstalled": false, "status": "notRequired",
               "paths": [format!("{home}/.claude/settings.json")] },
-            { "agentId": "cursor", "cliInstalled": true, "hookInstalled": false, "status": "missing",
-              "paths": [format!("{home}/.cursor/hooks.json")] },
+            { "agentId": "grok", "cliInstalled": true, "hookInstalled": false, "status": "missing",
+              "paths": [format!("{home}/.grok/hooks/ghostex-session.json")] },
         ]});
         let agents = detected_agents_from_hook_status(&payload, &[]);
         let claude = &agents[0];
         assert!(claude.built_in && claude.hooks_installed);
-        let cursor = &agents[1];
-        assert!(!cursor.built_in && !cursor.hooks_installed);
-        assert_eq!(cursor.helper_file.as_deref(), Some("~/.cursor/hooks.json"));
+        let grok = &agents[1];
+        assert!(!grok.built_in && !grok.hooks_installed);
+        assert_eq!(
+            grok.helper_file.as_deref(),
+            Some("~/.grok/hooks/ghostex-session.json")
+        );
         assert_eq!(home_relative("/etc/hooks.json"), "/etc/hooks.json");
     }
 

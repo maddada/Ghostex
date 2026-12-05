@@ -583,6 +583,10 @@ pub fn apply_authoritative(
     restore_blocking: bool,
     context: &crate::state::ChatContext,
 ) {
+    // Only a live frame or read restores blocking state; the saved copies never do.
+    if restore_blocking {
+        crate::extras::saved_copy::confirmed(state);
+    }
     // A detail-mode history prefix survives a re-read of the same epoch when the window still
     // overlaps it; otherwise the prefix is dropped and the cursor restarts.
     let overlap = result

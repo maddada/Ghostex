@@ -58,10 +58,19 @@ pub(crate) fn normalize_session_input(
         "completionRules".to_string(),
         Value::Object(normalize_object(input.get("completionRules"))),
     );
-    session.insert(
-        "createdAt".to_string(),
-        Value::String(timestamp.to_string()),
-    );
+    // CDXC:Sessions 2026-12-03 DECISION: User accepted (options page Q5882, Undo for Close) that
+    // Undo brings a closed chat back "the way Reopen Closed Session does (same conversation, same
+    // place in the list)". A restore makes a new row, and the list puts a chat created in the last
+    // minutes first and otherwise orders by creation time, so a restored row (one that names the
+    // session it came from) keeps the closed row's `createdAt` (previous_session_restore.rs);
+    // every other new row is created now.
+    let created_at = read_optional_text(input.get("createdAt"))
+        .filter(|created| {
+            input.get("restoredFromSessionId").is_some()
+                && crate::session_status::parse_iso_ms(created).is_some()
+        })
+        .unwrap_or_else(|| timestamp.to_string());
+    session.insert("createdAt".to_string(), Value::String(created_at));
     insert_optional_string(&mut session, "cwd", read_optional_text(input.get("cwd")));
     session.insert(
         "globalRef".to_string(),

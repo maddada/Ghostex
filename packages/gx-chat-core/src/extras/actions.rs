@@ -100,6 +100,19 @@ pub fn handle_with_ids(
             crate::extras::coordinator_board::insert_reference(&action.params)
         }
         ActionKind::ToggleAutopilot => crate::extras::autopilot::toggle(state, next_request_id()),
+        // A relayed card's "Leave it" names its thread (`autopilot_card::relayed_line`).
+        ActionKind::LeaveAutopilotCard if !text(action, "sessionId").is_empty() => {
+            crate::extras::autopilot_card::leave_relayed(
+                state,
+                text(action, "projectId"),
+                text(action, "sessionId"),
+                text(action, "key"),
+                next_request_id(),
+            )
+        }
+        ActionKind::LeaveAutopilotCard => {
+            crate::extras::autopilot_card::leave(state, next_request_id())
+        }
         ActionKind::DismissCoordinatorQuality => crate::extras::coordinator_quality::dismiss(state),
         ActionKind::SetCollabGuest => crate::extras::collab::set_guest(state, action),
         ActionKind::ResolveCollabMessage => {
@@ -365,7 +378,7 @@ pub fn handle_with_ids(
         }
 
         ActionKind::AnswerRelayedApproval => {
-            crate::extras::relayed_approvals::answer(state, action, next_request_id())
+            crate::extras::relayed_approvals::answer(state, action, context, next_request_id())
                 .into_iter()
                 .collect()
         }

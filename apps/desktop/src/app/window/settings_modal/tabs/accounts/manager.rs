@@ -519,7 +519,7 @@ impl AccountsTab {
                     .line_height(px(22.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.foreground))
-                    .child("Add account"),
+                    .child(ghostex_i18n::tr("Add account")),
             )
             .children(body)
             .into_any_element()

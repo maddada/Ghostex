@@ -1,4 +1,4 @@
-//! The model and effort Ghostex starts Claude, Codex and Cursor sessions on.
+//! The model and effort Ghostex starts Claude, Codex, Cursor, OpenCode and the other pinned agents' sessions on.
 //!
 //! CDXC:AgentProviders 2026-10-07 DECISION:
 //! User: the chat's model pill must show the model at once, because "if we don't have the model name showing and show a skeleton, the user will be afraid to hit Enter". Ghostex pins `--model`/`--effort` at create, resume and wake: "we pin based on what the user last selected basically u know? (unless he picks a model just for a session then we don't save that one). Also for cursor u can do last used I think they dont have selecting model for 1 session only." When the agent's own settings file changes outside Ghostex, the next launch is not pinned and the agent's own report becomes the new default. The pin is launch evidence the agent obeys, so the pill names the model the agent runs; nothing is guessed from settings files (CDXC:AgentScreenDetection 2026-10-04), whose values are only compared to see that they changed.
@@ -239,6 +239,7 @@ pub(crate) fn pin_family(family: &str) -> Option<&'static str> {
         "pi" => Some("pi"),
         "omp" => Some("omp"),
         "hermes" | "hermes-agent" => Some("hermes-agent"),
+        "opencode" => Some("opencode"),
         _ => None,
     }
 }
@@ -260,6 +261,56 @@ fn read_explicit_model_from_map(settings: &Map<String, Value>, family: &str) -> 
                 && launchable_model(family, value)
         })
         .map(str::to_string)
+}
+
+/// Settings key for per-agent explicit default efforts (`{ "<family>": "<effort>" }`), used only
+/// with that agent's explicit default model. Settings > Agents offers it for OpenCode.
+pub(crate) const AGENT_DEFAULT_EFFORTS_SETTING_KEY: &str = "agentDefaultEfforts";
+
+fn read_explicit_effort_from_map(settings: &Map<String, Value>, family: &str) -> Option<String> {
+    let map = settings
+        .get(AGENT_DEFAULT_EFFORTS_SETTING_KEY)
+        .and_then(Value::as_object)?;
+    let canonical = ghostex_gx_chat_core::menus::catalog::canonical_model_family(family);
+    map.get(canonical)
+        .or_else(|| map.get(family))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// Explicit per-agent default effort set in Settings > Agents (`agentDefaultEfforts.<family>`).
+fn explicit_settings_default_effort(
+    family: &str,
+    settings: Option<&Map<String, Value>>,
+) -> Option<String> {
+    if let Some(found) = settings.and_then(|map| read_explicit_effort_from_map(map, family)) {
+        return Some(found);
+    }
+    if cfg!(test) {
+        return None;
+    }
+    let paths = crate::paths::get_gxserver_paths(None);
+    crate::shared_settings_file::read_shared_settings(&paths)
+        .as_ref()
+        .and_then(Value::as_object)
+        .and_then(|map| read_explicit_effort_from_map(map, family))
+}
+
+/// Whether the catalog row of a model lists `effort` among its levels.
+fn model_offers_effort(entry: Option<&Value>, effort: &str) -> bool {
+    entry
+        .and_then(|row| row.get("efforts"))
+        .and_then(Value::as_array)
+        .is_some_and(|efforts| {
+            efforts.iter().any(|level| {
+                level
+                    .as_str()
+                    .or_else(|| level.get("value").and_then(Value::as_str))
+                    .is_some_and(|value| value.eq_ignore_ascii_case(effort))
+            })
+        })
 }
 
 /// Explicit per-agent default model set in Settings > Agents (`agentDefaultModels.<family>`).
@@ -291,9 +342,11 @@ pub(crate) fn explicit_settings_default_model(
 ///   4. Otherwise `None` (never forces a hard-coded fallback at launch; `resolve_acp_model`
 ///      uses Composer 2.5 only if `cursor-agent` also reports no concrete model).
 /// - For other families:
-///   1. Explicit per-agent Settings > Agents choice (`agentDefaultModels.<family>`)
+///   1. Explicit per-agent Settings > Agents choice (`agentDefaultModels.<family>`), with its
+///      `agentDefaultEfforts.<family>` when that model has the level, else the model's own level
 ///   2. Remembered "last used" choice picked in a chat (`launch_default(family)`)
-///   3. Concrete default from the agent's live model list (`preferred_default_model`).
+///   3. Concrete default from the agent's live model list (`preferred_default_model`), except
+///      OpenCode, whose own default is that model already, so its launch is left alone.
 pub(crate) fn resolve_launch_default(
     family: &str,
     settings: Option<&Map<String, Value>>,
@@ -313,10 +366,15 @@ pub(crate) fn resolve_launch_default(
             .and_then(|row| row.get("label").and_then(Value::as_str))
             .filter(|l| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_label(l))
             .map(str::to_string);
-        let effort = entry
-            .as_ref()
-            .and_then(|row| row.get("defaultEffort").and_then(Value::as_str))
-            .map(|e| e.to_ascii_lowercase())
+        let explicit_effort = explicit_settings_default_effort(family, settings)
+            .filter(|effort| model_offers_effort(entry.as_ref(), effort));
+        let effort = explicit_effort
+            .or_else(|| {
+                entry
+                    .as_ref()
+                    .and_then(|row| row.get("defaultEffort").and_then(Value::as_str))
+                    .map(|e| e.to_ascii_lowercase())
+            })
             .or_else(|| {
                 crate::agent_model_catalog::catalog_agent(family).and_then(|a| {
                     a.get("defaultEffort")
@@ -338,7 +396,7 @@ pub(crate) fn resolve_launch_default(
     }
     // Cursor's `--model` flag rewrites `~/.cursor/cli-config.json` and rejects non-CLI names
     // (CDXC:AgentProviders 2026-11-05), so never force a hard-coded fallback at launch.
-    if family == "cursor" {
+    if matches!(family, "cursor" | "opencode") {
         return None;
     }
     // Wait until pins are initialized in production so unit tests that don't seed pins keep their
@@ -414,16 +472,68 @@ pub(crate) fn session_choice(
         .and_then(|(selection, _)| live_pin(&selection.model, &selection.effort));
     match (statusline, reading) {
         (Some(mut newer), reading) => {
-            if newer.effort.is_none() {
-                newer.effort = reading
-                    .filter(|reading| reading.pin.model == newer.model)
-                    .and_then(|reading| reading.pin.effort);
+            let same_model = reading
+                .filter(|reading| reading.pin.model == newer.model)
+                .map(|reading| reading.pin);
+            if newer.effort.is_none() || keeps_ultracode(family, same_model.as_ref()) {
+                if let Some(remembered) = same_model {
+                    newer.effort = remembered.effort;
+                    newer.effort_label = remembered.effort_label;
+                }
             }
             Some(newer)
         }
         (None, reading) => reading.map(|reading| reading.pin),
     }
     .filter(|pin| launchable_model(family, &pin.model))
+}
+
+/// Whether a Claude conversation remembered on Ultracode stays on it although its newer statusline
+/// names a rail level.
+///
+/// CDXC:AgentProviders 2026-12-04 WHY:
+/// GitHub #1149: Claude sessions on Ultracode came back on xHigh after the app was updated. Claude's statusline JSON names only the rail level under the Ultracode switch (the 2026-09-29 WHY on `claude_ultracode_on` in session_chat_options/detection.rs), and Claude writes it on every repaint, so it was always newer than the remembered Ultracode and replaced it with that level. The next resume or wake was launched with `--effort xhigh`, which also turns the switch off (claude_launch_ultracode.rs), so the session lost Ultracode, and a coordinator's pickers, which list Low to XHigh plus the level the session is on, no longer offered it. The statusline cannot say the switch went off (`/effort high` leaves it on), so only an input box on screen that shows the switch off (`claude_ultracode` `Some(false)`, also under a custom statusLine that prints no effort) or a chat pick move a conversation off Ultracode. A screen with no input box (asleep, a dialog, an approval, a turn running) proves nothing, so the live readings recorded in `observe_detection` keep Ultracode through it too ([`with_ultracode_kept`]).
+fn keeps_ultracode(family: &str, remembered: Option<&ModelPin>) -> bool {
+    family == "claude"
+        && remembered.and_then(|pin| pin.effort.as_deref()) == Some(CLAUDE_ULTRACODE_EFFORT)
+}
+
+/// The effort the chat calls Ultracode, which Claude's statusline never names.
+const CLAUDE_ULTRACODE_EFFORT: &str = "ultracode";
+
+/// A live reading of a Claude conversation remembered on Ultracode keeps Ultracode unless the input
+/// box shows the switch off (`switch == Some(false)`). With no input box on screen (asleep, a
+/// dialog, an approval, a turn running) the effort comes from the statusline or a footer alone,
+/// neither of which can name Ultracode, so it proves nothing (the WHY on [`keeps_ultracode`]).
+fn with_ultracode_kept(
+    agent: Option<&str>,
+    project_id: &str,
+    session_id: &str,
+    mut pin: ModelPin,
+    switch: Option<bool>,
+) -> ModelPin {
+    let Some(family) = agent.map(str::trim).and_then(pin_family) else {
+        return pin;
+    };
+    if family != "claude" || switch == Some(false) {
+        return pin;
+    }
+    let key = session_key(project_id, session_id);
+    let remembered = store().lock().ok().and_then(|store| {
+        store
+            .file
+            .sessions
+            .get(&key)
+            .filter(|reading| reading.pin.model == pin.model)
+            .map(|reading| reading.pin.clone())
+    });
+    if let Some(remembered) =
+        remembered.filter(|remembered| keeps_ultracode(family, Some(remembered)))
+    {
+        pin.effort = remembered.effort;
+        pin.effort_label = remembered.effort_label;
+    }
+    pin
 }
 
 /// A pick applied in the chat is this conversation's choice at once, so a session slept before
@@ -584,11 +694,16 @@ pub(crate) fn observe_detection(
     if !detected.attempted {
         return;
     }
-    let Some(pin) = detected
-        .options
-        .as_ref()
-        .and_then(|options| live_pin(&options.selection.model, &options.selection.effort))
-    else {
+    let Some(pin) = detected.options.as_ref().and_then(|options| {
+        let pin = live_pin(&options.selection.model, &options.selection.effort)?;
+        Some(with_ultracode_kept(
+            agent,
+            project_id,
+            session_id,
+            pin,
+            options.selection.claude_ultracode,
+        ))
+    }) else {
         return;
     };
     if let Some(agent) = agent.map(str::trim).filter(|agent| !agent.is_empty()) {
@@ -1091,6 +1206,16 @@ fn settings_snapshot(family: &str) -> Value {
                 .cloned()
                 .unwrap_or(Value::Null);
             json!({ "model": model, "parameters": parameters })
+        }
+        // OpenCode's own default (`model` in its global config, plus a separate `variant` some
+        // configs keep); Ghostex never writes it (CDXC:AgentProviders 2026-12-05 in
+        // session_chat_opencode/controls.rs), so a change here was made in OpenCode.
+        "opencode" => {
+            let config = crate::session_chat_opencode::global_config_path()
+                .and_then(|path| fs::read_to_string(path).ok())
+                .and_then(|text| crate::session_chat_opencode::read_config(&text).ok())
+                .unwrap_or(Value::Null);
+            json!({ "model": config.get("model"), "variant": config.get("variant") })
         }
         _ => Value::Null,
     }

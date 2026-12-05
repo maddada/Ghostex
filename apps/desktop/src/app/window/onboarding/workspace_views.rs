@@ -30,14 +30,14 @@ const DIFF_LINES: [(&str, &str); 11] = [
 const KANBAN_CARDS: [(&str, &str); 4] = [
     ("Label the yearly toggle", "codex"),
     ("Fix the flaky refresh test", "claude"),
-    ("Move tokens to CSS variables", "cursor"),
+    ("Move tokens to CSS variables", "grok"),
     ("Write release notes", "claude"),
 ];
 
 const AUTOMATIONS: [(&str, &str, &str); 3] = [
     ("Nightly dependency bump", "Every night at 02:00", "codex"),
     ("Weekly issue triage", "Mondays at 09:00", "claude"),
-    ("Release notes", "Once, Friday at 17:00", "cursor"),
+    ("Release notes", "Once, Friday at 17:00", "grok"),
 ];
 
 fn demo_chat(agent: &str) -> &'static [(&'static str, &'static str)] {
@@ -56,7 +56,7 @@ fn demo_chat(agent: &str) -> &'static [(&'static str, &'static str)] {
                 "Looks good. One nit: the yearly toggle has no label.",
             ),
         ],
-        "cursor" => &[("bot", "Ready when you are.")],
+        "grok" => &[("bot", "Ready when you are.")],
         _ => &[("bot", "Copilot and OpenCode are ready in this project.")],
     }
 }
@@ -243,13 +243,13 @@ impl GpuiOnboardingWindow {
                                             .justify_center()
                                             .text_size(s.px(8.0))
                                             .font_weight(FontWeight(700.0))
-                                            .child("A"),
+                                            .child(ghostex_i18n::tr("A")),
                                     )
-                                    .child("Acme"),
+                                    .child(ghostex_i18n::tr("Acme")),
                             )
-                            .child("Product")
-                            .child("Docs")
-                            .child("Pricing")
+                            .child(ghostex_i18n::tr("Product"))
+                            .child(ghostex_i18n::tr("Docs"))
+                            .child(ghostex_i18n::tr("Pricing"))
                             .child(
                                 div()
                                     .py(s.px(4.0))
@@ -257,7 +257,7 @@ impl GpuiOnboardingWindow {
                                     .rounded(s.px(6.0))
                                     .border_1()
                                     .border_color(white(0.1))
-                                    .child("Sign in"),
+                                    .child(ghostex_i18n::tr("Sign in")),
                             ),
                     )
                     .child(
@@ -266,7 +266,7 @@ impl GpuiOnboardingWindow {
                             .child(heading_line(if clicked { "You're in." } else { "Build faster" }))
                             .child(heading_line(if clicked { "Welcome to Acme." } else { "with AI agents." })),
                     )
-                    .child(sans(s, 15.0, 400.0, hex(0xb3bac7)).mt(s.px(10.0)).child("From idea to production, together."))
+                    .child(sans(s, 15.0, 400.0, hex(0xb3bac7)).mt(s.px(10.0)).child(ghostex_i18n::tr("From idea to production, together.")))
                     .child({
                         // `.site-btn:hover { filter: brightness(1.15) }`, with no transition.
                         let bright = if interact::hovered("ws-site-button") { 1.15 } else { 1.0 };
@@ -293,7 +293,7 @@ impl GpuiOnboardingWindow {
                                 .text_size(s.px(12.5))
                                 .text_color(brightness(hex(0xeef1f7), bright))
                                 .cursor_pointer()
-                                .child("Get started")
+                                .child(ghostex_i18n::tr("Get started"))
                                 .child(icon(s, "arrowR", 13.0, 1.6, brightness(hex(0xeef1f7), bright)))
                                 .children(cursor),
                             "ws-site-button",
@@ -388,7 +388,7 @@ impl GpuiOnboardingWindow {
             .flex_col()
             .child(
                 pane_header(s)
-                    .child(sans(s, 15.0, 500.0, hex(0xeef1f7)).flex_1().child("Project plan"))
+                    .child(sans(s, 15.0, 500.0, hex(0xeef1f7)).flex_1().child(ghostex_i18n::tr("Project plan")))
                     .child({
                         // `.edit-chip { transition: all 0.2s }`.
                         let key = "ws-docs-edit";
@@ -430,9 +430,9 @@ impl GpuiOnboardingWindow {
                                 .bg(bg)
                                 .map(|this| {
                                     if saved {
-                                        this.child(icon(s, "check", 12.0, 1.6, color)).child("Saved")
+                                        this.child(icon(s, "check", 12.0, 1.6, color)).child(ghostex_i18n::tr("Saved"))
                                     } else {
-                                        this.child("Editing...")
+                                        this.child(ghostex_i18n::tr("Editing..."))
                                     }
                                 }),
                             key,
@@ -454,9 +454,9 @@ impl GpuiOnboardingWindow {
                         sans(s, 13.0, 400.0, hex(0xaab2c1))
                             .line_height(s.px(13.0 * 1.5))
                             .max_w(s.px(520.0))
-                            .child("An overview of the architecture, key components, and next steps for the agent-driven application."),
+                            .child(ghostex_i18n::tr("An overview of the architecture, key components, and next steps for the agent-driven application.")),
                     )
-                    .child(sans(s, 13.5, 500.0, hex(0xeef1f7)).mt(s.px(20.0)).child("System diagram"))
+                    .child(sans(s, 13.5, 500.0, hex(0xeef1f7)).mt(s.px(20.0)).child(ghostex_i18n::tr("System diagram")))
                     .child(
                         div()
                             .flex()
@@ -470,7 +470,7 @@ impl GpuiOnboardingWindow {
                                     .justify_center()
                                     .gap(s.px(4.0))
                                     .child(icon(s, "users", 16.0, 1.6, hex(0xd6dbe5)))
-                                    .child("User"),
+                                    .child(ghostex_i18n::tr("User")),
                             )
                             .child(line())
                             .child(
@@ -485,7 +485,7 @@ impl GpuiOnboardingWindow {
                                     .shadow(vec![shadow(rgba(140, 100, 255, 0.2), 0.0, 0.0, 14.0, 0.0, s)])
                                     .text_size(s.px(13.5))
                                     .font_weight(FontWeight(500.0))
-                                    .child("Agent"),
+                                    .child(ghostex_i18n::tr("Agent")),
                             )
                             .child(line())
                             .child(
@@ -504,7 +504,7 @@ impl GpuiOnboardingWindow {
                                     })),
                             ),
                     )
-                    .child(sans(s, 13.5, 500.0, hex(0xeef1f7)).mt(s.px(20.0)).child("Next steps"))
+                    .child(sans(s, 13.5, 500.0, hex(0xeef1f7)).mt(s.px(20.0)).child(ghostex_i18n::tr("Next steps")))
                     .child(
                         div()
                             .mt(s.px(10.0))
@@ -604,7 +604,9 @@ impl GpuiOnboardingWindow {
                                     .bg(white(0.05))
                                     .child("refresh.ts"),
                             )
-                            .child(mono(s, 12.0, 400.0, hex(0xe3b341)).child("M")),
+                            .child(
+                                mono(s, 12.0, 400.0, hex(0xe3b341)).child(ghostex_i18n::tr("M")),
+                            ),
                     )
                     .child(
                         div()
@@ -804,7 +806,7 @@ impl GpuiOnboardingWindow {
                     .child(
                         sans(s, 15.0, 500.0, hex(0xeef1f7))
                             .flex_1()
-                            .child("Automations"),
+                            .child(ghostex_i18n::tr("Automations")),
                     )
                     .child(
                         mono(s, 11.5, 400.0, hex(0x6d93ff))
@@ -888,7 +890,7 @@ impl GpuiOnboardingWindow {
                         .border_color(white(0.18))
                         .cursor_pointer()
                         .child(icon(s, "plus", 14.0, 1.6, hex(0xc9d0dc)))
-                        .child("New automation"),
+                        .child(ghostex_i18n::tr("New automation")),
                     "ws-new-automation",
                     interact::Ring::new(8.0, 1.0),
                     interact::Keys::EnterSpace,

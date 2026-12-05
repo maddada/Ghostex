@@ -30,6 +30,7 @@
 mod card;
 mod checks;
 mod go_back;
+mod release_notes;
 
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
@@ -304,7 +305,7 @@ impl UpdatesTab {
                             .line_height(px(20.8))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("Updates"),
+                            .child(ghostex_i18n::tr("Updates")),
                     )
                     .child(
                         h_flex()
@@ -327,7 +328,7 @@ impl UpdatesTab {
                                                 cx,
                                             );
                                         }))
-                                        .child("Check now"),
+                                        .child(ghostex_i18n::tr("Check now")),
                                 )
                             }),
                     ),
@@ -882,6 +883,9 @@ impl Render for UpdatesTab {
         }
         if let Some(section) = self.not_installed(&p, &shown, cx) {
             blocks.push(PageBlock::section("notInstalled", section));
+        }
+        if let Some(section) = self.release_notes_section(&p, cx) {
+            blocks.push(PageBlock::section("releaseNotes", section));
         }
         // How often this computer checks (only its own page: the settings are this computer's).
         if shown_id == THIS_COMPUTER

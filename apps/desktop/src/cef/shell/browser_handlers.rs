@@ -193,13 +193,25 @@ wrap_download_image_callback! {
             _http_status_code: c_int,
             image: Option<&mut cef::Image>,
         ) {
-            let Some(png) = image.and_then(|image| image.as_png(1.0, 1, None, None)) else {
+            /*
+            CDXC:ContextMenus 2026-12-05 WHY:
+            Copy image never put anything on the clipboard (user, in a Live page window: "click on copy image that doesn't work tried a lot and always fails"). CEF's C API refuses `get_as_png` when its pixel width and height outputs are missing and returns nothing, so asking with `None` for them made every downloaded picture look unreadable, and the copy then gave up without a word. The outputs are passed now, and a picture that cannot be had says so where "Copied!" would show.
+            */
+            let (mut pixel_width, mut pixel_height) = (0, 0);
+            let png = image.and_then(|image| {
+                image.as_png(1.0, 1, Some(&mut pixel_width), Some(&mut pixel_height))
+            });
+            let bytes = png.and_then(|png| {
+                let mut bytes = vec![0; png.size()];
+                (!bytes.is_empty() && png.data(Some(&mut bytes), 0) == bytes.len())
+                    .then_some(bytes)
+            });
+            let Some(bytes) = bytes else {
+                (self.page_metadata_handler)(BrowserPageMetadataEvent::CopyFailed(
+                    "Couldn't copy the image",
+                ));
                 return;
             };
-            let mut bytes = vec![0; png.size()];
-            if bytes.is_empty() || png.data(Some(&mut bytes), 0) != bytes.len() {
-                return;
-            }
             (self.page_metadata_handler)(BrowserPageMetadataEvent::CopyToClipboard(
                 gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(
                     gpui::ImageFormat::Png,

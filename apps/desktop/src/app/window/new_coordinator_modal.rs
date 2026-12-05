@@ -58,6 +58,13 @@ fn coordinator_first_line() -> String {
     ghostex_gx_chat_core::composer::skill_invocation::coordinator_skill_line(None)
 }
 
+/// Why Next can't go on: the copy's computer's agents are not read yet, or it has none (the
+/// computer is named when the Computer field shows).
+enum AgentsProblem {
+    Unread(String),
+    None(Option<String>),
+}
+
 /// An agent set up on the copy's computer, with the warning the agent picker shows for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NewCoordinatorAgent {
@@ -87,8 +94,11 @@ pub(crate) enum NewCoordinatorModalCommand {
         group_id: String,
         generation: u64,
     },
-    /// The Computer menu opened: send the copies as they are now (`set_copies`).
+    /// The Computer menu opened, or Try again on the agents card: send the copies as they are
+    /// now (`set_copies`).
     RefreshCopies,
+    /// The no-agent card's button: the dialog closed and Settings opens on Agents.
+    OpenAgentsSettings,
     Cancel,
 }
 
@@ -328,8 +338,8 @@ impl GpuiNewCoordinatorModalWindow {
         if let Some(field) = self.render_computer_field(cx) {
             body = body.child(field);
         }
-        if let Some(message) = self.copy_agents_problem() {
-            body = body.child(modal_error(&p, &message));
+        if let Some(problem) = self.copy_agents_problem() {
+            body = body.child(self.render_agents_problem(problem, cx));
         }
         if let Some(row) = self.render_playbook_row(cx) {
             body = body.child(row);
@@ -357,26 +367,57 @@ impl GpuiNewCoordinatorModalWindow {
     }
 
     /// Why the picked copy has no agent to pick from yet, or none at all.
-    fn copy_agents_problem(&self) -> Option<String> {
+    fn copy_agents_problem(&self) -> Option<AgentsProblem> {
         let copy = self.copy()?;
         if !copy.usable() {
             return None;
         }
-        let place = if self.copies_shown {
-            format!(" on {}", copy.computer)
-        } else {
-            String::new()
-        };
         match &copy.agents {
-            None if self.copies_shown => Some(format!(
-                "Couldn't read {}'s agents yet. Try again in a moment.",
-                copy.computer
-            )),
-            Some(agents) if agents.is_empty() => Some(format!(
-                "No agent is set up{place}. Add one in Settings > Agents first."
+            None if self.copies_shown => Some(AgentsProblem::Unread(copy.computer.clone())),
+            Some(agents) if agents.is_empty() => Some(AgentsProblem::None(
+                self.copies_shown.then(|| copy.computer.clone()),
             )),
             _ => None,
         }
+    }
+
+    fn render_agents_problem(&self, problem: AgentsProblem, cx: &mut Context<Self>) -> AnyElement {
+        let card = match problem {
+            AgentsProblem::Unread(computer) => NoticeCard::new(
+                "new-coordinator-agents-unread",
+                "titlebar/alert-circle.svg",
+                format!("Couldn't read {computer}'s agents"),
+            )
+            .body("Try again in a moment.")
+            .action(NoticeAction::primary(
+                "Try again",
+                bind_press(cx, |this: &mut Self, _window, cx| {
+                    (this.host)(NewCoordinatorModalCommand::RefreshCopies, cx);
+                }),
+            )),
+            AgentsProblem::None(computer) => NoticeCard::new(
+                "new-coordinator-no-agent",
+                "titlebar/info-circle.svg",
+                "No agent set up",
+            )
+            .body(match computer {
+                Some(computer) => {
+                    format!("Add an agent on {computer} in Settings to start a coordinator.")
+                }
+                None => "Add an agent in Settings to start a coordinator.".to_string(),
+            })
+            .action(NoticeAction::primary(
+                "Open Agents settings",
+                bind_press(cx, |this: &mut Self, window, cx| {
+                    this.close_window_and_send(
+                        NewCoordinatorModalCommand::OpenAgentsSettings,
+                        window,
+                        cx,
+                    );
+                }),
+            )),
+        };
+        card.render(&NoticeColors::modal(&self.palette))
     }
 
     /// The skill line, drawn as a read-only box with a lock: it cannot be edited or removed.

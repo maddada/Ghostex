@@ -1,12 +1,13 @@
 //! The dialog an app modal that is web content (an extension modal) opens in its place while the
-//! optional web runtime is not installed: the Code view prompt's words, Install (or Retry) and Not
-//! now, and the install's progress. Once the runtime runs, the waiting modal replaces it.
+//! web runtime is still loading (its short loading line and Close), its download failed (a Try
+//! again link and Close) or it failed to start (Retry and Details). Once the runtime runs, the
+//! waiting modal replaces it.
 //! SEE-ALSO: apps/desktop/src/app/web_runtime_prompt_modal_lifecycle.rs (open, refresh, commands),
-//! apps/desktop/src/app/helpers/web_runtime.rs (the state and the CDXC:CefRuntime 2026-09-28 decision).
+//! apps/desktop/src/app/helpers/web_runtime.rs (the state and the CDXC:CefRuntime 2026-12-03 decision).
 use super::native_modal_kit::*;
 use gpui::{
-    App, Context, FocusHandle, IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _,
-    Window, div, px,
+    App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement as _, Render, Styled as _, Window, div, px,
 };
 use std::rc::Rc;
 
@@ -18,6 +19,8 @@ pub(crate) const WEB_RUNTIME_PROMPT_MODAL_INITIAL_HEIGHT: f32 = 220.0;
 pub(crate) enum WebRuntimePromptModalCommand {
     Install,
     Retry,
+    /// The failed download's Try again link: start a download now.
+    TryDownloadAgain,
     /// Details / Hide details: open or close the failure's exact reason.
     ToggleDetails,
     /// Not now, Escape or Close: forget the waiting modal.
@@ -36,6 +39,8 @@ pub(crate) struct WebRuntimePromptModalContent {
     /// `Some` while a failure has an exact reason to show: whether Details has it open (it is
     /// then the second paragraph of `message`).
     pub(crate) details_shown: Option<bool>,
+    /// The download failed: a Try again link under the message.
+    pub(crate) try_again: bool,
 }
 
 pub(crate) struct GpuiWebRuntimePromptModalWindow {
@@ -91,6 +96,9 @@ impl GpuiWebRuntimePromptModalWindow {
             "enter" => match self.content.retry {
                 Some(true) => self.send(WebRuntimePromptModalCommand::Retry, cx),
                 Some(false) => self.send(WebRuntimePromptModalCommand::Install, cx),
+                None if self.content.try_again => {
+                    self.send(WebRuntimePromptModalCommand::TryDownloadAgain, cx)
+                }
                 None => return,
             },
             _ => return,
@@ -102,7 +110,7 @@ impl GpuiWebRuntimePromptModalWindow {
 impl Render for GpuiWebRuntimePromptModalWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let content = vec![
+        let mut content = vec![
             modal_header(&p, self.content.title.clone(), None::<String>),
             div()
                 .w_full()
@@ -112,6 +120,35 @@ impl Render for GpuiWebRuntimePromptModalWindow {
                 .child(self.content.message.clone())
                 .into_any_element(),
         ];
+        if self.content.try_again {
+            content.push(
+                div()
+                    .flex()
+                    .child(
+                        // The same plain link as the web views' cards
+                        // (`web_runtime_try_again_link`, app/render/web_runtime_prompt.rs); this
+                        // file is also built into the native-modal-demo preview, which has no app.
+                        div()
+                            .id("web-runtime-prompt-try-again")
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(p.foreground))
+                            .underline()
+                            .hover(|this| this.opacity(0.8))
+                            .child(ghostex_i18n::tr("Try again").to_string())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    this.send(WebRuntimePromptModalCommand::TryDownloadAgain, cx);
+                                }),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
         let close_label = if self.content.retry.is_some() {
             "Not now"
         } else {

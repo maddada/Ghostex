@@ -12,7 +12,8 @@ so a project switch does not rebuild every chat pane on the way back.
 Shell session ids are per-`WorkspaceModel` counters and therefore collide across
 projects, so every companion map keyed by those ids travels in the same bundle:
 leaving one behind would let the incoming project's ids read the outgoing
-project's composer readiness, emptiness reports, or one-shot composer messages.
+project's composer readiness or emptiness reports. (Text held for a chat box is
+keyed by the chat's own ids instead, `pending_session_chat_composer_insert`.)
 None of this is serialized; it returns only to the exact project that parked it.
 */
 #[derive(Default)]
@@ -27,7 +28,6 @@ pub(crate) struct ParkedAgentsChatRuntime {
         HashMap<TerminalSessionId, Entity<crate::app::native_chat::state::NativeChatView>>,
     pub(crate) composer_ready_sessions: HashSet<TerminalSessionId>,
     pub(crate) composer_empty_reports: HashMap<TerminalSessionId, bool>,
-    pub(crate) pending_composer_insert: HashMap<TerminalSessionId, String>,
 }
 
 /// CDXC:SessionChat 2026-09-05 WHY:

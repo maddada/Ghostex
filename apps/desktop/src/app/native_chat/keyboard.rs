@@ -644,6 +644,27 @@ impl NativeChatView {
             // Escape cancels Dictate's recording or transcription first (the recording is kept).
             cx.stop_propagation();
             window.prevent_default();
+        } else if (key.key == "tab" || key.key == "escape")
+            && !key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.control
+            && !key.modifiers.platform
+            && this.draft.trim().is_empty()
+            && this.snapshot["composerNextMessage"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+            && prompt_suggestions_on()
+        {
+            // The suggested next message (gx-chat-core composer/next_message.rs): Tab puts it in
+            // the box, Escape hides it.
+            let action = if key.key == "tab" {
+                "acceptNextMessage"
+            } else {
+                "dismissNextMessage"
+            };
+            this.invoke(json!({ "type": action }), cx);
+            cx.stop_propagation();
+            window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift {
             // Shift+Esc opens the Commands panel (openCommandsPanelSecondKey), never an interrupt.
             if this.maximized_window.is_some() {
@@ -942,6 +963,17 @@ pub(super) fn tab_queues() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("chatTabQueues")
+        .and_then(serde_json::Value::as_bool)
+        != Some(false)
+}
+
+/// Settings > Agents > Claude Code > Suggested prompts (`claudePromptSuggestions`); a missing key
+/// reads as its default, on. Off, the box shows no guess at once, before gxserver's next read of
+/// the chat drops it (CDXC:SessionChat 2026-12-03 in server/src/agents/claude_prompt_suggestions.rs).
+pub(super) fn prompt_suggestions_on() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("claudePromptSuggestions")
         .and_then(serde_json::Value::as_bool)
         != Some(false)
 }

@@ -413,6 +413,30 @@ fn turn_mark_for<'a>(session: &'a Value, started_at: Option<&str>) -> Option<&'a
     (started >= sent - 2_000 && started <= sent + TURN_START_WINDOW_MS).then_some(mark)
 }
 
+/// Writes or removes the compaction turn's mark alone, in one statement, so a turn end stored at
+/// the same moment keeps its own change (as `publish_marker` does for the marks it owns).
+pub(crate) fn write_turn_mark(
+    paths: &crate::paths::GxserverPaths,
+    project_id: &str,
+    session_id: &str,
+    mark: Option<&Value>,
+) {
+    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
+        return;
+    };
+    let path = format!("$.{TURN_KEY}");
+    let _ = match mark {
+        Some(mark) => db.execute(
+            "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, ?3, json(?4)) WHERE projectId = ?1 AND sessionId = ?2",
+            rusqlite::params![project_id, session_id, path, mark.to_string()],
+        ),
+        None => db.execute(
+            "UPDATE sessions SET runtimeSettingsJson = json_remove(runtimeSettingsJson, ?3) WHERE projectId = ?1 AND sessionId = ?2 AND json_type(runtimeSettingsJson, ?3) IS NOT NULL",
+            rusqlite::params![project_id, session_id, path],
+        ),
+    };
+}
+
 /// When the pass may drop a turn mark nothing used: its window is over and the agent is not in a
 /// turn, so no compaction turn of this send can still end.
 pub(crate) fn turn_mark_expired(session: &Value, now_ms: i64) -> bool {
@@ -437,7 +461,7 @@ pub(crate) fn turn_mark_expired(session: &Value, now_ms: i64) -> bool {
 /// `forget_compaction_turn`).
 ///
 /// CDXC:Notifications 2026-11-30 WHY:
-/// Every idle compaction raised a second "finished" notification for a reply the user had already been told about (PR #936 review, all five test chats). A compaction Ghostex starts on its own is silent: it leaves the chat's read state and notifications as they were, with no new unread row, bell, badge or phone push. So the turn the command starts ends without entering a new attention. A chat whose reply was already read ends as read (the idle a click leaves). A chat whose reply was still unread goes back to that same unread turn: the attention keeps the id it had, so its Notifications row stays the one row, unread, and no client rings for it again (`compaction_turn_keeps_unread` keeps the row unread while the compaction runs). The end of the last real turn stays the chat's recency, so it does not jump up the sidebar either. A compaction that ends on a question or an approval is not a finished turn and is left alone, and so is every turn the user starts: the mark names one turn, the one that begins within a minute of the send, and is gone once it ended.
+/// Every idle compaction raised a second "finished" notification for a reply the user had already been told about (PR #936 review, all five test chats). A compaction Ghostex starts on its own is silent: it leaves the chat's read state and notifications as they were, with no new unread row, bell, badge or phone push. So the turn the command starts ends without entering a new attention. A chat whose reply was already read ends as read (the idle a click leaves). A chat whose reply was still unread goes back to that same unread turn: the attention keeps the id it had, so its Notifications row stays the one row, unread, and no client rings for it again (`compaction_turn_keeps_unread` keeps the row unread while the compaction runs). The end of the last real turn stays the chat's recency, so it does not jump up the sidebar either. A compaction that ends on a question or an approval is not a finished turn and is left alone, and so is every other turn the user starts (a `/compact` or `/clear` they send to a Native chat is marked the same way, CDXC:Notifications 2026-12-05 in agents/command_turns.rs): the mark names one turn, the one that begins within a minute of the send, and is gone once it ended.
 /// SEE-ALSO: server/src/agents/activity.rs and server/src/agents/session_state_ingest.rs (where it is applied), server/src/notification_feed/producer.rs, server/src/coordinators/quiet_turn_end.rs (the same shape for coordinators).
 pub(crate) fn quiet_compaction_turn_end(
     session: &Value,

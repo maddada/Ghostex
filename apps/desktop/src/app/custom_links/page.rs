@@ -165,6 +165,9 @@ impl GhostexGpuiApp {
             cef::BrowserPageMetadataEvent::CopyToClipboard(item) => {
                 gpui_copy_to_clipboard(item, cx);
             }
+            cef::BrowserPageMetadataEvent::CopyFailed(message) => {
+                gpui_copy_failed_feedback(message, cx);
+            }
             _ => return,
         }
         cx.notify();
@@ -600,7 +603,7 @@ impl GhostexGpuiApp {
                 }),
             )
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, |window, cx| {
-                titlebar_tooltip("Close", window, cx)
+                titlebar_tooltip(ghostex_i18n::tr("Close"), window, cx)
             })
             .into_any_element()
     }

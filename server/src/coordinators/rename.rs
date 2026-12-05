@@ -229,6 +229,27 @@ pub fn read_thread_title_reminder(
             }),
         None => None,
     };
+    // Only the lines of its rules that changed since it got them, from its own coordinator
+    // (thread_rules.rs, Q400 "Tell threads").
+    let rules = match &thread {
+        Some(record)
+            if (
+                record.coordinator_project_id.as_str(),
+                record.coordinator_session_id.as_str(),
+            ) == (sender_project_id.as_str(), sender_session_id.as_str()) =>
+        {
+            super::thread_rules_note(
+                db,
+                &(project_id.clone(), session_id.clone()),
+                &(sender_project_id.clone(), sender_session_id.clone()),
+            )?
+        }
+        _ => None,
+    };
+    let reminder = match (reminder, rules) {
+        (Some(reminder), Some(rules)) => Some(format!("{rules}\n\n{reminder}")),
+        (reminder, rules) => reminder.or(rules),
+    };
     Ok(json!({ "reminder": reminder }))
 }
 

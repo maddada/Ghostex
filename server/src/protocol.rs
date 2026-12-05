@@ -398,7 +398,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/undoSettingsSyncChange"
         | "/api/removeSettingsSyncComputer"
         | "/api/restoreSettingsSyncComputer"
-        | "/api/deleteSyncedProjectGroup" => remote_allowed(path),
+        | "/api/deleteSyncedProjectGroup"
+        | "/api/setSettingsSyncPrimary" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
@@ -438,6 +439,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/moveProjectFolder" => remote_blocked(path),
         // The GPUI web build's settings (server/shared_settings_watch.rs): this computer's own clients.
         "/api/readSharedSettings" => full_local(path),
+        // The app's language files (server/src/languages.rs): the desktop and the web page read
+        // their Language's file and its download from this computer.
+        crate::languages::LANGUAGES_ENDPOINT => full_local(path),
         "/api/readAgentSettings"
         | "/api/updateAgentSettings"
         | "/api/ingestAgentHookEvent"
@@ -616,6 +620,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/unlinkCoordinatorThread"
         | "/api/setCoordinatorThreadResolved"
         | "/api/renameCoordinatorThread"
+        // A thread's card and wait, for its coordinator on another computer (coordinators/
+        // remote_relay.rs): ids, bounded card text and the saved accounts' names.
+        | "/api/readRemoteThreadWait"
         | "/api/sendCoordinatorThreadNote"
         | "/api/coordinatorThreadTitleReminder"
         | "/api/checkAgentSessionWrite"
@@ -636,6 +643,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The user's default coordinator setup (coordinators/setup.rs): a small JSON object.
         | "/api/readCoordinatorSetup"
         | "/api/setCoordinatorSetup"
+        // Settings > Coordinators (coordinators/settings.rs): the shared setup, its lineup, the
+        // coordinators' rules state, and Tell it to re-read; ids, picks and a percentage only.
+        | "/api/readCoordinatorSettings"
+        | "/api/setCoordinatorSettings"
+        | "/api/tellCoordinatorReread"
         | "/api/resolveCoordinatorThread"
         // CDXC:SessionChat 2026-10-14 WHY: `ghostex agents send` hands gxserver a message it left waiting so the sender's chat card can say when it arrived (agent_message_deliveries.rs); like `linkCoordinatorThread` it carries project/session ids, a send id and the message text.
         | "/api/watchAgentMessageDelivery"
@@ -708,6 +720,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/setSessionClaudeChrome"
         | "/api/readSessionChatSkills"
         | "/api/readSessionChatFiles"
+        // CDXC:SessionChat 2026-12-03 WHY: remote-allowed like readSessionChatFiles: the `#` list reads the pull requests of the project on the machine that runs the session, with that machine's `gh` (session_chat_pull_requests.rs). It carries only ids.
+        | "/api/readSessionChatPullRequests"
         | "/api/sendSessionChatMessage"
         // CDXC:SessionChat 2026-11-20 WHY: remote-allowed like sendSessionChatMessage, whose `--with-next` holds the messages it lists and withdraws on the machine that runs the session (session_chat_send/with_next.rs). It carries ids and the held text.
         | "/api/heldWithNext"
@@ -766,6 +780,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/countSessionTranscriptTurns"
         | "/api/handoffToExistingSession"
         | "/api/listSessionHandovers"
+        | "/api/recordSessionHandover"
         | "/api/sendSessionText"
         | "/api/sendSessionMessage"
         | "/api/sendSessionEnter"
@@ -783,6 +798,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/listProjectWorktrees"
         | "/api/createProjectWorktree"
         | "/api/openProjectWorktree"
+        // Remote-allowed like createProjectWorktree: a desktop creating a worktree on another
+        // computer asks that computer's gxserver to trust the project file there. It takes a
+        // project id only; trusting is refused unless the caller is one of the user's devices.
+        | "/api/projectFile"
         | "/api/mergeWorktreeIntoMain"
         | "/api/checkoutProjectNewBranch"
         | "/api/removeProject"
@@ -852,6 +871,15 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         daemon already owns; a session it does not know is rejected.
         */
         | "/api/associateBoardSession"
+        /*
+        CDXC:ProjectBoard 2026-12-05 WHY:
+        Remote-allowed like startBoardWork beside them: a board or a phone showing another
+        computer's project reads and saves that project's Start work default there, and sends a
+        bead to that computer's main coordinator. projectId and beadId are opaque selectors, target
+        is one of two words, and the message to the coordinator is built by this gxserver from bd.
+        */
+        | "/api/boardStartWorkTarget"
+        | "/api/sendBoardWorkToCoordinator"
         | "/api/previewRepositoryClone"
         | "/api/startRepositoryClone"
         | "/api/readRepositoryCloneJob"
@@ -957,7 +985,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         "/api/createGithubIssue" | "/api/dismissWorkNotice" => remote_allowed(path),
         // CDXC:RemoteMachines 2026-11-12 WHY: a computer's icon is a picture name the user picked for it (computer_icon.rs); every client that reaches this computer reads it, and the desktop app and phone of its owner set it from wherever they are, so both answer on either listener.
-        "/api/computerIcon" | "/api/setComputerIcon" => remote_allowed(path),
+        "/api/computerIcon" | "/api/setComputerIcon" | "/api/setComputerShortName" => {
+            remote_allowed(path)
+        }
         "/api/readWorkTracker" | "/api/setWorkTracker" => full_local(path),
         "/api/updateTeamFlow" => full_local(path),
         /*
@@ -1028,6 +1058,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Accounts screen shows per computer (agent_data_access.rs); it changes them with
         // `updateSettingsPatch`.
         "/api/readAgentDataAccess" => remote_allowed(path),
+        // Import Chats (chat_import/mod.rs): the import screen's counts, the import job and its
+        // progress, for any of the user's devices.
+        "/api/scanImportableChats" | "/api/startChatImport" | "/api/readChatImportProgress" => {
+            remote_allowed(path)
+        }
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),
@@ -1059,10 +1094,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // `ghostex grokbot` here connects, tests or sends through it (grokbot/). The label alone
         // keeps no phone out: grokbot/api.rs `require_this_computer` checks the caller.
         crate::grokbot::GROKBOT_ENDPOINT => full_local(path),
-        // Settings > Extensions with this computer picked on another computer's app: the label keeps
+        // Settings > Extensions with this computer picked on another computer's app, and
+        // `ghostex extensions builtin` (with `--computer`, through that computer's relay, so it is
+        // in the peer allow-list, which takes only `RemoteAllowed` endpoints): the label keeps
         // nobody out (every request reaches the router as a local one), so machine_extensions.rs
-        // checks the caller (CDXC:Extensions 2026-11-21 there).
-        crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => full_local(path),
+        // checks the caller (CDXC:Extensions 2026-11-21 and 2026-12-03 there).
+        crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => remote_allowed(path),
         // CDXC:AgentProviders 2026-12-03 WHY: Settings > Agents' Memory group with this computer
         // picked on another computer's app reads and writes Claude's and Codex's own settings files
         // here; like machineExtensions above, every request reaches the router as a local one, so
@@ -1328,7 +1365,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::ghostex_apps::DELETE_GHOSTEX_APP_ENDPOINT => full_local(path),
         // CDXC:Security 2026-11-08 WHY: the security log is read by this computer's own Settings and CLI (and a phone through its tunnel, which lands on this listener); it names devices and computers, so it never answers on the remote listener.
         crate::audit::SECURITY_LOG_ENDPOINT
-        | crate::security_upgrade::SECURITY_UPGRADE_NOTICE_ENDPOINT => full_local(path),
+        | crate::security_upgrade::SECURITY_UPGRADE_NOTICE_ENDPOINT
+        | crate::tailcat::helper_notice::EASY_CONNECT_HELPER_NOTICE_ENDPOINT => full_local(path),
         /*
         CDXC:ServerApi 2026-10-11 WHY:
         A page card's picture is read by the chat on this computer (or the phone through its forward to this listener) and stored only by this computer's desktop app, from a page of this gxserver it showed (visual_pages/thumbnail.rs).

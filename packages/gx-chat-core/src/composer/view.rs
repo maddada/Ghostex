@@ -12,7 +12,7 @@ use crate::state::ChatState;
 
 /// The catalogs and identity the three filters read.
 pub fn suggestion_sources(state: &ChatState) -> SuggestionSources {
-    sources_with(state, true, true)
+    sources_with(state, true, true, true)
 }
 
 /// [`suggestion_sources`] for the chat box's own draft and caret ([`current_matches`]), which is
@@ -35,10 +35,16 @@ pub fn composer_sources(state: &ChatState) -> SuggestionSources {
         state,
         trigger == Some(TriggerKind::Session),
         trigger == Some(TriggerKind::Message),
+        trigger == Some(TriggerKind::Path),
     )
 }
 
-fn sources_with(state: &ChatState, sessions: bool, messages: bool) -> SuggestionSources {
+fn sources_with(
+    state: &ChatState,
+    sessions: bool,
+    messages: bool,
+    models: bool,
+) -> SuggestionSources {
     let mut sources = state.composer.sources.clone();
     sources.agent = state.session.agent.clone();
     sources.non_cli = state.session.non_cli_mode;
@@ -56,6 +62,10 @@ fn sources_with(state: &ChatState, sessions: bool, messages: bool) -> Suggestion
             crate::transcript::message_numbers::message_choices(&state.messages.list);
     }
     sources.boosts = crate::extras::boosts::picker_choices(&state.extras.boosts);
+    // The `@` list's models, built only while an `@` mention is being typed, like the two above.
+    if models {
+        sources.models = crate::composer::model_mentions::model_mentions(state);
+    }
     sources
 }
 

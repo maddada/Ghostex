@@ -9,9 +9,10 @@
 //! rows' words for Settings search and the Help files).
 
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, ROW_PADDING_X, RowSpec, settings_button_sized, settings_icon,
-    settings_note_row, toggle_field_with,
+    ButtonSize, ButtonVariant, ROW_PADDING_X, RowSpec, card_inset, settings_button_sized,
+    settings_icon, settings_note_row, toggle_field_with,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
@@ -213,10 +214,25 @@ impl AgentsTab {
             cx,
         )];
         if let Some(error) = self.memory.error.clone() {
-            rows.push(settings_note_row(
-                p,
-                format!("Ghostex couldn't read memory settings on {machine}: {error}"),
-            ));
+            let card = NoticeCard::new(
+                format!("agents-memory-error-{agent}"),
+                "titlebar/alert-circle.svg",
+                "Couldn't read memory settings",
+            )
+            .body(format!("Ghostex couldn't read them on {machine}."))
+            .detail(Some(error))
+            .action(
+                NoticeAction::primary(
+                    "Try again",
+                    bind_press(cx, |page: &mut Self, _window, cx| {
+                        page.memory.error = None;
+                        page.ask_memory(json!({ "action": "status" }), cx);
+                    }),
+                )
+                .busy(self.memory.asking),
+            )
+            .render(&settings_notice_colors(p));
+            rows.push(card_inset(card));
             return rows;
         }
         let Some(status) = status else {

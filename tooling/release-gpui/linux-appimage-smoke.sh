@@ -5,12 +5,15 @@
 # library the image did not carry. This starts the image the same way in a
 # container (the oldest host the release targets, only the host libraries the
 # AppImage excludelist promises, a virtual X display, no network) and waits for
-# the first window, which offline is "Ghostex Setup" saying the browser
-# runtime could not be downloaded, and checks the window is not blank. The
-# catalog fails a window of 95% one colour only when it also shows almost no
-# text; the offline window is about 94% one colour with two lines of text, and
-# a window that drew nothing is about 100%, so this fails at 99%. Run it on the
-# architecture of the image.
+# the first Ghostex window (X11 class "ghostex"), and checks the window is not
+# blank. The catalog fails a window of 95% one colour only when it also shows
+# almost no text; a window that drew nothing is about 100%, so this fails at
+# 99%. Run it on the architecture of the image.
+# CDXC:CefRuntime 2026-12-03 WHY: until 12.8 the first window offline was the
+# "Ghostex Setup" program, stuck on the browser runtime's download. Since the
+# user dropped that program (Q5946) the main program opens offline as it does
+# online and loads Chromium later (src/cef/linux_libcef_loader.rs), so this
+# waits for the app's own window.
 # SEE-ALSO: tooling/release-gpui/appimage-bundle-libraries.mjs (what the image bundles).
 #
 # Usage: linux-appimage-smoke.sh <AppImage> [screenshot.png]
@@ -60,8 +63,15 @@ for _ in $(seq 1 90); do
 		cat /tmp/ghostex.log >&2
 		exit 1
 	fi
-	WINDOW="$(xwininfo -root -tree | grep -F "\"Ghostex Setup\"" | head -n 1)"
-	if [ -n "$WINDOW" ] && xwininfo -id "$(echo "$WINDOW" | awk "{ print \$1 }")" | grep -q "Map State: IsViewable"; then
+	WINDOW=""
+	for CANDIDATE in $(xwininfo -root -tree | grep -F "(\"ghostex\" " | awk "{ print \$1 }"); do
+		INFO="$(xwininfo -id "$CANDIDATE")"
+		if grep -q "Map State: IsViewable" <<<"$INFO" && [ "$(awk "/Width:/ { print \$2 }" <<<"$INFO")" -ge 400 ]; then
+			WINDOW="$CANDIDATE"
+			break
+		fi
+	done
+	if [ -n "$WINDOW" ]; then
 		# import reads the 32-bit window GPUI opens; the catalog captures it the same way.
 		# Captured again until drawn: the text can take a few seconds on a slow host.
 		for _ in $(seq 1 15); do
@@ -78,7 +88,7 @@ for _ in $(seq 1 90); do
 	fi
 	sleep 1
 done
-echo "No Ghostex Setup window within 90 seconds:" >&2
+echo "No Ghostex window within 90 seconds:" >&2
 cat /tmp/ghostex.log >&2
 exit 1
 '

@@ -80,7 +80,7 @@ type Phase = &'static str;
 
 impl GpuiOnboardingWindow {
     fn agents_mounted(&self) -> bool {
-        self.panel == 1
+        self.panel == AGENTS_PANEL
     }
 
     fn add_extra(&mut self, id: String, text: String, tone: ExtraTone) {
@@ -310,7 +310,7 @@ impl GpuiOnboardingWindow {
             (true, None) => self.agents_panel.connected_since = Some(now),
             (true, Some(since)) if now.saturating_duration_since(since) >= CONNECTED_HOLD => {
                 self.agents_panel.connected_since = None;
-                self.go(2, cx);
+                self.go(IMPORT_PANEL, cx);
             }
             (false, Some(_)) => self.agents_panel.connected_since = None,
             _ => {}
@@ -343,7 +343,7 @@ impl GpuiOnboardingWindow {
             .map(|agent| agent.agent_id.clone())
             .collect();
         if self.agents_connected() || installed.is_empty() {
-            self.go(2, cx);
+            self.go(IMPORT_PANEL, cx);
             return;
         }
         self.set_right_tab(RightTab::Scan);
@@ -433,7 +433,7 @@ impl GpuiOnboardingWindow {
         );
         out.push(
             sub(s, 48.0, 212.0, 720.0, 16.0, false)
-                .child("Ghostex finds the agents already installed, installs the ones you are missing, and asks which one should be your default.")
+                .child(ghostex_i18n::tr("Ghostex finds the agents already installed, installs the ones you are missing, and asks which one should be your default."))
                 .into_any_element(),
         );
         let mut list = abs(s, 48.0, 264.0, Some(706.0), Some(228.0))
@@ -576,7 +576,7 @@ impl GpuiOnboardingWindow {
                             .flex()
                             .items_center()
                             .gap(s.px(8.0))
-                            .child(nm(s, 17.0, 500.0).child("Other agents"))
+                            .child(nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Other agents")))
                             .when(!other_missing.is_empty(), |row| {
                                 row.child(crate::app::element::count_badge_sized(
                                     other_missing.len().to_string(),
@@ -650,7 +650,7 @@ impl GpuiOnboardingWindow {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(nm(s, 17.0, 500.0).child("Ghostex integration"))
+                .child(nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Ghostex integration")))
                 .child(ss(s, 12.5).child(integration_detail)),
         )
         .when(connected && !installed.is_empty(), |this| {

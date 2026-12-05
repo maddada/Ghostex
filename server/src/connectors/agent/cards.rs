@@ -198,6 +198,12 @@ fn set_session_prompt(
         updated
     };
     let repository = DomainRepository::new(&db, server_id);
+    // Autopilot answers a Connectors card as soon as it shows (CDXC:Autopilot 2026-12-05 in
+    // server/src/server/autopilot_answers.rs).
+    if prompt.is_some() {
+        crate::autopilot::card::card_stored(project_id, session_id);
+        crate::autopilot::signal_turn_ended(project_id, session_id);
+    }
     crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &updated);
     let _ = crate::server::schedule_presentation_session_delta(
         state,

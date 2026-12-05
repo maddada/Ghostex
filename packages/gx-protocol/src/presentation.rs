@@ -1303,6 +1303,12 @@ pub struct PresentationSession {
     /// `coordinator` and still carries the thread fields below.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_role: Option<String>,
+    /// The session was started as a coordinator's thread, also when its coordinator is on another
+    /// computer (which gives it no `coordinator_role` here). Session search and Previous Sessions
+    /// leave such a session out (server/src/coordinators/user_lists.rs). Absent otherwise and from
+    /// an older gxserver.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub started_by_coordinator: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

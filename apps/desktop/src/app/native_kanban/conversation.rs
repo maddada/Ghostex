@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::Context;
 use serde_json::{Value, json};
 
-use super::model::KanbanConversationState;
+use super::model::{KanbanConversationState, KanbanStartTarget};
 use super::state::{KanbanConversationRequest, KanbanPendingMove, KanbanRefreshMode};
 use super::text::agent_work_prompt;
 use crate::GhostexGpuiApp;
@@ -68,6 +68,8 @@ impl GhostexGpuiApp {
                 match this.native_kanban.conversation_requests.remove(&request_id) {
                     Some(
                         KanbanConversationRequest::StartWork { .. }
+                        | KanbanConversationRequest::SendToCoordinator
+                        | KanbanConversationRequest::SetStartTarget { .. }
                         | KanbanConversationRequest::Jump,
                     ) => {
                         this.native_kanban.busy_ticket = None;
@@ -138,7 +140,89 @@ impl GhostexGpuiApp {
         } else {
             self.native_kanban_toast(
                 "Could not start ticket work",
-                "The Ghostex sidebar runtime is not available.",
+                "Ghostex is not ready yet. Try again in a moment.",
+                cx,
+            );
+        }
+        self.native_kanban_notify(cx);
+    }
+
+    /// Start work as the project's default says: to its coordinator, or a new session. The
+    /// ticket panel's button, the card's menu and Create & Start all come here.
+    pub(crate) fn native_kanban_start_default(&mut self, ticket_id: &str, cx: &mut Context<Self>) {
+        let conversation = &self.native_kanban.conversation;
+        if conversation.coordinator.is_some()
+            && conversation.start_target == KanbanStartTarget::Coordinator
+        {
+            self.native_kanban_send_to_coordinator(ticket_id, false, cx);
+        } else {
+            self.native_kanban_start_work(ticket_id, cx);
+        }
+    }
+
+    /// A row of the Start work arrow's menu: sends the bead that way now and makes it the
+    /// project's default (Q497). The button shows the new default only once gxserver saved it
+    /// (the answer's board state), so a failed send leaves it as it was. A new session waits for
+    /// the save: both rewrite the project's board details, and the save would drop the new link.
+    pub(crate) fn native_kanban_pick_start_target(
+        &mut self,
+        ticket_id: &str,
+        target: KanbanStartTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.native_kanban.busy_ticket.is_some() {
+            return;
+        }
+        // As the main button does: the board shows the card move or the notice.
+        self.native_kanban.panel = None;
+        match target {
+            KanbanStartTarget::Coordinator => {
+                self.native_kanban_send_to_coordinator(ticket_id, true, cx);
+            }
+            KanbanStartTarget::NewSession => {
+                if self.native_kanban_conversation_request(
+                    "setStartWorkTarget",
+                    json!({ "target": target.wire() }),
+                    KanbanConversationRequest::SetStartTarget {
+                        then_start: ticket_id.to_string(),
+                    },
+                    cx,
+                ) {
+                    self.native_kanban.busy_ticket = Some(ticket_id.to_string());
+                } else {
+                    self.native_kanban_start_work(ticket_id, cx);
+                }
+            }
+        }
+        self.native_kanban_notify(cx);
+    }
+
+    /// Sends the bead to the project's main coordinator. The card keeps its lane until the
+    /// coordinator's session links to it (Q500); `remember` also makes the coordinator the
+    /// project's default.
+    fn native_kanban_send_to_coordinator(
+        &mut self,
+        ticket_id: &str,
+        remember: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.native_kanban.busy_ticket.is_some() {
+            return;
+        }
+        let Some(ticket) = self.native_kanban.ticket(ticket_id).cloned() else {
+            return;
+        };
+        if self.native_kanban_conversation_request(
+            "sendToCoordinator",
+            json!({ "beadId": ticket.issue.id, "rememberTarget": remember }),
+            KanbanConversationRequest::SendToCoordinator,
+            cx,
+        ) {
+            self.native_kanban.busy_ticket = Some(ticket.issue.id.clone());
+        } else {
+            self.native_kanban_toast(
+                "Could not send to coordinator",
+                "Ghostex is not ready yet. Try again in a moment.",
                 cx,
             );
         }
@@ -200,6 +284,47 @@ impl GhostexGpuiApp {
         }
         match kind {
             KanbanConversationRequest::State => {}
+            KanbanConversationRequest::SetStartTarget { then_start } => {
+                // The pick starts the bead whether or not the default was saved; the button
+                // shows whatever gxserver answered.
+                changed = true;
+                self.native_kanban.busy_ticket = None;
+                self.native_kanban_start_work(&then_start, cx);
+            }
+            KanbanConversationRequest::SendToCoordinator => {
+                changed = true;
+                self.native_kanban.busy_ticket = None;
+                let sent = &response["payload"]["lastSend"];
+                if !ok {
+                    let message = response["error"]
+                        .as_str()
+                        .unwrap_or("The bead could not be sent.")
+                        .to_string();
+                    self.native_kanban_toast("Could not send to coordinator", &message, cx);
+                } else if sent["alreadyLinked"] == true {
+                    self.native_kanban_notice(
+                        "Already has a session",
+                        "This bead is already being worked. Open it with Go to Session.",
+                        "info",
+                        cx,
+                    );
+                } else {
+                    let coordinator = sent["coordinator"]["title"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|title| !title.is_empty())
+                        .unwrap_or("The coordinator")
+                        .to_string();
+                    self.native_kanban_notice(
+                        "Sent to coordinator",
+                        &format!(
+                            "{coordinator} will start a session for it and link it to this card."
+                        ),
+                        "info",
+                        cx,
+                    );
+                }
+            }
             KanbanConversationRequest::Jump => {
                 changed = true;
                 self.native_kanban.busy_ticket = None;
@@ -282,11 +407,22 @@ impl GhostexGpuiApp {
         description: &str,
         cx: &mut Context<Self>,
     ) {
+        self.native_kanban_notice(title, description, "error", cx);
+    }
+
+    /// A toast at `level` (`error`, `info`, `success`).
+    pub(crate) fn native_kanban_notice(
+        &mut self,
+        title: &str,
+        description: &str,
+        level: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 copy_text: None,
                 id: format!("native-kanban-{}", title.to_lowercase().replace(' ', "-")),
-                level: GpuiAppToastLevel::from_raw(Some("error")),
+                level: GpuiAppToastLevel::from_raw(Some(level)),
                 title: title.to_string(),
                 description: Some(description.to_string()).filter(|text| !text.is_empty()),
                 loading: false,

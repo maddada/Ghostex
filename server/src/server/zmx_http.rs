@@ -734,7 +734,13 @@ pub(crate) async fn handle_renderer_command_http(
         let refused = payload
             .get("patch")
             .and_then(Value::as_object)
-            .map(|patch| crate::settings_agent_writable::refused_keys_for_caller(patch, is_user))
+            .map(|patch| {
+                crate::settings_agent_writable::refused_keys_for_caller(
+                    patch,
+                    is_user,
+                    matches!(caller, crate::security::Principal::Device { .. }),
+                )
+            })
             .unwrap_or_default();
         if !refused.is_empty() {
             let sent = payload

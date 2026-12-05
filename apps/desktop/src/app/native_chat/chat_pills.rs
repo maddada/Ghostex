@@ -64,7 +64,7 @@ pub(super) struct ChatPillBounds {
     overflow: Rc<Cell<Bounds<Pixels>>>,
     /// The Saved draft pill (saved_draft_pill.rs), which its menu opens against.
     pub(super) saved_draft: Rc<Cell<Bounds<Pixels>>>,
-    /// The Approvals pill (relayed_approval.rs), which its menu of thread cards opens against.
+    /// The Needs you pill (relayed_approval.rs), which its menu of thread cards opens against.
     approvals: Rc<Cell<Bounds<Pixels>>>,
     /// The where pill at the strip's left (where_pill.rs).
     where_pill: Rc<Cell<Bounds<Pixels>>>,
@@ -516,7 +516,7 @@ impl NativeChatView {
         let warning = id == QUALITY_PILL;
         // CDXC:Coordinators 2026-11-13 WHY:
         // GitHub #597: "While a real relayed card was waiting, the card showed under the thread's
-        // report in the coordinator's chat, but the red Approvals pill above the chat box never
+        // report in the coordinator's chat, but the red Needs you pill above the chat box never
         // appeared." The pill was there, but drawn grey with a red dot like Workers beside it, so
         // nothing marked it; the core has always meant it "red like the sidebar's approval dot"
         // (gx-chat-core `relayed_approvals::pill`). While it shows (a card waits on the user) its

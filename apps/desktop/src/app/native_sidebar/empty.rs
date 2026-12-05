@@ -223,6 +223,10 @@ impl GhostexGpuiApp {
                     })),
                 )
             })
+            // A new user's import card, when an app here has chats to bring over (import_card.rs).
+            .when(add && !clearing, |column| {
+                column.children(self.render_native_sidebar_import_card(snapshot, appearance, cx))
+            })
             .when(add, |column| {
                 column.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                     cx.stop_propagation();

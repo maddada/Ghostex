@@ -668,7 +668,7 @@ fn behavior_section(
         s,
         "terminalScrollbar",
         "Scrollbar",
-        "Control whether Ghostty shows its native scrollback scrollbar.",
+        "System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it.",
         g.options("GHOSTTY_SCROLLBAR_OPTIONS"),
         None,
         false,

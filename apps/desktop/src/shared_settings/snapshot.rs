@@ -60,6 +60,12 @@ impl SharedSidebarSettingsSnapshot {
         ghostex_settings_catalog::migrate_marked_handovers(&mut object);
         // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
         ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
+        // The language Ghostex's own words show in (CDXC:Languages 2026-12-03 in packages/i18n).
+        ghostex_i18n::set_language_from_setting(
+            object
+                .get(ghostex_i18n::SETTING_KEY)
+                .and_then(Value::as_str),
+        );
         Self {
             revision,
             content_hash,
@@ -378,7 +384,8 @@ impl SharedSidebarSettingsSnapshot {
                 "Ghostex Everforest Light",
             )
             .to_string(),
-            terminal_background: terminal_background(&self.object),
+            terminal_background: terminal_background(&self.object, false),
+            terminal_background_light: terminal_background(&self.object, true),
             background_image_path: read_string_field(
                 &self.object,
                 "terminalBackgroundImage",
@@ -497,6 +504,17 @@ impl SharedSidebarSettingsSnapshot {
             return SharedFileOpenTarget::from_settings_value(Some(value));
         }
         legacy_document_file_open_target(&self.object, kind)
+    }
+
+    /// Where an HTML, SVG or PDF file opens: the browser unless the user picked another place
+    /// (CDXC:SessionChat 2026-12-05 in server/src/project_docs/browser_link.rs).
+    pub fn browser_file_open_target(&self) -> SharedFileOpenTarget {
+        SharedFileOpenTarget::from_settings_value(Some(
+            self.object
+                .get("browserFileOpenTarget")
+                .and_then(Value::as_str)
+                .unwrap_or("browser"),
+        ))
     }
 
     /// Where every other file (code and text) opens.

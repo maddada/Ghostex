@@ -41,6 +41,14 @@ impl GhostexGpuiApp {
         // A published page, or a Ghostex page file, loads from its gxserver, not through the
         // embed page (`published_page.rs`).
         if document.kind == DocsFileKind::Page || self.native_docs_active_page().is_some() {
+            // A copy of its notes kept from before goes to its computer first
+            // (page_kept_draft.rs), so the page loads with it.
+            if self
+                .native_docs_active_page()
+                .is_some_and(|source| self.native_docs_page_waits_for_kept_draft(source))
+            {
+                return None;
+            }
             return ProjectWorkareaRealRuntimeUrl::from_authorized_runtime_url(
                 self.native_docs_page_browser_area_url()?,
             );

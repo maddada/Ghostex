@@ -16,11 +16,10 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
-use super::colours::preview_scheme_dark;
 use super::controls::indented_row;
 use super::presets::{TileSpec, theme_tile};
 use super::prompt_gallery::{gallery_themes, screenshot_preview};
-use super::transparency::{StrengthLocation, same_for_light_and_dark};
+use super::transparency::StrengthLocation;
 use super::{ThemeCx, ThemeTab, gallery};
 use ghostex_settings_catalog::{YOUR_IMAGE_ART_ID, artwork_by_id, your_image_key};
 use gpui::prelude::FluentBuilder as _;
@@ -133,13 +132,18 @@ impl ThemeTab {
             changes.insert(art_key(dark).into(), json!("none"));
         }
         changes.insert("windowGlassSource".into(), json!("live"));
+        // The page shows the setup's own On or Off; turning it on keeps the other setup's as it is
+        // (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs).
         if glass == "opaque" {
+            let raw = self.store.read(cx).raw_values();
             changes.insert(
                 "windowGlass".into(),
-                json!(if dark { "auto" } else { "frosted" }),
+                json!(ghostex_settings_catalog::setups::window_glass_with(
+                    raw.map(),
+                    !dark,
+                    true
+                )),
             );
-        } else if glass == "auto" && !dark {
-            changes.insert("windowGlass".into(), json!("frosted"));
         }
         self.theme_call(
             "artwork-live",
@@ -174,7 +178,7 @@ impl ThemeTab {
     ) -> Vec<AnyElement> {
         let p = t.p;
         let values = t.values.clone();
-        let dark = preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark);
+        let dark = !self.store.read(cx).setup_light();
         let picked = backdrop(&values, dark);
         let mut rows = vec![self.artwork_strip(&p, &values, dark, &picked, cx)];
         match picked {
@@ -253,16 +257,14 @@ impl ThemeTab {
                 }
             }
             Backdrop::Live => {
-                let glass = values.string("windowGlass");
-                let single = glass == "auto" || same_for_light_and_dark(&values);
                 rows.push(indented_row(self.live_gallery(
                     &p,
                     &values,
-                    single,
+                    !dark,
                     t.native_picker,
                     cx,
                 )));
-                rows.extend(self.animated_control_rows(t, single, window, cx));
+                rows.extend(self.animated_control_rows(t, !dark, window, cx));
             }
             Backdrop::None => {}
         }
@@ -274,17 +276,14 @@ impl ThemeTab {
     fn animated_control_rows(
         &mut self,
         t: &ThemeCx,
-        single: bool,
+        light: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let p = t.p;
         let values = t.values.clone();
-        let appearances: Vec<bool> = if single {
-            vec![false]
-        } else {
-            vec![false, true]
-        };
+        // The setup on show's slot only (CDXC:Theming 2026-12-03 in setups.rs).
+        let appearances: Vec<bool> = vec![light];
         let slots: Vec<String> = appearances
             .iter()
             .map(|light| {
@@ -433,7 +432,9 @@ impl ThemeTab {
                     .text_size(px(12.0))
                     .line_height(px(17.14))
                     .text_color(hsla(p.muted))
-                    .child("No picture is chosen on this computer, so the window stays solid."),
+                    .child(ghostex_i18n::tr(
+                        "No picture is chosen on this computer, so the window stays solid.",
+                    )),
             )
             .child(settings_sized_button(
                 p,
@@ -651,7 +652,7 @@ impl ThemeTab {
                             .text_size(px(13.0))
                             .line_height(px(19.0))
                             .text_color(hsla(p.foreground))
-                            .child("Artwork"),
+                            .child(ghostex_i18n::tr("Artwork")),
                     )
                     .child(
                         div()

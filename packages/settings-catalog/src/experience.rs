@@ -294,6 +294,23 @@ pub fn overall(value: &dyn Fn(&str) -> Value) -> Option<Preset> {
         .find(|preset| matches.iter().all(|area| area.contains(preset)))
 }
 
+/// Whether a Native chat offers Switch to Terminal-based, read from a settings file's saved keys
+/// (`settings`; a key it does not hold reads as its default). Off only while the whole of
+/// Experience is on Regular, as the Experience row shows it.
+///
+/// CDXC:Experience 2026-12-03 DECISION:
+/// User: "when user picks "Regular" experience please don't show this [Switch to Terminal-based] just show switching from terminal based to native, not other way around". On Regular a Native chat offers no way to Terminal-based (its ••• row, its chat box button, the cards' Terminal view buttons, the toggle hotkey); Switch to Native stays. Chill and Advanced keep both. The phone reads its own Experience the same way (apps/mobile/app src/settings/experience.ts `composerRowSettings`).
+/// SEE-ALSO: packages/gx-chat-core/src/extras/native_switch.rs (`switch_to_terminal_based_hidden`), apps/desktop/src/app/session_chat/drafts_and_attachments.rs (the host gate).
+pub fn offers_switch_to_terminal_based(settings: &serde_json::Map<String, Value>) -> bool {
+    overall(&|key: &str| {
+        settings
+            .get(key)
+            .cloned()
+            .or_else(|| crate::default_value(key).map(|value| value.to_json().to_value()))
+            .unwrap_or(Value::Null)
+    }) != Some(Preset::Regular)
+}
+
 /// The preset an area's row selects; `None` is Custom. An area that matches several presets shows
 /// the one the whole of Experience is on, else the one most other areas match, else the calmest.
 pub fn shown(area: &Area, value: &dyn Fn(&str) -> Value) -> Option<Preset> {
@@ -323,13 +340,29 @@ pub fn writes(area: &Area, preset: Preset) -> Vec<(&'static str, Value)> {
         .collect()
 }
 
+/// The level to save after a pick on the Experience page (a level card, an area's level or one of
+/// its Custom switches) leaves the settings at `value`: the preset every area then matches, or
+/// `None` (Custom), which keeps the saved level.
+pub fn level_after_pick(value: &dyn Fn(&str) -> Value) -> Option<(&'static str, Value)> {
+    overall(value).map(|preset| {
+        (
+            crate::power_user_flags::LEVEL_KEY,
+            Value::String(preset.id().to_string()),
+        )
+    })
+}
+
 /// The settings picking `preset` for the whole of Experience writes: every area's, and the level
 /// itself (`power_user_flags::LEVEL_KEY`).
 ///
-/// CDXC:Settings 2026-11-27 DECISION:
-/// Experience now remembers the level picked for the whole app: Advanced shows every page's Power
-/// User Flags, and picking Chill or Regular hides them again (`crate::power_user_flags` has the
-/// user's words). Picking a level for one area only does not change it.
+/// CDXC:Settings 2026-12-05 DECISION:
+/// Experience remembers the level picked for the whole app: Advanced shows every page's Power User
+/// Flags, and Chill or Regular hides them again (`crate::power_user_flags` has the user's words).
+/// The user saw the flags while Experience said Chill, because picking a level one area at a time
+/// left the saved level as it was. User, Q564: "A. Fix both": a pick on the Experience page that
+/// leaves all three areas on one preset saves that preset as the level too (`level_after_pick`),
+/// so the cards and the flags agree. Supersedes the 2026-11-27 rule that a pick for one area never
+/// changes the level.
 pub fn writes_all(preset: Preset) -> Vec<(&'static str, Value)> {
     AREAS
         .iter()

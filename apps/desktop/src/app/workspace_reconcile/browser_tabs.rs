@@ -215,6 +215,9 @@ impl GhostexGpuiApp {
             cef::BrowserPageMetadataEvent::CopyToClipboard(item) => {
                 gpui_copy_to_clipboard(item, cx);
             }
+            cef::BrowserPageMetadataEvent::CopyFailed(message) => {
+                gpui_copy_failed_feedback(message, cx);
+            }
             cef::BrowserPageMetadataEvent::ContextMenuRequested(menu) => {
                 self.show_browser_page_context_menu(tab_id, menu, window, cx);
             }
@@ -361,7 +364,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn reload_loaded_browser_tabs_matching(
+    pub(crate) fn reload_loaded_browser_tabs_matching(
         &mut self,
         filter_remote_machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,

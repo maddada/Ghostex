@@ -38,8 +38,10 @@ const CHAT_FILE_SNIFF_BYTES: u64 = 8 * 1024;
 
 pub const CHAT_FILE_NOT_NAMED: &str =
     "Files opens a file outside the project only when this session's chat links to it.";
-pub const CHAT_FILE_TOO_LARGE: &str =
-    "This file is larger than 2 MB, too large to open in Files. Use Open in VS Code for it.";
+/// The 2 MB notice's line; the answer also carries `errorCode: "tooLarge"`, which the desktop turns
+/// into the "File too big for Files" notice with an Open in VS Code button (CDXC:SessionChat
+/// 2026-12-05 in browser_link.rs).
+pub const CHAT_FILE_TOO_LARGE: &str = "This file is over 2 MB. Open it in VS Code instead.";
 pub const CHAT_FILE_NOT_TEXT: &str =
     "This file is not plain text, so Files can't show it. Use Open in VS Code for it.";
 pub const CHAT_FILE_PICTURE_TOO_LARGE: &str =
@@ -175,7 +177,12 @@ pub fn run_chat_file_action(request: &ChatFileRequest, named: bool) -> Value {
             use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
             answer["dataBase64"] = json!(BASE64_STANDARD.encode(data));
         }
-        Err(error) => answer["error"] = json!(error),
+        Err(error) => {
+            if error == CHAT_FILE_TOO_LARGE {
+                answer["errorCode"] = json!("tooLarge");
+            }
+            answer["error"] = json!(error);
+        }
     }
     answer
 }

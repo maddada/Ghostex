@@ -18,6 +18,7 @@ pub(crate) mod command_terminal_placeholder;
 pub(crate) mod project_editor_surface_and_workarea;
 pub(crate) mod resize_rail;
 pub(crate) mod root;
+pub(crate) mod root_actions;
 pub(crate) mod session_chat_and_drop_feedback;
 pub(crate) mod sleeping_card;
 pub(crate) mod terminal_agent_action_bar;

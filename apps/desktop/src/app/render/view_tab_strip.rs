@@ -79,6 +79,18 @@ impl GhostexGpuiApp {
         active_mode: TitlebarMode,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        self.render_view_tab_strip_in_window(active_mode, false, cx)
+    }
+
+    /// The strip, in the main window or (`in_panel_window`) as the title bar of the side panel's
+    /// own window, where Keep on Top and Bring Back take the place of Expand and the panel toggles
+    /// (app/side_panel_window/).
+    pub(crate) fn render_view_tab_strip_in_window(
+        &self,
+        active_mode: TitlebarMode,
+        in_panel_window: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
         let entries = self.view_strip_entries();
         let scroll_handle = self.view_tab_scroll_handle.clone();
         let drop_index = self.view_strip_drop_index;
@@ -124,7 +136,11 @@ impl GhostexGpuiApp {
             .pl(px(6.0))
             // Matches the header's trailing padding so the panel toggles at the end of this strip
             // sit exactly where they sit in the header while the panel is closed.
-            .pr(px(WORKAREA_HEADER_EDGE_PADDING))
+            .pr(px(if in_panel_window {
+                6.0
+            } else {
+                WORKAREA_HEADER_EDGE_PADDING
+            }))
             // Inside the work area frame's card the strip starts under the card's 1pt top border;
             // the same lift as the header row's (render/workarea_header/band.rs) keeps the panel
             // toggles where they sit in the header while the panel is closed.
@@ -203,15 +219,21 @@ impl GhostexGpuiApp {
                 ),
                 |strip| strip.child(self.render_view_tab_strip_pop_out_button(active_mode, cx)),
             )
-            .child(self.render_view_tab_strip_expand_button(cx))
-            // Where the collapsed header puts them (WORKAREA_HEADER_PINNED_GAP).
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .mt(px(WORKAREA_HEADER_HEIGHT - WORKAREA_VIEW_TAB_STRIP_HEIGHT))
-                    .mr(px(WORKAREA_HEADER_PINNED_GAP))
-                    .child(self.render_workarea_panel_toggles(cx)),
-            )
+            .when(in_panel_window, |strip| {
+                strip.children(self.render_side_panel_window_buttons(cx))
+            })
+            .when(!in_panel_window, |strip| {
+                strip
+                    .child(self.render_view_tab_strip_expand_button(cx))
+                    // Where the collapsed header puts them (WORKAREA_HEADER_PINNED_GAP).
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .mt(px(WORKAREA_HEADER_HEIGHT - WORKAREA_VIEW_TAB_STRIP_HEIGHT))
+                            .mr(px(WORKAREA_HEADER_PINNED_GAP))
+                            .child(self.render_workarea_panel_toggles(cx)),
+                    )
+            })
             .into_any_element()
     }
 
@@ -639,7 +661,7 @@ impl GhostexGpuiApp {
                 }),
             )
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                titlebar_tooltip("Open a view", window, cx)
+                titlebar_tooltip(ghostex_i18n::tr("Open a view"), window, cx)
             })
     }
 
@@ -760,6 +782,7 @@ impl GhostexGpuiApp {
         };
         let expand_tooltip = tooltip_for("Expand side panel", "expandViewPanel");
         let fully_tooltip = tooltip_for("Expand side panel fully", "expandViewPanelFully");
+        let pop_out_tooltip = titlebar_tooltip_label("Pop out side panel", "popOutSidePanel");
         let segment_radius = titlebar_split_button_segment_radius(WORKAREA_VIEW_TAB_HEIGHT);
         titlebar_split_button_frame(h_flex(), WORKAREA_VIEW_TAB_HEIGHT)
             .flex_shrink_0()
@@ -799,7 +822,6 @@ impl GhostexGpuiApp {
                     TITLEBAR_ICON_MAXIMIZE,
                     fully,
                 )
-                .rounded_r(segment_radius)
                 .when(enabled, |this| {
                     this.on_mouse_down(
                         MouseButton::Left,
@@ -814,6 +836,38 @@ impl GhostexGpuiApp {
                     ManagedTooltipPlacement::Left,
                     move |window, cx| titlebar_tooltip(fully_tooltip.clone(), window, cx),
                 ),
+            )
+            .child(titlebar_split_button_divider(WORKAREA_VIEW_TAB_HEIGHT))
+            // CDXC:SidePanel 2026-12-03 DECISION: Pop out is the Expand button's third part (layouts page Q5811, recommended pick), since all three change where the panel sits. It moves the panel into its own window (app/side_panel_window/).
+            .child(
+                div()
+                    .id("ghostex-gpui-view-tab-pop-out-panel")
+                    .flex()
+                    .flex_shrink_0()
+                    .h_full()
+                    .w(px(WORKAREA_VIEW_TAB_HEIGHT))
+                    .items_center()
+                    .justify_center()
+                    .cursor_default()
+                    .rounded_r(segment_radius)
+                    .hover(|this| this.bg(titlebar_split_button_hover_color()))
+                    .child(titlebar_svg_icon(
+                        "titlebar/window-restore.svg",
+                        14.0,
+                        titlebar_icon_color(),
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.pop_out_side_panel(cx);
+                        }),
+                    )
+                    .managed_tooltip_with_placement(
+                        ManagedTooltipPlacement::Left,
+                        move |window, cx| titlebar_tooltip(pop_out_tooltip.clone(), window, cx),
+                    ),
             )
     }
 }

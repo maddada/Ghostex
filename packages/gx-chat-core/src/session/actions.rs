@@ -28,6 +28,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         // only recovery for a socket that came up but never delivered its subscribe snapshot,
         // which no re-read can repair.
         ActionKind::Retry => {
+            crate::extras::saved_copy::retried(state, context.now_ms);
             let mut effects = vec![Effect::Reconnect];
             effects.extend(resubscribe(state, context));
             effects

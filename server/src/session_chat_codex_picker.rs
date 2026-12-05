@@ -1664,7 +1664,8 @@ fn read_trimmed(params: &Map<String, Value>, key: &str) -> String {
 
 /// Rewrites the session's saved agent command so a resume relaunches on the model that is
 /// running now. Only `claude` and `codex` carry model and effort as launch options; every other
-/// provider keeps its command untouched.
+/// provider keeps its command untouched. OpenCode's terminal app takes no model option, and its
+/// conversation keeps its own model in OpenCode, so its command is never rewritten.
 fn persist_session_chat_model_resume(
     state: &AppState,
     target: &crate::session_chat_send::SessionChatSendTarget,
@@ -1734,6 +1735,7 @@ fn persist_session_chat_model_resume(
         .map(str::to_string);
     let rewritten = command
         .as_deref()
+        .filter(|_| family != "opencode")
         .map(|command| {
             crate::agents::with_agent_model_options(
                 command,
@@ -1824,18 +1826,6 @@ pub(crate) async fn select_session_chat_model(
                 &effort,
             )
             .await?;
-            if agent.as_deref() == Some("opencode") && !session_only && !model.is_empty() {
-                if let Some((provider, name)) = model
-                    .split_once('/')
-                    .filter(|(p, n)| !p.is_empty() && !n.is_empty())
-                {
-                    let mut saved = json!({ "providerID": provider, "model": name });
-                    if !effort.is_empty() {
-                        saved["variant"] = json!(effort);
-                    }
-                    let _ = crate::session_chat_opencode::save_default_model(saved);
-                }
-            }
             // Remember the pick as this session's choice and (unless session-only) as the agent's
             // default for new chats and threads, matching Terminal mode.
             if let Err(error) =
@@ -1939,6 +1929,29 @@ pub(crate) async fn select_session_chat_model(
         })
         .await
         .map_err(|_| invalid_params("OpenCode model operation failed."))??;
+        // Remembered as this chat's model and, unless picked for this chat only, as the model new
+        // OpenCode chats start on (CDXC:AgentProviders 2026-12-05 in session_chat_opencode/controls.rs).
+        let picked_model = result["model"].as_str().unwrap_or_default();
+        if !picked_model.is_empty() {
+            if let Err(error) = persist_session_chat_model_resume(
+                state,
+                &target,
+                picked_model,
+                result["effort"].as_str().unwrap_or_default(),
+                result["scope"].as_str() == Some("session"),
+            ) {
+                log_picker(
+                    LogLevel::Warn,
+                    "sessionChatModelResumeCommandUnchanged",
+                    json!({
+                        "projectId": target.project_id,
+                        "sessionId": target.session_id,
+                        "model": picked_model,
+                    }),
+                    Some(error.message),
+                );
+            }
+        }
         crate::session_chat_options::schedule_session_chat_option_redetect(
             state,
             &target.project_id,

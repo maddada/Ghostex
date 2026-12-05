@@ -183,6 +183,13 @@ pub struct SessionChatDetectedSelection {
     pub checkout_status: Option<Value>,
     /// Session-local provider inventory supplied by agents with a model API.
     pub model_catalog: Option<Value>,
+    /// A Native Claude chat's guess at the user's next message, until the next turn starts
+    /// (CDXC:SessionChat 2026-12-03 in acp/driver_claude.rs).
+    pub prompt_suggestion: Option<String>,
+    /// Claude's Ultracode switch as its input box shows it: `Some(true)` on, `Some(false)` off,
+    /// `None` when no input box is on screen (asleep, a dialog, an approval, a turn running), which
+    /// proves nothing either way (`agent_model_pins::observe_detection`).
+    pub claude_ultracode: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -286,6 +293,9 @@ impl SessionChatDetectedOptions {
         }
         if let Some(catalog) = &self.selection.model_catalog {
             map.insert("modelCatalog".into(), catalog.clone());
+        }
+        if let Some(suggestion) = &self.selection.prompt_suggestion {
+            map.insert("promptSuggestion".into(), json!(suggestion));
         }
         map.insert("detectedAt".to_string(), json!(self.detected_at));
         Value::Object(map)

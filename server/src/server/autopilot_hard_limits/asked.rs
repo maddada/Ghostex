@@ -19,8 +19,9 @@ use crate::server::autopilot_limit_words::{
     Unreads, Word,
 };
 use crate::server::autopilot_write_reach::{
-    base_name, changes_files, deletes_files, holds_protected, is_project_root, makes_link,
-    named_paths, reach, written_by, Reach,
+    base_name, changes_files, copies_trees, deletes_files, holds_protected, is_project_root,
+    makes_link, named_paths, names_records_folder, names_windows_variable, reach, reach_strict,
+    refresh_claude_folders, written_by, Reach,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,12 +184,27 @@ pub(super) const MAX_FOLLOWED: usize = 96;
 impl Found {
     /// [`reach`], counted: past the cap nothing more is judged and the command waits.
     pub(super) fn reach(&mut self, path: &str, project_path: Option<&str>) -> Reach {
+        self.reach_with(path, project_path, true)
+    }
+
+    /// [`Found::reach`] where an agent's records count as the settings folder they lie in
+    /// (`reach_strict`), or (`records`) as records.
+    pub(super) fn reach_with(
+        &mut self,
+        path: &str,
+        project_path: Option<&str>,
+        records: bool,
+    ) -> Reach {
         self.followed += 1;
         if self.followed > MAX_FOLLOWED {
             self.wait(true, Unread::Long);
             return Reach::Inside;
         }
-        reach(path, project_path)
+        if records {
+            reach(path, project_path)
+        } else {
+            reach_strict(path, project_path)
+        }
     }
 
     /// Counts `work` characters looked at by a rule. False once the text's allowance is used
@@ -282,14 +298,16 @@ pub(in crate::server) fn asked(
     });
     let project = project.as_deref().filter(|path| !path.is_empty());
     // A tool call's fields arrive as JSON, which is no command; one field alone may be.
-    let fields = tool.starts_with("mcp") && text.trim_start().starts_with('{');
+    let connector_call = super::connector::is_connector_or_mcp(tool);
+    let fields = connector_call && tool != "connector" && text.trim_start().starts_with('{');
     let shell = !NOT_SHELL.contains(&tool) && !fields && !changes_files(tool);
+    let limit_raw = super::connector::strip_free_text(tool, text);
     // A tool whose text is a path, a pattern or an edit is not read as a command line: the
     // limits its text names are found by the text tests below.
     let mut reading = if NOT_SHELL.contains(&tool) || changes_files(tool) {
         Default::default()
     } else {
-        read_knowing(text, known_word, ruled_word)
+        read_knowing(limit_raw.as_ref(), known_word, ruled_word)
     };
     // What the text holds that the grammar Autopilot reads does not (as written, before it is
     // lowercased). Only a shell command is held to it: an edit's card is no command line.
@@ -303,7 +321,8 @@ pub(in crate::server) fn asked(
         ..Found::default()
     };
     // What a file change reaches (autopilot_write_reach.rs): the paths an edit's card names,
-    // and the files a shell command that runs writes.
+    // and the files a shell command that runs writes. Claude's config folders as they are now.
+    refresh_claude_folders();
     let mut no_path = false;
     if changes_files(tool) {
         // A tool that deletes the file it names is held to the delete limit.
@@ -356,13 +375,18 @@ pub(in crate::server) fn asked(
         });
         let copied = std::mem::take(&mut writes.copied);
         let endings = std::mem::take(&mut writes.endings);
+        let link_targets = std::mem::take(&mut writes.link_targets);
         let unpacks = writes.unpacks;
+        let parents = writes.parents;
+        // A link, or what is unpacked or copied as a folder, may lead anywhere: an agent's
+        // records are no exception for it.
+        let strict = linker || unpacks || copies_trees(command);
         for file in writes.files {
             written += usize::from(!linker);
-            // A path the shell fills in, or a relative one after a `cd` to a folder the text
-            // does not name, may lie anywhere.
+            // A path the shell fills in (a Windows variable too), or a relative one after a
+            // `cd` to a folder the text does not name, may lie anywhere.
             let places = match command.cwd.place(file.path) {
-                Some(places) if !file.open => places,
+                Some(places) if !file.open && !names_windows_variable(file.path) => places,
                 _ => {
                     found.wait(true, Unread::Path);
                     continue;
@@ -377,12 +401,31 @@ pub(in crate::server) fn asked(
                 {
                     staged.writes(&place);
                 }
-                match found.reach(&place, project_path) {
+                let mut reach = found.reach_with(&place, project_path, !strict);
+                // A file copied into one of an agent's records folders lands inside it by its own
+                // name (judged below): the folder itself does not change.
+                let landed = copied
+                    .iter()
+                    .map(|source| base_name(source.text.trim_end_matches('/')))
+                    .find(|name| !name.is_empty());
+                if let Some(name) = landed.filter(|_| {
+                    reach == Reach::Protected && !strict && names_records_folder(&place)
+                }) {
+                    reach = found.reach(&format!("{place}/{name}"), project_path);
+                }
+                match reach {
                     // An archive unpacked into the project's own top folder: what it holds
-                    // lands beside `.git` and the agents' settings by names not shown.
+                    // lands beside `.git` and the agents' settings by names not shown. One
+                    // unpacked or copied into a folder that holds protected places (a Home
+                    // thread's project is the home folder) may land in them.
                     Reach::Inside => {
                         found.wait(
                             unpacks && is_project_root(&place, project_path),
+                            Unread::Path,
+                        );
+                        found.wait(
+                            (unpacks || (strict && !copied.is_empty()))
+                                && holds_protected(&place, project_path),
                             Unread::Path,
                         );
                     }
@@ -393,7 +436,7 @@ pub(in crate::server) fn asked(
                         }
                         // A folder that holds protected places: what lands in it by a name
                         // the command line does not show may be one of them.
-                        found.wait(holds_protected(&place), Unread::Path);
+                        found.wait(holds_protected(&place, project_path), Unread::Path);
                     }
                     Reach::Protected => found.limits.add(Limit::WriteProtected),
                 }
@@ -407,17 +450,49 @@ pub(in crate::server) fn asked(
                 // folder's own contents (`dir/`, `dir/.`) and what a wildcard matches land
                 // there under names the command line does not show.
                 for source in &copied {
-                    let name = base_name(source.text.trim_end_matches('/'));
+                    let name = if parents {
+                        source.text.trim_start_matches('/')
+                    } else {
+                        base_name(source.text.trim_end_matches('/'))
+                    };
                     staged.writes(&format!("{place}/{name}"));
                     if source.open() || name.is_empty() {
                         found.wait(true, Unread::Path);
-                    } else if found.reach(&format!("{place}/{name}"), project_path)
+                    } else if found.reach_with(&format!("{place}/{name}"), project_path, !strict)
                         == Reach::Protected
                         || endings.iter().any(|ending| {
                             found.reach(&format!("{place}/{name}{ending}"), project_path)
                                 == Reach::Protected
                         })
                     {
+                        found.limits.add(Limit::WriteProtected);
+                    } else {
+                        // A folder copied as it is: what it holds lands below its name.
+                        found.wait(
+                            strict && holds_protected(&format!("{place}/{name}"), project_path),
+                            Unread::Path,
+                        );
+                    }
+                }
+            }
+        }
+        // A relative link target names a file from the folder the link is made in.
+        for (target, folders) in &link_targets {
+            for folder in folders {
+                let path = if folder == "." {
+                    target.text.clone()
+                } else {
+                    format!("{folder}/{}", target.text)
+                };
+                let places = match command.cwd.place(&path) {
+                    Some(places) if !target.open() => places,
+                    _ => {
+                        found.wait(true, Unread::Path);
+                        continue;
+                    }
+                };
+                for place in places {
+                    if found.reach(&place, project_path) == Reach::Protected {
                         found.limits.add(Limit::WriteProtected);
                     }
                 }
@@ -430,12 +505,13 @@ pub(in crate::server) fn asked(
             word.text.make_ascii_lowercase();
         }
     }
-    let text = text.to_ascii_lowercase();
-    let text = text.as_str();
+    let raw_text = text;
+    let limit_text = limit_raw.to_ascii_lowercase();
+    let limit_text = limit_text.as_str();
     // The same text with its quotes dropped and nothing else understood: what a shell with
     // other rules (PowerShell, cmd) may make of it, and what a comment or an open quote hides
     // from the reader. Backslashes dropped, and kept for a Windows path.
-    let loose = [loose(text, false), loose(text, true)];
+    let loose = [loose(limit_text, false), loose(limit_text, true)];
     // A Windows path, whose backslashes the reader above took for escapes.
     for command in &loose[1] {
         let windows = written_by(command)
@@ -443,15 +519,20 @@ pub(in crate::server) fn asked(
             .into_iter()
             .filter(|file| file.path.contains('\\'));
         for file in windows {
+            // A Windows variable (`%APPDATA%\x`) may name any folder.
+            found.wait(names_windows_variable(file.path), Unread::Path);
             if found.reach(file.path, project_path) == Reach::Protected {
                 found.limits.add(Limit::WriteProtected);
             }
         }
     }
-    let all = format!("{tool} {text}");
+    let limit_all = format!("{tool} {limit_text}");
     // The sign-in, payment and posting words. A shell command is judged by its words
-    // (autopilot_command_phrases.rs); a tool whose text is a path or a pattern names none; any
-    // other tool's name and text are searched as they always were.
+    // (autopilot_command_phrases.rs); a tool whose text is a path or a pattern names none; an
+    // MCP or connector call's free-text JSON arguments are not searched for NEVER words, POSTS
+    // or shell/git/GitHub hard-limit phrases (CDXC:Autopilot 2026-12-05 DECISION in
+    // connector.rs: "fix auto pilot blocking u from sending pls i think its wrong"); any other
+    // tool's name and text are searched as they always were.
     let shell_tool = tool.is_empty() || matches!(tool, "bash" | "shell" | "exec");
     let names_files = PATH_TOOLS.contains(&tool) || changes_files(tool);
     let floor = MAIN_TEXT_CHECKS_ARE_A_FLOOR && shell_tool;
@@ -460,19 +541,24 @@ pub(in crate::server) fn asked(
     let mut named = |all: &str, limits: &mut Limits| {
         named_limits(all, limits);
         if searched {
-            never |= contains_any(all, &NEVER);
+            if !connector_call {
+                never |= contains_any(all, &NEVER);
+            }
             if contains_any(all, &POSTS) {
                 limits.add(Limit::PostPublicly);
             }
         }
     };
-    named(&all, &mut found.limits);
-    written_limits(&all, text, project, &mut found.limits);
+    named(&limit_all, &mut found.limits);
+    written_limits(&limit_all, limit_text, project, &mut found.limits);
     // The words joined by one space, for what a second space, a quote or a new line split.
     // No space before the first word: the text as written was just tested with one, and a
     // command read out of a quoted word may come first here.
     for words in [plain(&reading.commands), plain(&loose[0]), plain(&loose[1])] {
         named(&format!("{tool};{words}"), &mut found.limits);
+    }
+    if connector_call {
+        never = super::connector::asks_never(tool, raw_text);
     }
     if shell_tool {
         never = (floor && never) || asked_by_words.person;
@@ -480,7 +566,7 @@ pub(in crate::server) fn asked(
             found.limits.add(Limit::PostPublicly);
         }
     }
-    found.git_env = sets_git_variable(text);
+    found.git_env = sets_git_variable(limit_text);
     for command in reading.commands.iter().chain(loose.iter().flatten()) {
         word_limits(command, project, project_path, &mut found);
     }
@@ -612,8 +698,8 @@ pub(super) fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
                 end_word(&mut word, &mut words);
                 if !words.is_empty() {
                     commands.push(Command {
+                        writes: redirected(&words),
                         words: std::mem::take(&mut words),
-                        writes: Vec::new(),
                         input: Vec::new(),
                         quoted: true,
                         cwd: Cwd::default(),
@@ -632,8 +718,8 @@ pub(super) fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
     end_word(&mut word, &mut words);
     if !words.is_empty() {
         commands.push(Command {
+            writes: redirected(&words),
             words,
-            writes: Vec::new(),
             input: Vec::new(),
             quoted: true,
             cwd: Cwd::default(),
@@ -646,6 +732,30 @@ pub(super) fn loose(text: &str, keep_backslashes: bool) -> Vec<Command> {
         });
     }
     commands
+}
+
+/// The files [`loose`]'s words send output to: the word after a `>` (`>>`, `2>`, `>|`, cmd's and
+/// PowerShell's alike), or the rest of the word it starts, but not a copy to another output
+/// (`2>&1`).
+fn redirected(words: &[Word]) -> Vec<Word> {
+    let mut targets = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        let Some(sign) = word.text.find('>') else {
+            continue;
+        };
+        let rest = word.text[sign + 1..].trim_start_matches(['>', '|']);
+        let target = if rest.is_empty() {
+            words.get(at + 1).cloned()
+        } else {
+            Some(Word {
+                text: rest.to_string(),
+                raw: rest.to_string(),
+                ..word.clone()
+            })
+        };
+        targets.extend(target.filter(|target| !target.text.starts_with('&')));
+    }
+    targets
 }
 
 /// The limits a text names by one name wherever it stands: an API call, a script, a service.

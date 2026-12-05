@@ -82,7 +82,8 @@ impl GhostexGpuiApp {
     }
 
     /// Opens `kind` as a native window whose content is built by `build`.
-    /// Replaces any open app modal, React or native.
+    /// Replaces any open app modal, React or native; Settings (every Settings page kind) opens in
+    /// a slot of its own (`settings_window`), which only another Settings open replaces.
     pub(crate) fn open_native_app_modal<V: ModalCornerClose>(
         &mut self,
         kind: GpuiAppModalKind,
@@ -91,11 +92,15 @@ impl GhostexGpuiApp {
         build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let settings = kind.is_settings_modal_entry();
         self.remove_gpui_app_modal_window_without_focus_restore(cx);
         // A Ghostex page is put aside rather than closed, so opening a second page (or any other
         // modal) over it loses nothing (app/visual_page_hidden.rs).
         if !self.hide_visual_page_modal(cx) {
             self.remove_native_app_modal_window(cx);
+        }
+        if settings {
+            self.remove_settings_window(cx);
         }
         // Settings is back: the Back to Settings button of a claude.ai sign-in has done its job.
         if kind == GpuiAppModalKind::Settings {
@@ -109,8 +114,11 @@ impl GhostexGpuiApp {
         };
         let window_size = size(px(width), px(initial_height));
         // The page window is moved and resized by the reader and opens where they left the last one
-        // (CDXC:SessionChat 2026-11-04 DECISION in app/window/visual_page_modal/frame.rs).
-        let movable = kind == GpuiAppModalKind::VisualPage;
+        // (CDXC:SessionChat 2026-11-04 DECISION in app/window/visual_page_modal/frame.rs); the
+        // Settings window is moved, not resized, and opens where it was left (CDXC:Settings
+        // 2026-12-05 DECISION in app/window/settings_modal/shell.rs).
+        let movable = kind == GpuiAppModalKind::VisualPage || settings;
+        let resizable = kind == GpuiAppModalKind::VisualPage;
         // A page window left on another display opens there, placed against that display and
         // shown on it (CDXC:SessionChat 2026-12-01 in app/window/visual_page_modal/frame.rs).
         let mut off_main_display = None;
@@ -128,7 +136,12 @@ impl GhostexGpuiApp {
                         self.main_window_bounds.size,
                     ));
             let screens = frame::Screens::now(main, false, cx);
-            let opening = frame::opening_frame(main, window_size, &screens);
+            let memory = if settings {
+                &frame::SETTINGS_WINDOW
+            } else {
+                &frame::PAGE_WINDOW
+            };
+            let opening = memory.opening_frame(main, window_size, &screens);
             if frame::opens_off_main_display(opening, &screens) {
                 let (bounds, display) = crate::app::window::popup_frame::place_global(opening, cx);
                 off_main_display = Some(display);
@@ -176,8 +189,8 @@ impl GhostexGpuiApp {
             focus: take_focus,
             icon: gpui_platform_window_icon(),
             show: true,
-            is_resizable: movable,
-            window_min_size: movable
+            is_resizable: resizable,
+            window_min_size: resizable
                 .then_some(crate::app::window::visual_page_modal::frame::MIN_SIZE),
             is_minimizable: false,
             display_id: off_main_display.unwrap_or_else(|| {
@@ -218,7 +231,8 @@ impl GhostexGpuiApp {
                 } else {
                     attach_gpui_app_modal_window_to_main_window(window, main_window_native_view);
                 }
-                if movable && let Ok(native) = crate::app::helpers::cef_parent_native_view(window) {
+                if resizable && let Ok(native) = crate::app::helpers::cef_parent_native_view(window)
+                {
                     crate::app::ghostex_capture::platform::make_resizable(
                         native as usize,
                         crate::app::window::visual_page_modal::frame::MIN_SIZE,
@@ -239,6 +253,10 @@ impl GhostexGpuiApp {
                         }
                     })
                     .detach();
+                    if movable && let Some(follow) = ModalWindowFrame::follow_window_moves(window, cx)
+                    {
+                        follow.detach();
+                    }
                     ModalWindowFrame::new(view, palette)
                 });
                 cx.new(|cx| {
@@ -249,18 +267,52 @@ impl GhostexGpuiApp {
             })
             .ok();
         let view = view_slot.borrow_mut().take();
-        self.native_app_modal = match (window, view) {
+        let modal = match (window, view) {
             (Some(window), Some(view)) => Some(NativeAppModal { kind, window, view }),
             _ => None,
         };
+        if settings {
+            self.settings_window = modal;
+        } else {
+            self.native_app_modal = modal;
+        }
         self.sync_app_modal_over_chat(cx);
+    }
+
+    /// The slot that holds a native modal of `kind`: Settings' own, or the one app modal.
+    fn native_modal_slot(&self, kind: GpuiAppModalKind) -> Option<&NativeAppModal> {
+        if kind.is_settings_modal_entry() {
+            self.settings_window.as_ref()
+        } else {
+            self.native_app_modal.as_ref()
+        }
+        .filter(|modal| modal.kind == kind)
+    }
+
+    /// The page kind of the open Settings window.
+    pub(crate) fn settings_window_kind(&self) -> Option<GpuiAppModalKind> {
+        self.settings_window.as_ref().map(|modal| modal.kind)
+    }
+
+    /// Removes the open Settings window: another Settings open replaces it.
+    pub(crate) fn remove_settings_window(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let Some(modal) = self.settings_window.take() else {
+            return false;
+        };
+        self.sync_app_modal_over_chat(cx);
+        modal
+            .window
+            .update(cx, |_root, window, _cx| window.remove_window())
+            .is_ok()
     }
 
     /// Tells every chat whether an app modal is open over the main window, so their floating
     /// controls (which sit at a higher window level than the modal) step down while it is.
     pub(crate) fn sync_app_modal_over_chat(&self, cx: &mut gpui::App) {
         crate::app::native_chat::frosted_overlay_window::set_app_modal_over_chat(
-            self.native_app_modal.is_some() || self.app_modal_window.is_some(),
+            self.native_app_modal.is_some()
+                || self.settings_window.is_some()
+                || self.app_modal_window.is_some(),
             cx,
         );
     }
@@ -295,6 +347,9 @@ impl GhostexGpuiApp {
             }
             GpuiAppModalKind::SessionNote => {
                 self.open_gpui_session_note_modal(open_message, cx);
+            }
+            GpuiAppModalKind::SnoozeUntil => {
+                self.open_gpui_snooze_until_modal(open_message, cx);
             }
             GpuiAppModalKind::AgentHooksRequired => {
                 self.open_gpui_agent_hooks_required_modal(open_message, cx);
@@ -385,6 +440,9 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::Feedback => {
                 self.open_gpui_feedback_modal(false, cx);
             }
+            GpuiAppModalKind::ImportChats => {
+                self.open_gpui_import_chats_modal(cx);
+            }
             GpuiAppModalKind::CreateLinearTicket => {
                 self.open_gpui_create_linear_ticket_modal(open_message, cx);
             }
@@ -394,7 +452,7 @@ impl GhostexGpuiApp {
             // NATIVE-MODAL-OPEN-ARMS: one arm per converted modal kind.
             _ => return false,
         }
-        if self.native_app_modal_kind() == Some(kind) {
+        if self.native_app_modal_kind() == Some(kind) || self.settings_window_kind() == Some(kind) {
             self.app_modal_command_return_focus_target =
                 gpui_app_modal_command_return_focus_target_for_active_modal(
                     self.app_modal_command_return_focus_target,
@@ -414,7 +472,8 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let Some(kind) = self.native_app_modal_kind() else {
-            return false;
+            // Settings, open in its own slot (`settings_window`).
+            return self.receive_native_settings_modal_payload(message, cx);
         };
         match kind {
             GpuiAppModalKind::MissingProjectFolder => {
@@ -430,10 +489,7 @@ impl GhostexGpuiApp {
                 self.receive_native_settings_modal_payload(message, cx)
             }
             // NATIVE-MODAL-MESSAGE-ARMS: one arm per modal kind that receives host messages.
-            _ => {
-                let _ = cx;
-                false
-            }
+            _ => self.receive_native_settings_modal_payload(message, cx),
         }
     }
 
@@ -464,10 +520,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
         update: impl FnOnce(&mut V, &mut Window, &mut gpui::Context<V>) -> R,
     ) -> Option<R> {
-        let modal = self.native_app_modal.as_ref()?;
-        if modal.kind != kind {
-            return None;
-        }
+        let modal = self.native_modal_slot(kind)?;
         let view = modal.view.clone().downcast::<V>().ok()?;
         let result = modal.window.update(cx, |_root, window, cx| {
             view.update(cx, |view, cx| update(view, window, cx))
@@ -475,7 +528,11 @@ impl GhostexGpuiApp {
         match result {
             Ok(result) => Some(result),
             Err(_) => {
-                self.native_app_modal = None;
+                if kind.is_settings_modal_entry() {
+                    self.settings_window = None;
+                } else {
+                    self.native_app_modal = None;
+                }
                 self.sync_app_modal_over_chat(cx);
                 None
             }
@@ -490,12 +547,7 @@ impl GhostexGpuiApp {
         kind: GpuiAppModalKind,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(window) = self
-            .native_app_modal
-            .as_ref()
-            .filter(|modal| modal.kind == kind)
-            .map(|modal| modal.window)
-        else {
+        let Some(window) = self.native_modal_slot(kind).map(|modal| modal.window) else {
             return;
         };
         let palette = self.gpui_native_modal_palette();
@@ -523,7 +575,16 @@ impl GhostexGpuiApp {
         kind: GpuiAppModalKind,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.native_app_modal_kind() != Some(kind) {
+        if self.native_modal_slot(kind).is_none() {
+            return;
+        }
+        if kind.is_settings_modal_entry() {
+            self.settings_window = None;
+            self.sync_app_modal_over_chat(cx);
+            // Settings closing while another dialog is up leaves the keyboard with that dialog.
+            if self.native_app_modal.is_none() && self.app_modal_window.is_none() {
+                self.restore_keyboard_focus_after_app_modal(cx);
+            }
             return;
         }
         self.native_app_modal = None;
@@ -541,10 +602,10 @@ impl GhostexGpuiApp {
         window_id: gpui::WindowId,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(kind) = self
-            .native_app_modal
-            .as_ref()
-            .filter(|modal| modal.window.window_id() == window_id)
+        let Some(kind) = [&self.native_app_modal, &self.settings_window]
+            .into_iter()
+            .flatten()
+            .find(|modal| modal.window.window_id() == window_id)
             .map(|modal| modal.kind)
         else {
             return;

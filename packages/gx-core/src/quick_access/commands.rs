@@ -20,7 +20,7 @@ use crate::app_lifecycle::{AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECY
 use crate::sidebar_view::text::js_trim;
 use ghostex_settings_catalog::{built_in_extensions, hotkey_definitions, HotkeyDefinition, J};
 
-const GHOSTEX_CHANGELOG_URL: &str = "https://github.com/maddada/ghostex/releases";
+const GHOSTEX_CHANGELOG_URL: &str = "https://github.com/maddada/Ghostex/releases";
 const DEFAULT_SIDEBAR_COMMAND_ICON: &str = "playerPlay";
 
 const PANE_ACTION_COMMAND_IDS: &[&str] = &[
@@ -636,11 +636,13 @@ fn hotkey_action_icon(action: &J) -> &'static str {
         "reopenClosedSession" => "history",
         "openCommandsPanel" => "terminal-2",
         "openSettings" => "settings",
+        "toggleUsageWindow" => "chart-line",
         "openHotkeys" => "keyboard",
         "toggleScreenshotMode" => "camera",
         "toggleSidebarCollapsed" => "layout-sidebar",
         "toggleViewPanel" => "layout-sidebar-right-expand",
         "expandViewPanel" | "expandViewPanelFully" => "arrows-diagonal",
+        "popOutSidePanel" => "window-restore",
         "renameActiveSession" => "edit",
         "focusedPaneAction" => focused_pane_icon(text("focusedPaneAction")),
         "focusAdjacentGroup" | "cyclePaneTab" => {

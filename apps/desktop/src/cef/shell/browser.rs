@@ -25,7 +25,9 @@ pub struct CefBrowser {
     pub(crate) _request_context: cef::RequestContext,
     pub(crate) last_bounds: RefCell<Option<(f32, f32, f32, f32, f32)>>,
     pub(crate) last_visible: Cell<Option<bool>>,
-    motion_hidden: Cell<bool>,
+    pub(crate) motion_hidden: Cell<bool>,
+    /// The view is see-through until the page paints (`hold_until_first_paint`).
+    pub(crate) first_paint_held: Cell<bool>,
     /// Something GPUI draws covers the page (`set_covered`).
     covered: Cell<bool>,
     /// The corner radii the native view was last clipped to (`set_corner_radii`).
@@ -390,6 +392,7 @@ impl CefBrowser {
             last_bounds: RefCell::new(None),
             last_visible: Cell::new(None),
             motion_hidden: Cell::new(false),
+            first_paint_held: Cell::new(false),
             covered: Cell::new(false),
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             corner_radii: Cell::new(([0.0; 4], 0.0)),
@@ -562,6 +565,11 @@ impl CefBrowser {
             return;
         }
         self.motion_hidden.set(hidden);
+        // macOS holds an unpainted page with the same opacity (`hold_until_first_paint`), which
+        // the slide's end must not lift.
+        if cfg!(target_os = "macos") && self.first_paint_held.get() {
+            return;
+        }
         // Outside macOS the slide's end would show a view that something still covers.
         if cfg!(not(target_os = "macos")) && !hidden && self.covered.get() {
             return;
@@ -643,7 +651,6 @@ impl CefBrowser {
         }
     }
 
-    #[cfg(target_os = "macos")]
     pub(crate) fn reparent_native_view(&self, parent: *mut c_void, from: *mut c_void) {
         if self
             .native_view()
@@ -871,6 +878,7 @@ impl Drop for CefBrowser {
         self.app_initiated_close.set(true);
         forget_page_keep_awake_probe(self.identifier());
         forget_claude_cloud_page_probe(self.identifier());
+        forget_first_paint_hold(self.identifier());
         forget_page_bridge_wait(self.identifier());
         site_prompts_browser_closed(self.identifier());
         #[cfg(target_os = "macos")]

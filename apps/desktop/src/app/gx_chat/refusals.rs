@@ -96,6 +96,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::ReadSessionChat => "readSessionChat",
         ChatRpcMethod::ReadSessionChatSkills => "readSessionChatSkills",
         ChatRpcMethod::ReadSessionChatFiles => "readSessionChatFiles",
+        ChatRpcMethod::ReadSessionChatPullRequests => "readSessionChatPullRequests",
         ChatRpcMethod::ReadSessionChatImage => "readSessionChatImage",
         ChatRpcMethod::ReadSessionChatToolOutput => "readSessionChatToolOutput",
         ChatRpcMethod::ReadSessionChatResource => "readSessionChatResource",

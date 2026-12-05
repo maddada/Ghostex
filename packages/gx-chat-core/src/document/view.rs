@@ -40,6 +40,19 @@ pub struct LoadingNotice {
     pub action: String,
 }
 
+/// The line above the composer while the chat shows its saved copy and Ghostex has not answered
+/// yet (`extras::saved_copy`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedCopyNotice {
+    /// `updating` while the chat waits for Ghostex (drawn with a spinner), `busy` once that ran
+    /// long.
+    pub stage: String,
+    pub title: String,
+    /// The button's label, empty while there is none. Its action is `retry`.
+    pub action: String,
+}
+
 /// The greeting a brand new session shows instead of the empty copy.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

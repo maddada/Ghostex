@@ -30,10 +30,13 @@ pub struct TranscriptMenuItem {
 }
 
 /// The selection rows of the transcript's right-click menu, after any reference rows.
+/// `agent_text` is true when the selection is not wholly inside one of the user's own prompts (an
+/// agent's reply, tool output, a code block or card); a client that does not say keeps Save as Boost.
 pub fn transcript_menu_items(
     selection: &str,
     on_reference: bool,
     question_active: bool,
+    agent_text: bool,
 ) -> Vec<TranscriptMenuItem> {
     let mut items = Vec::new();
     if !on_reference || !selection.is_empty() {
@@ -54,14 +57,20 @@ pub fn transcript_menu_items(
             icon_path: "titlebar/blockquote.svg",
             disabled: question_active,
         });
-        // CDXC:Boosts 2026-11-20 DECISION: User (Q4261 "A"): selected words become a Boost of
-        // their own with "Save as Boost" (extras/boosts.rs has the decision).
-        items.push(TranscriptMenuItem {
-            id: TranscriptMenuItemId::SaveAsBoost,
-            label: "Save as Boost",
-            icon_path: "titlebar/sparkles.svg",
-            disabled: false,
-        });
+        // CDXC:Boosts 2026-12-03 DECISION: User, on the selection bar over words in an agent's
+        // reply: "please don't show "save as boost" when i select an agent's text". Save as Boost
+        // is offered only for words in the user's own prompts (and the chat box, which has its
+        // own row); anything the agent wrote (replies, tool output, code, cards) has none, in the
+        // selection bar and the right-click menu alike. Narrows the 2026-11-20 decision (Q4261
+        // "A", extras/boosts.rs) that offered it for any selected words.
+        if !agent_text {
+            items.push(TranscriptMenuItem {
+                id: TranscriptMenuItemId::SaveAsBoost,
+                label: "Save as Boost",
+                icon_path: "titlebar/sparkles.svg",
+                disabled: false,
+            });
+        }
     }
     items
 }
@@ -141,19 +150,25 @@ pub fn transcript_reply_draft(current: &str, quote: &str, reply: &str) -> String
 }
 
 /// GPUI's whole transcript menu: the reference rows for `href`, then the selection rows with their
-/// commands.
+/// commands (`agent_text` as in [`transcript_menu_items`]).
 pub fn transcript_menu_rows(
     href: Option<&str>,
     selection: &str,
     question_active: bool,
     quote_pills: bool,
+    agent_text: bool,
 ) -> Vec<ReferenceMenuRow> {
     // `input.href ? … : []` treats an empty string as no href, the way a falsy value does.
     let references = match href {
         Some(href) if !href.is_empty() => reference_menu_rows(href),
         _ => Vec::new(),
     };
-    let items = transcript_menu_items(selection, !references.is_empty(), question_active);
+    let items = transcript_menu_items(
+        selection,
+        !references.is_empty(),
+        question_active,
+        agent_text,
+    );
     let mut rows = references;
     for item in items {
         rows.push(ReferenceMenuRow {

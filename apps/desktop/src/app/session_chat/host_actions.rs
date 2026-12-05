@@ -554,6 +554,8 @@ impl GhostexGpuiApp {
             above deliberately does nothing for the rest.
             */
             self.deliver_held_session_chat_composer_text(session_id, cx);
+            // Files dropped on this chat's sidebar row before its chat box was ready.
+            self.deliver_held_sidebar_file_drop(session_id, cx);
             return;
         }
         /*
@@ -838,7 +840,9 @@ impl GhostexGpuiApp {
             let Some(path) = message.get("path").and_then(serde_json::Value::as_str) else {
                 return;
             };
-            self.open_session_chat_file_in_browser(session_id, path, window, cx);
+            // Old builds of the chat core sent no `external`: where web links open decides.
+            let external = message.get("external").and_then(serde_json::Value::as_bool);
+            self.open_session_chat_file_in_browser(session_id, path, external, window, cx);
             return;
         }
         if action == "annotateReply" {

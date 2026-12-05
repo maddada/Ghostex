@@ -29,4 +29,6 @@ pub use crate::document::question::{
 pub use crate::document::queue::{Queue, QueueCapabilities, QueuedPrompt};
 pub use crate::document::snapshot::{Document, Shared, SharedForms, SharedValue};
 pub use crate::document::transcript::{GroupedTurn, ProjectedMessage, TranscriptItem, WorkTally};
-pub use crate::document::view::{EmptyState, LoadingNotice, NewSessionWelcome, ViewState};
+pub use crate::document::view::{
+    EmptyState, LoadingNotice, NewSessionWelcome, SavedCopyNotice, ViewState,
+};

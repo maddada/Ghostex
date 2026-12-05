@@ -254,7 +254,7 @@ impl ExtensionsTab {
             "Arrange views",
             Some(
                 div()
-                    .child("Drag views into order or use the arrows. A view you open lands in this order in the view panel's tabs, and numbered view shortcuts follow those tabs. Hidden views keep their place for when you enable them.")
+                    .child(ghostex_i18n::tr("Drag views into order or use the arrows. A view you open lands in this order in the view panel's tabs, and numbered view shortcuts follow those tabs. Hidden views keep their place for when you enable them."))
                     .into_any_element(),
             ),
             544.0,

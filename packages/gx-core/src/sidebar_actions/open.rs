@@ -123,6 +123,8 @@ fn plan_sidebar_action(view: &SidebarView, action: &str) -> Option<SidebarAction
         // `undefined` here, which `postAppModalHostMessage` drops on the way through `JSON`.
         "sessions" => quick_access_sessions(None, "all"),
         "importSessions" => quick_access_sessions(None, "external"),
+        // The More menu's Import Chats... (CDXC:ChatImport, apps/desktop/src/app/window/import_chats/).
+        "importChats" => json!({ "type": "open", "modal": "importChats" }),
         // `openQuickAccess('commands')` falls through the helper's ifs to its last line.
         "commands" => json!({ "type": "open", "modal": "commandPalette", "initialQuery": "" }),
         "powerSettings" => json!({

@@ -10,7 +10,7 @@ use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, resolve_local_gxserver_target, CliError,
     CliResult,
 };
-use crate::ghostex_cli::visual_page_check;
+use crate::ghostex_cli::{visual_page_check, visual_page_media};
 use crate::visual_pages::{
     is_current_layout, page_too_large, prepare_page, PAGE_VERSION_META_TAG,
     PUBLISH_VISUAL_PAGE_ENDPOINT, VISUAL_PAGE_MAX_BYTES,
@@ -123,12 +123,18 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         awaits_seen,
     );
     let hint = old_layout_hint(page.current_layout);
-    let visual_page_check::ShowFindings { phone, picks } =
+    let visual_page_check::ShowFindings { phone, picks, fill } =
         if parsed.flags.contains("no-check") || computer.is_some() {
             visual_page_check::ShowFindings::default()
         } else {
             visual_page_check::findings_for_show(&path)
         };
+    // Read from the page's source, so it needs no browser.
+    let media = if parsed.flags.contains("no-check") || computer.is_some() {
+        Vec::new()
+    } else {
+        visual_page_media::page_warnings(&path)
+    };
     if parsed.flags.truthy("json") {
         let hint = hint
             .as_deref()
@@ -144,8 +150,18 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         } else {
             format!(",\"picks\":{}", json!(picks))
         };
+        let media = if media.is_empty() {
+            String::new()
+        } else {
+            format!(",\"media\":{}", json!(media))
+        };
+        let fill = if fill.is_empty() {
+            String::new()
+        } else {
+            format!(",\"fill\":{}", json!(fill))
+        };
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{hint}{phone}{picks}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{hint}{phone}{picks}{media}{fill}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -162,8 +178,36 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         if !picks.is_empty() {
             println!("\n{}", picks_note(&picks, file));
         }
+        if !media.is_empty() {
+            println!("\n{}", media_note(&media));
+        }
+        if !fill.is_empty() {
+            println!("\n{}", fill_note(&fill));
+        }
     }
     Ok(())
+}
+
+/// What the publishing agent is told when a video or audio on its page is a format Ghostex's page
+/// viewer can't play (visual_page_media.rs). A warning: the page is published.
+fn media_note(findings: &[String]) -> String {
+    let mut note = "Video and audio: the page is published, but the reader sees a blank video where it has one of these. Put WebM (VP9 or AV1, Opus sound) in its place, then run ghostex show again and reply with the new block.".to_string();
+    for finding in findings {
+        note.push_str("\n- ");
+        note.push_str(finding);
+    }
+    note
+}
+
+/// What the publishing agent is told when its v2 page colours the whole page, which Ghostex
+/// doesn't show (visual_page_fill.rs). A warning: the page is published.
+fn fill_note(findings: &[String]) -> String {
+    let mut note = "Page colour: the page is published, but Ghostex shows the reader's artwork or wallpaper behind it, not the colour it gives the whole page. Move that colour onto a card or panel, then run ghostex show again and reply with the new block.".to_string();
+    for finding in findings {
+        note.push_str("\n- ");
+        note.push_str(finding);
+    }
+    note
 }
 
 /// A page file ready to publish.

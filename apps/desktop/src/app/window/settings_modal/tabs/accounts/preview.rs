@@ -149,6 +149,10 @@ impl AccountsTab {
             "accounts-add-codex" => self.pane = Some(Pane::Add("codex")),
             "accounts-add-pick" => self.pane = Some(Pane::AddPick),
             "accounts-add-antigravity" => self.pane = Some(Pane::AddUsage("antigravity")),
+            "accounts-add-grok" => self.pane = Some(Pane::AddUsage("grok")),
+            "accounts-grok" | "accounts-grok-signed-out" => {
+                self.pane = Some(Pane::Account("grok-1".into()))
+            }
             "accounts-guide" => self.open_guide("claude".into(), window, cx),
             "accounts-uninstall" => {
                 self.helpers.confirm_uninstall = Some("claude".into());

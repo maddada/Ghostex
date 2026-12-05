@@ -83,13 +83,25 @@ impl GhostexGpuiApp {
                     | crate::app::native_docs::state::DocsMediaKind::Audio
             )
         );
+        // HTML, SVG and PDF open in a browser by default, through the other computer's link
+        // (CDXC:SessionChat 2026-12-05 in server/src/project_docs/browser_link.rs).
+        if requested_view.is_none()
+            && crate::app::native_docs::entry::file_open_target_for_path(Path::new(path))
+                == shared_settings::SharedFileOpenTarget::Browser
+        {
+            let external =
+                !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app();
+            self.open_remote_chat_file_in_browser(key, path, external, window, cx);
+            return;
+        }
         let preferred = requested_view.or_else(|| {
             if video_or_audio {
                 return None;
             }
             match crate::app::native_docs::entry::file_open_target_for_path(Path::new(path)) {
                 shared_settings::SharedFileOpenTarget::Code
-                | shared_settings::SharedFileOpenTarget::SystemApp => None,
+                | shared_settings::SharedFileOpenTarget::SystemApp
+                | shared_settings::SharedFileOpenTarget::Browser => None,
                 shared_settings::SharedFileOpenTarget::Files
                 | shared_settings::SharedFileOpenTarget::Editor(_) => {
                     Some(shared_settings::SharedChatFileOpenView::Docs)
@@ -332,6 +344,10 @@ impl GhostexGpuiApp {
                     }
                     outcome => {
                         this.remove_gpui_app_toast(GPUI_SESSION_CHAT_FILE_OPENING_TOAST_ID, cx);
+                        if gpui_remote_chat_file_too_large(&outcome) {
+                            this.report_remote_chat_file_too_large(&key, &display_path, cx);
+                            return;
+                        }
                         let reason =
                             gpui_remote_chat_file_failure(outcome, outside, picture, &computer);
                         this.report_session_chat_file_open_failure(&reason, cx);
@@ -350,6 +366,38 @@ impl GhostexGpuiApp {
             }
         })
         .detach();
+    }
+
+    /// "File too big for Files" with an Open in VS Code button that opens the same file in the
+    /// VS Code view (CDXC:SessionChat 2026-12-05 in server/src/project_docs/browser_link.rs, Q469).
+    fn report_remote_chat_file_too_large(
+        &mut self,
+        key: &GpuiRemoteAttachSessionKey,
+        path: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                copy_text: None,
+                id: "gpui-session-chat-file-too-large".to_string(),
+                level: GpuiAppToastLevel::from_raw(Some("warning")),
+                title: "File too big for Files".to_string(),
+                description: Some(
+                    "This file is over 2 MB. Open it in VS Code instead.".to_string(),
+                ),
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                action: Some(GpuiAppToastAction::OpenChatFileInCode {
+                    remote_machine_id: key.remote_machine_id.clone(),
+                    project_id: key.project_id.clone(),
+                    session_id: key.session_id.clone(),
+                    path: path.to_string(),
+                }),
+                epoch: 0,
+            },
+            cx,
+        );
     }
 
     /// The opening toast while the session's computer checks the file: it spins and stays until
@@ -406,6 +454,19 @@ pub(crate) fn gpui_remote_chat_file_place(path: &str, project_path: &str) -> (St
     };
     let outside = gpui_remote_chat_file_is_outside(&relative, windows);
     (relative, outside)
+}
+
+/// Whether the other computer refused the file as too large for Files: `errorCode: "tooLarge"`,
+/// or the line an older gxserver sent.
+fn gpui_remote_chat_file_too_large(outcome: &Result<serde_json::Value, String>) -> bool {
+    let Ok(value) = outcome else {
+        return false;
+    };
+    value.get("errorCode").and_then(serde_json::Value::as_str) == Some("tooLarge")
+        || value
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|error| error.starts_with("This file is larger than 2 MB"))
 }
 
 /// The plain reason a remote chat file did not open: the computer could not be reached, it runs a

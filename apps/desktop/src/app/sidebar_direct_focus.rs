@@ -245,7 +245,7 @@ impl GhostexGpuiApp {
         true
     }
 
-    fn native_sidebar_session_row(
+    pub(crate) fn native_sidebar_session_row(
         &self,
         sidebar_session_id: &str,
     ) -> Option<Arc<NativeSidebarSession>> {

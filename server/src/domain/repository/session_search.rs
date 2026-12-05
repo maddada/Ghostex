@@ -30,7 +30,8 @@ impl DomainRepository<'_> {
                                     'externalSession', 'surface', 'titleSource', 'restoreTitleSource',
                                     'forkFirstPromptAutoTitlePending', 'forkedFromSessionId',
                                     'previousAgentSessionIds', 'sessionPersistenceProvider',
-                                    'sessionPersistenceName'))
+                                    'sessionPersistenceName',
+                                    'coordinatorThread', 'remoteCoordinatorThreadOf'))
                        END AS runtimeSettingsJson,
                        CASE WHEN NOT json_valid(completionRulesJson) THEN completionRulesJson
                             WHEN json_type(completionRulesJson) = 'object' THEN '{}'

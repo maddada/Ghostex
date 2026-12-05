@@ -3,7 +3,7 @@
 //! pointer is over the top of the modal.
 //!
 //! CDXC:AppModal 2026-10-04 DECISION:
-//! User: "lets make it actually show on the top right corner when the user is at the top of the modal anywhere not just if near top right corner, so top 80px of top of the modal", then "can we make it appear ON the top right corner not inside the modal?". The X is centred on the modal's top-right corner, half outside the card, and appears while the pointer is anywhere in the modal's top 80px, full width (or on the X itself). This supersedes the 2026-10-02 "show the x only when hovering very close to the top right" rule; the rest of the 2026-10-02 and 2026-09-30 decisions stands: "the x needs to be ON the top right corner of the modals", and "let's not make the modals close when i click away anymore", for "all the big modals that appear center of the app". The 2026-09-30 decision superseded the 2026-09-27 click-away list (Rename Session, Rename Worktree, Delete Worktree closed when the main window became key again) and the focus-loss close of Quick Access, Browser History and the Markdown table and Mermaid viewers: no app modal closes on a click outside it now, except those the user asked on 2026-10-08 to close on click-away again: Quick Access (CDXC:AppModal 2026-10-08 in window/quick_access/window.rs), and every Settings page kind, Search by Prompt, Browser History, the Markdown table and Mermaid diagram viewers, the Git file diff, the Export transcript result, the Agents Hub, and (asked 2026-10-09) Rename Session and Rename Worktree (CDXC:AppModal 2026-10-09 on `close_app_modal_on_click_away` in window/popup_dismissal.rs). The button runs the modal's own Escape close (`ModalCornerClose::close_from_corner`), so it cancels exactly what Escape cancels.
+//! User: "lets make it actually show on the top right corner when the user is at the top of the modal anywhere not just if near top right corner, so top 80px of top of the modal", then "can we make it appear ON the top right corner not inside the modal?". The X is centred on the modal's top-right corner, half outside the card, and appears while the pointer is anywhere in the modal's top 80px, full width (or on the X itself). This supersedes the 2026-10-02 "show the x only when hovering very close to the top right" rule; the rest of the 2026-10-02 and 2026-09-30 decisions stands: "the x needs to be ON the top right corner of the modals", and "let's not make the modals close when i click away anymore", for "all the big modals that appear center of the app". The 2026-09-30 decision superseded the 2026-09-27 click-away list (Rename Session, Rename Worktree, Delete Worktree closed when the main window became key again) and the focus-loss close of Quick Access, Browser History and the Markdown table and Mermaid viewers: no app modal closes on a click outside it now, except those the user asked on 2026-10-08 to close on click-away again: Quick Access (CDXC:AppModal 2026-10-08 in window/quick_access/window.rs), and Search by Prompt, Browser History, the Markdown table and Mermaid diagram viewers, the Git file diff, the Export transcript result, the Agents Hub, and (asked 2026-10-09) Rename Session and Rename Worktree (CDXC:AppModal 2026-10-09 on `close_app_modal_on_click_away` in window/popup_dismissal.rs). Settings was on that list until CDXC:Settings 2026-12-05 DECISION (window/settings_modal/shell.rs): "please don't close settings until i hit x on it". The button runs the modal's own Escape close (`ModalCornerClose::close_from_corner`), so it cancels exactly what Escape cancels.
 //! SEE-ALSO: apps/desktop/src/app/native_app_modal_lifecycle.rs and apps/gpui-web/src/app/web_host/modals.rs (the two openers that put every native modal in this frame).
 use super::native_modal_kit::*;
 use super::popup_frame::PopupOwner;
@@ -86,6 +86,42 @@ impl ModalWindowFrame {
             reveal_on_left: false,
             button_window: Rc::new(Cell::new(None)),
         }
+    }
+
+    /// Keeps the corner close button on the modal's corner while the modal is moved (the Settings
+    /// window, CDXC:Settings 2026-12-05 in window/settings_modal/shell.rs). An AppKit child window
+    /// moves with its parent; Windows and X11 move no owned window with its owner.
+    pub(crate) fn follow_window_moves(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Subscription> {
+        #[cfg(any(all(target_os = "macos", not(ghostex_web)), ghostex_web))]
+        {
+            let _ = (window, cx);
+            None
+        }
+        #[cfg(not(any(all(target_os = "macos", not(ghostex_web)), ghostex_web)))]
+        Some(cx.observe_window_bounds(window, |frame, window, cx| {
+            let Some(button) = frame.button_window.get() else {
+                return;
+            };
+            let to = corner_close_frame(
+                window.bounds(),
+                window.display(cx).map(|display| display.bounds()),
+                frame.reveal_on_left,
+            );
+            cx.defer(move |cx| {
+                let _ = button.update(cx, |_, window, _| {
+                    if let Ok(native) = crate::app::helpers::cef_parent_native_view(window) {
+                        crate::app::ghostex_capture::platform::set_window_frame(
+                            native as usize,
+                            to,
+                            window.scale_factor(),
+                        );
+                    }
+                });
+            });
+        }))
     }
 
     /// A new palette for the frame's corner close button, which draws in it from then on.
@@ -222,6 +258,44 @@ impl Render for ModalWindowFrame {
     }
 }
 
+/// The corner close button's window frame: centred on the modal window's top-right corner, or its
+/// top-left one with `on_left`.
+fn corner_close_frame(
+    modal_bounds: Bounds<gpui::Pixels>,
+    display_bounds: Option<Bounds<gpui::Pixels>>,
+    on_left: bool,
+) -> Bounds<gpui::Pixels> {
+    let half = MODAL_CORNER_CLOSE_SIZE / 2.0;
+    let corner = if on_left {
+        modal_bounds.origin
+    } else {
+        modal_bounds.top_right()
+    };
+    /*
+    CDXC:AppModal 2026-11-11 WHY:
+    GPUI on Windows opens a window whose centre is on no display at that display's default size, so an X centred on a corner past the screen's edge became one big round button over the whole modal ("Connect a Phone" on Windows, CDXC:AppModal 2026-11-11 on `gpui_native_modal_frame_on_screen`). The X's centre stays on the modal's display.
+    */
+    #[cfg(all(target_os = "windows", not(ghostex_web)))]
+    let corner = match display_bounds {
+        Some(display) => {
+            let within = |value: gpui::Pixels, low: gpui::Pixels, high: gpui::Pixels| {
+                px(f32::from(value).clamp(f32::from(low), f32::from(high) - 1.0))
+            };
+            point(
+                within(corner.x, display.left(), display.right()),
+                within(corner.y, display.top(), display.bottom()),
+            )
+        }
+        None => corner,
+    };
+    #[cfg(not(all(target_os = "windows", not(ghostex_web))))]
+    let _ = display_bounds;
+    Bounds::new(
+        point(corner.x - px(half), corner.y - px(half)),
+        size(px(MODAL_CORNER_CLOSE_SIZE), px(MODAL_CORNER_CLOSE_SIZE)),
+    )
+}
+
 /// Opens the corner close button's window centred on the modal window's top-right corner, or its
 /// top-left one with `on_left`.
 fn open_corner_close_window(
@@ -258,35 +332,7 @@ fn open_corner_close_window(
     else {
         return None;
     };
-    let half = MODAL_CORNER_CLOSE_SIZE / 2.0;
-    let corner = if on_left {
-        modal_bounds.origin
-    } else {
-        modal_bounds.top_right()
-    };
-    /*
-    CDXC:AppModal 2026-11-11 WHY:
-    GPUI on Windows opens a window whose centre is on no display at that display's default size, so an X centred on a corner past the screen's edge became one big round button over the whole modal ("Connect a Phone" on Windows, CDXC:AppModal 2026-11-11 on `gpui_native_modal_frame_on_screen`). The X's centre stays on the modal's display.
-    */
-    #[cfg(all(target_os = "windows", not(ghostex_web)))]
-    let corner = match display_bounds {
-        Some(display) => {
-            let within = |value: gpui::Pixels, low: gpui::Pixels, high: gpui::Pixels| {
-                px(f32::from(value).clamp(f32::from(low), f32::from(high) - 1.0))
-            };
-            point(
-                within(corner.x, display.left(), display.right()),
-                within(corner.y, display.top(), display.bottom()),
-            )
-        }
-        None => corner,
-    };
-    #[cfg(not(all(target_os = "windows", not(ghostex_web))))]
-    let _ = display_bounds;
-    let screen = Bounds::new(
-        point(corner.x - px(half), corner.y - px(half)),
-        size(px(MODAL_CORNER_CLOSE_SIZE), px(MODAL_CORNER_CLOSE_SIZE)),
-    );
+    let screen = corner_close_frame(modal_bounds, display_bounds, on_left);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(screen)),
         display_id: owner.display_for(screen, cx),

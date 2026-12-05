@@ -529,6 +529,8 @@ export interface GxserverPresentationSession {
   /** A chat of a GBot: its bot and who opened it (`user`, `chief`, …); absent otherwise and while GBots are off. */
   gbotsChat?: { botId: string; openedBy: string };
   coordinatorRole?: 'coordinator' | 'thread';
+  /** Started as a coordinator's thread, also by a coordinator on another computer; absent otherwise (gxserver `coordinators/user_lists.rs`). */
+  startedByCoordinator?: boolean;
   coordinatorProjectId?: GxserverProjectId;
   coordinatorSessionId?: GxserverSessionId;
   coordinatorThreadState?: 'waiting' | 'working' | 'finished' | 'sleeping' | 'closed' | 'done';

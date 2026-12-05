@@ -7,6 +7,7 @@ mod claude_session_record;
 pub(crate) mod codex_status_line;
 pub(crate) mod codex_trust;
 pub mod config;
+pub(crate) mod cursor_retired;
 pub(crate) mod cursor_statusline;
 pub mod event_mapping;
 mod foreign_owner;
@@ -25,6 +26,7 @@ mod probe_cache;
 pub mod probing;
 pub mod resolution;
 pub mod statusline;
+pub(crate) mod statusline_command;
 #[cfg(windows)]
 mod statusline_launch_windows;
 pub(crate) mod statusline_setting;

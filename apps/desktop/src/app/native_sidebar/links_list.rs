@@ -1525,7 +1525,7 @@ impl SessionLinksList {
                         11.0,
                         chrome_ink().opacity(0.55).into(),
                     ))
-                    .child("Merged worktrees")
+                    .child(ghostex_i18n::tr("Merged worktrees"))
                     .when(count > 0, |left| left.child(count.to_string())),
             )
             .child(div().flex_1())
@@ -1563,7 +1563,7 @@ impl SessionLinksList {
                                     cx.stop_propagation();
                                     list.send(clean_up_cmd.clone(), cx);
                                 }))
-                                .child("Clean up"),
+                                .child(ghostex_i18n::tr("Clean up")),
                         )
                         .child(
                             h_flex()
@@ -1590,7 +1590,7 @@ impl SessionLinksList {
                                     cx.stop_propagation();
                                     list.send(keep_cmd.clone(), cx);
                                 }))
-                                .child("Keep"),
+                                .child(ghostex_i18n::tr("Keep")),
                         ),
                 )
             })
@@ -1844,7 +1844,7 @@ impl SessionLinksList {
                             cx.stop_propagation();
                             list.send(undo_cmd.clone(), cx);
                         }))
-                        .child("Undo"),
+                        .child(ghostex_i18n::tr("Undo")),
                 )
             })
             .child(Self::icon_button(
@@ -2024,7 +2024,7 @@ impl Render for SessionLinksList {
                     .p(px(12.0))
                     .text_size(px(12.0))
                     .text_color(chrome_ink().opacity(0.55))
-                    .child("This session has no links."),
+                    .child(ghostex_i18n::tr("This session has no links.")),
             );
         }
         // + opens the "Add a link" dialog, which takes the keyboard (this popup never does), and
@@ -2083,7 +2083,7 @@ impl Render for SessionLinksList {
                             .text_size(px(13.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(chrome_ink().opacity(0.96))
-                            .child("Links")
+                            .child(ghostex_i18n::tr("Links"))
                             .child(
                                 div()
                                     .font_weight(FontWeight::NORMAL)

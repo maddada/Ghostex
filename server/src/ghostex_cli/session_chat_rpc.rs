@@ -31,15 +31,16 @@ use crate::ghostex_cli::rpc::{
 /// conversation so the staged handover link lands in its chat composer, and `runGitAction`, for
 /// the phone's read-only Changes screen, which may only ask for `changesDiff` through this verb
 /// (`READ_ONLY_GIT_ACTIONS`), and the Beads view's three calls (`beadsView`, `beadsGenerateTitle`,
-/// `runBeadsAction` limited to `BEADS_VIEW_ACTIONS`) for the phone's Beads screen. `refreshAgentModelLineup` is the model picker's Fetch latest models. `switchSessionAcpToCli` and `switchSessionCliToAcp` are the chat's Switch to Terminal-based and Switch to Native, so both work for a phone that reaches its computer only by SSH exec. It stays a chat bridge
+/// `runBeadsAction` limited to `BEADS_VIEW_ACTIONS`) for the phone's Beads screen, with the bead screen's Start work calls (`boardStartWorkTarget`, `sendBoardWorkToCoordinator`, `startBoardWork`). `refreshAgentModelLineup` is the model picker's Fetch latest models. `switchSessionAcpToCli` and `switchSessionCliToAcp` are the chat's Switch to Terminal-based and Switch to Native, so both work for a phone that reaches its computer only by SSH exec. It stays a chat bridge
 /// rather than a door to every gxserver path, the same rule `saved_prompts.rs` keeps. Params travel
 /// base64-encoded so no shell
 /// (POSIX, PowerShell, WSL) can re-quote a JSON body on its way through.
 /// SEE-ALSO: packages/gx-chat-core/src/wire/rpc.rs, apps/mobile/app/src/chat/rust/transport.ts
-const SESSION_CHAT_RPC_METHODS: [&str; 57] = [
+const SESSION_CHAT_RPC_METHODS: [&str; 61] = [
     "readSessionChat",
     "readSessionChatSkills",
     "readSessionChatFiles",
+    "readSessionChatPullRequests",
     "readSessionChatImage",
     "readVisualPageThumbnail",
     "sendSessionChatMessage",
@@ -91,6 +92,9 @@ const SESSION_CHAT_RPC_METHODS: [&str; 57] = [
     "beadsView",
     "beadsGenerateTitle",
     "runBeadsAction",
+    "boardStartWorkTarget",
+    "sendBoardWorkToCoordinator",
+    "startBoardWork",
     "refreshAgentModelLineup",
     "switchSessionAcpToCli",
     "switchSessionCliToAcp",
@@ -136,7 +140,14 @@ const BEADS_VIEW_ACTIONS: [&str; 18] = [
 ];
 
 /// The bridge's Beads view calls, refused while this computer's Beads extension is off.
-const BEADS_VIEW_METHODS: [&str; 3] = ["beadsView", "beadsGenerateTitle", "runBeadsAction"];
+const BEADS_VIEW_METHODS: [&str; 6] = [
+    "beadsView",
+    "beadsGenerateTitle",
+    "runBeadsAction",
+    "boardStartWorkTarget",
+    "sendBoardWorkToCoordinator",
+    "startBoardWork",
+];
 
 /// The request timeout when the caller names none: the desktop chat's own (`native_chat/rpc.rs`).
 const DEFAULT_TIMEOUT_MS: f64 = 60_000.0;
@@ -166,7 +177,15 @@ pub fn session_chat_rpc_command(args: &[String]) -> CliResult<()> {
             usage()
         )));
     }
-    let params = read_params(&parsed.flags)?;
+    let mut params = read_params(&parsed.flags)?;
+    // A phone's browser link keeps the chat rule (CDXC:SessionChat 2026-12-05 WHY in
+    // server/src/project_docs/browser_link.rs), though this bridge calls with the token file.
+    if method == "runProjectDocsAction" {
+        params.insert(
+            crate::project_docs::BROWSER_LINK_CHAT_ONLY.to_string(),
+            Value::Bool(true),
+        );
+    }
     if method == "runGitAction" {
         let action = params.get("action").and_then(Value::as_str).unwrap_or("");
         if !READ_ONLY_GIT_ACTIONS.contains(&action) {

@@ -170,8 +170,9 @@ pub(super) fn this_computer_rows(
         ),
     );
     let icon_row = icon_row(tab, t, cx);
+    let short_name_row = short_name_row(tab, t, window, cx);
     let ssh_row = ssh_row(tab, t, window, cx);
-    vec![name_row, icon_row, ssh_row]
+    vec![name_row, short_name_row, icon_row, ssh_row]
 }
 
 /// This computer's icon (CDXC:RemoteMachines 2026-11-12 in gx-core computer_icons.rs): kept on
@@ -200,6 +201,39 @@ fn icon_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> A
     )
 }
 
+/// This computer's short name (CDXC:RemoteMachines 2026-12-05 in gx-core
+/// computer_short_names.rs): kept on this computer by its gxserver, so the phone and other
+/// computers read it too.
+fn short_name_row(
+    tab: &mut RemoteTab,
+    t: &RemoteTokens,
+    window: &mut Window,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let field = super::computer_icon::computer_short_name_field(
+        tab,
+        t,
+        ghostex_gx_core::LOCAL_MACHINE_ID,
+        window,
+        cx,
+    );
+    remote_row(
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(10.0))
+            .py(px(10.0))
+            .child(row_main(
+                t,
+                "Short name",
+                "What this computer's Ghostex AI and Autopilot rows say, on every device. Leave it empty to use the name shown greyed.",
+            ))
+            .child(field)
+            .into_any_element(),
+        None,
+    )
+}
+
 /// SSH access: "On", "Checking…", or off with Turn on SSH access and the by-hand steps under it.
 fn ssh_row(
     tab: &mut RemoteTab,
@@ -222,7 +256,7 @@ fn ssh_row(
             Some(
                 row_value(t)
                     .child(spinner("current-machine-ssh-checking", 14.0, t.muted, 900))
-                    .child("Checking…")
+                    .child(ghostex_i18n::tr("Checking…"))
                     .into_any_element(),
             ),
         ),
@@ -231,7 +265,7 @@ fn ssh_row(
             Some(
                 row_value(t)
                     .child(settings_icon(ICON_CIRCLE_CHECK_FILLED, 14.0, t.success))
-                    .child("On")
+                    .child(ghostex_i18n::tr("On"))
                     .into_any_element(),
             ),
         ),
@@ -243,7 +277,7 @@ fn ssh_row(
                 Some(
                     row_value(t)
                         .child(settings_icon(ICON_ALERT, 14.0, t.warn))
-                        .child("Off")
+                        .child(ghostex_i18n::tr("Off"))
                         .into_any_element(),
                 ),
             ))
@@ -297,18 +331,18 @@ pub(super) fn ssh_status_line(
                 t.muted,
                 900,
             ))
-            .child("Checking SSH access…")
+            .child(ghostex_i18n::tr("Checking SSH access…"))
             .into_any_element();
     };
     if enabled {
         return line
             .child(settings_icon(ICON_CIRCLE_CHECK_FILLED, 14.0, t.success))
-            .child("SSH access is on")
+            .child(ghostex_i18n::tr("SSH access is on"))
             .into_any_element();
     }
     let link_color = t.foreground;
     line.child(settings_icon(ICON_ALERT, 14.0, t.warn))
-        .child("SSH access is off:")
+        .child(ghostex_i18n::tr("SSH access is off:"))
         .child(
             div()
                 .id(SharedString::from(format!("{id}-link")))

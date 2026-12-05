@@ -38,6 +38,7 @@ use super::plugin_sources::shell_quote;
 use super::probing::{
     expand_home_path, io_error, now_iso, parse_global_session_ref, path_string, temp_path_for,
 };
+use super::statusline_command::PendingStatusCommand;
 
 /// Directory under the hook state directory holding one payload per Claude
 /// session id.
@@ -124,6 +125,12 @@ shell tests per refresh. Cursor without a command of the user's still starts gxs
 there to draw its footer's stand-in (stored nowhere), or its footer would be empty.
 Version 2 of the script, so installed ones are rewritten; version 3 for the Cursor
 stand-in outside Ghostex.
+
+CDXC:AgentHooks 2026-12-05 WHY: with a command of the user's wrapped, the helper now
+runs in the background beside it (version 4), so Ghostex's Status line command
+(statusline_command.rs) never holds up the user's own line. Its output goes to
+/dev/null, so Claude does not wait on it, and it ends on its own within the command's
+time limit.
 */
 pub(crate) fn build_statusline_hook_script(
     executable: &str,
@@ -146,7 +153,7 @@ INPUT="$(cat)"
 DEFAULT_HOOK_STATE_DIR={hook_state_directory}
 HOOK_STATE_DIR="${{GHOSTEX_AGENT_HOOK_STATE_DIR:-$DEFAULT_HOOK_STATE_DIR}}"
 if [ -n "${{1:-}}" ]; then
-  printf '%s' "$INPUT" | {executable} agent-statusline "$HOOK_STATE_DIR"{arguments} >/dev/null 2>&1 || true
+  printf '%s' "$INPUT" | {executable} agent-statusline "$HOOK_STATE_DIR"{arguments} >/dev/null 2>&1 &
   printf '%s' "$INPUT" | /bin/sh -c "$1"
   exit 0
 fi
@@ -653,7 +660,12 @@ pub fn run_statusline_hook(args: Vec<String>) -> Result<(), DomainStateError> {
     let Some((input, late_since)) = read_statusline_input(started) else {
         return Ok(());
     };
-    store_and_render_statusline(&hook_state_dir, agent, render, &input, late_since)
+    if let Some(pending) =
+        store_and_render_statusline(&hook_state_dir, agent, render, &input, late_since)?
+    {
+        pending.run();
+    }
+    Ok(())
 }
 
 /// CDXC:AgentHooks 2026-11-18 WHY:
@@ -823,13 +835,16 @@ pub fn run_native_statusline_hook(args: Vec<String>) -> Result<(), DomainStateEr
     let inside = inside_ghostex_session();
     let Some(wrapped) = wrapped else {
         if inside {
-            return store_and_render_statusline(
+            if let Some(pending) = store_and_render_statusline(
                 &hook_state_dir,
                 agent,
                 agent.renders_own_line(),
                 &input,
                 late_since,
-            );
+            )? {
+                pending.run();
+            }
+            return Ok(());
         }
         // Outside Ghostex nothing is stored; Cursor still gets its footer's stand-in.
         if agent.renders_own_line() {
@@ -837,9 +852,13 @@ pub fn run_native_statusline_hook(args: Vec<String>) -> Result<(), DomainStateEr
         }
         return Ok(());
     };
-    if inside {
-        let _ = store_and_render_statusline(&hook_state_dir, agent, false, &input, late_since);
-    }
+    let pending = if inside {
+        store_and_render_statusline(&hook_state_dir, agent, false, &input, late_since)
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     kill_children_with_this_process();
     // The user's command was written for the shell Claude Code runs it in: Git Bash when Git for Windows is installed, PowerShell otherwise.
     let mut command = super::statusline_launch_windows::wrapped_command(&wrapped);
@@ -849,6 +868,10 @@ pub fn run_native_statusline_hook(args: Vec<String>) -> Result<(), DomainStateEr
         .map_err(io_error)?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input.as_bytes());
+    }
+    // Ghostex's status line command runs beside the user's own, so it never holds up their line.
+    if let Some(pending) = pending {
+        pending.run();
     }
     let _ = child.wait();
     Ok(())
@@ -891,17 +914,22 @@ fn kill_children_with_this_process() {
     }
 }
 
+/// Stores the payload for the chat and prints the agent's own line when `render`. For Claude with
+/// Settings > Agents > Claude Code > Chat > Status line command set, the stored payload keeps the
+/// line the command last printed, and the returned run is due to start once the status is stored
+/// (statusline_command.rs).
 fn store_and_render_statusline(
     hook_state_dir: &Path,
     agent: StatuslineAgent,
     render: bool,
     input: &str,
     late_since: Option<SystemTime>,
-) -> Result<(), DomainStateError> {
-    let payload = serde_json::from_str::<Value>(input)
+) -> Result<Option<PendingStatusCommand>, DomainStateError> {
+    let mut payload = serde_json::from_str::<Value>(input)
         .ok()
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
+    super::statusline_command::clear_reserved_keys(&mut payload);
     let path = match agent {
         StatuslineAgent::Claude => payload
             .get("session_id")
@@ -915,6 +943,12 @@ fn store_and_render_statusline(
                     cursor_statusline_payload_path(hook_state_dir, &project_id?, &session_id?)
                 })
         }
+    };
+    let status_command = match (&agent, &path) {
+        (StatuslineAgent::Claude, Some(_)) => {
+            super::statusline_command::configured_status_command()
+        }
+        _ => None,
     };
     // CDXC:AgentHooks 2026-11-18 WHY: a payload used at the input limit is up to 5 s old, and a
     // later helper for the same session may already have stored a newer one (seen in review: the
@@ -931,13 +965,25 @@ fn store_and_render_statusline(
                 .is_ok_and(|modified| modified > started)
         })
     };
-    if let Some(path) = path.filter(|path| !newer_stored(path)) {
-        store_statusline_payload(&path, &payload, late_since)?;
+    if let Some(path) = &path {
+        // Claude's file is also written by the status line command's runs (statusline_command.rs).
+        let _write_lock = matches!(agent, StatuslineAgent::Claude)
+            .then(|| super::statusline_command::lock_payload_writes(path));
+        if !newer_stored(path) {
+            if status_command.is_some() {
+                if let Some(previous) = read_statusline_payload_file(path) {
+                    super::statusline_command::keep_stored_line(&previous.payload, &mut payload);
+                }
+            }
+            store_statusline_payload(path, &payload, late_since)?;
+        }
     }
     if render {
         println!("{}", render_agent_payload_line(agent, &payload));
     }
-    Ok(())
+    Ok(status_command
+        .zip(path)
+        .map(|(command, path)| PendingStatusCommand::new(path, command, input)))
 }
 
 fn render_agent_payload_line(agent: StatuslineAgent, payload: &Map<String, Value>) -> String {
@@ -958,7 +1004,7 @@ fn render_agent_line(agent: StatuslineAgent, input: &str) -> String {
 }
 
 /// `dated`: the modified time the stored file gets, instead of now.
-fn store_statusline_payload(
+pub(super) fn store_statusline_payload(
     path: &Path,
     payload: &Map<String, Value>,
     dated: Option<SystemTime>,
@@ -1011,7 +1057,9 @@ fn prune_stale_statusline_payloads(directory: &Path, keep: &Path) {
     let now = SystemTime::now();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path == keep || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+        // The status line command's lock files (statusline_command.rs) go with their payloads.
+        let extension = path.extension().and_then(|ext| ext.to_str());
+        if path == keep || !matches!(extension, Some("json" | "lock")) {
             continue;
         }
         let stale = entry

@@ -126,6 +126,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::EditDraft
         | ActionKind::SaveDraft
         | ActionKind::RecallHistory
+        | ActionKind::AcceptNextMessage
+        | ActionKind::DismissNextMessage
         | ActionKind::OpenComposerReference
         | ActionKind::RefreshComposerChrome
         | ActionKind::Stash
@@ -234,6 +236,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ShowWorkDock
         | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::LeaveAutopilotCard
         | ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
@@ -451,6 +454,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::LeaveAutopilotCard
         | ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
@@ -535,6 +539,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
             | ActionKind::ToggleAutopilot
+            | ActionKind::LeaveAutopilotCard
             | ActionKind::ToggleBoost
             | ActionKind::SetBoostTab
             | ActionKind::RefreshBoosts

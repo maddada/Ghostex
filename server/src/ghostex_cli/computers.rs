@@ -70,7 +70,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 
 const HELP: &str = "Usage: ghostex computers [--json]
        ghostex computers add <code>
-       ghostex computers remove <name>
+       ghostex computers remove <name> [--force]
        ghostex computers access <name> on|off
 
 Lists the computers this one is connected to (Settings > Remote > Remote machines on either
@@ -81,9 +81,13 @@ Agent access switch is off.
 Server links connect two computers without the desktop app, for example two servers that run only
 gxserver. Run ghostex computer-code on one, then ghostex computers add <its code> on the other, in
 your own terminal. You approve twice, in Ghostex or on your phone: once for each computer to let
-the other's agents in. The link stays up while both computers run gxserver. It gives no sign-in to
-either computer. ghostex computers remove <name> ends it on both, and so does removing the
-computer from either one's paired devices (Settings > Remote, or your phone).
+the other's agents in. A terminal can't approve a link, so a computer with no owner yet (no
+Ghostex app enrolled, no phone paired) can't take one: add says so at once, before anything waits,
+and says to connect it from your other computer's Settings > Remote > Connect a Computer with its
+code instead. The link stays up while both computers run gxserver. It gives no sign-in to either
+computer. ghostex computers remove <name> ends it on both, and so does removing the computer from
+either one's paired devices (Settings > Remote, or your phone). While a link still waits for your
+approval, remove leaves it alone and says so; --force cancels it, and its code stops working.
 
   ghostex sessions --computer <name>                     Its sessions and projects (with ids)
   ghostex agents create <agent> --computer <name> --project-id <id> --task \"...\"

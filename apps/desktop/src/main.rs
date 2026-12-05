@@ -354,22 +354,30 @@ fn main() {
     // The Settings gear arrived at the rail's very bottom, on by default; saved pins get it once
     // (the same file), so unpinning it afterwards sticks.
     shared_settings::sidebar_rail_bell::migrate_sidebar_rail_settings_once();
+    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_usage_once();
+    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_autopilot_once();
     // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
     // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.
     shared_settings::dark_look_default::keep_old_dark_look_once();
     // Move existing default-theme settings off the dark `#5581a9` accent to `#95d7f6` (and `#0c74a6`
     // in light mode) once (shared_settings/dark_look_default.rs).
     shared_settings::dark_look_default::migrate_default_theme_accent_once();
+    // A built-in theme's old solid Your messages and Chat box fills move to its see-through ones
+    // once (shared_settings/see_through_chat_fills.rs).
+    shared_settings::see_through_chat_fills::migrate_see_through_chat_fills_once();
+    // The look settings that were one value for both appearances get a Light setup twin holding the
+    // same value, once, after the steps above filled in old defaults (shared_settings/setups_split.rs).
+    shared_settings::setups_split::split_setups_once();
     // Fresh installs whose preferred view is Chat default Native mode for Antigravity, Claude Code
     // and Codex; existing installs and Terminal-preferred installs keep what they have.
     shared_settings::native_mode_intro::seed_fresh_install_native_mode_once();
     // VS Code, Beads and Automate are opt-in for new installs; existing users keep them
     // (shared_settings/heavy_views_default.rs). Before the first settings read too.
     shared_settings::heavy_views_default::keep_old_heavy_views_once();
-    // Someone already on Advanced in every Experience area gets the saved Advanced level once, so
-    // the Power User Flags keep showing (shared_settings/experience_level.rs). Before the first
-    // settings read too.
-    shared_settings::experience_level::mark_existing_advanced_once();
+    // Someone the 2026-11-27 step set to Advanced from untouched Experience settings goes back to
+    // Regular once, so the Power User Flags hide (shared_settings/experience_level.rs). Before the
+    // first settings read too.
+    shared_settings::experience_level::restore_untouched_level_once();
     // Cloud Boxes is off for new installs; whoever already set up a box or provider keeps it on
     // (shared_settings/cloud_boxes_default.rs). Before the first settings read too.
     shared_settings::cloud_boxes_default::keep_cloud_boxes_once();
@@ -417,9 +425,14 @@ fn main() {
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);
         crate::app::helpers::install_tooltip_backdrop(cx);
+        // A tooltip with no room beside a web page covers it (element/page_cover.rs).
+        crate::app::element::page_cover::install_tooltip_cover(cx);
         // Every text field's right-click menu is Ghostex's own (window/text_field_menu.rs).
         crate::app::window::text_field_menu::install(cx);
         crate::app::native_docs::grammars::register();
+        // SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir and PowerShell colour once their
+        // grammars are downloaded, the first time one is needed (native_docs/code_grammars.rs).
+        crate::app::native_docs::code_grammars::install(cx);
         // CDXC:Clipboard 2026-11-14 WHY: the terminal's copy and paste keys work in every text
         // field as they do in the terminal: the CUA keys (Ctrl+Insert / Shift+Insert) on Windows
         // and Linux, and on Linux Ghostty's Ctrl+Shift+C / Ctrl+Shift+V too. Ghostex tags its
@@ -496,6 +509,8 @@ fn main() {
         // Native app menu bar (macOS installMainMenu parity); menu actions
         // dispatch through the focused window's normal action chain.
         cx.set_menus(ghostex_gpui_main_menus_for_source_focus(false));
+        // The Language's file, from gxserver (CDXC:Languages 2026-12-03 in packages/i18n).
+        crate::app::gx_store::language_files::start(cx);
         /*
         CDXC:Hotkeys 2026-08-03:
         Do not bind Cmd+A in CEF_KEY_CONTEXT. Source must receive the original

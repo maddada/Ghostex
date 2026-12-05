@@ -368,6 +368,16 @@ pub fn project(state: &ChatState) -> (BTreeMap<String, Value>, Option<String>) {
         ) else {
             continue;
         };
+        let mut card = card;
+        // On Regular a Native chat's card offers no way to Terminal-based (native_switch.rs); a
+        // card whose only button was Terminal view keeps its words and its ••• menu.
+        if crate::extras::native_switch::switch_to_terminal_based_hidden(state) {
+            for list in ["buttons", "menu"] {
+                if let Some(items) = card.get_mut(list).and_then(Value::as_array_mut) {
+                    items.retain(|item| item["id"] != "terminalView");
+                }
+            }
+        }
         if stands_for && delivery.state == "failed" {
             taken_over = Some(prompt_id.to_string());
         }

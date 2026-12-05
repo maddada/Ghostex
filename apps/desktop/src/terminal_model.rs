@@ -120,6 +120,8 @@ pub struct TerminalSpawnConfig {
 pub enum TerminalEvent {
     /// New output was folded into the terminal; take a snapshot when ready.
     Wakeup,
+    /// Queued PTY writes finished; lifecycle consumers may retry detachment.
+    InputDrained,
     /// BEL received.
     Bell,
     /// Terminal title changed (OSC 0/2); query lives with P1e.
@@ -461,7 +463,7 @@ impl TerminalModel {
                         let _ = pty_writer.flush();
                     }
                     if writer_pending_input.fetch_sub(1, Ordering::AcqRel) == 1 {
-                        writer_events(TerminalEvent::Wakeup);
+                        writer_events(TerminalEvent::InputDrained);
                     }
                 }
             })?;
@@ -801,6 +803,11 @@ impl TerminalModel {
         self.queue_input(PtyWriteRequest {
             bytes: bytes.to_vec(),
         })
+    }
+
+    /// Clear the line typed at the prompt (Cmd+Backspace on a Mac keyboard): Ctrl-U, as Ghostty's macOS keybind sends it. The browser build's model asks gxserver for the session shell's own clear instead.
+    pub fn write_line_clear(&self) -> std::io::Result<()> {
+        self.write_input(b"\x15")
     }
 
     /// Encode a key event against the terminal's live keyboard modes and

@@ -511,6 +511,9 @@ fn workspace_tab_session(
     let is_orchestrator = presentation_session
         .as_ref()
         .is_some_and(|session| session.coordinator_role.as_deref() == Some("coordinator"));
+    let is_native_chat = presentation_session
+        .as_ref()
+        .is_some_and(|session| session.non_cli_mode);
     let switchable_agents = presentation_session
         .and_then(|session| session.switchable_agents.clone())
         .and_then(|rows| rows.as_array().cloned())
@@ -534,6 +537,7 @@ fn workspace_tab_session(
         stashed_prompt_count: tab.stashed_prompt_count.unwrap_or(0).min(200),
         switchable_agents,
         is_orchestrator,
+        is_native_chat,
         title: tab.title.clone(),
     }
 }

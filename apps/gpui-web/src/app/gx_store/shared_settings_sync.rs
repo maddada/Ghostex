@@ -50,7 +50,11 @@ pub(crate) fn web_bind_configured_hotkeys(cx: &mut gpui::App) {
             push(action_id, &key, gpui_normal_hotkey_context(action_id));
         }
         if let Some(key) = gpui_terminal_hotkey_key_in(&snapshot, action_id) {
-            push(action_id, &key, crate::terminal_element::TERMINAL_KEY_CONTEXT);
+            push(
+                action_id,
+                &key,
+                crate::terminal_element::TERMINAL_KEY_CONTEXT,
+            );
         }
     }
     if !bindings.is_empty() {
@@ -174,6 +178,7 @@ impl GhostexGpuiApp {
         web_unbind_configured_hotkeys(previous, cx);
         web_bind_configured_hotkeys(cx);
         crate::app::helpers::apply_settings_theme_colours();
+        crate::app::window::native_modal_kit::refresh_scrollbars_setting(settings.object());
         crate::app::helpers::apply_gpui_component_theme(cx);
         cx.global_mut::<gpui_component::Theme>().mono_font_family = "JetBrains Mono".into();
         gpui_component::Theme::sync_base(cx);

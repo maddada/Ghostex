@@ -445,8 +445,20 @@ pub(crate) fn to_agent_resume_input(
             &launch_settings,
         )
     });
+    // A custom agent that runs its own Command keeps the model that command picks (acp/custom_command.rs).
+    let own_command = configured_agent_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("custom-"))
+        && agent_id
+            .as_deref()
+            .zip(read_text_from_map(&agent_config, "command"))
+            .is_some_and(|(family, command)| {
+                crate::acp::custom_command::runs_own_command(family, &command)
+            });
     let base_command = base_command
-        .map(|command| with_resume_model_pin(agent_id.as_deref(), project, session, command))
+        .map(|command| {
+            with_resume_model_pin(agent_id.as_deref(), project, session, command, own_command)
+        })
         .map(|command| with_codex_moved_cwd(agent_id.as_deref(), session, command));
     let workspace_note = if cfg!(test)
         || crate::workspaces::session_skips_workspace_context(
@@ -679,7 +691,17 @@ pub(crate) fn to_agent_resume_input(
                 .as_deref()
                 .map(|cmd| crate::acp::spec::extract_safe_model_and_effort_from_command(fam, cmd))
                 .unwrap_or((None, None));
-            let default_pin = crate::agent_model_pins::resolve_launch_default(fam, Some(settings));
+            // A custom agent that runs its own Command wakes on it, with no remembered or
+            // default model (acp/custom_command.rs).
+            let custom_agent = super::launch_plan::native_custom_agent(
+                project,
+                configured_agent_id.as_deref().unwrap_or(""),
+                fam,
+            );
+            let default_pin = custom_agent
+                .is_none()
+                .then(|| crate::agent_model_pins::resolve_launch_default(fam, Some(settings)))
+                .flatten();
             let non_placeholder = |value: Option<String>| {
                 value.filter(|v| {
                     !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(v)
@@ -755,6 +777,7 @@ pub(crate) fn to_agent_resume_input(
                         &launch_settings,
                         &runtime_settings,
                     ),
+                    custom_agent,
                 },
                 acp_model,
                 acp_effort,
@@ -829,8 +852,13 @@ fn with_resume_model_pin(
     project: &Value,
     session: &Value,
     command: String,
+    own_command: bool,
 ) -> String {
-    let Some(family) = family.and_then(crate::agent_model_pins::pin_family) else {
+    // OpenCode's terminal app takes no model option; its conversation keeps its own model.
+    let Some(family) = family
+        .and_then(crate::agent_model_pins::pin_family)
+        .filter(|family| *family != "opencode")
+    else {
         return command;
     };
     let agent_session_id = session
@@ -849,7 +877,7 @@ fn with_resume_model_pin(
         });
     let pin = match remembered {
         Some(pin) => pin,
-        None if command_names_model(&command, family) => return command,
+        None if own_command || command_names_model(&command, family) => return command,
         None => match crate::agent_model_pins::launch_default(family) {
             Some(pin) => pin,
             None => return command,
