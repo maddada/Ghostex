@@ -98,13 +98,15 @@ pub(crate) enum TakeoverPage {
     Web(WebPlace),
     AgentsHub,
     AllAutomations,
+    /// Usage (app/window/usage_window/), from the rail's Usage button, Commands and its hotkey.
+    Usage,
 }
 
 impl TakeoverPage {
     pub(crate) fn web(self) -> Option<WebPlace> {
         match self {
             Self::Web(place) => Some(place),
-            Self::AgentsHub | Self::AllAutomations => None,
+            Self::AgentsHub | Self::AllAutomations | Self::Usage => None,
         }
     }
 
@@ -114,6 +116,7 @@ impl TakeoverPage {
             Self::Web(place) => place.slug(),
             Self::AgentsHub => "agentsHub",
             Self::AllAutomations => "allAutomations",
+            Self::Usage => "usage",
         }
     }
 
@@ -121,6 +124,7 @@ impl TakeoverPage {
         match slug {
             "agentsHub" => Some(Self::AgentsHub),
             "allAutomations" => Some(Self::AllAutomations),
+            "usage" => Some(Self::Usage),
             _ => WebPlace::from_slug(slug).map(Self::Web),
         }
     }

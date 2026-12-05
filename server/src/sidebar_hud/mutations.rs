@@ -430,6 +430,15 @@ fn sidebar_agent_set_enabled_mutation(
     if agent_ids.is_empty() {
         return Err(DomainStateError::bad_request("Missing agent id."));
     }
+    // Cursor CLI can't be turned back on: it is no longer offered (agents/retired.rs).
+    if enabled {
+        agent_ids.retain(|agent_id| !crate::agents::retired::retired_for_new_chats(agent_id));
+        if agent_ids.is_empty() {
+            return Err(DomainStateError::bad_request(
+                crate::agents::retired::NEW_SESSION_REFUSED,
+            ));
+        }
+    }
     let (stored_agents, stored_order) = sidebar_agent_state_from_projects(projects);
     let mut next_order = full_sidebar_agent_order(&stored_agents, &stored_order);
     let mut next_agents = stored_agents.clone();

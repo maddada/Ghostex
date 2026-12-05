@@ -1,0 +1,259 @@
+name: GPUI release - code-grammars component
+
+# CDXC:Highlighting 2026-12-03 DECISION:
+# User (Q5947, "Do it"): the desktop stops building in the tree-sitter grammars of the ten heaviest
+# languages (SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir, PowerShell: about 42 MB of the
+# installed program) and downloads them the first time a file, chat fence or diff needs one. They
+# ship as one on-demand component per platform (tooling/code-grammars): one shared library with all
+# ten, signed like the app's own binaries (Developer ID on macOS, which library validation requires;
+# Certum on Windows), attested, Ghostex-signed (component-signing.mjs) and published to the
+# components repository like Collab.
+#
+# The component is content-addressed (tooling/code-grammars/component-identity.mjs: crate version,
+# pack ABI, the desktop's tree-sitter version and a hash of the sources, lockfile, queries and build
+# script), so a release whose inputs did not change finds its archives already published and builds
+# nothing. The macOS, Linux and Windows release jobs record the published archive for their platform
+# right before they seal on-demand-resources.json (tooling/code-grammars/seal-component.sh).
+#
+# A manual dispatch with `publish: false` builds every platform without publishing anything and
+# keeps the archives and their components.json record as run artifacts.
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        required: false
+        default: true
+        type: boolean
+    outputs:
+      component_version:
+        value: ${{ jobs.identity.outputs.component_version }}
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the archives to the components repository (off builds only)
+        required: true
+        default: false
+        type: boolean
+
+# The component signing key is set only on the step that publishes, never workflow-wide.
+env:
+  GHOSTEX_REQUIRE_COMPONENT_SIGNATURES: '1'
+  # Every platform the desktop ships for.
+  CODE_GRAMMARS_PLATFORMS: darwin-arm64 linux-x64 linux-arm64 windows-x64 windows-arm64
+
+permissions:
+  attestations: write
+  contents: write
+  id-token: write
+
+jobs:
+  identity:
+    runs-on: ubuntu-24.04
+    outputs:
+      component_version: ${{ steps.identity.outputs.component_version }}
+      download_tag: ${{ steps.identity.outputs.download_tag }}
+      published: ${{ steps.probe.outputs.published }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      # The identity hashes two of the fork's query files.
+      - name: Check out gpui-component
+        run: git submodule update --init --depth 1 .dependencies/gpui-component
+      - name: Resolve the code-grammars component identity
+        id: identity
+        run: node tooling/code-grammars/component-identity.mjs --github-output >> "$GITHUB_OUTPUT"
+      - name: Probe the published component
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG='${{ steps.identity.outputs.download_tag }}'
+          VERSION='${{ steps.identity.outputs.component_version }}'
+          REPO="$(node tooling/release-gpui/components-repo.mjs)"
+          NAMES="$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          PUBLISHED=true
+          for PLATFORM in $CODE_GRAMMARS_PLATFORMS; do
+            if ! printf '%s\n' "$NAMES" | grep -Fxq "code-grammars-$VERSION-$PLATFORM.tar.gz.sha256"; then
+              PUBLISHED=false
+            fi
+          done
+          echo "published=$PUBLISHED" >> "$GITHUB_OUTPUT"
+          echo "::notice::code-grammars $TAG published in $REPO: $PUBLISHED"
+
+  component:
+    needs: identity
+    # A release reuses a component that is already published; a manual build-only run always builds.
+    if: ${{ needs.identity.outputs.published != 'true' || !inputs.publish }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            runner: macos-15
+          # The desktop's own Linux runners (release-gpui-linux.yml): glibc 2.35, so the library
+          # needs no newer glibc than the app.
+          - platform: linux-x64
+            runner: ubuntu-22.04
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+          - platform: windows-x64
+            runner: windows-2025
+          - platform: windows-arm64
+            runner: windows-11-vs2026-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      OUTPUT_DIR: build/code-grammars/out
+      # The Certum certificate's SHA-1 thumbprint, as release-gpui-windows.yml sets it: the
+      # SimplySign login and certum-sign.ps1 both refuse to run without it (12.9.0's first run
+      # failed here, which held back every desktop platform waiting for this component).
+      GHOSTEX_CERTUM_CERT_SHA1: ${{ vars.CERTUM_CERT_SHA1 || 'E81BEDC91DEA38C8BB2DA3651E161ADA280B6734' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - name: Check out gpui-component (the Kotlin and PHP queries)
+        run: git submodule update --init --depth 1 .dependencies/gpui-component
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Import Developer ID certificate
+        if: ${{ startsWith(matrix.platform, 'darwin-') }}
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+        run: |
+          if [[ -z "$CERTIFICATE_BASE64" ]]; then
+            if [[ '${{ inputs.publish }}' == 'true' ]]; then
+              echo "::error::No Developer ID certificate: Ghostex.app's library validation would refuse an unsigned library."
+              exit 1
+            fi
+            echo "::warning::No Developer ID certificate; the macOS library stays unsigned (build-only)."
+            exit 0
+          fi
+          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/ghostex-signing.keychain-db"
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          echo "CODE_GRAMMARS_SIGN_IDENTITY=Developer ID Application: Mohamad Youssef (KTKP595G3B)" >> "$GITHUB_ENV"
+      # Certum's key stays in its cloud; SimplySign Desktop mounts it once logged in
+      # (tooling/release-gpui/certum-simplysign-login.ps1). The two architectures log in on
+      # alternate 30-second codes because Certum accepts each code once.
+      - name: Install SimplySign Desktop for Certum signing
+        if: ${{ startsWith(matrix.platform, 'windows-') && inputs.publish }}
+        id: certum
+        shell: pwsh
+        env:
+          CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
+        run: |
+          if (-not $env:CERTUM_SIMPLYSIGN_EMAIL) {
+            Write-Output "::notice::No Certum account configured; the Windows library ships unsigned like the rest of the Windows app."
+            "enabled=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          tooling/release-gpui/certum-simplysign-login.ps1 -Install
+          "enabled=true" >> $env:GITHUB_OUTPUT
+      - name: Log in to SimplySign for Certum signing
+        if: ${{ steps.certum.outputs.enabled == 'true' }}
+        shell: pwsh
+        env:
+          CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
+          CERTUM_SIMPLYSIGN_TOTP: ${{ secrets.CERTUM_SIMPLYSIGN_TOTP }}
+          GHOSTEX_CERTUM_LOGIN_SLOT: ${{ matrix.platform == 'windows-arm64' && 'odd' || 'even' }}
+        run: tooling/release-gpui/certum-simplysign-login.ps1 -Login
+      - name: Build the component
+        env:
+          RUSTC_WRAPPER: ''
+        run: |
+          ARGS=(--platform '${{ matrix.platform }}' --out "$OUTPUT_DIR")
+          if [[ -n "${CODE_GRAMMARS_SIGN_IDENTITY:-}" ]]; then ARGS+=(--sign-identity "$CODE_GRAMMARS_SIGN_IDENTITY"); fi
+          if [[ '${{ steps.certum.outputs.enabled }}' == 'true' ]]; then ARGS+=(--certum); fi
+          tooling/code-grammars/build-component.sh "${ARGS[@]}"
+      - name: Attest build provenance
+        if: ${{ inputs.publish }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ env.OUTPUT_DIR }}/code-grammars-${{ needs.identity.outputs.component_version }}-${{ matrix.platform }}.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: code-grammars-component-${{ matrix.platform }}
+          path: ${{ env.OUTPUT_DIR }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [identity, component]
+    if: ${{ always() && needs.identity.result == 'success' && (needs.component.result == 'success' || needs.component.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - name: Check out gpui-component
+        run: git submodule update --init --depth 1 .dependencies/gpui-component
+      - uses: actions/download-artifact@v7
+        if: ${{ needs.component.result == 'success' }}
+        with:
+          pattern: code-grammars-component-*
+          path: build/code-grammars/assets
+          merge-multiple: true
+      - name: Publish the archives, or record them for a build-only run
+        env:
+          GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
+        run: |
+          VERSION='${{ needs.identity.outputs.component_version }}'
+          if [[ '${{ needs.component.result }}' == 'skipped' ]]; then
+            echo "::notice::code-grammars $VERSION is already published; nothing to build."
+            for PLATFORM in $CODE_GRAMMARS_PLATFORMS; do
+              tooling/release-gpui/retry.sh 4 2 -- node tooling/release-gpui/publish-component.mjs \
+                --reuse-published --metadata-only --require-sha256-sidecars \
+                --component code-grammars --version "$VERSION" --platform "$PLATFORM" \
+                --asset-dir "build/code-grammars/reuse-$PLATFORM" \
+                --output "build/code-grammars/components-$PLATFORM.json"
+            done
+            exit 0
+          fi
+          MODE=()
+          if [[ '${{ inputs.publish }}' != 'true' ]]; then
+            MODE=(--metadata-only)
+          elif [[ -z "$COMPONENTS_GITHUB_TOKEN" ]]; then
+            echo "::error::COMPONENTS_GITHUB_TOKEN is not configured (tooling/release-gpui/components-repo-setup.md)."
+            exit 1
+          fi
+          tooling/release-gpui/retry.sh 4 2 -- node tooling/release-gpui/publish-component.mjs \
+            "${MODE[@]}" \
+            --require-sha256-sidecars \
+            --require-platforms "${CODE_GRAMMARS_PLATFORMS// /,}" \
+            --component code-grammars \
+            --version "$VERSION" \
+            --asset-dir build/code-grammars/assets \
+            --output build/code-grammars/components.json
+          cat build/code-grammars/components.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: code-grammars-components-json
+          path: build/code-grammars/components*.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### code-grammars component ${{ needs.identity.outputs.component_version }}"
+            echo ""
+            echo "- Published before this run: ${{ needs.identity.outputs.published }}"
+            echo "- Publish: ${{ inputs.publish }}"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,7 +1,10 @@
 //! A web runtime change the user asked for while Chromium was already running in this process:
 //! Uninstall (macOS and Windows) and Reinstall (Windows, which keeps a loaded DLL locked). The
 //! change is written next to the installed components and carried out at the next launch, in
-//! `main` before anything can load the runtime.
+//! `main` before anything can load the runtime. Since the runtime became required
+//! (CDXC:CefRuntime 2026-12-03 in app/helpers/web_runtime.rs) Settings offers no Uninstall: an
+//! Uninstall mark an earlier version left is still carried out, and the launch then downloads the
+//! runtime again (app/cef_deferred_startup.rs).
 //!
 //! CDXC:CefRuntime 2026-10-23 DECISION:
 //! User: the web runtime now starts at every launch (CDXC:CefRuntime 2026-10-23 in app/cef_deferred_startup.rs), so Uninstall could no longer run before Chromium started; asked how it should work, the user picked "Remove it at the next launch": Uninstall while the runtime runs marks it for removal and the next launch deletes it before anything can start it, and a Windows Reinstall swaps it at the next launch the same way. Plugins says so and offers to undo the mark; Uninstall before the runtime started still removes it at once. Linux is left out: its launcher installs the runtime before every start and the app links it at load, so a removal could not stick there.
@@ -40,10 +43,6 @@ impl PendingWebRuntimeChange {
         self.as_str()
     }
 }
-
-/// Whether this platform defers a change to the next launch instead of refusing it.
-pub(crate) const PENDING_CHANGES_SUPPORTED: bool =
-    cfg!(any(target_os = "macos", target_os = "windows"));
 
 /// Set at launch when a pending Reinstall removed the runtime, so the app downloads it again once
 /// its first window is up (`take_reinstall_after_launch`).

@@ -58,6 +58,7 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     */
     "sessionSettlement",
     "sessionSnooze",
+    "projectSessionOrder",
     /*
     CDXC:Git 2026-07-29-00:00:
     Sidebar V2's card row hides its branch/PR affordances against daemons that
@@ -214,4 +215,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0088_coordinator_thread_notes",
     "0089_keep_coordinator_threads_under_coordinator",
     "0090_project_git_remote_cache",
+    "0091_lead_links_reported_turn",
 ];

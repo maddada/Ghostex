@@ -5,8 +5,17 @@ pub(crate) fn page() -> Page {
     Page {
         id: "sync",
         title: "Sync",
-        sections: vec![what_syncs(), computers(), changes(), transfer()],
+        sections: vec![primary(), what_syncs(), computers(), changes(), transfer()],
     }
+}
+
+/// The primary computer (CDXC:SettingsSync 2026-12-05 in gx-core settings_sync/primary.rs).
+fn primary() -> Section {
+    section(
+        "syncPrimary",
+        "Primary computer",
+        vec![row("syncPrimaryComputer", "Use settings from", "Pick one of your computers as the primary: your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them. A followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No primary by default.")],
+    )
 }
 
 fn what_syncs() -> Section {

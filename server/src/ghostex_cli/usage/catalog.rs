@@ -250,8 +250,8 @@ pub fn usage() -> String {
             "List the computers this one is connected to; any agent can then start, message and read sessions there with --computer <name> (sessions, agents create/send/list, coordinator start-thread, read-session-chat, read-text and the other session verbs), or with a session ref from that computer",
         ),
         format_help_command(
-            "computers add <code> | remove <name> | access <name> on|off",
-            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer; remove ends it on both; run it in your own terminal, not in a Ghostex session",
+            "computers add <code> | remove <name> [--force] | access <name> on|off",
+            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer, so a computer with no owner yet can't approve one (add says so at once and points to Connect a Computer); remove ends it on both, and leaves a link that still waits for your approval alone unless --force; run it in your own terminal, not in a Ghostex session",
         ),
         format_help_command(
             "autopilot [status|on|off|log [--last n]|project <id> on|off|session <project-id> <session-id> on|off|read-only-plan on|off] [--json]",
@@ -263,7 +263,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "create-agent <agentId> (--project-id id | --no-project) [--group-id id] [--model m] [--effort e] [--first-input-draft text] [--run-on location] [--account number|email] [--defer-start] [--replace-empty-sessions] [--allow-hidden]",
-            "Create and start a configured agent session (ghostex projects lists the project ids); --no-project starts a chat without a project (listed in No project, working in your home folder); --group-id puts it in one of the project's session groups; an agent turned off in Settings > Agents is refused unless --allow-hidden is passed (ghostex agents types lists the visible ones); --model/--effort (Claude, Codex, Antigravity, Copilot, Grok Build, Hermes Agent; Pi and OMP take provider/model and a thinking level; Cursor CLI takes --model only) apply to this session only; Empryo takes provider/model and starts on it without changing Empryo's default; --first-input-draft stages text in its input without sending; --run-on local|docker|hetzner|vercel|daytona|e2b|digitalocean|docker:<host> runs Claude, Codex, OpenCode or Pi in an agentbox box; --account starts a Claude or Codex session on that saved account (one that needs signing in is refused)",
+            "Create and start a configured agent session (ghostex projects lists the project ids); --no-project starts a chat without a project (listed in No project, working in your home folder); --group-id puts it in one of the project's session groups; an agent turned off in Settings > Agents is refused unless --allow-hidden is passed (ghostex agents types lists the visible ones); --model/--effort (Claude, Codex, Antigravity, Copilot, Grok Build, Hermes Agent; Pi and OMP take provider/model and a thinking level) apply to this session only; Empryo takes provider/model and starts on it without changing Empryo's default; --first-input-draft stages text in its input without sending; --run-on local|docker|hetzner|vercel|daytona|e2b|digitalocean|docker:<host> runs Claude, Codex, OpenCode or Pi in an agentbox box; --account starts a Claude or Codex session on that saved account (one that needs signing in is refused)",
         ),
         format_help_command(
             "board guide",

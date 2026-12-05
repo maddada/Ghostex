@@ -348,15 +348,18 @@ pub(crate) fn build_zmx_run_command(input: ZmxRunCommandInput) -> String {
         "export {mark}=1\n{startup_command}\nunset {mark}",
         mark = super::foreground_job::AGENT_LAUNCH_MARK,
     );
+    // Atuin's pty-proxy is held back from the start script on (`atuin_pty_proxy::HOLD` below) and
+    // lifted here, in the shell that runs the agent, after its startup files (atuin_pty_proxy.rs).
+    let lift = super::atuin_pty_proxy::LIFT;
     let startup = if has_acp_secret {
         format!(
-            "{}\n{}\nunset {}",
+            "{lift}\n{}\n{}\nunset {}",
             prompt_editor_setup,
             marked_startup,
             crate::acp::channel::ACP_CHANNEL_SECRET_ENV
         )
     } else {
-        format!("{}\n{}", prompt_editor_setup, marked_startup)
+        format!("{lift}\n{}\n{}", prompt_editor_setup, marked_startup)
     };
     let login_shell = user_login_shell_path();
     let login_shell_name = std::path::Path::new(&login_shell)
@@ -385,6 +388,7 @@ pub(crate) fn build_zmx_run_command(input: ZmxRunCommandInput) -> String {
         "zmx_startup_command",
         &input.zmx_executable_path,
         &input.launch_environment(),
+        super::atuin_pty_proxy::HOLD,
     )
 }
 
@@ -422,6 +426,7 @@ pub(crate) fn build_zmx_shell_provider_command(input: ZmxShellProviderCommandInp
         "zmx_shell_command",
         &input.zmx_executable_path,
         &session_token_environment(input.session_token.as_deref()),
+        "",
     )
 }
 
@@ -447,8 +452,14 @@ fn format_zmx_provider_run_script(
     command_variable: &str,
     zmx_executable_path: &str,
     extra_environment: &[(&'static str, String)],
+    before_run: &str,
 ) -> String {
     let shell = command_shell();
+    let before_run = if before_run.is_empty() {
+        String::new()
+    } else {
+        format!("{before_run}\n")
+    };
     // After the identity reset below, which clears any inherited copy of them.
     let extra_exports: String = extra_environment
         .iter()
@@ -494,7 +505,7 @@ fi
 if [ -n "$zmx_gxserver_protocol_version" ]; then
   export GHOSTEX_GXSERVER_PROTOCOL_VERSION="$zmx_gxserver_protocol_version"
 fi
-{}cd "$zmx_cwd" || exit
+{}{}cd "$zmx_cwd" || exit
 exec "$zmx_bin" {ZMX_DETACHED_RUN_ARGUMENTS} {} {} "{}"
 "#,
         shell_quote(session_name),
@@ -514,6 +525,7 @@ exec "$zmx_bin" {ZMX_DETACHED_RUN_ARGUMENTS} {} {} "{}"
         startup_text_guard,
         zmx_session_identity_reset_shell_command(),
         extra_exports,
+        before_run,
         &shell.executable,
         shell.command_flag(true),
         command_arg,

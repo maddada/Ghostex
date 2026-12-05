@@ -37,6 +37,11 @@
                                        The optional session is ignored. Identity, account filtering,
                                        policy and switching remain outside this call.
                                        Invalid JSON or time answers badArguments.
+    limitsCards [rows, nowMs]       -> [{index, closest: LimitBar|null, others: LimitBar[]}, ...]
+                                       (no handle; rows is a JSON array of account rows with their
+                                       usage windows; cards come closest to a limit first, then the
+                                       accounts with no readable limit. LimitBar is
+                                       {name, left, value, low, resetIn: string|null}.)
     new                             -> H
     dispose        H                -> null
     handle         H [event, ctx]   -> the effects array          (event and ctx are JSON texts)
@@ -143,6 +148,11 @@
           return { error: { code: 'badArguments', message: 'nowMs must be a finite epoch-millisecond date.' } };
         }
         return { raw: callText('gx_account_usage_columns', [args[1]], [str(args[0])]) };
+      case 'limitsCards':
+        if (typeof args[1] !== 'number') {
+          return { error: { code: 'badArguments', message: 'nowMs must be a finite epoch-millisecond date.' } };
+        }
+        return { raw: callText('gx_limits_cards', [args[1]], [str(args[0])]) };
       case 'new': {
         var created = wasm.gx_core_new();
         live.add(created);

@@ -13,9 +13,12 @@ pub(super) fn agent_shell_command(
     startup: &str,
 ) -> String {
     let init_command = format!(
-        "{SESSION_BIN_FIRST} set -l ghostex_agent_command $GHOSTEX_AGENT_STARTUP_COMMAND; set -e GHOSTEX_AGENT_STARTUP_COMMAND; {} {} $ghostex_agent_command; set -e ghostex_agent_command",
+        "{SESSION_BIN_FIRST} set -l ghostex_agent_command $GHOSTEX_AGENT_STARTUP_COMMAND; set -e GHOSTEX_AGENT_STARTUP_COMMAND; {} {} $ghostex_agent_command; set -e ghostex_agent_command; {}",
         shell_quote(&script_shell.executable),
         script_shell.command_flag(true),
+        // The start script's Atuin hold reached this fish and is lifted in the script shell, a
+        // child, so the fish left after the agent lifts its own copy (atuin_pty_proxy.rs).
+        super::atuin_pty_proxy::LIFT_FISH,
     );
     format!(
         "{}\nexport GHOSTEX_AGENT_STARTUP_COMMAND={}\nexec {} -l -i -C {}",

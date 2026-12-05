@@ -288,6 +288,23 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("toggleVoiceAgent")), ("kind", J::Str("toggleVoiceAgent"))]),
     },
+    // CDXC:AgentProviders 2026-12-04 DECISION:
+    // User (Q5951 "No shortcut by default" for Usage): the action has no key until the user sets
+    // one in Hotkeys; once set it turns Usage on and off again. Commands lists it as Open Usage
+    // (Q5864 options page: "in Commands as Open Usage"). Usage fills the main window like the
+    // Agents Hub since 2026-12-04 (user: "i want usage to be a full screen thing like agents hub");
+    // the id keeps its old name so hotkeys people set still work.
+    // SEE-ALSO: apps/desktop/src/app/window/usage_window/.
+    HotkeyDefinition {
+        id: "toggleUsageWindow",
+        title: "Open Usage",
+        description: "Show Usage in the main window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to go back.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("toggleUsageWindow")), ("kind", J::Str("toggleUsageWindow"))]),
+    },
     // CDXC:VoiceMode 2026-10-23 DECISION:
     // User, asked "Where do you start a voice call about one session on the computer?", picked the header headset's arrow; every entry point also gets a hotkey with no key set (the question's note). Voice Call About This Session starts a voice call limited to the session the work area shows, or moves the open call to it.
     HotkeyDefinition {

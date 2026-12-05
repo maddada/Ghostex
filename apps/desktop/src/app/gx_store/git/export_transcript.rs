@@ -160,6 +160,8 @@ pub(super) struct ExportRequest {
 pub(super) struct ExportedTranscript {
     request_id: String,
     pub(super) project: ProjectKey,
+    /// The chat the transcript is of, so a Handoff to a new chat can be recorded against it.
+    pub(super) source: SessionKey,
     agent_id: Option<String>,
     pub(super) path: String,
     pub(super) session_title: String,
@@ -514,6 +516,7 @@ impl GhostexGpuiApp {
                                 machine: request.session.machine.clone(),
                                 project_id: request.session.project_id.clone(),
                             },
+                            source: request.session.clone(),
                             agent_id: agent_id.clone(),
                             path: path.clone(),
                             session_title: request.session_title.clone(),
@@ -757,6 +760,7 @@ impl GhostexGpuiApp {
             ),
             exported.coordinator.clone(),
             exported.handoff_target.as_ref(),
+            Some(&exported.source),
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -797,6 +801,7 @@ impl GhostexGpuiApp {
         draft: String,
         coordinator: Option<HandoffCoordinator>,
         handoff_target: Option<&HandoffTarget>,
+        source: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<Result<SessionKey, String>> {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
@@ -864,7 +869,7 @@ impl GhostexGpuiApp {
                         .then(|| "high".to_string())
                 })
             });
-        self.git_start_prompt_agent(
+        let started = self.git_start_prompt_agent(
             scope,
             agent,
             PromptAgentLaunch {
@@ -877,7 +882,38 @@ impl GhostexGpuiApp {
                 ..PromptAgentLaunch::default()
             },
             cx,
-        )
+        );
+        // CDXC:SessionDetails 2026-12-03 WHY: The new chat's Related card lists the chat it was
+        // handed over from (Q5396). gxserver records the edge (`/api/recordSessionHandover`); both
+        // chats must be on the computer the new one started on, so a Handoff to another computer
+        // is not recorded. A failed record only loses the Related row, never the Handoff.
+        let Some(source) = source
+            .filter(|source| source.machine == scope.key.machine)
+            .cloned()
+        else {
+            return started;
+        };
+        let remote = scope.remote.clone();
+        cx.spawn(async move |_, _| {
+            let result = started.await;
+            if let Ok(target) = &result
+                && target.machine == source.machine
+            {
+                let _ = calls::call(
+                    remote,
+                    "/api/recordSessionHandover",
+                    json!({
+                        "fromProjectId": source.project_id,
+                        "fromSessionId": source.session_id,
+                        "toProjectId": target.project_id,
+                        "toSessionId": target.session_id,
+                    }),
+                    None,
+                )
+                .await;
+            }
+            result
+        })
     }
 }
 

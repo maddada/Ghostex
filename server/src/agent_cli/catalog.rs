@@ -799,7 +799,10 @@ pub(super) fn omarchy_dispatched_cli(path: &str) -> Option<PathBuf> {
         .into_iter()
         .filter(|directory| !is_dispatchers(directory))
         .collect();
-    crate::platform::live_path::find_in(name, &past)
+    // Past Ghostex's own session-bin `codex` wrapper too (process.rs `resolve_agent`).
+    crate::platform::live_path::find_in_matching(name, &past, |cli| {
+        !crate::zmx::is_codex_wrapper(cli)
+    })
 }
 
 /// Whether `normalized` (a resolved, lowercased path) is in the system's own program folders on

@@ -382,7 +382,7 @@ impl SecurityTab {
                 p,
                 "Show the security log",
                 div()
-                    .child("Every pairing, Easy Connect change, Collab share and approval on this computer, and who asked for it. The log is kept and its alerts arrive whether this is on or off.")
+                    .child(ghostex_i18n::tr("Every pairing, Easy Connect change, Collab share and approval on this computer, and who asked for it. The log is kept and its alerts arrive whether this is on or off."))
                     .into_any_element(),
                 Some(
                     h_flex()

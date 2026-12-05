@@ -914,6 +914,12 @@ impl GpuiOnboardingWindow {
             cx.notify();
             return;
         }
+        // Escape, like Continue, skips the intro video into setup (CDXC:Onboarding 2026-12-03 in intro_video.rs).
+        if self.intro_video_active() && intro_video::leaves_intro_video(key, &modifiers) {
+            self.leave_intro_video(cx);
+            cx.stop_propagation();
+            return;
+        }
         if key != "right" && key != "left" {
             return;
         }
@@ -921,9 +927,6 @@ impl GpuiOnboardingWindow {
             return;
         }
         if self.intro_video_active() {
-            if key == "right" {
-                self.leave_intro_video(cx);
-            }
             cx.stop_propagation();
             return;
         }
@@ -1076,7 +1079,7 @@ impl GpuiOnboardingWindow {
                 .child(
                     sans(s, 17.0, 500.0, hex(0xe5e9f1))
                         .line_height(s.px(17.0))
-                        .child("Ghostex"),
+                        .child(ghostex_i18n::tr("Ghostex")),
                 )
                 .into_any_element(),
         );
@@ -1149,7 +1152,7 @@ impl GpuiOnboardingWindow {
                             .cursor_pointer()
                             .text_color(color)
                             .child(icon(s, "arrowL", 18.0, 1.6, color))
-                            .child(sans(s, 17.0, 400.0, color).child("Back")),
+                            .child(sans(s, 17.0, 400.0, color).child(ghostex_i18n::tr("Back"))),
                         "onboarding-back",
                         interact::Ring::new(0.0, 0.0),
                         interact::Keys::EnterSpace,
@@ -1401,6 +1404,7 @@ impl Render for GpuiOnboardingWindow {
                 }
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_any_mouse_down(cx.listener(|this, _, _, _| this.focus.pointer_used()))
             .size_full()
             .relative()
             .overflow_hidden()
@@ -1461,7 +1465,8 @@ impl GpuiOnboardingWindow {
 
 impl super::native_modal_kit::ModalCornerClose for GpuiOnboardingWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        // Escape never closes onboarding; the corner button is the window's close.
+        // Escape never closes onboarding (on the intro video page it only skips the video); the
+        // corner button is the window's close.
         self.close_from_chrome(cx);
     }
 }

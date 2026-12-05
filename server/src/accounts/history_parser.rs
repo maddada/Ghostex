@@ -4,12 +4,57 @@ use sha2::{Digest, Sha256};
 
 use super::model::Provider;
 
+/// Which agent's log a record came from. Antigravity is not a `Provider` (accounts run, switch and
+/// pick sessions only for Claude and Codex); the Usage window counts its tokens beside them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum Source {
+    Claude,
+    Codex,
+    Antigravity,
+}
+
+impl Source {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+        }
+    }
+}
+
+impl From<Provider> for Source {
+    fn from(provider: Provider) -> Self {
+        match provider {
+            Provider::Claude => Self::Claude,
+            Provider::Codex => Self::Codex,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Entry {
     pub key: String,
     pub day: NaiveDate,
     pub tokens: u64,
     pub sidechain: bool,
+    /// When the record was written (Unix seconds), for the Usage window's hourly and daily buckets.
+    pub at: i64,
+    /// The model that answered, as the transcript names it ("" when the transcript has none).
+    pub model: String,
+    /// The conversation the record belongs to, for the Usage window's session counts.
+    pub session: String,
+    pub parts: Parts,
+}
+
+/// One record's tokens by type, priced separately (usage_summary.rs). Codex counts its cached input
+/// inside `input_tokens`; here `input` is always the uncached part, so the four add up.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Parts {
+    pub input: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub output: u64,
 }
 
 #[derive(Default)]
@@ -20,6 +65,8 @@ pub(super) struct Parser {
     created: Option<i64>,
     previous: Option<u64>,
     detailed: bool,
+    /// Codex names the model in each turn's `turn_context`; its usage records don't.
+    model: String,
 }
 
 fn stamp(value: &Value) -> Option<DateTime<chrono::FixedOffset>> {
@@ -35,24 +82,39 @@ fn codex_tokens(value: &Value) -> u64 {
     number(value, "input_tokens").saturating_add(number(value, "output_tokens"))
 }
 
+fn codex_parts(value: &Value) -> Parts {
+    let cache_read = number(value, "cached_input_tokens");
+    let cache_write = number(value, "cache_write_input_tokens");
+    Parts {
+        input: number(value, "input_tokens")
+            .saturating_sub(cache_read)
+            .saturating_sub(cache_write),
+        cache_read,
+        cache_write,
+        output: number(value, "output_tokens"),
+    }
+}
+
 fn present(value: &Value) -> bool {
     !value.is_null() && value.as_str().is_none_or(|s| !s.trim().is_empty())
 }
 
 impl Parser {
-    pub fn relevant(provider: Provider, line: &[u8]) -> bool {
+    pub fn relevant(source: Source, line: &[u8]) -> bool {
         let prefix = &line[..line.len().min(220)];
-        match provider {
+        match source {
             // CDXC:AgentProviders 2026-11-05 WHY: sliding a 7-byte window over every byte of every
             // line (tool output lines run to megabytes) was most of gxserver's first minute after a
             // start, about 27 of 38 CPU-seconds (measured 2026-11-05, issues-1027/macos-perf); the
             // standard library's substring search finds the same answer many times faster.
-            Provider::Claude => match std::str::from_utf8(line) {
+            Source::Claude => match std::str::from_utf8(line) {
                 Ok(text) => text.contains("\"usage\""),
                 Err(_) => line.windows(7).any(|w| w == b"\"usage\""),
             },
-            Provider::Codex => [
+            Source::Antigravity => super::history_antigravity::relevant(line),
+            Source::Codex => [
                 b"session_meta".as_slice(),
+                b"turn_context",
                 b"task_started",
                 b"token_count",
                 b"token_usage_record",
@@ -65,14 +127,17 @@ impl Parser {
     /// CDXC:AgentProviders 2026-09-11 WHY:
     /// Shared homes and copied conversations repeat usage records. Claude message IDs and Codex response IDs deduplicate them across files; cumulative counters deduplicate older Codex logs.
     /// Codex forks replay parent counters with new timestamps, so those counters seed the baseline until the child's first live task. Detailed response records replace the subsequent summary counters.
-    pub fn observe(&mut self, provider: Provider, line: &[u8], file: &str) -> Option<Entry> {
+    pub fn observe(&mut self, source: Source, line: &[u8], file: &str) -> Option<Entry> {
         // Most transcript bytes are tool output. Avoid parsing their JSON trees.
-        if !Self::relevant(provider, line) {
+        if !Self::relevant(source, line) {
             return None;
+        }
+        if source == Source::Antigravity {
+            return super::history_antigravity::observe(line, file);
         }
         let record: Value = serde_json::from_slice(line).ok()?;
         let timestamp = stamp(&record["timestamp"]);
-        if provider == Provider::Claude {
+        if source == Source::Claude {
             if record["type"] != "assistant" || record["message"]["model"] == "<synthetic>" {
                 return None;
             }
@@ -93,11 +158,27 @@ impl Parser {
                 .or_else(|| record["uuid"].as_str())
                 .map(str::to_owned)
                 .unwrap_or_else(|| hex::encode(Sha256::digest(line)));
+            let timestamp = timestamp?;
             return Some(Entry {
                 key,
-                day: timestamp?.with_timezone(&Local).date_naive(),
+                day: timestamp.with_timezone(&Local).date_naive(),
                 tokens,
                 sidechain: record["isSidechain"] == true,
+                at: timestamp.timestamp(),
+                model: record["message"]["model"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                session: record["sessionId"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| file.to_owned()),
+                parts: Parts {
+                    input: number(usage, "input_tokens"),
+                    cache_read: number(usage, "cache_read_input_tokens"),
+                    cache_write: number(usage, "cache_creation_input_tokens"),
+                    output: number(usage, "output_tokens"),
+                },
             });
         }
         let payload = &record["payload"];
@@ -112,6 +193,12 @@ impl Parser {
                 || present(&payload["source"]["subagent"]);
             return None;
         }
+        if kind == "turn_context" {
+            if let Some(model) = payload["model"].as_str().filter(|m| !m.is_empty()) {
+                self.model = model.to_owned();
+            }
+            return None;
+        }
         if kind == "event_msg" && payload["type"] == "task_started" {
             if let (Some(started), Some(created)) = (
                 payload["started_at"].as_f64(),
@@ -123,7 +210,7 @@ impl Parser {
             }
             return None;
         }
-        let (key, tokens) = if kind == "token_usage_record" {
+        let (key, tokens, parts) = if kind == "token_usage_record" {
             self.detailed = true;
             if self.replay {
                 return None;
@@ -132,6 +219,7 @@ impl Parser {
             (
                 format!("response:{response}"),
                 codex_tokens(&payload["usage"]),
+                codex_parts(&payload["usage"]),
             )
         } else if kind == "event_msg" && payload["type"] == "token_count" && !self.detailed {
             let info = &payload["info"];
@@ -149,27 +237,41 @@ impl Parser {
                 return None;
             }
             let last = &info["last_token_usage"];
-            let tokens = if last.is_object() {
-                codex_tokens(last)
+            let (tokens, parts) = if last.is_object() {
+                (codex_tokens(last), codex_parts(last))
             } else {
-                totals?.saturating_sub(previous.unwrap_or(0))
+                // An old log with only running totals: its type split is unknown, so the whole
+                // step counts as uncached input (priced at the input rate).
+                let tokens = totals?.saturating_sub(previous.unwrap_or(0));
+                (
+                    tokens,
+                    Parts {
+                        input: tokens,
+                        ..Parts::default()
+                    },
+                )
             };
             let session = self.session.as_deref().unwrap_or(file);
             let snapshot = totals
                 .map(|t| t.to_string())
                 .unwrap_or_else(|| hex::encode(Sha256::digest(line)));
-            (format!("{session}:{snapshot}"), tokens)
+            (format!("{session}:{snapshot}"), tokens, parts)
         } else {
             return None;
         };
         if tokens == 0 {
             return None;
         }
+        let timestamp = timestamp?;
         Some(Entry {
             key,
-            day: timestamp?.with_timezone(&Local).date_naive(),
+            day: timestamp.with_timezone(&Local).date_naive(),
             tokens,
             sidechain: false,
+            at: timestamp.timestamp(),
+            model: self.model.clone(),
+            session: self.session.clone().unwrap_or_else(|| file.to_owned()),
+            parts,
         })
     }
 }

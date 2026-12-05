@@ -75,7 +75,14 @@ pub(crate) fn model_catalog(client: &Client, info: &Value) -> Result<Value, Doma
         .ok_or_else(|| error("OpenCode session has no directory."))?;
     let encoded: String = url::form_urlencoded::byte_serialize(directory.as_bytes()).collect();
     let response = client.request("GET", &format!("/api/model?directory={encoded}"), None)?;
-    let entry = lineup_entry(&response, || {
+    let default = client
+        .request(
+            "GET",
+            &format!("/api/model/default?directory={encoded}"),
+            None,
+        )
+        .ok();
+    let entry = lineup_entry(&response, default.as_ref(), || {
         client
             .request("GET", &format!("/api/provider?directory={encoded}"), None)
             .ok()
@@ -92,11 +99,18 @@ pub(crate) fn model_catalog(client: &Client, info: &Value) -> Result<Value, Doma
 ///
 /// CDXC:AgentProviders 2026-11-07 WHY:
 /// Issue #482: OpenCode Console (`opencode`) and OpenCode Go (`opencode-go`) list 17 models under the same name, so the picker showed identical rows and the pill could not say whether a thread bills per token or uses the Go subscription. A name more than one provider uses gets that provider's own display name (`/api/provider`, asked through `providers` only when such a clash exists, else the provider id): "DeepSeek V4.1 Flash · OpenCode Go". The row label carries it, so the picker rows, the pill and the search all read it on the desktop and the phone alike; a name only one provider uses stays bare.
+///
+/// CDXC:AgentProviders 2026-12-04 WHY:
+/// GitHub #1165: a new OpenCode chat started on the first model OpenCode lists (its newest, one the user had never picked) and on the middle level of its variants, because no row said which model or level OpenCode itself would use. `default` (the `/api/model/default` answer, the model OpenCode runs when a session names none: its configured `model`, else its own pick) marks that row `default`, and a model whose configured settings name a `reasoningEffort` that is one of its variants gets it as `defaultEffort`. Both are fields the catalog already had, so every client that reads the lineup, older phones included, starts there; the first row and the middle level stay the fallback.
 pub(crate) fn lineup_entry(
     response: &Value,
+    default: Option<&Value>,
     providers: impl FnOnce() -> Option<Value>,
 ) -> Option<Value> {
     let models = response["data"].as_array()?;
+    let default_model = default
+        .map(|answer| &answer["data"])
+        .and_then(|model| Some((model["providerID"].as_str()?, model["id"].as_str()?)));
     let named: Vec<(&str, &str, String, &Value)> = models
         .iter()
         .filter_map(|model| {
@@ -156,7 +170,14 @@ pub(crate) fn lineup_entry(
             } else {
                 label.clone()
             };
-            json!({"value":format!("{provider}/{name}"),"label":label,"efforts":variants,"contextWindow":model["limit"]["context"]})
+            let mut row = json!({"value":format!("{provider}/{name}"),"label":label,"efforts":variants,"contextWindow":model["limit"]["context"]});
+            if default_model.is_some_and(|(id, model_id)| id == *provider && model_id == *name) {
+                row["default"] = json!(true);
+            }
+            if let Some(effort) = configured_variant(model) {
+                row["defaultEffort"] = json!(effort);
+            }
+            row
         })
         .collect();
     let efforts: std::collections::BTreeSet<&str> = rows
@@ -165,4 +186,24 @@ pub(crate) fn lineup_entry(
         .filter_map(Value::as_str)
         .collect();
     Some(json!({"name":"OpenCode","efforts":efforts,"models":rows}))
+}
+
+/// The variant a model of `/api/model` runs on by its configured settings: the variant named by its
+/// `settings.reasoningEffort`, or the one whose own settings set that effort.
+fn configured_variant(model: &Value) -> Option<&str> {
+    let effort = model["settings"]["reasoningEffort"]
+        .as_str()
+        .map(str::trim)
+        .filter(|effort| !effort.is_empty())?;
+    let variants = model["variants"].as_array()?;
+    variants
+        .iter()
+        .filter_map(|variant| variant["id"].as_str())
+        .find(|id| *id == effort)
+        .or_else(|| {
+            variants
+                .iter()
+                .find(|variant| variant["settings"]["reasoningEffort"].as_str() == Some(effort))
+                .and_then(|variant| variant["id"].as_str())
+        })
 }

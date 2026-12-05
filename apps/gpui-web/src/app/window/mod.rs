@@ -82,6 +82,11 @@ pub(crate) mod space_editor_modal {
 pub(crate) const SECURITY_UPGRADE_MODAL_WIDTH: f32 = 640.0;
 pub(crate) const SECURITY_UPGRADE_MODAL_INITIAL_HEIGHT: f32 = 520.0;
 
+/// The Linux Easy Connect helper notice's size (`window/easy_connect_helper_notice_modal.rs` on the
+/// desktop), which `app_modal_kind.rs` reads; the page never opens it.
+pub(crate) const EASY_CONNECT_HELPER_NOTICE_WIDTH: f32 = 440.0;
+pub(crate) const EASY_CONNECT_HELPER_NOTICE_INITIAL_HEIGHT: f32 = 320.0;
+
 /// The crash window's size (`window/crash_report_modal.rs` on the desktop), which
 /// `app_modal_kind.rs` reads; the page never opens it.
 pub(crate) const CRASH_REPORT_MODAL_WIDTH: f32 = 520.0;

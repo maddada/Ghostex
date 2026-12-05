@@ -594,6 +594,17 @@ impl NativeChatView {
                 .into_any_element();
         }
         let row = self.message_row_drawn(message, p, window, cx);
+        // Words selected inside a prompt of the user's own keep Save as Boost (selection_bar.rs);
+        // another agent's message, answers to a form and a shell command's output are not theirs.
+        let row = if message["role"] == "user"
+            && !message["interAgentMessage"].is_object()
+            && !message["pageAnswers"].is_object()
+            && message["shellCommand"] != true
+        {
+            self.own_prompt_row(text(message, "id"), row, cx)
+        } else {
+            row
+        };
         // A right press inside a prompt or a final reply opens its ⋯ menu (transcript_menu.rs).
         let row = match self.message_menu_rows(message) {
             Some(rows) => {

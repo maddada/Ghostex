@@ -1,5 +1,5 @@
 //! Open, refresh and command plumbing for the dialog an extension modal opens in its place while
-//! the optional web runtime is not installed or failed.
+//! the web runtime is still loading or failed.
 //! SEE-ALSO: apps/desktop/src/app/window/web_runtime_prompt_modal.rs (the dialog),
 //! apps/desktop/src/app/cef_deferred_startup.rs (the held modal it opens once CEF runs),
 //! apps/desktop/src/app/helpers/web_runtime.rs (CDXC:CefRuntime 2026-09-28).
@@ -47,25 +47,20 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::VisualPage => "This page".to_string(),
             _ => "This window".to_string(),
         };
-        match web_runtime_install_prompt(&name) {
+        match web_runtime_install_prompt() {
             Some(prompt) => WebRuntimePromptModalContent {
-                title: prompt
-                    .title
-                    .unwrap_or_else(|| "Web runtime not installed".to_string()),
+                title: prompt.title.unwrap_or_else(|| format!("Opening {name}")),
                 message: prompt.message,
-                retry: prompt
-                    .action
-                    .map(|action| action == WebRuntimePromptAction::Retry),
+                retry: (prompt.action == Some(WebRuntimePromptAction::Retry)).then_some(true),
                 details_shown: prompt.details_shown,
+                try_again: prompt.action == Some(WebRuntimePromptAction::TryDownloadAgain),
             },
             None => WebRuntimePromptModalContent {
                 title: format!("Opening {name}"),
-                message: web_runtime_install_phase_label(
-                    crate::component_store::ComponentStoreProgressPhase::Ready,
-                )
-                .to_string(),
+                message: "Starting the web runtime…".to_string(),
                 retry: None,
                 details_shown: None,
+                try_again: false,
             },
         }
     }
@@ -93,6 +88,9 @@ impl GhostexGpuiApp {
         match command {
             WebRuntimePromptModalCommand::Install => self.install_web_runtime(false, cx),
             WebRuntimePromptModalCommand::Retry => self.retry_web_runtime(cx),
+            WebRuntimePromptModalCommand::TryDownloadAgain => {
+                self.try_web_runtime_download_again(cx)
+            }
             WebRuntimePromptModalCommand::ToggleDetails => self.toggle_web_runtime_details(cx),
             WebRuntimePromptModalCommand::Dismiss => {
                 if let Some(kind) = self.gpui_app_modal_deferred_for_cef_kind() {

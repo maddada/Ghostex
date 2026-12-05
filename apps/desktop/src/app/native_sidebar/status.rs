@@ -9,7 +9,7 @@ use crate::app::helpers::chrome_palette::chrome_color;
 use crate::app::helpers::titlebar_background;
 
 /// CDXC:SessionStatus 2026-10-20 DECISION:
-/// User: "the pink question dot is smaller than the other dots this is wrong please make all the dots same size (pink one needs to be bigger a bit)". Every status dot in the sidebar (working, attention, question, shell-running, failed) is this one size, so none of them can drift again; the blue attention dot was 7px and the pink question dot 6px before. The project header's count badges (a 6px legend dot beside a number) are not status dots.
+/// User: "the pink question dot is smaller than the other dots this is wrong please make all the dots same size (pink one needs to be bigger a bit)". Every status dot in the sidebar (working, attention, question, shell-running, failed) is this one size, so none of them can drift again; the blue attention dot was 7px and the pink question dot 6px before.
 pub(crate) const STATUS_DOT_SIZE: f32 = 8.0;
 
 /// CDXC:SessionStatus 2026-10-23 DECISION:

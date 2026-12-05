@@ -162,7 +162,7 @@ fn note_failed_read(account: &mut Value, counted: bool, now: f64) {
 }
 
 /// A computer's name as the user saved it in Settings > Remote, or this computer's own name.
-fn machine_label(machine: &str) -> String {
+pub(crate) fn machine_label(machine: &str) -> String {
     if matches!(machine, "" | "local") {
         return crate::host_name::local_computer_name();
     }
@@ -176,12 +176,13 @@ fn machine_label(machine: &str) -> String {
         .unwrap_or_else(|| "Another computer".to_string())
 }
 
-fn provider_label(provider: &str) -> &'static str {
+pub(crate) fn provider_label(provider: &str) -> &'static str {
     match provider {
         "codex" => "Codex",
         "cursor" => "Cursor",
         "antigravity" => "Antigravity",
         "copilot" => "Copilot",
+        "grok" => "Grok Build",
         _ => "Claude",
     }
 }
@@ -379,9 +380,10 @@ pub(crate) fn account_logo_svg(codex: bool) -> &'static str {
     }
 }
 
-/// The Cursor, Antigravity and Copilot accounts only show usage (server/src/accounts/usage_only/).
+/// The Cursor, Antigravity, Copilot and Grok Build accounts only show usage
+/// (server/src/accounts/usage_only/).
 fn usage_only_provider(provider: &str) -> bool {
-    matches!(provider, "cursor" | "antigravity" | "copilot")
+    matches!(provider, "cursor" | "antigravity" | "copilot" | "grok")
 }
 
 /// A usage-only provider's agent logo, in the chrome's ink where the artwork is plain white.
@@ -400,6 +402,7 @@ pub(crate) fn usage_only_icon(provider: &str) -> Arc<gpui::Image> {
             let key = match provider {
                 "cursor" => "cursor-cli",
                 "antigravity" => "antigravity-cli",
+                "grok" => "grok-build",
                 other => other,
             };
             // Antigravity's logo keeps its brand blue, as in Settings > Accounts.
@@ -467,8 +470,10 @@ pub(crate) fn account_display_name(account: &Value) -> String {
         };
     }
     let name = text(account, "name");
-    let effective = if text(account, "provider") == "antigravity"
-        && (name.trim().is_empty() || name.trim().eq_ignore_ascii_case("antigravity"))
+    let effective = if matches!(text(account, "provider"), "antigravity" | "grok")
+        && (name.trim().is_empty()
+            || name.trim().eq_ignore_ascii_case("antigravity")
+            || name.trim().eq_ignore_ascii_case("grok build"))
     {
         let email = text(account, "email").trim();
         if !email.is_empty() {
@@ -770,6 +775,35 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// The usage popup's Update Ghostex card: the popup closes, then this computer runs its own
+    /// update check, or Settings > Updates opens on `machine` (another computer's id).
+    pub(crate) fn update_ghostex_from_usage_popup(
+        &mut self,
+        id: ExtensionId,
+        machine: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let popup = self.titlebar_popup_window;
+        self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
+        if let Some(popup) = popup {
+            let _ = popup.update(cx, |_, window, _| window.remove_window());
+        }
+        if machine.is_empty() || machine == "local" {
+            self.run_app_lifecycle_action("checkForUpdates", cx);
+            return;
+        }
+        let modal = GpuiAppModalKind::Settings;
+        let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
+        let open_message = json!({
+            "initialTab": "updates",
+            "initialMachineId": machine,
+            "modal": modal.modal_id(),
+            "type": "open",
+            "latestSidebarStateMessage": sidebar_state_message.clone(),
+        });
+        self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, None, cx);
+    }
+
     pub(crate) fn sync_titlebar_account_privacy(&self, cx: &mut gpui::Context<Self>) {
         let Some(GpuiTitlebarPopupKind::AccountUsage(id)) =
             self.titlebar_popup_menu.as_ref().map(|state| state.kind)
@@ -801,7 +835,7 @@ impl GhostexGpuiApp {
         }
         if !matches!(
             text(account, "provider"),
-            "claude" | "codex" | "cursor" | "antigravity" | "copilot"
+            "claude" | "codex" | "cursor" | "antigravity" | "copilot" | "grok"
         ) || account["registered"] != true
         {
             return;

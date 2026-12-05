@@ -35,6 +35,7 @@ pub mod platform_text;
 pub mod power_user_flags;
 pub mod rows;
 mod search_keywords;
+pub mod setups;
 pub mod spaces;
 pub mod theme_colours;
 pub mod theme_roles;
@@ -553,6 +554,27 @@ pub fn pin_settings_on_saved_rail_pins(
         return false;
     }
     pins.push(serde_json::Value::String("settings".to_string()));
+    true
+}
+
+/// Pins Usage (the line chart at the rail's foot) on saved rail pins that lack it. Returns whether
+/// it changed anything; a file without saved pins already gets it from the defaults.
+///
+/// CDXC:Sidebar 2026-12-03 DECISION:
+/// User (Q5862 note): "Should be pinned by default". A saved `sidebarRailPins` cannot tell a Usage
+/// button never offered from one unpinned on purpose, so the desktop runs this once, behind its own
+/// marker file, at start-up (`migrate_sidebar_rail_usage_once`): everyone gets the button once and
+/// unpinning it afterwards sticks. Same shape as `pin_settings_on_saved_rail_pins`.
+pub fn pin_usage_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("usage")) {
+        return false;
+    }
+    pins.push(serde_json::Value::String("usage".to_string()));
     true
 }
 

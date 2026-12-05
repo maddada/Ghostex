@@ -383,6 +383,9 @@ pub struct GhostexGpuiApp {
     /// The Agents Hub the rail's takeover draws in the sessions column, made the first time it shows
     /// (agents_hub_modal_lifecycle.rs `agents_hub_takeover_view`).
     pub(crate) agents_hub_takeover: Option<Entity<crate::app::window::GpuiAgentsHubModalWindow>>,
+    /// Usage while the rail's Usage takeover is on, made the first time it shows
+    /// (app/window/usage_window/ `usage_takeover_view`).
+    pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The picker's scroll position, so a long list is reachable in a short panel.
@@ -826,6 +829,8 @@ pub struct GhostexGpuiApp {
     /// The one outstanding keyboard handoff; see keyboard_owner.rs.
     /// Session and command creation, wake, and chat launch paths become type-ready through it: the request waits until the terminal surface or chat composer actually exists, then focuses it once.
     pub(crate) pending_keyboard_handoff: Option<PendingKeyboardHandoff>,
+    /// When the last keyboard handoff was asked for: the focus log reports how long a switched-to chat took to take the keyboard, and how keys typed in that window were routed.
+    pub(crate) keyboard_handoff_requested_at: Option<std::time::Instant>,
     /// True while the pending handoff is the one a closing modal asked for, which yields to a text field the user focused in the meantime.
     pub(crate) pending_keyboard_handoff_returns_from_modal: bool,
     /// The composited terminal the keyboard router currently treats as owner, with the native root it was claimed on, so a terminal that stops rendering can be released.
@@ -897,9 +902,6 @@ pub struct GhostexGpuiApp {
         HashMap<&'static str, component_store::ComponentStoreProgressPhase>,
     pub(crate) plugin_settings_action_errors: HashMap<&'static str, String>,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    pub(crate) cef_component_window:
-        Option<WindowHandle<cef_component_window::GpuiCefComponentWindow>>,
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     pub(crate) cef_component_install_generation: u64,
     /*
     CDXC:AppModal 2026-08-18:
@@ -925,6 +927,10 @@ pub struct GhostexGpuiApp {
     pub(crate) app_notices: crate::app::notice_modal_host::AppNotices,
     /// The 11.0.1 security notice was asked for this run (gx_store/security_notice.rs).
     pub(crate) security_upgrade_notice_checked: bool,
+    /// The Linux Easy Connect helper notice was asked for this run, and whether its Reconnect
+    /// opened Connect a device over it (easy_connect_helper_notice_lifecycle.rs).
+    pub(crate) easy_connect_helper_notice:
+        crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
     /// The open security notice's Easy Connect computer pairings, by Settings > Remote id.

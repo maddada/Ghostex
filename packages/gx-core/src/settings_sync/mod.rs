@@ -3,8 +3,8 @@
 //! spreads instead of coming back. gxserver stores the entries and trades them over the peer link
 //! the desktop app already opens between two connected computers; the phone runs the same rules.
 //!
-//! CDXC:SettingsSync 2026-11-06 DECISION:
-//! User (Q1370 to Q1378): settings sync only between the user's own computers when they are connected to each other, never through a server ("peer to peer only, not centralized"), over the links Ghostex already has (Easy Connect and Tailscale, "why are u talking about iroh"). Merge is our own per-key last-writer-wins; when two computers changed the same thing apart, the later edit wins and the other gets a "changed on X · Undo" note; a deleted Space is deleted everywhere; the computers in the group are the ones already paired with each other, and a removed computer stops syncing; the phone is a full peer; a Settings > Sync toggle list where only Spaces is on by default; no per-computer overrides; sign-ins and secrets never sync.
+//! CDXC:SettingsSync 2026-12-05 DECISION:
+//! User (Q1370 to Q1378): settings sync only between the user's own computers when they are connected to each other, never through a server ("peer to peer only, not centralized"), over the links Ghostex already has (Easy Connect and Tailscale, "why are u talking about iroh"). Merge is our own per-key last-writer-wins; when two computers changed the same thing apart, the later edit wins and the other gets a "changed on X · Undo" note; a deleted Space is deleted everywhere; the computers in the group are the ones already paired with each other, and a removed computer stops syncing; the phone is a full peer; a Settings > Sync toggle list where only Spaces is on by default; no per-computer overrides; sign-ins and secrets never sync. Superseded in part on 2026-12-05 (Q491, "Primary wins, only for people who pick one; with no primary, sync works exactly as today"): once a primary computer is picked (primary.rs), its change wins over a change another computer made apart, and the Sync switches are the primary's on every computer.
 //!
 //! SEE-ALSO: server/src/settings_sync/ (storage, the exchange and the Spaces bridge), apps/desktop/src/app/window/settings_modal/tabs/sync.rs (Settings > Sync).
 
@@ -13,6 +13,7 @@ use serde_json::Value;
 mod entries;
 mod hlc;
 mod lists;
+mod primary;
 mod settings_keys;
 mod spaces;
 mod spaces_repair;
@@ -26,6 +27,10 @@ pub use lists::{
     describe_list_key, skill_file_path_safe, skill_fits, skill_hash, skill_name_syncs,
     ACCOUNT_KEY_PREFIX, AGENT_KEY_PREFIX, AGENT_ORDER_KEY, BUNDLED_SKILL_KEY_PREFIX,
     MAX_SAVED_ACCOUNTS, MAX_SKILLS_BYTES, MAX_SKILL_BYTES, MAX_SKILL_FILES, OWN_SKILL_KEY_PREFIX,
+};
+pub use primary::{
+    category_follows, followed_settings, primary_of, primary_value, shared_switch_is_current,
+    shared_switch_key, Primary, PRIMARY_CATEGORY, PRIMARY_KEY,
 };
 pub use settings_keys::{
     category_setting_keys, category_setting_values, describe_setting_key, setting_of_sync_key,

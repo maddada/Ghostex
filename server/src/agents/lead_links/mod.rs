@@ -361,6 +361,12 @@ pub(crate) struct TurnRow {
     pub user: bool,
     pub text: String,
     pub at: Option<i64>,
+    /// The harness handed the agent its own background work back (`<task-notification>`): nobody
+    /// typed it, so `user` is false and `text` empty.
+    pub hand_back: bool,
+    /// Another row nobody typed that starts a turn of its own (a scheduled wake-up, a slash
+    /// command, a Ghostex note): `user` is false and `text` empty.
+    pub wake_up: bool,
 }
 
 /// A lead's message reaches its transcript a moment after the send that marked the link owed.
@@ -387,6 +393,8 @@ pub(crate) fn lead_turn_reply(rows: &[TurnRow], lead_ref: &str, owed_ms: i64) ->
 pub(crate) struct LeadTurn {
     /// The agent's last words after the lead's message, before the user typed anything there.
     pub reply: Option<String>,
+    /// When the transcript says `reply` was written (ms).
+    pub reply_at: Option<i64>,
     /// The user typed a message after the lead's: the session is on the user's own turn now.
     pub user_after: bool,
 }
@@ -433,14 +441,76 @@ pub(crate) fn lead_turn(
         .iter()
         .take_while(|row| !row.user || from_lead(row) || from_own_linked(row))
         .filter(|row| !row.user && !row.text.trim().is_empty())
-        .last()
-        .map(|row| row.text.clone());
+        .last();
     Some(LeadTurn {
-        reply,
+        reply: reply.map(|row| row.text.clone()),
+        reply_at: reply.and_then(|row| row.at),
         user_after: after
             .iter()
             .any(|row| row.user && !from_lead(row) && !from_own_linked(row)),
     })
+}
+
+/// Whether the agent wrote new words in a turn its own background work started after the lead's
+/// turn was reported: after the lead's message (`reported_owed_ms`, the reported turn's
+/// `owedSince`) nobody typed anything, and after the reported reply (`reported_ms`, the reply's own
+/// time when the transcript had one, else when the report went out) the harness handed a
+/// background job back and the agent answered it.
+///
+/// CDXC:LeadLinks 2026-12-03 WHY:
+/// GitHub #985: a linked Claude Code session starts a background job, says it is waiting and ends
+/// the lead's turn, which is reported. The job's hand-back (`<task-notification>`) then starts a
+/// new turn with the real answer, and that turn was never reported, since only a turn the lead's
+/// message starts is owed. Nobody typed the hand-back, so it continues the lead's task (Codex hands
+/// back inside the same turn, so it never needed this). Only a hand-back after the reported reply
+/// counts (one inside the reported turn was part of it), and only words written before anything
+/// else starts a turn: the user typing ends the lead's task for good, and a report from a
+/// sub-lead's own linked session, a scheduled wake-up, a slash command or a Ghostex note starts a
+/// turn that is not the lead's (a sub-lead sends its own workers' results on itself, `ghostex
+/// agents guide leads`).
+pub(crate) fn lead_turn_continued(
+    rows: &[TurnRow],
+    lead_ref: &str,
+    own_linked_refs: &[String],
+    reported_owed_ms: i64,
+    reported_ms: i64,
+) -> bool {
+    let from_lead = |row: &TurnRow| {
+        row.user && crate::coordinators::find_own_agent_message_block(&row.text, lead_ref).is_some()
+    };
+    let from_own_linked = |row: &TurnRow| {
+        row.user
+            && own_linked_refs.iter().any(|linked| {
+                crate::coordinators::find_own_agent_message_block(&row.text, linked).is_some()
+            })
+    };
+    let Some(start) = rows.iter().rposition(|row| {
+        from_lead(row)
+            && row
+                .at
+                .is_none_or(|at| at + LEAD_MESSAGE_SLACK_MS >= reported_owed_ms)
+    }) else {
+        return false;
+    };
+    let mut handed_back = false;
+    for row in &rows[start + 1..] {
+        let own_report = from_own_linked(row);
+        if row.user && !own_report {
+            return false;
+        }
+        // Rows up to the reported reply belong to the turn already reported.
+        if !row.at.is_some_and(|at| at > reported_ms) {
+            continue;
+        }
+        if row.hand_back {
+            handed_back = true;
+        } else if row.wake_up || own_report {
+            handed_back = false;
+        } else if handed_back && !row.user && !row.text.trim().is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 /// How far a lead's message may come before `owedSince` (the send is marked after it is typed).

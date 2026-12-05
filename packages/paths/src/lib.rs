@@ -159,6 +159,12 @@ impl GhostexPaths {
             .join("default-theme-accent-2026-11-24-migrated")
     }
 
+    /// Written once an existing settings file has been split into the Dark and Light setups
+    /// (`split_setups_once` in the desktop app).
+    pub fn theme_setups_split_marker_file(&self) -> PathBuf {
+        self.state_dir.join("theme-setups-2026-12-03-split")
+    }
+
     /// Written once the rail's on-by-default change has run over an existing settings file
     /// (`migrate_sidebar_rail_default_once` in the desktop app).
     pub fn sidebar_rail_default_marker_file(&self) -> PathBuf {
@@ -195,6 +201,12 @@ impl GhostexPaths {
     /// saved pins (`migrate_sidebar_rail_settings_once` in the desktop app).
     pub fn sidebar_rail_settings_marker_file(&self) -> PathBuf {
         self.state_dir.join("sidebar-rail-settings-pinned")
+    }
+
+    /// Written once Usage (the line chart at the rail's foot) has been pinned on the rail's saved
+    /// pins (`migrate_sidebar_rail_usage_once` in the desktop app).
+    pub fn sidebar_rail_usage_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-usage-pinned")
     }
 
     pub fn hub_secret_folders_marker_file(&self) -> PathBuf {

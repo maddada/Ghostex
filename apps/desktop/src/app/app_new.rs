@@ -295,6 +295,7 @@ impl GhostexGpuiApp {
                 view_panel_picker_open: shell_layout_state.view_panel_picker_open,
                 claude_takeover: shell_layout_state.claude_takeover,
                 agents_hub_takeover: None,
+                usage_takeover: None,
                 sidebar_rail: Default::default(),
                 view_picker_scroll: ScrollHandle::new(),
                 view_strip_drop_index: None,
@@ -437,6 +438,7 @@ impl GhostexGpuiApp {
                 terminal_text_focus_handle: cx.focus_handle().tab_stop(false),
                 terminal_text_marked_range: None,
                 pending_keyboard_handoff: None,
+                keyboard_handoff_requested_at: None,
                 pending_keyboard_handoff_returns_from_modal: false,
                 composited_terminal_keyboard_owner: None,
                 agents_terminal_startup_body_slot_geometries: HashMap::new(),
@@ -498,8 +500,6 @@ impl GhostexGpuiApp {
                 plugin_settings_action_progress: HashMap::new(),
                 plugin_settings_action_errors: HashMap::new(),
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-                cef_component_window: None,
-                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 cef_component_install_generation: 0,
                 main_window_bounds,
                 main_window_display_id,
@@ -511,6 +511,7 @@ impl GhostexGpuiApp {
                 app_toast_id_counter: 0,
                 app_notices: Default::default(),
                 security_upgrade_notice_checked: false,
+                easy_connect_helper_notice: Default::default(),
                 security_notice_code_shown: false,
                 security_notice_computer_pairing: Vec::new(),
                 agents_terminal_runtime_osc_states: HashMap::new(),
@@ -601,6 +602,12 @@ impl GhostexGpuiApp {
                 });
             })
             .detach();
+            // A chat box that stops being drawn while it holds the keyboard hands it back
+            // (session_chat_focus.rs, `move_keyboard_off_hidden_chat_field`).
+            cx.on_focus_lost(window, |this, window, cx| {
+                this.move_keyboard_off_hidden_chat_field(window, cx);
+            })
+            .detach();
             if lead {
                 this.register_app_wide_callback_targets(cx);
             }
@@ -667,6 +674,8 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
+                // Cursor CLI is now Grok Build: the one-time note (app/cursor_retired_note.rs).
+                this.show_cursor_retired_note_if_due(cx);
             }
         });
 

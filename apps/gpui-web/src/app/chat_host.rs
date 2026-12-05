@@ -5,12 +5,6 @@ use serde_json::{Value, json};
 use crate::GhostexGpuiApp;
 
 impl GhostexGpuiApp {
-    /// Web stand-in for the desktop's `focused_chat_hotkeys.rs`, which this crate does not compile:
-    /// the page counts no waiting items for Quick Access.
-    pub(crate) fn focused_chat_waiting_count(&self, _cx: &gpui::App) -> u32 {
-        0
-    }
-
     /// A chat view's `broker` request, which is only ever the presentation cache the next view of the session opens from.
     pub(crate) fn web_relay_chat_broker(&mut self, session: &SessionKey, message: &Value) {
         if message["method"] == "presentation" {
@@ -80,6 +74,13 @@ impl GhostexGpuiApp {
                     .filter(|row| row.non_cli_mode)
                     .map(|row| row.activity.as_str() == "working");
                 if let Some(is_working) = non_cli_info {
+                    // Regular offers no Switch to Terminal-based (CDXC:Experience 2026-12-03 in
+                    // packages/settings-catalog/src/experience.rs), as on the desktop.
+                    if !ghostex_settings_catalog::experience::offers_switch_to_terminal_based(
+                        crate::shared_settings::shared_sidebar_settings_snapshot().object(),
+                    ) {
+                        return;
+                    }
                     let remote_target = match &session.machine {
                         ghostex_gx_core::MachineId::Local => Ok(None),
                         ghostex_gx_core::MachineId::Remote(machine_id) => self

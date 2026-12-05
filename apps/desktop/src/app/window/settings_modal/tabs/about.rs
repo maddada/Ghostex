@@ -337,7 +337,7 @@ impl AboutTab {
                     .line_height(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(p.muted))
-                    .child("NEVER SENT"),
+                    .child(ghostex_i18n::tr("NEVER SENT")),
             )
             .child(
                 h_flex()
@@ -371,7 +371,9 @@ impl AboutTab {
                         .text_size(px(12.5))
                         .line_height(px(18.0))
                         .text_color(hsla(p.foreground))
-                        .child("Nothing is sent (DO_NOT_TRACK / --no-analytics)."),
+                        .child(ghostex_i18n::tr(
+                            "Nothing is sent (DO_NOT_TRACK / --no-analytics).",
+                        )),
                 )
                 .into_any_element()
         });
@@ -439,7 +441,7 @@ impl AboutTab {
                     .text_size(px(11.0))
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
-                    .child("POST /api/telemetryPreview"),
+                    .child(ghostex_i18n::tr("POST /api/telemetryPreview")),
             )
             .child(
                 h_flex()
@@ -664,7 +666,7 @@ impl Render for AboutTab {
                                         .line_height(px(21.6))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(hsla(p.foreground))
-                                        .child("Ghostex"),
+                                        .child(ghostex_i18n::tr("Ghostex")),
                                 )
                                 .child(
                                     div()
@@ -683,7 +685,9 @@ impl Render for AboutTab {
                         .text_size(px(14.0))
                         .line_height(px(21.0))
                         .text_color(hsla(p.muted))
-                        .child("A workspace for building with coding agents."),
+                        .child(ghostex_i18n::tr(
+                            "A workspace for building with coding agents.",
+                        )),
                 )
                 .child(
                     v_flex()
@@ -737,7 +741,7 @@ impl Render for AboutTab {
                     page.open_telemetry_preview(window, cx);
                 }))
                 .child(settings_icon("modals/settings/eye.svg", 14.0, p.foreground))
-                .child("View what's sent");
+                .child(ghostex_i18n::tr("View what's sent"));
             let analytics_docs_link = h_flex()
                 .id("settings-about-analytics-docs")
                 .role(gpui::Role::Button)
@@ -763,7 +767,7 @@ impl Render for AboutTab {
                     13.0,
                     p.foreground,
                 ))
-                .child("ANALYTICS.md");
+                .child(ghostex_i18n::tr("ANALYTICS.md"));
             let privacy_row = h_flex()
                 .id("settings-about-analytics-row")
                 .w_full()
@@ -850,7 +854,9 @@ impl Render for AboutTab {
                             .text_size(px(12.5))
                             .line_height(px(18.0))
                             .text_color(hsla(p.muted))
-                            .child("Keeps your saved remote machines and your analytics choice."),
+                            .child(ghostex_i18n::tr(
+                                "Keeps your saved remote machines and your analytics choice.",
+                            )),
                     ),
             ));
         }

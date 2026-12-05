@@ -14,16 +14,26 @@ const ENDPOINT: &str = "/api/serverLinks";
 const POLL_EVERY: Duration = Duration::from_secs(2);
 /// A pairing waits for its approval about this long; the CLI stops following it after this.
 const FOLLOW_FOR: Duration = Duration::from_secs(15 * 60);
+/// Asks in a row gxserver here fails to answer before `add` stops following and says why.
+const FAILED_ASKS_BEFORE_STOP: u32 = 5;
 
 fn call(params: Value) -> CliResult<Value> {
     call_gxserver_rpc(ENDPOINT, &params, &super::args::Flags::default())
 }
 
+/// Every server link here; an error when gxserver couldn't be asked (never read as "no links").
+fn try_links() -> CliResult<Vec<Value>> {
+    let answer = call(json!({ "op": "list" }))?;
+    Ok(answer
+        .get("links")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
+/// Every server link here, or none when gxserver couldn't be asked (for the summary only).
 fn links() -> Vec<Value> {
-    call(json!({ "op": "list" }))
-        .ok()
-        .and_then(|answer| answer.get("links").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+    try_links().unwrap_or_default()
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -75,6 +85,12 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
         "Approve only if it shows these words: {}",
         words(started.get("words"))
     );
+    // This computer has no owner yet, so the link back can't be approved here (gxserver words
+    // it, CDXC:ServerLinks 2026-12-03 at `no_owner_refusal`): said now, not after the approval.
+    let link_back_blocked = text(&started, "linkBackBlocked").to_string();
+    if !link_back_blocked.is_empty() {
+        println!("Only one way for now: agents here can use {other} once you approve, but {other} can't link back. {link_back_blocked}");
+    }
     if parsed.flags.truthy("noWait") {
         return Ok(());
     }
@@ -82,14 +98,32 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
     let deadline = Instant::now() + FOLLOW_FOR;
     let mut said_linked = false;
     let mut said_reverse = String::new();
+    let mut failed_asks = 0;
     while Instant::now() < deadline {
         std::thread::sleep(POLL_EVERY);
-        let Some(row) = links()
+        // A failed ask says nothing about the link: asked again, and after a few failures in a
+        // row the real error is said (the link keeps going in gxserver either way).
+        let rows = match try_links() {
+            Ok(rows) => {
+                failed_asks = 0;
+                rows
+            }
+            Err(error) => {
+                failed_asks += 1;
+                if failed_asks < FAILED_ASKS_BEFORE_STOP {
+                    continue;
+                }
+                return Err(CliError::Other(format!(
+                    "Stopped following: gxserver here couldn't say where the link with {other} stands ({error}). The link keeps going: run ghostex computers to see it."
+                )));
+            }
+        };
+        let Some(row) = rows
             .into_iter()
             .find(|row| text(row, "serverId") == server_id)
         else {
             return Err(CliError::Other(format!(
-                "The link with {other} is gone. Run ghostex computers add again with a new code."
+                "The link with {other} was removed on {here} before it was approved (ghostex computers remove --force, or Remove in Settings › Remote), so its code no longer works. Run ghostex computers add again with a new code."
             )));
         };
         match text(&row, "state") {
@@ -111,7 +145,22 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
                 return Ok(());
             }
             if let Some(reverse) = row.get("reverse").filter(|reverse| !reverse.is_null()) {
+                // Nothing more happens until this computer has an owner: said above already.
+                if flag(reverse, "waitsForOwner") {
+                    println!("Linked one way: agents on {here} can use {other}. {other} links back once {here} has an owner.");
+                    return Ok(());
+                }
+                if flag(reverse, "denied") {
+                    println!("Linked one way: agents on {here} can use {other}. Its ask to link back was denied, so agents on {other} can't use {here}.");
+                    return Ok(());
+                }
                 let error = text(reverse, "error");
+                // Approved, but not let in as a link (a terminal or an older app approved it):
+                // it isn't asked again, so following it further shows nothing new.
+                if flag(reverse, "refused") {
+                    println!("Linked one way: agents on {here} can use {other}, but {other} wasn't let in to link back. {error}");
+                    return Ok(());
+                }
                 let reverse_words = words(reverse.get("words"));
                 let said = format!("{error}{reverse_words}");
                 if said != said_reverse && !said.is_empty() {
@@ -135,7 +184,7 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
 
 /// The server link row `wanted` names: its server id, or its name (exactly, then the start).
 fn pick(wanted: &str) -> CliResult<Value> {
-    let rows = links();
+    let rows = try_links()?;
     let lower = wanted.trim().to_lowercase();
     let exact: Vec<&Value> = rows
         .iter()
@@ -167,14 +216,67 @@ fn pick(wanted: &str) -> CliResult<Value> {
     }
 }
 
-/// `ghostex computers remove <name>`.
+/// What a server link row still waits for an approval on, in words: its own pairing, or the
+/// other computer's ask to link back. `None` when nothing waits.
+fn waiting_approval(row: &Value) -> Option<String> {
+    let name = text(row, "name");
+    if text(row, "state") == "pairing" {
+        return Some(format!(
+            "The link with {name} is still waiting for your approval (words: {})",
+            words(row.get("words"))
+        ));
+    }
+    let reverse = row.get("reverse").filter(|reverse| !reverse.is_null())?;
+    let reverse_words = words(reverse.get("words"));
+    // An ask to link back waits for its approval as long as any pairing does.
+    let asked_at_ms = reverse
+        .get("askedAtMs")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let still_waits = crate::security::now_ms() < asked_at_ms + FOLLOW_FOR.as_millis() as u64;
+    // A card denied here is settled: nothing waits for it.
+    (!flag(row, "incoming")
+        && !flag(reverse, "denied")
+        && text(reverse, "error").is_empty()
+        && !reverse_words.is_empty()
+        && still_waits)
+        .then(|| {
+            format!(
+                "{name} is still waiting for your approval to link back (words: {reverse_words})"
+            )
+        })
+}
+
+/*
+CDXC:ServerLinks 2026-12-03 DECISION:
+User: "`ghostex computers remove` cancelled an in-flight pairing and expired the code the user had just pasted ('The link with orc is gone'). Don't cancel pending requests silently; warn or require a flag." A link that still waits for an approval (its own pairing, or the other computer's ask to link back) is removed only with `--force`, the flag `ghostex cloud delete` and `ghostex agents switch-account` use for "do it although something is still in flight"; without it nothing is removed and the refusal says what waits and how to cancel it. A link that is linked or ended is removed as before. The app's Remove button in Settings › Remote is a click on that row and is unchanged.
+*/
+/// `ghostex computers remove <name> [--force]`.
 pub(crate) fn remove(args: &[String]) -> CliResult<()> {
-    let Some(wanted) = parse_args(args).rest.first().cloned() else {
+    let parsed = parse_args(args);
+    // `--force=false` (no, off, 0) is off. `--force <name>` reads the name as the flag's value,
+    // so a value that is not a yes/no word is the name, with --force on.
+    let (force, forced_name) = match parsed.flags.text("force") {
+        None => (false, None),
+        Some(value) => match super::settings::parse_boolean(&value) {
+            Some(on) => (on, None),
+            None if value.trim().is_empty() => (true, None),
+            None => (true, Some(value)),
+        },
+    };
+    let Some(wanted) = parsed.rest.first().cloned().or(forced_name) else {
         return Err(CliError::Other(
-            "Usage: ghostex computers remove <name>".to_string(),
+            "Usage: ghostex computers remove <name> [--force]".to_string(),
         ));
     };
     let row = pick(&wanted)?;
+    if !force {
+        if let Some(waiting) = waiting_approval(&row) {
+            return Err(CliError::Other(format!(
+                "{waiting}. Removing it now cancels that pairing and its code stops working, so nothing was removed. Approve or deny it first, or run ghostex computers remove {wanted} --force to cancel it."
+            )));
+        }
+    }
     let answer = call(json!({ "op": "remove", "serverId": text(&row, "serverId") }))?;
     let name = text(&row, "name");
     if flag(&answer, "told") || !flag(&row, "outgoing") {
@@ -233,6 +335,21 @@ pub(crate) fn print_summary() {
             _ if !flag(&row, "agentAccess") => "Agent access off".to_string(),
             _ => match (flag(&row, "outgoing"), flag(&row, "incoming")) {
                 (true, true) => "linked both ways".to_string(),
+                (true, false)
+                    if row
+                        .get("reverse")
+                        .is_some_and(|reverse| flag(reverse, "denied")) =>
+                {
+                    "linked from here; its link back was denied".to_string()
+                }
+                (true, false)
+                    if row
+                        .get("reverse")
+                        .is_some_and(|reverse| flag(reverse, "refused")) =>
+                {
+                    "linked from here; its link back wasn't let in (run ghostex computers add again)"
+                        .to_string()
+                }
                 (true, false) => "linked from here; waiting for it to link back".to_string(),
                 (false, true) => "it reaches here; not linked from here".to_string(),
                 (false, false) => "not linked".to_string(),

@@ -610,9 +610,9 @@ fn post_gxserver_hook_event(
             params.insert("background_tasks".to_string(), tasks.clone());
         }
     }
-    // The server re-derives a Copilot Notification's activity from why it fired
-    // (CDXC:Notifications 2026-10-17 in event_mapping.rs).
-    if agent_key == "copilot" {
+    // The server re-derives a Copilot or Grok Notification's activity from why it fired
+    // (CDXC:Notifications 2026-10-17 and 2026-12-03 in event_mapping.rs).
+    if matches!(agent_key, "copilot" | "grok") {
         if let Some(kind) = first_string([
             payload.get("notification_type"),
             payload.get("notificationType"),

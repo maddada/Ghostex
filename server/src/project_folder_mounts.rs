@@ -176,29 +176,42 @@ fn resolve_on_startup_disk(path: &Path, mounts: &[Mount]) -> PathBuf {
     current
 }
 
-/// How the watch may treat the folder `path`.
-pub(crate) fn watch_read(path: &str, mounts: Option<&[Mount]>) -> WatchRead {
+/// How the watch may treat the folder `path`, and the mount point it sits on (after following
+/// the links on the startup disk), as text.
+///
+/// CDXC:Projects 2026-12-03 WHY: GitHub #1130: a project on an SMB share read as missing while the
+/// share was not mounted (its `/Volumes/<share>` was then a plain path on the startup disk) stayed
+/// "drive isn't connected" after the share was mounted, because a folder on a network share is
+/// never read. The mount point is returned so the watch can see the folder moved to another mount
+/// and read it once then (project_folder_problem.rs): a share that was just mounted answers.
+pub(crate) fn watch_read(path: &str, mounts: Option<&[Mount]>) -> (WatchRead, Option<String>) {
     let Some(mounts) = mounts else {
-        return WatchRead::Never;
+        return (WatchRead::Never, None);
     };
     let path = Path::new(path.trim());
+    let point =
+        |mount: Option<&Mount>| mount.map(|mount| mount.point.to_string_lossy().into_owned());
     #[cfg(windows)]
     {
         let unc = path.to_string_lossy().starts_with(r"\\");
         if unc {
-            return WatchRead::Never;
+            return (WatchRead::Never, None);
         }
     }
     if !on_startup_disk(path, mounts) {
-        return match mount_of(path, mounts) {
+        let mount = mount_of(path, mounts);
+        let read = match mount {
             Some(mount) if mount.network => WatchRead::Never,
             _ => WatchRead::WhileMissing,
         };
+        return (read, point(mount));
     }
     let real = resolve_on_startup_disk(path, mounts);
-    match mount_of(&real, mounts) {
+    let mount = mount_of(&real, mounts);
+    let read = match mount {
         Some(mount) if mount.startup => WatchRead::Read,
         Some(mount) if mount.network => WatchRead::Never,
         _ => WatchRead::WhileMissing,
-    }
+    };
+    (read, point(mount))
 }

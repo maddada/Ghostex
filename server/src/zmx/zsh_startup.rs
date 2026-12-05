@@ -9,6 +9,9 @@ use super::scripts::shell_quote;
 ///
 /// CDXC:AgentProviders 2026-10-18 WHY:
 /// The `codex` wrapper (codex_wrapper.rs) must stay first on PATH for a `codex` typed at this shell, but the user's .zshrc and per-prompt PATH managers (mise, direnv) prepend their own folders after the provider's setup ran. The startup's setup puts the wrapper's folder in front when the first precmd runs, and `_ghostex_session_bin_first`, appended to precmd_functions after every hook the user's config registered, keeps it there before each prompt.
+///
+/// CDXC:Terminal 2026-12-04 WHY:
+/// GitHub #1145: with Atuin's pty-proxy on, `atuin init zsh` in .zshrc runs `exec atuin pty-proxy --shell zsh --shell -l`, a fresh zsh that never loads this `.zshenv`, so `_ghostex_start_agent` was gone and a Native chat sat at "starting" forever. The start script holds that restart back and `startup` lifts it first thing, in this zsh (atuin_pty_proxy.rs).
 pub(super) fn agent_shell_command(shell_path: &str, startup: &str) -> String {
     let zshenv = format!(
         r#"

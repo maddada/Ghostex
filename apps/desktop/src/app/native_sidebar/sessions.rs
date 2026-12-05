@@ -255,21 +255,26 @@ impl GhostexGpuiApp {
         // CDXC:Tooltips 2026-10-29 DECISION: User: "please let me disable the tooltip for sessions in the sidebar with a toggle (advanced setting)". `showSidebarSessionTooltips` (on unless saved off) gates only this title tooltip; this one row renderer draws every sidebar session row (project lists, a coordinator's thread rows, the peek), and the Running Agents panel has no session tooltip. Chip, badge, hover-button and project-row tooltips stay.
         let session_tooltips =
             hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false);
-        let question = session.details.get("hasQuestion").and_then(Value::as_bool) == Some(true);
+        // A worker's row draws no status dot (CDXC:Coordinators 2026-12-04 in gx-core view.rs
+        // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
+        let hides_status = session.hides_status;
+        let question = !hides_status
+            && session.details.get("hasQuestion").and_then(Value::as_bool) == Some(true);
         let question_fill = super::status::pending_question_fill(
             &hud["settings"],
-            session
-                .details
-                .get("pendingQuestionCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                > 0,
+            !hides_status
+                && session
+                    .details
+                    .get("pendingQuestionCount")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    > 0,
         );
-        let failed =
-            session.model_selection_failed || session.program_status_failed || session.stuck;
+        let failed = !hides_status
+            && (session.model_selection_failed || session.program_status_failed || session.stuck);
         // The red approval dot wins over every other status (CDXC:SessionStatus 2026-10-27 in status.rs).
-        let approval = session.awaiting_approval;
-        let folded_dots = (!failed && !approval)
+        let approval = !hides_status && session.awaiting_approval;
+        let folded_dots = (!hides_status && !failed && !approval)
             .then(|| {
                 super::threads::folded_status_indicator(
                     session,
@@ -412,19 +417,26 @@ impl GhostexGpuiApp {
         // approval or folded dots.
         let mut trailing: Vec<AnyElement> = Vec::new();
         let quota_waiting = session.quota_wait_state.as_deref() == Some("waiting");
-        let quota_badge = (!buttons_shown && folded_dots.is_none() && !question && !approval)
-            .then(|| {
-                super::status::quota_countdown_badge(
-                    session.quota_resets_at.as_deref(),
-                    session.quota_wait_state.as_deref(),
-                    scale,
-                )
-            })
-            .flatten();
+        let quota_badge =
+            (!hides_status && !buttons_shown && folded_dots.is_none() && !question && !approval)
+                .then(|| {
+                    super::status::quota_countdown_badge(
+                        session.quota_resets_at.as_deref(),
+                        session.quota_wait_state.as_deref(),
+                        scale,
+                    )
+                })
+                .flatten();
         if let Some(badge) = quota_badge {
             trailing.push(badge);
         }
-        if !buttons_shown && folded_dots.is_none() && !question && !approval && !quota_waiting {
+        if !hides_status
+            && !buttons_shown
+            && folded_dots.is_none()
+            && !question
+            && !approval
+            && !quota_waiting
+        {
             trailing.extend(super::status::activity_indicator(
                 &session.activity,
                 session.has_background_work,
@@ -542,6 +554,8 @@ impl GhostexGpuiApp {
                 .children(self.render_native_session_link_line(session, indent, tooltip_span, appearance, cx))
                 .when(can_drag && self.native_sidebar.menu.is_none(), |row| row.sidebar_drag_source(dragged, cx))
                 .when(place == SessionRowPlace::ProjectList, |row| row.sidebar_drop_target("session", drag_id, Some(drag_group_id), cx))
+                // Files from Finder dropped on the row open the chat with them attached (file_drop.rs).
+                .map(|row| self.sidebar_file_drop_target(row, session, stale, scale, cx))
                 .on_mouse_down(MouseButton::Middle, |_, window, _| {
                     window.prevent_default();
                 })

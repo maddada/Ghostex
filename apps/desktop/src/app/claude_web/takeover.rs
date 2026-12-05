@@ -191,7 +191,7 @@ impl ClaudeTakeover {
         self.place.as_ref()
     }
 
-    /// Which page is on: Claude, Grok, Agents Hub or All Automations.
+    /// Which page is on: Claude, Grok, Agents Hub, All Automations or Usage.
     pub(crate) fn view(&self) -> TakeoverPage {
         self.view
     }
@@ -403,7 +403,7 @@ impl GhostexGpuiApp {
         self.show_takeover_page(TakeoverPage::Web(place), cx)
     }
 
-    /// A rail icon's takeover (Claude, Grok, Agents Hub, All Automations): on, or off when it is
+    /// A rail icon's takeover (Claude, Grok, Agents Hub, All Automations, Usage): on, or off when it is
     /// the page on screen.
     pub(crate) fn toggle_takeover_page(
         &mut self,
@@ -413,7 +413,7 @@ impl GhostexGpuiApp {
     ) {
         match page {
             TakeoverPage::Web(place) => self.toggle_web_place(place, window, cx),
-            TakeoverPage::AgentsHub | TakeoverPage::AllAutomations => {
+            TakeoverPage::AgentsHub | TakeoverPage::AllAutomations | TakeoverPage::Usage => {
                 if self.takeover_page_on() == Some(page) {
                     self.turn_claude_off(cx);
                 } else {
@@ -430,13 +430,17 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let mode = page.web().map(WebPlace::mode);
-        if page != TakeoverPage::AgentsHub {
-            self.agents_hub_takeover = None;
-        }
+        // A web place that cannot open leaves the page on screen as it is.
         if let Some(place) = page.web()
             && (!place.enabled() || !self.titlebar_mode_available(place.mode()))
         {
             return false;
+        }
+        if page != TakeoverPage::AgentsHub {
+            self.agents_hub_takeover = None;
+        }
+        if page != TakeoverPage::Usage {
+            self.usage_takeover = None;
         }
         if let Some(takeover) = self
             .claude_takeover
@@ -500,6 +504,8 @@ impl GhostexGpuiApp {
         // The rail's Agents Hub is made again on its next open, which asks for a fresh catalog
         // and takes the palette of the moment (agents_hub_modal_lifecycle.rs).
         self.agents_hub_takeover = None;
+        // So is Usage, which asks every computer again (window/usage_window/).
+        self.usage_takeover = None;
         self.focus_default_surface_for_active_mode(cx);
         self.reconcile_agents_pane_surfaces(cx);
         self.update_active_mode_cef_child_visibility(cx);

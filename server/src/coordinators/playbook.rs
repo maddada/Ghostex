@@ -657,6 +657,11 @@ fn recorded<'a>(records: &'a Value, key: &SessionKey) -> Option<&'a str> {
     records.get(guide_read_key(key)).and_then(Value::as_str)
 }
 
+/// Whether this coordinator ever read its playbook (`ghostex coordinator guide`).
+pub(crate) fn has_read_guide(db: &Connection, key: &SessionKey) -> Result<bool, DomainStateError> {
+    Ok(recorded(&read_metadata(db, GUIDE_READS_METADATA_KEY)?, key).is_some())
+}
+
 /// The line `ghostex orchestrator status` prints when the guide changed since this orchestrator
 /// last read it, or when it never read one (an orchestrator older than the read record).
 pub fn playbook_status_notice(
@@ -672,6 +677,57 @@ pub fn playbook_status_notice(
         Some(_) => Some("Your playbook changed since you last read it: run `ghostex coordinator guide --changes` now and follow it from here on.".to_string()),
         None => Some("You have not read your playbook yet: run `ghostex coordinator guide` now and follow it from here on.".to_string()),
     })
+}
+
+/// `{ version: firstSeenAt }`: when each guide version in use was first seen, so Settings >
+/// Coordinators can say since when a coordinator is behind.
+const GUIDE_SINCE_METADATA_KEY: &str = "coordinatorGuideSince";
+
+/// Whether a coordinator follows the newest rules, for Settings > Coordinators:
+/// `{ state: "current" | "changed" | "unread", since? }` (`since`: when the guide it has not read
+/// yet first appeared).
+///
+/// CDXC:Coordinators 2026-12-04 DECISION:
+/// User (Q400 "Show you who is behind", Q402 "Coordinator list"): the Coordinators page lists every coordinator with "Rules up to date" or "Rules changed <date>, not read yet" and a Tell it to re-read button.
+pub fn guide_read_state(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> Result<Value, DomainStateError> {
+    let paths = crate::paths::get_gxserver_paths(None);
+    let (_, version, _) = guide_for(db, repository, &paths, Some(&key.0))?;
+    let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
+    let state = match recorded(&reads, key) {
+        Some(read) if read == version => return Ok(json!({ "state": "current" })),
+        Some(_) => "changed",
+        None => "unread",
+    };
+    let since = in_write_transaction(db, |db| {
+        let mut since = read_metadata(db, GUIDE_SINCE_METADATA_KEY)?;
+        if let Some(at) = since.get(&version).and_then(Value::as_str) {
+            return Ok(at.to_string());
+        }
+        let at = now_iso();
+        since[version.as_str()] = json!(at);
+        // Only a few versions are ever in use at once; keep the newest 20.
+        if let Some(map) = since.as_object_mut() {
+            while map.len() > 20 {
+                let oldest = map
+                    .iter()
+                    .min_by(|a, b| a.1.as_str().cmp(&b.1.as_str()))
+                    .map(|(version, _)| version.clone());
+                match oldest {
+                    Some(oldest) => {
+                        map.remove(&oldest);
+                    }
+                    None => break,
+                }
+            }
+        }
+        write_metadata(db, GUIDE_SINCE_METADATA_KEY, &since)?;
+        Ok(at)
+    })?;
+    Ok(json!({ "state": state, "since": since }))
 }
 
 /// Whether the next message to an orchestrator carries the note to re-read its guide: its last
@@ -749,7 +805,7 @@ pub fn mark_new_coordinator(db: &Connection, key: &SessionKey) -> Result<(), Dom
 ///
 /// CDXC:Coordinators 2026-11-11 WHY:
 /// The guide records (`coordinatorGuideReads`, `coordinatorGuideNotes`, `coordinatorGuideTexts`) are each one JSON object for every coordinator, read, changed and written back whole, and gxserver serves requests on several SQLite connections at once. Two coordinators reading their guide together each wrote back the object they had read, so the later write dropped the other's last read: it was then told it had never read its playbook, or got the full guide instead of its changes. Every read-and-write of these records takes the write lock first, so the second one reads what the first wrote.
-fn in_write_transaction<T>(
+pub(crate) fn in_write_transaction<T>(
     db: &Connection,
     work: impl FnOnce(&Connection) -> Result<T, DomainStateError>,
 ) -> Result<T, DomainStateError> {

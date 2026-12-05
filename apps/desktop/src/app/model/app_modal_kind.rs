@@ -26,6 +26,8 @@ pub(crate) enum GpuiAppModalKind {
     DelayedSend,
     RenameSession,
     SessionNote,
+    /// Snooze until a picked time (window/snooze_until_modal.rs, Q5401).
+    SnoozeUntil,
     ExportTranscriptResult,
     /// The message a session dropped on another project opens. Opened directly by the sidebar's
     /// drop, never by a bridge message.
@@ -90,6 +92,9 @@ pub(crate) enum GpuiAppModalKind {
     /// The one-time 11.0.1 security notice: pair phones and computers again
     /// (security_upgrade_modal_lifecycle.rs). Opened directly when gxserver says it is due.
     SecurityUpgrade,
+    /// The one-time Linux notice that Easy Connect now runs only Ghostex's own helper and phones
+    /// need to pair again (easy_connect_helper_notice_lifecycle.rs). Opened when gxserver says so.
+    EasyConnectHelperNotice,
 }
 
 impl GpuiAppModalKind {
@@ -98,6 +103,7 @@ impl GpuiAppModalKind {
             "addProject" => Some(Self::AddProject),
             "agentHooksRequired" => Some(Self::AgentHooksRequired),
             "securityUpgrade" => Some(Self::SecurityUpgrade),
+            "easyConnectHelperNotice" => Some(Self::EasyConnectHelperNotice),
             "settings" => Some(Self::Settings),
             "themeEditor" => Some(Self::ThemeEditor),
             "hotkeys" => Some(Self::Hotkeys),
@@ -113,6 +119,7 @@ impl GpuiAppModalKind {
             "delayedSend" => Some(Self::DelayedSend),
             "renameSession" => Some(Self::RenameSession),
             "sessionNote" => Some(Self::SessionNote),
+            "snoozeUntil" => Some(Self::SnoozeUntil),
             "exportTranscriptResult" => Some(Self::ExportTranscriptResult),
             "sessionHandoff" => Some(Self::SessionHandoff),
             "configureAgents" => Some(Self::ConfigureAgents),
@@ -158,6 +165,7 @@ impl GpuiAppModalKind {
             Self::AddProject => "addProject",
             Self::AgentHooksRequired => "agentHooksRequired",
             Self::SecurityUpgrade => "securityUpgrade",
+            Self::EasyConnectHelperNotice => "easyConnectHelperNotice",
             Self::Settings => "settings",
             Self::ThemeEditor => "themeEditor",
             Self::Hotkeys => "hotkeys",
@@ -173,6 +181,7 @@ impl GpuiAppModalKind {
             Self::DelayedSend => "delayedSend",
             Self::RenameSession => "renameSession",
             Self::SessionNote => "sessionNote",
+            Self::SnoozeUntil => "snoozeUntil",
             Self::ExportTranscriptResult => "exportTranscriptResult",
             Self::SessionHandoff => "sessionHandoff",
             Self::ConfigureAgents => "configureAgents",
@@ -216,6 +225,7 @@ impl GpuiAppModalKind {
             Self::AddProject => "Ghostex Add Project",
             Self::AgentHooksRequired => "Ghostex Install Required Hooks",
             Self::SecurityUpgrade => "Ghostex Pair Your Devices Again",
+            Self::EasyConnectHelperNotice => "Ghostex Easy Connect Is More Secure",
             Self::Settings => "Ghostex Settings",
             Self::ThemeEditor => "Ghostex Theme Editor",
             Self::Hotkeys => "Ghostex Hotkeys",
@@ -230,6 +240,7 @@ impl GpuiAppModalKind {
             Self::DelayedSend => "Ghostex Session Automations",
             Self::RenameSession => "Ghostex Rename Session",
             Self::SessionNote => "Ghostex Session Note",
+            Self::SnoozeUntil => "Ghostex Snooze Until",
             Self::ExportTranscriptResult => "Ghostex Handoff / Export",
             Self::SessionHandoff => "Ghostex Handoff",
             Self::ConfigureAgents => "Ghostex Configure Agents",
@@ -341,7 +352,7 @@ impl GpuiAppModalKind {
             so it opens on the same frame and the one-shot fit-height pass sizes
             the child window down to whatever it actually rendered.
             */
-            Self::RenameSession | Self::SessionNote => size(
+            Self::RenameSession | Self::SessionNote | Self::SnoozeUntil => size(
                 px(APP_MODAL_HOST_RENAME_SESSION_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_RENAME_SESSION_WINDOW_HEIGHT),
             ),
@@ -364,6 +375,10 @@ impl GpuiAppModalKind {
             Self::SecurityUpgrade => size(
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_WIDTH),
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_INITIAL_HEIGHT),
+            ),
+            Self::EasyConnectHelperNotice => size(
+                px(crate::app::window::EASY_CONNECT_HELPER_NOTICE_WIDTH),
+                px(crate::app::window::EASY_CONNECT_HELPER_NOTICE_INITIAL_HEIGHT),
             ),
             /*
             CDXC:AppModal 2026-07-26-07:20:
@@ -598,6 +613,7 @@ impl GpuiAppModalKind {
             | Self::DelayedSend
             | Self::RenameSession
             | Self::SessionNote
+            | Self::SnoozeUntil
             | Self::RemoteSetup
             | Self::Feedback
             | Self::NewGbot
@@ -656,6 +672,7 @@ impl GpuiAppModalKind {
             Self::Worktree
             | Self::AgentHooksRequired
             | Self::SecurityUpgrade
+            | Self::EasyConnectHelperNotice
             | Self::CrashReport
             | Self::DeleteWorktree
             | Self::RenameWorktree

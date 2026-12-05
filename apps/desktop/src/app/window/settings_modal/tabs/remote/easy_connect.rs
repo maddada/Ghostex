@@ -405,7 +405,7 @@ pub(super) fn qr_preview_dialog(
                 .line_height(px(16.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(colors.foreground))
-                .child("Connect your phone"),
+                .child(ghostex_i18n::tr("Connect your phone")),
         )
         .child(settings_icon_button(
             &t.p,

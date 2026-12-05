@@ -111,6 +111,18 @@ pub(super) fn replacements(
                 )
                 .0
                 .to_string()
+            } else if reference.kind == "model" {
+                // A model picked in the `@` list leads with its agent's logo (gx-chat-core
+                // model_mentions.rs).
+                icon_size = SESSION_ICON_PX;
+                markdown_links::session_pill_icon(
+                    ghostex_gx_chat_core::composer::model_mentions::icon_of_href(&reference.path)
+                        .unwrap_or_default(),
+                    false,
+                    appearance,
+                )
+                .0
+                .to_string()
             } else if reference.kind == "board" {
                 // A board item leads with the Board pill's icon, as its pill does when sent.
                 icon_size = SESSION_ICON_PX;
@@ -194,6 +206,14 @@ pub(super) fn replacements(
                         )
                     } else if reference.kind == "pageRef" {
                         format!("Live page: {}\nQuoted for the agent", reference.label)
+                    } else if reference.kind == "model" {
+                        format!(
+                            "Sent as \"{}\"",
+                            ghostex_gx_chat_core::composer::model_mentions::sent_text(
+                                &reference.label,
+                                &reference.path,
+                            )
+                        )
                     } else if reference.kind == "board" {
                         format!(
                             "{} on the board",

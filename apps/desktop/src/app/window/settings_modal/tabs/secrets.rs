@@ -10,15 +10,16 @@
 //! SEE-ALSO: server/src/secret_providers/ (the store and the `op` reads), server/src/ghostex_cli/secret.rs (`ghostex secret providers`).
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
+use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, card_inset, setting_row,
     settings_button, settings_icon_button, settings_list_item, settings_note_row, settings_section,
-    settings_text_input,
+    settings_section_heading, settings_text_input,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, store_gxserver_rpc};
+use super::super::store::{SettingsStore, post_store_message, store_gxserver_rpc};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
@@ -38,6 +39,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 const ICON_TRASH: &str = "modals/settings/trash.svg";
 const ICON_PLUS: &str = "modals/settings/plus.svg";
 const PROVIDERS: &str = "secretProviders";
+/// Where 1Password explains installing its CLI and turning on its app integration.
+const ONE_PASSWORD_CLI_URL: &str = "https://developer.1password.com/docs/cli/get-started/";
 /// The 1Password group's subtitle (Q2974): shorter than the catalog row, which keeps its full
 /// wording for Settings search and Help.
 const ONE_PASSWORD_SUBTITLE: &str = "Paste an op:// reference instead of a key. Needs the 1Password CLI with \"Integrate with 1Password CLI\" on. Ghostex keeps only the account name.";
@@ -323,14 +326,6 @@ impl SecretsTab {
                 Some(controls),
             ));
         }
-        if let Some(providers) = &self.providers
-            && providers.is_empty()
-        {
-            rows.push(settings_note_row(p, "No 1Password account yet. Add one to paste op:// references where Ghostex asks for a key."));
-        }
-        if !self.cli_installed {
-            rows.push(settings_note_row(p, "The 1Password CLI (op) isn't installed on this computer. Install it from 1Password's website or with Homebrew (brew install 1password-cli), then turn on \"Integrate with 1Password CLI\" in 1Password's Developer settings."));
-        }
         let form = if self.add_open {
             v_flex()
                 .w_full()
@@ -341,7 +336,7 @@ impl SecretsTab {
                     div()
                         .text_size(px(12.5))
                         .text_color(hsla(p.muted))
-                        .child("The account is its sign-in address, email or ID; run op account list in a terminal to see them."),
+                        .child(ghostex_i18n::tr("The account is its sign-in address, email or ID; run op account list in a terminal to see them.")),
                 )
                 .when_some(self.add_error.clone(), |form, error| {
                     form.child(
@@ -383,6 +378,9 @@ impl SecretsTab {
                         )),
                 )
                 .into_any_element()
+        } else if self.no_account_notice_shown() {
+            // The "No 1Password account yet" card has Add an account.
+            return rows;
         } else {
             h_flex()
                 .child(settings_button(
@@ -393,26 +391,99 @@ impl SecretsTab {
                     ButtonVariant::Outline,
                     false,
                     None,
-                    |page: &mut Self, window, cx| {
-                        page.add_open = true;
-                        let name = page.name.clone();
-                        name.update(cx, |input, cx| input.focus(window, cx));
-                        cx.notify();
-                    },
+                    |page: &mut Self, window, cx| page.open_add_form(window, cx),
                     cx,
                 ))
                 .into_any_element()
         };
         rows.push(card_inset(form));
-        if let Some(error) = &self.read_error {
-            rows.push(card_inset(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(hsla(p.destructive))
-                    .child(format!("Could not read the secret providers: {error}")),
-            ));
-        }
         rows
+    }
+
+    /// No 1Password account is saved and the CLI is there to read one: the card that offers the
+    /// Add form (it stands in for the Add 1Password account button while it shows).
+    fn no_account_notice_shown(&self) -> bool {
+        !self.add_open
+            && self.cli_installed
+            && self.read_error.is_none()
+            && self.providers.as_ref().is_some_and(Vec::is_empty)
+    }
+
+    fn open_add_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_open = true;
+        let name = self.name.clone();
+        name.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    /// The 1Password group's notices, under its card: the accounts could not be read, the CLI is
+    /// missing, or no account is saved yet.
+    fn notice_cards(
+        &mut self,
+        p: &super::super::palette::SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let colors = settings_notice_colors(p);
+        let mut cards = Vec::new();
+        if let Some(error) = self.read_error.clone() {
+            cards.push(
+                NoticeCard::new(
+                    "secrets-read-error",
+                    "titlebar/alert-circle.svg",
+                    "Couldn't read your 1Password accounts",
+                )
+                .detail(Some(error))
+                .action(NoticeAction::primary(
+                    "Try again",
+                    bind_press(cx, |page: &mut Self, _window, cx| page.read(cx)),
+                ))
+                .render(&colors),
+            );
+            return cards;
+        }
+        if !self.cli_installed {
+            cards.push(
+                NoticeCard::new(
+                    "secrets-cli-missing",
+                    "titlebar/download.svg",
+                    "1Password CLI isn't installed",
+                )
+                .body("Install it, then turn on \"Integrate with 1Password CLI\" in 1Password's Developer settings.")
+                .action(NoticeAction::primary(
+                    "Install 1Password CLI",
+                    bind_press(cx, |page: &mut Self, _window, cx| {
+                        post_store_message(
+                            &page.store,
+                            json!({ "type": "openExternalUrl", "url": ONE_PASSWORD_CLI_URL }),
+                            cx,
+                        );
+                    }),
+                ))
+                .action(NoticeAction::secondary(
+                    "Check again",
+                    bind_press(cx, |page: &mut Self, _window, cx| page.read(cx)),
+                ))
+                .render(&colors),
+            );
+        }
+        if self.no_account_notice_shown() {
+            cards.push(
+                NoticeCard::new(
+                    "secrets-no-account",
+                    "titlebar/key.svg",
+                    "No 1Password account yet",
+                )
+                .body("Add one to use op:// references where Ghostex asks for a key.")
+                .action(NoticeAction::primary(
+                    "Add an account",
+                    bind_press(cx, |page: &mut Self, window, cx| {
+                        page.open_add_form(window, cx)
+                    }),
+                ))
+                .render(&colors),
+            );
+        }
+        cards
     }
 
     fn check_row(
@@ -525,14 +596,35 @@ impl Render for SecretsTab {
             if show_check {
                 rows.extend(self.check_row(&p, window, cx));
             }
-            if let Some(section) = settings_section(
+            let cards = if show_providers {
+                self.notice_cards(&p, cx)
+            } else {
+                Vec::new()
+            };
+            // The group's card, else (nothing in it, a notice instead) only its heading; the
+            // notices under it.
+            let group = settings_section(
                 &p,
                 "1Password",
                 Some(ONE_PASSWORD_SUBTITLE.into()),
                 None,
                 rows,
-            ) {
-                let mut block = PageBlock::section("providers", section);
+            )
+            .or_else(|| {
+                (!cards.is_empty()).then(|| {
+                    settings_section_heading(
+                        &p,
+                        "1Password",
+                        Some(ONE_PASSWORD_SUBTITLE.into()),
+                        None,
+                    )
+                })
+            });
+            if let Some(group) = group {
+                let mut block = PageBlock::section(
+                    "providers",
+                    v_flex().w_full().gap(px(12.0)).child(group).children(cards),
+                );
                 block.margin_top += PAGE_TOP_PADDING;
                 blocks.push(block);
             }

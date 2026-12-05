@@ -71,6 +71,16 @@ export const RELEASE_BUILD_SCRIPTS = Object.freeze([
     trackedOutputs: ['apps/mobile/app/src/session-menu/layout.generated.json'],
   },
   {
+    // CI: right after generate-session-menu-layout.mjs in the same three phone scripts.
+    // A translation change (src/i18n/locales/*.json) whose fingerprints the bundle's
+    // languageFiles.json has not taken in fails here, so a store build never names a file the
+    // update server was not given.
+    caller: 'release-gpui-android.yml -> tooling/release-mobile/android.sh (also ios-testflight.sh, ota-export.sh)',
+    command: 'node apps/mobile/app/scripts/build-language-files.mjs',
+    timeoutMs: 60 * 1000,
+    trackedOutputs: ['apps/mobile/app/src/i18n/languageFiles.json'],
+  },
+  {
     // CI: release-gpui-macos.yml -> tooling/release-gpui/macos.sh -> apps/desktop/scripts/build-macos-app.sh
     //     release-gpui-linux.yml -> tooling/release-gpui/linux-stage.sh -> apps/desktop/scripts/build-linux-app.sh
     //     release-gpui-windows.yml -> tooling/release-gpui/windows.ps1 -> apps/desktop/scripts/build-windows-app.ps1

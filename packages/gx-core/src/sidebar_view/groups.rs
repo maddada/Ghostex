@@ -355,10 +355,12 @@ pub(crate) fn lay_out_group_rows(
     let ordered = order_rows_for_display(
         &rows,
         settings.sort_mode,
+        settings.project_session_order,
         settings.pinned_session_order,
         settings.enable_session_parking,
         settings.group_working_sessions,
         &held,
+        crate::keys::parse_workspace_subgroup_id(storage_id).is_none(),
         now_ms,
     );
     let sessions: Vec<SessionView> = ordered
@@ -411,16 +413,17 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     let mut summary = GroupSummary::default();
     for session in sessions {
         let row = &session.row;
-        if row.activity == "working" {
+        // A worker adds only its red dot (CDXC:Coordinators 2026-12-04 in view.rs `is_worker`).
+        if row.counted_working() {
             summary.working_count += 1;
         }
-        match row.needs_you() {
+        match row.counted_needs_you() {
             Some(NeedsYou::Approval) => summary.approval_count += 1,
             Some(NeedsYou::Question) => summary.question_count += 1,
             Some(NeedsYou::Attention) => summary.attention_count += 1,
             None => {}
         }
-        if row.shows_background_work() {
+        if row.counted_background_work() {
             summary.background_work_count += 1;
         }
         let is_terminal_or_browser = row.is_browser

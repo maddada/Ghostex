@@ -315,7 +315,7 @@ impl GhostexGpuiApp {
                 .aria_expanded(open)
                 .relative()
                 .child(header_icon(TITLEBAR_ICON_DOTS, text))
-                .tooltip(|window, cx| titlebar_tooltip("More", window, cx))
+                .tooltip(|window, cx| titlebar_tooltip(ghostex_i18n::tr("More"), window, cx))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _: &MouseDownEvent, window, cx| {

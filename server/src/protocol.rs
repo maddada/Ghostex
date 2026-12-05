@@ -398,7 +398,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/undoSettingsSyncChange"
         | "/api/removeSettingsSyncComputer"
         | "/api/restoreSettingsSyncComputer"
-        | "/api/deleteSyncedProjectGroup" => remote_allowed(path),
+        | "/api/deleteSyncedProjectGroup"
+        | "/api/setSettingsSyncPrimary" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
@@ -438,6 +439,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/moveProjectFolder" => remote_blocked(path),
         // The GPUI web build's settings (server/shared_settings_watch.rs): this computer's own clients.
         "/api/readSharedSettings" => full_local(path),
+        // The app's language files (server/src/languages.rs): the desktop and the web page read
+        // their Language's file and its download from this computer.
+        crate::languages::LANGUAGES_ENDPOINT => full_local(path),
         "/api/readAgentSettings"
         | "/api/updateAgentSettings"
         | "/api/ingestAgentHookEvent"
@@ -636,6 +640,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The user's default coordinator setup (coordinators/setup.rs): a small JSON object.
         | "/api/readCoordinatorSetup"
         | "/api/setCoordinatorSetup"
+        // Settings > Coordinators (coordinators/settings.rs): the shared setup, its lineup, the
+        // coordinators' rules state, and Tell it to re-read; ids, picks and a percentage only.
+        | "/api/readCoordinatorSettings"
+        | "/api/setCoordinatorSettings"
+        | "/api/tellCoordinatorReread"
         | "/api/resolveCoordinatorThread"
         // CDXC:SessionChat 2026-10-14 WHY: `ghostex agents send` hands gxserver a message it left waiting so the sender's chat card can say when it arrived (agent_message_deliveries.rs); like `linkCoordinatorThread` it carries project/session ids, a send id and the message text.
         | "/api/watchAgentMessageDelivery"
@@ -768,6 +777,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/countSessionTranscriptTurns"
         | "/api/handoffToExistingSession"
         | "/api/listSessionHandovers"
+        | "/api/recordSessionHandover"
         | "/api/sendSessionText"
         | "/api/sendSessionMessage"
         | "/api/sendSessionEnter"
@@ -1061,10 +1071,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // `ghostex grokbot` here connects, tests or sends through it (grokbot/). The label alone
         // keeps no phone out: grokbot/api.rs `require_this_computer` checks the caller.
         crate::grokbot::GROKBOT_ENDPOINT => full_local(path),
-        // Settings > Extensions with this computer picked on another computer's app: the label keeps
+        // Settings > Extensions with this computer picked on another computer's app, and
+        // `ghostex extensions builtin` (with `--computer`, through that computer's relay, so it is
+        // in the peer allow-list, which takes only `RemoteAllowed` endpoints): the label keeps
         // nobody out (every request reaches the router as a local one), so machine_extensions.rs
-        // checks the caller (CDXC:Extensions 2026-11-21 there).
-        crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => full_local(path),
+        // checks the caller (CDXC:Extensions 2026-11-21 and 2026-12-03 there).
+        crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => remote_allowed(path),
         // CDXC:AgentProviders 2026-12-03 WHY: Settings > Agents' Memory group with this computer
         // picked on another computer's app reads and writes Claude's and Codex's own settings files
         // here; like machineExtensions above, every request reaches the router as a local one, so
@@ -1330,7 +1342,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::ghostex_apps::DELETE_GHOSTEX_APP_ENDPOINT => full_local(path),
         // CDXC:Security 2026-11-08 WHY: the security log is read by this computer's own Settings and CLI (and a phone through its tunnel, which lands on this listener); it names devices and computers, so it never answers on the remote listener.
         crate::audit::SECURITY_LOG_ENDPOINT
-        | crate::security_upgrade::SECURITY_UPGRADE_NOTICE_ENDPOINT => full_local(path),
+        | crate::security_upgrade::SECURITY_UPGRADE_NOTICE_ENDPOINT
+        | crate::tailcat::helper_notice::EASY_CONNECT_HELPER_NOTICE_ENDPOINT => full_local(path),
         /*
         CDXC:ServerApi 2026-10-11 WHY:
         A page card's picture is read by the chat on this computer (or the phone through its forward to this listener) and stored only by this computer's desktop app, from a page of this gxserver it showed (visual_pages/thumbnail.rs).

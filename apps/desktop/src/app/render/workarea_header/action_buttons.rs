@@ -417,7 +417,7 @@ impl GhostexGpuiApp {
                     kind: GpuiTitlebarPopupKind::OpenTargets,
                     icon: open_target_icon_path,
                     icon_size: 13.0,
-                    label: "Open".into(),
+                    label: ghostex_i18n::tr("Open").into(),
                     dimmed: false,
                     busy: false,
                     rich_label: None,
@@ -439,7 +439,7 @@ impl GhostexGpuiApp {
                         kind: GpuiTitlebarPopupKind::Git,
                         icon: git_icon_path,
                         icon_size: 16.0,
-                        label: "Commit".into(),
+                        label: ghostex_i18n::tr("Commit").into(),
                         dimmed: false,
                         busy: self
                             .titlebar_git_menu_state

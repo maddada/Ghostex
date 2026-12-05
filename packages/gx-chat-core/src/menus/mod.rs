@@ -24,6 +24,7 @@ pub mod document;
 pub mod draft_worktree;
 pub mod folder_branch;
 pub mod lifecycle;
+pub mod limits_cards;
 pub mod mode_restart;
 pub mod native_accounts;
 pub mod option_catalog;

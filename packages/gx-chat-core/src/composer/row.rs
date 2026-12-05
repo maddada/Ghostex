@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::ChatState;
 
-/// The four switches, all on by default (today's row).
+/// The row's switches, all on by default (today's row).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposerRowSettings {
@@ -27,6 +27,12 @@ pub struct ComposerRowSettings {
     /// `chatComposerMaximize` (the computer's only).
     #[serde(default = "on")]
     pub maximize: bool,
+    /// Whether a Native chat offers Switch to Terminal-based: off while the host's whole
+    /// Experience is on Regular (`experience::offers_switch_to_terminal_based` in
+    /// packages/settings-catalog, the phone's `composerRowSettings`). A host that does not send it
+    /// keeps today's offer.
+    #[serde(default = "on")]
+    pub switch_to_terminal_based: bool,
 }
 
 fn on() -> bool {
@@ -40,6 +46,7 @@ impl Default for ComposerRowSettings {
             terminal_button: true,
             context_ring: true,
             maximize: true,
+            switch_to_terminal_based: true,
         }
     }
 }

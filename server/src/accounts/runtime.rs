@@ -43,6 +43,8 @@ pub(crate) struct AccountRuntime {
     pub setup_jobs: super::setup::SetupJobs,
     mutations: Mutex<()>,
     pub history: Arc<super::history::HistoryRuntime>,
+    /// The Usage window's records and buckets (usage_summary.rs).
+    pub usage_summary: Arc<super::usage_summary::UsageSummaryRuntime>,
     pub recovery: Arc<super::recovery::RecoverySignals>,
     poll_gate: Mutex<()>,
 }
