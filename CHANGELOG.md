@@ -18,6 +18,7 @@
 ### 🧭 Coordinators
 
 - **Settings > Coordinators:** pick the agent, model and effort threads use for large, focused and simple work, what happens when usage runs low, and which computers threads run on, once for every coordinator. A new coordinator skips the setup questions, and the page shows which coordinators missed a rules change, with Tell it to re-read.
+- **Beads can go to the coordinator:** in a project with a coordinator, a card's start button reads Send to coordinator or Start new session, and its arrow picks the other way, which becomes that project's default on the computer, the web page and the phone. The coordinator gets the bead and links the session it starts to the card, which then moves to In Progress. A project with no coordinator keeps a plain Start new session button.
 - **Recent remembers a whole day of answers:** the drawer under Needs you keeps everything you answered in the last 24 hours, with the same icon each item had while it waited, in green. It shows the newest five, See all answers opens the rest with a search, and clicking an answer shows it again, read only: the question, its details and what you picked or typed. On the computer and the phone.
 
 ### 🗂️ Chat list and projects

@@ -6149,11 +6149,21 @@ stays on one line: search is an icon until you press it (then the field takes th
   child** opens it with that epic chosen.
 - **Board**: the board you know from the Kanban, drawn in the same quiet style:
   lanes follow the statuses (backlog, open, in progress, test, review, done),
-  you drag cards between lanes, and **Start work** on a card dispatches an agent
-  to it (`ghostex board start-work <bead-id>`); the agent is linked to the card
-  and the card shows who is working it. An agent started by hand links itself
-  with `gx board associate <bead-id>`. On the Board, New bead also has the
-  estimate and **Create & Start**. Opening a card shows **Blocked by** and
+  you drag cards between lanes, and the open card's Start work button sends it
+  to work. In a project with a coordinator the button is **Send to coordinator** or **Start
+  new session**, with an arrow beside it to pick the other way; picking a row
+  sends the bead now and becomes that project's default (the tick marks it), kept
+  on the computer that owns the project, so the desktop, the web page and the
+  phone all use it. A project with no coordinator has a plain **Start new
+  session** button. A new session starts at once (`ghostex board start-work
+  <bead-id>`), is linked to the card and moves it to In Progress. **Send to
+  coordinator** hands the bead to the project's main coordinator (`ghostex board
+  start-work <bead-id> --coordinator --project-id <id>`); the card stays in its
+  lane until the coordinator starts a session and links it, then moves to In
+  Progress and shows that session. The card's right-click menu and **Create &
+  Start** follow the same default. An agent started by hand links itself with
+  `gx board associate <bead-id>`. On the Board, New bead also has the estimate
+  and **Create & Start**. Opening a card shows **Blocked by** and
   **Blocks**; pick one under Add, search by title or ID and click to link; the x
   removes a link, and a link that would make cards wait on each other in a loop
   is refused. When the lanes do not fit, the board scrolls sideways (swipe,
@@ -6180,7 +6190,10 @@ stays on one line: search is an icon until you press it (then the field takes th
   menu and the terminal's ⋯ menu. It shows the same tree with the filters
   (scroll them sideways), search, **Show done** (finished epics and their
   beads) and the sync pill (tap it for Pull and Push). Tap a bead to open it full screen: close, defer, claim, answer a
-  decision, change its priority, labels and links, and comment. Links can be
+  decision, change its priority, labels and links, and comment. Its **Send to
+  coordinator** or **Start new session** button works like the Board's, with the
+  arrow opening the same two choices (it shows when the computer runs a Ghostex
+  that has it). Links can be
   changed only when that computer runs a Ghostex that supports them; the
   phone needs Ghostex 11.5 or later on the computer, and a newer one when it
   connects over SSH.
@@ -10585,5 +10598,5 @@ terminalViewWidthMode match-chat`.
   menu bar badges (always on; remove the item from the menu bar itself), and the
   sidebar bell (kept visible with `notificationsTitlebarButtonHidden false`)
   lists every finished turn with what the agent said.
-- "What does the Beads view do, and how do I start work on a bead?" (also asked as "What does the Kanban board do"): see Beads view (was Kanban); on the Board, Start work on a card dispatches an agent to it, and from the command line `ghostex board start-work <bead-id>`.
-- "Does a coordinator use the Kanban board?": not on its own. A coordinator's Work panel is its own list of work (see Coordinators, Work items and The Work panel); the Beads view shows the Beads issues in the repository (Beads view). Tell the coordinator "use Beads to manage the work" (it reads `ghostex board guide`) or "work the high-priority beads on the board" and it keeps tasks as cards and starts a thread per card. Docs: ghostex.dev/docs/workflows/orchestrators.
+- "What does the Beads view do, and how do I start work on a bead?" (also asked as "What does the Kanban board do"): see Beads view (was Kanban); on the Board, a card's Send to coordinator or Start new session button sends it to the project's coordinator or starts a new session for it (the arrow beside it picks the other way and makes it the project's default), and from the command line `ghostex board start-work <bead-id>` (add `--coordinator --project-id <id>` to send it to the coordinator).
+- "Does a coordinator use the Kanban board?": not on its own. A coordinator's Work panel is its own list of work (see Coordinators, Work items and The Work panel); the Beads view shows the Beads issues in the repository (Beads view). Tell the coordinator "use Beads to manage the work" (it reads `ghostex board guide`) or "work the high-priority beads on the board" and it keeps tasks as cards and starts a session for each card; a card you send it from the Board with **Send to coordinator** gets one too. Docs: ghostex.dev/docs/workflows/orchestrators.
