@@ -173,9 +173,21 @@ pub(crate) fn begin(
     )))
 }
 
+/// Whether a send to this session may need `begin`: an imported chat whose history is gone, or a
+/// continued one whose new conversation has not started. Read from the session the send already
+/// holds, so every other send skips `begin`'s writer reservation.
+pub(crate) fn may_begin(session: &Value) -> bool {
+    super::is_read_only_import(session) || history_while_starting(session).is_some()
+}
+
+/// How long after the handover is written a send never repeats it: the first message may still
+/// be on its way to the agent, which has not yet named its new conversation.
+const HANDOVER_IN_FLIGHT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// A continued chat whose new conversation never started (its agent failed to start, so the
 /// first message was not sent): the next message carries the handover instead, or the agent
-/// would start without the old chat. `None` while a message waits for the agent to start, so a
+/// would start without the old chat. `None` while the first message may still be on its way (a
+/// message waits in the queue, the agent is up, or the handover is under a minute old), so a
 /// second quick send does not repeat it.
 fn lead_in_again(
     db: &rusqlite::Connection,
@@ -186,6 +198,18 @@ fn lead_in_again(
     history_while_starting(session)?;
     let handover =
         read_runtime_text(session, HANDOVER_PATH_KEY).filter(|path| Path::new(path).is_file())?;
+    let written = fs::metadata(&handover)
+        .and_then(|meta| meta.modified())
+        .ok()?;
+    if written
+        .elapsed()
+        .map_or(true, |age| age < HANDOVER_IN_FLIGHT)
+    {
+        return None;
+    }
+    if crate::acp::channel::live(project_id, session_id, "send").is_some() {
+        return None;
+    }
     let waiting = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
         db, project_id, session_id,
     );
@@ -237,7 +261,27 @@ fn lead_in(text: &str) -> Option<(PathBuf, usize)> {
 
 /// The destination of a Markdown link `[label](dest)`, undoing `handoff_draft`'s escapes.
 fn link_target(link: &str) -> Option<PathBuf> {
-    let start = link.find("](")? + 2;
+    // The label's own `]` are escaped (a title like `fix [a](b)`), so its end is the first
+    // unescaped `]`, which must be followed by `(`.
+    let mut label_end = None;
+    let mut chars = link.char_indices().skip(1);
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '\\' => {
+                chars.next();
+            }
+            ']' => {
+                label_end = Some(index);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let label_end = label_end?;
+    let start = link
+        .get(label_end..)?
+        .strip_prefix("](")
+        .map(|_| label_end + 2)?;
     let rest = link.get(start..)?.strip_suffix(')')?;
     let mut out = String::new();
     if let Some(inner) = rest.strip_prefix('<') {

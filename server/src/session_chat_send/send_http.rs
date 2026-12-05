@@ -380,50 +380,54 @@ pub(super) async fn send_session_chat_message_attempt(
     // send in it: this first message hands it over to a fresh conversation of its own agent, the
     // handover's lead-in going before your words (chat_import/continued.rs). Every other send
     // passes straight through.
-    let (params, target, text) =
-        match crate::chat_import::continued::begin(state, &target.project_id, &target.session_id) {
-            Ok(None) => (params, target, text),
-            Ok(Some(lead_in)) => {
-                let mut params = params;
-                // A composer's send names the draft it came from, and the draft holds only what
-                // the user wrote, so it is checked and used up against those words here, before
-                // the handover goes in front of them.
-                match crate::session_chat_draft_versions::parse(&params) {
-                    Ok(None) => {}
-                    Ok(Some(version)) => {
-                        let checked = crate::storage::open_gxserver_database(&state.paths)
-                            .map_err(|error| DomainStateError::bad_request(error.to_string()))
-                            .and_then(|db| {
-                                crate::session_chat_draft_versions::require_saved(
-                                    &db,
-                                    &target.project_id,
-                                    &target.session_id,
-                                    &text,
-                                    &version,
-                                )?;
-                                crate::session_chat_draft_versions::consume(
-                                    &db,
-                                    &target.project_id,
-                                    &target.session_id,
-                                    &version,
-                                )
-                            });
-                        if let Err(error) = checked {
-                            return domain_error_response(endpoint_path, request_id, error);
-                        }
-                        params.remove("draftVersion");
+    let begun = if crate::chat_import::continued::may_begin(&target.session) {
+        crate::chat_import::continued::begin(state, &target.project_id, &target.session_id)
+    } else {
+        Ok(None)
+    };
+    let (params, target, text) = match begun {
+        Ok(None) => (params, target, text),
+        Ok(Some(lead_in)) => {
+            let mut params = params;
+            // A composer's send names the draft it came from, and the draft holds only what
+            // the user wrote, so it is checked and used up against those words here, before
+            // the handover goes in front of them.
+            match crate::session_chat_draft_versions::parse(&params) {
+                Ok(None) => {}
+                Ok(Some(version)) => {
+                    let checked = crate::storage::open_gxserver_database(&state.paths)
+                        .map_err(|error| DomainStateError::bad_request(error.to_string()))
+                        .and_then(|db| {
+                            crate::session_chat_draft_versions::require_saved(
+                                &db,
+                                &target.project_id,
+                                &target.session_id,
+                                &text,
+                                &version,
+                            )?;
+                            crate::session_chat_draft_versions::consume(
+                                &db,
+                                &target.project_id,
+                                &target.session_id,
+                                &version,
+                            )
+                        });
+                    if let Err(error) = checked {
+                        return domain_error_response(endpoint_path, request_id, error);
                     }
-                    Err(error) => return domain_error_response(endpoint_path, request_id, error),
+                    params.remove("draftVersion");
                 }
-                let text = format!("{lead_in}{text}");
-                params.insert("text".to_string(), json!(text));
-                match resolve_session_chat_send_target(state, &params, "sendSessionChatMessage") {
-                    Ok(target) => (params, target, text),
-                    Err(error) => return domain_error_response(endpoint_path, request_id, error),
-                }
+                Err(error) => return domain_error_response(endpoint_path, request_id, error),
             }
-            Err(error) => return domain_error_response(endpoint_path, request_id, error),
-        };
+            let text = format!("{lead_in}{text}");
+            params.insert("text".to_string(), json!(text));
+            match resolve_session_chat_send_target(state, &params, "sendSessionChatMessage") {
+                Ok(target) => (params, target, text),
+                Err(error) => return domain_error_response(endpoint_path, request_id, error),
+            }
+        }
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
     if (crate::acp::session_is_acp(&target.session)
         || crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_some())
         && !image_paths.is_empty()

@@ -159,34 +159,56 @@ fn start(
             "Read chats from outside Ghostex is off in Settings > Accounts, so nothing can be imported.",
         ));
     }
-    if read_progress().state == "running" {
-        return Err(DomainStateError::bad_request(
-            "An import is already running.",
-        ));
-    }
-    let filters = Filters::read(params);
-    let locations = locations_for(params);
-    let discovery = chat_import::discover(db, &locations, false)?;
-    let known = Known::read(db)?;
-    let chosen: Vec<(Candidate, bool)> = select(&discovery, &known, &filters)
-        .into_iter()
-        .map(|(candidate, already)| (candidate.clone(), already))
-        .collect();
-    let job = read_progress().job + 1;
-    let total = chosen.len();
-    update_progress(|progress| {
-        *progress = Progress {
+    // The job is claimed under the same lock that checks for one, so two starts at once (the
+    // computer and the phone, a double click) can't both import the same chats.
+    let job = {
+        let mut current = progress()
+            .lock()
+            .map_err(|_| DomainStateError::corrupt_state("Import Chats state is unavailable."))?;
+        if current.state == "running" {
+            return Err(DomainStateError::bad_request(
+                "An import is already running.",
+            ));
+        }
+        let job = current.job + 1;
+        *current = Progress {
             job,
             state: "running",
-            total,
             ..Default::default()
+        };
+        job
+    };
+    let chosen = (|| -> Result<Vec<(Candidate, bool)>, DomainStateError> {
+        let filters = Filters::read(params);
+        let locations = locations_for(params);
+        let refresh = params.get("refresh").and_then(Value::as_bool) == Some(true);
+        let discovery = chat_import::discover(db, &locations, refresh)?;
+        let known = Known::read(db)?;
+        Ok(select(&discovery, &known, &filters)
+            .into_iter()
+            .map(|(candidate, already)| (candidate.clone(), already))
+            .collect())
+    })();
+    let chosen = match chosen {
+        Ok(chosen) => chosen,
+        Err(error) => {
+            update_progress(|progress| {
+                progress.state = "failed";
+                progress.errors.push(error.message.clone());
+            });
+            return Err(error);
         }
-    });
+    };
+    let total = chosen.len();
+    update_progress(|progress| progress.total = total);
     let worker = state.clone();
     std::thread::Builder::new()
         .name("chat-import".to_string())
         .spawn(move || run(&worker, chosen))
-        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        .map_err(|error| {
+            update_progress(|progress| progress.state = "failed");
+            DomainStateError::corrupt_state(error.to_string())
+        })?;
     Ok(json!({ "jobId": job, "total": total }))
 }
 

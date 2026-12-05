@@ -24,10 +24,16 @@ use std::sync::Mutex;
 /// Fewer chats than this and the user is still new.
 const NEW_USER_CHATS: usize = 3;
 
+/// How long the card trusts its last count before asking again.
+const SCAN_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[derive(Default)]
 struct CardState {
     /// gxserver's count with the import screen's defaults (`scanImportableChats`).
     scan: Option<Value>,
+    /// When `scan` was read: it is read again after `SCAN_FRESH`, so an import from the phone or
+    /// `ghostex import-chats`, or Read chats from outside Ghostex turned on, reaches the card.
+    scanned_at: Option<std::time::Instant>,
     asking: bool,
     /// When the last ask failed (gxserver still starting), so the next one waits a little.
     failed_at: Option<std::time::Instant>,
@@ -150,7 +156,10 @@ impl GhostexGpuiApp {
             let waited = state
                 .failed_at
                 .is_none_or(|failed| failed.elapsed() > std::time::Duration::from_secs(15));
-            if state.scan.is_none() && !state.asking && waited {
+            let stale = state
+                .scanned_at
+                .is_none_or(|scanned| scanned.elapsed() > SCAN_FRESH);
+            if stale && !state.asking && waited {
                 state.asking = true;
                 self.ask_for_import_card(cx);
             }
@@ -178,7 +187,10 @@ impl GhostexGpuiApp {
             with_state(|state| {
                 state.asking = false;
                 match result {
-                    Ok(scan) => state.scan = Some(scan),
+                    Ok(scan) => {
+                        state.scan = Some(scan);
+                        state.scanned_at = Some(std::time::Instant::now());
+                    }
                     Err(_) => state.failed_at = Some(std::time::Instant::now()),
                 }
             });

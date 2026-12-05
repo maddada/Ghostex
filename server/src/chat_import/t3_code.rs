@@ -156,7 +156,10 @@ fn read_threads(connection: &Connection) -> rusqlite::Result<Vec<T3Thread>> {
             if !payload["delegatedFrom"].is_null() {
                 continue;
             }
-            let worktree = payload["worktreePath"].as_str().map(str::to_string);
+            let worktree = payload["worktreePath"]
+                .as_str()
+                .filter(|path| !path.trim().is_empty())
+                .map(str::to_string);
             let Some(cwd) = worktree.or_else(|| projects.get(&project).cloned()) else {
                 continue;
             };
@@ -259,7 +262,11 @@ fn v2_native_ids(connection: &Connection) -> rusqlite::Result<NativeIds> {
         let ordinal = ordinal.unwrap_or(0);
         if found
             .get(&thread)
-            .is_none_or(|(best, _, best_native)| ordinal > *best || best_native.is_none())
+            // A row naming its conversation beats one that does not (a run that never started),
+            // then the latest run wins.
+            .is_none_or(|(best, _, best_native)| {
+                (native.is_some(), ordinal) > (best_native.is_some(), *best)
+            })
         {
             found.insert(thread, (ordinal, provider, native));
         }

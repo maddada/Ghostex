@@ -958,6 +958,25 @@ pub(crate) fn decode_claude_transcript_line_raw(
     line: &str,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
+    decode_claude_line(line, fallback_id, true)
+}
+
+/// A Claude Code transcript line as Claude itself shows it: no handover lead-in hidden and a
+/// picture pasted straight into Claude Code left as its bare `[Image #N]` marker. For matching rows
+/// on Claude's own screens (the rewind picker, session_chat_rewind.rs), which show the prompt as
+/// typed.
+pub(crate) fn decode_claude_transcript_line_as_typed(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_claude_line(line, fallback_id, false)
+}
+
+fn decode_claude_line(
+    line: &str,
+    fallback_id: &str,
+    keep_pasted_pictures: bool,
+) -> Option<SessionChatMessage> {
     let record = parse_json_object(line)?;
     let role = record.get("type").and_then(Value::as_str)?;
     if role == CLAUDE_ATTACHMENT_RECORD_TYPE {
@@ -1053,7 +1072,9 @@ pub(crate) fn decode_claude_transcript_line_raw(
             .into_iter()
             .map(unwrap_claude_pasted_content_block)
             .collect();
-        keep_claude_pasted_pictures(content, &mut decoded_blocks);
+        if keep_pasted_pictures {
+            keep_claude_pasted_pictures(content, &mut decoded_blocks);
+        }
     }
     if decoded_blocks.is_empty() {
         return None;

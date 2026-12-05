@@ -13,4 +13,4 @@ CREATE TABLE IF NOT EXISTS chat_import_receipts (
   PRIMARY KEY (source, nativeId)
 );
 
-PRAGMA user_version = 91;
+PRAGMA user_version = 92;
