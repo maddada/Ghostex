@@ -10013,7 +10013,8 @@ Advanced also shows every Settings page's Power User Flags, the rarely needed ro
 each page keeps together in a collapsed section at its bottom. Chill or Regular hide
 them again, except on a page where one of them differs from its default, so you never
 lose a setting you changed. Settings search finds a flag only while its page shows it.
-Picking a level for one area (Chat box, Chat, Sessions list) does not change it.
+Picking levels one area at a time (Chat box, Chat, Sessions list) saves the level too
+once all three areas are on the same one.
 While the whole app is on Regular, a Native chat offers no **Switch to Terminal-based**
 (not in its `•••` menu, not on its cards, not by shortcut); a Terminal-based chat
 still offers **Switch to Native**. Chill, Advanced and Custom offer both.

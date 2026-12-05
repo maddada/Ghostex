@@ -42,6 +42,7 @@
 
 ### 🩹 Fixes and polish
 
+- **Power User Flags stay hidden on Chill and Regular:** picking Chill or Regular one area at a time in Settings > Experience now hides them too, people who were put on Advanced without ever choosing it go back to Regular, and on Linux and Windows a changed Mac-only setting no longer opens a page's Power User Flags.
 - **Chats and terminals keep opening right after Ghostex starts:** on a Mac or Windows computer short on memory, Ghostex could stop answering for half a minute or more soon after a start, while it began watching your projects' folders for Git changes. That watching now happens on the side, so everything else keeps answering.
 - **No more "Terminal took too long to open" when nothing timed out:** a connection to Ghostex's background service that closed before a request went out is now tried again on its own, and when it still fails it says Ghostex isn't responding.
 - **Scrollbars can stay on screen:** Settings > Interface > Window & Layout > Scrollbars picks System, Always or While scrolling. System, the default, keeps them up when your computer asks for always-visible scrollbars (Windows' Always show scrollbars, macOS's Show scroll bars: Always, GNOME with overlay scrolling off). Scrollbars are now a thin line that widens when the pointer comes near, in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals, thanks to @netclectic.

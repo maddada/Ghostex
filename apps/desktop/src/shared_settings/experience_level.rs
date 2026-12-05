@@ -1,70 +1,75 @@
-//! The saved Experience level (`experienceLevel`) arrived with Power User Flags on 2026-11-27. This
-//! saves Advanced, once, for someone whose Experience already matched Advanced in every area, so
-//! their pages keep showing the Power User Flags.
+//! The saved Experience level (`experienceLevel`) arrived with Power User Flags on 2026-11-27, when
+//! a start-up step saved Advanced for everyone whose Experience matched it, which included everyone
+//! who had never touched it. This puts those people back on Regular, once.
 
 use std::fs;
 
 use super::*;
 use serde_json::Value;
 
-/// Saves `experienceLevel` = `advanced` in an existing user's settings file when it has no level
-/// yet and every Experience area matches Advanced, once and with no UI.
+/// What the 2026-11-27 step wrote in its marker file when it saved Advanced.
+const ADVANCED_SAVED_OUTCOME: &str = "existing settings on Advanced, level saved";
+
+/// Saves `experienceLevel` = `regular` in the settings file of someone the 2026-11-27 step set to
+/// Advanced, when the level is still Advanced and no Experience area setting was changed since,
+/// once and with no UI.
 ///
-/// CDXC:Settings 2026-11-27 WHY:
-/// Same shape as `keep_old_heavy_views_once` (heavy_views_default.rs): a brand-new install has no
-/// settings file at its first start (or an unfinished first-run setup) and is left alone; the
-/// marker file records that this has run so it never runs twice. Runs before anything reads the
-/// settings file. The user's decision is on `mark_existing_advanced` in
+/// CDXC:Settings 2026-12-05 WHY:
+/// Same shape as `keep_old_heavy_views_once` (heavy_views_default.rs): the marker file records
+/// that this has run so it never runs twice, and it runs before anything reads the settings file.
+/// Only a computer whose old marker says the old step saved Advanced is looked at, so a level the
+/// person saved themselves before that step, or on a computer where it saved nothing, stays. The
+/// user's decision is on `restore_untouched_level` in
 /// packages/settings-catalog/src/power_user_flags.rs.
-pub fn mark_existing_advanced_once() {
+pub fn restore_untouched_level_once() {
     let paths = ghostex_storage_paths();
-    let marker = paths.experience_level_marker_file();
+    let marker = paths.experience_level_restore_marker_file();
     if marker.exists() {
         return;
     }
+    let old_step_saved_advanced = fs::read_to_string(paths.experience_level_marker_file())
+        .is_ok_and(|outcome| outcome.trim() == ADVANCED_SAVED_OUTCOME);
     let settings_file = shared_sidebar_settings_path();
-    let outcome = match ghostex_paths::settings_file::read(&settings_file) {
-        Ok(read) => match read.object {
-            Some(_)
-                if super::dark_look_default::setup_in_progress(
-                    &paths.state_dir,
-                    &paths.gxserver_state_dir().join("state.db"),
-                ) =>
-            {
-                "settings from an unfinished setup, level left unsaved"
-            }
-            Some(mut object) => {
-                if ghostex_settings_catalog::power_user_flags::mark_existing_advanced(&mut object) {
-                    let saved = serde_json::to_vec_pretty(&Value::Object(object))
-                        .map_err(std::io::Error::other)
-                        .and_then(|bytes| {
-                            ghostex_paths::settings_file::save(&settings_file, &bytes)
-                        });
-                    match saved {
-                        Ok(problems) => {
-                            for problem in problems {
-                                log::error!("Settings file: {problem}");
+    let outcome = if !old_step_saved_advanced {
+        "the 2026-11-27 step did not save Advanced here, level left alone"
+    } else {
+        match ghostex_paths::settings_file::read(&settings_file) {
+            Ok(read) => match read.object {
+                Some(mut object) => {
+                    if ghostex_settings_catalog::power_user_flags::restore_untouched_level(
+                        &mut object,
+                    ) {
+                        let saved = serde_json::to_vec_pretty(&Value::Object(object))
+                            .map_err(std::io::Error::other)
+                            .and_then(|bytes| {
+                                ghostex_paths::settings_file::save(&settings_file, &bytes)
+                            });
+                        match saved {
+                            Ok(problems) => {
+                                for problem in problems {
+                                    log::error!("Settings file: {problem}");
+                                }
+                                "untouched settings on Advanced, level back to Regular"
                             }
-                            "existing settings on Advanced, level saved"
+                            Err(error) => {
+                                eprintln!(
+                                    "Ghostex could not save the Regular Experience level: {error}"
+                                );
+                                return;
+                            }
                         }
-                        Err(error) => {
-                            eprintln!(
-                                "Ghostex could not save the Advanced Experience level: {error}"
-                            );
-                            return;
-                        }
+                    } else {
+                        "level changed or Experience settings touched since, level left alone"
                     }
-                } else {
-                    "existing settings with a saved level or not on Advanced"
                 }
+                None => "no settings file, level left alone",
+            },
+            Err(error) => {
+                eprintln!(
+                    "Ghostex could not read its settings to check the Experience level: {error}"
+                );
+                return;
             }
-            None => "no settings file, level left unsaved",
-        },
-        Err(error) => {
-            eprintln!(
-                "Ghostex could not read its settings to save the Advanced Experience level: {error}"
-            );
-            return;
         }
     };
     if let Some(parent) = marker.parent() {
