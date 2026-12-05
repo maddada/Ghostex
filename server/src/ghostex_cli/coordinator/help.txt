@@ -38,8 +38,13 @@ USAGE
   ghostex coordinator item add "<line of work>" [--thread <thread-ref>]... [--now "<line>"]
                               [--later next|held|parked|backlog] [--link <url|path>]
                               [--release <name>] [--json]
+  ghostex coordinator item requests [--all] [--json]
+  ghostex coordinator item skip <R12> "<why>" [--json]
+  ghostex coordinator item link <W7> --from <R12|last>... [--json]
+  ghostex coordinator item search "<words>" [--json]
+  ghostex coordinator item transfer <from-coordinator-ref> (<W1>... | --all-open) [--json]
   ghostex coordinator item now <W7> "<where it stands>" [--thread <thread-ref>]... [--json]
-  ghostex coordinator item step <W7> "<step>" [--done] [--chore] [--json]
+  ghostex coordinator item step <W7> ("<step>" [--done] [--chore] | --request <R12> [--done | --undone]) [--json]
   ghostex coordinator item ask <W7> "<title>" --detail "<what and why>" [--command "<ghostex ...>"]
                               [--answers "A,B" | --answer "A" --answer "B"] [--recommended B]
                               [--multiple [--recommended A,B]] [--free-text] [--holds] [--steps <file|url>] [--tag Q12] [--json]
@@ -358,7 +363,8 @@ WORK ITEMS
     Waiting    on another item, a question, an event (release, ota,
                rebuild) or something outside
     Later      nobody is on it yet (next, held for a release, parked, backlog)
-    Finished   done; today's show, older ones leave after 14 days
+    Finished   done; today's show, older ones compact into a searchable
+               one-line archive after 14 days (`item list --search`, `item restore`)
   Ghostex works the status out: a working thread makes its item In progress, a
   thread waiting on a question or approval makes it Needs you, and a wait on
   another item, a question (an ask, or a tag a page or form asked in the

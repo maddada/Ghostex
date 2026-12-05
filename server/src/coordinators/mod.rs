@@ -60,6 +60,7 @@ mod turns;
 mod user_handoff;
 mod user_lists;
 mod work;
+mod work_requests;
 
 pub use ask_guard::*;
 pub use auto_sleep::*;
@@ -117,3 +118,4 @@ pub use thread_shelves::*;
 pub use title::*;
 pub use user_lists::*;
 pub use work::*;
+pub use work_requests::*;

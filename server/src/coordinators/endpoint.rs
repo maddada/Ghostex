@@ -90,6 +90,15 @@ pub fn handle_coordinator_endpoint(
         // The board: read it, or add, move, note, mark done or drop an item (board.rs).
         "/api/coordinatorBoard" => {
             let key = required_ids(params, "projectId", "sessionId")?;
+            // A coordinator's thread keeps none: an item it added here used to land under the
+            // thread's own session where no panel reads it (W32, work-items review Card 1).
+            if read_coordinator(db, &key.0, &key.1)?.is_none()
+                && read_thread(db, &key.0, &key.1)?.is_some()
+            {
+                return Err(DomainStateError::bad_request(
+                    super::session_work::THREAD_KEEPS_NONE,
+                ));
+            }
             // An ordinary session's Work panel answers, finishes and drops its own items too.
             if resolve_coordinator(db, &key).is_err() {
                 super::session_work::require_session_work(repository, &key)?;
@@ -184,6 +193,14 @@ pub fn handle_coordinator_endpoint(
                 // still comes once.
                 if !ordinary {
                     super::work::attach_unpasted_pages(&mut result, db, &key);
+                    if let Ok(items) = super::work::list_work_items(db, &key) {
+                        super::work_requests::attach_unlinked_requests(
+                            &mut result,
+                            db,
+                            &key,
+                            &items,
+                        );
+                    }
                     result["playbookNotice"] = json!(super::playbook::playbook_status_notice(
                         db, repository, &key
                     )?);

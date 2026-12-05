@@ -516,6 +516,13 @@ pub struct WorkItem {
     pub asks: Vec<WorkAsk>,
     pub waits: Vec<WorkWait>,
     pub steps: Vec<WorkStep>,
+    /// User requests linked to this item as per-ask checklist rows (`requestsJson`, migration 0096).
+    pub requests: Vec<super::work_requests::WorkRequestLink>,
+    /// Multiple links/PRs attached to this item (`linksJson`, migration 0096); `link` keeps the
+    /// first entry for older clients.
+    pub links: Vec<String>,
+    /// Earlier matching item notice recorded when added or restored (e.g. `"14 Nov (W24)"`).
+    pub asked_before: String,
     pub history: Vec<WorkEvent>,
     pub created_at: String,
     pub updated_at: String,
@@ -605,6 +612,9 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<WorkItem> {
         asks: json_list(row, "asksJson"),
         waits: json_list(row, "waitsJson"),
         steps: json_list(row, "stepsJson"),
+        requests: json_list(row, "requestsJson"),
+        links: json_list(row, "linksJson"),
+        asked_before: row.get::<_, String>("askedBefore").unwrap_or_default(),
         history: json_list(row, "historyJson"),
         created_at: row.get("createdAt")?,
         updated_at: row.get("updatedAt")?,
@@ -874,17 +884,19 @@ pub(crate) fn write_work_item(
         INSERT INTO coordinator_work_items (
           coordinatorProjectId, coordinatorSessionId, itemNumber, title, status, reason, nowLine,
           link, release, landed, untested, tag, forThread, threadsJson, asksJson, waitsJson,
-          stepsJson, historyJson, createdAt, updatedAt, finishedAt, droppedAt
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+          stepsJson, requestsJson, linksJson, askedBefore, historyJson, createdAt, updatedAt,
+          finishedAt, droppedAt
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
         ON CONFLICT (coordinatorProjectId, coordinatorSessionId, itemNumber) DO UPDATE SET
           title = excluded.title, status = excluded.status, reason = excluded.reason,
           nowLine = excluded.nowLine, link = excluded.link, release = excluded.release,
           landed = excluded.landed, untested = excluded.untested, tag = excluded.tag,
           forThread = excluded.forThread, threadsJson = excluded.threadsJson,
           asksJson = excluded.asksJson, waitsJson = excluded.waitsJson,
-          stepsJson = excluded.stepsJson, historyJson = excluded.historyJson,
-          updatedAt = excluded.updatedAt, finishedAt = excluded.finishedAt,
-          droppedAt = excluded.droppedAt
+          stepsJson = excluded.stepsJson, requestsJson = excluded.requestsJson,
+          linksJson = excluded.linksJson, askedBefore = excluded.askedBefore,
+          historyJson = excluded.historyJson, updatedAt = excluded.updatedAt,
+          finishedAt = excluded.finishedAt, droppedAt = excluded.droppedAt
         "#,
         params![
             key.0,
@@ -904,6 +916,9 @@ pub(crate) fn write_work_item(
             to_json(&item.asks),
             to_json(&item.waits),
             to_json(&item.steps),
+            to_json(&item.requests),
+            to_json(&item.links),
+            item.asked_before,
             to_json(&item.history),
             item.created_at,
             item.updated_at,
@@ -946,18 +961,36 @@ pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64,
             |row| row.get(0),
         )
         .unwrap_or(0);
-    Ok(work.max(board) + 1)
+    let archived = super::work_requests::max_archived_item_number(db, key);
+    Ok(work.max(board).max(archived) + 1)
 }
 
 fn cutoff(days: i64) -> String {
     (Utc::now() - chrono::Duration::days(days)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// Deletes finished items past `PRUNE_FINISHED_DAYS` and dropped ones past `DROPPED_KEEP_DAYS`.
+/// Archives finished items past `PRUNE_FINISHED_DAYS` as searchable one-line summaries instead of
+/// deleting them forever (work-items review Card 1), and drops abandoned items past
+/// `DROPPED_KEEP_DAYS`.
 fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
+    let finished_cutoff = cutoff(PRUNE_FINISHED_DAYS);
+    let dropped_cutoff = cutoff(DROPPED_KEEP_DAYS);
+    if let Ok(mut stmt) = db.prepare_cached(
+        "SELECT * FROM coordinator_work_items \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+           AND finishedAt IS NOT NULL AND finishedAt < ?3",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![key.0, key.1, finished_cutoff], item_from_row) {
+            for item in rows.flatten() {
+                if !item.for_thread {
+                    let _ = super::work_requests::archive_work_item(db, key, &item);
+                }
+            }
+        }
+    }
     db.execute(
         "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND ((finishedAt IS NOT NULL AND finishedAt < ?3) OR (droppedAt IS NOT NULL AND droppedAt < ?4))",
-        params![key.0, key.1, cutoff(PRUNE_FINISHED_DAYS), cutoff(DROPPED_KEEP_DAYS)],
+        params![key.0, key.1, finished_cutoff, dropped_cutoff],
     )
     .map_err(sql_error)?;
     Ok(())
@@ -1492,10 +1525,14 @@ fn open_prs_blocking_done(
             open.push(format!("{label} ({state})"));
         }
     };
-    for link in [Some(item.link.as_str()), extra_link].into_iter().flatten() {
-        if link.trim().is_empty() {
-            continue;
+    let mut all_links = super::work_requests::normalized_links(item);
+    if let Some(extra) = extra_link {
+        let extra = extra.trim();
+        if !extra.is_empty() && !all_links.iter().any(|existing| existing == extra) {
+            all_links.push(extra.to_string());
         }
+    }
+    for link in &all_links {
         if let Some(pr) = super::board::item_pr(link) {
             push_pr(&pr);
         }
@@ -1919,20 +1956,42 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     if said_done(item) {
         out["saidDone"] = json!(true);
     }
-    // Its link as the board showed it: a PR with its checks, an issue, a ticket or a file.
-    if !item.link.is_empty() {
-        super::board::note_item_github_link(&item.link);
-        if let Some(pr) = super::board::item_pr(&item.link) {
-            out["links"] = json!([{
-                "kind": "pr",
-                "label": format!("#{}", pr["number"]),
-                "state": pr["state"],
-                "checks": pr.get("checks").cloned().unwrap_or(Value::Null),
-                "url": item.link,
-            }]);
+    if !item.requests.is_empty() {
+        out["requests"] = json!({
+            "done": item.requests.iter().filter(|req| req.done).count(),
+            "total": item.requests.len(),
+            "rows": item.requests,
+        });
+    }
+    if !item.asked_before.is_empty() {
+        out["askedBefore"] = json!(item.asked_before);
+    }
+    // All links (multi-link `linksJson` plus legacy single `link`): each a PR with checks, an
+    // issue, a ticket, or a file.
+    let link_urls = super::work_requests::normalized_links(item);
+    if !link_urls.is_empty() {
+        let mut rendered_links = Vec::with_capacity(link_urls.len());
+        let mut first_pr: Option<Value> = None;
+        for url in &link_urls {
+            super::board::note_item_github_link(url);
+            if let Some(pr) = super::board::item_pr(url) {
+                rendered_links.push(json!({
+                    "kind": "pr",
+                    "label": format!("#{}", pr["number"]),
+                    "state": pr["state"],
+                    "checks": pr.get("checks").cloned().unwrap_or(Value::Null),
+                    "url": url,
+                }));
+                if first_pr.is_none() {
+                    first_pr = Some(pr);
+                }
+            } else {
+                rendered_links.push(super::board::item_link(url));
+            }
+        }
+        out["links"] = json!(rendered_links);
+        if let Some(pr) = first_pr {
             out["pr"] = pr;
-        } else {
-            out["links"] = json!([super::board::item_link(&item.link)]);
         }
     }
     if item.for_thread {
@@ -2377,7 +2436,13 @@ pub struct WorkProblem {
 /// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
 /// `status` and the automatic `<ghostex-system>` note use, and the commands that settle one
 /// (`W<n>` stands for its item).
-pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 9] = [
+pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
+    (
+        "request",
+        "User requests with no work item yet",
+        "untracked user request",
+        "Attach each: `item add \"<title>\" --from R<n>`, `item link W<m> --from R<n>`, or `item skip R<n> \"<why>\"`.",
+    ),
     (
         "overdue",
         "Due today or overdue",
@@ -2533,6 +2598,18 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
             detail,
         });
     }
+    for req in work["unlinkedRequests"].as_array().into_iter().flatten() {
+        let reference = text(req, "ref");
+        if reference.is_empty() {
+            continue;
+        }
+        problems.push(WorkProblem {
+            kind: "request",
+            reference,
+            title: text(req, "text"),
+            detail: "no work item or skip reason yet".to_string(),
+        });
+    }
     problems
 }
 
@@ -2623,6 +2700,7 @@ fn cached_coordinator_work(db: &Connection, key: &SessionKey) -> Option<(Vec<Wor
     let floor = super::turns::idle_floor_for(db, key, now);
     let mut work = work_value(&threads, &items, false, now, Some(floor), Some(key));
     attach_unpasted_pages(&mut work, db, key);
+    super::work_requests::attach_unlinked_requests(&mut work, db, key, &items);
     Some((items, work))
 }
 
@@ -2950,8 +3028,95 @@ pub fn handle_work_request(
     if op == "delivered" {
         return delivered_request(db, key, threads, params, &now);
     }
+    if op == "requests" {
+        let all = params.get("all").and_then(Value::as_bool) == Some(true);
+        let items = list_work_items(db, key)?;
+        let linked = super::work_requests::request_links_map(&items);
+        let rows: Vec<Value> = if all {
+            super::work_requests::list_user_requests(db, key)?
+        } else {
+            super::work_requests::unlinked_user_requests(db, key, &items)
+        }
+        .into_iter()
+        .map(|req| {
+            let rref = req.reference();
+            let mut out = json!({
+                "ref": rref,
+                "number": req.number,
+                "text": req.text,
+                "createdAt": req.created_at,
+                "linkedTo": linked.get(&rref).cloned().unwrap_or_default(),
+            });
+            if let Some(at) = req.skipped_at {
+                out["skippedAt"] = json!(at);
+                out["skippedReason"] = json!(req.skipped_reason);
+            }
+            out
+        })
+        .collect();
+        return Ok((json!({ "requests": rows, "all": all }), false));
+    }
+    if op == "skip" {
+        let raw = param_text(params, "request")
+            .or_else(|| param_text(params, "item"))
+            .ok_or_else(|| bad("Name the request to skip (R<n>)."))?;
+        let number = super::work_requests::request_number_of(&raw)
+            .ok_or_else(|| bad(format!("{raw} is not a request reference (use R<n>).")))?;
+        let reason = param_text(params, "reason")
+            .or_else(|| param_text(params, "text"))
+            .unwrap_or_default();
+        let skipped = super::work_requests::skip_user_request(db, key, number, &reason, &now)?;
+        return Ok((
+            json!({
+                "ref": skipped.reference(),
+                "text": skipped.text,
+                "skippedReason": skipped.skipped_reason,
+                "skippedAt": skipped.skipped_at,
+            }),
+            true,
+        ));
+    }
+    if op == "transfer" {
+        let from_project = param_text(params, "fromProjectId")
+            .ok_or_else(|| bad("Transfer requires fromProjectId and fromSessionId."))?;
+        let from_session = param_text(params, "fromSessionId")
+            .ok_or_else(|| bad("Transfer requires fromProjectId and fromSessionId."))?;
+        let all_open = params.get("allOpen").and_then(Value::as_bool) == Some(true);
+        let refs = param_list(params, "items");
+        let source_key = (from_project, from_session);
+        let result =
+            super::work_requests::transfer_items(db, &source_key, key, &refs, all_open, &now)?;
+        let changed = result["transferred"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty());
+        return Ok((result, changed));
+    }
+    if op == "search" {
+        let query = param_text(params, "search")
+            .or_else(|| param_text(params, "query"))
+            .unwrap_or_default();
+        let items = list_work_items(db, key)?;
+        let now_utc = Utc::now();
+        let floor = coordinator_idle_floor(db, key, now_utc);
+        let work = work_value(threads, &items, true, now_utc, floor, Some(key));
+        let live_rows = work["items"].as_array().cloned().unwrap_or_default();
+        return Ok((
+            super::work_requests::search_items_and_archive(db, key, &live_rows, &query),
+            false,
+        ));
+    }
     if op == "list" {
         let items = list_work_items(db, key)?;
+        if let Some(query) = param_text(params, "search") {
+            let now_utc = Utc::now();
+            let floor = coordinator_idle_floor(db, key, now_utc);
+            let work = work_value(threads, &items, true, now_utc, floor, Some(key));
+            let live_rows = work["items"].as_array().cloned().unwrap_or_default();
+            return Ok((
+                super::work_requests::search_items_and_archive(db, key, &live_rows, &query),
+                false,
+            ));
+        }
         let all = params.get("all").and_then(Value::as_bool) == Some(true);
         let now = Utc::now();
         let floor = coordinator_idle_floor(db, key, now);
@@ -2966,8 +3131,50 @@ pub fn handle_work_request(
     }
     if op == "add" {
         let title = param_text(params, "title").ok_or_else(|| bad("An item needs a title."))?;
+        let title_warning = super::work_requests::check_title_smell(&title)?;
+        let existing_items = list_work_items(db, key)?;
         let incoming_threads = param_threads(params);
         let explicit_status = param_text(params, "status").is_some();
+        let mut linked_requests: Vec<super::work_requests::WorkRequestLink> = Vec::new();
+        for from_ref in param_list(params, "from") {
+            let req =
+                super::work_requests::resolve_request_ref(db, key, &existing_items, &from_ref)?;
+            let rref = req.reference();
+            if !linked_requests
+                .iter()
+                .any(|existing| existing.id.eq_ignore_ascii_case(&rref))
+            {
+                linked_requests.push(super::work_requests::WorkRequestLink {
+                    id: rref,
+                    text: req.text,
+                    at: req.created_at,
+                    done: false,
+                    done_at: None,
+                });
+            }
+        }
+        let query_text = format!(
+            "{title} {}",
+            linked_requests
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let earlier =
+            super::work_requests::find_earlier_matches(db, key, &existing_items, None, &query_text);
+        let asked_before = earlier
+            .first()
+            .map(|m| {
+                let d = m["date"].as_str().unwrap_or_default();
+                let r = m["ref"].as_str().unwrap_or_default();
+                if r.is_empty() {
+                    d.to_string()
+                } else {
+                    format!("{d} ({r})")
+                }
+            })
+            .unwrap_or_default();
         let mut item = WorkItem {
             number: next_item_number(db, key)?,
             title,
@@ -2981,6 +3188,8 @@ pub fn handle_work_request(
             } else {
                 "later".to_string()
             },
+            requests: linked_requests,
+            asked_before,
             created_at: now.clone(),
             updated_at: now.clone(),
             ..WorkItem::default()
@@ -2997,11 +3206,47 @@ pub fn handle_work_request(
         attach_threads(&mut item, incoming_threads, &now);
         write_work_item(db, key, &item)?;
         prune(db, key)?;
-        return Ok((answer(&item, threads, db, key), true));
+        let mut out = answer(&item, threads, db, key);
+        if !earlier.is_empty() {
+            out["earlierMatches"] = json!(earlier);
+        }
+        if let Some(warning) = title_warning {
+            out["warning"] = json!(warning);
+        }
+        return Ok((out, true));
     }
     let reference = param_text(params, "item").ok_or_else(|| bad("Name the item (W7)."))?;
     let number = item_number_of(&reference)
         .ok_or_else(|| bad(format!("{reference} is not an item: name one as W7.")))?;
+    // Allow restoring an archived finished item even past 14 days (Card 1).
+    if op == "restore" && read_item(db, key, number)?.is_none() {
+        if let Some(archived) = super::work_requests::read_archived_item(db, key, number)? {
+            let mut restored = WorkItem {
+                number: archived.number,
+                title: archived.title,
+                status: "later".to_string(),
+                now: archived.summary,
+                asked_before: format!(
+                    "done {}",
+                    super::work_requests::short_day_label(&archived.finished_at)
+                ),
+                created_at: archived.created_at,
+                updated_at: now.clone(),
+                ..WorkItem::default()
+            };
+            restored.record(
+                "restore",
+                format!(
+                    "Reopened from archive (was finished {})",
+                    super::work_requests::short_day_label(&archived.finished_at)
+                ),
+                &now,
+            );
+            write_work_item(db, key, &restored)?;
+            super::work_requests::delete_archived_item(db, key, number)?;
+            return Ok((answer(&restored, threads, db, key), true));
+        }
+    }
     let mut item = read_item(db, key, number)?
         .ok_or_else(|| bad(format!("This session has no item W{number}.")))?;
     let name = item.reference();
@@ -3025,31 +3270,97 @@ pub fn handle_work_request(
             attach_threads(&mut item, param_threads(params), &now);
             item.record("now", line, &now);
         }
-        "step" => {
-            let words = param_text(params, "text").ok_or_else(|| bad("Name the step."))?;
-            let done = params.get("done").and_then(Value::as_bool) == Some(true);
-            let chore = params.get("chore").and_then(Value::as_bool) == Some(true);
-            match item
-                .steps
-                .iter_mut()
-                .find(|step| step.text.eq_ignore_ascii_case(&words))
-            {
-                Some(step) => {
-                    step.done = done;
-                    step.at = now.clone();
-                }
-                None => item.steps.push(WorkStep {
-                    text: words.clone(),
-                    done,
-                    at: now.clone(),
-                    chore,
-                }),
+        "link" => {
+            let from_refs = param_list(params, "from");
+            if from_refs.is_empty() {
+                return Err(bad(format!(
+                    "Name the request to link: `ghostex coordinator item link {name} --from R<n>` (or `--from last`)."
+                )));
             }
-            // A chore is kept, never shown (Q2094 "hidden"): no history line for the cards.
-            if chore {
-                item.updated_at = now.clone();
+            let existing_items = list_work_items(db, key)?;
+            let mut added_ids = Vec::new();
+            for raw in from_refs {
+                let req = super::work_requests::resolve_request_ref(
+                    db,
+                    key,
+                    &existing_items,
+                    &raw,
+                )?;
+                let rref = req.reference();
+                if !item
+                    .requests
+                    .iter()
+                    .any(|existing| existing.id.eq_ignore_ascii_case(&rref))
+                {
+                    item.requests.push(super::work_requests::WorkRequestLink {
+                        id: rref.clone(),
+                        text: req.text,
+                        at: req.created_at,
+                        done: false,
+                        done_at: None,
+                    });
+                    added_ids.push(rref);
+                }
+            }
+            if !added_ids.is_empty() {
+                item.record("edit", format!("Linked {}", added_ids.join(", ")), &now);
             } else {
-                item.record("step", if done { format!("Done: {words}") } else { words }, &now);
+                item.updated_at = now.clone();
+            }
+        }
+        "step" => {
+            if let Some(req_ref) = param_text(params, "request") {
+                let target_num = super::work_requests::request_number_of(&req_ref).ok_or_else(|| {
+                    bad(format!("{req_ref} is not a request reference (use R<n>)."))
+                })?;
+                let target_id = format!("R{target_num}");
+                let undone = params.get("undone").and_then(Value::as_bool) == Some(true);
+                let done = if undone {
+                    false
+                } else {
+                    params.get("done").and_then(Value::as_bool).unwrap_or(true)
+                };
+                let req = item
+                    .requests
+                    .iter_mut()
+                    .find(|row| row.id.eq_ignore_ascii_case(&target_id))
+                    .ok_or_else(|| {
+                        bad(format!("{name} has no linked request {target_id}."))
+                    })?;
+                req.done = done;
+                req.done_at = done.then(|| now.clone());
+                let label = format!(
+                    "{}: {target_id} {}",
+                    if done { "Done" } else { "Reopened" },
+                    short_work_title(&req.text, 60)
+                );
+                item.record("step", label, &now);
+            } else {
+                let words = param_text(params, "text").ok_or_else(|| bad("Name the step."))?;
+                let done = params.get("done").and_then(Value::as_bool) == Some(true);
+                let chore = params.get("chore").and_then(Value::as_bool) == Some(true);
+                match item
+                    .steps
+                    .iter_mut()
+                    .find(|step| step.text.eq_ignore_ascii_case(&words))
+                {
+                    Some(step) => {
+                        step.done = done;
+                        step.at = now.clone();
+                    }
+                    None => item.steps.push(WorkStep {
+                        text: words.clone(),
+                        done,
+                        at: now.clone(),
+                        chore,
+                    }),
+                }
+                // A chore is kept, never shown (Q2094 "hidden"): no history line for the cards.
+                if chore {
+                    item.updated_at = now.clone();
+                } else {
+                    item.record("step", if done { format!("Done: {words}") } else { words }, &now);
+                }
             }
         }
         "ask" => {
@@ -3442,6 +3753,33 @@ pub fn handle_work_request(
                             open_prs.join("; ")
                         )));
                     }
+                    if repeating.is_none() {
+                        let unticked: Vec<String> = item
+                            .requests
+                            .iter()
+                            .filter(|req| !req.done)
+                            .map(|req| {
+                                let preview = short_work_title(&req.text, 52);
+                                if req.id.is_empty() {
+                                    format!("\"{preview}\"")
+                                } else {
+                                    format!("{} \"{preview}\"", req.id)
+                                }
+                            })
+                            .collect();
+                        if !unticked.is_empty() {
+                            let first_id = item
+                                .requests
+                                .iter()
+                                .find(|req| !req.done && !req.id.is_empty())
+                                .map(|req| req.id.as_str())
+                                .unwrap_or("R<m>");
+                            return Err(bad(format!(
+                                "Cannot mark {name} done while linked user request(s) are unticked: {}. Tick each with `ghostex coordinator item step {name} --request {first_id} --done`, split into its own item (`item add \"<title>\" --from {first_id}`), or pass --force.",
+                                unticked.join("; ")
+                            )));
+                        }
+                    }
                 }
                 if repeating.is_none() {
                     let effective_release = incoming_release
@@ -3465,7 +3803,20 @@ pub fn handle_work_request(
                 item.now = line;
             }
             if let Some(link) = incoming_link {
-                item.link = link;
+                let mut links = super::work_requests::normalized_links(&item);
+                if !links.iter().any(|existing| existing == &link) {
+                    links.push(link);
+                }
+                item.link = links.first().cloned().unwrap_or_default();
+                item.links = links;
+            }
+            for extra in param_list(params, "links") {
+                let mut links = super::work_requests::normalized_links(&item);
+                if !links.iter().any(|existing| existing == &extra) {
+                    links.push(extra);
+                }
+                item.link = links.first().cloned().unwrap_or_default();
+                item.links = links;
             }
             if let Some(release) = incoming_release {
                 item.release = release;
@@ -3526,11 +3877,29 @@ pub fn handle_work_request(
             item.record("drop", "", &now);
         }
         "restore" => {
-            if item.dropped_at.is_none() {
-                return Err(bad(format!("{name} was not dropped.")));
+            if item.dropped_at.is_some() {
+                item.dropped_at = None;
+                item.record("restore", "", &now);
+            } else if let Some(finished_at) = item.finished_at.take() {
+                item.status = "later".to_string();
+                item.landed.clear();
+                if item.asked_before.is_empty() {
+                    item.asked_before = format!(
+                        "done {}",
+                        super::work_requests::short_day_label(&finished_at)
+                    );
+                }
+                item.record(
+                    "restore",
+                    format!(
+                        "Reopened (was finished {})",
+                        super::work_requests::short_day_label(&finished_at)
+                    ),
+                    &now,
+                );
+            } else {
+                return Err(bad(format!("{name} was neither dropped nor finished.")));
             }
-            item.dropped_at = None;
-            item.record("restore", "", &now);
         }
         "edit" => {
             let explicit_status = param_text(params, "status").is_some();
@@ -3847,11 +4216,31 @@ fn apply_edit(
         item.title = title;
         item.for_thread = false;
     }
-    for (key, field) in [
-        ("link", &mut item.link),
-        ("release", &mut item.release),
-        ("note", &mut item.now),
-    ] {
+    let incoming_links = param_list(params, "links");
+    if !incoming_links.is_empty() {
+        let mut merged = super::work_requests::normalized_links(item);
+        for url in incoming_links {
+            if !merged.iter().any(|existing| existing == &url) {
+                merged.push(url);
+            }
+        }
+        item.link = merged.first().cloned().unwrap_or_default();
+        item.links = merged;
+    } else if let Some(value) = params.get("link").and_then(Value::as_str) {
+        let trimmed = value.trim().to_string();
+        if trimmed.is_empty() {
+            item.link.clear();
+            item.links.clear();
+        } else {
+            let mut merged = super::work_requests::normalized_links(item);
+            if !merged.iter().any(|existing| existing == &trimmed) {
+                merged.push(trimmed);
+            }
+            item.link = merged.first().cloned().unwrap_or_default();
+            item.links = merged;
+        }
+    }
+    for (key, field) in [("release", &mut item.release), ("note", &mut item.now)] {
         if let Some(value) = params.get(key).and_then(Value::as_str) {
             *field = value.trim().to_string();
         }
