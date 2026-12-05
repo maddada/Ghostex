@@ -35,6 +35,8 @@ pub struct RelayedApprovalsState {
     /// Cards whose Autopilot line the user took back here ("Leave it to me"), by key, so the line
     /// goes before the next frame says so.
     pub autopilot_left: std::collections::BTreeSet<String>,
+    /// Those "Leave it to me" calls in flight: RPC id to the card's key.
+    pub autopilot_leave_calls: BTreeMap<u64, String>,
 }
 
 /// The button of a card whose approval is answered only in the thread's terminal.

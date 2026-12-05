@@ -189,6 +189,22 @@ pub(super) fn peek_flagged_check(key: &SessionKey, now: i64) -> Option<FlaggedCh
         .then(|| check.clone())
 }
 
+/// "Leave it to me" on a card the supervisor was asked to check: its check goes quietly, with its
+/// wake item, so nothing approves the card and no "settings changed" line is logged for it.
+pub(super) fn drop_flagged_check(key: &SessionKey) {
+    let Ok(mut judge) = judge().lock() else {
+        return;
+    };
+    let Some(check) = judge.checks.remove(key) else {
+        return;
+    };
+    let why = check.kind.why();
+    judge
+        .queue
+        .retain(|item| !(item.key == *key && item.why == why));
+    judge.handed.remove(&(key.clone(), why.to_string()));
+}
+
 /// Takes this card's check so it is answered once, with its wake item if no wake has read it
 /// yet. `None` when the session's check is gone or belongs to another card.
 pub(super) fn take_flagged_check(key: &SessionKey, tool_use_id: &str) -> Option<FlaggedCheck> {
@@ -385,6 +401,7 @@ fn expire_flagged_checks(state: &AppState, config: &AutopilotConfig, now: i64) {
         );
         autopilot::card::supervisor_left(&key.0, &key.1, why);
         crate::server::republish_session_chat(state, &key.0, &key.1);
+        crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
     }
 }
 

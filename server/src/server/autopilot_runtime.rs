@@ -219,6 +219,9 @@ struct Plan {
     /// When it decided (ms). Its log line carries this time, not the time the answer went out, so
     /// the chat's "Autopilot did" card sits before what the agent did with the answer.
     decided_ms: i64,
+    /// The waiting card it decides about (its fingerprint), so "Leave it to me" pressed after the
+    /// decision still stops it (`execute`).
+    card: Option<String>,
 }
 
 enum Act {
@@ -412,6 +415,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
                     quiet_since: None,
                     why: String::new(),
                     decided_ms: now,
+                    card: None,
                 });
             }
             continue;
@@ -574,23 +578,29 @@ fn requeue_after_settle(key: SessionKey) {
     requeue_after(key, coordinators::test_scaled(SETTLE_MS) + 2_000);
 }
 
-/// Signals a session again after `after_ms`, once per session at a time.
+/// Signals a session again after `after_ms`. A wake already due as soon or sooner covers it; a
+/// sooner one (the 2 second retry while Autopilot is busy) is not held back by a later one (a
+/// question's wait), which still fires when it is due.
 fn requeue_after(key: SessionKey, after_ms: i64) {
-    static WAITING: OnceLock<std::sync::Mutex<HashSet<SessionKey>>> = OnceLock::new();
+    static WAITING: OnceLock<std::sync::Mutex<HashMap<SessionKey, i64>>> = OnceLock::new();
     let waiting = WAITING.get_or_init(Default::default);
-    if !waiting
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key.clone())
+    let after_ms = after_ms.max(0);
+    let due = now_ms() + after_ms;
     {
-        return;
+        let mut waiting = waiting.lock().unwrap_or_else(|e| e.into_inner());
+        if waiting.get(&key).is_some_and(|pending| *pending <= due) {
+            return;
+        }
+        waiting.insert(key.clone(), due);
     }
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(after_ms.max(0) as u64)).await;
-        waiting
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&key);
+        tokio::time::sleep(Duration::from_millis(after_ms as u64)).await;
+        {
+            let mut waiting = waiting.lock().unwrap_or_else(|e| e.into_inner());
+            if waiting.get(&key) == Some(&due) {
+                waiting.remove(&key);
+            }
+        }
         autopilot::signal_turn_ended(&key.0, &key.1);
     });
 }
@@ -718,6 +728,7 @@ fn decide(
             quiet_since: None,
             why: String::new(),
             decided_ms: now,
+            card: None,
         })
     };
     // A question, a form or an approval waits on the user: what the user's choices allow, else
@@ -747,6 +758,7 @@ fn decide(
         }
         if changed {
             crate::server::republish_session_chat(state, &key.0, &key.1);
+            crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
         }
         let why = pilot.prompts.why.take().unwrap_or_default();
         let act = match prompt.act {
@@ -772,16 +784,18 @@ fn decide(
             PromptAct::Judge { why, detail } => Act::Judge { why, detail },
             PromptAct::Check { why, detail, check } => Act::Check { why, detail, check },
         };
-        pilot.deciding = fingerprint;
         let mut decided = plan(prompt.rule, prompt.saw, act);
         if let Some(decided) = decided.as_mut() {
             decided.why = why;
+            decided.card = fingerprint.clone();
         }
+        pilot.deciding = fingerprint;
         return decided;
     }
     // Nothing waits on the user: no line to show.
     if crate::autopilot::card::seen(&key.0, &key.1, None) {
         crate::server::republish_session_chat(state, &key.0, &key.1);
+        crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
     }
     let lifecycle = effective_lifecycle_state(session);
     // The terminal ended under the agent and Ghostex's own restarts gave up.
@@ -1018,6 +1032,17 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
     let key = plan.key.clone();
     let now = now_ms();
     let kind = plan_kind(&plan.act);
+    // "Leave it to me" pressed between the decision and now: the card is the user's, so nothing is
+    // answered, declined or handed to the supervisor, and nothing is logged.
+    if plan
+        .card
+        .as_deref()
+        .is_some_and(|card| crate::autopilot::card::taken_back(&key.0, &key.1, card))
+    {
+        mark_prompt_done(&memory, &key);
+        finish(&memory, &key, None, now, |_| {});
+        return;
+    }
     let result: std::result::Result<String, String> = match &plan.act {
         Act::Send { text, interrupt } => send(&state, &key, text, *interrupt).await.map(|()| {
             if *interrupt {
@@ -1202,6 +1227,20 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                     ))
                 }
                 Ok(AutopilotForms::NeedsJudgment(questions)) => {
+                    // The forms' card says the supervisor is asked, with "Leave it to me".
+                    if let Some(card) = plan.card.as_deref() {
+                        if crate::autopilot::card::set_line(
+                            &key.0,
+                            &key.1,
+                            card,
+                            crate::autopilot::card::Line::Supervisor,
+                        ) {
+                            crate::server::republish_session_chat(&state, &key.0, &key.1);
+                            crate::coordinators::republish_relaying_coordinators(
+                                &state, &key.0, &key.1,
+                            );
+                        }
+                    }
                     super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
                         key: key.clone(),
                         title: plan.title.clone(),

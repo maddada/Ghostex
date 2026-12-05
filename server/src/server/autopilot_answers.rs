@@ -625,8 +625,70 @@ pub(super) fn flagged_hands_over_now(
 }
 
 /// The fingerprint Autopilot keeps for a stored card (`decide_prompt`), for "Leave it to me".
-pub(super) fn stored_fingerprint(stored: &str) -> String {
-    fingerprint(stored)
+/// The name `decide_prompt` gives the card that waits on the user: its stored prompt, else the
+/// approval on its screen, else a read-only thread's "Ready to code?", else its open Ghostex
+/// question forms. `None` when nothing waits.
+fn card_fingerprint(
+    stored: Option<&str>,
+    notice: Option<&crate::session_chat_notice::SessionChatTerminalNotice>,
+    read_only_plan_notice: Option<&crate::session_chat_notice::SessionChatTerminalNotice>,
+    open_forms: u64,
+    session: &Value,
+) -> Option<String> {
+    Some(match (stored, notice) {
+        (Some(stored), _) => fingerprint(stored),
+        (None, Some(notice)) => fingerprint(&format!("{}{}", notice.kind, notice.detected_at)),
+        (None, None) if read_only_plan_notice.is_some() => fingerprint(&format!(
+            "plan{}",
+            read_only_plan_notice
+                .map(|notice| notice.detected_at.as_str())
+                .unwrap_or_default()
+        )),
+        (None, None) if open_forms > 0 => {
+            fingerprint(&format!("forms:{open_forms}:{}", session["lastActiveAt"]))
+        }
+        (None, None) => return None,
+    })
+}
+
+/// Whether the user took back the card that waits in this session with "Leave it to me", named
+/// as `decide_prompt` names it (so a Ghostex question form counts too). The supervisor's answers
+/// check this (autopilot_http.rs `decide`).
+pub(super) fn waiting_card_taken_back(
+    state: &super::AppState,
+    session: &Value,
+    key: &(String, String),
+) -> bool {
+    let Ok(stored) = crate::acp::waiting_request::decision_prompt_setting(&key.0, &key.1, session)
+    else {
+        return false;
+    };
+    let read_only_thread = crate::coordinators::is_read_only_thread(
+        session.get("runtimeSettings").and_then(Value::as_object),
+    );
+    let cached =
+        crate::session_chat_options::cached_session_chat_terminal_notice(state, &key.0, &key.1);
+    let plan_notice = cached.clone().filter(|notice| {
+        read_only_thread
+            && notice.dialog.as_ref().is_some_and(|dialog| {
+                dialog.title == crate::session_chat_claude_plan::READY_TO_CODE
+            })
+    });
+    let notice = cached.filter(|notice| {
+        matches!(notice.kind.as_str(), "permissionPrompt" | "trustPrompt") && !notice.auto_trust
+    });
+    let open_forms = session
+        .pointer("/runtimeSettings/sessionChatOpenQuestions/count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    card_fingerprint(
+        stored.as_deref(),
+        notice.as_ref(),
+        plan_notice.as_ref(),
+        open_forms,
+        session,
+    )
+    .is_some_and(|fingerprint| crate::autopilot::card::taken_back(&key.0, &key.1, &fingerprint))
 }
 
 fn fingerprint(text: &str) -> String {
@@ -782,23 +844,15 @@ pub(super) fn decide_prompt(
         .pointer("/runtimeSettings/sessionChatOpenQuestions/count")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let fingerprint = match (&stored, &notice) {
-        (Some(stored), _) => fingerprint(stored),
-        (None, Some(notice)) => fingerprint(&format!("{}{}", notice.kind, notice.detected_at)),
-        (None, None) if read_only_thread && plan_notice.is_some() => fingerprint(&format!(
-            "plan{}",
-            plan_notice
-                .as_ref()
-                .map(|notice| notice.detected_at.as_str())
-                .unwrap_or_default()
-        )),
-        (None, None) if open_forms > 0 => {
-            fingerprint(&format!("forms:{open_forms}:{}", session["lastActiveAt"]))
-        }
-        (None, None) => {
-            memory.seen = None;
-            return None;
-        }
+    let Some(fingerprint) = card_fingerprint(
+        stored.as_deref(),
+        notice.as_ref(),
+        plan_notice.as_ref().filter(|_| read_only_thread),
+        open_forms,
+        session,
+    ) else {
+        memory.seen = None;
+        return None;
     };
     if memory.done.contains(&fingerprint) {
         return Some(PromptDecision {
@@ -1232,7 +1286,16 @@ pub(super) fn decide_prompt(
                         decision(
                             "unread",
                             saw,
-                            rewrite(json!({ "kind": "approval", "approvalSend": "" }), why),
+                            rewrite(
+                                json!({
+                                    "kind": "approval",
+                                    "approvalSend": "",
+                                    "promptTool": tool,
+                                    "promptSummary": summary,
+                                    "toolUseId": tool_use_id,
+                                }),
+                                why,
+                            ),
                         )
                     }
                     Verdict::Approve => {
@@ -1256,7 +1319,15 @@ pub(super) fn decide_prompt(
                         "hard-limit",
                         saw,
                         PromptAct::Decline {
-                            params: json!({ "kind": "approval", "approvalSend": "" }),
+                            // Bound to this card like an approval, so a decline that arrives after
+                            // the user answered it never declines the next card.
+                            params: json!({
+                                "kind": "approval",
+                                "approvalSend": "",
+                                "promptTool": tool,
+                                "promptSummary": summary,
+                                "toolUseId": tool_use_id,
+                            }),
                             message: DECLINE_MESSAGE.replace("{why}", &why),
                             note,
                             did,

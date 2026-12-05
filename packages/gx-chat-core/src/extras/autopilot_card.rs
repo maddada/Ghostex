@@ -113,11 +113,11 @@ pub fn leave_relayed(
     if project_id.is_empty() || session_id.is_empty() {
         return Vec::new();
     }
-    state
-        .extras
-        .relayed_approvals
-        .autopilot_left
-        .insert(key.to_string());
+    let local = &mut state.extras.relayed_approvals;
+    local.autopilot_left.insert(key.to_string());
+    local
+        .autopilot_leave_calls
+        .insert(request_id, key.to_string());
     vec![Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::Autopilot,
@@ -151,6 +151,36 @@ pub fn leave(state: &mut ChatState, request_id: u64) -> Vec<Effect> {
             "sessionId": state.identity.session_id,
         })),
     }]
+}
+
+/// Takes gxserver's answer to [`leave_relayed`]. The card is the user's (`left`): the line stays
+/// gone. Autopilot had already decided (`left: false`): the line comes back as the next frame
+/// says. Refused or failed: the line comes back and a toast says so. `None` when `request_id` is
+/// not such a call.
+pub fn settle_leave_relayed(
+    state: &mut ChatState,
+    request_id: u64,
+    answer: Result<&Value, String>,
+) -> Option<Vec<Effect>> {
+    let local = &mut state.extras.relayed_approvals;
+    let key = local.autopilot_leave_calls.remove(&request_id)?;
+    Some(match answer {
+        Ok(answer) if answer["left"] == true => Vec::new(),
+        Ok(_) => {
+            local.autopilot_left.remove(&key);
+            Vec::new()
+        }
+        // A computer from before "Leave it to me" refuses the call with its own words, so the
+        // toast keeps to plain ones.
+        Err(_) => {
+            local.autopilot_left.remove(&key);
+            vec![Effect::Toast {
+                level: "error".to_string(),
+                message: "Couldn't keep this card for you. Autopilot may still answer it."
+                    .to_string(),
+            }]
+        }
+    })
 }
 
 /// One thing Autopilot did in this chat (`autopilot.actions`).

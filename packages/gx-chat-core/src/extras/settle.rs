@@ -112,6 +112,12 @@ fn settle_with_ids(
                 crate::extras::autopilot::settle_toggle(state, *request_id, answer.clone())
             {
                 effects.extend(more);
+            } else if let Some(more) = crate::extras::autopilot_card::settle_leave_relayed(
+                state,
+                *request_id,
+                answer.clone(),
+            ) {
+                effects.extend(more);
             } else if let Some(more) = crate::extras::collab::settle(
                 state,
                 *request_id,

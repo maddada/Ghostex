@@ -360,7 +360,14 @@ fn handle(
                 .ok_or_else(|| DomainStateError::bad_request("sessionId is required."))?;
             let left = autopilot::card::take_back(&project_id, &session_id);
             if left {
+                super::autopilot_judge::drop_flagged_check(&(project_id.clone(), session_id.clone()));
                 crate::server::republish_session_chat(state, &project_id, &session_id);
+                // A thread's card relayed to its coordinator's chat loses its line there too.
+                crate::coordinators::republish_relaying_coordinators(
+                    state,
+                    &project_id,
+                    &session_id,
+                );
             }
             return Ok(json!({ "left": left }));
         }
@@ -636,7 +643,7 @@ async fn decide(
     if approve || decline.is_some() {
         return decide_flagged(state, caller, &key, text(params, "check"), approve, decline).await;
     }
-    let (title, project, bot, taken) = {
+    let (title, project, bot, session) = {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
             code: "internalError",
             message: error.to_string(),
@@ -649,14 +656,6 @@ async fn decide(
         let bot = project
             .as_ref()
             .is_some_and(crate::bot_projects::is_bot_project);
-        // The user pressed "Leave it to me" on the card that waits: the supervisor doesn't answer it.
-        let taken = crate::agents::session_chat_prompt_setting(&session).is_some_and(|stored| {
-            autopilot::card::taken_back(
-                &project_id,
-                &session_id,
-                &super::autopilot_answers::stored_fingerprint(&stored),
-            )
-        });
         let project = project
             .and_then(|project| project["name"].as_str().map(str::to_string))
             .unwrap_or_default();
@@ -664,10 +663,21 @@ async fn decide(
             session["title"].as_str().unwrap_or_default().to_string(),
             project,
             bot,
-            taken,
+            session,
         )
     };
-    if taken && !answers.is_empty() {
+    // The user pressed "Leave it to me" on the card that waits (an approval, a question or a
+    // Ghostex question form): the supervisor neither answers it nor acts on the session while it
+    // waits. Blocking: a Native chat's host is asked which card it waits on.
+    let taken = {
+        let (state, key) = (state.clone(), key.clone());
+        tokio::task::spawn_blocking(move || {
+            super::autopilot_answers::waiting_card_taken_back(&state, &session, &key)
+        })
+        .await
+        .unwrap_or(false)
+    };
+    if taken && (!answers.is_empty() || message.is_some() || reload) {
         return Err(DomainStateError {
             code: "invalidState",
             message: "The user took this card back with \"Leave it to me\", so Autopilot leaves it to them.".to_string(),
@@ -732,6 +742,7 @@ async fn decide(
         autopilot::card::supervisor_left(&key.0, &key.1, &autopilot::card::wont_run_reason(note));
     }
     crate::server::republish_session_chat(state, &key.0, &key.1);
+    crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
     super::autopilot_judge::forget_session(&key);
     Ok(json!({ "did": did }))
 }
