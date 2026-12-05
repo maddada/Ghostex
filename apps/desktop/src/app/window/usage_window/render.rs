@@ -15,7 +15,8 @@ use serde_json::Value;
 use super::UsageWindowRoot;
 use super::data::{self, Breakdown, ComputerState, Metric, Period, Sum, View};
 use crate::app::helpers::{
-    chrome_color, chrome_ink, titlebar_svg_icon, workspace_column_background,
+    chrome_agent_icon_color, chrome_color, chrome_ink, titlebar_svg_icon,
+    workspace_column_background, workspace_tab_agent_icon_path,
 };
 use crate::app::window::resources_style::{resource_card_border, resource_card_fill};
 
@@ -26,9 +27,9 @@ const CARD_RADIUS: f32 = 10.0;
 
 /// Usage's colours: the app's ink at the Notifications panel's strengths, and the agents'
 /// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel; Antigravity's
-/// brand blue as in Settings > Accounts for its logo, and #5bbf7a for its line in Cost and Tokens,
-/// approved 2026-12-04 on the "Antigravity in Usage" page; Cursor, Copilot and Grok Build in the
-/// ink, as their logos are plain white), and Limits' one warm colour for a limit nearly used up.
+/// brand blue as in Settings > Accounts for its logo; Cursor, Copilot and Grok Build in the ink, as
+/// their logos are plain white), and Limits' one warm colour for a limit nearly used up. The lines
+/// in Cost and Tokens take the colour each computer sends with its agents (`data::Agent::line`).
 #[derive(Clone, Copy)]
 pub(super) struct Ink {
     pub(super) ink: Hsla,
@@ -41,7 +42,6 @@ pub(super) struct Ink {
     claude: Hsla,
     codex: Hsla,
     antigravity: Hsla,
-    antigravity_line: Hsla,
     pub(super) warm: Hsla,
 }
 
@@ -59,20 +59,17 @@ impl Ink {
             claude: chrome_color(0xd97757, 0xb85a3a).into(),
             codex: chrome_color(0x8cbbe8, 0x285b8c).into(),
             antigravity: chrome_color(0x749bff, 0x3d62c4).into(),
-            antigravity_line: chrome_color(0x5bbf7a, 0x2f8a4e).into(),
             warm: chrome_color(0xe2a03f, 0xa8650f).into(),
         }
     }
 
-    /// An agent's line, dot and bar colour in Cost and Tokens (`data::AGENTS`); an id that is not
-    /// one of them takes the muted ink rather than another agent's colour. Logos keep `agent`.
-    fn agent_color(self, agent: &str) -> Hsla {
-        match agent {
-            "claude" => self.claude,
-            "codex" => self.codex,
-            "antigravity" => self.antigravity_line,
-            _ => self.muted,
-        }
+    /// An agent's line, dot and bar colour in Cost and Tokens, as its computer sent it
+    /// (`data::Agent::line`); an agent with none takes the muted ink rather than another agent's
+    /// colour. Logos keep `agent`.
+    fn agent_color(self, agent: &data::Agent) -> Hsla {
+        agent
+            .line
+            .map_or(self.muted, |(dark, light)| chrome_color(dark, light).into())
     }
 
     /// An agent's or account provider's colour; one Limits' account cards also draw by.
@@ -99,9 +96,18 @@ pub(super) fn agent_logo(agent: &str) -> &'static str {
     }
 }
 
-/// An agent's logo in Cost and Tokens: the same logo and colour Limits draws it with.
-fn agent_icon(agent: &str, size: f32, p: Ink) -> AnyElement {
-    titlebar_svg_icon(agent_logo(agent), size, p.agent(agent)).into_any_element()
+/// An agent's logo in Cost and Tokens: the same logo and colour Limits draws it with for Claude,
+/// Codex and Antigravity, and for any other agent the logo and accent its session tabs show (the
+/// icon id its computer sent); an icon this app has no logo for leaves the space empty.
+fn agent_icon(agent: &data::Agent, size: f32, p: Ink) -> AnyElement {
+    let (logo, tint) = match agent.id.as_str() {
+        "claude" | "codex" | "antigravity" => (agent_logo(&agent.id), p.agent(&agent.id)),
+        _ => match workspace_tab_agent_icon_path(&agent.icon) {
+            Some(logo) => (logo, chrome_agent_icon_color(&agent.icon).into()),
+            None => return div().size(px(size)).into_any_element(),
+        },
+    };
+    titlebar_svg_icon(logo, size, tint).into_any_element()
 }
 
 pub(super) fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Div {
@@ -208,7 +214,7 @@ impl Render for UsageWindowRoot {
         let view = data::build(
             &self.computers,
             &self.chosen_computers,
-            &self.chosen_agents,
+            &self.hidden_agents,
             self.metric,
         );
         // With no chosen computer able to count (all outdated or not answering), the notes above
@@ -304,15 +310,19 @@ impl UsageWindowRoot {
         } else {
             format!("{} computers", self.chosen_computers.len())
         };
-        let agents = match self.chosen_agents.len() {
-            0 => "No agents".to_string(),
-            n if n == data::AGENTS.len() => "All agents".to_string(),
-            _ => data::AGENTS
-                .into_iter()
-                .filter(|a| self.chosen_agents.contains(a))
-                .map(data::agent_name)
-                .collect::<Vec<_>>()
-                .join(", "),
+        let shown: Vec<&str> = view
+            .catalog
+            .iter()
+            .filter(|agent| !self.hidden_agents.contains(&agent.id))
+            .map(|agent| agent.name.as_str())
+            .collect();
+        // No agent picker until the computers' answers name their agents (the catalog is empty
+        // while they are read), so it never says "No agents" for a moment.
+        let agents = match shown.len() {
+            _ if view.catalog.is_empty() => None,
+            0 => Some("No agents".to_string()),
+            n if n == view.catalog.len() => Some("All agents".to_string()),
+            _ => Some(shown.join(", ")),
         };
         let metric = self.metric;
         h_flex()
@@ -332,15 +342,15 @@ impl UsageWindowRoot {
                         cx.notify();
                     })),
                 )
-                .child(
-                    picker_button("usage-agents", None, agents, p).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
+                .when_some(agents, |this, agents| {
+                    this.child(picker_button("usage-agents", None, agents, p).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.agent_menu = !this.agent_menu;
                             this.computer_menu = false;
                             cx.notify();
-                        },
-                    )),
-                )
+                        }),
+                    ))
+                })
                 .child(
                     div()
                         .ml(px(4.0))
@@ -491,7 +501,7 @@ impl UsageWindowRoot {
                 };
                 row(
                     agent_icon(agent, 15.0, p),
-                    data::agent_name(agent).to_string(),
+                    agent.name.clone(),
                     format!(
                         "{} · {other} · {sessions} {}",
                         data::share(value, total),
@@ -697,7 +707,7 @@ impl UsageWindowRoot {
                     h_flex()
                         .gap(px(6.0))
                         .child(div().size(px(7.0)).rounded_full().bg(p.agent_color(agent)))
-                        .child(label(data::agent_name(agent), 11.5, p.muted))
+                        .child(label(agent.name.clone(), 11.5, p.muted))
                         .child(div().flex_1())
                         .child(label(data::figure(value, metric), 11.5, p.ink))
                         .into_any_element()
@@ -763,7 +773,7 @@ impl UsageWindowRoot {
                         h_flex()
                             .gap(px(5.0))
                             .child(div().size(px(8.0)).rounded_full().bg(p.agent_color(agent)))
-                            .child(label(data::agent_name(agent), 11.5, p.muted))
+                            .child(label(agent.name.clone(), 11.5, p.muted))
                     })),
             )
             .child(
@@ -841,8 +851,8 @@ impl UsageWindowRoot {
                     } else {
                         0.0
                     };
-                    let color = p.agent_color(model.agent);
-                    let key = (model.agent, model.model.clone());
+                    let color = p.agent_color(&model.agent);
+                    let key = (model.agent.id.clone(), model.model.clone());
                     let priced = model.priced || model.sum.cost() > 0.0;
                     h_flex()
                         .id(("usage-model-row", index))
@@ -858,7 +868,7 @@ impl UsageWindowRoot {
                             div().flex_1().min_w_0().child(
                                 h_flex()
                                     .gap(px(6.0))
-                                    .child(agent_icon(model.agent, 13.0, p))
+                                    .child(agent_icon(&model.agent, 13.0, p))
                                     .child(div().truncate().child(model.model.clone())),
                             ),
                         )
@@ -900,7 +910,7 @@ impl UsageWindowRoot {
                 rows
             }
             Breakdown::Day => {
-                let agents: Vec<&'static str> = view.agents.iter().map(|(a, _)| *a).collect();
+                let agents: Vec<&data::Agent> = view.agents.iter().map(|(a, _)| a).collect();
                 let mut cells: Vec<AnyElement> = vec![
                     cell(
                         false,
@@ -913,7 +923,7 @@ impl UsageWindowRoot {
                     .into_any_element(),
                 ];
                 for agent in &agents {
-                    cells.push(cell(true, data::agent_name(agent).to_string()).into_any_element());
+                    cells.push(cell(true, agent.name.clone()).into_any_element());
                 }
                 // The other figure beside the total: tokens on the Cost view, cost on the Tokens view.
                 let tokens_view = metric == Metric::Tokens;
@@ -937,7 +947,7 @@ impl UsageWindowRoot {
                     let mut cells: Vec<AnyElement> =
                         vec![cell(false, data::bucket_label(bucket)).into_any_element()];
                     for agent in &agents {
-                        let sum = by_agent.get(agent).copied().unwrap_or_default();
+                        let sum = by_agent.get(&agent.id).copied().unwrap_or_default();
                         all.add(&sum);
                         cells.push(
                             cell(true, data::figure(sum.value(metric), metric)).into_any_element(),
@@ -1124,22 +1134,22 @@ impl UsageWindowRoot {
             menus.push(menu(0.0).children(rows).into_any_element());
         }
         if self.agent_menu {
-            let rows: Vec<AnyElement> =
-                data::AGENTS
-                    .into_iter()
-                    .map(|agent| {
-                        menu_row(
-                            SharedString::from(format!("usage-menu-agent-{agent}")).into(),
-                            self.chosen_agents.contains(agent),
-                            data::agent_name(agent).to_string(),
-                            None,
-                        )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.toggle_agent(agent, cx)
-                        }))
-                        .into_any_element()
-                    })
-                    .collect();
+            let rows: Vec<AnyElement> = data::agents(&self.computers)
+                .into_iter()
+                .map(|agent| {
+                    let id = agent.id.clone();
+                    menu_row(
+                        SharedString::from(format!("usage-menu-agent-{id}")).into(),
+                        !self.hidden_agents.contains(&id),
+                        agent.name,
+                        None,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_agent(&id, cx)),
+                    )
+                    .into_any_element()
+                })
+                .collect();
             menus.push(menu(150.0).children(rows).into_any_element());
         }
         if !menus.is_empty() {
@@ -1171,8 +1181,9 @@ impl UsageWindowRoot {
         let row = view
             .models
             .iter()
-            .find(|m| m.agent == agent && m.model == model)?
+            .find(|m| m.agent.id == agent && m.model == model)?
             .clone();
+        let agent = &row.agent;
         let sum = row.sum;
         let cost_total = view.total.cost();
         let per_million = if sum.tokens() > 0.0 {
@@ -1243,7 +1254,7 @@ impl UsageWindowRoot {
             .child(label(
                 format!(
                     "{} · {} of cost · {} sessions",
-                    data::agent_name(agent),
+                    agent.name,
                     data::share(sum.cost(), cost_total),
                     row.sessions
                 ),
@@ -1298,8 +1309,11 @@ impl UsageWindowRoot {
                         format!("{} tokens have no known price", data::tokens(sum.unpriced))
                     } else if own {
                         "Priced with your own prices".to_string()
-                    } else {
+                    } else if view.list_prices.contains_key(&model) {
                         "Priced at the public API list".to_string()
+                    } else {
+                        // A model the list lacks, priced with the cost its agent recorded.
+                        "Priced at the cost the agent recorded".to_string()
                     })
                     .child(div().flex_1())
                     .child(
@@ -1540,7 +1554,7 @@ impl UsageWindowRoot {
         data::build(
             &self.computers,
             &self.chosen_computers,
-            &self.chosen_agents,
+            &self.hidden_agents,
             self.metric,
         )
     }
