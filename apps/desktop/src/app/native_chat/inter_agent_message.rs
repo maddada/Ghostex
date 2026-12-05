@@ -1,5 +1,5 @@
 //! The cards for messages between agents: one another agent sent this session, one this session's
-//! agent sent another, and a subagent's reply. Each is one 44px row (the agent's logo, one sentence
+//! agent sent another, and a subagent's reply. Each is one one-line row (the agent's logo, one sentence
 //! such as `Message from "<session>"`, the time and the status as a pill) that opens to the whole
 //! message; a message
 //! sent to several sessions at once lists each of them above it.
@@ -302,11 +302,9 @@ impl NativeChatView {
         let expandable = !body.is_empty();
         let expanded = expandable && self.expanded.contains(&key);
         let motion = self.disclosure_frame(&key, expanded, cx);
-        let hairline = p.foreground.opacity(if p.light { 0.08 } else { 0.05 });
         let opened = (expanded || motion.is_some()).then(|| {
             let message = div()
-                .border_t_1()
-                .border_color(hairline)
+                .map(|body| SINGLE_LINE_CARD.open_body(body, p))
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))
@@ -317,7 +315,7 @@ impl NativeChatView {
                 .into_any_element();
             self.disclosure_body_motion(&key, motion, 0.0, message)
         });
-        let failure = self.agent_card_failure(&key, card, hairline, p, cx);
+        let failure = self.agent_card_failure(&key, card, p, cx);
         SINGLE_LINE_CARD
             .shell(div(), p)
             .flex()
@@ -805,7 +803,6 @@ impl NativeChatView {
         &self,
         key: &str,
         card: &Value,
-        hairline: Hsla,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -846,8 +843,7 @@ impl NativeChatView {
         // The card's own text reads from its left edge, so its note does too (`delivery_note`).
         Some(
             div()
-                .border_t_1()
-                .border_color(hairline)
+                .map(|body| SINGLE_LINE_CARD.open_body(body, p))
                 .px(px(12.0 * s))
                 .py(px(8.0 * s))
                 .min_w_0()

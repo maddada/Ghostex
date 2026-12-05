@@ -432,7 +432,7 @@ impl NativeChatView {
             self.disclosure_body_motion(&key, motion, 0.0, body)
         });
         shape
-            .shell(div(), p)
+            .boxed_shell(div(), p)
             .id(gpui::SharedString::from(key.clone()))
             .w_full()
             .min_w_0()
