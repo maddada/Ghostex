@@ -1,6 +1,5 @@
 use std::{
     collections::HashSet,
-    path::Path,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -31,8 +30,17 @@ pub(super) struct Delivery {
     pub failure: Option<String>,
     #[serde(default)]
     pub notice_raised: bool,
+    #[serde(default)]
+    ping: Option<DeliveryPing>,
     #[serde(skip)]
     pub delivered: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct DeliveryPing {
+    project_id: String,
+    session_id: String,
+    tag: String,
 }
 
 impl Delivery {
@@ -45,6 +53,7 @@ impl Delivery {
             next_at: 0,
             failure: None,
             notice_raised: false,
+            ping: None,
             delivered: false,
         }
     }
@@ -128,13 +137,12 @@ pub(crate) fn resume(state: Arc<AppState>) {
     });
 }
 
-pub(super) fn start(state: Arc<AppState>, id: String, key: String) -> bool {
+pub(super) fn start(state: Arc<AppState>, id: String, key: String) {
     let identity = (id, key);
     if !active().lock().unwrap().insert(identity.clone()) {
-        return false;
+        return;
     }
     tokio::spawn(run(state, Active(identity)));
-    true
 }
 
 async fn run(state: Arc<AppState>, guard: Active) {
@@ -304,29 +312,92 @@ pub(super) fn refresh(state: &AppState, record: &Value) {
     }
 }
 
+const NOTICE_TITLE: &str = "Page answers not sent";
+
 fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: &str) {
-    if publish_failure(state, record, id, key, reason) {
-        let _ = update_answer_delivery(&state.paths.root_dir, id, key, |job| {
-            if job.failure.as_deref() != Some(reason) {
-                return false;
-            }
-            job.notice_raised = true;
-            true
-        });
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let session_ref = record["sessionRef"].as_str().unwrap_or_default();
+    let (project, session) = crate::agent_hooks::probing::parse_global_session_ref(session_ref);
+    let target = project
+        .clone()
+        .zip(session.clone())
+        .filter(|(project, session)| {
+            session_ref.split(':').next() == Some(state.metadata.server_id.as_str())
+                && repo.get_session(project, session).ok().flatten().is_some()
+        })
+        .or_else(|| crate::chief::chief_key(&state.paths));
+    let body =
+        format!("{reason} Your answers are saved and you can choose Send again on the page.");
+    let ping = target.and_then(|(project_id, session_id)| {
+        let port = state.config.listeners.local.port;
+        let detail = format!("{body} [Open page](http://127.0.0.1:{port}/visual/{id})");
+        let tag = crate::session_needs_you::add_ghostex_item(
+            state,
+            &db,
+            &repo,
+            &project_id,
+            &session_id,
+            NOTICE_TITLE,
+            &detail,
+        )
+        .ok()?;
+        Some(DeliveryPing {
+            project_id,
+            session_id,
+            tag,
+        })
+    });
+    if ping.is_none() && !publish_failure(state, &db, record, id, key, body, project, session) {
+        return;
+    }
+    let saved = update_answer_delivery(&state.paths.root_dir, id, key, |job| {
+        if job.failure.as_deref() != Some(reason) {
+            return false;
+        }
+        job.notice_raised = true;
+        job.ping = ping.clone();
+        true
+    });
+    if matches!(saved, Ok(None)) {
+        if let Some(ping) = &ping {
+            clear_ping(state, &db, &repo, ping);
+        }
     }
 }
 
-fn publish_failure(state: &AppState, record: &Value, id: &str, key: &str, reason: &str) -> bool {
+fn clear_ping(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repo: &crate::domain::DomainRepository<'_>,
+    ping: &DeliveryPing,
+) {
+    let _ = crate::session_needs_you::drop_ghostex_item(
+        state,
+        db,
+        repo,
+        &ping.project_id,
+        &ping.session_id,
+        &ping.tag,
+    );
+}
+
+/// A removed chat on a computer with no Chief still has an ordinary failed-send notification.
+fn publish_failure(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    record: &Value,
+    id: &str,
+    key: &str,
+    body: String,
+    project_id: Option<String>,
+    session_id: Option<String>,
+) -> bool {
     use crate::notification_feed::store::{
         insert_row_superseding_nothing, NewNotificationFeedRow, NOTIFICATION_FEED_KIND_SEND_FAILED,
     };
-    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
-        return false;
-    };
-    let (project_id, session_id) = crate::agent_hooks::probing::parse_global_session_ref(
-        record["sessionRef"].as_str().unwrap_or_default(),
-    );
-    let title = record["title"].as_str().unwrap_or("Live page");
     let event_id = notice_id(id, key);
     if db
         .query_row(
@@ -339,16 +410,14 @@ fn publish_failure(state: &AppState, record: &Value, id: &str, key: &str, reason
         return true;
     }
     let result = insert_row_superseding_nothing(
-        &db,
+        db,
         NewNotificationFeedRow {
             project_id: project_id.unwrap_or_else(|| "live-pages".to_string()),
             session_id: session_id.unwrap_or_else(|| id.to_string()),
             kind: NOTIFICATION_FEED_KIND_SEND_FAILED,
-            title: "Page answers not sent".to_string(),
-            subtitle: title.to_string(),
-            body: format!(
-                "{reason} Your answers are saved and you can choose Send again on the page."
-            ),
+            title: NOTICE_TITLE.to_string(),
+            subtitle: record["title"].as_str().unwrap_or("Live page").to_string(),
+            body,
             agent_name: None,
             attention_event_id: Some(event_id),
         },
@@ -388,19 +457,22 @@ pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (Sta
     let root = state.paths.root_dir.clone();
     let (page_id, delivery_id) = (id.clone(), key.clone());
     let reset = tokio::task::spawn_blocking(move || {
-        update_answer_delivery(&root, &page_id, &delivery_id, |job| {
+        let mut ping = None;
+        let reset = update_answer_delivery(&root, &page_id, &delivery_id, |job| {
             if job.failure.take().is_none() {
                 return false;
             }
             job.attempts = 0;
             job.next_at = 0;
             job.notice_raised = false;
+            ping = job.ping.take();
             true
-        })
+        });
+        reset.map(|job| (job, ping))
     })
     .await;
     match reset {
-        Ok(Ok(Some(_))) => {
+        Ok(Ok((Some(_), ping))) => {
             // A failure can be visible while its worker is still publishing the notice.
             // Wait for that worker to leave before starting this retry and clearing its notice.
             tokio::spawn(async move {
@@ -415,6 +487,13 @@ pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (Sta
                 let _ = tokio::task::spawn_blocking(move || {
                     let (state, event_id) = data;
                     if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+                        if let Some(ping) = ping {
+                            let repo = crate::domain::DomainRepository::new(
+                                &db,
+                                state.metadata.server_id.as_str(),
+                            );
+                            clear_ping(&state, &db, &repo, &ping);
+                        }
                         if db
                             .execute(
                                 "DELETE FROM notification_feed WHERE attentionEventId = ?1",
@@ -434,7 +513,7 @@ pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (Sta
             });
             (StatusCode::OK, json!({"ok": true, "deliveryPending": true}))
         }
-        Ok(Ok(None)) => (
+        Ok(Ok((None, _))) => (
             StatusCode::CONFLICT,
             json!({"ok": false, "error": "These answers are not waiting to be sent again."}),
         ),

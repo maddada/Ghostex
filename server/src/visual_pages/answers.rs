@@ -307,14 +307,18 @@ pub(super) async fn deliver_message(
             "text": message,
             "sendRequestId": send_request_id,
         }});
+        let queue_state = state.clone();
         let queued = crate::session_chat_send_requests::send_once(
             state,
             "/api/queueSessionChatPrompt".to_string(),
             send_request_id,
             &body,
-            |state, endpoint, request_id, body| async move {
+            move |_, endpoint, request_id, body| async move {
                 crate::session_chat_queue_runtime::handle_session_chat_queue_http(
-                    &state, endpoint, request_id, &body,
+                    &queue_state,
+                    endpoint,
+                    request_id,
+                    &body,
                 )
                 .await
             },

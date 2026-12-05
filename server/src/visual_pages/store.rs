@@ -282,12 +282,11 @@ pub(super) fn store_outside_answers(
         "answeredAt": now,
         "answers": answers,
     });
-    let list = record
-        .as_object_mut()
-        .ok_or(StoreAnswersError::NotFound)?
-        .entry("outsideAnswers")
-        .or_insert_with(|| json!([]));
-    let Some(array) = list.as_array() else {
+    let Some(fields) = record.as_object_mut() else {
+        return Err(StoreAnswersError::NotFound);
+    };
+    fields.entry("outsideAnswers").or_insert_with(|| json!([]));
+    let Some(array) = record["outsideAnswers"].as_array() else {
         return Err(StoreAnswersError::NotFound);
     };
     if array.len() >= MAX_OUTSIDE_ANSWER_RECORDS {
