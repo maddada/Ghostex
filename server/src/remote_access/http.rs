@@ -282,7 +282,7 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
-                // A server link to it ends both ways (CDXC:ServerLinks 2026-11-19 in server_links.rs).
+                // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).
                 super::server_links::on_device_removed(&paths, &device.id, link_pin, true);
                 // A revoke never needs approval, so it has no SensitiveAction; the log still says it.
                 crate::audit::record(
@@ -806,6 +806,24 @@ pub(crate) async fn handle_remote_access_http(
                         message: refusal.message,
                     }
                 })
+            })
+            .await
+        }
+        super::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT => {
+            let state = state.clone();
+            let caller = caller.clone();
+            tokio::task::spawn_blocking(move || {
+                super::server_link_back::answer(&state, &caller, &params).map_err(
+                    |(status, message)| RemoteAccessHttpError {
+                        status: StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+                        code: match status {
+                            403 => "forbidden",
+                            404 => "notFound",
+                            _ => "badRequest",
+                        },
+                        message,
+                    },
+                )
             })
             .await
         }

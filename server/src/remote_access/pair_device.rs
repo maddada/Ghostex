@@ -427,8 +427,9 @@ fn approval_action(
                 params.platform, params.device_name
             ),
             format!(
-                "Approve only if that computer shows the same three words: {}. Approving lets it reach this computer through Easy Connect and lets the agents on it start, message and read agents here (a server link), and the two computers keep your synced settings the same (Settings › Sync); it gets no sign-in to this computer. It says it is Ghostex server {}. It stays until you remove it in Settings › Remote.",
+                "Approve only if that computer shows the same three words: {}. Approving lets it reach this computer through Easy Connect and lets the agents on it start, message and read agents here (a server link), and the two computers keep your synced settings the same (Settings › Sync); it gets no sign-in to this computer. {}{}. It stays until you remove it in Settings › Remote.",
                 words.join(" · "),
+                ghostex_gx_protocol::plain_ask::SERVER_LINK_SERVER_ID,
                 params.server_link.as_ref().map(|link| link.server_id.as_str()).unwrap_or_default()
             ),
         ),
@@ -470,7 +471,7 @@ fn approval_action(
             "words": words,
             "overSsh": over_ssh,
             // What the owner approves includes the link and the server id it is pinned to
-            // (CDXC:ServerLinks 2026-11-19 in server_links.rs), so a plain pairing can't become one.
+            // (CDXC:ServerLinks 2026-12-05 in server_links.rs), so a plain pairing can't become one.
             "serverLink": params.server_link.as_ref().map(|link| link.server_id.clone()),
         }))
 }
@@ -548,18 +549,20 @@ pub fn begin_pairing(
             super::server_links::no_owner_refusal(&here, &params.device_name),
         ));
     }
-    // A code made for one server's device key only (CDXC:ServerLinks 2026-11-19 DECISION in
+    // A code made for one server's device key only (CDXC:ServerLinks 2026-12-05 DECISION in
     // pairing_code.rs): spent here by that key; any other key hears what an unknown code hears.
-    match pairing_runtime.take_bound_secret(&secret_hash, &device_key.public_key, now_ms()) {
-        super::pairing_code::BoundSecret::Spent => {}
-        super::pairing_code::BoundSecret::OtherKey => return Err(PairDeviceError::CodeExpired),
-        super::pairing_code::BoundSecret::NotBound => {
-            if !repository.consume_valid_secret(&secret_hash, &now_iso())? {
-                return Err(PairDeviceError::CodeExpired);
+    let spent_bound_code =
+        match pairing_runtime.take_bound_secret(&secret_hash, &device_key.public_key, now_ms()) {
+            super::pairing_code::BoundSecret::Spent => true,
+            super::pairing_code::BoundSecret::OtherKey => return Err(PairDeviceError::CodeExpired),
+            super::pairing_code::BoundSecret::NotBound => {
+                if !repository.consume_valid_secret(&secret_hash, &now_iso())? {
+                    return Err(PairDeviceError::CodeExpired);
+                }
+                pairing_runtime.forget_secret();
+                false
             }
-            pairing_runtime.forget_secret();
-        }
-    }
+        };
     // A phone can't sign in to an Entra ID account with its key, so it hears why before anyone is
     // asked to approve it (CDXC:RemotePairing 2026-11-23 in windows_account.rs). Checked once the
     // code is spent, so it tells nobody without a code what kind of account this is.
@@ -620,6 +623,28 @@ pub fn begin_pairing(
             ghostex_gx_protocol::plain_ask::SERVER_LINK_KNOWN_AS
         ));
     }
+    // The link back of a server link this computer started: it spent the code this computer made
+    // for the device key it pinned for that link, and names that link's server id. Marked in what
+    // the owner approves, so this computer's owner may approve it with the same click as the
+    // link's first card (CDXC:ServerLinks 2026-12-05 DECISION in server_links.rs).
+    let link_back_of = params
+        .server_link
+        .as_ref()
+        .filter(|_| spent_bound_code)
+        .map(|link| link.server_id.clone())
+        .filter(|server_id| {
+            super::server_links::read(paths)
+                .outgoing_for_server(server_id)
+                .is_some_and(|link| {
+                    link.connect_back
+                        && link.peer_device_key.as_deref() == Some(device_key.public_key.as_str())
+                })
+        });
+    if let Some(server_id) = &link_back_of {
+        let mut marked = action.params.clone();
+        marked[super::server_link_back::LINK_BACK_OF] = json!(server_id);
+        action = action.params(marked);
+    }
     let now = now_ms();
     let requester = ApprovalRequester {
         kind: "newDevice".to_string(),
@@ -662,6 +687,11 @@ pub fn begin_pairing(
             state: PendingState::Waiting,
         },
     );
+    // This computer's owner already approved this link back in the click that approved the link's
+    // first card on the other computer (`/api/approveServerLinkBack`).
+    if let Some(server_id) = &link_back_of {
+        super::server_link_back::approve_if_owner_approved(security, &request.id, server_id, now);
+    }
 
     let identity = read_remote_access_identity()?;
     Ok(PairingStarted {
@@ -1067,7 +1097,7 @@ pub fn pairing_status(
         .and_then(|request| request.decided_by.as_deref())
         == Some(Principal::LocalAgent.kind());
     // Whether a server link may come in through this approval: one of the owner's own devices,
-    // whose card worded it as a link (CDXC:ServerLinks 2026-11-19 in server_links.rs).
+    // whose card worded it as a link (CDXC:ServerLinks 2026-12-05 in server_links.rs).
     let here = super::probe_cache::cached_remote_access_identity()
         .map(|identity| identity.computer_name)
         .unwrap_or_else(|_| crate::connected_computers::this_computer_name());

@@ -1,4 +1,4 @@
-//! Server links, the dialing side (GitHub #674; the decision is CDXC:ServerLinks 2026-11-19 in
+//! Server links, the dialing side (GitHub #674; the decision is CDXC:ServerLinks 2026-12-05 in
 //! server_links.rs): this gxserver keeps an Easy Connect tunnel to each computer it linked with,
 //! asks it for its agents' grant every minute (signed with this computer's pairing device key),
 //! registers it as a connected computer, and, after `ghostex computers add` here, asks it to pair

@@ -1331,6 +1331,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // server links (remote_access/server_link_dialer.rs); adding one opens an Easy Connect
         // tunnel from here, so like `/api/pairComputer` only this computer's own clients reach it.
         | crate::remote_access::server_links::SERVER_LINKS_ENDPOINT
+        // CDXC:ServerLinks 2026-12-05 WHY: the owner's app (its owner session) or a paired phone
+        // approves the link back of a server link this computer started; like the pairing routes it
+        // edits who may come in, so only the local listener (the app's tunnel lands there) serves it.
+        | crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT
         | "/api/queryLogs" => full_local(path),
         /*
         CDXC:Feedback 2026-10-04 WHY:

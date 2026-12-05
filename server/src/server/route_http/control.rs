@@ -150,6 +150,7 @@ pub(super) async fn route_control_http(
         | crate::remote_access::COMPUTER_EASY_CONNECT_KEYS_ENDPOINT
         | crate::remote_access::server_links::SERVER_LINK_ENDPOINT
         | crate::remote_access::server_links::SERVER_LINKS_ENDPOINT
+        | crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT
         | crate::remote_access::computer_link_keys::EASY_CONNECT_LINK_KEY_ENDPOINT => {
             handle_remote_access_http(&state, &caller, endpoint.path, request_id, &body_json).await
         }
