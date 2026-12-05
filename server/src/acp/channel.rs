@@ -312,15 +312,27 @@ pub(crate) async fn send(
     } else {
         Duration::from_secs(20)
     };
-    match request(
+    // CDXC:Notifications 2026-12-05 in agents/command_turns.rs: marked before the command goes
+    // out, because its turn can end before the host's answer is read.
+    let marked = crate::agents::command_turns::mark_native_send(paths, target, text, interrupt);
+    let answer = request(
         &target.project_id,
         &target.session_id,
         "send",
         params,
         timeout,
     )
-    .await
-    {
+    .await;
+    let started_no_turn = match &answer {
+        Ok(result) => result.get("midTurn").and_then(Value::as_bool) == Some(true),
+        // The host may have taken it, so its turn may still run.
+        Err(ChannelError::NoAnswer) => false,
+        Err(_) => true,
+    };
+    if marked && started_no_turn {
+        crate::agents::command_turns::unmark_native_send(paths, target);
+    }
+    match answer {
         Ok(result) => Ok(result),
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,

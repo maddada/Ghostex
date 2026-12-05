@@ -12,8 +12,8 @@
 use super::*;
 
 use crate::agents::idle_compaction::{
-    context_tokens, sent_at, turn_mark, turn_mark_expired, IdleClock, IdleCompactAgent,
-    IdleCompactionSettings, IdleTiming, SENT_AT_KEY, TURN_KEY,
+    context_tokens, sent_at, turn_mark, turn_mark_expired, write_turn_mark, IdleClock,
+    IdleCompactAgent, IdleCompactionSettings, IdleTiming, SENT_AT_KEY,
 };
 
 /// How often the pass runs.
@@ -116,32 +116,18 @@ async fn run_sweep(state: &Arc<AppState>) {
 fn set_marks(state: &AppState, target: &Candidate, sent: bool) -> bool {
     let now = crate::domain::now_iso();
     let turn = sent.then(|| turn_mark(&target.session, &now));
-    write_turn_mark(state, &target.project_id, &target.session_id, turn.as_ref());
+    write_turn_mark(
+        &state.paths,
+        &target.project_id,
+        &target.session_id,
+        turn.as_ref(),
+    );
     crate::session_chat_compacting::SessionChatCompactingPublisher::new(state).publish_marker(
         &target.project_id,
         &target.session_id,
         SENT_AT_KEY,
         sent.then_some(now.as_str()),
     )
-}
-
-/// Writes or removes the compaction turn's mark alone, in one statement, so a turn end stored at
-/// the same moment keeps its own change (as `publish_marker` does for the marks it owns).
-fn write_turn_mark(state: &AppState, project_id: &str, session_id: &str, mark: Option<&Value>) {
-    let Ok(db) = open_gxserver_database(&state.paths) else {
-        return;
-    };
-    let path = format!("$.{TURN_KEY}");
-    let _ = match mark {
-        Some(mark) => db.execute(
-            "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, ?3, json(?4)) WHERE projectId = ?1 AND sessionId = ?2",
-            rusqlite::params![project_id, session_id, path, mark.to_string()],
-        ),
-        None => db.execute(
-            "UPDATE sessions SET runtimeSettingsJson = json_remove(runtimeSettingsJson, ?3) WHERE projectId = ?1 AND sessionId = ?2 AND json_type(runtimeSettingsJson, ?3) IS NOT NULL",
-            rusqlite::params![project_id, session_id, path],
-        ),
-    };
 }
 
 fn log_send(state: &AppState, target: &Candidate, error: Option<String>) {
@@ -359,7 +345,7 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Vec<Candidat
             };
             // A compaction turn's mark nothing used: no turn of that send can still end.
             if whole_pass && turn_mark_expired(&session, now_ms) {
-                write_turn_mark(state, &project_id, &session_id, None);
+                write_turn_mark(&state.paths, &project_id, &session_id, None);
             }
             // A chat Ghostex already sent the command to is left alone until its size reads small
             // again, which takes the mark off (CDXC:AgentProviders 2026-11-30 in idle_compaction.rs).

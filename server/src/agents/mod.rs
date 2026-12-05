@@ -8,6 +8,7 @@ pub(crate) mod cli_missing;
 mod codex_daemon;
 pub(crate) mod codex_lean;
 mod codex_profile_roots;
+pub(crate) mod command_turns;
 mod draft_run_location;
 mod draft_switch;
 pub mod drafts;

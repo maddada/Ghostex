@@ -317,6 +317,11 @@ struct ClaudeState {
     last_turn_interrupted: bool,
     turn_interrupt_requested: bool,
     last_turn_stop_error: Option<String>,
+    /// The turn in flight was started by a message that begins with `/`.
+    turn_is_command: bool,
+    /// That command's turn ended without a model reply (CDXC:Notifications 2026-12-05 in
+    /// agents/command_turns.rs).
+    turn_ran_no_model: bool,
     last_auth_error: Option<String>,
     last_error: Option<(Option<String>, String)>,
     compacting: bool,
@@ -394,6 +399,8 @@ impl ClaudeState {
             last_turn_interrupted: false,
             turn_interrupt_requested: false,
             last_turn_stop_error: None,
+            turn_is_command: false,
+            turn_ran_no_model: false,
             last_auth_error: None,
             last_error: None,
             compacting: false,
@@ -562,6 +569,8 @@ impl ClaudeActivityReporter {
                 while rx.try_recv().is_ok() {}
                 let (act, sid, perm, interrupted, stop_error) = {
                     let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                    ep.no_model_turn
+                        .store(s.turn_ran_no_model, Ordering::Relaxed);
                     let front = s
                         .pending_requests
                         .front()
@@ -600,6 +609,8 @@ impl ClaudeActivityReporter {
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             let (act, sid, perm, interrupted, stop_error) = {
                                 let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                                ep.no_model_turn
+                                    .store(s.turn_ran_no_model, Ordering::Relaxed);
                                 let front = s
                                     .pending_requests
                                     .front()
@@ -1697,6 +1708,8 @@ fn spawn_and_init_claude(
                                             s.working = true;
                                             s.last_turn_interrupted = false;
                                             s.turn_interrupt_requested = false;
+                                            s.turn_is_command = false;
+                                            s.turn_ran_no_model = false;
                                             s.last_turn_stop_error = None;
                                             s.last_auth_error = None;
                                             s.last_error = None;
@@ -1795,6 +1808,8 @@ fn spawn_and_init_claude(
                                         end_live_segment!(s);
                                         let flipped = if !s.working && !s.last_turn_interrupted {
                                             s.working = true;
+                                            s.turn_is_command = false;
+                                            s.turn_ran_no_model = false;
                                             s.turn_interrupt_requested = false;
                                             s.last_turn_stop_error = None;
                                             s.last_auth_error = None;
@@ -2100,6 +2115,10 @@ fn spawn_and_init_claude(
                                     if result_interrupted {
                                         s.last_turn_interrupted = true;
                                     }
+                                    // Claude counts no turns for a command it answers itself
+                                    // (`/compact`, `/clear`, `/context`).
+                                    s.turn_ran_no_model = s.turn_is_command
+                                        && msg.get("num_turns").and_then(Value::as_u64) == Some(0);
                                     s.clear_live_turn_output();
                                     (false, s.pending_requests.drain(..).collect(), false)
                                 }
@@ -3366,6 +3385,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     let sid = {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.working = true;
+                        s.turn_is_command = text.trim_start().starts_with('/');
+                        s.turn_ran_no_model = false;
                         s.compacting = false;
                         s.compacting_started_at = None;
                         s.last_turn_interrupted = false;

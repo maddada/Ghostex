@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🩹 Fixes and polish
+
+- **No "finished" notice after `/compact`:** compacting or clearing a chat, or running a Claude Code command that gets no model reply (such as `/context`), no longer marks it as finished with a dot, sound or notification. Real replies notify as before.
+
 ## 12.10.0 - 2026-12-05
 
 **Ghostex 12.10.0 is out.** Import your chats from Claude Code, the Claude desktop app and T3 Code, Usage opens beside your sidebar and adds up cost and tokens for many more agents on the computer and the phone, coordinators show every thread's waits in their own chat, Settings becomes a window you can move with a simpler sidebar, side panels pop out per project, OpenCode gets a default model and effort, chats open at once on their saved copy, and a long round of fixes.
