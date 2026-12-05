@@ -33,6 +33,11 @@ use std::rc::Rc;
 
 /// The panel's width, docked or floating, in unscaled pixels: the Work panel's.
 pub(crate) const PANEL_WIDTH: f32 = super::coordinator_board::BOARD_WIDTH;
+/// How long a jump to a card keeps the card at the panel's top before it may let go
+/// (`scroll_session_details_to_card`).
+const JUMP_SETTLE: std::time::Duration = std::time::Duration::from_millis(1200);
+/// The longest a jump waits for a read that does not arrive.
+const JUMP_LIMIT: std::time::Duration = std::time::Duration::from_secs(8);
 /// The menu-toggle key of the floating panel (menu_toggle.rs, chat_pills.rs).
 pub(super) const SESSION_DETAILS_TRIGGER: &str = "chat-session-details";
 /// The pill-menu id the floating panel is drawn under (chat_pills.rs).
@@ -72,9 +77,10 @@ pub(crate) struct SessionDetailsView {
     pub(super) to_card: Option<&'static str>,
     /// When the panel was first scrolled to `to_card`; it keeps the card at its top from then
     /// while the panel fills in (`scroll_session_details_to_card`).
-    to_card_since: Option<web_time::Instant>,
-    /// Where `to_card` was painted last frame (`cards.rs` measures it).
-    pub(super) to_card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) to_card_since: Option<web_time::Instant>,
+    /// Set where `to_card` is painted (`cards.rs`, `keep_card_at_top`) once the jump may end: the
+    /// card sat at the top, the read had arrived and the panel's folds had settled.
+    pub(super) to_card_done: Rc<Cell<bool>>,
     /// The floating card's scroll.
     pub(super) menu_scroll: ScrollHandle,
     /// How wide the docked column was last drawn, sliding included; 0 while it is not docked.
@@ -205,23 +211,31 @@ impl NativeChatView {
     pub(super) fn stop_session_details_jump(&mut self) {
         self.session_details.to_card = None;
         self.session_details.to_card_since = None;
-        self.session_details.to_card_bounds.set(None);
+        self.session_details.to_card_done.set(false);
     }
 
-    /// Scrolls the panel to the card a ring or a pill asked for, once it is drawn, and keeps it
-    /// at the top while the panel fills in.
+    /// Whether the card a jump keeps at the top may let go once it sits there: the jump is
+    /// `JUMP_SETTLE` old, the panel's read has arrived and none of the panel's folds is moving.
+    pub(super) fn session_details_jump_may_settle(&self) -> bool {
+        self.session_details
+            .to_card_since
+            .is_some_and(|since| since.elapsed() >= JUMP_SETTLE)
+            && self.snapshot["sessionDetails"]["loading"] != true
+            && !self
+                .disclosure_motion
+                .borrow()
+                .running_under(cards::CARD_KEY_PREFIX)
+    }
+
+    /// Scrolls the panel to the card a ring or a pill asked for, once it is drawn; the card keeps
+    /// itself at the top while the panel fills in (`cards.rs`, `keep_card_at_top`).
     ///
     /// CDXC:SessionDetails 2026-12-05 WHY:
-    /// The user clicked the Background pill and the panel opened "without highlighting the part that i care about". The one scroll from the estimated card heights was made on the panel's first frame, before its read arrived, and rows and cards above Background tasks (the Environment card's RAM row, Changes, Related, Connectors, Skills, Memory) appear after it, so the card was pushed down out of view. The first frame still scrolls by the estimate; later frames correct it from where the card was really painted, until the read has arrived and folds have settled (`JUMP_SETTLE`, at most `JUMP_LIMIT`). Scrolling or clicking in the panel ends it.
-    fn scroll_session_details_to_card(&mut self, scale: f32, window: &mut Window) {
-        /// How long a jump keeps its card in place once the panel's read has arrived.
-        const JUMP_SETTLE: std::time::Duration = std::time::Duration::from_millis(1200);
-        /// The longest a jump waits for a read that does not arrive.
-        const JUMP_LIMIT: std::time::Duration = std::time::Duration::from_secs(8);
+    /// The user clicked the Background pill and the panel opened "without highlighting the part that i care about". The one scroll from the estimated card heights was made on the panel's first frame, before its read arrived, and rows and cards above Background tasks (the Environment card's RAM row, Changes, Related, Connectors, Skills, Memory) appear after it, so the card was pushed down out of view. The first frame still scrolls by the estimate; then the card, where it is painted, moves the scroll to put itself at the top and asks for one more frame only while it is not there yet, until the read has arrived and the panel's folds have settled (`JUMP_SETTLE`, at most `JUMP_LIMIT`). Scrolling or clicking in the panel, or closing it, ends it.
+    fn scroll_session_details_to_card(&mut self, scale: f32, cx: &mut Context<Self>) {
         let Some(card) = self.session_details.to_card else {
             return;
         };
-        let now = web_time::Instant::now();
         let Some(since) = self.session_details.to_card_since else {
             let offset = {
                 let mut motions = self.disclosure_motion.borrow_mut();
@@ -235,32 +249,32 @@ impl NativeChatView {
             let point = gpui::point(px(0.0), px(-offset * scale));
             self.session_details.scroll.set_offset(point);
             self.session_details.menu_scroll.set_offset(point);
-            self.session_details.to_card_since = Some(now);
-            self.session_details.to_card_bounds.set(None);
-            window.request_animation_frame();
+            let since = web_time::Instant::now();
+            self.session_details.to_card_since = Some(since);
+            self.session_details.to_card_done.set(false);
+            // The jump may end at these two moments even when nothing else draws the panel.
+            cx.spawn(async move |this, cx| {
+                for wait in [JUMP_SETTLE, JUMP_LIMIT - JUMP_SETTLE] {
+                    cx.background_executor().timer(wait).await;
+                    let active = this
+                        .update(cx, |this, cx| {
+                            let active = this.session_details.to_card_since == Some(since);
+                            if active {
+                                cx.notify();
+                            }
+                            active
+                        })
+                        .unwrap_or(false);
+                    if !active {
+                        break;
+                    }
+                }
+            })
+            .detach();
             return;
         };
-        let handle = if self.session_details.docked {
-            &self.session_details.scroll
-        } else {
-            &self.session_details.menu_scroll
-        };
-        if let Some(bounds) = self.session_details.to_card_bounds.get() {
-            // The card's top sits one card gap under the panel's top edge.
-            let gap = px(cards::CARD_GAP * scale);
-            let delta = bounds.top() - handle.bounds().top() - gap;
-            if delta.abs() > px(0.5) {
-                let offset = handle.offset();
-                handle.set_offset(gpui::point(offset.x, (offset.y - delta).min(px(0.0))));
-            }
-        }
-        let elapsed = now.saturating_duration_since(since);
-        let reading = self.snapshot["sessionDetails"]["loading"] == true;
-        let folding = self.disclosure_motion.borrow().running();
-        if elapsed >= JUMP_LIMIT || (elapsed >= JUMP_SETTLE && !reading && !folding) {
+        if self.session_details.to_card_done.get() || since.elapsed() >= JUMP_LIMIT {
             self.stop_session_details_jump();
-        } else {
-            window.request_animation_frame();
         }
     }
 
@@ -283,6 +297,8 @@ impl NativeChatView {
         let docked = wanted && fits;
         if self.session_details.docked != docked {
             self.session_details.docked = docked;
+            // A jump's card settles again in the other scroll.
+            self.session_details.to_card_done.set(false);
             // The transcript re-wraps at its new width.
             self.list.remeasure();
         }
@@ -371,7 +387,13 @@ impl NativeChatView {
     /// `SessionDetailsChoices::settle`); closed by this view, or because the chat left the
     /// screen, nothing changes.
     pub(super) fn session_details_menu_closed(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.session_details.closing) || self.pane_hidden {
+        // Closed by this view because the panel docked: a jump carries on in the dock.
+        if std::mem::take(&mut self.session_details.closing) {
+            return;
+        }
+        // Otherwise the next open starts fresh: a ring asks for Context, the pill for Background.
+        self.stop_session_details_jump();
+        if self.pane_hidden {
             return;
         }
         if self.session_details.wanted && !self.session_details.docked {
@@ -407,8 +429,8 @@ impl NativeChatView {
         // The cards sit on the popup's menu tone, not on the chat: they take the light washes they
         // take over window glass, since the chat's own solid fill draws them as black slabs.
         let p = p.clone().on_window_glass(true);
+        self.scroll_session_details_to_card(p.scale, cx);
         let body = self.session_details_cards(&p, window, cx);
-        self.scroll_session_details_to_card(p.scale, window);
         Some(
             div()
                 .id("chat-session-details-menu")
@@ -425,7 +447,7 @@ impl NativeChatView {
                         .min_h_0()
                         .overflow_y_scroll()
                         .track_scroll(&self.session_details.menu_scroll)
-                        .on_scroll_wheel(cx.listener(|this, _, _, _| {
+                        .on_scroll(cx.listener(|this, _, _, _| {
                             this.stop_session_details_jump();
                         }))
                         .on_any_mouse_down(cx.listener(|this, _, _, _| {
@@ -456,8 +478,8 @@ impl NativeChatView {
         } else {
             PANEL_WIDTH * s
         };
+        self.scroll_session_details_to_card(s, cx);
         let body = self.session_details_cards(p, window, cx);
-        self.scroll_session_details_to_card(s, window);
         let column = div()
             .id("chat-session-details-dock")
             .role(gpui::Role::Group)
@@ -488,7 +510,7 @@ impl NativeChatView {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.session_details.scroll)
-                            .on_scroll_wheel(cx.listener(|this, _, _, _| {
+                            .on_scroll(cx.listener(|this, _, _, _| {
                                 this.stop_session_details_jump();
                             }))
                             .on_any_mouse_down(cx.listener(|this, _, _, _| {
