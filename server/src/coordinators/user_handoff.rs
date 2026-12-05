@@ -37,9 +37,18 @@ const HANDOFF_PHRASES: &[&str] = &[
     "needs your",
     "need your",
     "needs the user",
+    "needs user",
     "ready for you",
     "up to you",
     "your call",
+    "your pick",
+    "your picks",
+    "your choice",
+    "user pick",
+    "user picks",
+    "user choice",
+    "user to pick",
+    "user to choose",
     "your try",
     "your test",
     "your testing",
@@ -79,9 +88,22 @@ pub(super) fn unquoted(text: &str) -> String {
 }
 
 /// Lowercase words separated by single spaces, with a space at each end so a phrase matches only
-/// whole words. An apostrophe stays inside its word ("user's" is not "user").
+/// whole words. Trailing English possessives (`user's` -> `user`, `users'` -> `users`) are
+/// stripped so `"User's pick on page (Q379)"` still matches `"user pick"`.
 fn words(text: &str) -> String {
     let mut out = String::from(" ");
+    let mut current = String::new();
+    let flush = |current: &mut String, out: &mut String| {
+        let trimmed = current
+            .strip_suffix("'s")
+            .or_else(|| current.strip_suffix('\''))
+            .unwrap_or(current.as_str());
+        if !trimmed.is_empty() {
+            out.push_str(trimmed);
+            out.push(' ');
+        }
+        current.clear();
+    };
     for character in unquoted(text).chars() {
         let character = if character == '\u{2019}' {
             '\''
@@ -89,13 +111,13 @@ fn words(text: &str) -> String {
             character
         };
         if character.is_alphanumeric() || character == '\'' {
-            out.extend(character.to_lowercase());
-        } else if !out.ends_with(' ') {
-            out.push(' ');
+            current.extend(character.to_lowercase());
+        } else if !current.is_empty() {
+            flush(&mut current, &mut out);
         }
     }
-    if !out.ends_with(' ') {
-        out.push(' ');
+    if !current.is_empty() {
+        flush(&mut current, &mut out);
     }
     out
 }

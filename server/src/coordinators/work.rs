@@ -60,6 +60,9 @@ const RECHECK_WAITING_DAYS: i64 = 2;
 /// A Later item with no running thread that the coordinator has not touched for this long is
 /// named in `item list --check` and `status` until it does (`parked_reason`).
 const RECHECK_PARKED_DAYS: i64 = 3;
+/// A Waiting item waiting on a question (`--on Q<n>`) with no answer for this long moves into
+/// Needs you so the user's own request does not stay hidden in Waiting (Card 5).
+const QUESTION_WAIT_ESCALATE_HOURS: i64 = 24;
 /// Where the delivery events are kept (the `metadata` table): `{projectId: {kind: Delivery}}`.
 const DELIVERIES_KEY: &str = "coordinatorDeliveries";
 
@@ -324,14 +327,144 @@ impl WorkAsk {
     }
 }
 
-/// What the item waits on: another item (`W12`), an ask (`Q12`) or something outside, in words.
+/// What the item waits on: another item (`W12`), an ask (`Q12`), an event (`release`, `ota`,
+/// `rebuild`), or a due date (`date` with `until`). Older stored free-text waits still read cleanly.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkWait {
     pub on: String,
-    /// When it is expected (a date or time in the coordinator's words), "" for none.
+    /// When it is expected (`YYYY-MM-DD` or RFC 3339 timestamp), "" for none.
     pub until: String,
     pub since: String,
+    /// Optional repeat interval for recurring chores (`7d`, `14d`, `30d`, `1d`), "" for one-off.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub every: String,
+}
+
+/// Parses a repeat interval (`--every 7d`, `1w`, `daily`, `weekly`, `biweekly`, `monthly`) into
+/// `(days, normalized_label)`.
+pub fn parse_repeat_days(every: &str) -> Option<(i64, String)> {
+    let raw = every.trim().to_ascii_lowercase();
+    let days = match raw.as_str() {
+        "daily" | "day" => 1,
+        "weekly" | "week" => 7,
+        "biweekly" | "fortnightly" => 14,
+        "monthly" | "month" => 30,
+        _ if raw.ends_with('d') => raw.strip_suffix('d')?.parse::<i64>().ok()?,
+        _ if raw.ends_with('w') => raw.strip_suffix('w')?.parse::<i64>().ok()?.checked_mul(7)?,
+        _ if raw.ends_with('m') => raw
+            .strip_suffix('m')?
+            .parse::<i64>()
+            .ok()?
+            .checked_mul(30)?,
+        _ => return None,
+    };
+    (1..=365)
+        .contains(&days)
+        .then(|| (days, format!("{days}d")))
+}
+
+/// Whether `until` is a valid `YYYY-MM-DD` date or RFC 3339 timestamp.
+fn is_valid_until(until: &str) -> bool {
+    let trimmed = until.trim();
+    NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok() || parse_time(trimmed).is_some()
+}
+
+/// Whether `until` is due today (`Some(0)`) or overdue by `d` days (`Some(d)`), or `None` when it
+/// is still in the future or not a parseable date/time.
+fn until_due_days(until: &str, now: DateTime<Utc>) -> Option<i64> {
+    let trimmed = until.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let today = now.with_timezone(&Local).date_naive();
+    if let Some(at) = parse_time(trimmed) {
+        if at > now {
+            return None;
+        }
+        let due_day = at.with_timezone(&Local).date_naive();
+        return Some(today.signed_duration_since(due_day).num_days().max(0));
+    }
+    let day = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").ok()?;
+    let diff = today.signed_duration_since(day).num_days();
+    (diff >= 0).then_some(diff)
+}
+
+/// Builds a targeted refusal when `item wait --on` receives plain text instead of a real target
+/// (work-items review Card 5).
+fn refuse_free_text_wait(name: &str, raw: &str) -> String {
+    let tokens: Vec<&str> = raw
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '.')
+        .filter(|token| !token.is_empty())
+        .collect();
+    if let Some(q) = tokens
+        .iter()
+        .find_map(|token| question_tag(token.trim_matches(['.', '-'])))
+    {
+        return format!(
+            "Do not bury {q} in plain words (\"{raw}\"): wait on the real question with `ghostex coordinator item wait {name} --on {q}` (or ask it with `item ask {name}` if it was not sent yet)."
+        );
+    }
+    if let Some(w) = tokens.iter().find(|token| {
+        let t = token.trim_matches(['.', '-']);
+        is_bare_item_ref(t)
+    }) {
+        let w = w
+            .trim_matches(['.', '-'])
+            .to_ascii_uppercase()
+            .replacen('B', "W", 1);
+        return format!(
+            "Do not bury {w} in plain words (\"{raw}\"): wait on that item directly with `ghostex coordinator item wait {name} --on {w}`."
+        );
+    }
+    if let Some(date) = tokens
+        .iter()
+        .find(|token| NaiveDate::parse_from_str(token.trim_matches('.'), "%Y-%m-%d").is_ok())
+    {
+        let date = date.trim_matches('.');
+        return format!(
+            "Use a due-date wait instead of plain words (\"{raw}\"): `ghostex coordinator item wait {name} --until {date}` (add `--every 7d` for a weekly chore)."
+        );
+    }
+    let lower = raw.to_ascii_lowercase();
+    let has_semver = tokens.iter().any(|token| {
+        let t = token.trim_start_matches(['v', 'V']).trim_end_matches('.');
+        let parts: Vec<&str> = t.split('.').collect();
+        parts.len() >= 2
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    });
+    if lower.contains("rebuild") || lower.contains("rebuilt") {
+        return format!(
+            "Plain-text wait refused (\"{raw}\"): use the typed rebuild event `ghostex coordinator item wait {name} --on rebuild` so it clears automatically on the next rebuild."
+        );
+    }
+    if lower.contains("ota")
+        || lower.contains("phone update")
+        || lower.contains("phone build")
+        || lower.contains("app build")
+        || lower.contains("testflight")
+        || lower.contains("play store")
+        || lower.contains("app store")
+    {
+        return format!(
+            "Plain-text wait refused (\"{raw}\"): use `ghostex coordinator item wait {name} --on ota` (or `--until YYYY-MM-DD` for a specific date) so it can clear."
+        );
+    }
+    if has_semver
+        || lower.contains("release")
+        || lower.contains("ships")
+        || lower.contains("ship ")
+        || lower.ends_with(" ship")
+    {
+        return format!(
+            "Plain-text wait refused (\"{raw}\"): use `ghostex coordinator item wait {name} --on release` so it clears automatically when the next release ships."
+        );
+    }
+    format!(
+        "A wait must name a real target, not plain words (\"{raw}\"): use `--on Q<n>` (a question), `--on W<n>` (another item), `--on release`, `--on ota` (phone update), `--on rebuild`, or a due date (`--until YYYY-MM-DD`, with optional `--every 7d`). Put notes in the optional trailing line, or park it with `ghostex coordinator item edit {name} --status parked`."
+    )
 }
 
 /// A step of the item. A chore (a rebuild, a test run) is kept but never shown (Q2094).
@@ -886,6 +1019,8 @@ pub struct WorkContext<'a> {
     published_tags: HashMap<String, bool>,
     /// The events that happened for the coordinator's project (`item delivered`).
     deliveries: ProjectDeliveries,
+    /// Current clock used for due-date checks and 24h unanswered question escalation.
+    now: DateTime<Utc>,
 }
 
 impl<'a> WorkContext<'a> {
@@ -900,7 +1035,13 @@ impl<'a> WorkContext<'a> {
             chat_tags: HashMap::new(),
             published_tags: HashMap::new(),
             deliveries: ProjectDeliveries::new(),
+            now: Utc::now(),
         }
+    }
+
+    pub fn with_now(mut self, now: DateTime<Utc>) -> Self {
+        self.now = now;
+        self
     }
 
     /// The same, with what the coordinator's chat asked and its project's delivery events.
@@ -1018,6 +1159,9 @@ impl<'a> WorkContext<'a> {
                 out["delivered"] = json!(event.name);
                 out["deliveredAt"] = json!(event.at);
             }
+        } else if wait.on.eq_ignore_ascii_case("date") && !wait.until.is_empty() {
+            out["kind"] = json!("date");
+            out["label"] = json!(format!("due {}", wait.until));
         } else {
             let trimmed = strip_wait_prefix(&wait.on);
             if !trimmed.is_empty() {
@@ -1026,6 +1170,20 @@ impl<'a> WorkContext<'a> {
         }
         if !wait.until.is_empty() {
             out["until"] = json!(wait.until);
+            if let Some(days) = until_due_days(&wait.until, self.now) {
+                out["overdueDays"] = json!(days);
+                out["overdue"] = json!(if days == 0 {
+                    "Due today".to_string()
+                } else {
+                    format!("Overdue {days}d")
+                });
+            }
+        }
+        if !wait.every.is_empty() {
+            out["every"] = json!(wait.every);
+        }
+        if !wait.since.is_empty() {
+            out["since"] = json!(wait.since);
         }
         out
     }
@@ -1146,6 +1304,12 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
     }
     if item.status == "waiting" {
         let waits: Vec<Value> = item.waits.iter().map(|wait| context.wait(wait)).collect();
+        // CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 5):
+        // A wait on a question (`--on Q<n>`) unanswered for 24 hours moves out of Waiting into
+        // Needs you so the user's own request is never buried as the coordinator's wait.
+        if escalated_question_wait(item, &waits, context.now).is_some() {
+            return ("needs", you());
+        }
         match waits.iter().find(|wait| wait["open"] == true) {
             Some(wait) => {
                 let owner = match wait["kind"].as_str() {
@@ -1414,7 +1578,7 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
             "rows": shown_steps.iter().map(|step| json!({ "text": step.text, "done": step.done, "at": step.at })).collect::<Vec<_>>(),
         },
         "asks": item.asks.iter().map(ask_value).collect::<Vec<_>>(),
-        "waits": if status == "waiting" || item.status == "waiting" {
+        "waits": if status != "dropped" && (status == "waiting" || item.status == "waiting") {
             item.waits.iter().map(|wait| context.wait(wait)).collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -1422,9 +1586,15 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         "threads": item.threads.iter().map(|thread| thread_value(thread, context.thread(thread))).collect::<Vec<_>>(),
         "history": item.history.iter().rev().take(history).rev().collect::<Vec<_>>(),
     });
+    if item.status == "waiting" && status == "needs" {
+        let evaluated = out["waits"].as_array().cloned().unwrap_or_default();
+        if let Some(tag) = escalated_question_wait(item, &evaluated, context.now) {
+            out["escalatedAsk"] = json!(tag);
+        }
+    }
     // Every wait it had is over and one was an event that has happened: delivered, for the
-    // coordinator to check and finish (`idle_notice`).
-    if item.status == "waiting" && status != "waiting" {
+    // coordinator to check and finish (`idle_notice`). Never flag dropped items (W90, Card 5).
+    if item.status == "waiting" && status != "waiting" && status != "dropped" {
         let delivered: Vec<String> = item
             .waits
             .iter()
@@ -1438,9 +1608,15 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
             out["delivered"] = json!(delivered.join(", "));
         }
     }
-    if let Some(reason) = recheck_reason(item, status, context, Utc::now()) {
+    if status == "waiting" {
+        if let Some((days, label)) = overdue_wait(item, context.now) {
+            out["overdueDays"] = json!(days);
+            out["overdue"] = json!(label);
+        }
+    }
+    if let Some(reason) = recheck_reason(item, status, context, context.now) {
         out["recheck"] = json!(reason);
-    } else if let Some(reason) = parked_reason(item, status, context, Utc::now()) {
+    } else if let Some(reason) = parked_reason(item, status, context, context.now) {
         out["parked"] = json!(reason);
     }
     if let Some(hint) = quiet_hint(&item.threads, status, context) {
@@ -1509,14 +1685,46 @@ fn checked_at(item: &WorkItem) -> &str {
     }
 }
 
-/// An `--until` that is a date or time still ahead: the wait is expected later, not forgotten.
+/// First open question wait (`--on Q<n>`) that has been unanswered for at least
+/// `QUESTION_WAIT_ESCALATE_HOURS` (24h).
+fn escalated_question_wait(
+    item: &WorkItem,
+    evaluated: &[Value],
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let threshold = chrono::Duration::hours(QUESTION_WAIT_ESCALATE_HOURS);
+    item.waits
+        .iter()
+        .zip(evaluated.iter())
+        .find_map(|(raw, value)| {
+            if value["open"] != true || value["kind"] != "ask" {
+                return None;
+            }
+            let since = parse_time(&raw.since)?;
+            (now.signed_duration_since(since) >= threshold).then(|| raw.on.clone())
+        })
+}
+
+/// The most overdue `--until` date among `item.waits`, if due today (`0`) or past due (`>= 1`).
+fn overdue_wait(item: &WorkItem, now: DateTime<Utc>) -> Option<(i64, String)> {
+    item.waits
+        .iter()
+        .filter_map(|wait| {
+            let days = until_due_days(&wait.until, now)?;
+            let label = if days == 0 {
+                format!("Due today ({})", wait.until)
+            } else {
+                format!("Overdue {days}d (was due {})", wait.until)
+            };
+            Some((days, label))
+        })
+        .max_by_key(|(days, _)| *days)
+}
+
+/// An `--until` that is a date or time strictly ahead of today/now: the wait is expected later,
+/// not forgotten. Today counts as due (`until_due_days == Some(0)`), never ahead.
 fn until_ahead(until: &str, now: DateTime<Utc>) -> bool {
-    let until = until.trim();
-    if let Some(at) = parse_time(until) {
-        return at > now;
-    }
-    NaiveDate::parse_from_str(until, "%Y-%m-%d")
-        .is_ok_and(|day| day >= now.with_timezone(&Local).date_naive())
+    is_valid_until(until) && until_due_days(until, now).is_none()
 }
 
 /// What the coordinator is told, and the user is not, about an In progress item whose thread is
@@ -1556,6 +1764,9 @@ fn recheck_reason(
     let checked = parse_time(checked_at(item))?;
     match status {
         "waiting" => {
+            if let Some((_, label)) = overdue_wait(item, now) {
+                return Some(label);
+            }
             let days = now.signed_duration_since(checked).num_days();
             if days < RECHECK_WAITING_DAYS
                 || item.waits.iter().any(|wait| until_ahead(&wait.until, now))
@@ -1735,6 +1946,7 @@ pub fn work_value(
     coordinator: Option<&SessionKey>,
 ) -> Value {
     let context = WorkContext::new(threads, items)
+        .with_now(now)
         .with_idle_floor(idle_floor)
         .with_coordinator(coordinator);
     let today = now.with_timezone(&Local).date_naive();
@@ -1803,7 +2015,7 @@ pub fn idle_notice(work: &Value) -> Option<String> {
     let mut parts = Vec::new();
     let delivered: Vec<String> = rows
         .iter()
-        .filter(|item| !text(item, "delivered").is_empty())
+        .filter(|item| item["status"] != "dropped" && !text(item, "delivered").is_empty())
         .map(|item| format!("{} ({})", named(item), text(item, "delivered")))
         .collect();
     if !delivered.is_empty() {
@@ -1866,7 +2078,13 @@ pub struct WorkProblem {
 /// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
 /// `status` and the automatic `<ghostex-system>` note use, and the commands that settle one
 /// (`W<n>` stands for its item).
-pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 7] = [
+pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 8] = [
+    (
+        "overdue",
+        "Due today or overdue",
+        "overdue",
+        "Run it and finish (`item done W<n> \"<line>\"` re-arms repeating chores), or push the date (`item wait W<n> --until YYYY-MM-DD`).",
+    ),
     (
         "page",
         "Published Live page not pasted in chat (added to Needs you automatically)",
@@ -1946,12 +2164,20 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
         } else if status == "moving" && item["owner"]["kind"] == "coordinator" {
             add("mine", "");
         }
-        let recheck = item
-            .get("recheck")
+        let overdue = item
+            .get("overdue")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if !recheck.is_empty() {
-            add("recheck", recheck);
+        if !overdue.is_empty() {
+            add("overdue", overdue);
+        } else {
+            let recheck = item
+                .get("recheck")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !recheck.is_empty() {
+                add("recheck", recheck);
+            }
         }
         let parked = item
             .get("parked")
@@ -2469,7 +2695,8 @@ pub fn handle_work_request(
             item.now = line.clone();
             item.status = "moving".to_string();
             item.finished_at = None;
-            item.waits.clear();
+            // Drop one-off waits; keep any repeating-chore template so `item done` still re-arms it.
+            item.waits.retain(|wait| !wait.every.is_empty());
             attach_threads(&mut item, param_threads(params), &now);
             item.record("now", line, &now);
         }
@@ -2618,8 +2845,33 @@ pub fn handle_work_request(
         }
         "wait" => {
             let on = param_list(params, "on");
-            if on.is_empty() {
-                return Err(bad("Say what it waits on: --on W12, --on Q12, --on release, --on ota, --on rebuild or --on \"words\"."));
+            let mut until = param_text(params, "until").unwrap_or_default();
+            let every_raw = param_text(params, "every").unwrap_or_default();
+            let (repeat_days, every) = if every_raw.is_empty() {
+                (None, String::new())
+            } else {
+                let (days, norm) = parse_repeat_days(&every_raw).ok_or_else(|| {
+                    bad(format!(
+                        "Invalid repeat interval \"{every_raw}\". Use e.g. 7d, 1w, 14d, 30d, daily, weekly or monthly."
+                    ))
+                })?;
+                (Some(days), norm)
+            };
+            if until.is_empty() {
+                if let Some(days) = repeat_days {
+                    until = (Local::now().date_naive() + chrono::Duration::days(days))
+                        .format("%Y-%m-%d")
+                        .to_string();
+                }
+            } else if !is_valid_until(&until) {
+                return Err(bad(format!(
+                    "Use a real date for --until (got \"{until}\"): YYYY-MM-DD (such as 2026-12-12) or an RFC 3339 timestamp."
+                )));
+            }
+            if on.is_empty() && until.is_empty() {
+                return Err(bad(
+                    "Say what it waits on: --on W12, --on Q12, --on release, --on ota, --on rebuild, or a due date (--until YYYY-MM-DD [--every 7d]).",
+                ));
             }
             if let Some(refusal) = super::user_handoff::wait_refusal(
                 &name,
@@ -2628,20 +2880,24 @@ pub fn handle_work_request(
             ) {
                 return Err(bad(refusal));
             }
-            let until = param_text(params, "until").unwrap_or_default();
             let others = list_work_items(db, key)?;
             let root = crate::paths::get_gxserver_paths(None).root_dir;
             let published_tags =
                 crate::session_chat_open_questions::published_page_tags(&root, db, key);
             let mut wait_warnings: Vec<String> = Vec::new();
+            let mut parsed_waits: Vec<WorkWait> = Vec::new();
+            if on.is_empty() {
+                parsed_waits.push(WorkWait {
+                    on: "date".to_string(),
+                    until: until.clone(),
+                    since: now.clone(),
+                    every: every.clone(),
+                });
+            }
             for wait in &on {
-                if item_number_of(wait) == Some(item.number) {
-                    return Err(bad(format!("{name} cannot wait on itself.")));
-                }
-                // CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 2):
-                // Refuse `--on Q<n>` when the question was never sent to the user (no open ask,
-                // to-do, chat form/page, or active published page) or is already settled.
                 if let Some(tag) = question_tag(wait) {
+                    // CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 2):
+                    // Refuse `--on Q<n>` when the question was never sent to the user or is settled.
                     let ask_match = others
                         .iter()
                         .filter(|other| other.dropped_at.is_none())
@@ -2686,26 +2942,83 @@ pub fn handle_work_request(
                             "{tag} has not been sent to the user (no open ask, to-do, chat form/page, or active Live page has {tag}). Ask it with `ghostex coordinator item ask {name}` or publish the page with `ghostex show` first."
                         )));
                     }
+                    parsed_waits.push(WorkWait {
+                        on: tag,
+                        until: until.clone(),
+                        since: now.clone(),
+                        every: every.clone(),
+                    });
+                } else if is_bare_item_ref(wait) {
+                    let target_num = item_number_of(wait)
+                        .ok_or_else(|| bad(format!("{wait} is not a valid work item reference.")))?;
+                    if target_num == item.number {
+                        return Err(bad(format!("{name} cannot wait on itself.")));
+                    }
+                    let target = others
+                        .iter()
+                        .find(|other| other.number == target_num)
+                        .ok_or_else(|| {
+                            bad(format!(
+                                "W{target_num} does not exist, so {name} cannot wait on it."
+                            ))
+                        })?;
+                    if target.finished_at.is_some() || target.status == "finished" {
+                        return Err(bad(format!(
+                            "W{target_num} is already finished, so {name} cannot wait on it."
+                        )));
+                    }
+                    if target.dropped_at.is_some() {
+                        return Err(bad(format!(
+                            "W{target_num} was dropped, so {name} cannot wait on it."
+                        )));
+                    }
+                    parsed_waits.push(WorkWait {
+                        on: format!("W{target_num}"),
+                        until: until.clone(),
+                        since: now.clone(),
+                        every: every.clone(),
+                    });
+                } else if let Some(kind) = wait_event(wait) {
+                    parsed_waits.push(WorkWait {
+                        on: kind.to_string(),
+                        until: until.clone(),
+                        since: now.clone(),
+                        every: every.clone(),
+                    });
+                } else if wait.trim().eq_ignore_ascii_case("date") {
+                    if until.is_empty() {
+                        return Err(bad(
+                            "`--on date` requires `--until YYYY-MM-DD` (or `--every 7d`).",
+                        ));
+                    }
+                    parsed_waits.push(WorkWait {
+                        on: "date".to_string(),
+                        until: until.clone(),
+                        since: now.clone(),
+                        every: every.clone(),
+                    });
+                } else if is_valid_until(wait) {
+                    parsed_waits.push(WorkWait {
+                        on: "date".to_string(),
+                        until: wait.trim().to_string(),
+                        since: now.clone(),
+                        every: every.clone(),
+                    });
+                } else {
+                    // CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 5):
+                    // Plain-text waits never clear ("after 12.9.0 ships"). Refuse them with the
+                    // matching typed form.
+                    return Err(bad(refuse_free_text_wait(&name, wait)));
                 }
             }
-            item.waits = on
-                .iter()
-                .map(|on| WorkWait {
-                    on: question_tag(on)
-                        .or_else(|| item_number_of(on).filter(|_| on.trim().len() < 12).map(|number| format!("W{number}")))
-                        .or_else(|| wait_event(on).map(str::to_string))
-                        .unwrap_or_else(|| on.clone()),
-                    until: until.clone(),
-                    since: now.clone(),
-                })
-                .collect();
+            item.waits = parsed_waits;
             item.status = "waiting".to_string();
             item.finished_at = None;
             if let Some(line) = param_text(params, "text") {
                 item.now = line;
             }
             // Named as the user reads them: another item by its title, an ask as "your answer",
-            // known events in plain words, never a bare W-ID.
+            // known events or dates in plain words, never a bare W-ID.
             let words = item
                 .waits
                 .iter()
@@ -2714,6 +3027,12 @@ pub fn handle_work_request(
                         wait_event_words(kind).to_string()
                     } else if question_tag(&wait.on).is_some() {
                         "your answer".to_string()
+                    } else if wait.on == "date" && !wait.until.is_empty() {
+                        if wait.every.is_empty() {
+                            format!("due {}", wait.until)
+                        } else {
+                            format!("due {} (every {})", wait.until, wait.every)
+                        }
                     } else if is_bare_item_ref(&wait.on) {
                         item_number_of(&wait.on)
                             .and_then(|number| others.iter().find(|other| other.number == number))
@@ -2738,6 +3057,52 @@ pub fn handle_work_request(
             if let Some(line) = param_text(params, "text") {
                 item.now = line;
             }
+            let final_done = params.get("final").and_then(Value::as_bool) == Some(true);
+            let repeating = if final_done {
+                None
+            } else {
+                item.waits.iter().find_map(|wait| {
+                    parse_repeat_days(&wait.every).map(|(days, norm)| (days, norm, wait.clone()))
+                })
+            };
+            if let Some((days, norm, template)) = repeating {
+                let today = Local::now().date_naive();
+                let old_due = NaiveDate::parse_from_str(template.until.trim(), "%Y-%m-%d")
+                    .or_else(|_| {
+                        parse_time(&template.until)
+                            .map(|at| at.with_timezone(&Local).date_naive())
+                            .ok_or(())
+                    })
+                    .unwrap_or(today);
+                let next_due = (old_due.max(today) + chrono::Duration::days(days))
+                    .format("%Y-%m-%d")
+                    .to_string();
+                let words = item.now.clone();
+                item.record("done", words, &now);
+                item.status = "waiting".to_string();
+                item.finished_at = None;
+                item.waits = vec![WorkWait {
+                    on: if template.on.is_empty() {
+                        "date".to_string()
+                    } else {
+                        template.on
+                    },
+                    until: next_due.clone(),
+                    since: now.clone(),
+                    every: norm.clone(),
+                }];
+                item.record(
+                    "wait",
+                    format!("Next occurrence due {next_due} (every {norm})"),
+                    &now,
+                );
+                write_work_item(db, key, &item)?;
+                prune(db, key)?;
+                let mut out = answer(&item, threads, db, key);
+                out["rearmedUntil"] = json!(next_due);
+                out["every"] = json!(norm);
+                return Ok((out, true));
+            }
             item.status = "finished".to_string();
             item.finished_at = Some(now.clone());
             item.waits.clear();
@@ -2747,6 +3112,11 @@ pub fn handle_work_request(
         }
         "drop" => {
             item.dropped_at = Some(now.clone());
+            // Clear waits so a dropped item never resurfaces as "delivered" (W90, Card 5).
+            item.waits.clear();
+            if item.status == "waiting" {
+                item.status = "later".to_string();
+            }
             withdraw_open_asks(&mut item, &now);
             item.record("drop", "", &now);
         }

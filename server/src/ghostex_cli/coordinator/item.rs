@@ -116,6 +116,7 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         ("title", "title"),
         ("status", "status"),
         ("until", "until"),
+        ("every", "every"),
         ("steps", "steps"),
         ("tag", "tag"),
         ("detail", "detail"),
@@ -329,17 +330,25 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                 }
                 "wait" => {
                     let on = repeated(args, "on");
-                    if on.is_empty() {
+                    let has_date = params.contains_key("until") || params.contains_key("every");
+                    if on.is_empty() && !has_date {
                         return Err(usage_error(
-                            "wait needs --on W12 (an item), --on Q12 (a question), --on release, --on ota or --on rebuild (an event Ghostex follows) or --on \"words\" (something outside).",
+                            "wait needs --on W12 (an item), --on Q12 (a question), --on release, --on ota, --on rebuild, or a due date (--until YYYY-MM-DD [--every 7d]).",
                         ));
                     }
-                    params.insert("on".into(), json!(on));
+                    if !on.is_empty() {
+                        params.insert("on".into(), json!(on));
+                    }
                     if let Some(line) = line {
                         params.insert("text".into(), json!(line));
                     }
                 }
                 "done" => {
+                    let final_done = switch(parsed, "final", &mut words);
+                    if final_done {
+                        params.insert("final".into(), json!(true));
+                    }
+                    let line = words.get(1).cloned().or(line);
                     if let Some(line) = line {
                         params.insert("text".into(), json!(line));
                     }
@@ -414,6 +423,13 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             println!("  {}", one_line(&item));
         }
         "settle" => println!("{name}: ask settled. {}", one_line(&item)),
+        "done" if !agents::text(&item, "rearmedUntil").is_empty() => {
+            println!(
+                "{name} occurrence done; next due {} (every {}). Pass --final to end the repeat.",
+                agents::text(&item, "rearmedUntil"),
+                agents::text(&item, "every")
+            );
+        }
         "drop" => {
             println!("{name} dropped. ghostex work item restore {name} brings it back.")
         }
@@ -585,8 +601,10 @@ fn print_item(item: &Value, full: bool) {
     }
     for wait in item["waits"].as_array().into_iter().flatten() {
         let until = agents::text(wait, "until");
+        let every = agents::text(wait, "every");
+        let overdue = agents::text(wait, "overdue");
         println!(
-            "      waits on {}{}{}",
+            "      waits on {}{}{}{}{}",
             match agents::text(wait, "kind") {
                 "item" | "ask"
                     if !agents::text(wait, "label").starts_with(agents::text(wait, "on")) =>
@@ -597,10 +615,20 @@ fn print_item(item: &Value, full: bool) {
                     ),
                 _ => agents::text(wait, "label").to_string(),
             },
-            if until.is_empty() {
+            if until.is_empty() || agents::text(wait, "kind") == "date" {
                 String::new()
             } else {
                 format!(" (until {until})")
+            },
+            if every.is_empty() {
+                String::new()
+            } else {
+                format!(" [every {every}]")
+            },
+            if overdue.is_empty() {
+                String::new()
+            } else {
+                format!(" [{overdue}]")
             },
             if wait["open"] == true {
                 String::new()
@@ -617,6 +645,14 @@ fn print_item(item: &Value, full: bool) {
     let delivered = agents::text(item, "delivered");
     if !delivered.is_empty() {
         println!("      delivered ({delivered}): check it shipped and finish it");
+    }
+    let escalated = agents::text(item, "escalatedAsk");
+    if !escalated.is_empty() {
+        println!("      escalated to Needs you: {escalated} unanswered for over 24 hours");
+    }
+    let overdue = agents::text(item, "overdue");
+    if !overdue.is_empty() {
+        println!("      overdue: {overdue}");
     }
     let recheck = agents::text(item, "recheck");
     if !recheck.is_empty() {

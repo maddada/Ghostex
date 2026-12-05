@@ -5692,7 +5692,12 @@ version of the Projects features in Cursor and Claude Code.
   reusing a question tag that is already open or settled on another page, form,
   ask or to-do is refused (republishing the same unanswered file still works),
   and `item wait --on Q<n>` refuses questions that were never sent or are already
-  settled.
+  settled. Every wait must name a real target (`Q<n>`, `W<n>`, `release`, `ota`,
+  `rebuild`, or a due date with `--until YYYY-MM-DD`); plain-text waits such as
+  `"after 12.9.0"` are refused. Question waits unanswered for 24 hours move to
+  Needs you automatically, due dates fire on the day, `--every 7d` repeats
+  weekly chores when marked done (`--final` stops the repeat), and dropped items
+  clear their waits so they never come back as delivered.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
