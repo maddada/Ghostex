@@ -33,8 +33,13 @@
 - **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update` there, and only switches an older build to the unified channel.
 - **A put-aside Live page shows only in its own chat:** a page you put aside left its pill above the chat box of a chat in another project too; now its pill shows only in the chat the page came from.
 - **Text for a chat no longer lands in another project's chat:** a chat's starting text, or Files view notes sent to an agent, could end up in a chat of another project if you switched projects at that moment; now it only goes to its own chat.
+- **Reference in chat reaches a side chat:** using Reference in chat on a Live page opened from a chat in the side panel now puts the reference in that side chat's box, instead of leaving it waiting for the same chat to open in a tab.
 - **Live page answers send without the wait:** Ghostex saves your answers right away and keeps trying in the background. If the answers still cannot reach the chat, Ghostex tells you why and lets you send the saved answers again.
 - **Autopilot no longer blocks a connector message for its wording:** sending a Discord, Slack, email, issue or doc message that happens to mention "login", "billing" or "checkout", or quotes a command like `git push origin main` or `gh pr merge`, is no longer declined as a sign-in, payment, push or merge. Actual sign-in, connection setup, payment, push, merge and release actions still follow your hard limits, and public posting still follows your Post publicly switch.
+- **Autopilot no longer treats git or GitHub commands quoted in a connector message as hard limits:** mentioning `git push origin main`, `gh pr merge` or similar commands inside a Discord, Slack, email, issue or doc message no longer triggers the push, merge or release hard limits. Actions that actually merge, push or release still follow your hard-limit switches.
+- **Autopilot no longer treats mentioning Discord or Slack in an issue or doc as a public post:** writing words like "discord", "slack", "twitter" or "webhook" inside an issue or document body no longer triggers the Post publicly hard limit. Posting through Discord, Slack, email or X tools still follows your Post publicly switch.
+
+### 🧰 For contributors
 
 ## 12.10.1 - 2026-12-05
 

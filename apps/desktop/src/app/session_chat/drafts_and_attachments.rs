@@ -897,6 +897,8 @@ impl GhostexGpuiApp {
     /// The view's own `composer_ready` decides, not `session_chat_composer_ready_sessions`: a
     /// prewarmed view reports ready before its session is in Chat, so that set could miss a
     /// composer the user was typing in, and every comment was held until the next click.
+    /// `session_id` may be a side chat's (a Live page opened from one names it), whose view lives
+    /// beside the Agents tabs' (`native_chat_view_for_shell_session`).
     pub(crate) fn append_to_session_chat_composer(
         &mut self,
         session_id: TerminalSessionId,
@@ -904,10 +906,8 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let view = self
-            .native_chat_views
-            .get(&session_id)
-            .filter(|view| view.read(cx).composer_ready)
-            .cloned();
+            .native_chat_view_for_shell_session(session_id)
+            .filter(|view| view.read(cx).composer_ready);
         match view {
             Some(view) => view.update(cx, |view, cx| view.append_prompt(content, cx)),
             None => self.hold_for_session_chat_composer(session_id, content),
@@ -932,10 +932,8 @@ impl GhostexGpuiApp {
             return;
         };
         let Some(view) = self
-            .native_chat_views
-            .get(&session_id)
+            .native_chat_view_for_shell_session(session_id)
             .filter(|view| view.read(cx).composer_ready)
-            .cloned()
         else {
             return;
         };
