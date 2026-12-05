@@ -409,9 +409,14 @@ WORK ITEMS
   item), Q12 (an open ask, to-do, chat form/page question, or active published
   Live page; tags never sent or already settled are refused), release (the next
   release of this project), ota (the next phone update), rebuild (the next
-  rebuild or update of Ghostex on this computer) or words for something
-  outside (never the user: that is an ask), with --until for when it's
-  expected; repeat --on for each thing. ghostex show refuses pages whose
+  rebuild or update of Ghostex on this computer), or a due date (--until
+  YYYY-MM-DD, with optional --every 7d|1w|14d|30d|daily|weekly|monthly for
+  repeating chores); plain free-text waits like "after 12.9.0" are refused.
+  repeat --on for each thing. A question wait unanswered for 24 hours moves to
+  Needs you. Due dates fire on the day (listed first in item list --check), and
+  item done re-arms a repeating chore to its next due date (pass --final to stop
+  repeating). Dropped items clear their waits and never return as delivered.
+  ghostex show refuses pages whose
   question tags collide with another ask, to-do, or open/settled page or form
   (republishing the same unanswered file keeps working), and puts any unpasted
   published page into Needs you automatically.

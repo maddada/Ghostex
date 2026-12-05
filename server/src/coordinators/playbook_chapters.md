@@ -200,9 +200,12 @@ what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has ever
   out, or add `--chore`.
 - `item ask W<n> "<title>" --detail "…"`: only for what truly needs the user; `--holds` when the work
   stops until they act.
-- `item wait W<n> --on <W<m> | Q<n> | release | ota | rebuild | "something outside">`: clears itself;
-  words never do. After a release or phone update, `item delivered release v<x>` (or `ota`) brings
-  back the items it delivered: check each and finish it.
+- `item wait W<n> --on <W<m> | Q<n> | release | ota | rebuild>` (or `--until YYYY-MM-DD [--every 7d]`):
+  every wait must name a real target; plain words like `"after 12.9.0"` are refused. A question
+  unanswered for 24 hours moves the item to Needs you. Due dates fire on the day (first in
+  `item list --check`); `--every 7d` (or `daily`, `weekly`, `14d`, `monthly`) re-arms automatically
+  when `item done` runs (`--final` ends the repeat). After a release or phone update,
+  `item delivered release v<x>` (or `ota`) brings back the items it delivered: check each and finish it.
 - `item done W<n> "<the one line worth keeping>"`: its open asks stay under Needs you until answered
   or withdrawn. Asking on a finished item moves it back to Needs you.
 - `item drop W<n>` for abandoned work (withdraws its asks); `item edit W<n> --status parked` for work
