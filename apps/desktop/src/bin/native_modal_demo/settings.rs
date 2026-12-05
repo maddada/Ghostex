@@ -320,6 +320,21 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.defer(move |cx| reply(Ok(result), cx));
                     return;
                 }
+                if matches!(
+                    path.as_str(),
+                    "/api/readSettingsSync" | "/api/setSettingsSyncPrimary"
+                ) && std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV").is_some()
+                {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { forward_local(&path, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
                 if path == "/api/boosts" && host_state == "page-boosts" {
                     let result = forward_local_boosts(&params);
                     cx.defer(move |cx| reply(result, cx));
@@ -927,6 +942,32 @@ thread_local! {
     /// overrides; `…-overrides…`: overrides written).
     static ORCHESTRATOR_PLAYBOOK: std::cell::RefCell<Option<(String, bool)>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// Forwards `path` to the throwaway test gxserver `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV` names (a
+/// `cargo xtask test-server` env.sh), so Settings › Sync shows that server's computers and primary.
+fn forward_local(path: &str, params: &Value) -> Result<Value, String> {
+    let env_file = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV").unwrap_or_default();
+    let body = json!({ "protocolVersion": 1, "params": params }).to_string();
+    let output = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#". "$1" && exec curl -s -X POST -H "Authorization: Bearer $(cat "$GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")" -H 'content-type: application/json' -H 'x-gxserver-protocol-version: 1' --data-binary "$2" "$GHOSTEX_GXSERVER_BASE_URL$3""#)
+        .arg("sh")
+        .arg(&env_file)
+        .arg(&body)
+        .arg(path)
+        .output()
+        .map_err(|error| error.to_string())?;
+    let answer: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|_| String::from_utf8_lossy(&output.stderr).trim().to_string())?;
+    if answer["ok"] == true {
+        Ok(answer["result"].clone())
+    } else {
+        Err(answer["message"]
+            .as_str()
+            .unwrap_or("The test gxserver refused the request.")
+            .to_string())
+    }
 }
 
 /// Forwards `/api/boosts` to the throwaway test gxserver `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV`

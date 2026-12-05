@@ -816,6 +816,10 @@ impl SettingsStore {
             cx.notify();
             return;
         }
+        if kind == "settingsSyncChanged" {
+            let store = cx.entity();
+            super::fields::primary_line::refresh_followed_settings(&store, cx);
+        }
         self.apply_host_answer(&kind, &payload, cx);
         self.host_payloads.insert(kind.clone(), payload);
         cx.emit(SettingsStoreEvent::HostPayload(kind));
@@ -1685,5 +1689,7 @@ pub(crate) fn new_settings_store(
     );
     // The rail lists Settings > Collab only while Collab is installed.
     refresh_collab_component(&store, cx);
+    // The rows' "From <primary>" line (fields/primary_line.rs).
+    super::fields::primary_line::refresh_followed_settings(&store, cx);
     store
 }

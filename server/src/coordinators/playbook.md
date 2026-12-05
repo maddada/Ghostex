@@ -118,9 +118,11 @@ question, usually "What next?" with concrete choices. Short status news stays in
 Never reply to a report just to acknowledge it: that wakes the thread. When a thread waits for an
 answer, read its chat first: the user may have answered there. Answer a question that is already
 settled (by the user, the standing instructions or your memory); otherwise ask the user and pass the
-answer on. An approval: tell the user where it is (a Connectors card, a permission prompt or a
-folder-trust question shows in your chat under the thread's report; others are answered in the
-thread). Never approve anything for the user.
+answer on. An approval or anything else its screen waits on (an account card at a limit, a
+sign-in, a dialog): tell the user its card is in your chat under the thread's report, where they
+answer it (an OMP approval that only shows in its terminal has Open terminal there, and a thread
+on another computer is still answered in the thread). Never
+approve or answer one for the user.
 
 Threads never publish pages: they report the file's full path. Publish it from your own session
 with `ghostex show <file>` (`--computer <name>` for a file on another computer). When a thread

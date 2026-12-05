@@ -398,7 +398,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/undoSettingsSyncChange"
         | "/api/removeSettingsSyncComputer"
         | "/api/restoreSettingsSyncComputer"
-        | "/api/deleteSyncedProjectGroup" => remote_allowed(path),
+        | "/api/deleteSyncedProjectGroup"
+        | "/api/setSettingsSyncPrimary" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
@@ -867,6 +868,15 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         daemon already owns; a session it does not know is rejected.
         */
         | "/api/associateBoardSession"
+        /*
+        CDXC:ProjectBoard 2026-12-05 WHY:
+        Remote-allowed like startBoardWork beside them: a board or a phone showing another
+        computer's project reads and saves that project's Start work default there, and sends a
+        bead to that computer's main coordinator. projectId and beadId are opaque selectors, target
+        is one of two words, and the message to the coordinator is built by this gxserver from bd.
+        */
+        | "/api/boardStartWorkTarget"
+        | "/api/sendBoardWorkToCoordinator"
         | "/api/previewRepositoryClone"
         | "/api/startRepositoryClone"
         | "/api/readRepositoryCloneJob"

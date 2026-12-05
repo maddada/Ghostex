@@ -1757,6 +1757,37 @@ impl NativeChatView {
                 cx,
             );
         }
+        // CDXC:Coordinators 2026-12-05 DECISION:
+        // User (Q479): the Needs you row of a thread that waits on an approval or anything else
+        // its card relays answers in the coordinator's chat instead of opening the thread: the
+        // relayed card's own buttons take "Open approval"'s place, as on the Work panel's Needs
+        // you card (coordinator_board.rs `board_dock_card`).
+        if text(row, "kind") == "threadWait" {
+            let relayed = Some(text(&row["open"], "sessionId"))
+                .filter(|session| !session.is_empty())
+                .and_then(|session| self.relayed_card_for_thread(&session));
+            if let Some(relayed) = relayed {
+                let buttons = self.board_relay_buttons(
+                    &relayed,
+                    super::coordinator_board::CHIP_SIZE,
+                    true,
+                    p,
+                    cx,
+                );
+                return self.dock_row_look(
+                    row,
+                    DockRowLook {
+                        wrap: true,
+                        focused,
+                        quiet,
+                        buttons: Some(buttons),
+                        ..DockRowLook::default()
+                    },
+                    p,
+                    cx,
+                );
+            }
+        }
         self.dock_row_look(
             row,
             DockRowLook {

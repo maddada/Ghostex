@@ -365,7 +365,7 @@ pub fn handle_with_ids(
         }
 
         ActionKind::AnswerRelayedApproval => {
-            crate::extras::relayed_approvals::answer(state, action, next_request_id())
+            crate::extras::relayed_approvals::answer(state, action, context, next_request_id())
                 .into_iter()
                 .collect()
         }

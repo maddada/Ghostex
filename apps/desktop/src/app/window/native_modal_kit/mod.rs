@@ -13,6 +13,7 @@
 pub(crate) mod app_scrollbar;
 pub(crate) mod controls;
 pub(crate) mod legacy;
+pub(crate) mod notice_card;
 pub(crate) mod palette;
 pub(crate) mod path_link;
 pub(crate) mod popover_host;
@@ -26,6 +27,7 @@ pub(crate) mod words;
 pub(crate) use app_scrollbar::*;
 pub(crate) use controls::*;
 pub(crate) use legacy::*;
+pub(crate) use notice_card::*;
 pub(crate) use palette::*;
 pub(crate) use path_link::*;
 pub(crate) use popover_host::*;

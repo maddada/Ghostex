@@ -13,9 +13,26 @@ impl GpuiTitlebarReadingPanel {
             .overflow_hidden()
             .child(self.render_resources_header(snapshot, cx))
             .when(snapshot.session_inventory_error.is_some(), |this| {
-                this.child(div().p(px(10.0)).text_size(px(12.0)).child(
-                    "Session ownership could not be loaded from gxserver. Some terminal rows are unavailable; reopen Resources to retry."
-                ))
+                this.child(
+                    div().flex_shrink_0().p(px(10.0)).pb_0().child(
+                        super::native_modal_kit::NoticeCard::new(
+                            "ghostex-gpui-titlebar-resources-inventory-error",
+                            "titlebar/alert-circle.svg",
+                            "Some terminals couldn't load",
+                        )
+                        .body("Ghostex couldn't tell which agent owns some terminals.")
+                        .action(super::native_modal_kit::NoticeAction::primary(
+                            "Try again",
+                            super::native_modal_kit::bind_press(
+                                cx,
+                                |this: &mut Self, _window, cx| {
+                                    this.reload_resources_snapshot(cx);
+                                },
+                            ),
+                        ))
+                        .render(&resource_notice_colors()),
+                    ),
+                )
             })
             .child(
                 div()
@@ -152,6 +169,21 @@ impl GpuiTitlebarReadingPanel {
                     ),
             )
             .into_any_element()
+    }
+
+    /// Samples the processes again and asks gxserver again which agent owns each terminal, as
+    /// opening Resources does.
+    fn reload_resources_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+        let Ok(next) = self
+            .main_app
+            .update(cx, |app, cx| app.gpui_native_resources_snapshot(cx))
+        else {
+            return;
+        };
+        if let GpuiTitlebarReadingPanelState::Resources { snapshot, .. } = &mut self.state {
+            *snapshot = next;
+        }
+        cx.notify();
     }
 
     fn copy_clean_ram_prompt(&mut self, cx: &mut gpui::Context<Self>) {

@@ -94,6 +94,8 @@ pub struct PanelsState {
     pub threads_all_request: Option<(u64, String)>,
     /// The `openCoordinatorThread` in flight for a clicked thread row; a newer click replaces it.
     pub threads_open_request: Option<u64>,
+    /// Whether that click opens the thread on its terminal (a relayed card's Open terminal).
+    pub threads_open_terminal: bool,
     /// The side chat call in flight (`extras::side_chats`): Bring back or Delete, and the side
     /// chat it names.
     pub side_chat_request: Option<(u64, crate::extras::side_chats::SideChatCall)>,
@@ -181,6 +183,7 @@ impl Default for PanelsState {
             threads_all: None,
             threads_all_request: None,
             threads_open_request: None,
+            threads_open_terminal: false,
             side_chat_request: None,
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),

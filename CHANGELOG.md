@@ -8,6 +8,8 @@
 - **Limits is easier to read:** each account is a card that shows how much is left of its closest limit as a big number, with the accounts closest to a limit first. Bars now shrink as you use them, a limit with 15% or less left turns warm, an account whose limits couldn't be read has Try again, and Cursor, Copilot and Antigravity show their own logos. The days list and computer choice are hidden while Limits is open.
 - **Cost and Tokens on the phone:** a usage pane now has Limits, Cost and Tokens at the top. Cost and Tokens show the same numbers as Usage on your computer, for all your paired computers together; drag on the chart to read a day, and tap a model to see its details or set its price. A computer with an older Ghostex asks to be updated before its cost and tokens count.
 - **Usage counts Antigravity too:** Cost and Tokens show Antigravity's cost and tokens next to Claude and Codex, on the computer and the phone, read from the files Antigravity keeps on each computer.
+- **Switching a Native chat to another account works in one click:** the switch no longer fails with "The new account isn't ready yet" while the agent is already busy on the new account.
+- **The "running low" card goes away as soon as a coordinator moves to another account,** or updates when one of its threads still uses the old one.
 
 ### 💬 Chat
 
@@ -15,16 +17,24 @@
 
 ### 🧭 Coordinators
 
+- **Answer every thread's wait from the coordinator's chat:** a thread at a usage limit, signed out, asking a question on its screen or stuck on a screen Ghostex can't read now shows its card in the coordinator's chat too, with Use another account, Wait, Stop, Sign in again or the screen's own choices, and your answer goes to the thread. The Needs you row above the chat box shows the card's buttons in place of Open approval, an OMP approval that only shows in its terminal gets Open terminal, and the red Approvals pill is now called Needs you. The same on the phone.
 - **Settings > Coordinators:** pick the agent, model and effort threads use for large, focused and simple work, what happens when usage runs low, and which computers threads run on, once for every coordinator. A new coordinator skips the setup questions, and the page shows which coordinators missed a rules change, with Tell it to re-read.
+- **Beads can go to the coordinator:** in a project with a coordinator, a card's start button reads Send to coordinator or Start new session, and its arrow picks the other way, which becomes that project's default on the computer, the web page and the phone. The coordinator gets the bead and links the session it starts to the card, which then moves to In Progress. A project with no coordinator keeps a plain Start new session button.
 - **Recent remembers a whole day of answers:** the drawer under Needs you keeps everything you answered in the last 24 hours, with the same icon each item had while it waited, in green. It shows the newest five, See all answers opens the rest with a search, and clicking an answer shows it again, read only: the question, its details and what you picked or typed. On the computer and the phone.
 
 ### 🗂️ Chat list and projects
 
 - **Session order in the Project sidebar:** order a project's sessions by recent activity, alphabetically, by when they were created, or by hand (drag them, including sessions on your other computers), in Settings > Sidebar & Sessions or the sidebar's Sort & Filter menu. The phone's project list follows the same order, thanks to @roypadina.
+- **Change Session order from the phone:** the phone's Settings > Sidebar & Sessions and its Sort & Filter menu have the same four orders, and a pick there changes it on your computers. A computer with an older Ghostex asks to be updated first.
+
+### 🔄 Sync
+
+- **Pick a primary computer for your settings:** in Settings > Sync, Use settings from picks one computer whose settings your other computers and phones use, for everything that syncs. The pick holds everywhere, settings that follow it show "From" and its name, a change made on another computer changes it on the primary too, and while it is offline the others keep what they got. Settings that belong to one computer, like the glass picture and zoom, stay on each computer.
 
 ### 🩹 Fixes and polish
 
 - **Scrollbars can stay on screen:** Settings > Interface > Window & Layout > Scrollbars picks System, Always or While scrolling. System, the default, keeps them up when your computer asks for always-visible scrollbars (Windows' Always show scrollbars, macOS's Show scroll bars: Always, GNOME with overlay scrolling off). Scrollbars are now a thin line that widens when the pointer comes near, in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals, thanks to @netclectic.
+- **Notices are cards now, with the button that fixes them:** about 30 places on the computer that said "this is off", "nothing here" or "couldn't load" in one grey line now show a small card with a title and a button such as Turn on Sharing, Switch to Advanced, Try again or Update that computer.
 - **A coordinator's row shows only its own dot:** its threads no longer show status dots in the sidebar, and computer tabs, Spaces and folded headers stop counting them. When a thread needs your approval, the coordinator's thread count turns red as before; when it waits on you for something else, such as a sign-in, the coordinator's row gets a red dot. The same on the phone.
 - **`ghostex settings open --tab autopilot` opens the Autopilot page:** it was missing from the pages the command accepts.
 - **`ghostex settings open --tab` opens Updates, Sync, Boosts, Sharing and Dictation too:** `updates`, `sync`, `boosts`, `sharing` and `dictation` were missing from the pages the command accepts.

@@ -51,6 +51,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 eprintln!("refresh copies");
                 return;
             }
+            NewCoordinatorModalCommand::OpenAgentsSettings => {
+                eprintln!("open Settings > Agents");
+            }
             NewCoordinatorModalCommand::SavePlaybook {
                 group_id,
                 change,
