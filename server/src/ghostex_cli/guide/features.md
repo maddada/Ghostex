@@ -1243,6 +1243,22 @@ its agent stops. The session you have open, and a working session with an
 unanswered question (pink), stay in Sessions. Pinned, draft, parked and snoozed
 sessions keep their own sections (`groupWorkingSessions`).
 
+**Session order** in the Project sidebar (More menu > Sort & Filter, and
+Settings > Sidebar while the Project sidebar is selected, `projectSessionOrder`)
+sets how the Working and Sessions sections are sorted. Recent activity, the
+default, moves a session up when it needs you, starts working or you send it a
+message. For a list that stays put, pick Alphabetical (by title) or Created
+(newest first): a session then keeps its place when it works, finishes or you
+open it. Manual never moves a session on its own: drag a session (one on
+another computer too) to where you want it, and a new session appears at the
+top until you move it. With Group working sessions on, a session still moves
+between Working and Sessions when it starts or stops working; the order within
+each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions are not
+affected. The phone's project list follows the same order, and you can change
+it from the phone too (its Settings > Sidebar & Sessions, or Sort & Filter in
+its Ghostex menu), which changes it on your computers. A computer with an older
+Ghostex keeps recent activity, and the phone says to update it.
+
 **Hide projects without sessions** (same two places, off by default,
 `sidebarHideProjectsWithoutSessions`) leaves projects with no session in any state
 out of the Project sidebar. The open project always stays, and a Show all projects
@@ -3583,6 +3599,8 @@ Tool call lines (Settings > Extensions > Experimental, off by default; on the ph
 A call that is still running shows a light sweeping across its words in every look: the tool rows and Tool call lines.
 
 **Steps only you can do (Needs you to-dos).** When an agent hits a step only you can do (a sudo command, a tap on your phone, a sign-in, a check by eye), it puts it in the list above the chat box as a to-do, on its own, without being asked. The to-do says what to do; a command to run shows under it as a chip, and clicking (or tapping) the chip copies it (Copy command is also in the row's ⋯ menu, or its long-press menu on the phone). Press Done when you've done it, pick one of its answers if the agent offered some (such as Works or Something's off), or press Reply to say something else; the agent gets "Q61: Done" (or your words) as a message, after its current turn if it is working. Dismiss in the row's menu takes it away. A to-do stays until you answer it or the agent sees it done itself, even if you clear the chat, and it turns the session's sidebar dot pink and alerts you like an open question does (Settings > Notifications decides). In a coordinator's worker, the to-do goes to the coordinator's Needs you list instead, and your answer still reaches the worker. Agents use `ghostex needs-you add "<what to do>" [--command "…"]`, `ghostex needs-you list`, `ghostex needs-you done Q<n>` and `ghostex needs-you drop Q<n>`.
+
+**What you answered (Recent).** Under the list above the chat box, the Recent drawer keeps everything you answered in the last 24 hours: questions, to-dos, Live pages, forms and approvals, each with the icon it had while it waited, in green (a denied approval stays red). It shows the newest five; See all answers opens the whole day with a search. Click one to see it again, read only: a question or to-do shows its details, its choices with your pick marked and what you typed, a Live page opens with your picks and notes, and a form opens with your answers. Nothing there can be changed or sent again; Show in chat takes you to where it was asked. The phone has the same drawer.
 
 Chat look (Settings > Chat > Power User Flags) has four opt-in settings for a quieter, Slack or Claude Code style chat. With all four at Default the chat looks as it always has. Message layout set to Left aligned starts every message at the same left edge instead of putting yours on the right. Your messages set to Band puts yours on a soft full-width strip and also left-aligns them. Chat box matches transcript width makes the chat box as wide as the transcript when Transcript width is set to a percentage (computer only). Message spacing set to Compact puts messages closer together and keeps a small row under each message for its time and ⋯ menu; on the phone that row shows the time. On a tablet (an iPad, or an Android tablet) the phone's transcript uses the full width by default; with Custom Transcript Width on (Settings > Advanced on the phone), its percentage applies instead, and phones keep the standard column. The phone follows the computer's choices for all but the chat box width, and picks up a changed look the next time a chat opens or catches up after a lost connection (`chatMessageLayout`, `chatUserMessageStyle`, `chatComposerMatchesTranscriptWidth`, `chatMessageSpacing`).
 
@@ -7746,7 +7764,7 @@ agents, a connection from either side is enough.
   order), project groups, Project or Unified sidebar, Computers,
   Merge copies of the same repository, Worktree sessions, the Spaces switch, Show Ghostex AI on all Spaces, Hide projects
   without sessions, Group working sessions, session parking, Pinned order, the
-  Unified sidebar's Moving section, Session order, Group by project, Group
+  Project sidebar's Session order, the Unified sidebar's Moving section, Session order, Group by project, Group
   sessions by tags and project order, and your Session Tags (the tags you made
   and the tag list's order, including where the status entries stand). A change
   shows on your other computers within a minute, without a restart. A project
@@ -7793,6 +7811,21 @@ agents, a connection from either side is enough.
   never connect to each other still match (phone Settings > Sync > Carry
   settings between computers, on by default); a computer's Settings > Sync
   lists the phone, and Remove stops it there. Sign-ins and secrets never sync.
+  To have one computer decide, pick it under Settings > Sync > Primary
+  computer > Use settings from (No primary by default). The pick holds for
+  all your computers and phones, and you can make it on any computer. The Sync
+  switches then become the primary's on every computer (the section reads
+  What follows <name>), the primary's settings replace the others' for what is
+  on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows "From <name>" in Settings on the
+  other computers and on the phone (phone Settings > Sync shows the primary).
+  Changing such a setting on another computer changes it on the primary too.
+  While the primary is offline the others keep the settings they got from it
+  and can still change them; when it is back, a setting it changed in the
+  meantime wins. Settings that belong to one computer (the glass picture or
+  video, interface scale and zoom, keyboard shortcuts on another system) and
+  sign-ins stay on each computer, and a computer or phone with an older
+  Ghostex follows the primary through the switches it has on. With No primary,
+  sync works as described above.
   Settings:
   `syncSpaces` (Sidebar organization, on by default), `syncAppearance`, `syncAgentDefaults`,
   `syncSoundsAndNotifications`, `syncKeybindings`, `syncCoordinator`,

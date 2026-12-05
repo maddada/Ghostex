@@ -355,10 +355,12 @@ pub(crate) fn lay_out_group_rows(
     let ordered = order_rows_for_display(
         &rows,
         settings.sort_mode,
+        settings.project_session_order,
         settings.pinned_session_order,
         settings.enable_session_parking,
         settings.group_working_sessions,
         &held,
+        crate::keys::parse_workspace_subgroup_id(storage_id).is_none(),
         now_ms,
     );
     let sessions: Vec<SessionView> = ordered

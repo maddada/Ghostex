@@ -502,6 +502,13 @@ impl UsageWindowRoot {
             self.accounts = app.read(cx).titlebar_accounts.clone();
         }
     }
+
+    /// Limits' empty card: Settings > Accounts, where an account is added.
+    pub(crate) fn open_accounts_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.app.update(cx, |app, cx| {
+            app.open_gpui_settings_accounts_page(Some(window), cx);
+        });
+    }
 }
 
 impl gpui::Focusable for UsageWindowRoot {

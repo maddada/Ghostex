@@ -30,11 +30,33 @@ impl UsageWindowRoot {
             .cloned()
             .collect();
         if accounts.is_empty() {
+            use crate::app::window::native_modal_kit::{
+                NoticeAction, NoticeCard, NoticeColors, bind_press,
+            };
+            let colors = NoticeColors::new(
+                crate::app::helpers::chrome_uses_light_appearance(),
+                p.card.into(),
+                p.line.into(),
+                p.ink.into(),
+                p.muted.into(),
+            );
             return div()
-                .mt(px(18.0))
-                .text_size(px(12.5))
-                .text_color(p.muted)
-                .child("No account reports its limits. Add your accounts in Settings > Accounts.")
+                .mt(px(14.0))
+                .child(
+                    NoticeCard::new(
+                        "usage-no-limits",
+                        "titlebar/info-circle.svg",
+                        "No limits to show",
+                    )
+                    .body("None of your accounts reports its limits yet.")
+                    .action(NoticeAction::primary(
+                        "Add an account",
+                        bind_press(cx, |this: &mut Self, window, cx| {
+                            this.open_accounts_settings(window, cx);
+                        }),
+                    ))
+                    .render(&colors),
+                )
                 .into_any_element();
         }
         let now = chrono::Utc::now().timestamp_millis();

@@ -27,6 +27,7 @@ use crate::app::consts::{
     WORKAREA_HEADER_EDGE_PADDING,
 };
 use crate::app::helpers::titlebar_svg_icon;
+use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, NoticeColors, bind_press};
 // Every Files sidebar tooltip is the sidebar's bubble (CDXC:Tooltips 2026-10-25 DECISION in
 // project_search_view.rs).
 use crate::app::native_sidebar::link_chips::{sidebar_style_card_tooltip, sidebar_style_tooltip};
@@ -905,48 +906,35 @@ impl GhostexGpuiApp {
                 )
             })
             .when_some(load_error, |this, reason| {
-                let hover = p.control_hover;
                 this.child(
                     div()
-                        .flex()
-                        .flex_col()
                         .flex_none()
-                        .gap(px(6.0))
-                        .px(px(12.0))
-                        .py(px(8.0))
-                        .text_size(px(11.0))
-                        .text_color(p.subtle)
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        // A press on the card is not a press on the list behind it.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
-                            div()
-                                .text_color(p.muted)
-                                .font_weight(FontWeight::MEDIUM)
-                                .child("Couldn't load the files"),
-                        )
-                        .when(!reason.trim().is_empty(), |this| this.child(reason))
-                        .child(
-                            div()
-                                .id("native-docs-tree-retry")
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .self_start()
-                                .h(px(24.0))
-                                .px(px(10.0))
-                                .mt(px(2.0))
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(p.border_strong)
-                                .cursor_pointer()
-                                .text_color(p.text)
-                                .hover(move |style| style.bg(hover))
-                                .child("Retry")
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            NoticeCard::new(
+                                "native-docs-tree-load-error",
+                                "titlebar/alert-circle.svg",
+                                "Couldn't load the files",
+                            )
+                            .detail(Some(reason))
+                            .action(NoticeAction::primary(
+                                "Try again",
+                                bind_press(cx, |this: &mut Self, _window, cx| {
                                     this.native_docs.load_state = Some(DocsLoadState::Loading);
                                     this.native_docs_refresh(cx);
                                     this.native_docs_notify(cx);
-                                })),
+                                }),
+                            ))
+                            .render(&NoticeColors::new(
+                                p.light,
+                                p.row_surface.into(),
+                                p.border.into(),
+                                p.text.into(),
+                                p.muted.into(),
+                            )),
                         ),
                 )
             })

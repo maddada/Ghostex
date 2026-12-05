@@ -17,9 +17,20 @@
 
 - **Answer every thread's wait from the coordinator's chat:** a thread at a usage limit, signed out, asking a question on its screen or stuck on a screen Ghostex can't read now shows its card in the coordinator's chat too, with Use another account, Wait, Stop, Sign in again or the screen's own choices, and your answer goes to the thread. The Needs you row above the chat box shows the card's buttons in place of Open approval, an OMP approval that only shows in its terminal gets Open terminal, and the red Approvals pill is now called Needs you. The same on the phone.
 - **Settings > Coordinators:** pick the agent, model and effort threads use for large, focused and simple work, what happens when usage runs low, and which computers threads run on, once for every coordinator. A new coordinator skips the setup questions, and the page shows which coordinators missed a rules change, with Tell it to re-read.
+- **Recent remembers a whole day of answers:** the drawer under Needs you keeps everything you answered in the last 24 hours, with the same icon each item had while it waited, in green. It shows the newest five, See all answers opens the rest with a search, and clicking an answer shows it again, read only: the question, its details and what you picked or typed. On the computer and the phone.
+
+### 🗂️ Chat list and projects
+
+- **Session order in the Project sidebar:** order a project's sessions by recent activity, alphabetically, by when they were created, or by hand (drag them, including sessions on your other computers), in Settings > Sidebar & Sessions or the sidebar's Sort & Filter menu. The phone's project list follows the same order, thanks to @roypadina.
+- **Change Session order from the phone:** the phone's Settings > Sidebar & Sessions and its Sort & Filter menu have the same four orders, and a pick there changes it on your computers. A computer with an older Ghostex asks to be updated first.
+
+### 🔄 Sync
+
+- **Pick a primary computer for your settings:** in Settings > Sync, Use settings from picks one computer whose settings your other computers and phones use, for everything that syncs. The pick holds everywhere, settings that follow it show "From" and its name, a change made on another computer changes it on the primary too, and while it is offline the others keep what they got. Settings that belong to one computer, like the glass picture and zoom, stay on each computer.
 
 ### 🩹 Fixes and polish
 
+- **Notices are cards now, with the button that fixes them:** about 30 places on the computer that said "this is off", "nothing here" or "couldn't load" in one grey line now show a small card with a title and a button such as Turn on Sharing, Switch to Advanced, Try again or Update that computer.
 - **A coordinator's row shows only its own dot:** its threads no longer show status dots in the sidebar, and computer tabs, Spaces and folded headers stop counting them. When a thread needs your approval, the coordinator's thread count turns red as before; when it waits on you for something else, such as a sign-in, the coordinator's row gets a red dot. The same on the phone.
 - **`ghostex settings open --tab autopilot` opens the Autopilot page:** it was missing from the pages the command accepts.
 - **`ghostex settings open --tab` opens Updates, Sync, Boosts, Sharing and Dictation too:** `updates`, `sync`, `boosts`, `sharing` and `dictation` were missing from the pages the command accepts.
@@ -31,6 +42,7 @@
 - **Typing into a chat that sat idle no longer loses the first letters:** the chat box keeps every key, and the agent starts again when you send.
 - **Windows: hovering the hidden sidebar no longer leaves a stuck grey panel:** clicking something in the sidebar that floats out from the left edge used to leave an empty grey panel on screen until you restarted Ghostex. It now goes away as it should.
 - **Ghostex no longer closes on some chat messages:** a message with a code block left open inside a list, a dash-underlined heading followed by `---` lines, or (when read aloud) a `---` at the very top could close the app a few seconds after opening (GitHub #1161). These now show normally, and a message the Markdown reader still can't handle shows as plain text instead of closing Ghostex.
+- **Chats start with Atuin's pty-proxy turned on,** in zsh and fish, instead of staying on "starting". If an agent still never comes up within a minute, the chat now says it didn't start, with Try again and Terminal view.
 - **Live pages always show your artwork or wallpaper behind them:** a page that colours itself no longer covers the top of its window and leaves the artwork below. Colours stay on its cards and panels, and the page check tells agents.
 - **Escape skips the intro video when Ghostex first starts,** thanks to @TheOrcDev.
 - **Moving a Session Tag moves only that tag, and the others keep their places,** on the computer and the phone, thanks to @cagatay-io.

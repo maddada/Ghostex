@@ -319,7 +319,7 @@ impl GhostexGpuiApp {
                         }
                     }
                     AgentsTerminalBodyPresentation::MissingSessionPlaceholder => {
-                        this.child(self.render_terminal_missing_session_placeholder(session_id))
+                        this.child(self.render_terminal_missing_session_placeholder(pane_id, session_id, cx))
                     }
                     AgentsTerminalBodyPresentation::EmptyWorkspacePlaceholder => this,
                     AgentsTerminalBodyPresentation::MountSlot

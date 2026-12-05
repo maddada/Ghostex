@@ -34,6 +34,18 @@ pub(crate) struct SidebarAppearance {
 }
 
 impl SidebarAppearance {
+    /// A notice card in the sidebar: the star card's fill (`github_star.rs`) and hairline, with
+    /// the sidebar's text and muted inks.
+    pub(crate) fn notice_colors(&self) -> crate::app::window::native_modal_kit::NoticeColors {
+        crate::app::window::native_modal_kit::NoticeColors::new(
+            self.light,
+            super::github_star::card_fill(self).into(),
+            self.foreground.opacity(0.12).into(),
+            self.foreground.into(),
+            self.muted.into(),
+        )
+    }
+
     /// CDXC:Sidebar 2026-09-30 DECISION:
     /// User: the sidebar text and the chat's main text must be the same size. The sidebar scales only by its own zoom on top of GPUI's window scale, like the chat, and no longer shrinks to Chromium's display scale on Linux (that 2026-09-18 workaround made it smaller than the chat whenever GPUI's scale and Chromium's differed); Linux window scale is fixed once for every surface in `linux_x11_scale::pin_gpui_x11_scale_factor`.
     pub(crate) fn from_hud(hud: &Value, window: &Window) -> Self {

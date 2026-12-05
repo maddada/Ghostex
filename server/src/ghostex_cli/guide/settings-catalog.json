@@ -912,6 +912,36 @@
       "agentWritable": true
     },
     {
+      "key": "projectSessionOrder",
+      "title": "Session order (Project sidebar)",
+      "subtitle": "Order the Project sidebar's Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Project sidebar is selected.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "enum",
+      "default": "recent",
+      "options": [
+        {
+          "label": "Recent activity",
+          "value": "recent"
+        },
+        {
+          "label": "Alphabetical",
+          "value": "alphabetical"
+        },
+        {
+          "label": "Created (newest first)",
+          "value": "created"
+        },
+        {
+          "label": "Manual (drag to rearrange)",
+          "value": "manual"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "sidebarVisibilityMemory",
       "title": "Remember sidebar per view",
       "subtitle": "Off: hiding the sidebar hides it everywhere. On: Agents and the wide views (Browser, VS Code, Files and other side views) each keep their own open or hidden sidebar; the Commands pane follows the same split.",
@@ -14988,6 +15018,17 @@
       "sectionTitle": "Power User Flags",
       "type": "ui",
       "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "syncPrimaryComputer",
+      "title": "Use settings from",
+      "subtitle": "Pick one of your computers as the primary: your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them. A followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No primary by default.",
+      "tab": "sync",
+      "tabTitle": "Sync",
+      "section": "syncPrimary",
+      "sectionTitle": "Primary computer",
+      "type": "ui",
       "agentWritable": false
     },
     {

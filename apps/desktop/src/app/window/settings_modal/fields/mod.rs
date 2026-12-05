@@ -24,6 +24,7 @@ pub(crate) mod long_value;
 pub(crate) mod media;
 pub(crate) mod nested_glass;
 pub(crate) mod notice;
+pub(crate) mod primary_line;
 pub(crate) mod qr;
 pub(crate) mod reorder;
 pub(crate) mod row;

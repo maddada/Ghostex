@@ -1317,7 +1317,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             state,
             todo_turns,
             now_ms,
-            SETTLED_KEPT_MS,
+            super::recent_answers::RECENT_KEPT_MS,
             show_in_chat,
         ));
     }
@@ -1337,7 +1337,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 // Q4684 A: recently answered asks populate the "Handled" drawer.
                 if ask["withdrawn"] != true {
                     if let Some(at) = at_ms(text(ask, "settledAt")) {
-                        if now_ms - at <= SETTLED_KEPT_MS {
+                        if now_ms - at <= super::recent_answers::RECENT_KEPT_MS {
                             let key = format!(
                                 "answered:work-ask:{}:{}",
                                 text(item, "ref"),
@@ -1360,9 +1360,19 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                             let mut row = json!({
                                 "key": key,
                                 "kind": "answered",
+                                // An item ask is drawn as a question while it waits (`row_mark`).
+                                "askKind": "question",
                                 "title": text(ask, "text"),
+                                "titleRuns": crate::questions::form_links::word_runs(text(ask, "text")),
                                 "outcome": outcome,
                                 "age": crate::transcript::message_time::age_label(now_ms, at),
+                                "at": at,
+                                "body": crate::transcript::native_markdown::ask_markdown(text(ask, "detail")),
+                                "readOnly": super::recent_answers::read_only(
+                                    &super::recent_answers::labels_of(&ask["answers"]),
+                                    text(ask, "answered"),
+                                ),
+                                "tag": text(ask, "tag"),
                             });
                             row["showInChat"] = show_in_chat(turns, at, &key);
                             answered_rows.push((at, row));
@@ -1488,7 +1498,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let Some(at) = asker.at else {
             continue;
         };
-        if now_ms - at > SETTLED_KEPT_MS {
+        if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
             continue;
         }
         let title = if asker.title.is_empty() {
@@ -1502,14 +1512,34 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         } else {
             json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
         };
+        // The icon its open row had: a page, a form, or a one-click question (`row_mark`).
+        let page = matches!(
+            asker.kind,
+            crate::transcript::open_questions::AskerKind::Page
+        );
+        let ask_kind = if page {
+            "page"
+        } else if !asker.message_id.is_empty()
+            && one_click(state, &asker.message_id, &asker.id).is_some()
+        {
+            "question"
+        } else {
+            "form"
+        };
         answered_rows.push((
             at,
             json!({
                 "key": key,
                 "kind": "answered",
+                "askKind": ask_kind,
                 "title": title,
                 "outcome": "",
                 "age": crate::transcript::message_time::age_label(now_ms, at),
+                "at": at,
+                // Its read-only view is itself: a page opens locked with the reader's picks and
+                // notes (server/src/visual_pages/serve.rs), a form in the Resources modal, read
+                // only once answered (questions/resource_modal.rs).
+                "open": open_resource(state, asker),
                 "showInChat": show,
             }),
         ));
@@ -1593,13 +1623,20 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let Some(at) = at_ms(text(card, "settledAt")) else {
             continue;
         };
-        if now_ms - at > SETTLED_KEPT_MS {
+        if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
             continue;
         }
         let key = format!("answered:approval:{card_key}");
         let answer = text(card, "answer").trim();
         let denied = crate::extras::relayed_approvals::tone_of(answer, false) == "deny";
-        let (_, title, _, code, _, _) = crate::extras::relayed_approvals::body(card);
+        let (header, title, source, code, _, _) = crate::extras::relayed_approvals::body(card);
+        // Its read-only view: what was asked (who asked, where) and the command, as plain
+        // text, never Markdown (a command's own backticks would close a code block).
+        let asked = [header.trim(), source.trim()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         let first_code = code
             .lines()
             .map(str::trim)
@@ -1625,10 +1662,19 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let mut row = json!({
             "key": key,
             "kind": "answered",
+            "askKind": "approval",
             "status": if denied { "denied" } else { "approved" },
             "title": title,
             "outcome": outcome,
             "age": crate::transcript::message_time::age_label(now_ms, at),
+            "at": at,
+            "readOnly": {
+                "choices": [],
+                "said": "",
+                "answer": answer,
+                "asked": asked,
+                "command": code.trim(),
+            },
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
         answered_rows.push((at, row));
@@ -1689,13 +1735,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // Soonest back first.
     snoozed_rows.sort_by_key(|(back, _)| *back);
     let snoozed_rows: Vec<Value> = snoozed_rows.into_iter().map(|(_, row)| row).collect();
-    // Newest answered first, deduplicated, capped at 12.
+    // Newest answered first, deduplicated: the last 24 hours (`recent_answers`).
     answered_rows.sort_by(|left, right| right.0.cmp(&left.0));
     let mut seen_answered = std::collections::BTreeSet::new();
     let answered_entries: Vec<(i64, Value)> = answered_rows
         .into_iter()
         .filter(|(_, row)| seen_answered.insert(text(row, "key").to_string()))
-        .take(12)
+        .take(super::recent_answers::RECENT_MAX)
         .collect();
     // Combined Recent drawer: finished work items + recently handled asks/approvals/to-dos, newest first.
     let mut recent_entries: Vec<(i64, Value)> = done_entries
@@ -1704,9 +1750,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .chain(answered_entries.iter().cloned())
         .collect();
     recent_entries.sort_by(|left, right| right.0.cmp(&left.0));
-    let recent_rows: Vec<Value> = recent_entries.into_iter().map(|(_, row)| row).collect();
+    let recent_rows: Vec<Value> =
+        super::recent_answers::trim(recent_entries.into_iter().map(|(_, row)| row).collect());
     let done_rows: Vec<Value> = done_entries.into_iter().map(|(_, row)| row).collect();
-    let answered_rows: Vec<Value> = answered_entries.into_iter().map(|(_, row)| row).collect();
     // The last Seen, Not needed or Clear Inbox press while it can be undone: each renderer shows
     // one small toast per `id` at the bottom of the window, for the time left, with Undo.
     let undo_toast = state
@@ -1740,7 +1786,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // Clear Inbox, in the Inbox header's ⋯ menu: every row that asks nothing in the main list
     // (pages that only wait to be seen, bundled ones included, and plain to-dos with only Done)
     // marked Seen and Not needed at once, with the same Undo toast. Rows with questions stay. The
-    // Recent drawer clears itself (answered rows after `SETTLED_KEPT_MS`, finished work after the
+    // Recent drawer clears itself (answered rows after `recent_answers::RECENT_KEPT_MS`, finished work after the
     // next turn) and has no archive of its own.
     //
     // CDXC:Coordinators 2026-11-25 DECISION:
@@ -1800,9 +1846,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "clearInbox": clear_inbox,
         "undoToast": undo_toast,
         "recent": recent_rows,
+        // How many of `recent` the drawer shows; "See all answers" opens the rest in the history
+        // window (`recent_answers`).
+        "recentShown": super::recent_answers::RECENT_SHOWN,
         "done": done_rows,
         "snoozed": snoozed_rows,
-        "answered": answered_rows,
+        // Every renderer reads `recent` (the answered rows were its copy, read only when `recent`
+        // was missing); left empty so a day of answers is not carried twice.
+        "answered": [],
     })
 }
 

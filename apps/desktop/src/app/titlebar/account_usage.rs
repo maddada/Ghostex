@@ -775,6 +775,35 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// The usage popup's Update Ghostex card: the popup closes, then this computer runs its own
+    /// update check, or Settings > Updates opens on `machine` (another computer's id).
+    pub(crate) fn update_ghostex_from_usage_popup(
+        &mut self,
+        id: ExtensionId,
+        machine: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let popup = self.titlebar_popup_window;
+        self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
+        if let Some(popup) = popup {
+            let _ = popup.update(cx, |_, window, _| window.remove_window());
+        }
+        if machine.is_empty() || machine == "local" {
+            self.run_app_lifecycle_action("checkForUpdates", cx);
+            return;
+        }
+        let modal = GpuiAppModalKind::Settings;
+        let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
+        let open_message = json!({
+            "initialTab": "updates",
+            "initialMachineId": machine,
+            "modal": modal.modal_id(),
+            "type": "open",
+            "latestSidebarStateMessage": sidebar_state_message.clone(),
+        });
+        self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, None, cx);
+    }
+
     pub(crate) fn sync_titlebar_account_privacy(&self, cx: &mut gpui::Context<Self>) {
         let Some(GpuiTitlebarPopupKind::AccountUsage(id)) =
             self.titlebar_popup_menu.as_ref().map(|state| state.kind)

@@ -1346,24 +1346,29 @@ pub fn detect_session_chat_terminal_state(
                     Some(crate::acp::startup_error::startup_error_notice(&err))
                 } else {
                     acp_terminal_notice(None, Some(&session)).or_else(|| {
-                        let zmx_name = session
-                            .get("zmxSessionName")
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())?;
-                        if crate::acp::host_process_running(zmx_name) {
+                        // CDXC:AgentProviders 2026-12-04 WHY: GitHub #1145: this read
+                        // `zmxSessionName`, which no session row has (the field is `zmxName`), so
+                        // a Native host that never ran left the chat at "starting" for good.
+                        let zmx_name = crate::zmx::provider_zmx_session_name(&session).ok()?;
+                        if crate::acp::host_process_running(&zmx_name) {
                             return None;
                         }
-                        let capture = crate::zmx::read_zmx_session_history_capture(
+                        let on_screen = crate::zmx::read_zmx_session_history_capture(
                             repository, project_id, session_id,
                         )
-                        .ok()?;
-                        let found = crate::session_chat_start_failure::detect_agent_start_failure(
-                            repository,
-                            project_id,
-                            session_id,
-                            &capture.text,
-                        )?;
+                        .ok()
+                        .and_then(|capture| {
+                            crate::session_chat_start_failure::detect_agent_start_failure(
+                                repository,
+                                project_id,
+                                session_id,
+                                &capture.text,
+                            )
+                        });
+                        let found = on_screen.or_else(|| {
+                            crate::acp::startup_error::never_started(project_id, session_id)
+                                .map(|err| crate::acp::startup_error::startup_error_notice(&err))
+                        })?;
                         startup_failed = true;
                         Some(found)
                     })
