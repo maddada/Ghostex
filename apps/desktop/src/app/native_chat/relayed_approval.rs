@@ -57,7 +57,8 @@ impl NativeChatView {
     }
 
     /// The open card of the thread `session_id`, for its board row and its Needs you row, when it
-    /// has buttons: a card with none (OMP's approval left to its terminal) leaves the row its Open.
+    /// has buttons: a card with none (one from an older computer) leaves the row its Open. OMP's
+    /// approval left to its terminal has one, Open terminal.
     pub(super) fn relayed_card_for_thread(&self, session_id: &str) -> Option<Value> {
         self.relayed_cards()
             .iter()

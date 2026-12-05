@@ -993,12 +993,6 @@ impl GhostexGpuiApp {
             || action == "openAgentSession"
         {
             self.select_session_chat_fork_branch(session_id, &message, cx);
-            // A relayed card's Open terminal (CDXC:Coordinators 2026-12-05 in gx-chat-core
-            // extras/relayed_approvals.rs): the thread shows its terminal, as its own card's
-            // Open terminal does.
-            if message["view"] == "terminal" {
-                self.show_coordinator_thread_terminal(&message, cx);
-            }
             return;
         }
         // A coordinator's View playbook: the page its sidebar menu row opens

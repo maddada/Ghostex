@@ -41,6 +41,9 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        // A relayed card's Open terminal (CDXC:Coordinators 2026-12-05 in gx-chat-core
+        // extras/relayed_approvals.rs) opens the thread on its terminal.
+        let terminal = field("view").as_deref() == Some("terminal");
         // The family is derived by the daemon that owns this chat, so a remote session's branches
         // live on that same machine and take its tunnel.
         // A Cloud Box start names the box's machine (`cloudbox:<boxId>`) the new session is on.
@@ -102,7 +105,7 @@ impl GhostexGpuiApp {
             None => gpui_combined_presentation_session_id(&project_id, &branch_session_id),
         };
         if field("lifecycleState").as_deref() != Some("stopped") {
-            self.focus_session_chat_fork_branch(&sidebar_session_id, cx);
+            self.focus_session_chat_fork_branch(&sidebar_session_id, terminal, cx);
             return;
         }
         let remote = remote_machine_id
@@ -138,7 +141,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if woken {
-                    this.focus_session_chat_fork_branch(&sidebar_session_id, cx);
+                    this.focus_session_chat_fork_branch(&sidebar_session_id, terminal, cx);
                 } else {
                     this.report_session_chat_fork_branch_failure(cx);
                 }
@@ -147,24 +150,18 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// A relayed card's Open terminal, after its thread was focused: that thread shows its terminal,
-    /// the way its own card's Open terminal (`switchToTerminal`) shows it. Relayed cards are only
-    /// for threads on this computer (server/src/coordinators/relay.rs `track_approvals`).
-    pub(crate) fn show_coordinator_thread_terminal(
-        &mut self,
-        message: &serde_json::Value,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let field = |name: &str| {
-            message[name]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .to_string()
+    /// A relayed card's Open terminal, after its thread was focused in Terminal: a tab that was
+    /// already open keeps its own view on a focus (workspace_events.rs), so one showing Chat
+    /// switches to its terminal, the way its own card's Open terminal (`switchToTerminal`) does. A
+    /// tab the focus is still opening already opens in Terminal. Relayed cards are only for threads
+    /// on this computer (server/src/coordinators/relay.rs `track_approvals`).
+    fn show_coordinator_thread_terminal(&mut self, row_id: &str, cx: &mut gpui::Context<Self>) {
+        let Some(session) = ghostex_gx_core::SessionKey::parse_sidebar_session_id(row_id) else {
+            return;
         };
         let key = crate::app::model::GpuiLocalWorkspaceSessionKey {
-            project_id: field("projectId"),
-            session_id: field("sessionId"),
+            project_id: session.project_id,
+            session_id: session.session_id,
         };
         let Some(shell) = self.local_workspace_session_mappings.get(&key).copied() else {
             return;
@@ -185,13 +182,14 @@ impl GhostexGpuiApp {
     fn focus_session_chat_fork_branch(
         &mut self,
         sidebar_session_id: &str,
+        terminal: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.remote_session_row_not_listed_yet(sidebar_session_id) {
-            self.focus_remote_session_once_listed(sidebar_session_id.to_string(), cx);
+            self.focus_remote_session_once_listed(sidebar_session_id.to_string(), terminal, cx);
             return;
         }
-        self.focus_listed_session_chat_fork_branch(sidebar_session_id, cx);
+        self.focus_listed_session_chat_fork_branch(sidebar_session_id, terminal, cx);
     }
 
     /// Whether `sidebar_session_id` is a session on a connected remote computer whose live rows
@@ -211,6 +209,7 @@ impl GhostexGpuiApp {
     fn focus_remote_session_once_listed(
         &mut self,
         sidebar_session_id: String,
+        terminal: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
@@ -226,7 +225,11 @@ impl GhostexGpuiApp {
                 };
                 if !waiting || started.elapsed() >= REMOTE_ROW_WAIT {
                     let _ = this.update(cx, |this, cx| {
-                        this.focus_listed_session_chat_fork_branch(&sidebar_session_id, cx)
+                        this.focus_listed_session_chat_fork_branch(
+                            &sidebar_session_id,
+                            terminal,
+                            cx,
+                        )
                     });
                     return;
                 }
@@ -238,13 +241,22 @@ impl GhostexGpuiApp {
     fn focus_listed_session_chat_fork_branch(
         &mut self,
         sidebar_session_id: &str,
+        terminal: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.dispatch_gpui_command_palette_session_focus(sidebar_session_id, cx) {
+        let focused = if terminal {
+            self.dispatch_gpui_command_palette_session_focus_in_terminal(sidebar_session_id, cx)
+        } else {
+            self.dispatch_gpui_command_palette_session_focus(sidebar_session_id, cx)
+        };
+        if focused {
             // In the window the focus went to (workspace_windows/session_routing.rs).
             let row_id = sidebar_session_id.to_string();
             self.run_in_session_window(sidebar_session_id, cx, move |app, cx| {
-                app.reveal_sidebar_session(&row_id, cx)
+                app.reveal_sidebar_session(&row_id, cx);
+                if terminal {
+                    app.show_coordinator_thread_terminal(&row_id, cx);
+                }
             });
         } else {
             self.report_session_chat_fork_branch_failure(cx);
