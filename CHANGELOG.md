@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🧭 Sidebar
+
+- **Menus ask "Are you sure?" right in the row:** in the computer's right-click and ⋯ menus, a row that closes, deletes or removes something (a session's Close, Close Below, Close Inactive, Close Project, a group's Close, Close All, Delete in the Files list and on a Kanban card, Close Other Tabs, Delete in Quick Access and more) now changes to "Are you sure?" in the same spot on the first click, with the menu still open, and acts on the second click. Two quick clicks in a row don't count, and the row goes back after a few seconds. This replaces the Close group dialog.
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.
