@@ -154,6 +154,15 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             return domain_error_response(endpoint_path, request_id, error);
         }
     }
+    // `peerRelay` stays on the call only when that computer's gxserver sent it (route_http/dispatch.rs
+    // `drop_unrelayed_card_answer`), and is taken only in the arm below.
+    let peer_relayed = body
+        .pointer(&format!(
+            "/params/{}",
+            crate::coordinators::PEER_RELAY_PARAM
+        ))
+        .is_some()
+        && body.pointer("/params/relayedFrom").is_none();
     let relayed = match read_domain_rpc_params(body) {
         Ok(params) if params.contains_key("relayedFrom") => {
             let worker_state = state.clone();
@@ -266,6 +275,19 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
                 .and_then(|body| body.get("params"))
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            // Turn on changes that computer's saved accounts, so only the user may click it, as
+            // for a thread here; that computer takes it from this gxserver as the user's click.
+            if let (Some(caller), Some(params)) = (caller, params.as_object()) {
+                if params.get("kind").and_then(Value::as_str) == Some("accountTurnOn") {
+                    if let Some(error) = crate::server::accounts_http::refuse_non_user_account_op(
+                        caller,
+                        "setEnabled",
+                        params,
+                    ) {
+                        return domain_error_response(endpoint_path, request_id, error);
+                    }
+                }
+            }
             if let Some(params) = params.as_object_mut() {
                 params.remove("relayedFrom");
                 params.insert(
@@ -308,20 +330,15 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
                 endpoint_path,
                 request_id,
                 rerouted.as_ref().unwrap_or(body),
+                relayed.is_some() && peer_relayed,
             )
             .await
         }
     };
     if let Some(relayed) = relayed {
         let applied = response.response.status().is_success();
-        if applied
-            && body
-                .pointer(&format!(
-                    "/params/{}",
-                    crate::coordinators::PEER_RELAY_PARAM
-                ))
-                .is_some()
-        {
+        // A terminal key or Turn on leaves the card open (`non_final`): the thread still shows it.
+        if applied && peer_relayed && !relayed.non_final {
             crate::coordinators::note_peer_answer_applied(&relayed.thread);
         }
         let worker_state = state.clone();
@@ -339,6 +356,9 @@ async fn answer_session_chat_prompt(
     endpoint_path: String,
     request_id: String,
     body: &Value,
+    // The user's click in a coordinator's chat on another computer, checked there and here
+    // (`peerRelay` with the header only that computer's gxserver sets, its thread and live card).
+    peer_user_click: bool,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
@@ -436,7 +456,8 @@ async fn answer_session_chat_prompt(
                     params.get("accountId").cloned().unwrap_or_default(),
                 );
                 request.insert("enabled".to_string(), json!(true));
-                if let Some(caller) = caller {
+                // The coordinator's computer refused it there unless the user clicked it.
+                if let Some(caller) = caller.filter(|_| !peer_user_click) {
                     if let Some(error) = crate::server::accounts_http::refuse_non_user_account_op(
                         caller,
                         "setEnabled",

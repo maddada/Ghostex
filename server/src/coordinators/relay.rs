@@ -488,7 +488,7 @@ pub struct RelayedAnswer {
     /// own snapshot of that card, which `live_card` checked is still the thread's.
     clicked_approval: Option<(String, Option<String>, Option<String>)>,
     /// A key or an account turned on, which leaves the card open (`NON_FINAL_KINDS`).
-    non_final: bool,
+    pub non_final: bool,
 }
 
 impl RelayedAnswer {

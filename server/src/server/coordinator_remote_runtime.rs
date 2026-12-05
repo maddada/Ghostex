@@ -509,6 +509,10 @@ pub(super) fn tick_at(
                     RemoteObservation::Waiting | RemoteObservation::Idle
                 ))
                 && !crate::coordinators::remote_relay_paused(&key)
+                && crate::coordinators::remote_read_due(
+                    &key,
+                    observation == RemoteObservation::Idle,
+                )
             {
                 let (coordinator_project, coordinator_session) = thread.coordinator_key();
                 // The read goes over the network: deliveries may take the lock meanwhile.

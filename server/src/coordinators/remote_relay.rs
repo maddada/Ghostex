@@ -35,8 +35,10 @@ pub const RELAYED_CARD_ANSWER_HEADER: &str = "x-ghostex-relayed-card-answer";
 
 /// How long after a read a thread here is still in this computer's screen-wait pass.
 const WATCH_MS: i64 = 30_000;
-/// How long after a read showed a card agents are refused its answers here.
-const PEER_LIVE_MS: i64 = 15_000;
+/// How long after a read showed a card agents are refused its answers here: as long as the
+/// coordinator's chat may keep showing it while this computer does not answer (`HOLD_MS`). A read
+/// that shows no card ends it at once.
+const PEER_LIVE_MS: i64 = HOLD_MS;
 /// How long the coordinator's supervisor leaves a thread whose computer answered no read alone (an
 /// older Ghostex, or one that is not reachable right now).
 const UNSUPPORTED_PAUSE_MS: i64 = 60_000;
@@ -234,6 +236,11 @@ pub fn note_remote_thread_read(key: &RemoteThreadKey, read: Option<Value>) {
         }
         None => {
             reads.remove(key);
+            drop(reads);
+            idle_reads()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(key);
         }
     }
 }
@@ -265,6 +272,35 @@ pub fn remote_thread_card(key: &RemoteThreadKey) -> Option<Value> {
     remote_thread_read(key)
         .and_then(|read| read.get("card").cloned())
         .filter(Value::is_object)
+}
+
+/// An idle thread is read each pass for this long after it went idle (its computer may need a few
+/// seconds to see a usage limit or a question on its screen), then every `IDLE_READ_MS`.
+const IDLE_SETTLE_MS: i64 = 30_000;
+const IDLE_READ_MS: i64 = 30_000;
+
+/// When each idle thread went idle and was last read.
+fn idle_reads() -> &'static Mutex<HashMap<RemoteThreadKey, (i64, i64)>> {
+    static IDLE: OnceLock<Mutex<HashMap<RemoteThreadKey, (i64, i64)>>> = OnceLock::new();
+    IDLE.get_or_init(Default::default)
+}
+
+/// Whether the supervisor reads the thread `key` this pass: always unless it is `idle` with no
+/// card, which is read each pass for `IDLE_SETTLE_MS` and then every `IDLE_READ_MS`.
+pub fn remote_read_due(key: &RemoteThreadKey, idle: bool) -> bool {
+    let shows_card = idle && remote_thread_card(key).is_some();
+    let mut idle_reads = idle_reads().lock().unwrap_or_else(PoisonError::into_inner);
+    if !idle {
+        idle_reads.remove(key);
+        return true;
+    }
+    let now = now_ms();
+    let (since, last) = idle_reads.entry(key.clone()).or_insert((now, 0));
+    let due = shows_card || now - *since < IDLE_SETTLE_MS || now - *last >= IDLE_READ_MS;
+    if due {
+        *last = now;
+    }
+    due
 }
 
 fn unsupported() -> &'static Mutex<HashMap<RemoteThreadKey, i64>> {
@@ -365,19 +401,31 @@ pub(crate) fn send_relayed_answer(
         .send(body.to_string())
         .map_err(|_| unreachable())?;
     let status = response.status();
-    // A refused token (the link dropped, or that computer's Agent access went off) or a failing
-    // server says nothing about the card: the user is told the computer could not be reached.
-    if matches!(status.as_u16(), 401 | 403) || status.is_server_error() {
+    // A refused token (the link dropped) says nothing about the card: the user is told the
+    // computer could not be reached. A refusal is that computer's answer, in its own words, even
+    // when its status is 500 (gxserver sends `invalidState`, "The agent's screen changed", so).
+    if status.as_u16() == 401 {
         return Err(unreachable());
     }
-    let envelope: Value = crate::http_agent::read_json(response).map_err(|_| unreachable())?;
+    let envelope = crate::http_agent::read_json::<Value>(response).ok();
     if status.is_success() {
-        return Ok(envelope.get("result").cloned().unwrap_or(Value::Null));
+        return envelope
+            .map(|envelope| envelope.get("result").cloned().unwrap_or(Value::Null))
+            .ok_or_else(unreachable);
     }
-    Err(envelope
-        .get("message")
-        .and_then(Value::as_str)
-        .filter(|message| !message.trim().is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(unreachable))
+    let refusal = envelope.as_ref().and_then(|envelope| {
+        (envelope["product"] == "gxserver" && envelope["error"] != "internalError")
+            .then(|| envelope["message"].as_str())
+            .flatten()
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+            .map(str::to_string)
+    });
+    Err(refusal.unwrap_or_else(|| {
+        if status.as_u16() == 403 {
+            format!("{} turned that answer down.", computer.name)
+        } else {
+            unreachable()
+        }
+    }))
 }
