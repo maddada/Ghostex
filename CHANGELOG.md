@@ -44,6 +44,10 @@
 
 - **Pick a primary computer for your settings:** in Settings > Sync, Use settings from picks one computer whose settings your other computers and phones use, for everything that syncs. The pick holds everywhere, settings that follow it show "From" and its name, a change made on another computer changes it on the primary too, and while it is offline the others keep what they got. Settings that belong to one computer, like the glass picture and zoom, stay on each computer.
 
+### 🪟 Side panel
+
+- **Pop out the side panel from the work area header:** a new button right of the side panel toggle, always shown, puts the project's side panel in its own window, or brings that window to the front when it is already out.
+
 ### 🩹 Fixes and polish
 
 - **Power User Flags stay hidden on Chill and Regular:** picking Chill or Regular one area at a time in Settings > Experience now hides them too, people who were put on Advanced without ever choosing it go back to Regular, and on Linux and Windows a changed Mac-only setting no longer opens a page's Power User Flags.

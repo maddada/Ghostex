@@ -72,8 +72,10 @@ and come back once that project is back in the main window, and its shortcuts
 do nothing meanwhile. A window that
 was open when Ghostex quit opens again with its project. While the panel is
 out, the main window's side panel button
-(highlighted, with a small arrow) brings its window to the front. Pop out and
-bring back is also in Cmd+Shift+P (**Pop Out Side Panel**, `popOutSidePanel`,
+(highlighted, with a small arrow) brings its window to the front. The **pop out
+button** right of that toggle in the work area header is always there: it pops
+the project's side panel out, or brings its window to the front when it is
+already out. Pop out and bring back is also in Cmd+Shift+P (**Pop Out Side Panel**, `popOutSidePanel`,
 no key by default; set one in Settings > Keyboard).
 
 To pop out one browser tab instead, right-click it and pick **Pop Out**. Its

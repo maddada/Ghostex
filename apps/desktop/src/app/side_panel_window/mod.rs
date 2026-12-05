@@ -129,6 +129,16 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The header's pop-out button: pops the project's side panel out, or brings its window
+    /// forward when it is already out.
+    pub(crate) fn pop_out_or_focus_side_panel(&mut self, cx: &mut Context<Self>) {
+        if self.side_panel_popped_out() {
+            self.focus_side_panel_window(cx);
+        } else {
+            self.pop_out_side_panel(cx);
+        }
+    }
+
     /// The project's side panel, with its tabs and their live pages, moves into a window of its
     /// own. A closed panel opens first on the tab it was last on (or the picker).
     pub(crate) fn pop_out_side_panel(&mut self, cx: &mut Context<Self>) {

@@ -424,6 +424,8 @@ pub(crate) const TITLEBAR_ICON_PANEL_BOTTOM: &str = "titlebar/panel-bottom.svg";
 
 pub(crate) const TITLEBAR_ICON_PANEL_RIGHT: &str = "titlebar/panel-right.svg";
 
+pub(crate) const TITLEBAR_ICON_PANEL_POP_OUT: &str = "titlebar/panel-pop-out.svg";
+
 pub(crate) const TITLEBAR_ICON_TERMINAL: &str = "titlebar/terminal-2.svg";
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
