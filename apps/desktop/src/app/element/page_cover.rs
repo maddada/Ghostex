@@ -43,19 +43,32 @@ pub(crate) fn page_cover() -> impl IntoElement {
     gpui::canvas(
         |bounds, window, _| {
             // Only the part a clip lets show covers anything (a menu clipped to its pane).
-            let bounds = bounds.intersect(&window.content_mask().bounds);
-            with_covers(window, |covers| {
-                if covers.read || covers.bounds.len() >= MAX_COVERS {
-                    covers.read = false;
-                    covers.bounds.clear();
-                }
-                covers.bounds.push(bounds);
-            })
+            cover(bounds.intersect(&window.content_mask().bounds), window)
         },
         |_, _, _, _| {},
     )
     .absolute()
     .size_full()
+}
+
+/// Marks `bounds` (window coordinates) as drawn over any page under it this frame. Called from
+/// prepaint, like the `page_cover()` marker.
+fn cover(bounds: Bounds<Pixels>, window: &Window) {
+    with_covers(window, |covers| {
+        if covers.read || covers.bounds.len() >= MAX_COVERS {
+            covers.read = false;
+            covers.bounds.clear();
+        }
+        covers.bounds.push(bounds);
+    })
+}
+
+/// Lets an in-window tooltip that has no room beside a page cover it (the rail's tooltips with
+/// the sidebar collapsed beside a page; CDXC:Tooltips 2026-12-05 on gpui-component's
+/// `TooltipNativeCover`): the page shows its picture under the tooltip while it is up.
+pub(crate) fn install_tooltip_cover(cx: &mut gpui::App) {
+    gpui_component::tooltip::TooltipNativeCover::new(|bounds, window| cover(bounds, window))
+        .install(cx);
 }
 
 /// A page's prepaint: a list a page already read belonged to the last frame.
