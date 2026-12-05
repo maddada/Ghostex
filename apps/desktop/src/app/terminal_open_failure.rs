@@ -50,14 +50,14 @@ pub(crate) fn terminal_open_failure_words(
             },
         };
     }
-    // CDXC:ChatImport 2026-12-03 DECISION:
-    // An imported chat whose agent no longer has its transcript (the import page's read-only
-    // chats) has no agent to resume; it is read in Native chat, where a button starts a new chat
-    // from its summary. So the refusal names that, not a reconnect failure.
+    // CDXC:ChatImport 2026-12-05 DECISION:
+    // An imported chat whose agent no longer has its transcript gets its terminal after its first
+    // message (the user's pick "chat first"): that message hands it over to a new conversation of
+    // its agent (server/src/chat_import/continued.rs). So the refusal says to send in the chat.
     if code == Some(RESTORE_BLOCKED_READ_ONLY_IMPORT) {
         return TerminalOpenFailureWords {
-            title: "This chat is read-only",
-            message: "It was imported after its agent's history was gone, so it can't resume. Read it in Native chat, or start a new chat from its summary there.".to_string(),
+            title: "Send a message first",
+            message: "This imported chat continues in Ghostex once you send it a message in its chat. Its terminal opens after that.".to_string(),
         };
     }
     if code == Some("notFound") {
@@ -117,8 +117,8 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // A read-only imported chat: its chat already says so on its card, with Start new chat
-        // with summary, so opening it shows the chat and no notice.
+        // An imported chat that continues on its first message: opening it shows its chat, where
+        // that message goes, and no notice.
         if error.code.as_deref() == Some(RESTORE_BLOCKED_READ_ONLY_IMPORT) {
             return;
         }

@@ -2042,12 +2042,15 @@ first, and repeats send only turns added since the last Bring back:
   with the agent it was made with (`claude --resume <id>`, or `codex resume
   <id>` for a T3 Code Codex chat), in Native chat when that is on. A chat whose
   agent transcript is gone (a T3 Code thread whose Claude or Codex history was
-  cleaned up) comes in as read-only history: its messages and pictures show in
-  Native chat with a "Start new chat with summary" button, which starts a new
-  chat of the same agent in the project with the old chat's handover waiting in
-  its message box, and sending to it says to start a new chat. Chats whose project folder no
-  longer exists are left out unless you include them, and then come in
-  read-only too. Only local Claude desktop app sessions are listed: cloud
+  cleaned up) shows its messages and pictures in its chat like any other and
+  continues when you send it a message: Ghostex writes the old chat as a
+  handover and hands it, with your message, to a new conversation of the same
+  agent in the same chat (same title, same place). The chat reads as one: the
+  old messages, a line "Imported from <app>. Continuing it here in Ghostex.",
+  then the new ones. Its terminal opens after that first message. Chats whose
+  project folder no longer exists are left out unless you include them, and
+  then come in as read-only history (sending to one says its folder no longer
+  exists). Only local Claude desktop app sessions are listed: cloud
   sessions live only on Anthropic's servers, and Cowork sessions are not
   imported. Subagent side-threads and T3 Code chats with other agents (such as
   Cursor) are skipped. A chat is never imported twice: running the import again

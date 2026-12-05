@@ -324,7 +324,7 @@ pub(crate) async fn wake_session(
             if blocked.get("reason").and_then(Value::as_str) == Some("readOnlyImport") =>
         {
             WakeOutcome::Blocked(
-                "it is an imported chat kept as read-only history; start a new chat to continue"
+                "it is an imported chat that continues once you send it a message in its chat"
                     .to_string(),
             )
         }

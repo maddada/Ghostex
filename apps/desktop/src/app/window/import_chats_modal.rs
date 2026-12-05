@@ -320,20 +320,15 @@ fn os_name(layout: &str) -> &'static str {
     }
 }
 
-/// A source's count line: "18 new · 4 already in Ghostex", "8 new (3 resumable, 5 read-only)".
+/// A source's count line: "18 new · 4 already in Ghostex". It does not count the chats whose
+/// agent history is gone apart: they continue in Ghostex like the rest (CDXC:ChatImport
+/// 2026-12-05, server/src/chat_import/continued.rs).
 fn source_counts(source: &Value) -> String {
     if source["detected"] != true {
         return "Not found on this computer".to_string();
     }
     let number = |key: &str| source[key].as_u64().unwrap_or(0);
     let mut line = format!("{} new", number("new"));
-    if number("readOnly") > 0 {
-        line.push_str(&format!(
-            " ({} resumable, {} read-only)",
-            number("resumable"),
-            number("readOnly")
-        ));
-    }
     if number("alreadyImported") > 0 {
         line.push_str(&format!(
             " \u{b7} {} already in Ghostex",
@@ -799,9 +794,6 @@ impl GpuiImportChatsWindow {
         } else {
             let imported = number("imported");
             let mut details = Vec::new();
-            if number("readOnly") > 0 {
-                details.push(format!("{} read-only", number("readOnly")));
-            }
             if number("refreshed") > 0 {
                 details.push(format!("{} refreshed", number("refreshed")));
             }

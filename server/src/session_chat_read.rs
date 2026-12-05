@@ -75,9 +75,6 @@ pub(crate) struct SessionChatReadResolution {
     /// True when this server supports Terminal -> Native switching for this session (false for
     /// AgentBox, detected external sessions, and Claude Cloud / Teleport sessions).
     native_mode_switch_capable: bool,
-    /// An imported chat kept as read-only history: its card, which the chat shows whether or not
-    /// the session counts as running (server/src/chat_import/notice.rs).
-    read_only_import_card: Option<crate::session_chat_notice::SessionChatTerminalNotice>,
     pub(crate) fingerprint: String,
 }
 
@@ -182,10 +179,12 @@ pub(crate) fn resolve_session_chat_read_state(
         .ok()
         .flatten()
         .is_some();
-    // A read-only imported chat never starts, so it offers no switch to Native (or Terminal).
-    let read_only_import_card = crate::chat_import::notice::card(&session);
-    let native_mode_switch_capable = read_only_import_card.is_none()
+    // An imported chat whose agent history is gone has no agent until its first message hands it
+    // over (chat_import/continued.rs), so until then it offers no switch to Native (or Terminal).
+    let native_mode_switch_capable = !crate::chat_import::is_read_only_import(&session)
         && crate::acp::channel::session_is_switch_eligible(&session);
+    // A continued import between its first message and the agent's first record shows its history.
+    let starting_history = crate::chat_import::continued::history_while_starting(&session);
     drop(session);
     drop(repository);
     drop(db);
@@ -210,7 +209,8 @@ pub(crate) fn resolve_session_chat_read_state(
                         transcript_agent,
                         agent_session_id.as_deref(),
                         agent_session_path.as_deref(),
-                    ),
+                    )
+                    .or(starting_history),
                 }
             }
         };
@@ -410,7 +410,6 @@ pub(crate) fn resolve_session_chat_read_state(
         enabled_agent_icons,
         is_coordinator_thread,
         native_mode_switch_capable,
-        read_only_import_card,
         fingerprint,
     })
 }
@@ -617,7 +616,6 @@ pub(crate) async fn handle_read_session_chat_http(
         enabled_agent_icons,
         is_coordinator_thread,
         native_mode_switch_capable,
-        read_only_import_card,
         fingerprint,
     } = resolution;
 
@@ -1209,12 +1207,6 @@ pub(crate) async fn handle_read_session_chat_http(
             result.insert("terminalNotice".to_string(), notice.to_value());
         }
         result.insert("screenProbed".to_string(), json!(true));
-    }
-    // CDXC:ChatImport 2026-12-03: a read-only imported chat's card, however the session reads.
-    if let Some(card) = read_only_import_card {
-        result
-            .entry("terminalNotice".to_string())
-            .or_insert_with(|| card.to_value());
     }
     if !sign_in_link {
         crate::session_chat_agent_sign_in::drop_link(&mut result);

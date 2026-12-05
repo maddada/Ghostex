@@ -267,7 +267,7 @@ pub(crate) fn gpui_validate_remote_attach_metadata(
     if let Some(blocked) = attach.get("restoreBlocked") {
         if blocked["reason"] == "readOnlyImport" {
             return Err(
-                "This imported chat is read-only history; start a new chat to continue."
+                "This imported chat continues here once you send it a message in its chat."
                     .to_string(),
             );
         }

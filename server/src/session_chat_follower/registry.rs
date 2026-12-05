@@ -96,9 +96,9 @@ pub(crate) fn session_chat_identity_fingerprint(session: &Value) -> String {
 /// sleeps or has exited. Its chat is followed whenever it has a conversation, except for a
 /// session that was closed.
 pub(crate) fn is_session_chat_followable_session(session: &Value) -> bool {
-    // CDXC:ChatImport 2026-12-03 WHY: an imported chat kept as read-only history sleeps like any
-    // chat but never runs, so there is no screen to follow; following it sent frames without its
-    // read-only card, which cleared the card the chat had just read (server/src/chat_import).
+    // CDXC:ChatImport 2026-12-05 WHY: an imported chat whose agent history is gone has no agent
+    // until its first message hands it over (server/src/chat_import/continued.rs), so there is no
+    // screen to follow until then.
     if crate::chat_import::is_read_only_import(session) {
         return false;
     }

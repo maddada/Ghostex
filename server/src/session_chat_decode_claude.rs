@@ -945,7 +945,19 @@ fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatComp
     SessionChatCompaction::from_counts(tokens_before, tokens_after)
 }
 
+/// A Claude Code transcript line as a chat row; a continued import's first message shows without
+/// its handover lead-in (chat_import/continued.rs).
 pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<SessionChatMessage> {
+    decode_claude_transcript_line_raw(line, fallback_id)
+        .map(crate::chat_import::continued::hide_lead_in)
+}
+
+/// [`decode_claude_transcript_line`] with the lead-in left in, for reading which history a
+/// transcript continues (session_chat_fork_stitch.rs).
+pub(crate) fn decode_claude_transcript_line_raw(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
     let record = parse_json_object(line)?;
     let role = record.get("type").and_then(Value::as_str)?;
     if role == CLAUDE_ATTACHMENT_RECORD_TYPE {

@@ -376,6 +376,24 @@ pub(super) async fn send_session_chat_message_attempt(
             },
         );
     }
+    // CDXC:ChatImport 2026-12-05: an imported chat whose agent history is gone continues when you
+    // send in it: this first message hands it over to a fresh conversation of its own agent, the
+    // handover's lead-in going before your words (chat_import/continued.rs). Every other send
+    // passes straight through.
+    let (params, target, text) =
+        match crate::chat_import::continued::begin(state, &target.project_id, &target.session_id) {
+            Ok(None) => (params, target, text),
+            Ok(Some(lead_in)) => {
+                let text = format!("{lead_in}{text}");
+                let mut params = params;
+                params.insert("text".to_string(), json!(text));
+                match resolve_session_chat_send_target(state, &params, "sendSessionChatMessage") {
+                    Ok(target) => (params, target, text),
+                    Err(error) => return domain_error_response(endpoint_path, request_id, error),
+                }
+            }
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
+        };
     if (crate::acp::session_is_acp(&target.session)
         || crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_some())
         && !image_paths.is_empty()

@@ -5,16 +5,16 @@
 //! User (import page Q6000 to Q6008): imported chats go inside their project folder as sleeping
 //! sessions that resume with the original agent; a chat whose agent transcript is gone, or whose
 //! folder is gone (hidden unless the user turns on the missing-folders toggle), comes over as
-//! read-only history. Import is one-time with a manual Re-import that shows only new chats, and a
+//! read-only history (sending in one with its folder still there continues it: continued.rs). Import is one-time with a manual Re-import that shows only new chats, and a
 //! chat already imported is never imported twice. Subagent side-threads are skipped. The
 //! importer's defaults are the last 30 days and folders that still exist.
 //! SEE-ALSO: server/src/server/chat_import_http.rs (routes and the import job),
 //! server/src/external_sessions.rs (`scan_claude_conversations`, the one Claude Code reader),
-//! server/src/zmx/provider.rs (a read-only chat never starts an agent).
+//! server/src/zmx/provider.rs (such a chat starts no agent until its first message hands it over).
 
 mod claude_desktop;
 mod locations;
-pub(crate) mod notice;
+pub(crate) mod continued;
 mod plan;
 mod read_only;
 mod t3_code;

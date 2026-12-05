@@ -6,7 +6,7 @@
 
 ### 💬 Chat
 
-- **Import your chats from Claude Code, the Claude desktop app and T3 Code:** Import Chats... in the sidebar's menu (also an onboarding step, a card for new users, Import from computer in the phone's menu, or `ghostex import-chats`) brings them into their project folders as sleeping chats that resume with their own agent, keeps a chat whose history is gone as read-only with Start new chat with summary, shows pictures pasted straight into Claude Code as thumbnails like ones pasted in Ghostex, and lists only new chats when you run it again.
+- **Import your chats from Claude Code, the Claude desktop app and T3 Code:** Import Chats... in the sidebar's menu (also an onboarding step, a card for new users, Import from computer in the phone's menu, or `ghostex import-chats`) brings them into their project folders as sleeping chats that resume with their own agent, continues a chat whose history is gone right in Ghostex when you send it a message, shows pictures pasted straight into Claude Code as thumbnails like ones pasted in Ghostex, and lists only new chats when you run it again.
 
 ## 12.8.0 - 2026-12-03
 
