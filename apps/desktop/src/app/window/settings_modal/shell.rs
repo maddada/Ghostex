@@ -11,6 +11,7 @@ use super::restore::{OPEN_FORMS_SAVE_DEBOUNCE, OpenFormMemory};
 use super::store::{SettingsStore, new_settings_store};
 use super::tabs::open_forms::{observe_open_form, settings_tab_open_form};
 use super::tabs::settings_tab_view;
+use crate::app::window::visual_page_modal::frame;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, NavigationDirection,
@@ -54,6 +55,9 @@ pub(crate) struct GpuiSettingsModalWindow {
     focus_handle: FocusHandle,
     /// The debounced save of the pages' open forms (settings_modal/restore.rs).
     open_forms_save: Option<Task<()>>,
+    /// The save of where the window was moved, once it has been still for a moment
+    /// (`frame::keep_moved_frame`).
+    frame_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -131,14 +135,37 @@ impl GpuiSettingsModalWindow {
             search_hint_language: search_hint_language(),
             focus_handle: cx.focus_handle(),
             open_forms_save: None,
+            frame_save: None,
             _subscriptions: vec![search_subscription, store_subscription],
         };
-        // However the window goes away, the forms it had open are kept for the next open.
-        cx.on_release(|shell: &mut Self, cx| shell.save_open_forms(cx))
-            .detach();
+        // However the window goes away, the forms it had open are kept for the next open, and
+        // where it was moved to just before for the next Settings window.
+        cx.on_release(|shell: &mut Self, cx| {
+            shell.save_open_forms(cx);
+            if shell.frame_save.take().is_some() {
+                frame::SETTINGS_WINDOW.save();
+            }
+        })
+        .detach();
+        // Closes only on its X or Escape (CDXC:Settings 2026-12-05 DECISION on `close`); coming
+        // back to Ghostex without a click still hands it the keyboard.
         shell
             ._subscriptions
-            .extend(super::super::popup_dismissal::close_app_modal_on_click_in_ghostex(window, cx));
+            .extend(super::super::popup_dismissal::keep_open_across_app_switch(
+                window,
+                cx,
+                |_, _, _| {},
+            ));
+        shell._subscriptions.push(cx.observe_window_bounds(
+            window,
+            |shell: &mut Self, window, cx| {
+                if let Some(save) =
+                    frame::keep_moved_frame(&frame::SETTINGS_WINDOW, window, cx, |_| true)
+                {
+                    shell.frame_save = Some(save);
+                }
+            },
+        ));
         let active = shell.store.read(cx).active_tab();
         shell.ensure_tab_view(active, window, cx);
         // A deep link to a section (one of the General pages', whose page `initial_tab` already
@@ -312,6 +339,10 @@ impl GpuiSettingsModalWindow {
         &self.store
     }
 
+    /// The window's only close: its corner X (or the window manager's own close) and Escape.
+    ///
+    /// CDXC:Settings 2026-12-05 DECISION:
+    /// User: "please allow me to move settings window around (make it a separate window from ghostex that i can move around as i want like we can for the live page pop ups. and please don't close settings until i hit x on it." Settings is a window of its own that is dragged by its top band (`child_window_move_region`, the Live page window's drag without its double-click zoom) and opens where it was last left, against the main window (`frame::SETTINGS_WINDOW`, `gpui-settings-window.json`), put back over the main window when that spot is on no display any more. It closes only on its X, the window manager's close or Escape (which closed it before and still does): a click in the main window or elsewhere, another app taking focus, and another dialog opening (Rename, a Live page, Add Project and the like, which now open beside it) leave it open, because it lives in a slot of its own (`settings_window`), not the one-dialog slot. Supersedes the 2026-10-09 and 2026-10-16 click-away decisions for Settings (CDXC:AppModal in window/popup_dismissal.rs) and its part of the 2026-11-13 app-switch decision there, and the floating-windows plan's "Settings stays put" (W60). Opening Settings again, the Theme Editor (which takes its place, Q4386) and a claude.ai sign-in from Settings (which steps it aside until Back to Settings) still replace it.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_open_forms(cx);
         let store = self.store.clone();
@@ -514,28 +545,39 @@ impl Render for GpuiSettingsModalWindow {
                 cx.listener(|shell, _, window, cx| shell.navigate_page_history(false, window, cx)),
             )
             .child(
-                v_flex().size_full().pt(px(HEADING_HEIGHT)).child(
-                    h_flex()
-                        .flex_1()
-                        .min_h_0()
+                v_flex()
+                    .size_full()
+                    // The top band moves the window (CDXC:Settings 2026-12-05 on `close`).
+                    .child(
+                        crate::app::render::window_drag_region::child_window_move_region(
+                            div().id("settings-drag-band"),
+                        )
+                        .flex_shrink_0()
                         .w_full()
-                        .items_stretch()
-                        // No right padding: the page's scroll area reaches the window's right
-                        // edge so its scrollbar sits by it (CDXC:AppModal 2026-10-14 on
-                        // `modal_edge_scrollbar`); the search row and the page column pad it back.
-                        .pl(px(BODY_PADDING))
-                        .pb(px(BODY_PADDING))
-                        .gap(px(BODY_PADDING))
-                        .child(rail)
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .child(search)
-                                .child(div().flex_1().min_h_0().w_full().children(page)),
-                        ),
-                ),
+                        .h(px(HEADING_HEIGHT)),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .items_stretch()
+                            // No right padding: the page's scroll area reaches the window's right
+                            // edge so its scrollbar sits by it (CDXC:AppModal 2026-10-14 on
+                            // `modal_edge_scrollbar`); the search row and the page column pad it back.
+                            .pl(px(BODY_PADDING))
+                            .pb(px(BODY_PADDING))
+                            .gap(px(BODY_PADDING))
+                            .child(rail)
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .child(search)
+                                    .child(div().flex_1().min_h_0().w_full().children(page)),
+                            ),
+                    ),
             )
     }
 }
@@ -545,8 +587,8 @@ impl ModalCornerClose for GpuiSettingsModalWindow {
         self.close(window, cx);
     }
 
-    /// A page opened during this visit that holds a form, edit or confirmation not finished yet
-    /// keeps Settings open on a click away; settings that apply at once never do.
+    /// A page opened during this visit that holds a form, edit or confirmation not finished yet.
+    /// Nothing reads it while Settings closes only on its X (CDXC:Settings 2026-12-05 on `close`).
     fn keeps_open_on_click_away(&self, _window: &Window, cx: &App) -> bool {
         self.tabs
             .values()

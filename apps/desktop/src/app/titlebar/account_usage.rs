@@ -56,7 +56,7 @@ fn distinct_accounts(accounts: &[Value]) -> Vec<&Value> {
 /// its icon's dot says it is signed out on another computer only, so the card has to know every
 /// computer's copy, not only the one it shows. Since 2026-11-21 the mark is a dot on the icon's
 /// top-right corner, not amber letters and numbers (`render_account_usage_meter`).
-fn distinct_account_copies(accounts: &[Value]) -> Vec<Vec<&Value>> {
+pub(crate) fn distinct_account_copies(accounts: &[Value]) -> Vec<Vec<&Value>> {
     let saved = swap_logins();
     let swap_login = |hub: &Value| {
         HUB_COPY_YIELDS_TO_SWAP
@@ -346,7 +346,7 @@ fn remember_swap_logins(machine: &str, logins: Vec<Value>) -> bool {
 
 /// A Swap login and a hub account are one login: same provider and email, and the same Codex
 /// workspace when both name one.
-fn same_login(login: &Value, hub: &Value) -> bool {
+pub(crate) fn same_login(login: &Value, hub: &Value) -> bool {
     let email = text(hub, "email");
     let (left, right) = (text(login, "workspace"), text(hub, "workspace"));
     !email.is_empty()
@@ -773,6 +773,35 @@ impl GhostexGpuiApp {
             None,
             cx,
         );
+    }
+
+    /// The usage popup's Update Ghostex card: the popup closes, then this computer runs its own
+    /// update check, or Settings > Updates opens on `machine` (another computer's id).
+    pub(crate) fn update_ghostex_from_usage_popup(
+        &mut self,
+        id: ExtensionId,
+        machine: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let popup = self.titlebar_popup_window;
+        self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
+        if let Some(popup) = popup {
+            let _ = popup.update(cx, |_, window, _| window.remove_window());
+        }
+        if machine.is_empty() || machine == "local" {
+            self.run_app_lifecycle_action("checkForUpdates", cx);
+            return;
+        }
+        let modal = GpuiAppModalKind::Settings;
+        let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
+        let open_message = json!({
+            "initialTab": "updates",
+            "initialMachineId": machine,
+            "modal": modal.modal_id(),
+            "type": "open",
+            "latestSidebarStateMessage": sidebar_state_message.clone(),
+        });
+        self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, None, cx);
     }
 
     pub(crate) fn sync_titlebar_account_privacy(&self, cx: &mut gpui::Context<Self>) {

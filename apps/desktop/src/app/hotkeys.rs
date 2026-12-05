@@ -943,7 +943,7 @@ pub(crate) fn gpui_keyboard_owner_allows_hotkey(
             | "expandViewPanelFully"
             | "popOutSidePanel"
             | "toggleVoiceAgent"
-            // Open Usage opens and closes its window from any surface (window/usage_window/).
+            // Open Usage turns its takeover on and off from any surface (window/usage_window/).
             | "toggleUsageWindow"
             | "voiceCallAboutSession"
             | "holdToTalk"

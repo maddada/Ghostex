@@ -15,6 +15,12 @@ pub(crate) struct AgentLaunchPlaceholder {
 }
 
 impl GhostexGpuiApp {
+    /// The placeholder's project is the one on screen, so its tab number names its own tab: every
+    /// project numbers its tabs from 1, and a placeholder outlives a project switch.
+    fn agent_launch_placeholder_shown(&self, placeholder: &AgentLaunchPlaceholder) -> bool {
+        self.agents_workspace_project_id.as_deref() == Some(placeholder.project_id.as_str())
+    }
+
     /// CDXC:AgentLauncher 2026-09-22 WHY:
     /// The sidebar publishes its session list before the create operation's focus message. Reconciling that list first deleted the unmapped composer and allocated a different tab for the new server ID, losing text typed during launch. Keep the local tab until the focus message binds its identity.
     pub(crate) fn has_unbound_agent_chat_launch(&self) -> bool {
@@ -50,10 +56,15 @@ impl GhostexGpuiApp {
         if !launch || cfg!(target_os = "windows") {
             return;
         }
+        // Only the shown project's tabs can be looked up by number; another project's placeholder
+        // is judged once its project is shown again.
+        let shown_project = self.agents_workspace_project_id.as_deref();
+        let workspace = &self.agents_workspace;
         self.agent_launch_placeholders.retain(|placeholder| {
-            self.agents_workspace
-                .pane_id_for_session(placeholder.shell_session_id)
-                .is_some()
+            shown_project != Some(placeholder.project_id.as_str())
+                || workspace
+                    .pane_id_for_session(placeholder.shell_session_id)
+                    .is_some()
         });
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return;
@@ -186,6 +197,7 @@ impl GhostexGpuiApp {
             .iter()
             .position(|placeholder| {
                 placeholder.project_id == message.project_id
+                    && self.agent_launch_placeholder_shown(placeholder)
                     && (placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT
                         || self
                             .native_chat_views
@@ -221,7 +233,10 @@ impl GhostexGpuiApp {
         let Some(index) = self
             .agent_launch_placeholders
             .iter()
-            .position(|placeholder| placeholder.shell_session_id == shell_session_id)
+            .position(|placeholder| {
+                placeholder.shell_session_id == shell_session_id
+                    && self.agent_launch_placeholder_shown(placeholder)
+            })
         else {
             return;
         };

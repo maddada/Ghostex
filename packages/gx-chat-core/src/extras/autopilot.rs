@@ -142,20 +142,16 @@ pub fn toggle(state: &mut ChatState, request_id: u64) -> Vec<Effect> {
         return Vec::new();
     };
     let previous = state.session.autopilot.clone();
+    // The rest of the object (the card's line, what Autopilot did) stays until the next frame.
+    let mut next = previous.clone().unwrap_or_else(|| json!({}));
     let params = if is_coordinator(state) {
-        state.session.autopilot = Some(json!({
-            "on": !on,
-            "covered": flag(state, "covered").unwrap_or(false),
-            "offline": flag(state, "offline").unwrap_or(false),
-        }));
+        next["on"] = json!(!on);
+        state.session.autopilot = Some(next);
         json!({ "op": "set", "patch": { "enabled": !on }, "limit": 0 })
     } else {
         let covered = flag(state, "covered").unwrap_or(false);
-        state.session.autopilot = Some(json!({
-            "on": on,
-            "covered": !covered,
-            "offline": flag(state, "offline").unwrap_or(false),
-        }));
+        next["covered"] = json!(!covered);
+        state.session.autopilot = Some(next);
         json!({
             "op": "setSession",
             "projectId": state.identity.project_id,

@@ -92,6 +92,18 @@ pub struct QueuedPrompt {
     pub detail_title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail_text: String,
+    /// `detail_text` marked as a sent prompt's bubble is, so a picture written into it
+    /// (`[Image #1](path)`) draws as its thumbnail (`composer::queue::queue_row_detail_markdown`).
+    /// Absent from a core older than it, whose renderers fall back to `detail_text`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail_markdown: String,
+    /// `detail_markdown`'s reference pills, the shape a message's `markdownReferences` has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detail_references: Vec<Value>,
+    /// The popup's picture tiles: `images` without those `detail_markdown` already draws
+    /// (`composer::queue::queue_row_pictures_not_in_text`), so no picture shows twice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detail_images: Vec<Value>,
     /// The row is mid-flight, so its controls are held.
     #[serde(default)]
     pub busy: bool,

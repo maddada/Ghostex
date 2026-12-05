@@ -24,6 +24,7 @@ use super::approval::{
     canonicalize_writable_roots, classify_tool_call, evaluate_permission, AcpApprovalLevel,
     AcpPermissionOption, PermissionDecision, ToolCategory,
 };
+use super::claude_ask_rules::{check as check_ask_rules, shell_rules};
 use super::claude_flagged::{
     decide as decide_claude_ask, read_stays_inside, ClaudeAsk, ClaudeAskDecision, ClaudeFlag,
     ShellFacts,
@@ -316,6 +317,11 @@ struct ClaudeState {
     last_turn_interrupted: bool,
     turn_interrupt_requested: bool,
     last_turn_stop_error: Option<String>,
+    /// The turn in flight was started by a message that begins with `/`.
+    turn_is_command: bool,
+    /// That command's turn ended without a model reply (CDXC:Notifications 2026-12-05 in
+    /// agents/command_turns.rs).
+    turn_ran_no_model: bool,
     last_auth_error: Option<String>,
     last_error: Option<(Option<String>, String)>,
     compacting: bool,
@@ -349,9 +355,9 @@ struct ClaudeState {
     child_exited: bool,
     /// This chat's own channel to gxserver, for asking what its coordinator handed it to read.
     gxserver: Option<GxserverEndpoint>,
-    /// Whether a Claude ask rule for shell commands is in force (`refresh_claude_ask_rules`);
-    /// `None` until Claude says, and when it does not.
-    shell_ask_rules: Option<bool>,
+    /// The Claude ask rules for shell commands in force (`refresh_claude_ask_rules`); `None`
+    /// until Claude says, and when it does not.
+    shell_ask_rules: Option<Vec<String>>,
     /// Claude left `get_settings` unanswered until its time ran out.
     ask_rules_unanswered: bool,
     /// Row a rewind resumed Claude at, kept for every restart until the next turn finishes.
@@ -393,6 +399,8 @@ impl ClaudeState {
             last_turn_interrupted: false,
             turn_interrupt_requested: false,
             last_turn_stop_error: None,
+            turn_is_command: false,
+            turn_ran_no_model: false,
             last_auth_error: None,
             last_error: None,
             compacting: false,
@@ -561,6 +569,8 @@ impl ClaudeActivityReporter {
                 while rx.try_recv().is_ok() {}
                 let (act, sid, perm, interrupted, stop_error) = {
                     let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                    ep.no_model_turn
+                        .store(s.turn_ran_no_model, Ordering::Relaxed);
                     let front = s
                         .pending_requests
                         .front()
@@ -599,6 +609,8 @@ impl ClaudeActivityReporter {
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             let (act, sid, perm, interrupted, stop_error) = {
                                 let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                                ep.no_model_turn
+                                    .store(s.turn_ran_no_model, Ordering::Relaxed);
                                 let front = s
                                     .pending_requests
                                     .front()
@@ -1059,15 +1071,15 @@ fn apply_claude_approval_level(
     }
 }
 
-/// Asks Claude which ask rules are in force and keeps whether one is for shell commands.
+/// Asks Claude which ask rules are in force and keeps those for shell commands.
 ///
 /// At Full permissions Ghostex approves what Claude's bypass mode would run, and bypass mode
 /// still asks when one of the user's ask rules matches. Inside a compound command Claude sends
-/// that request without naming the rule (acp/claude_removal.rs), so Ghostex has to know whether
-/// there are such rules at all. `get_settings` answers with the rules of every settings file and
-/// flag merged (Claude Code 2.1.332); an older Claude Code that does not know the request leaves
-/// this `None`. Never called from the output reader: it waits for that thread to deliver the
-/// answer.
+/// that request without naming the rule (acp/claude_removal.rs), so Ghostex checks each part of
+/// the command against the rules itself (acp/claude_ask_rules.rs). `get_settings` answers with
+/// the rules of every settings file and flag merged (Claude Code 2.1.332); an older Claude Code
+/// that does not know the request leaves this `None`. Never called from the output reader: it
+/// waits for that thread to deliver the answer.
 fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeState>) {
     // A Claude that let the request run out once is not asked again: each turn would start that
     // much later. One that refuses it answers at once and costs nothing.
@@ -1094,12 +1106,8 @@ fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeSta
             effective
                 .pointer("/permissions/ask")
                 .and_then(Value::as_array)
-                .is_some_and(|rules| {
-                    rules
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .any(|rule| rule.trim_start().starts_with("Bash"))
-                })
+                .map(|rules| shell_rules(rules.iter().filter_map(Value::as_str)))
+                .unwrap_or_default()
         })
     });
     state
@@ -1472,7 +1480,7 @@ fn spawn_and_init_claude(
                                             s.cwd.clone(),
                                             claude_native_mode_to_approval_level(&s.native_mode)
                                                 == AcpApprovalLevel::FullAccess,
-                                            s.shell_ask_rules,
+                                            s.shell_ask_rules.clone(),
                                         )
                                     };
                                     let synthetic =
@@ -1514,7 +1522,9 @@ fn spawn_and_init_claude(
                                                     &cwd,
                                                     home.is_absolute().then_some(home.as_path()),
                                                 ),
-                                                ask_rules: shell_ask_rules,
+                                                ask_rules: shell_ask_rules
+                                                    .as_deref()
+                                                    .map(|rules| check_ask_rules(command, rules)),
                                             }
                                         });
                                     // A file Ghostex itself gave this chat is read without
@@ -1698,6 +1708,8 @@ fn spawn_and_init_claude(
                                             s.working = true;
                                             s.last_turn_interrupted = false;
                                             s.turn_interrupt_requested = false;
+                                            s.turn_is_command = false;
+                                            s.turn_ran_no_model = false;
                                             s.last_turn_stop_error = None;
                                             s.last_auth_error = None;
                                             s.last_error = None;
@@ -1796,6 +1808,8 @@ fn spawn_and_init_claude(
                                         end_live_segment!(s);
                                         let flipped = if !s.working && !s.last_turn_interrupted {
                                             s.working = true;
+                                            s.turn_is_command = false;
+                                            s.turn_ran_no_model = false;
                                             s.turn_interrupt_requested = false;
                                             s.last_turn_stop_error = None;
                                             s.last_auth_error = None;
@@ -2101,6 +2115,10 @@ fn spawn_and_init_claude(
                                     if result_interrupted {
                                         s.last_turn_interrupted = true;
                                     }
+                                    // Claude counts no turns for a command it answers itself
+                                    // (`/compact`, `/clear`, `/context`).
+                                    s.turn_ran_no_model = s.turn_is_command
+                                        && msg.get("num_turns").and_then(Value::as_u64) == Some(0);
                                     s.clear_live_turn_output();
                                     (false, s.pending_requests.drain(..).collect(), false)
                                 }
@@ -3367,6 +3385,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     let sid = {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.working = true;
+                        s.turn_is_command = text.trim_start().starts_with('/');
+                        s.turn_ran_no_model = false;
                         s.compacting = false;
                         s.compacting_started_at = None;
                         s.last_turn_interrupted = false;

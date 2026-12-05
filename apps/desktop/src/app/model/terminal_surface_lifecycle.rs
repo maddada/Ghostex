@@ -124,10 +124,14 @@ pub(crate) fn focused_command_terminal_surface_mount_slot(
 /// rule: only the visible focused pane's selected sleeping tab wakes, and only
 /// from plain alphanumeric keys; Focus-mode-hidden panes have no visible
 /// placeholder and stay parked.
+///
+/// CDXC:SessionSleep 2026-12-04 WHY:
+/// A tab shown as a chat has no "Press any key to wake" placeholder: its chat box owns the keys, and sending the message wakes the agent (CDXC:SessionChat 2026-09-25 DECISION in server/src/session_chat_send_wake.rs). Ghostex releases an idle Native chat by putting it to sleep (server/src/session_native_release.rs), so taking the key as a wake ate every letter typed into that chat box until gxserver confirmed the wake: the first keys typed after a chat sat idle were lost (#1156).
 pub(crate) fn focused_sleeping_agents_placeholder_wake_target(
     active_mode: TitlebarMode,
     shell_focus: ShellFocusTarget,
     agents_workspace: &WorkspaceModel,
+    chat_mode_sessions: &std::collections::HashSet<TerminalSessionId>,
     keystroke: &Keystroke,
 ) -> Option<(WorkspacePaneId, TerminalSessionId)> {
     let _ = active_mode;
@@ -142,6 +146,9 @@ pub(crate) fn focused_sleeping_agents_placeholder_wake_target(
     }
     let leaf = agents_workspace.find_leaf(pane_id)?;
     let session_id = leaf.tab_group.active_tab;
+    if chat_mode_sessions.contains(&session_id) {
+        return None;
+    }
     agents_workspace
         .session(session_id)
         .is_some_and(|session| {

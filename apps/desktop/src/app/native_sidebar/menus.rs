@@ -1456,6 +1456,31 @@ impl GhostexGpuiApp {
                                                 })
                                                 .child(label),
                                         )
+                                        // A row's small chip ("New" on Import Chats...), in the
+                                        // onboarding New chip's look: neutral, never a colour.
+                                        .when_some(item["tag"].as_str(), |row, tag| {
+                                            let light = crate::app::helpers::chrome_palette::chrome_uses_light_appearance();
+                                            row.child(
+                                                div()
+                                                    .flex_none()
+                                                    .px(px(5.0 * scale))
+                                                    .py(px(1.0 * scale))
+                                                    .rounded(px(4.0 * scale))
+                                                    .border_1()
+                                                    .border_color(gpui::rgba(if light {
+                                                        0x00000024
+                                                    } else {
+                                                        0xffffff24
+                                                    }))
+                                                    .bg(gpui::rgba(if light {
+                                                        0x0000000a
+                                                    } else {
+                                                        0xffffff0f
+                                                    }))
+                                                    .text_size(px(9.0 * scale))
+                                                    .child(ghostex_i18n::tr(tag).to_owned()),
+                                            )
+                                        })
                                         .when_some(item["suffix"].as_str(), |row, suffix| {
                                             row.child(
                                                 div()

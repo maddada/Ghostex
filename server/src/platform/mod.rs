@@ -6,6 +6,8 @@ mod desktop_shell;
 pub(crate) mod folder_watch;
 #[cfg(target_os = "macos")]
 mod folder_watch_macos;
+#[cfg(any(windows, target_os = "macos"))]
+mod folder_watch_shared;
 pub(crate) mod git_program;
 #[cfg(windows)]
 pub(crate) mod launch_context;
@@ -14,6 +16,7 @@ pub(crate) mod owner_only;
 pub(crate) mod process;
 #[cfg(windows)]
 pub(crate) mod process_files;
+pub(crate) mod process_start;
 pub mod resources;
 pub mod shell;
 #[cfg(windows)]

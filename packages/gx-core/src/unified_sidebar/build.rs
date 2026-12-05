@@ -171,6 +171,21 @@ impl UnifiedStatus {
     }
 }
 
+/// The status a Unified row shows and a folded header counts: [`unified_status`], but a worker's
+/// only while it waits on the user alone, as its red dot (CDXC:Coordinators 2026-12-04 in
+/// sidebar_view/view.rs `SessionRow::is_worker`). It holds for a worker drawn as its own card too
+/// (its coordinator in another Space or filtered out), as the Project sidebar's worker rows.
+fn unified_row_status(row: &SessionRow) -> Option<UnifiedStatus> {
+    if !row.is_worker() {
+        return unified_status(row);
+    }
+    row.needs_user_only.then_some(if row.awaiting_approval {
+        UnifiedStatus::Approval
+    } else {
+        UnifiedStatus::Failed
+    })
+}
+
 /// The status a row shows, most urgent first, in the order the classic row's dots use.
 pub fn unified_status(row: &SessionRow) -> Option<UnifiedStatus> {
     if row.awaiting_approval {
@@ -762,7 +777,7 @@ pub fn build_unified_sidebar_folded(
                     repo: repo.clone(),
                     space_key: space_key.clone(),
                     shelf: unified_shelf(session, settings, is_unified_draft(&session.row), now_ms),
-                    status: unified_status(&session.row),
+                    status: unified_row_status(&session.row),
                     came_back_ms: came_back_ms(&session.row),
                     no_source_control: no_source_control(group, session),
                     threads: Vec::new(),
@@ -789,7 +804,7 @@ pub fn build_unified_sidebar_folded(
         let own = &mut rows[index];
         own.lane = lane;
         own.shelf = unified_shelf(&session, settings, is_unified_draft(&session.row), now_ms);
-        own.status = unified_status(&session.row);
+        own.status = unified_row_status(&session.row);
         own.came_back_ms = came_back_ms(&session.row);
         // The group stays its own computer's project (its icon, its worktree): only the drawn row
         // comes from the coordinator's lane.

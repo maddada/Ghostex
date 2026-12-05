@@ -232,6 +232,30 @@ impl GhostexGpuiApp {
                 self.open_gpui_settings_extensions_page(None, cx);
             }
             GpuiAppToastAction::OpenCanvas => self.open_canvas_from_note(cx),
+            GpuiAppToastAction::OpenChatFileInCode {
+                remote_machine_id,
+                project_id,
+                session_id,
+                path,
+            } => {
+                let key = GpuiRemoteAttachSessionKey {
+                    remote_machine_id: remote_machine_id.clone(),
+                    project_id: project_id.clone(),
+                    session_id: session_id.clone(),
+                };
+                let path = path.clone();
+                self.defer_in_main_window(cx, move |app, window, cx| {
+                    app.open_remote_session_chat_file_for_key(
+                        key,
+                        &path,
+                        None,
+                        None,
+                        Some(shared_settings::SharedChatFileOpenView::Code),
+                        window,
+                        cx,
+                    );
+                });
+            }
             GpuiAppToastAction::OpenAgentSettings => {
                 self.open_gpui_settings_tab("agents", None, cx);
             }
@@ -321,10 +345,14 @@ impl GhostexGpuiApp {
     /// Will-terminate persistence flush (macOS `applicationWillTerminate`
     /// parity): persist shell state, restore lid-close sleep by stopping the
     /// Keep Awake runtime, stop the app-owned code-server and remote tunnels,
-    /// and deliberately never stop gxserver. CEF owns the durable Browser-profile store and
+    /// and deliberately never stop gxserver. The remote tunnels close in the
+    /// returned wait, after every Live page saved over them (visual_page_quit.rs). CEF owns the durable Browser-profile store and
     /// flushes it during the existing CEF shutdown sequence; GPUI does not
     /// duplicate cookies or site storage in shell state here.
-    pub(crate) fn flush_gpui_quit_persistence(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn flush_gpui_quit_persistence(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) -> futures::future::LocalBoxFuture<'static, ()> {
         /*
         CDXC:Workarea 2026-07-10:
         App teardown closes the local GPUI/Ghostty renderer that is attached to
@@ -335,7 +363,8 @@ impl GhostexGpuiApp {
         delete the saved tab, and route an explicit gxserver close.
         */
         GPUI_APP_QUIT_IN_PROGRESS.store(true, Ordering::Release);
-        support_logs::append(
+        // Kept with debug logging off: a later reader needs to see that the app quit at all.
+        support_logs::append_always(
             support_logs::GpuiSupportLog::HostLifecycle,
             "gpui.host.willTerminate",
             serde_json::json!({ "pid": std::process::id() }),
@@ -345,8 +374,9 @@ impl GhostexGpuiApp {
         self.source_code_server_runtime.stop();
         // The process can exit after this hook without dropping the app, so `Drop for
         // GhostexGpuiApp` must not be the only place the tunnels' ssh children are stopped
-        // (tunnel_registry.rs covers a quit that never reaches this hook).
-        self.stop_all_gpui_remote_gxserver_connections();
-        let _ = cx;
+        // (tunnel_registry.rs covers a quit that never reaches this hook). They close once the
+        // Live pages saved over them (visual_page_quit.rs).
+        let links = self.take_all_gpui_remote_gxserver_connections();
+        self.save_visual_pages_before_links_close(links, cx)
     }
 }

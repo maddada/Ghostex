@@ -115,7 +115,15 @@ fn apply_model_list(
     models_resp: &Value,
     state: &Arc<Mutex<OpenCodeState>>,
 ) {
-    let lineup = crate::session_chat_opencode::lineup_entry(models_resp, || {
+    let default = http
+        .request(
+            "GET",
+            &format!("/api/model/default?directory={encoded_dir}"),
+            None,
+            HTTP_TIMEOUT,
+        )
+        .ok();
+    let lineup = crate::session_chat_opencode::lineup_entry(models_resp, default.as_ref(), || {
         http.request(
             "GET",
             &format!("/api/provider?directory={encoded_dir}"),

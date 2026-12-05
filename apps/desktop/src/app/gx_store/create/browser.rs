@@ -292,6 +292,21 @@ impl GhostexGpuiApp {
         message: GpuiSidebarOpenBrowserUrlMessage,
         cx: &mut gpui::Context<Self>,
     ) {
+        // While the project's side panel is in its own window, the page opens there
+        // (app/side_panel_window/mod.rs).
+        #[cfg(not(ghostex_web))]
+        if message
+            .project_id
+            .as_deref()
+            .is_none_or(|project| self.side_panel_project_id() == Some(project))
+            && let Some(panel) = self.popped_out_side_panel_app()
+        {
+            cx.defer(move |cx| {
+                let _ = panel.update(cx, |panel, cx| panel.gx_store_open_browser_url(message, cx));
+            });
+            self.focus_side_panel_window(cx);
+            return;
+        }
         self.defer_in_main_window(cx, move |this, window, cx| {
             if !this.project_switch_pending_requests.is_empty() {
                 this.flush_coalesced_project_switch_requests(window, cx);

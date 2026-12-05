@@ -41,7 +41,12 @@ use crate::{
 const SHARE_COOKIE_NAME: &str = "__gx_share_auth";
 const UNLOCK_PATH: &str = "/__gx_share/unlock";
 const ANSWERS_PATH: &str = "/__gx_share/answers";
-const ANSWERS_MAX_BYTES: usize = 64 * 1024;
+/// The body of a shared page's answers: the same 1 MiB as the user's own page, so long notes are
+/// limited by the exact check against what a send can type into the agent
+/// (`submit_outside_answers`), not by this read.
+///
+/// CDXC:Sharing 2026-12-05 WHY: the 64 KiB this replaced refused someone answering a shared review page's 29 text questions with long notes, and their send failed with "The answers are larger than 64 KiB." The rate limit below still bounds how much one link can take.
+const ANSWERS_MAX_BYTES: usize = crate::visual_pages::VISUAL_PAGE_ANSWERS_BODY_MAX_BYTES;
 const UNLOCK_MAX_BYTES: usize = 4 * 1024;
 const PROXY_BODY_MAX_BYTES: usize = 32 * 1024 * 1024;
 const PASSCODE_MAX_FAILURES: usize = 5;
@@ -279,7 +284,7 @@ async fn handle_shared_answers(state: &ProxyState, page_id: &str, req: Request) 
     let Ok(bytes) = to_bytes(req.into_body(), ANSWERS_MAX_BYTES).await else {
         return json_response(
             StatusCode::PAYLOAD_TOO_LARGE,
-            json!({ "ok": false, "error": "The answers are larger than 64 KiB." }),
+            json!({ "ok": false, "error": "The answers are larger than 1 MiB." }),
         );
     };
     let Ok(mut payload) = serde_json::from_slice::<Value>(&bytes) else {
@@ -288,6 +293,38 @@ async fn handle_shared_answers(state: &ProxyState, page_id: &str, req: Request) 
             json!({ "ok": false, "error": "Invalid JSON body." }),
         );
     };
+    for field in ["checkDeliveryId", "retryDeliveryId"] {
+        if let Some(raw) = payload[field].as_str() {
+            let Ok(delivery_id) = uuid::Uuid::parse_str(raw) else {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"ok": false, "error": "Invalid answer reference."}),
+                );
+            };
+            if field == "checkDeliveryId" {
+                return match crate::visual_pages::shared_answer_status(
+                    &state.app_state,
+                    page_id,
+                    delivery_id,
+                )
+                .await
+                {
+                    Some(result) => json_response(StatusCode::OK, result),
+                    None => json_response(
+                        StatusCode::NOT_FOUND,
+                        json!({"ok": false, "error": "Those answers could not be found."}),
+                    ),
+                };
+            }
+            let (status, result) = crate::visual_pages::retry_answer_delivery(
+                state.app_state.clone(),
+                page_id.to_string(),
+                delivery_id.to_string(),
+            )
+            .await;
+            return json_response(status, result);
+        }
+    }
     let name = payload
         .get("name")
         .and_then(Value::as_str)
@@ -302,7 +339,18 @@ async fn handle_shared_answers(state: &ProxyState, page_id: &str, req: Request) 
             json!({ "ok": false, "error": "Missing answers." }),
         );
     };
-    match submit_outside_answers(state.app_state.clone(), page_id, &name, answers).await {
+    let submission_id = payload["submissionId"]
+        .as_str()
+        .and_then(|id| uuid::Uuid::parse_str(id).ok());
+    match submit_outside_answers(
+        state.app_state.clone(),
+        page_id,
+        &name,
+        answers,
+        submission_id,
+    )
+    .await
+    {
         Ok(result) => json_response(StatusCode::OK, result),
         Err((status, error)) => json_response(status, json!({ "ok": false, "error": error })),
     }

@@ -196,6 +196,7 @@ pub(super) fn detect_session_chat_transcript_selection(
                     checkout_status: None,
                     model_catalog: None,
                     prompt_suggestion: None,
+                    claude_ultracode: None,
                 }
             }
             _ => continue,
@@ -370,6 +371,7 @@ pub(crate) fn read_claude_statusline_reading(
         checkout_status: None,
         model_catalog: None,
         prompt_suggestion: None,
+        claude_ultracode: None,
     };
     // CDXC:AgentProviders 2026-09-09 WHY:
     // Claude's reported usage is useful before model or effort detection succeeds; do not discard the statusline stats with an unrecognized choice.
@@ -583,6 +585,17 @@ fn claude_statusline_status_value(payload: &Map<String, Value>) -> Option<Value>
     );
     put(&mut status, "sessionId", text(payload.get("session_id")));
     put(&mut status, "version", text(payload.get("version")));
+    // The helper already cut it to one plain line; gxserver applies the same limits to whatever
+    // the stored file holds before it reaches the chat (statusline_command.rs).
+    put(
+        &mut status,
+        "statusCommand",
+        payload
+            .get(crate::agent_hooks::statusline_command::STATUS_COMMAND_PAYLOAD_KEY)
+            .and_then(Value::as_str)
+            .and_then(crate::agent_hooks::statusline_command::first_display_line)
+            .map(Value::String),
+    );
 
     let workspace = payload.get("workspace");
     let repo = get(workspace, "repo");
@@ -804,6 +817,9 @@ fn overlay_session_chat_option_selection(
     }
     if layer.model_catalog.is_some() {
         merged.model_catalog = layer.model_catalog;
+    }
+    if layer.claude_ultracode.is_some() {
+        merged.claude_ultracode = layer.claude_ultracode;
     }
 }
 

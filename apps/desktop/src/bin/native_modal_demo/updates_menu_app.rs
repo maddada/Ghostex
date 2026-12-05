@@ -98,12 +98,12 @@ pub(crate) mod helpers {
     pub(crate) const INDICATOR_MAX_FPS: f32 = 30.0;
 
     /// The demo paints no theme artwork, so Settings never draws its frosted glass over one
-    /// (app/helpers/window_art.rs `window_art_frosted` and `frosted_glass_backdrop`), unless
+    /// (app/helpers/window_art.rs `art_window_glass_ready` and `art_window_glass_backdrop`), unless
     /// `GHOSTEX_NATIVE_MODAL_DEMO_ARTWORK` names an artwork file (a `.webp` from
     /// components/theme-art): then Settings, GBot Settings and the theme editor take their
     /// over-artwork palette, and the backdrop is that picture blurred under the app's three fills.
-    pub(crate) fn window_art_frosted() -> Option<()> {
-        demo_frosted_art().map(|_| ())
+    pub(crate) fn art_window_glass_ready() -> bool {
+        demo_frosted_art().is_some()
     }
 
     fn demo_frosted_art() -> Option<std::sync::Arc<gpui::RenderImage>> {
@@ -141,9 +141,9 @@ pub(crate) mod helpers {
         std::env::var_os("GHOSTEX_DEMO_SSH_SIGN_IN").is_some()
     }
 
-    /// app/helpers/window_art.rs `frosted_glass_backdrop` over the demo artwork: the picture
+    /// app/helpers/window_art.rs `art_window_glass_backdrop` over the demo artwork: the picture
     /// covering the window, its dimming (30%), black smoke in dark mode and the theme tint.
-    pub(crate) fn frosted_glass_backdrop(
+    pub(crate) fn art_window_glass_backdrop(
         radii: gpui::Corners<gpui::Pixels>,
         light: bool,
     ) -> Option<gpui::AnyElement> {
@@ -309,6 +309,7 @@ pub(crate) mod helpers {
         if Theme::global(cx).mode != mode {
             Theme::change(mode, None, cx);
         }
+        crate::native_modal_kit::set_app_scrollbar_light(light);
         let menu: Hsla = demo_modal_surface_rgba(light).into();
         let ink: Hsla = rgb(if light { 0x000000 } else { 0xffffff }).into();
         let theme = Theme::global_mut(cx);
@@ -322,6 +323,61 @@ pub(crate) mod helpers {
         .into();
         theme.popover_foreground = rgb(if light { 0x292929 } else { 0xfcfcfc }).into();
         theme.border = theme_role_or("border", light, ink.opacity(0.12));
+    }
+
+    /// app/helpers/chrome_palette.rs, in the preview's light or dark mode.
+    pub(crate) fn chrome_color(dark: u32, light: u32) -> gpui::Rgba {
+        rgb(if real_system_uses_light_appearance() {
+            light
+        } else {
+            dark
+        })
+    }
+
+    pub(crate) fn chrome_ink() -> gpui::Rgba {
+        chrome_color(0xffffff, 0x000000)
+    }
+
+    pub(crate) fn chrome_uses_light_appearance() -> bool {
+        real_system_uses_light_appearance()
+    }
+
+    /// app/helpers/agents_hub/workspace_tab_visuals.rs: the preview's Usage figures only carry
+    /// Claude, Codex and Antigravity, which Usage draws by their own logos.
+    pub(crate) fn workspace_tab_agent_icon_path(_agent_icon: &str) -> Option<&'static str> {
+        None
+    }
+
+    pub(crate) fn chrome_agent_icon_color(_agent_icon: &str) -> gpui::Rgba {
+        chrome_ink()
+    }
+
+    /// app/helpers/titlebar/tooltips_and_popup_geometry.rs.
+    pub(crate) fn titlebar_svg_icon(
+        path: &'static str,
+        icon_size: f32,
+        color: Hsla,
+    ) -> impl IntoElement {
+        gpui::svg().size(px(icon_size)).path(path).text_color(color)
+    }
+
+    /// app/helpers/floating_glass.rs: the preview paints no theme artwork, so floating pieces
+    /// (Usage's list of computers) take their solid colour.
+    pub(crate) fn floating_glass_active(_window: &gpui::Window) -> bool {
+        false
+    }
+
+    pub(crate) fn floating_glass_backdrop(
+        _radii: gpui::Corners<gpui::Pixels>,
+        _fill: Hsla,
+        _light: bool,
+    ) -> Option<gpui::AnyElement> {
+        None
+    }
+
+    /// app/helpers/window_glass.rs without window glass: the work area's dark colour.
+    pub(crate) fn workspace_column_background() -> Hsla {
+        chrome_color(0x0d0d0d, 0xffffff).into()
     }
 
     pub(crate) fn titlebar_active_text_color() -> Hsla {
@@ -492,10 +548,129 @@ pub(crate) mod helpers {
     }
 }
 
-/// app/gx_store/language_files.rs, which Settings > Experience reads for the Language row's
-/// status line. The preview asks no gxserver for a language file, so nothing is ever downloading
-/// or failed and the row shows no status line.
+/// app/window_activation.rs: a popup coming back without a click (popup_dismissal.rs) makes
+/// itself key only while Ghostex is frontmost. The preview never takes focus back on its own.
+pub(crate) mod window_activation {
+    pub(crate) fn activate_window_if_frontmost(
+        _window: &mut gpui::Window,
+        _cx: &gpui::App,
+        _reason: &'static str,
+    ) -> bool {
+        false
+    }
+}
+
+pub(crate) mod render {
+    pub(crate) mod window_drag_region {
+        pub(crate) fn child_window_move_region<E: gpui::InteractiveElement>(element: E) -> E {
+            element
+        }
+    }
+}
+
+pub(crate) mod window {
+    pub(crate) use crate::native_modal_kit;
+    pub(crate) use crate::round_close_button;
+
+    /// Settings previews leave the window position out of saved app state.
+    pub(crate) mod visual_page_modal {
+        pub(crate) mod frame {
+            pub(crate) struct FrameMemory;
+
+            pub(crate) static SETTINGS_WINDOW: FrameMemory = FrameMemory;
+
+            impl FrameMemory {
+                pub(crate) fn save(&self) {}
+            }
+
+            pub(crate) fn keep_moved_frame<T: 'static>(
+                _memory: &'static FrameMemory,
+                _window: &mut gpui::Window,
+                _cx: &mut gpui::Context<T>,
+                _shown: fn(&T) -> bool,
+            ) -> Option<gpui::Task<()>> {
+                None
+            }
+        }
+    }
+
+    /// app/window/resources_style.rs's card colours without window glass or a Borders role.
+    pub(crate) mod resources_style {
+        use crate::app::helpers::{chrome_ink, chrome_uses_light_appearance};
+
+        pub(crate) fn resource_card_border() -> gpui::Rgba {
+            let mut border = chrome_ink();
+            border.a = 0.10;
+            border
+        }
+
+        pub(crate) fn resource_card_fill() -> gpui::Hsla {
+            gpui::Hsla::from(chrome_ink()).opacity(if chrome_uses_light_appearance() {
+                0.05
+            } else {
+                0.025
+            })
+        }
+    }
+
+    /// The Agents Hub's key interceptor asks the app's text-field menu (app/window/text_field_menu.rs)
+    /// whether a key is the menu's. The demo draws no such menu, so no key is.
+    pub(crate) mod text_field_menu {
+        pub(crate) fn takes_keystroke(_keystroke: &gpui::Keystroke) -> bool {
+            false
+        }
+    }
+}
+
+/// gxserver's calls (app/gx_store): the demo has no gxserver. Only the onboarding's Import step
+/// asks, and gets the made-up count its drawing shows (24 Claude Code chats in 8 projects, 8 T3
+/// Code chats in 5); every other call goes unanswered.
 pub(crate) mod gx_store {
+    pub(crate) struct GxRpcError {
+        pub(crate) message: String,
+    }
+
+    pub(crate) async fn gx_rpc(
+        _machine_id: Option<&str>,
+        path: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, GxRpcError> {
+        if path != "/api/scanImportableChats" {
+            return Err(GxRpcError {
+                message: format!("{path}: the demo has no gxserver"),
+            });
+        }
+        let asked = |id: &str| {
+            params["sources"]
+                .as_array()
+                .is_some_and(|sources| sources.iter().any(|source| source == id))
+        };
+        let (claude, t3) = (asked("claudeCode"), asked("t3Code"));
+        let chats = if claude { 24 } else { 0 } + if t3 { 8 } else { 0 };
+        let projects = if claude && t3 {
+            10
+        } else if claude {
+            8
+        } else if t3 {
+            5
+        } else {
+            0
+        };
+        Ok(serde_json::json!({
+            "allowed": true,
+            "detected": true,
+            "chats": chats,
+            "projects": (0..projects).map(|index| serde_json::json!({ "key": index })).collect::<Vec<_>>(),
+            "sources": [
+                { "id": "claudeCode", "detected": claude },
+                { "id": "t3Code", "detected": t3 },
+            ],
+        }))
+    }
+
+    /// app/gx_store/language_files.rs, which Settings > Experience reads for the Language row's
+    /// status line. The preview asks no gxserver for a language file, so nothing is ever
+    /// downloading or failed and the row shows no status line.
     pub(crate) mod language_files {
         use ghostex_i18n::Language;
 
@@ -524,36 +699,17 @@ pub(crate) mod gx_store {
     }
 }
 
-/// app/window_activation.rs: a popup coming back without a click (popup_dismissal.rs) makes
-/// itself key only while Ghostex is frontmost. The preview never takes focus back on its own.
-pub(crate) mod window_activation {
-    pub(crate) fn activate_window_if_frontmost(
-        _window: &mut gpui::Window,
-        _cx: &gpui::App,
-        _reason: &'static str,
-    ) -> bool {
-        false
-    }
-}
-
-pub(crate) mod window {
-    pub(crate) use crate::native_modal_kit;
-    pub(crate) use crate::round_close_button;
-
-    /// The Agents Hub's key interceptor asks the app's text-field menu (app/window/text_field_menu.rs)
-    /// whether a key is the menu's. The demo draws no such menu, so no key is.
-    pub(crate) mod text_field_menu {
-        pub(crate) fn takes_keystroke(_keystroke: &gpui::Keystroke) -> bool {
-            false
-        }
-    }
-}
-
 /// The sidebar items Settings reads (app/native_sidebar): the Ask Ghostex AI flower icon
 /// (Settings > Extensions) and the 4pt corner dot an account with an issue wears (Settings >
 /// Accounts). The demo already compiles the chief row's own file, so that one is the app's.
 pub(crate) mod native_sidebar {
     pub(crate) use crate::chief_row_view;
+
+    /// The import card's note that an import ran (app/native_sidebar/import_card.rs), which the
+    /// onboarding's Import step sends; the demo has no sidebar card to hide.
+    pub(crate) mod import_card {
+        pub(crate) fn note_imported() {}
+    }
 
     pub(crate) mod status {
         use gpui::{Hsla, ParentElement as _, SharedString, Styled as _, div, px};
@@ -579,6 +735,26 @@ pub(crate) mod native_sidebar {
                 .bg(ring)
                 .p(px(scale))
                 .child(div().size(px(4.0 * scale)).rounded_full().bg(color))
+        }
+    }
+}
+
+/// The notice cards' update button for an older computer (app/remote_conn/app_update.rs): the
+/// preview has no computers, so the button only checks for updates.
+pub(crate) mod remote_conn {
+    pub(crate) mod app_update {
+        use crate::app::window::native_modal_kit::{BoundPress, NoticeAction, NoticeCard};
+
+        pub(crate) fn with_remote_update_action(
+            card: NoticeCard,
+            _machine_id: &str,
+            name: &str,
+            press: impl Fn(&'static str) -> BoundPress,
+        ) -> NoticeCard {
+            card.action(NoticeAction::primary(
+                format!("Check {name} for updates"),
+                press("check"),
+            ))
         }
     }
 }

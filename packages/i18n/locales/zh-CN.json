@@ -4581,6 +4581,7 @@
  "Show on All Spaces": "在所有空间显示",
  "Show on the project's sidebar row": "显示在项目的侧边栏行中",
  "Show only sessions tagged": "仅显示带有以下标签的会话",
+ "Show only tagged": "仅显示带标签的",
  "Show only the first and last address characters and obscure the domain.": "仅显示地址的首尾字符，并隐去域名。",
  "Show only the focused pane of the Agents view, or bring the other panes back.": "仅显示智能体视图中当前聚焦的窗格，或恢复其他窗格。",
  "Show or hide the files and links mentioned in the chat session you are in.": "显示或隐藏当前聊天会话中提到的文件和链接。",

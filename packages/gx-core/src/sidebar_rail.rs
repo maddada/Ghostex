@@ -79,6 +79,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("usage", "Usage", "Go to"),
     item("settings", "Settings", "Go to"),
     item("hermes", "Hermes bots", "Agents"),
+    // Shows only Autopilot's rows in the sidebar (CDXC:Autopilot 2026-12-05 in
+    // sidebar_view/chief.rs `split_autopilot_rows`); drawn only while some computer has one.
+    item("autopilot", "Autopilot", "Agents"),
     item("claude", "Claude", "Agents"),
     item("grok", "Grok Bot", "Agents"),
     item("voiceCall", "Voice Call", "Agents"),
@@ -95,6 +98,7 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "agentsHub",
     "allAutomations",
     "hermes",
+    "autopilot",
     "claude",
     "grok",
     "usage",

@@ -1,14 +1,13 @@
-//! The coordinator setup: which agent, model and effort a coordinator gives each kind of work, what
-//! it does when usage runs low, which accounts threads never use and which computers they may run
-//! on. The user answers it once on a Live page (`ghostex coordinator setup page`, written by
-//! ghostex_cli/coordinator/setup.rs); gxserver keeps the answers as the user's default for every
-//! new coordinator here, synced to the user's other computers as `coordinator/setup/defaults`
-//! (settings_sync/categories.rs), and each coordinator keeps its own copy as "Setup:" memory notes.
-//! Also the coordinator flow page Ghostex ships (`coordinator_flow.html`).
+//! The coordinator setup: which agent, model and effort threads get for each kind of work, what
+//! happens when usage runs low, and which computers threads may run on. One setup every coordinator
+//! shares, set in Settings > Coordinators (coordinators/settings.rs) and kept here as
+//! `coordinatorSetupDefault`, synced to the user's other computers as `coordinator/setup/defaults`
+//! (settings_sync/categories.rs). Also the coordinator flow page Ghostex ships
+//! (`coordinator_flow.html`).
 //!
-//! CDXC:Coordinators 2026-11-26 DECISION:
-//! The user, for a new coordinator's first turn: an interview as a Live page "never plain chat text", asked "on a new coordinator's first turn, before any work; and again whenever the user asks ('redo the interview'). Not on new sign-ins, not once per project", with three kinds of work (large and complex, hard and focused, simple), each "a choice of agent + model + effort, only from agents and models signed in and working", what to do when usage runs low, which accounts never to use (asked only with more than one account of an agent) and which computers threads may run on. Stored "as the user's default that prefills every new coordinator's interview, AND in that coordinator's own memory. Not per project", changed "by asking the coordinator to redo or change them. No Settings page."
-//! SEE-ALSO: server/src/ghostex_cli/coordinator/setup.rs (the CLI and the page), server/src/coordinators/playbook.md (First turn: setup), server/src/settings_sync/categories.rs (the synced key), server/src/visual_pages/kit.rs (`picked` and menus questions).
+//! CDXC:Coordinators 2026-12-04 DECISION:
+//! User (Q401, Q403): the setup lives in a Coordinators page in Settings, one setup for every coordinator; one differs only when the user says so, as a note on that coordinator. Supersedes the 2026-11-26 decision (an interview as a Live page, stored as the user's default and in each coordinator's memory, "No Settings page"). `/api/readCoordinatorSetup` and `/api/setCoordinatorSetup` still answer older clients and the settings sync.
+//! SEE-ALSO: server/src/coordinators/settings.rs (the page and the migration), server/src/settings_sync/categories.rs (the synced key).
 
 use std::path::Path;
 
@@ -39,10 +38,10 @@ pub const COORDINATOR_SETUP_ENDPOINTS: &[&str] =
 /// keeps its frame and its words.
 ///
 /// CDXC:Coordinators 2026-11-26 DECISION:
-/// The user asked for a page "about the philosophy of coordinators and why it beats managing threads by hand. Focus on the benefits", recommended shipped "as a ready-made page bundled with Ghostex ... so every coordinator shows the same polished page instantly and spends no tokens building it", with its screenshots loading "over https from the repo's README images on GitHub ... NOT bundled", alt text on every image and a quiet frame instead of a broken picture offline, all three screenshot sets kept. `ghostex coordinator setup explain` publishes it in a coordinator's chat, sent once after the setup is saved until the user marks it seen (`flow_page_seen`). The user later removed the How to use pill that also opened it: "no need for this pill now that we have this ux, just remove it".
+/// The user asked for a page "about the philosophy of coordinators and why it beats managing threads by hand. Focus on the benefits", recommended shipped "as a ready-made page bundled with Ghostex ... so every coordinator shows the same polished page instantly and spends no tokens building it", with its screenshots loading "over https from the repo's README images on GitHub ... NOT bundled", alt text on every image and a quiet frame instead of a broken picture offline, all three screenshot sets kept. The user later removed the How to use pill that also opened it: "no need for this pill now that we have this ux, just remove it". Since 2026-12-04 (Q405) it is a link on Settings > Coordinators and `ghostex coordinator setup explain` shows it only when the user asks, never pushed into Needs you.
 pub const COORDINATOR_FLOW_PAGE_HTML: &str = include_str!("coordinator_flow.html");
 
-/// The user's default setup, `None` before they first answer the interview.
+/// The shared setup, `None` until it is first saved.
 pub fn setup_default(db: &Connection) -> Result<Option<Value>, DomainStateError> {
     let text = db
         .query_row(

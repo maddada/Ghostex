@@ -83,6 +83,10 @@ use gpui::{
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement, Tooltip};
 
+use crate::app::window::native_modal_kit::{
+    APP_SCROLLBAR_EDGE_GAP, APP_SCROLLBAR_NEAR_WIDTH, APP_SCROLLBAR_REST_WIDTH,
+    APP_SCROLLBAR_STRIP, app_scrollbar_colors, app_scrollbars_always_shown,
+};
 use crate::ghostty_vt::{
     VtCellWide, VtDirty, VtImage, VtImageLayer, VtKey, VtKeyAction, VtKeyInput, VtMods,
     VtMouseAction, VtMouseButton, VtMouseInput, VtScrollViewport, VtScrollbar, ffi,
@@ -134,12 +138,7 @@ const ZMX_REFLOW_CAP: Duration = Duration::from_millis(400);
 /// Longest a synchronized-output update (DECSET 2026) may defer painting, so a
 /// producer that never sends the closing reset cannot freeze the view.
 const SYNCHRONIZED_OUTPUT_TIMEOUT: Duration = Duration::from_millis(300);
-const TERMINAL_SCROLLBAR_THICKNESS: f32 = 5.0;
 const TERMINAL_SCROLLBAR_MIN_KNOB_HEIGHT: f32 = 24.0;
-/// Extra pointer room beside the track that keeps a revealed bar up while the
-/// pointer travels to it (ghostty's win32 apprt widens the track itself; the
-/// 5px app style is fixed, so only the hover region grows).
-const TERMINAL_SCROLLBAR_GUTTER_PADDING: f32 = 6.0;
 const TERMINAL_SCROLL_BUTTON_SIZE: f32 = 28.125;
 /// Edge inset for the terminal's remaining overlay chrome: scroll-to-top and
 /// scroll-to-bottom sit 13px in from the bottom-right pane edge.
@@ -1110,12 +1109,17 @@ impl TerminalView {
             if let TerminalEvent::Exited(exit) = event {
                 self.exit = Some(exit);
             }
-            if matches!(event, TerminalEvent::Wakeup | TerminalEvent::Exited(_)) {
+            if matches!(
+                event,
+                TerminalEvent::Wakeup | TerminalEvent::InputDrained | TerminalEvent::Exited(_)
+            ) {
                 cx.notify();
             }
             return;
         }
         match event {
+            // Writing input does not change the screen; only output needs a snapshot.
+            TerminalEvent::InputDrained => {}
             TerminalEvent::Wakeup => {
                 // Titles still sync while a refresh waits, so the sidebar stays current.
                 self.sync_title_and_pwd(cx);
@@ -2384,8 +2388,14 @@ impl TerminalView {
             && self
                 .scrollbar_gutter_bounds()
                 .is_some_and(|gutter| gutter.contains(&event.position));
+        let was_held = self.scrollbar_reveal.held();
         self.scrollbar_reveal
             .set_hovered(over_gutter, Instant::now());
+        if was_held != self.scrollbar_reveal.held() {
+            // The bar widens as the pointer comes onto it and narrows as it leaves, also while a
+            // reveal is already running (which does not redraw for the hover on its own).
+            cx.notify();
+        }
         if over_gutter {
             self.drive_scrollbar_reveal(cx);
         }
@@ -2577,7 +2587,8 @@ impl TerminalView {
     fn current_scrollbar_layout(&self) -> Option<ScrollbarLayout> {
         layout_scrollbar(
             self.settings.scrollbar_visible,
-            self.scrollbar_reveal.alpha(Instant::now()),
+            terminal_scrollbar_alpha(&self.scrollbar_reveal),
+            self.scrollbar_reveal.held(),
             self.frame.as_ref()?.scrollbar,
             self.terminal_bounds?,
             self.settings.light_theme,
@@ -2685,16 +2696,18 @@ impl TerminalView {
         .detach();
     }
 
-    /// Pointer region that holds the bar open. The visible 5px track is the
-    /// grab target; the few pixels of gutter beside it only keep the bar up
-    /// long enough to aim at it.
+    /// Pointer region that holds the bar open and widens it. The visible track
+    /// is the grab target; the few pixels of gutter beside it only keep the bar
+    /// up long enough to aim at it.
     fn scrollbar_gutter_bounds(&self) -> Option<Bounds<Pixels>> {
         let bounds = self.terminal_bounds?;
         let scrollbar = self.frame.as_ref()?.scrollbar;
         if !self.settings.scrollbar_visible || scrollbar.total <= scrollbar.len {
             return None;
         }
-        let width = px(TERMINAL_SCROLLBAR_THICKNESS + TERMINAL_SCROLLBAR_GUTTER_PADDING);
+        // The app scrollbar's strip: the pointer anywhere on it widens the bar, as on every
+        // other app bar.
+        let width = px(APP_SCROLLBAR_STRIP);
         Some(Bounds::new(
             point(bounds.right() - width, bounds.top()),
             size(width, bounds.size.height),
@@ -2971,8 +2984,8 @@ impl TerminalView {
         }
 
         // CDXC:DesignSystem 2026-09-20 DECISION:
-        // User: terminal scrollbars share the floating 5px app style and the thumb must not reserve terminal columns.
-        // Supersedes the 2026-09-15 "hover-only" reveal: the bar now appears while the viewport is actually scrolled and fades out again (terminal_scrollbar_reveal.rs), matching what ghostty's overlay scrollbars do.
+        // User: terminal scrollbars share the floating app style and the thumb must not reserve terminal columns.
+        // Supersedes the 2026-09-15 "hover-only" reveal: the bar now appears while the viewport is actually scrolled and fades out again (terminal_scrollbar_reveal.rs), matching what ghostty's overlay scrollbars do. The style is the app's hairline and it stays up when Scrollbars says always show (CDXC:DesignSystem 2026-12-05 in native_modal_kit/app_scrollbar.rs), which supersedes the 5px knob.
         let content_width = bounds.size.width.max(metrics.cell_width);
         let cols = ((content_width / metrics.cell_width) as u16).max(1);
         let rows = ((bounds.size.height / metrics.line_height) as u16).max(1);
@@ -3144,7 +3157,8 @@ impl TerminalView {
             ),
             scrollbar: layout_scrollbar(
                 self.settings.scrollbar_visible,
-                self.scrollbar_reveal.alpha(Instant::now()),
+                terminal_scrollbar_alpha(&self.scrollbar_reveal),
+                self.scrollbar_reveal.held(),
                 frame.scrollbar,
                 bounds,
                 self.settings.light_theme,
@@ -4267,7 +4281,7 @@ impl TerminalElement {
             if let Some(scrollbar) = &layout.scrollbar {
                 window.paint_quad(gpui::quad(
                     scrollbar.knob,
-                    px(2.5),
+                    scrollbar.knob.size.width / 2.,
                     scrollbar.knob_color,
                     px(0.),
                     gpui::transparent_black(),
@@ -5621,9 +5635,20 @@ fn layout_search(
         .collect()
 }
 
+/// The bar's opacity: full while Scrollbars says always show (CDXC:DesignSystem
+/// 2026-12-05 in native_modal_kit/app_scrollbar.rs), else the scroll reveal's fade.
+fn terminal_scrollbar_alpha(reveal: &ScrollbarReveal) -> f32 {
+    if app_scrollbars_always_shown() {
+        1.0
+    } else {
+        reveal.alpha(Instant::now())
+    }
+}
+
 fn layout_scrollbar(
     enabled: bool,
     alpha: f32,
+    near: bool,
     scrollbar: VtScrollbar,
     bounds: Bounds<Pixels>,
     light_theme: bool,
@@ -5632,10 +5657,16 @@ fn layout_scrollbar(
         return None;
     }
 
-    let thickness = px(TERMINAL_SCROLLBAR_THICKNESS);
-    let slot_height = (bounds.size.height - px(4.)).max(px(0.));
+    // The app's hairline: 3px at rest, 8px while the pointer is near or drags it.
+    let thickness = px(if near {
+        APP_SCROLLBAR_NEAR_WIDTH
+    } else {
+        APP_SCROLLBAR_REST_WIDTH
+    });
+    let gap = px(APP_SCROLLBAR_EDGE_GAP);
+    let slot_height = (bounds.size.height - gap * 2.).max(px(0.));
     let slot = Bounds::new(
-        point(bounds.right() - thickness - px(2.), bounds.top() + px(2.)),
+        point(bounds.right() - thickness - gap, bounds.top() + gap),
         size(thickness, slot_height),
     );
     let knob_height = (slot_height * (scrollbar.len as f32 / scrollbar.total as f32))
@@ -5650,9 +5681,8 @@ fn layout_scrollbar(
     let knob_y = slot.origin.y + (slot_height - knob_height) * offset_fraction;
     let knob = Bounds::new(point(slot.origin.x, knob_y), size(thickness, knob_height));
 
-    // CDXC:DesignSystem 2026-09-16 SEE-ALSO:
-    // Exact app scrollbar colors are shared with packages/components/ui/scrollbar-theme.css.
-    let mut knob_color: Hsla = gpui::rgb(if light_theme { 0xbcbcbd } else { 0x424346 }).into();
+    let (rest, widened) = app_scrollbar_colors(light_theme);
+    let mut knob_color = if near { widened } else { rest };
     knob_color.a *= alpha.clamp(0., 1.);
     Some(ScrollbarLayout {
         slot,

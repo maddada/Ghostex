@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use super::markup::{elements, rendered_markup, Element};
 use super::store::{read_page, read_record};
 
 /// One choice of a page question.
@@ -171,27 +172,34 @@ pub(crate) fn page_overview(gxserver_state_dir: &Path, id: &str) -> Option<PageO
 }
 
 fn parse_questions(html: &str) -> Vec<PageQuestion> {
-    let mut questions = written_questions(html);
-    add_row_choices(&mut questions, &page_rows(html));
+    let markup = rendered_markup(html);
+    let mut questions = read_questions(question_form(&markup));
+    // Rows are read from the whole page, as the kit's `rowNodes` reads the whole document.
+    add_row_choices(&mut questions, &page_rows(&markup));
     questions
 }
 
 /// The page's questions with only the `<gx-choice>` lines the author wrote, no rows added: what
 /// `ghostex visual check` judges a question's own list by (ghostex_cli/visual_choice_mix.rs).
 pub(crate) fn written_questions(html: &str) -> Vec<PageQuestion> {
+    read_questions(question_form(&rendered_markup(html)))
+}
+
+/// What is inside the page's first `<gx-questions>` (to its own closing tag, else the end), the one
+/// element the kit's `init()` turns into the form and reads `<gx-question>`s from; empty when the
+/// page has none. A `<gx-question>` outside it is never asked in the browser, so it is not here.
+pub(crate) fn question_form(markup: &str) -> &str {
+    elements(markup, "gx-questions")
+        .into_iter()
+        .next()
+        .map_or("", |form| form.inner)
+}
+
+/// [`written_questions`] of markup [`rendered_markup`] already cleaned.
+fn read_questions(markup: &str) -> Vec<PageQuestion> {
     let mut questions = Vec::new();
     let mut used: Vec<String> = Vec::new();
-    let mut rest = html;
-    while let Some(at) = find_tag(rest, "gx-question") {
-        let after = &rest[at + "<gx-question".len()..];
-        let head_end = after.find('>').unwrap_or(after.len());
-        let head = &after[..head_end];
-        let body_start = (head_end + 1).min(after.len());
-        let body_end = after[body_start..]
-            .find("</gx-question>")
-            .map_or(after.len(), |end| body_start + end);
-        let body = &after[body_start..body_end];
-        rest = &after[body_end..];
+    for Element { head, inner: body } in elements(markup, "gx-question") {
         let title = decode(attribute(head, "title").unwrap_or_default().trim());
         let mut key = decode(attribute(head, "name").unwrap_or_default().trim());
         if key.is_empty() {
@@ -388,17 +396,8 @@ fn row_label(after_start: &str) -> String {
 
 fn parse_choices(body: &str) -> Vec<PageChoice> {
     let mut choices = Vec::new();
-    let mut rest = body;
-    while let Some(at) = find_tag(rest, "gx-choice") {
-        let after = &rest[at + "<gx-choice".len()..];
-        let head_end = after.find('>').unwrap_or(after.len());
-        let head = &after[..head_end];
-        let inner_start = (head_end + 1).min(after.len());
-        let inner_end = after[inner_start..]
-            .find("</gx-choice>")
-            .map_or(after.len(), |end| inner_start + end);
-        let label = label_text(&after[inner_start..inner_end]);
-        rest = &after[inner_end..];
+    for Element { head, inner } in elements(body, "gx-choice") {
+        let label = label_text(inner);
         let value = decode(attribute(head, "value").unwrap_or_default().trim());
         choices.push(PageChoice {
             value: if value.is_empty() {
@@ -411,23 +410,6 @@ fn parse_choices(body: &str) -> Vec<PageChoice> {
         });
     }
     choices
-}
-
-/// Where `<name` starts as a whole tag name.
-fn find_tag(text: &str, name: &str) -> Option<usize> {
-    let open = format!("<{name}");
-    let mut from = 0;
-    while let Some(found) = text[from..].find(&open) {
-        let at = from + found;
-        let next = text[at + open.len()..].chars().next();
-        if next.is_some_and(|character| {
-            character.is_whitespace() || character == '>' || character == '/'
-        }) {
-            return Some(at);
-        }
-        from = at + open.len();
-    }
-    None
 }
 
 /// The choice's text the kit shows as its label: its content without `<small>` details or tags,

@@ -69,6 +69,9 @@ pub(crate) enum GpuiAppModalKind {
     CoordinatorDetails,
     /// Send Bug / Feedback, from the More options menu (feedback_modal_lifecycle.rs).
     Feedback,
+    /// Import Chats, from the More options menu and the sidebar's import card
+    /// (import_chats_lifecycle.rs).
+    ImportChats,
     /// "Ghostex closed unexpectedly", opened by the app at the open after a crash
     /// (crash_report_modal_lifecycle.rs), never by a bridge message.
     CrashReport,
@@ -92,6 +95,9 @@ pub(crate) enum GpuiAppModalKind {
     /// The one-time 11.0.1 security notice: pair phones and computers again
     /// (security_upgrade_modal_lifecycle.rs). Opened directly when gxserver says it is due.
     SecurityUpgrade,
+    /// The one-time Linux notice that Easy Connect now runs only Ghostex's own helper and phones
+    /// need to pair again (easy_connect_helper_notice_lifecycle.rs). Opened when gxserver says so.
+    EasyConnectHelperNotice,
 }
 
 impl GpuiAppModalKind {
@@ -100,6 +106,7 @@ impl GpuiAppModalKind {
             "addProject" => Some(Self::AddProject),
             "agentHooksRequired" => Some(Self::AgentHooksRequired),
             "securityUpgrade" => Some(Self::SecurityUpgrade),
+            "easyConnectHelperNotice" => Some(Self::EasyConnectHelperNotice),
             "settings" => Some(Self::Settings),
             "themeEditor" => Some(Self::ThemeEditor),
             "hotkeys" => Some(Self::Hotkeys),
@@ -144,6 +151,7 @@ impl GpuiAppModalKind {
             "makeCoordinator" => Some(Self::MakeCoordinator),
             "coordinatorDetails" => Some(Self::CoordinatorDetails),
             "feedback" => Some(Self::Feedback),
+            "importChats" => Some(Self::ImportChats),
             "crashReport" => Some(Self::CrashReport),
             "createLinearTicket" => Some(Self::CreateLinearTicket),
             "workLinkPicker" => Some(Self::WorkLinkPicker),
@@ -161,6 +169,7 @@ impl GpuiAppModalKind {
             Self::AddProject => "addProject",
             Self::AgentHooksRequired => "agentHooksRequired",
             Self::SecurityUpgrade => "securityUpgrade",
+            Self::EasyConnectHelperNotice => "easyConnectHelperNotice",
             Self::Settings => "settings",
             Self::ThemeEditor => "themeEditor",
             Self::Hotkeys => "hotkeys",
@@ -203,6 +212,7 @@ impl GpuiAppModalKind {
             Self::MakeCoordinator => "makeCoordinator",
             Self::CoordinatorDetails => "coordinatorDetails",
             Self::Feedback => "feedback",
+            Self::ImportChats => "importChats",
             Self::CrashReport => "crashReport",
             Self::CreateLinearTicket => "createLinearTicket",
             Self::WorkLinkPicker => "workLinkPicker",
@@ -220,6 +230,7 @@ impl GpuiAppModalKind {
             Self::AddProject => "Ghostex Add Project",
             Self::AgentHooksRequired => "Ghostex Install Required Hooks",
             Self::SecurityUpgrade => "Ghostex Pair Your Devices Again",
+            Self::EasyConnectHelperNotice => "Ghostex Easy Connect Is More Secure",
             Self::Settings => "Ghostex Settings",
             Self::ThemeEditor => "Ghostex Theme Editor",
             Self::Hotkeys => "Ghostex Hotkeys",
@@ -259,6 +270,7 @@ impl GpuiAppModalKind {
             Self::MakeCoordinator => "Ghostex Make Coordinator",
             Self::CoordinatorDetails => "Ghostex Coordinator",
             Self::Feedback => "Ghostex Send Bug / Feedback",
+            Self::ImportChats => "Ghostex Import Chats",
             Self::CrashReport => "Ghostex Crash Report",
             Self::CreateLinearTicket => "Ghostex Create Linear Ticket",
             Self::WorkLinkPicker => "Ghostex Link Session",
@@ -370,6 +382,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_WIDTH),
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_INITIAL_HEIGHT),
             ),
+            Self::EasyConnectHelperNotice => size(
+                px(crate::app::window::EASY_CONNECT_HELPER_NOTICE_WIDTH),
+                px(crate::app::window::EASY_CONNECT_HELPER_NOTICE_INITIAL_HEIGHT),
+            ),
             /*
             CDXC:AppModal 2026-07-26-07:20:
             Settings, Hotkeys, Configure Agents, Configure Actions, and Open Targets all render the one tabbed Settings dialog in the modal host, so they must keep the full Settings frame even though their legacy standalone stylesheets are narrower.
@@ -460,6 +476,9 @@ impl GpuiAppModalKind {
                 px(crate::app::window::FEEDBACK_MODAL_WIDTH),
                 px(crate::app::window::FEEDBACK_MODAL_INITIAL_HEIGHT),
             ),
+            // `IMPORT_CHATS_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/import_chats_modal.rs (the
+            // web build has no such window).
+            Self::ImportChats => size(px(560.0), px(660.0)),
             Self::CrashReport => size(
                 px(crate::app::window::CRASH_REPORT_MODAL_WIDTH),
                 px(crate::app::window::CRASH_REPORT_MODAL_INITIAL_HEIGHT),
@@ -606,6 +625,7 @@ impl GpuiAppModalKind {
             | Self::SnoozeUntil
             | Self::RemoteSetup
             | Self::Feedback
+            | Self::ImportChats
             | Self::NewGbot
             | Self::NewBot
             | Self::NativeModeIntro
@@ -662,6 +682,7 @@ impl GpuiAppModalKind {
             Self::Worktree
             | Self::AgentHooksRequired
             | Self::SecurityUpgrade
+            | Self::EasyConnectHelperNotice
             | Self::CrashReport
             | Self::DeleteWorktree
             | Self::RenameWorktree

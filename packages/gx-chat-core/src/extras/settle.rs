@@ -112,6 +112,12 @@ fn settle_with_ids(
                 crate::extras::autopilot::settle_toggle(state, *request_id, answer.clone())
             {
                 effects.extend(more);
+            } else if let Some(more) = crate::extras::autopilot_card::settle_leave_relayed(
+                state,
+                *request_id,
+                answer.clone(),
+            ) {
+                effects.extend(more);
             } else if let Some(more) = crate::extras::collab::settle(
                 state,
                 *request_id,
@@ -168,6 +174,9 @@ fn settle_with_ids(
                 &mut next_request_id,
             ));
             advance_loading_stage(state, context);
+            if state.core.timer_fired(SAVED_COPY_LINE) {
+                state.core.request_publish();
+            }
             // A red Terminal View verdict looks at the screen again by itself.
             if !state.session.non_cli_mode
                 && terminal_tail::recheck_due(&mut state.extras.terminal_tail, context.now_ms)
@@ -489,6 +498,9 @@ fn arm_timers(state: &mut ChatState, context: &ChatContext) {
             state.extras.loading_timers_armed_at_ms = None;
         }
     }
+    // Only a stage still ahead is armed: a deadline in the past would fire on every settle.
+    let saved_copy = crate::extras::saved_copy::next_change_ms(state, now);
+    deadline(&mut state.core.timers, SAVED_COPY_LINE, saved_copy, now);
     let backfill = state.extras.subagent.view.has_pending_backfill();
     let recheck = state.extras.terminal_tail.recheck_at_ms;
     let timers = &mut state.core.timers;
@@ -507,6 +519,8 @@ const ACTIVITY_CLOCK: &str = "extras.activityClock";
 const LOADING_INDICATOR: &str = "extras.loadingIndicator";
 const LOADING_RETRY: &str = "extras.loadingRetry";
 const SUBAGENT_POLL: &str = "extras.subagentPoll";
+/// The saved copy's line moving to its next stage (`extras::saved_copy`).
+const SAVED_COPY_LINE: &str = "extras.savedCopyLine";
 const TERMINAL_TAIL_RECHECK: &str = "extras.terminalTailRecheck";
 /// The viewer's own `scheduleBackfill`, zero delay, separate from family b's because the two
 /// projectors keep separate placeholder queues.

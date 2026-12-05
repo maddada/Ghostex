@@ -854,7 +854,11 @@ fn with_resume_model_pin(
     command: String,
     own_command: bool,
 ) -> String {
-    let Some(family) = family.and_then(crate::agent_model_pins::pin_family) else {
+    // OpenCode's terminal app takes no model option; its conversation keeps its own model.
+    let Some(family) = family
+        .and_then(crate::agent_model_pins::pin_family)
+        .filter(|family| *family != "opencode")
+    else {
         return command;
     };
     let agent_session_id = session

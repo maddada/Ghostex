@@ -8,7 +8,7 @@ use crate::server::{AppState, RoutedResponse};
 use super::{
     answers::{reply, ANSWERS_BODY_MAX_BYTES},
     serve::VISUAL_PAGE_ROUTE_PREFIX,
-    store::{is_page_id, read_record, store_draft, StoreAnswersError},
+    store::{is_page_id, page_exists, read_record, store_draft, StoreAnswersError},
 };
 
 pub(crate) const VISUAL_PAGE_DRAFT_SUFFIX: &str = "/draft";
@@ -29,10 +29,14 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
     let Some(id) = page_of(&path) else {
         return no_such_page();
     };
+    // Before the body is read: this route answers before the auth gate.
+    if !page_exists(&state.paths.root_dir, &id) {
+        return no_such_page();
+    }
     let Ok(bytes) = axum::body::to_bytes(body, ANSWERS_BODY_MAX_BYTES).await else {
         return reply(
             StatusCode::PAYLOAD_TOO_LARGE,
-            json!({"ok": false, "error": "The draft is larger than 64 KiB."}),
+            json!({"ok": false, "error": "The draft is larger than 1 MiB."}),
         );
     };
     let (draft, edited_at) = match serde_json::from_slice::<Value>(&bytes) {

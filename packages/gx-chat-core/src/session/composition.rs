@@ -189,6 +189,7 @@ pub struct ComposeKey {
     pub working: bool,
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
+    pub autopilot: AutopilotRunsKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub preview_text: Option<String>,
     pub sends: Vec<crate::state::PendingSend>,
@@ -275,6 +276,7 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         working,
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
+        autopilot: AutopilotRunsKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
         preview_text: preview_text.map(str::to_string),
         sends: state.pending.sends.clone(),
@@ -327,7 +329,27 @@ pub struct TranscriptPartKey {
     pub pending: Vec<ChatRow>,
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
+    pub autopilot: AutopilotRunsKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
+}
+
+/// What Autopilot did in the chat (`transcript/autopilot_runs.rs`), and whether its cards offer
+/// "Turn off for this chat".
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct AutopilotRunsKey {
+    pub actions: Vec<crate::extras::autopilot_card::AutopilotAction>,
+    pub turn_off: bool,
+}
+
+impl AutopilotRunsKey {
+    fn of(state: &ChatState) -> Self {
+        let actions = crate::extras::autopilot_card::actions(state);
+        Self {
+            turn_off: !actions.is_empty()
+                && crate::extras::autopilot_card::can_turn_off_here(state),
+            actions,
+        }
+    }
 }
 
 /// The composed list's head as the last composition built it: what from, how many rows, and a
@@ -411,6 +433,7 @@ fn compose_after(
         pending: pending_messages.clone(),
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
+        autopilot: AutopilotRunsKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
     };
     let kept = state
@@ -433,6 +456,7 @@ fn compose_after(
             && part.key.pending == key.pending
             && part.key.async_questions_since == key.async_questions_since
             && part.key.agent_restarted_at == key.agent_restarted_at
+            && part.key.autopilot == key.autopilot
             && part.key.forked_from == key.forked_from
             // An empty head drew no line, which the first rows must bring.
             && (key.forked_from.is_none() || part.len > 0)
@@ -450,6 +474,12 @@ fn compose_after(
                 boundaried[*from..]
                     .iter()
                     .all(|message| message.timestamp.is_none_or(|at| at > *last))
+            })
+            // So does a run of Autopilot's actions.
+            && key.autopilot.actions.last().is_none_or(|last| {
+                boundaried[*from..]
+                    .iter()
+                    .all(|message| message.timestamp.is_none_or(|at| at > last.at_ms))
             })
             && !boundaried[*from..]
                 .iter()
@@ -492,12 +522,16 @@ fn compose_after(
         }
         (None, None) => {
             let mut transcript = crate::transcript::forked_from::with_forked_from_row(
-                crate::transcript::agent_restarts::with_agent_restart_rows(
-                    crate::transcript::local_command::without_shell_echo_queue_rows(
-                        reconcile_local_command_output(boundaried, &state.session.app_commands),
-                        &pending_messages,
+                crate::transcript::autopilot_runs::with_autopilot_rows(
+                    crate::transcript::agent_restarts::with_agent_restart_rows(
+                        crate::transcript::local_command::without_shell_echo_queue_rows(
+                            reconcile_local_command_output(boundaried, &state.session.app_commands),
+                            &pending_messages,
+                        ),
+                        &state.session.agent_restarted_at,
                     ),
-                    &state.session.agent_restarted_at,
+                    &key.autopilot.actions,
+                    key.autopilot.turn_off,
                 ),
                 key.forked_from.as_ref(),
             );

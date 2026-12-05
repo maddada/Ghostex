@@ -55,6 +55,7 @@ impl GhostexGpuiApp {
             return;
         };
         let path = format!("{PAGE_DOCUMENT_ROOT}/{id}.html");
+        self.native_docs_send_kept_page_draft(&page.source, cx);
         match self.native_docs.document_mut(&path) {
             Some(document) => {
                 document.page = Some(page.source);
@@ -158,6 +159,9 @@ impl GhostexGpuiApp {
                         remote_project,
                     })
                 });
+                if let Some(source) = &page {
+                    this.native_docs_send_kept_page_draft(source, cx);
+                }
                 let Some(document) = this.native_docs.document_mut(&path) else {
                     return;
                 };
@@ -239,6 +243,7 @@ impl GhostexGpuiApp {
             cx,
         )?;
         surface.update(cx, |surface, _| surface.show_when_placed());
+        self.native_docs_watch_page_drafts(&surface, cx);
         // Dictate starts only while this browser shows a page in the Files view, in a Ghostex
         // window the reader is using (app/page_dictation.rs).
         let shown: crate::app::page_dictation::PageShown = {

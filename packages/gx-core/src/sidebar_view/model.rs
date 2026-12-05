@@ -60,6 +60,10 @@ struct GroupKey {
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
+    /// Pinned order orders the Pinned section (`order_rows_for_display`), so a change re-sorts it.
+    pinned_session_order: super::inputs::PinnedSessionOrder,
+    /// Session order orders Working and Sessions, so a change re-sorts them.
+    project_session_order: super::inputs::ProjectSessionOrder,
     /// The machine's stream dropped while its rows are held, which fades the whole group.
     is_stale: bool,
     /// The remote machine's name as the settings spell it; it rides in the group's Copy Details.
@@ -828,6 +832,9 @@ impl SidebarViewModel {
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
         super::chief::name_home_chief_rows(&mut plans, effective);
+        // Autopilot's rows leave the Ghostex AI entry, or are all the list shows in its mode
+        // (`chief.rs`).
+        let autopilot = super::chief::split_autopilot_rows(&mut plans, effective);
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -937,6 +944,7 @@ impl SidebarViewModel {
             spaces: merged_documents.0,
             joined_spaces: super::workspaces::joined_space_workspaces(store, effective, &machine),
             spaces_enabled: super::machine_spaces::spaces_enabled_on(store, effective, &machine),
+            autopilot,
             collections: merged_documents.1,
             local_machine_loaded: store.loaded(&MachineId::Local).is_some(),
             machine_summaries: &state.machine_summaries,
@@ -1497,6 +1505,8 @@ fn group_key(
             .unwrap_or_default(),
         enable_parking: inputs.settings.enable_session_parking,
         sort_mode: inputs.settings.sort_mode,
+        pinned_session_order: inputs.settings.pinned_session_order,
+        project_session_order: inputs.settings.project_session_order,
         is_stale: plan.is_stale,
         machine_name: plan
             .remote_machine

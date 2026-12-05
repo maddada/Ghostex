@@ -47,7 +47,6 @@ impl NativeChatView {
         let expandable = !detail.is_empty() || !actions.is_empty();
         let expanded = expandable && self.expanded.contains(key);
         let motion = self.disclosure_frame(key, expanded, cx);
-        let hairline = p.foreground.opacity(if p.light { 0.08 } else { 0.05 });
         let glyph = if tone == "wait" {
             "titlebar/alert-triangle.svg"
         } else {
@@ -107,8 +106,7 @@ impl NativeChatView {
         }
         let opened = (expanded || motion.is_some()).then(|| {
             let body = div()
-                .border_t_1()
-                .border_color(hairline)
+                .map(|body| shape.open_body(body, p))
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))

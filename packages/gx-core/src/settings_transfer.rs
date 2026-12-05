@@ -38,7 +38,7 @@ const HOTKEYS_KEY: &str = "hotkeys";
 pub const USER_ONLY_CARRIED: &[&str] = &ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS;
 
 /// CDXC:SettingsSync 2026-11-14 WHY:
-/// Settings that only make sense on the computer that wrote them stay out of the file, besides the ones settings sync already keeps on each computer (`APPEARANCE_LEFT_OUT`: the glass picture and video, the interface scale and zoom): folders and files on that computer, the microphone and WSL distribution it has, each computer's own sync switches (Settings > Sync says each has its own), automatic folder trust (a security choice made on each computer; the API refuses turning it on anyway) and Start boxes from your phone (it copies keys to that computer's paired phones).
+/// Settings that only make sense on the computer that wrote them stay out of the file, besides the ones settings sync already keeps on each computer (`APPEARANCE_LEFT_OUT`: the glass picture and video, the interface scale and zoom): folders and files on that computer, the microphone and WSL distribution it has, each computer's own sync switches (Settings > Sync says each has its own), automatic folder trust and Never stop for approvals (security choices made on each computer; the API refuses turning them on anyway) and Start boxes from your phone (it copies keys to that computer's paired phones).
 const LEFT_ON_EACH_COMPUTER: &[&str] = &[
     "terminalBackgroundImage",
     "defaultProjectsFolder",
@@ -48,6 +48,7 @@ const LEFT_ON_EACH_COMPUTER: &[&str] = &[
     "windowsWslDistribution",
     "dictateMicrophone",
     "trustProjectFoldersAutomatically",
+    "nativeNeverStopApprovals",
     "cloudBoxesPhoneStartEnabled",
 ];
 

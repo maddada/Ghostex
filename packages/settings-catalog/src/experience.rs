@@ -340,13 +340,29 @@ pub fn writes(area: &Area, preset: Preset) -> Vec<(&'static str, Value)> {
         .collect()
 }
 
+/// The level to save after a pick on the Experience page (a level card, an area's level or one of
+/// its Custom switches) leaves the settings at `value`: the preset every area then matches, or
+/// `None` (Custom), which keeps the saved level.
+pub fn level_after_pick(value: &dyn Fn(&str) -> Value) -> Option<(&'static str, Value)> {
+    overall(value).map(|preset| {
+        (
+            crate::power_user_flags::LEVEL_KEY,
+            Value::String(preset.id().to_string()),
+        )
+    })
+}
+
 /// The settings picking `preset` for the whole of Experience writes: every area's, and the level
 /// itself (`power_user_flags::LEVEL_KEY`).
 ///
-/// CDXC:Settings 2026-11-27 DECISION:
-/// Experience now remembers the level picked for the whole app: Advanced shows every page's Power
-/// User Flags, and picking Chill or Regular hides them again (`crate::power_user_flags` has the
-/// user's words). Picking a level for one area only does not change it.
+/// CDXC:Settings 2026-12-05 DECISION:
+/// Experience remembers the level picked for the whole app: Advanced shows every page's Power User
+/// Flags, and Chill or Regular hides them again (`crate::power_user_flags` has the user's words).
+/// The user saw the flags while Experience said Chill, because picking a level one area at a time
+/// left the saved level as it was. User, Q564: "A. Fix both": a pick on the Experience page that
+/// leaves all three areas on one preset saves that preset as the level too (`level_after_pick`),
+/// so the cards and the flags agree. Supersedes the 2026-11-27 rule that a pick for one area never
+/// changes the level.
 pub fn writes_all(preset: Preset) -> Vec<(&'static str, Value)> {
     AREAS
         .iter()

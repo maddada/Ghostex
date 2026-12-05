@@ -328,6 +328,9 @@ pub(super) struct GxserverEndpoint {
     pub(super) session_id: String,
     pub(super) instance: String,
     saw_working: Arc<AtomicBool>,
+    /// Whether the turn that just ended ran no model reply (CDXC:Notifications 2026-12-05 in
+    /// agents/command_turns.rs).
+    pub(super) no_model_turn: Arc<AtomicBool>,
 }
 
 impl GxserverEndpoint {
@@ -385,6 +388,7 @@ impl GxserverEndpoint {
             session_id,
             instance,
             saw_working: Arc::new(AtomicBool::new(false)),
+            no_model_turn: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -501,6 +505,9 @@ impl GxserverEndpoint {
             if let Some(code) = stop_error.filter(|s| !s.trim().is_empty()) {
                 params["stopError"] = json!(code);
             }
+        }
+        if event_name == "Stop" && self.no_model_turn.load(Ordering::Relaxed) {
+            params[crate::agents::command_turns::NO_MODEL_TURN_PARAM] = json!(true);
         }
         if let Some(sid) = native_session_id.filter(|s| !s.is_empty()) {
             params["agentSessionId"] = json!(sid);

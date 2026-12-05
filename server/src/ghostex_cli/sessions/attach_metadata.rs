@@ -136,6 +136,11 @@ pub(super) fn apply_attach_metadata_to_cli_session(
             session.get("title"),
             session.get("sessionId"),
         ]));
+        if restore_blocked.and_then(|value| value.get("reason")) == Some(&json!("readOnlyImport")) {
+            return Err(CliError::Other(format!(
+                "Session {label} is an imported chat; send it a message in its chat first and it continues here."
+            )));
+        }
         return Err(CliError::Other(format!(
             "Session {label} cannot be restored because its cwd is missing{cwd}."
         )));

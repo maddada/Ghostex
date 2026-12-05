@@ -30,6 +30,7 @@ pub mod intros;
 pub mod json;
 pub mod layout;
 pub mod modules;
+pub mod never_stop;
 mod pages;
 pub mod platform_text;
 pub mod power_user_flags;
@@ -575,6 +576,30 @@ pub fn pin_usage_on_saved_rail_pins(
         return false;
     }
     pins.push(serde_json::Value::String("usage".to_string()));
+    true
+}
+
+/// Pins Autopilot on the rail's saved pins (`sidebarRailPins`), once: right after Hermes, else
+/// after Ask Ghostex AI, else at the end of the top group. Returns whether it changed anything.
+///
+/// CDXC:Autopilot 2026-12-05 DECISION:
+/// User: "i think we only show the autopilot rows when i click on autopilot new icon in the rail". The Autopilot rows left the Ghostex AI entry for the rail's Autopilot button, so everyone gets the button once (the desktop runs this behind its own marker file, `migrate_sidebar_rail_autopilot_once`); unpinning it afterwards sticks. The button shows only while some computer has an Autopilot row.
+pub fn pin_autopilot_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("autopilot")) {
+        return false;
+    }
+    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
+    let at = after("hermes")
+        .or_else(|| after("mainHub"))
+        .map(|index| index + 1)
+        .or_else(|| after("slot:bottom"))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("autopilot".to_string()));
     true
 }
 

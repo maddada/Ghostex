@@ -99,7 +99,8 @@ impl GhostexGpuiApp {
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
-        // Each toggle while pinned (header_pins.rs); with neither, no divider either.
+        // Each toggle while pinned (header_pins.rs); the pop-out button after them is always
+        // there, so the divider before them is too.
         let bottom = self.header_slot_pinned(HeaderSlot::BottomPanel);
         let side = self.header_slot_pinned(HeaderSlot::SidePanel);
         h_flex()
@@ -107,23 +108,22 @@ impl GhostexGpuiApp {
             .h(px(TITLEBAR_CONTROL_HEIGHT))
             .items_center()
             .gap(px(2.0))
-            .when(bottom || side, |this| {
-                this.child(
-                    // Visual-only separator: a plain div with no id and no interactivity, so it
-                    // registers no hitbox and the band's drag area keeps the gap.
-                    div()
-                        .w(px(1.0))
-                        .h(px(14.0))
-                        .mx(px(5.0))
-                        .bg(titlebar_split_button_border_color()),
-                )
-            })
+            .child(
+                // Visual-only separator: a plain div with no id and no interactivity, so it
+                // registers no hitbox and the band's drag area keeps the gap.
+                div()
+                    .w(px(1.0))
+                    .h(px(14.0))
+                    .mx(px(5.0))
+                    .bg(titlebar_split_button_border_color()),
+            )
             .when(bottom, |this| {
                 this.child(self.render_workarea_header_command_terminal_toggle(cx))
             })
             .when(side, |this| {
                 this.child(self.render_workarea_header_view_panel_toggle(cx))
             })
+            .child(self.render_workarea_header_side_panel_pop_out(cx))
             .on_prepaint(|bounds, _window, _cx| {
                 PANEL_TOGGLES_WIDTH.store(bounds.size.width.as_f32().to_bits(), Ordering::Relaxed);
             })
@@ -287,5 +287,38 @@ impl GhostexGpuiApp {
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
                 titlebar_tooltip(tooltip.clone(), window, cx)
             })
+    }
+
+    /// CDXC:SidePanel 2026-12-05 DECISION:
+    /// User: "i want a 3rd button to the right of these 2 that opens the sidepanel popped out. always show the button to pop out the sidepanel to the right of the toggle sidepanel button and make sure the icon and style matches those 2 icons pls". It is always shown (not pinnable), drawn like the two toggles with the same frame in its icon, and pops out the project's side panel, or brings its window forward when it is already out.
+    pub(crate) fn render_workarea_header_side_panel_pop_out(
+        &self,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        let popped_out = self.side_panel_popped_out();
+        let tooltip = if popped_out {
+            titlebar_tooltip_label("Go to side panel window", "popOutSidePanel")
+        } else {
+            titlebar_tooltip_label("Pop out side panel", "popOutSidePanel")
+        };
+        header_icon_button(
+            "ghostex-gpui-workarea-header-side-panel-pop-out",
+            popped_out,
+        )
+        .child(header_icon(
+            TITLEBAR_ICON_PANEL_POP_OUT,
+            titlebar_active_text_color(),
+        ))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                this.pop_out_or_focus_side_panel(cx);
+            }),
+        )
+        .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, move |window, cx| {
+            titlebar_tooltip(tooltip.clone(), window, cx)
+        })
     }
 }

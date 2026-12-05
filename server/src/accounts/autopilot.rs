@@ -74,7 +74,12 @@ pub(crate) fn switch_at_limit(
     params.insert("sessionId".into(), json!(session_id));
     params.insert("account".into(), json!(target));
     params.insert("force".into(), json!(true));
-    let result = cli::switch_session(state, &params)?;
+    let result = SWITCHING.with(|switching| {
+        switching.set(true);
+        let result = cli::switch_session(state, &params);
+        switching.set(false);
+        result
+    })?;
     if result["status"].as_str() == Some("failed") {
         return Err(DomainStateError::bad_request(
             result["error"]
@@ -294,4 +299,17 @@ pub(crate) fn agent_has_room(
         return true;
     };
     provider_has_eligible_room_for_model(&registry, &snapshot, provider, model)
+}
+
+thread_local! {
+    static SWITCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread is in Autopilot's own switch, so the switch card names Autopilot
+/// (`accountSwitch.source: "autopilot"`, endpoint.rs).
+///
+/// CDXC:Autopilot 2026-12-05 DECISION:
+/// User (Q513 A, Q524 A): the usage-limit switch card names Autopilot while it switches and after ("Autopilot is switching to Work", then "Autopilot switched to Work"). Autopilot's switch was filed as one the user made, so its card also said "Send your next message" although Autopilot already sent one. An older chat core reads the new source as a switch made by hand, as before.
+pub(crate) fn switching() -> bool {
+    SWITCHING.with(std::cell::Cell::get)
 }

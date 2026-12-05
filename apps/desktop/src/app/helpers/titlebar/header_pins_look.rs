@@ -31,26 +31,19 @@ pub(crate) enum HeaderSlot {
     SidePanel,
 }
 
-/// The ⋯ menu's groups, in order, with the rows each holds in order.
-pub(crate) const HEADER_MORE_SECTIONS: [(&str, &[HeaderSlot]); 4] = [
-    (
-        "This chat",
-        &[
-            HeaderSlot::Work,
-            HeaderSlot::SessionDetails,
-            HeaderSlot::Share,
-            HeaderSlot::Popout,
-        ],
-    ),
-    (
-        "Project",
-        &[HeaderSlot::Start, HeaderSlot::Open, HeaderSlot::Commit],
-    ),
-    (
-        "Agents",
-        &[HeaderSlot::Claude, HeaderSlot::GrokBot, HeaderSlot::Voice],
-    ),
-    ("Panels", &[HeaderSlot::BottomPanel, HeaderSlot::SidePanel]),
+/// The ⋯ menu's groups, in order (this chat, the project, agents, panels), with the rows each
+/// holds in order. The menu draws a divider between groups and no group titles (CDXC:Titlebar
+/// 2026-12-05 in render/workarea_header/header_pins.rs).
+pub(crate) const HEADER_MORE_GROUPS: [&[HeaderSlot]; 4] = [
+    &[
+        HeaderSlot::Work,
+        HeaderSlot::SessionDetails,
+        HeaderSlot::Share,
+        HeaderSlot::Popout,
+    ],
+    &[HeaderSlot::Start, HeaderSlot::Open, HeaderSlot::Commit],
+    &[HeaderSlot::Claude, HeaderSlot::GrokBot, HeaderSlot::Voice],
+    &[HeaderSlot::BottomPanel, HeaderSlot::SidePanel],
 ];
 
 impl HeaderSlot {
@@ -204,6 +197,39 @@ pub(crate) struct PinWorkareaHeaderSlot {
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct RunWorkareaHeaderSlot {
     pub(crate) slot: String,
+}
+
+/// The ⋯ menu's last row: opens Settings > Extensions where the header's buttons are turned on
+/// and off (CDXC:Titlebar 2026-12-05 in render/workarea_header/header_pins.rs).
+#[derive(Clone, Debug, Default, Eq, PartialEq, gpui::Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct CustomizeWorkareaHeaderButtons;
+
+/// The Customize header buttons row's icon and label.
+pub(crate) const HEADER_MORE_CUSTOMIZE_ICON: &str = "titlebar/adjustments-horizontal.svg";
+pub(crate) const HEADER_MORE_CUSTOMIZE_LABEL: &str = "Customize header buttons";
+
+/// The Customize header buttons row, laid out as `header_more_row` lays out a control's row.
+pub(crate) fn header_more_customize_row() -> impl IntoElement {
+    let foreground = titlebar_popup_menu_foreground();
+    h_flex()
+        .min_w_0()
+        .max_w_full()
+        .flex_1()
+        .min_h(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT))
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE))
+        .text_color(foreground)
+        .child(header_icon(HEADER_MORE_CUSTOMIZE_ICON, foreground))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(ghostex_i18n::tr(HEADER_MORE_CUSTOMIZE_LABEL)),
+        )
 }
 
 /// One ⋯ row, as the menu and its height read it.

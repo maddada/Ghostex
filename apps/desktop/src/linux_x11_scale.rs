@@ -14,8 +14,6 @@ static DETECTED_SCALE: OnceLock<DetectedScale> = OnceLock::new();
 
 /// Where the scale the app runs at came from, for Settings > Interface > Display scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-// The setup launcher (bin/ghostex_gpui_cef_bootstrap.rs) shares this file and reads none of it.
-#[allow(dead_code)]
 pub(crate) enum ScaleSource {
     /// `GPUI_X11_SCALE_FACTOR` was set before Ghostex started; it wins over Settings too.
     Environment,
@@ -33,8 +31,6 @@ pub(crate) enum ScaleSource {
 
 /// What the scale picker found at launch.
 #[derive(Clone, Copy, Debug)]
-// The setup launcher (bin/ghostex_gpui_cef_bootstrap.rs) shares this file and reads none of it.
-#[allow(dead_code)]
 pub(crate) struct DetectedScale {
     /// The scale Automatic gives, when Ghostex knows it (`None` when GPUI decides).
     pub automatic: Option<f32>,
@@ -106,8 +102,6 @@ pub(crate) fn pin_gpui_x11_scale_factor() {
 }
 
 /// What the scale picker found at launch, once it has run.
-// The setup launcher (bin/ghostex_gpui_cef_bootstrap.rs) shares this file and reads none of it.
-#[allow(dead_code)]
 pub(crate) fn detected_scale() -> Option<DetectedScale> {
     DETECTED_SCALE.get().copied()
 }

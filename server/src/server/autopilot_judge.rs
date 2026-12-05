@@ -189,6 +189,22 @@ pub(super) fn peek_flagged_check(key: &SessionKey, now: i64) -> Option<FlaggedCh
         .then(|| check.clone())
 }
 
+/// "Leave it" on a card the supervisor was asked to check: its check goes quietly, with its
+/// wake item, so nothing approves the card and no "settings changed" line is logged for it.
+pub(super) fn drop_flagged_check(key: &SessionKey) {
+    let Ok(mut judge) = judge().lock() else {
+        return;
+    };
+    let Some(check) = judge.checks.remove(key) else {
+        return;
+    };
+    let why = check.kind.why();
+    judge
+        .queue
+        .retain(|item| !(item.key == *key && item.why == why));
+    judge.handed.remove(&(key.clone(), why.to_string()));
+}
+
 /// Takes this card's check so it is answered once, with its wake item if no wake has read it
 /// yet. `None` when the session's check is gone or belongs to another card.
 pub(super) fn take_flagged_check(key: &SessionKey, tool_use_id: &str) -> Option<FlaggedCheck> {
@@ -379,9 +395,13 @@ fn expire_flagged_checks(state: &AppState, config: &AutopilotConfig, now: i64) {
                 ),
                 did: format!("Left it for you: {why}, so nothing approved it."),
                 rule: taken.kind.rule().to_string(),
+                why: String::new(),
                 outcome: autopilot::Outcome::Parked,
             },
         );
+        autopilot::card::supervisor_left(&key.0, &key.1, why);
+        crate::server::republish_session_chat(state, &key.0, &key.1);
+        crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
     }
 }
 
@@ -645,6 +665,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
                         did: "Paused supervisor wakes until an eligible account resets."
                             .to_string(),
                         rule: "supervisor-limit".to_string(),
+                        why: String::new(),
                         outcome: autopilot::Outcome::Waited,
                     },
                 );
@@ -783,6 +804,7 @@ async fn wake(
                             supervisor_name(&switched.agent, switched.model())
                         ),
                         rule: "supervisor-switch".to_string(),
+                        why: String::new(),
                         outcome: autopilot::Outcome::Done,
                     },
                 );
@@ -950,6 +972,7 @@ pub(super) async fn maybe_compact(state: Arc<AppState>) {
             saw: format!("Its conversation reached {size} tokens."),
             did,
             rule: "supervisor-compact".to_string(),
+            why: String::new(),
             outcome,
         },
     );
@@ -1078,6 +1101,7 @@ fn log_failure(state: &AppState, items: &[JudgmentItem], error: &str, delay: i64
                 retry_words(delay)
             ),
             rule: "supervisor".to_string(),
+            why: String::new(),
             outcome: autopilot::Outcome::Failed,
         },
     );

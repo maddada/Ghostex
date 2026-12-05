@@ -57,6 +57,8 @@ pub struct MenuItem {
     /// The second line of an agent launcher account row.
     pub detail: Option<String>,
     pub suffix: Option<String>,
+    /// A small chip after the label ("New" on Import Chats...).
+    pub tag: Option<String>,
     pub image_data_url: Option<String>,
     pub agent_icon: Option<String>,
     /// Set by the host when it opens a panel whose contents arrive later.
@@ -159,6 +161,11 @@ impl MenuItem {
         self
     }
 
+    pub(crate) fn with_tag(mut self, tag: &str) -> Self {
+        self.tag = Some(tag.to_string());
+        self
+    }
+
     pub(crate) fn with_page(mut self) -> Self {
         self.page = true;
         self
@@ -198,6 +205,7 @@ impl MenuItem {
         text("color", &self.color);
         text("detail", &self.detail);
         text("suffix", &self.suffix);
+        text("tag", &self.tag);
         text("imageDataUrl", &self.image_data_url);
         text("agentIcon", &self.agent_icon);
         text("menuOwner", &self.menu_owner);

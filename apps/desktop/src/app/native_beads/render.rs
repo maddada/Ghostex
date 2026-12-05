@@ -489,19 +489,29 @@ impl BeadsView {
                 .into_any_element();
         }
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .h_full()
             .child(
-                list(
-                    self.list.clone(),
-                    cx.processor(|this, index, window, cx| {
-                        this.render_tree_item(index, window, cx)
-                    }),
-                )
-                .size_full()
-                .pb(px(16.0)),
+                // The scrollbar's strip on the right, kept free of the rows' buttons.
+                div()
+                    .size_full()
+                    .pr(px(
+                        crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP,
+                    ))
+                    .child(
+                        list(
+                            self.list.clone(),
+                            cx.processor(|this, index, window, cx| {
+                                this.render_tree_item(index, window, cx)
+                            }),
+                        )
+                        .size_full()
+                        .pb(px(16.0)),
+                    ),
             )
+            .child(crate::app::window::native_modal_kit::app_vertical_scrollbar(&self.list))
             .into_any_element()
     }
 }

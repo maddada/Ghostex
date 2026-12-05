@@ -1,9 +1,9 @@
 //! The Fine-tune colours section of the Themes page (Theme colours until 2026-11-18): the theme roles (`themeRoles`,
 //! packages/settings-catalog/src/theme_roles.rs) one row each, a colour editor per appearance the
 //! app shows (a swatch that opens the Pick Color dialog, the text box, an opacity slider) and a
-//! Reset. The roles the Chat colours group shows (chat_colours.rs) are not repeated here. Borders,
-//! Dividers, Text and Grey text show at once; the rest fold under More theme colours, which starts
-//! closed and stays as it was left for the rest of the app run (CDXC:Settings 2026-11-25 in mod.rs).
+//! Reset. Every role folds under More theme colours, the chat's own four first (Your messages,
+//! Chat box, Cards, Accent: CDXC:Theming 2026-12-05 in chat_colours.rs); it starts closed and stays
+//! as it was left for the rest of the app run (CDXC:Settings 2026-11-25 in mod.rs).
 //!
 //! CDXC:Theming 2026-11-14 DECISION:
 //! User (Q3195, agent theming stage B): "if the user should see the roles, a compact Theme colours section on the Interface page (dependent rows hidden per the AGENTS.md rule), with a Reset to default per role". A role's field for an appearance the app does not show is hidden: Dark mode only shows the dark field, Light mode only the light one, System both. A field takes an opacity (4%) or a colour (#7dd3fc, #7dd3fc80); it saves once what is typed reads as one, and an empty field puts the theme's own colour back.
@@ -40,12 +40,35 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// The roles the Chat colours group shows (chat_colours.rs), so Theme colours leaves them out.
-pub(super) const CHAT_COLOUR_ROLES: [&str; 4] = ["userMessage", "chatBox", "surface", "accent"];
-
-/// How many of Fine-tune colours' own roles show without opening More theme colours: none, so the
-/// group is one More row until opened (CDXC:Settings 2026-11-18 in model.rs, Q4153).
-const FIRST_ROLES: usize = 0;
+/// The chat's own roles, first under More theme colours (CDXC:Theming 2026-12-05 in
+/// chat_colours.rs): the role, its title, what it colours and how its slider reads. Their wording
+/// is the chat's, so the rest of the fold leaves them out.
+const CHAT_COLOUR_ROWS: [(&str, &str, &str, SliderReads); 4] = [
+    (
+        "userMessage",
+        "Your messages",
+        "Your bubble. Drag See-through so the glass shows through it.",
+        SliderReads::SeeThrough,
+    ),
+    (
+        "chatBox",
+        "Chat box",
+        "The box you type in.",
+        SliderReads::Opacity,
+    ),
+    (
+        "surface",
+        "Cards",
+        "Tool calls, questions and the other cards in chat and panels.",
+        SliderReads::Opacity,
+    ),
+    (
+        "accent",
+        "Accent",
+        "Links, switches and sliders that are on, and other marks of the theme colour.",
+        SliderReads::Opacity,
+    ),
+];
 
 /// The swatch's side, and the slider track's width beside the text box.
 const SWATCH: f32 = 24.0;
@@ -65,21 +88,23 @@ pub(super) fn shown_appearances(appearance: &str) -> Vec<(bool, &'static str)> {
     }
 }
 
-/// Theme colours' own roles: every role but the Chat colours group's.
-fn own_roles() -> impl Iterator<Item = &'static ThemeRole> {
-    THEME_ROLES
-        .iter()
-        .filter(|role| !CHAT_COLOUR_ROLES.contains(&role.id))
+/// The rows under More theme colours, in order: the chat's four, then every other role.
+fn fold_rows() -> impl Iterator<Item = (&'static str, &'static str, &'static str, SliderReads)> {
+    CHAT_COLOUR_ROWS.into_iter().chain(
+        THEME_ROLES
+            .iter()
+            .filter(|role| !CHAT_COLOUR_ROWS.iter().any(|row| row.0 == role.id))
+            .map(|role: &ThemeRole| (role.id, role.title, role.about, SliderReads::Opacity)),
+    )
 }
 
 /// How many roles under More theme colours `saved` sets, in either appearance.
 pub(super) fn more_roles_set(saved: &Value) -> usize {
-    own_roles()
-        .skip(FIRST_ROLES)
-        .filter(|role| {
+    fold_rows()
+        .filter(|(id, ..)| {
             [false, true]
                 .into_iter()
-                .any(|light| saved_role(saved, light, role.id).is_some())
+                .any(|light| saved_role(saved, light, id).is_some())
         })
         .count()
 }
@@ -548,51 +573,50 @@ impl ThemeTab {
         let open = self.more_shown(MoreGroup::ThemeColours, t.searching, &|key| t.visible(key));
         let set_under_more = more_roles_set(&saved);
         let mut rows = Vec::new();
-        for (index, role) in own_roles().enumerate() {
-            if index == FIRST_ROLES && !t.searching {
-                let more_open = self.more_open[MoreGroup::ThemeColours.index()];
-                let summary = if set_under_more == 0 {
-                    SharedString::from(
-                        "Borders, dividers, text, links, controls, menus, rows, status colours",
-                    )
-                } else if set_under_more == 1 {
-                    SharedString::from("1 of these is set")
-                } else {
-                    SharedString::from(format!("{set_under_more} of these are set"))
-                };
-                rows.push(more_options_button(
+        if !t.searching {
+            let more_open = self.more_open[MoreGroup::ThemeColours.index()];
+            let summary = if set_under_more == 0 {
+                SharedString::from(
+                    "Your messages, the chat box, cards, the accent, borders, text, links, menus and more",
+                )
+            } else if set_under_more == 1 {
+                SharedString::from("1 of these is set")
+            } else {
+                SharedString::from(format!("{set_under_more} of these are set"))
+            };
+            rows.push(more_options_button(
+                &p,
+                "theme-more-theme-colours",
+                "More theme colours",
+                summary,
+                open,
+                move |page, _window, cx| {
+                    page.set_more_open(MoreGroup::ThemeColours, !more_open, cx)
+                },
+                cx,
+            ));
+        }
+        if open {
+            for (role, title, about, reads) in fold_rows() {
+                let (control, reset) = self.role_editor(t, role, reads, window, cx);
+                rows.push(setting_row(
                     &p,
-                    "theme-more-theme-colours",
-                    "More theme colours",
-                    summary,
-                    open,
-                    move |page, _window, cx| {
-                        page.set_more_open(MoreGroup::ThemeColours, !more_open, cx)
-                    },
+                    format!("theme-role-{role}"),
+                    RowSpec::new(title)
+                        .description(about)
+                        .modified(reset.is_some())
+                        .marker_after_label(),
+                    reset,
+                    control,
                     cx,
                 ));
             }
-            if index >= FIRST_ROLES && !open {
-                continue;
-            }
-            let (control, reset) = self.role_editor(t, role.id, SliderReads::Opacity, window, cx);
-            rows.push(setting_row(
-                &p,
-                format!("theme-role-{}", role.id),
-                RowSpec::new(role.title)
-                    .description(role.about)
-                    .modified(reset.is_some())
-                    .marker_after_label(),
-                reset,
-                control,
-                cx,
-            ));
         }
         super::super::super::fields::settings_section(
             &p,
             "Fine-tune colours",
             Some(SharedString::from(
-                "Pick a colour, or drag its opacity so the glass shows through. A value can also be an opacity of the text colour (4%), a step off the window colour (base+4% or base+4%/80%) or a colour (#7dd3fc). Empty keeps the theme's own; your messages, the chat box, cards and the accent are in Chat colours.",
+                "Pick a colour, or drag its opacity so the glass shows through. A value can also be an opacity of the text colour (4%), a step off the window colour (base+4% or base+4%/80%) or a colour (#7dd3fc). Empty keeps the theme's own.",
             )),
             None,
             rows,

@@ -31,10 +31,10 @@ impl GhostexGpuiApp {
             // Settings and the compact Theme editor are windows over the app, never a view on the
             // rail, so neither shows as on (CDXC:Sidebar 2026-11-25 on gx-core `RAIL_FOOT_ITEM`).
             "search" | "commands" | "settings" | "theme" => state.available = true,
-            // The Usage window (app/window/usage_window/): on while it is open.
+            // The Usage takeover (app/window/usage_window/): on while it is on screen.
             "usage" => {
                 state.available = true;
-                state.showing = self.usage_window_open();
+                state.showing = self.takeover_page_on() == Some(TakeoverPage::Usage);
             }
             // CDXC:Chief 2026-11-27 DECISION:
             // User: "icon in the rail for a Ask Ghostex AI shows red dot when it needs something lets not show dot on thhat rail icon pls". The rail's Ask Ghostex AI button draws no dot or badge in any state of its session (needs you or working); its sidebar row, notifications, Needs you and Inbox still show it.
@@ -55,6 +55,14 @@ impl GhostexGpuiApp {
             "hermes" => {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
+            }
+            // CDXC:Autopilot 2026-12-05 DECISION in gx-core sidebar_view/chief.rs
+            // `split_autopilot_rows`: shown while some computer has an Autopilot row; on while the
+            // sidebar shows only those rows; a dot while one of them needs the user.
+            "autopilot" => {
+                state.available = snapshot.is_some_and(|snapshot| snapshot.autopilot_available);
+                state.showing = snapshot.is_some_and(|snapshot| snapshot.autopilot_mode);
+                state.dot = snapshot.is_some_and(|snapshot| snapshot.autopilot_needs_you);
             }
             "voiceCall" => {
                 state.available = crate::app::voice_agent::voice_agent_on();
@@ -202,8 +210,9 @@ impl GhostexGpuiApp {
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
+            "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "voiceCall" => self.toggle_voice_agent_conversation(cx),
-            "usage" => self.toggle_usage_window(cx),
+            "usage" => self.toggle_usage_takeover(cx),
             // The ☰ menu's Settings row and the Settings hotkey open it the same way.
             "settings" => {
                 self.open_app_modal_from_bridge(json!({ "modal": "settings", "type": "open" }), cx)

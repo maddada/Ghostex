@@ -727,6 +727,10 @@ impl GhostexGpuiApp {
         if self.has_open_app_modal() {
             return true;
         }
+        self.open_easy_connect_helper_notice_held_for_return(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
         self.open_app_modals_held_for_return(cx);
         if self.has_open_app_modal() {
             return true;

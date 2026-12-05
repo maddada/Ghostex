@@ -42,11 +42,13 @@ use crate::workspace_groups::{SessionGroupOp, SessionGroupRequest};
 /// server/src/ghostex_cli/debug.rs.
 pub const DEBUG_SHOW_MODALS: [&str; 1] = ["native-mode-intro"];
 
-/// The tabs `ghostex settings open --tab` may name, each a `SettingsTabId` id
-/// (apps/desktop/src/app/window/settings_modal/model.rs). Keep in lockstep with
-/// `SETTINGS_MODAL_TABS` in server/src/ghostex_cli/settings.rs, which checks `--tab` first.
-pub const SETTINGS_MODAL_TABS: [&str; 36] = [
+/// The tabs `ghostex settings open --tab` may name: every `SettingsTabId` id
+/// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens
+/// (`settings`, `interface`, `voice`). The `ghostex` CLI checks `--tab` against this same list
+/// (server/src/ghostex_cli/settings.rs) before the desktop app checks it again.
+pub const SETTINGS_MODAL_TABS: [&str; 43] = [
     "settings",
+    "updates",
     "experience",
     "chat",
     "sidebar",
@@ -64,16 +66,22 @@ pub const SETTINGS_MODAL_TABS: [&str; 36] = [
     "grokBot",
     "voiceAgent",
     "voice",
+    "dictation",
     "connectors",
     "collab",
+    "sharing",
     "workspaces",
     "cloudBoxes",
     "extensions",
     "osIntegration",
     "remote",
+    "sync",
     "projects",
     "agents",
     "accounts",
+    "coordinators",
+    "autopilot",
+    "boosts",
     "secrets",
     "security",
     "actions",
@@ -561,6 +569,15 @@ pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
                 && modes.iter().all(|(family, mode)| {
                     !family.trim().is_empty()
                         && matches!(mode.as_str(), Some("agent-cli" | "non-cli"))
+                })
+        }
+        Value::Object(efforts) if key == "agentDefaultEfforts" => {
+            efforts.len() <= SETTINGS_PATCH_MAX_AGENT_OVERRIDES
+                && efforts.iter().all(|(family, effort)| {
+                    !family.trim().is_empty()
+                        && effort
+                            .as_str()
+                            .is_some_and(|value| !value.trim().is_empty() && value.len() <= 64)
                 })
         }
         Value::Object(models) if key == "agentDefaultModels" => {

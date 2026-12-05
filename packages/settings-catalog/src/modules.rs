@@ -428,6 +428,7 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 "PANEL_ANIMATION_SPEED_OPTIONS",
                 PANEL_ANIMATION_SPEED_OPTIONS.to_json(),
             ),
+            ("SCROLLBARS_OPTIONS", SCROLLBARS_OPTIONS.to_json()),
             (
                 "PREFERRED_AGENT_INTERFACE_INHERIT_VALUE",
                 PREFERRED_AGENT_INTERFACE_INHERIT_VALUE.to_json(),
@@ -495,6 +496,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
             (
                 "UNIFIED_SESSION_ORDER_OPTIONS",
                 UNIFIED_SESSION_ORDER_OPTIONS.to_json(),
+            ),
+            (
+                "PROJECT_SESSION_ORDER_OPTIONS",
+                PROJECT_SESSION_ORDER_OPTIONS.to_json(),
             ),
             (
                 "SIDEBAR_THEME_SETTING_OPTIONS",

@@ -139,6 +139,17 @@ impl ChatCore {
                 outcome,
                 crate::session::computer::unreachable_message(&self.state),
             );
+            // Any call the service answers, not only a transcript read, says it is back; the
+            // composer's own calls are often the first through once a busy gxserver recovers.
+            let answered = match &**outcome {
+                crate::wire::RpcOutcome::Ok { .. } => true,
+                crate::wire::RpcOutcome::Err { code, .. } => {
+                    !crate::session::reads::is_unreachable(code.as_deref())
+                }
+            };
+            if answered && self.state.messages.unreachable_since_ms.is_some() {
+                crate::session::reads::note_reachable(&mut self.state, &self.context, true);
+            }
         }
         // Index zero of the turn's clock reads is `now_ms` itself.
         self.state.core.clock_cursor = 1;

@@ -81,17 +81,19 @@ pub(crate) fn search_previous_sessions(
     sessions: Vec<Value>,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    search_previous_sessions_with_chat_matches(projects, sessions, params, &[])
+    search_previous_sessions_with_chat_matches(projects, sessions, params, &[], &|_| false)
 }
 
 /// `search_previous_sessions`, where a closed session whose chat words match the query
 /// (`chat_matches`, from server/src/chat_search/) is listed even when its title does not, with
-/// that match as its `chatMatch`.
+/// that match as its `chatMatch`. A session `hidden` answers true for is never listed; it still
+/// counts for fork families.
 pub(crate) fn search_previous_sessions_with_chat_matches(
     projects: Vec<Value>,
     sessions: Vec<Value>,
     params: &Map<String, Value>,
     chat_matches: &[Value],
+    hidden: &dyn Fn(&Value) -> bool,
 ) -> Result<Value, DomainStateError> {
     let chat_match_of = |session: &Value| -> Option<&Value> {
         let project_id = session.get("projectId").and_then(Value::as_str)?;
@@ -124,6 +126,7 @@ pub(crate) fn search_previous_sessions_with_chat_matches(
     let mut candidates = sessions
         .into_iter()
         .filter(is_previous_session_history_candidate)
+        .filter(|session| !hidden(session))
         .filter(|session| {
             params.get("externalOnly").and_then(Value::as_bool) != Some(true)
                 || session

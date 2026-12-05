@@ -121,6 +121,32 @@ pub(crate) fn file_link_path(file: &Path) -> Result<String, String> {
     if super::protected::is_protected(&file) {
         return Err("Files in this folder can't be opened from here.".to_string());
     }
+    Ok(one_file_link(file))
+}
+
+/// [`link_path`] for a browser link (`project_docs/browser_link.rs`): refused for a folder no
+/// link may read.
+pub(crate) fn folder_link_path(root: &Path, relative: &str) -> Result<String, String> {
+    if super::protected::is_protected(root) {
+        return Err("Files in this folder can't be opened from here.".to_string());
+    }
+    Ok(link_path(root, relative))
+}
+
+/// A one-file link for a browser link (`project_docs/browser_link.rs`), which checks the kind
+/// itself; [`file_link_path`] keeps its own list for the phone's media and PDFs.
+pub(crate) fn browser_file_link_path(file: &Path) -> Result<String, String> {
+    let file = std::fs::canonicalize(file)
+        .ok()
+        .filter(|file| file.is_file())
+        .ok_or_else(|| "The file does not exist on this computer.".to_string())?;
+    if super::protected::is_protected(&file) {
+        return Err("Files in this folder can't be opened from here.".to_string());
+    }
+    Ok(one_file_link(file))
+}
+
+fn one_file_link(file: PathBuf) -> String {
     let name = file
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -137,10 +163,7 @@ pub(crate) fn file_link_path(file: &Path) -> Result<String, String> {
             token
         }
     };
-    Ok(format!(
-        "{FILE_LINK_ROUTE_PREFIX}{token}/{}",
-        encode_relative(&name)
-    ))
+    format!("{FILE_LINK_ROUTE_PREFIX}{token}/{}", encode_relative(&name))
 }
 
 fn encode_relative(relative: &str) -> String {
