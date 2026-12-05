@@ -81,7 +81,7 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(6.0 * s))
-                    .child(dock_group_label(text(value, "label"), p))
+                    .child(dock_group_label(&text(value, "label"), p))
                     .child(crate::app::element::count_badge(
                         value["count"].as_u64().unwrap_or(0).to_string(),
                         p.foreground,
@@ -268,7 +268,7 @@ impl NativeChatView {
                     .text_color(p.card_muted)
                     .child(
                         svg()
-                            .path(state_icon(text(entry, "stateIcon")))
+                            .path(state_icon(&text(entry, "stateIcon")))
                             .size(px(13.0 * s))
                             .text_color(p.card_muted),
                     )
@@ -283,21 +283,17 @@ impl NativeChatView {
             .text_size(px(12.5 * s))
             .line_height(px(19.0 * s))
             .text_color(p.card_muted);
-        if let Some(asset) =
-            crate::app::helpers::workspace_tab_agent_icon_path(text(entry, "agent"))
-        {
+        let agent = text(entry, "agent");
+        if let Some(asset) = crate::app::helpers::workspace_tab_agent_icon_path(&agent) {
             meta = meta.child(
                 svg()
                     .path(asset)
                     .flex_shrink_0()
                     .size(px(12.0 * s))
-                    .text_color(super::new_session_welcome::brand_logo_color(
-                        text(entry, "agent"),
-                        p,
-                    )),
+                    .text_color(super::new_session_welcome::brand_logo_color(&agent, p)),
             );
         }
-        meta = meta.child(text(entry, "who").to_string());
+        meta = meta.child(text(entry, "who"));
         for part in [text(entry, "asked"), text(entry, "why")] {
             if !part.is_empty() {
                 meta = meta.child("\u{b7}").child(part.to_string());
