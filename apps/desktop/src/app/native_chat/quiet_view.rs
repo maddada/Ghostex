@@ -130,7 +130,8 @@ pub(super) struct QuietPlace {
 /// CDXC:SessionChat 2026-11-12 DECISION:
 /// User, of an opened "1 report · 1 tool call · 1 item updated" line whose message row sat a row gap above the next row but 8px below the work card: "gap is different, please fix (make it like the small one, not the larger one)". Every gap on the rail is this 8px, on the desktop and the phone (`QuietRow` in apps/mobile/app/src/chat/native/transcript/quietView.tsx).
 /// CDXC:SessionChat 2026-11-12 DECISION: User, of an opened "3 items updated" line whose "Work item finished" cards sat a row gap apart while an opened "1 report · 1 tool call" line's cards sat close: the gap between stacked cards in an opened line is "ALWAYS small". The work item cards on the rail are this 8px apart too, not the row gap one-line cards keep elsewhere (`work_card_stack`; the phone's `WorkCardStack` gets the same `gap`).
-const RAIL_ROW_GAP: f32 = 8.0;
+/// CDXC:SessionChat 2026-12-05 DECISION: User, picking C1 "slim" for the cards under "Working" (the decision on `SingleLineCard::shell`, cards.rs): the items sit 4px apart instead of about 9px. Every gap on the rail stays this one value, now 4px, superseding the 8px above; the phone's `QuietRow` and `WorkCardStack` match.
+const RAIL_ROW_GAP: f32 = 4.0;
 
 /// `item` without what of it stays in view after its line.
 /// Whether a workflow card id is an Antigravity helpers card's (the core's `is_helpers_card_id`).

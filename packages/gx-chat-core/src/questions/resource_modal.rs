@@ -86,11 +86,6 @@ fn loaded_form(state: &ChatState, id: &str) -> bool {
         .any(|form| form.id == id && form.error.is_empty())
 }
 
-/// Whether the chat holds the item's reply among its loaded rows.
-fn loaded(state: &ChatState, id: &str) -> bool {
-    holder_message(state, id).is_some()
-}
-
 /// The loaded reply that holds the item. The transcript's askers and content are refreshed after
 /// an event settles, so a window that was just read in is found by reading the loaded messages
 /// themselves.
@@ -470,6 +465,11 @@ pub fn project(state: &ChatState, context: &ChatContext) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether the chat holds the item's reply among its loaded rows.
+    fn loaded(state: &ChatState, id: &str) -> bool {
+        holder_message(state, id).is_some()
+    }
 
     fn index_entry(id: &str, kind: &str, offset: Option<u64>) -> Value {
         json!({"id": id, "kind": kind, "title": format!("About {id}"), "status": "waiting",

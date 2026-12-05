@@ -548,3 +548,18 @@ pub(crate) fn log_native_mouse_down(
 pub(crate) fn clear_active_native_view_registry() {
     clear_active_native_view();
 }
+
+/// Moves every page whose native view sits in the Ghostex window `from` (its native parent) into
+/// `to`, still running: the side panel's own window hands its pages back to the main window before
+/// it closes (app/side_panel_window/), because closing a window takes its child views with it on
+/// Windows. The next frame of `to` places and shows the pages it draws.
+pub(crate) fn move_native_views_between_windows(from: *mut c_void, to: *mut c_void) {
+    if from.is_null() || to.is_null() || from == to {
+        return;
+    }
+    let views: Vec<usize> =
+        CEF_BROWSERS_BY_NATIVE_VIEW.with(|browsers| browsers.borrow().keys().copied().collect());
+    for view in views {
+        platform::reparent_pane_native_view(view as *mut c_void, to, from);
+    }
+}

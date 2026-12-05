@@ -68,6 +68,18 @@ pub(crate) fn dispatch(
     if operation == "redeemReset" {
         return super::reset_claim::redeem(state, params);
     }
+    // The Usage window (usage_summary.rs): this computer's buckets, and the user's own prices.
+    if operation == "usageSummary" {
+        return Ok(state.accounts.usage_summary.summary(
+            &state.paths,
+            crate::agent_data_access::session_scope(&state.paths),
+            params,
+        ));
+    }
+    if operation == "usageSetPrice" {
+        return super::usage_prices::set_override(&state.paths, params)
+            .map_err(DomainStateError::bad_request);
+    }
     if operation == "readUsageNow" {
         // A usage-only account (the Antigravity entry) is read by its own reader.
         if let super::usage_only::Handled::Answer(answer) =
@@ -732,13 +744,17 @@ pub(crate) fn dispatch(
                 );
             } else {
                 // `force` (accounts/cli.rs) lets the in-place restart interrupt the turn and continues it with ".".
-                let force = params.get("force").and_then(Value::as_bool) == Some(true);
-                if !force
-                    && crate::presentation::presentation_activity(
-                        &session,
-                        &chrono::Utc::now().to_rfc3339(),
-                    ) == "working"
-                {
+                let working = crate::presentation::presentation_activity(
+                    &session,
+                    &chrono::Utc::now().to_rfc3339(),
+                ) == "working";
+                // A turn stopped on a usage limit switches as forced: a Codex can sleep inside its
+                // turn on the provider's Retry-After with its hooks still saying working
+                // (CDXC:Coordinators 2026-11-17 in coordinators/state.rs), and switching is how it
+                // gets going again (its card's or its coordinator's "Use <account>").
+                let force = params.get("force").and_then(Value::as_bool) == Some(true)
+                    || working && super::reset_used::waits_at_usage_limit(state, &session);
+                if !force && working {
                     return Err(DomainStateError::bad_request(
                         "Stop the current turn before switching accounts.",
                     ));
@@ -1161,7 +1177,7 @@ pub(crate) fn select(
         json!({
             "id": uuid::Uuid::new_v4().to_string(),
             "provider": provider,
-            "source": if source == SwitchSource::Automatic { "automatic" } else { "manual" },
+            "source": if super::autopilot::switching() { "autopilot" } else if source == SwitchSource::Automatic { "automatic" } else { "manual" },
             "phase": "switching",
             "fromAccountId": from_account,
             "toAccountId": id,
@@ -1208,6 +1224,8 @@ pub(crate) fn select(
     // The in-place restart starts an automatic continuation only after verifying the new login; starting it here would let the dot reach the CLI that is about to exit.
     if !restarting_in_place {
         super::continuation::start(state, repository, session, source)?;
+        // An in-place restart refreshes the cards once its new login is verified (restart.rs).
+        super::usage_warning::refresh_now(state);
     }
     crate::session_chat_options::session_chat_terminal_notice_publisher(
         state,

@@ -348,6 +348,17 @@ pub(crate) fn write_session_chat_image(
 /// other picture (`readSessionChatImage`), on every client. The name comes from the bytes, so
 /// reading the transcript again finds the file it wrote the first time instead of writing another.
 pub(crate) fn tool_picture_path(base64_data: &str) -> Option<std::path::PathBuf> {
+    kept_picture_path(base64_data, "tool")
+}
+
+/// Where a picture pasted straight into Claude Code (a base64 block in its transcript) is kept:
+/// [`tool_picture_path`]'s file, named `ghostex-paste-…` so it reads "Pasted image" like a
+/// picture pasted in Ghostex (gx-chat-core `transcript/images.rs` `image_label`).
+pub(crate) fn pasted_picture_path(base64_data: &str) -> Option<std::path::PathBuf> {
+    kept_picture_path(base64_data, "ghostex-paste")
+}
+
+fn kept_picture_path(base64_data: &str, prefix: &str) -> Option<std::path::PathBuf> {
     use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
     use sha2::{Digest, Sha256};
     let base64_data = base64_data.trim();
@@ -356,7 +367,7 @@ pub(crate) fn tool_picture_path(base64_data: &str) -> Option<std::path::PathBuf>
     }
     let digest = hex::encode(Sha256::digest(base64_data.as_bytes()));
     let directory = ghostex_paths::GhostexPaths::resolve().data_dir.join("i");
-    let stem = format!("tool-{}", &digest[..32]);
+    let stem = format!("{prefix}-{}", &digest[..32]);
     if let Some(kept) = ["png", "jpg", "gif", "webp", "bmp"]
         .iter()
         .map(|extension| directory.join(format!("{stem}.{extension}")))

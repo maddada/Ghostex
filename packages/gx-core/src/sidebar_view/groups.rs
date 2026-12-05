@@ -63,8 +63,8 @@ pub(crate) struct ProjectContextInput {
     /// Ask Ghostex AI's project (`PresentationProject::is_help_home`): its chats are listed in
     /// Main Hub (`chief.rs` `lift_into_home`) and its own group is never drawn empty.
     pub(crate) is_help_home: bool,
-    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, with
-    /// its New Chat row, and its menu offers only New Chat and Hide (Q5282 A).
+    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, and
+    /// its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
@@ -355,10 +355,12 @@ pub(crate) fn lay_out_group_rows(
     let ordered = order_rows_for_display(
         &rows,
         settings.sort_mode,
+        settings.project_session_order,
         settings.pinned_session_order,
         settings.enable_session_parking,
         settings.group_working_sessions,
         &held,
+        crate::keys::parse_workspace_subgroup_id(storage_id).is_none(),
         now_ms,
     );
     let sessions: Vec<SessionView> = ordered
@@ -390,12 +392,17 @@ pub(crate) fn lay_out_group_rows(
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);
-    let section_collapse = ui
+    let mut section_collapse = ui
         .collapse
         .section_collapse
         .get(storage_id)
         .copied()
         .unwrap_or_default();
+    // Autopilot's rows reach the home group only in Autopilot's own list, which draws no heading
+    // to unfold them by (CDXC:Autopilot 2026-12-05 in chief.rs `split_autopilot_rows`).
+    if is_home {
+        section_collapse.autopilot = false;
+    }
     let layout =
         project_session_sections(&sessions, &section_by_session, is_active, section_collapse);
     GroupLayout {
@@ -411,16 +418,17 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     let mut summary = GroupSummary::default();
     for session in sessions {
         let row = &session.row;
-        if row.activity == "working" {
+        // A worker adds only its red dot (CDXC:Coordinators 2026-12-04 in view.rs `is_worker`).
+        if row.counted_working() {
             summary.working_count += 1;
         }
-        match row.needs_you() {
+        match row.counted_needs_you() {
             Some(NeedsYou::Approval) => summary.approval_count += 1,
             Some(NeedsYou::Question) => summary.question_count += 1,
             Some(NeedsYou::Attention) => summary.attention_count += 1,
             None => {}
         }
-        if row.shows_background_work() {
+        if row.counted_background_work() {
             summary.background_work_count += 1;
         }
         let is_terminal_or_browser = row.is_browser
@@ -436,8 +444,8 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     summary
 }
 
-/// The project header tooltip: title, kind, path, git numbers, and the session and worktree
-/// counts. A bot's has no git or worktree line, because a bot is not a repo, and names its
+/// The project header tooltip: title, kind (with the repo count of a project that spans several
+/// repos), path, git numbers (left out for such a project when it has none), and the session and worktree counts. A bot's has no git or worktree line, because a bot is not a repo, and names its
 /// gateway state, which its row's dot shows.
 fn project_title_tooltip(
     plan: &GroupPlan,
@@ -462,11 +470,28 @@ fn project_title_tooltip(
     } else {
         "Repository project"
     };
+    // CDXC:MultiRepo 2026-12-05 DECISION:
+    // User: "let's please not show 12 repos here, show it in the tooltip when i hover on this project instead". A project that spans several repos names its repo count on the header tooltip's kind line ("Repository project · 12 repos"); the header row no longer draws it after the name. Supersedes the 2026-11-27 count beside the name.
+    let kind = match project.repos.len() {
+        0 => kind.to_string(),
+        repos => format!("{kind} · {repos} {}", count_label(repos as i64, "repo")),
+    };
+    // CDXC:MultiRepo 2026-12-05 DECISION:
+    // User picked Q568 A: drop the tooltip's "Git: not a repository" line for a project made of several repos, whose folder is no repo itself; the repo count already says what it is. Its git line shows only when it has real numbers, so it also skips "Git: loading changes", which would only turn into that line.
+    let multi_repo_without_git =
+        !project.repos.is_empty() && (project.diff_stats.is_loading || !project.diff_stats.is_repo);
+    let git = if multi_repo_without_git {
+        String::new()
+    } else {
+        format!(
+            "{}\n",
+            format_project_tooltip_git_stats(&project.diff_stats)
+        )
+    };
     format!(
-        "{}\n{kind}\n{}\n{}\n{session_count} {} · {} {}",
+        "{}\n{kind}\n{}\n{git}{session_count} {} · {} {}",
         plan.title,
         project.path,
-        format_project_tooltip_git_stats(&project.diff_stats),
         count_label(session_count as i64, "session"),
         project.worktree_count,
         count_label(project.worktree_count as i64, "worktree"),

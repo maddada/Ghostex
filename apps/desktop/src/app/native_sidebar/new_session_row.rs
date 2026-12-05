@@ -76,8 +76,8 @@ impl GhostexGpuiApp {
             .clone()
             .filter(|_| button_width(sidebar_width, insets, scale) >= LABEL_WITH_KEY_MIN_WIDTH);
         let start_tooltip = match configured_key {
-            Some(key) => format!("New session ({key})"),
-            None => "New session".to_string(),
+            Some(key) => format!("{} ({key})", ghostex_i18n::tr(LABEL)),
+            None => ghostex_i18n::tr(LABEL).to_string(),
         };
         // The usage section's own card fills (usage.rs), so the button is the same neutral surface
         // as those cards in light and dark, with glass on or off.
@@ -120,7 +120,7 @@ impl GhostexGpuiApp {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_color(titlebar_project_text_color())
-                    .child(LABEL),
+                    .child(ghostex_i18n::tr(LABEL)),
             )
             .children(shortcut.map(|key| {
                 /*

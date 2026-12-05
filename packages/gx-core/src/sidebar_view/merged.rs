@@ -51,6 +51,9 @@ pub(super) struct MergeCache {
     /// Those rows marked with their worktree, for a worktree folded into its parent's entry
     /// (`worktree_fold.rs`).
     worktree_rows: MarkedRows,
+    /// The rows of other machines' coordinators' threads, borrowed from the computer each thread
+    /// runs on (`nest_guest_threads`), kept like `rows`.
+    thread_rows: BTreeMap<SessionKey, RowRef>,
 }
 
 /// One other machine's projects as this list reads them.
@@ -80,6 +83,9 @@ pub(super) struct MergeOutcome {
     pub(super) copies: BTreeMap<String, Arc<Vec<ProjectCopy>>>,
     /// Every group of the list in its order, for the drag (`merged_order.rs`).
     pub(super) rows: Vec<super::merged_order::MergedProjectRow>,
+    /// The threads moved under another machine's coordinator: the group that listed each one,
+    /// its session id and the group that draws it now, so the focus follows it there.
+    pub(super) thread_moves: Vec<(String, String, String)>,
 }
 
 /// One copy of a project an entry lists.
@@ -124,6 +130,11 @@ pub(super) fn merge_machines(
             std::mem::take(&mut previous.rows)
         },
         worktree_rows: MarkedRows::new(),
+        thread_rows: if input.rows_all_dirty {
+            BTreeMap::new()
+        } else {
+            std::mem::take(&mut previous.thread_rows)
+        },
     };
     let mut previous_marked = std::mem::take(&mut previous.worktree_rows);
     let fold_worktrees = input.inputs.settings.worktree_sessions_in_project
@@ -135,6 +146,7 @@ pub(super) fn merge_machines(
         .chain(&changes.sessions_removed)
     {
         cache.rows.remove(key);
+        cache.thread_rows.remove(key);
         // A side chat's questions and approvals show on its main session's row.
         if let Some(parent) = store
             .machine(&key.machine)
@@ -151,10 +163,14 @@ pub(super) fn merge_machines(
     cache
         .rows
         .retain(|key, _| !changes.machines_reloaded.contains(&key.machine));
+    cache
+        .thread_rows
+        .retain(|key, _| !changes.machines_reloaded.contains(&key.machine));
 
     let mut guests = guests(store, input.inputs);
+    let mut offline: HashSet<MachineId> = HashSet::new();
     if input.inputs.settings.hide_disconnected_machines {
-        let offline: HashSet<MachineId> = guests
+        offline = guests
             .iter()
             .filter(|guest| guest.is_stale)
             .map(|guest| guest.machine.clone())
@@ -638,6 +654,15 @@ pub(super) fn merge_machines(
         }
     }
 
+    outcome.thread_moves = nest_guest_threads(
+        plans,
+        &mut cache.thread_rows,
+        &offline,
+        input,
+        next_row_id,
+        work,
+    );
+
     for (entry, entry_names) in names {
         // While another computer is in the list every project names its computers, one only this
         // computer has too; with this computer alone none does. The one No project group names
@@ -708,6 +733,73 @@ pub(super) fn merge_machines(
     (cache, outcome)
 }
 
+/// Draws each thread another machine's coordinator runs on a third computer (this one included)
+/// under that coordinator, in place of the row its own computer lists, and returns the moves
+/// (`MergeOutcome::thread_moves`).
+///
+/// CDXC:Coordinators 2026-12-03 FIX:
+/// User, of four "Security Review ..." sessions m7-arch's coordinator started on this Mac with `ghostex coordinator start-thread --computer`: "why do i see these threads not appearing under you as their coordinator and appearing in sessions instead? pls fix!!". The links were there (m7-arch's coordinator row named all four in `coordinatorRemoteThreads`), but with computers combined this list took another machine's coordinator as a plain row and never read that field: only this computer's coordinators got their borrowed rows (model.rs `remote_thread_rows`), and `fold_cross_project_threads` skips threads of another computer as already drawn. So the thread's own copy stayed under Sessions in its own project. The coordinator's computer is the only one that knows the link, so its row decides, as on the phone since 2026-11-16 (apps/mobile/app/src/contract/mergedComputers.ts `linkRemoteThreads`).
+fn nest_guest_threads(
+    plans: &mut [GroupPlan],
+    thread_rows: &mut BTreeMap<SessionKey, RowRef>,
+    offline: &HashSet<MachineId>,
+    input: &MergeInput<'_>,
+    next_row_id: &mut u64,
+    work: &mut SidebarUpdateWork,
+) -> Vec<(String, String, String)> {
+    let store = input.core.presentation();
+    // Another machine's coordinators that name threads elsewhere, with the entry that draws each.
+    let coordinators: Vec<(usize, SessionKey, Vec<_>)> = plans
+        .iter()
+        .enumerate()
+        .flat_map(|(index, plan)| {
+            plan.rows.iter().filter_map(move |row| {
+                let key = row.row.key.clone()?;
+                (row.row.is_coordinator
+                    && !key.machine.is_local()
+                    && !row.row.coordinator_remote_threads.is_empty())
+                .then(|| (index, key, row.row.coordinator_remote_threads.clone()))
+            })
+        })
+        .collect();
+    let mut moves = Vec::new();
+    for (entry, coordinator, threads) in coordinators {
+        for thread in &threads {
+            let Some(row) = super::model::borrowed_session_row(
+                thread_rows,
+                next_row_id,
+                work,
+                store,
+                &coordinator.machine,
+                Some(&coordinator),
+                thread,
+                input.inputs,
+                input.context,
+            ) else {
+                continue;
+            };
+            let Some(key) = row.row.key.clone() else {
+                continue;
+            };
+            // A computer left out of the list leaves out its threads too.
+            if offline.contains(&key.machine) {
+                continue;
+            }
+            let to = plans[entry].group_id.clone();
+            for plan in plans.iter_mut() {
+                let before = plan.rows.len();
+                plan.rows
+                    .retain(|drawn| drawn.row.key.as_ref() != Some(&key));
+                if plan.rows.len() != before && plan.group_id != to {
+                    moves.push((plan.group_id.clone(), key.session_id.clone(), to.clone()));
+                }
+            }
+            plans[entry].rows.push(row);
+        }
+    }
+    moves
+}
+
 /// Leaves out the rows of the computers the user hid in this entry, and marks their chips.
 ///
 /// CDXC:RemoteMachines 2026-11-15 DECISION:
@@ -740,7 +832,7 @@ fn hide_machines(plan: &mut GroupPlan, hidden: &BTreeSet<String>) {
         let Some((_, needs_you)) = hidden_ids.iter_mut().find(|(id, _)| id == machine_id) else {
             return true;
         };
-        if let Some(wait) = row.row.needs_you() {
+        if let Some(wait) = row.row.counted_needs_you() {
             if needs_you.is_none_or(|held| urgency(wait) > urgency(held)) {
                 *needs_you = Some(wait);
             }
@@ -939,10 +1031,10 @@ const HOME_KEY: &str = "home:";
 const NO_PROJECT_KEY: &str = "no-project:";
 
 /// Whether an entry is the one No project group: it names no computer on its header and its New
-/// Chat (row and header button) starts on the copy the entry is drawn as, this computer's.
+/// Chat (header button) starts on the copy the entry is drawn as, this computer's.
 ///
 /// CDXC:Projects 2026-12-01 DECISION:
-/// User, of three "No project" groups in the sidebar, one per computer: "merge these 3 pls (No project) like we did for Ghostex AI". With computers combined, every computer's No project project (`is_no_project`) has the same key, so they are one "No project" group whose header names no computer; its chats from every computer are one list (Pinned included), each chat keeping its computer's icon on its row. Separate by machine still draws one per computer tab. User (Q313 "This computer"): New Chat, from the row or the header button, starts on this computer (the entry is drawn as this computer's copy), not on the copy a chat last started in as other merged projects do (Q1353). The phone matches (apps/mobile/app/src/contract/mergedComputers.ts `keyOf`, components/sessions/drawerModel.ts `withOrigins`; Q314 "Phone too").
+/// User, of three "No project" groups in the sidebar, one per computer: "merge these 3 pls (No project) like we did for Ghostex AI". With computers combined, every computer's No project project (`is_no_project`) has the same key, so they are one "No project" group whose header names no computer; its chats from every computer are one list (Pinned included), each chat keeping its computer's icon on its row. Separate by machine still draws one per computer tab. User (Q313 "This computer"): New Chat, from the header button, starts on this computer (the entry is drawn as this computer's copy), not on the copy a chat last started in as other merged projects do (Q1353). The phone matches (apps/mobile/app/src/contract/mergedComputers.ts `keyOf`, components/sessions/drawerModel.ts `withOrigins`; Q314 "Phone too").
 fn is_one_no_project_entry(plan: &GroupPlan) -> bool {
     plan.project
         .as_ref()

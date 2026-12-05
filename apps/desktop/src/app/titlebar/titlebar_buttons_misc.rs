@@ -201,7 +201,7 @@ impl GhostexGpuiApp {
                 }),
             )
             .child(div().size(px(6.0)).rounded_full().bg(rgb(0x95d7f6)))
-            .child("Prompt Editor")
+            .child(ghostex_i18n::tr("Prompt Editor"))
             .into_any_element()
     }
 

@@ -234,6 +234,13 @@ impl DisclosureMotions {
         self.motions.values().any(|motion| !motion.abandoned())
     }
 
+    /// True while a disclosure whose key starts with `prefix` is opening or closing.
+    pub(super) fn running_under(&self, prefix: &str) -> bool {
+        self.motions
+            .iter()
+            .any(|(key, motion)| key.starts_with(prefix) && !motion.abandoned())
+    }
+
     /// True while `key` is opening or closing.
     pub(super) fn is_moving(&self, key: &str) -> bool {
         self.motions

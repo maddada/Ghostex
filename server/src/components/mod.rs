@@ -1,5 +1,5 @@
-//! The on-demand components gxserver downloads itself (Collab): where the release sealed
-//! them, where they are installed, and the checked download.
+//! The on-demand components gxserver downloads itself (Collab, and the Easy Connect helper on
+//! Linux): where the release sealed them, where they are installed, and the checked download.
 //!
 //! The release seals each component's version and per-platform archive (name, SHA-256, size)
 //! into the app's `on-demand-resources.json` (`components.<name>`, written by
@@ -90,14 +90,37 @@ fn find_above_executable(name: &str) -> Option<PathBuf> {
     })
 }
 
-/// The app's sealed `on-demand-resources.json`: `GHOSTEX_ON_DEMAND_MANIFEST`, else the first one
-/// beside or above gxserver's own executable.
+/// The app's sealed `on-demand-resources.json`: the first one beside or above gxserver's own
+/// executable, or (debug builds only, for tests) `GHOSTEX_ON_DEMAND_MANIFEST`.
+///
+/// CDXC:RemotePairing 2026-12-03 WHY: a release build reads only the manifest its package
+/// sealed. Pointing it at another manifest could pick an older archive Ghostex once signed.
 pub(crate) fn manifest_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("GHOSTEX_ON_DEMAND_MANIFEST") {
-        let path = PathBuf::from(path);
-        return path.is_file().then_some(path);
+    if cfg!(debug_assertions) {
+        if let Some(path) = std::env::var_os("GHOSTEX_ON_DEMAND_MANIFEST") {
+            let path = PathBuf::from(path);
+            return path.is_file().then_some(path);
+        }
     }
     find_above_executable("on-demand-resources.json")
+}
+
+/// Whether this package's sealed manifest is a Linux desktop release's: it seals the desktop's
+/// CEF for this platform. Such a release always seals the Easy Connect helper too, so a missing or
+/// unreadable `tailcat` entry there is a broken package, never a reason to build the helper.
+pub(crate) fn manifest_is_linux_desktop_release() -> bool {
+    let Some(path) = manifest_path() else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return true;
+    };
+    let Ok(manifest) = serde_json::from_str::<Value>(&text) else {
+        return true;
+    };
+    manifest
+        .pointer(&format!("/components/cef/platforms/{}", platform_dir()))
+        .is_some()
 }
 
 /// CDXC:Collab 2026-11-09 DECISION:
@@ -113,15 +136,29 @@ fn released_manifest_path() -> Option<PathBuf> {
     find_above_executable("released-components.json")
 }
 
-fn sealed_from(path: Option<PathBuf>, name: &str) -> Option<SealedComponent> {
+fn sealed_from(path: Option<PathBuf>, name: &str, platform: &str) -> Option<SealedComponent> {
     let manifest: Value = serde_json::from_str(&std::fs::read_to_string(path?).ok()?).ok()?;
-    sealed_in(&manifest, name, &platform_dir())
+    sealed_in(&manifest, name, platform)
 }
 
 /// The sealed component `name` for this platform: the app's sealed manifest, else (a local build)
 /// the released component it carries, or `None` when it has neither (an app released before it).
 pub(crate) fn sealed(name: &str) -> Option<SealedComponent> {
-    sealed_from(manifest_path(), name).or_else(|| sealed_from(released_manifest_path(), name))
+    sealed_on(name, &platform_dir())
+}
+
+/// The platform of a component that is the same everywhere (a language file).
+pub(crate) const ANY_PLATFORM: &str = "any";
+
+/// [`sealed`] for `platform` (`<os>-<arch>`, or [`ANY_PLATFORM`]).
+pub(crate) fn sealed_on(name: &str, platform: &str) -> Option<SealedComponent> {
+    sealed_from(manifest_path(), name, platform)
+        .or_else(|| sealed_from(released_manifest_path(), name, platform))
+}
+
+/// The first `name` beside or above gxserver's own executable (see [`manifest_path`]).
+pub(crate) fn file_above_executable(name: &str) -> Option<PathBuf> {
+    find_above_executable(name)
 }
 
 pub(crate) fn sealed_in(manifest: &Value, name: &str, platform: &str) -> Option<SealedComponent> {
@@ -146,8 +183,22 @@ pub(crate) fn sealed_in(manifest: &Value, name: &str, platform: &str) -> Option<
     if !safe(&component_version) || !safe(&asset_name) || !safe(&tag) || sha256.len() != 64 {
         return None;
     }
-    let base = std::env::var("GHOSTEX_ON_DEMAND_BASE_URL")
-        .unwrap_or_else(|_| format!("https://github.com/{repo}/releases/download"));
+    let repo_part = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+            })
+    };
+    if !repo
+        .split_once('/')
+        .is_some_and(|(owner, name)| repo_part(owner) && repo_part(name))
+    {
+        return None;
+    }
+    let base = download_base_url()
+        .unwrap_or_else(|| format!("https://github.com/{repo}/releases/download"));
     Some(SealedComponent {
         name: name.to_string(),
         platform: platform_name,
@@ -158,6 +209,13 @@ pub(crate) fn sealed_in(manifest: &Value, name: &str, platform: &str) -> Option<
         size_bytes,
         signature,
     })
+}
+
+/// `GHOSTEX_ON_DEMAND_BASE_URL`, where a tester serves a build-only release's archives: any URL in
+/// a debug build, only an `https://` one in a release build.
+fn download_base_url() -> Option<String> {
+    let base = std::env::var("GHOSTEX_ON_DEMAND_BASE_URL").ok()?;
+    (cfg!(debug_assertions) || base.starts_with("https://")).then_some(base)
 }
 
 /// The public key component signatures are checked with: Ghostex's, or (debug builds only, for
@@ -230,15 +288,24 @@ pub(crate) fn unique() -> u128 {
         .unwrap_or_default()
 }
 
-/// Streams the archive to `path`, hashing as it goes, and checks its size and SHA-256 against
-/// what the release sealed. `progress(done, total)` follows the download. `title` names the
-/// component in messages ("Collab").
+/// What `fetch_verified` says when it never reached the download, so a caller can tell a
+/// connection problem from a download that failed its checks.
+pub(crate) fn unreachable_message(title: &str) -> String {
+    format!("Could not reach GitHub to download {title}. Try again in a moment.")
+}
+
+/// Checks Ghostex's signature on what the release sealed, then streams the archive to `path`,
+/// hashing as it goes, and checks its size and SHA-256 against it. `progress(done, total)` follows
+/// the download. `title` names the component in messages ("Collab").
 pub(crate) fn fetch_verified(
     component: &SealedComponent,
     title: &str,
     path: &Path,
     progress: &dyn Fn(u64, u64),
 ) -> Result<(), String> {
+    // The signature covers the sealed name, version, size and SHA-256, so nothing is fetched for
+    // an entry Ghostex did not sign.
+    verify_signature(component, title)?;
     let response = crate::http_agent::agent()
         .get(&component.url)
         .config()
@@ -248,7 +315,7 @@ pub(crate) fn fetch_verified(
         .call()
         .map_err(|error| {
             if crate::http_agent::never_connected(&error) {
-                format!("Could not reach GitHub to download {title}. Try again in a moment.")
+                unreachable_message(title)
             } else {
                 format!("The {title} download failed: {error}")
             }
@@ -291,7 +358,7 @@ pub(crate) fn fetch_verified(
             "The {title} download does not match this release's checksum."
         ));
     }
-    verify_signature(component, title)
+    Ok(())
 }
 
 /// Unpacks `archive` into `staging`, lets `check` look at it, and moves it to `destination`
@@ -303,20 +370,8 @@ pub(crate) fn unpack_into_place(
     title: &str,
     check: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(staging).map_err(|error| error.to_string())?;
-    let output = std::process::Command::new("tar")
-        .arg("-xzf")
-        .arg(archive)
-        .arg("-C")
-        .arg(staging)
-        .output()
+    unpack_archive(archive, staging)
         .map_err(|error| format!("Could not unpack {title}: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not unpack {title}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
     check(staging)?;
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -326,6 +381,69 @@ pub(crate) fn unpack_into_place(
     }
     std::fs::rename(staging, destination)
         .map_err(|error| format!("Could not install {title}: {error}"))
+}
+
+/// Unpacks a checked `.tar.gz` into a new `staging` folder, in process.
+///
+/// CDXC:RemotePairing 2026-12-03 WHY: a component archive holds plain folders and files only
+/// (tooling/collab/build-component.sh, tooling/tailcat/build-component.sh). Running `tar` from
+/// PATH, or letting the archive make links, special files or names outside `staging`, would let
+/// what writes the files differ from what the signature checked, so any other entry fails the
+/// install.
+fn unpack_archive(archive: &Path, staging: &Path) -> Result<(), String> {
+    use std::path::Component;
+    std::fs::create_dir(staging).map_err(|error| error.to_string())?;
+    let file = std::fs::File::open(archive).map_err(|error| error.to_string())?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let entries = archive.entries().map_err(|error| error.to_string())?;
+    for entry in entries {
+        let mut entry = entry.map_err(|error| error.to_string())?;
+        let name = entry
+            .path()
+            .map_err(|error| error.to_string())?
+            .into_owned();
+        let plain = name
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+        if !plain {
+            return Err(format!(
+                "the archive names {} outside its folder",
+                name.display()
+            ));
+        }
+        let target = staging.join(&name);
+        match entry.header().entry_type() {
+            tar::EntryType::Directory => {
+                std::fs::create_dir_all(&target).map_err(|error| error.to_string())?;
+            }
+            tar::EntryType::Regular => {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                }
+                let mut output = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&target)
+                    .map_err(|error| format!("{}: {error}", name.display()))?;
+                std::io::copy(&mut entry, &mut output).map_err(|error| error.to_string())?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    let mode = entry.header().mode().unwrap_or(0o644) & 0o755;
+                    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode))
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+            tar::EntryType::XGlobalHeader | tar::EntryType::XHeader => {}
+            other => {
+                return Err(format!(
+                    "the archive holds {} as {other:?}, which a component never has",
+                    name.display()
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Downloads the sealed `component` and installs it at `destination`, through a download and a

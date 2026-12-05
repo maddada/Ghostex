@@ -210,7 +210,7 @@ impl AccountsTab {
                             .line_height(px(18.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("CLIProxyAPI for multiple machines"),
+                            .child(ghostex_i18n::tr("CLIProxyAPI for multiple machines")),
                     )
                     .when(collapsed, |this| {
                         this.child(
@@ -218,7 +218,7 @@ impl AccountsTab {
                                 .text_size(px(12.0))
                                 .line_height(px(16.0))
                                 .text_color(hsla(p.muted))
-                                .child("One always-on machine holds your Claude and Codex logins so other machines stop re-logging in."),
+                                .child(ghostex_i18n::tr("One always-on machine holds your Claude and Codex logins so other machines stop re-logging in.")),
                         )
                     }),
             )
@@ -390,14 +390,14 @@ impl AccountsTab {
                         .text_size(px(12.5))
                         .line_height(px(18.5))
                         .text_color(hsla(p.muted))
-                        .child("Built-in account management in Ghostex works well when you have 1 to 2 accounts across 1 to 2 machines, since re-logging in rarely gets in the way. Above that, CLIProxyAPI is a better fit."),
+                        .child(ghostex_i18n::tr("Built-in account management in Ghostex works well when you have 1 to 2 accounts across 1 to 2 machines, since re-logging in rarely gets in the way. Above that, CLIProxyAPI is a better fit.")),
                 )
                 .child(
                     div()
                         .text_size(px(12.5))
                         .line_height(px(18.5))
                         .text_color(hsla(p.muted))
-                        .child("Run CLIProxyAPI on one always-on machine (it acts as your account server) and point every Ghostex machine at it. You sign in to Claude and Codex once there instead of re-logging in on every computer."),
+                        .child(ghostex_i18n::tr("Run CLIProxyAPI on one always-on machine (it acts as your account server) and point every Ghostex machine at it. You sign in to Claude and Codex once there instead of re-logging in on every computer.")),
                 )
                 .child(h_flex().w_full().flex_wrap().gap(px(8.0)).children(actions)),
         );
@@ -474,7 +474,7 @@ impl AccountsTab {
                             .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child("Important warnings before you start"),
+                            .child(ghostex_i18n::tr("Important warnings before you start")),
                     ),
             )
             .child(
@@ -645,7 +645,7 @@ impl AccountsTab {
         let description = div()
             .text_size(px(12.0))
             .line_height(px(18.5))
-            .child("Set up CLIProxyAPI on one always-on machine and connect your Ghostex machines to it.")
+            .child(ghostex_i18n::tr("Set up CLIProxyAPI on one always-on machine and connect your Ghostex machines to it."))
             .into_any_element();
         let focus = self.cliproxy_guide_focus.clone();
 

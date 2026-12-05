@@ -11,6 +11,10 @@ static LOGIN_EXPIRED: RwLock<Vec<(Provider, String, String)>> = RwLock::new(Vec:
 /// Every saved login's name (the nickname the user gave it in Settings > Accounts, or its email),
 /// kept the same way for cards built without a database (`saved_name`).
 static SAVED_NAMES: RwLock<Vec<(Provider, String, String)>> = RwLock::new(Vec::new());
+/// Every saved login a session could be switched to by hand (turned on, signed in here, with a
+/// slot): provider, id and the name cards show, kept the same way for the coordinator's relayed
+/// account cards (coordinators/relay.rs `relay_card`, built without a database).
+static SWITCHABLE: RwLock<Vec<(Provider, String, String)>> = RwLock::new(Vec::new());
 static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Whether the registry was read since gxserver started (so `user_disabled` is known).
 pub(crate) fn loaded() -> bool {
@@ -43,7 +47,27 @@ fn remember_user_disabled(registry: &Registry) {
             )
         })
         .collect();
+    *SWITCHABLE.write().unwrap_or_else(|e| e.into_inner()) = registry
+        .accounts
+        .iter()
+        .filter(|account| {
+            !account.user_disabled
+                && account.login_expired_at.is_none()
+                && !account.selector.is_empty()
+        })
+        .map(|account| (account.provider, account.id.clone(), account.display_name()))
+        .collect();
     LOADED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+/// The saved logins of `provider` a session could be switched to by hand: `(id, name)`.
+pub(crate) fn switchable(provider: Provider) -> Vec<(String, String)> {
+    SWITCHABLE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(p, _, _)| *p == provider)
+        .map(|(_, id, name)| (id.clone(), name.clone()))
+        .collect()
 }
 /// Whether the user turned off the saved login in `provider`'s slot `selector`.
 pub(crate) fn user_disabled(provider: Provider, selector: &str) -> bool {

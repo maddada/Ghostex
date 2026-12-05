@@ -170,6 +170,9 @@ pub fn classify_system_card(message: &ChatMessage, markdown: &str) -> Value {
     if let Some(card) = omp_card(message, markdown) {
         return card;
     }
+    if let Some(card) = crate::transcript::autopilot_runs::autopilot_run_card(message) {
+        return card;
+    }
     if let Some(card) = crate::transcript::forked_from::forked_from_card(message) {
         return card;
     }

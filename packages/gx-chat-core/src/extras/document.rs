@@ -105,11 +105,11 @@ pub fn document_with_board(
     if let Some(pill) = side_chats::pill(&side_chats_panel) {
         into.chat_pills.insert(0, pill);
     }
-    // The model warning goes first, after the Approvals pill (coordinator_quality.rs).
+    // The model warning goes first, after the Needs you pill (coordinator_quality.rs).
     into.chat_pills
         .splice(0..0, crate::extras::coordinator_quality::pill(state));
-    // The Approvals pill leads the strip while a thread's relayed card waits on the user.
-    let approvals = relayed_approvals::project(state);
+    // The Needs you pill leads the strip while a thread's relayed card waits on the user.
+    let approvals = relayed_approvals::project(state, context);
     if let Some(pill) = relayed_approvals::pill(&approvals) {
         into.chat_pills.insert(0, pill);
     }
@@ -240,6 +240,11 @@ pub fn document_with_board(
         .as_deref()
         .filter(|_| !unreachable)
         .and_then(loading_notice);
+    into.saved_copy = into
+        .loading_stage
+        .is_none()
+        .then(|| crate::extras::saved_copy::notice(state, context))
+        .flatten();
 }
 
 /// A notice or a question card is on screen, which is what the welcome gives its headline up for.

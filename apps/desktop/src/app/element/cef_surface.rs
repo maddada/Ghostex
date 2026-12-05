@@ -453,10 +453,34 @@ impl CefSurface {
     /// never straight from `set_visible`. For a surface made hidden (`visible: false`).
     ///
     /// CDXC:SessionChat 2026-11-11 WHY:
-    /// User: "after i open a inline html (ghsotex page) i see it show as collpased to the top left for a split second then return to normal size (just the html part of the page)". A Ghostex page's view was on screen before it had its real frame and scale: the floating window's page was made visible at 1x1, and the Files view's page was shown by `set_visible` before any paint had placed it. Chromium draws a frame made for an older size in the view's top-left corner until a frame at the new size arrives, which is that flash. A held surface stays hidden (Chromium keeps loading it and takes every resize) until a paint has placed it; when that paint moved it, the next paint shows it, so Chromium has taken the resize first. A page that keeps moving shows on that next paint anyway, and nothing waits for the page to paint, so the open is as fast as before. Ordinary surfaces still show straight from `set_visible`.
+    /// User: "after i open a inline html (ghsotex page) i see it show as collpased to the top left for a split second then return to normal size (just the html part of the page)". A Ghostex page's view was on screen before it had its real frame and scale: the floating window's page was made visible at 1x1, and the Files view's page was shown by `set_visible` before any paint had placed it. Chromium draws a frame made for an older size in the view's top-left corner until a frame at the new size arrives, which is that flash. A held surface stays hidden (Chromium keeps loading it and takes every resize) until a paint has placed it; when that paint moved it, the next paint shows it, so Chromium has taken the resize first. A page that keeps moving shows on that next paint anyway, so the open is as fast as before. Showing the view does not wait for the page to paint; a surface that must not show the browser's background before then also asks for `hold_until_first_paint`. Ordinary surfaces still show straight from `set_visible`.
     /// SEE-ALSO: apps/desktop/src/cef/shell/browser.rs (`initial_frame`: a page made at its real frame), apps/desktop/src/app/window/visual_page_modal.rs, apps/desktop/src/app/native_docs/published_page.rs.
     pub(crate) fn show_when_placed(&mut self) {
         self.show_when_placed = true;
+    }
+
+    /// Keeps the page's view see-through, while Chromium draws it, until the page has painted its
+    /// first frame (CDXC:CefRuntime 2026-12-03 in cef/shell/page_first_paint.rs), so what GPUI
+    /// paints under the view shows until then instead of the browser's default background. Give
+    /// such a surface a transparent `background`, or that is what shows. Call it right after the
+    /// surface is made.
+    pub(crate) fn hold_until_first_paint(surface: &Entity<Self>, cx: &mut gpui::App) {
+        let weak = surface.downgrade();
+        let async_cx = cx.to_async();
+        let foreground = cx.foreground_executor().clone();
+        // Called from inside CEF's message pump: the hold ends on the next turn.
+        let painted: cef::PageFirstPaintHandler = Rc::new(move || {
+            let weak = weak.clone();
+            let mut async_cx = async_cx.clone();
+            foreground
+                .spawn(async move {
+                    let _ = weak.update(&mut async_cx, |surface, _| {
+                        surface.browser.end_first_paint_hold()
+                    });
+                })
+                .detach();
+        });
+        surface.read(cx).browser.hold_until_first_paint(painted);
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
@@ -578,7 +602,6 @@ impl CefSurface {
         self.browser.take_claude_cloud_page_answer()
     }
 
-    #[cfg(target_os = "macos")]
     pub(crate) fn reparent_native_view(
         &self,
         parent: *mut std::ffi::c_void,
@@ -599,7 +622,8 @@ impl CefSurface {
 
 impl Render for CefSurface {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        #[cfg(target_os = "macos")]
+        // A page drawn in another window than the one holding it moves there live (the side
+        // panel's own window, app/side_panel_window/).
         if let Ok(parent) = cef_parent_native_view(window) {
             self.reparent_native_view(parent, std::ptr::null_mut());
         }

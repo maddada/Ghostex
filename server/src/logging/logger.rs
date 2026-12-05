@@ -40,6 +40,8 @@ pub enum DiagnosticLogScenario {
     /// Every bd process the Beads view and the Board start (one line each), for proving an idle
     /// view starts none.
     BeadsCalls,
+    /// Every folder watch a Git answer cache starts (platform/folder_watch.rs), with how long it took.
+    FolderWatchStarts,
 }
 
 impl DiagnosticLogScenario {
@@ -53,9 +55,10 @@ impl DiagnosticLogScenario {
         match self {
             Self::SessionChatDrafts => "gpui.sessionChat.viewState",
             Self::AgentActivity | Self::AgentDetection => "gxserver.agentActivity",
-            Self::ApiRequests | Self::RepositoryClone | Self::TypedOperations => {
-                "gxserver.requests"
-            }
+            Self::ApiRequests
+            | Self::RepositoryClone
+            | Self::TypedOperations
+            | Self::FolderWatchStarts => "gxserver.requests",
             Self::ServerLifecycle => "native.host.lifecycle",
             Self::TerminalFocus => "native.terminal.focus",
             Self::ProgramStatusMismatch => "gxserver.programStatusMismatch",
@@ -198,7 +201,42 @@ impl GxserverLogger {
         cache.checked_at = Instant::now();
         cache.debugging_mode = settings.debugging_mode;
         cache.enabled_scenarios = settings.enabled_scenarios;
-        cache.debugging_mode && cache.enabled_scenarios.contains(scenario.id())
+        let enabled = cache.debugging_mode && cache.enabled_scenarios.contains(scenario.id());
+        let silenced_areas =
+            (!cache.debugging_mode && !cache.enabled_scenarios.is_empty()).then(|| {
+                let mut areas: Vec<String> = cache.enabled_scenarios.iter().cloned().collect();
+                areas.sort();
+                areas
+            });
+        drop(cache);
+        self.note_diagnostic_areas_silenced(silenced_areas);
+        enabled
+    }
+
+    /// CDXC:Diagnostics 2026-12-03 WHY:
+    /// Diagnostic areas can stay on in the settings file while "Show debug UI controls" is off, and then nothing routine is written although the areas read as on (#1116: two areas on for 44 hours, both logs silent). One warning line per process each time that starts, naming the areas, makes a support report say why its logs are empty instead of looking like a logging bug.
+    fn note_diagnostic_areas_silenced(&self, silenced_areas: Option<Vec<String>>) {
+        static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let Some(areas) = silenced_areas else {
+            ANNOUNCED.store(false, std::sync::atomic::Ordering::Relaxed);
+            return;
+        };
+        if ANNOUNCED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let _ = self.persist(GxserverLogInput {
+            level: LogLevel::Warn,
+            event: "diagnostics.areasSilenced".to_string(),
+            server_id: None,
+            request_id: None,
+            client: None,
+            duration_ms: None,
+            error: None,
+            details: Some(serde_json::json!({
+                "reason": "debugUiControlsOff",
+                "areas": areas,
+            })),
+        });
     }
 }
 

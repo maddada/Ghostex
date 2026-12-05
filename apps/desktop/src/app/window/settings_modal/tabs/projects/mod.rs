@@ -15,6 +15,7 @@ mod views;
 mod work_mode;
 
 use super::super::super::native_modal_kit::*;
+use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
     ButtonVariant, FieldStates, ROW_GAP, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y,
     SearchableList, SettingsPage, icon, settings_button, settings_icon, settings_section,
@@ -25,7 +26,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::{TabSearch, should_show_section};
-use super::super::store::{SettingsStore, post_store_message};
+use super::super::store::{SettingsStore, post_store_message, store_host_message};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
@@ -175,7 +176,7 @@ fn inherited_badge(p: &SettingsPalette, id: &SharedString, tooltip: &'static str
         .opacity(0.65)
         .whitespace_nowrap()
         .tooltip(tooltip_text(tooltip))
-        .child("INHERITED")
+        .child(ghostex_i18n::tr("INHERITED"))
         .into_any_element()
 }
 
@@ -599,29 +600,25 @@ impl SettingsPage for ProjectsTab {
     }
 }
 
-/// `Empty` with nothing to show: "No projects".
-fn no_projects(p: &SettingsPalette) -> AnyElement {
-    v_flex()
-        .w_full()
-        .items_center()
-        .justify_center()
-        .p(px(48.0))
-        .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(16.0))
-                .line_height(px(24.9))
-                .text_color(hsla(p.foreground))
-                .child("No projects"),
-        )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(21.1))
-                .text_color(hsla(p.muted))
-                .child("Main projects will appear here."),
-        )
-        .into_any_element()
+/// The project panel with no project: a notice card whose button opens Add Project.
+fn no_projects(p: &SettingsPalette, cx: &mut Context<ProjectsTab>) -> AnyElement {
+    NoticeCard::new(
+        "projects-none",
+        "titlebar/folder-plus.svg",
+        "No projects yet",
+    )
+    .body("Add a project folder to start agents in it.")
+    .action(NoticeAction::primary(
+        "Add Project",
+        bind_press(cx, |tab: &mut ProjectsTab, _window, cx| {
+            store_host_message(
+                &tab.store,
+                json!({ "type": "open", "modal": "addProject" }),
+                cx,
+            );
+        }),
+    ))
+    .render(&settings_notice_colors(p))
 }
 
 impl Render for ProjectsTab {

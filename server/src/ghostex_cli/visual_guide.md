@@ -627,7 +627,12 @@ works.
    local images are missing or not images and names them; fix those paths.
    The finished page, images included, can be up to 8 MiB (older versions
    also cap the HTML file itself at 512 KiB). Every other request must be
-   https.
+   https. Video and audio never play on their own (on Ghostex newer than
+   12.8.0 `autoplay` and a `play()` the reader didn't start are refused), so
+   give every `<video>` and `<audio>` `controls`. Put videos in as WebM
+   (VP9 or AV1, Opus sound), never H.264 or HEVC MP4 or MOV: Ghostex's
+   viewer can't play those and shows a blank video (`ghostex show` warns).
+   Convert with `ffmpeg -i in.mp4 -c:v libvpx-vp9 -crf 34 -b:v 0 -c:a libopus out.webm`.
 2. The page runs in a sandbox with no origin of its own: `localStorage`,
    cookies and requests to `http://` or `localhost` don't work. Keep state in
    memory. The one way back to you is the reader's answers (below).
@@ -958,7 +963,7 @@ tied with `data-question` + `data-choice` still need their `<gx-choice>` lines
 
 For an answer the kit can't ask for, such as a ranking or a spot on a
 mockup, a page can send its own: `ghostex.submit(answers)` posts any JSON
-under 64 KiB and returns a promise that rejects with an `Error` saying why it
+under 1 MiB and returns a promise that rejects with an `Error` saying why it
 wasn't sent. While Ghostex can't be reached (a dropped phone link, a restart)
 newer versions keep trying instead of rejecting and call an optional second
 argument, `ghostex.submit(answers, onRetry)`, with a message to show each

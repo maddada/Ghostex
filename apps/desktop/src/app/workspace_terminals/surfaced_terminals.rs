@@ -67,8 +67,9 @@ impl GhostexGpuiApp {
                 );
             }
         }
+        let native_promoted = self.promote_native_chat_sessions_to_chat_mode();
         self.attach_surfaced_local_workspace_terminals(focus_state, cx);
-        changed
+        changed || native_promoted
     }
 
     pub(crate) fn attach_surfaced_local_workspace_terminals(
@@ -199,6 +200,9 @@ impl GhostexGpuiApp {
         }
         let focused_pane_id = self.agents_workspace.focused_pane;
         for (pane_id, session_id) in surfaced {
+            if self.agents_session_is_native_chat(session_id) {
+                continue;
+            }
             if self
                 .agents_workspace
                 .session(session_id)

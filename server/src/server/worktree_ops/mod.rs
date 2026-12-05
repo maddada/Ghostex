@@ -8,6 +8,7 @@ pub mod draft_move_steps;
 pub mod draft_worktree;
 pub mod folder_branch;
 pub mod multi_repo;
+pub mod project_file;
 pub mod projects;
 pub mod pull_box_branch;
 pub mod rename;
@@ -18,6 +19,7 @@ pub(crate) use chosen_branch::*;
 pub(crate) use common::*;
 pub(crate) use delete::*;
 pub(crate) use draft_worktree::*;
+pub(crate) use project_file::*;
 pub(crate) use projects::*;
 pub(crate) use rename::*;
 pub(crate) use sessions::*;
@@ -126,6 +128,7 @@ pub(crate) async fn create_project_worktree_for_project(
     params: &Map<String, Value>,
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let context = resolve_project_worktree_operation_context(state, params)?;
+    refuse_untrusted_project_file(&context, params)?;
     let base_ref = normalize_project_worktree_git_ref(params.get("baseRef"), "baseRef")?;
     let name_hint = normalize_project_worktree_name_hint(params.get("nameHint"))?;
     let target = resolve_unique_project_worktree_target(&context, &name_hint).await?;

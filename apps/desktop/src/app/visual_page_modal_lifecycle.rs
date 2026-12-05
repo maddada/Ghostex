@@ -1,8 +1,9 @@
 //! Where a chat page card opens its page (Settings > Chat > Open Ghostex pages in), and the open and
 //! close plumbing for the floating window, the default.
 //! SEE-ALSO: apps/desktop/src/app/window/visual_page_modal.rs (the window entity), apps/desktop/src/app/native_docs/published_page.rs (the page in the Files view), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), apps/desktop/src/app/cef_deferred_startup.rs (an open that waits for the web runtime).
-use crate::app::helpers::web_runtime::web_runtime_available;
+use crate::app::helpers::web_runtime::{web_runtime_available, web_runtime_loading};
 use crate::app::helpers::*;
+use crate::app::native_chat::minimized_pages::PageOwnerChat;
 use crate::app::visual_page_hidden::same_page;
 use crate::app::window::*;
 use crate::web_bridge_types::AppModalHostBridgeEvent;
@@ -97,9 +98,18 @@ impl GhostexGpuiApp {
             });
         match target {
             ChatPageOpenTarget::Popup => {
-                // The chat whose header shows the page's tab while it is hidden.
+                // The chat whose pills bar shows the page's pill while it is hidden, by the ids
+                // gxserver knows it by (CDXC:SessionChat 2026-12-05 in
+                // native_chat/minimized_pages.rs).
                 let mut message = message.clone();
-                message["sourceSessionId"] = session_id.0.to_string().into();
+                if let Some(owner) = self
+                    .native_chat_view_for_shell_session(session_id)
+                    .and_then(|chat| PageOwnerChat::of_chat(&chat.read(cx).config))
+                {
+                    message["ownerMachineId"] = owner.machine_id.into();
+                    message["ownerProjectId"] = owner.project_id.into();
+                    message["ownerSessionId"] = owner.session_id.into();
+                }
                 self.receive_app_modal_host_bridge_event(
                     AppModalHostBridgeEvent::Message(message.to_string()),
                     window,
@@ -214,8 +224,10 @@ impl GhostexGpuiApp {
     /// Opens the floating window for the `visualPage` open message the chat's page card sends
     /// (`url`, `title`, and the published file's name as `file`). The window opens at once; its
     /// page needs the web runtime, so when the runtime is installed but not running yet it is
-    /// started and the page created once it is up (`sync_visual_page_modal_with_web_runtime`).
-    /// When it is not installed the open is held behind the install prompt instead.
+    /// started and the page created once it is up (`sync_visual_page_modal_with_web_runtime`);
+    /// while it is still downloading the window says the browser component is loading and gets
+    /// its page the same way once it is in. When it failed the open is held behind its Retry
+    /// dialog instead.
     pub(crate) fn open_gpui_visual_page_modal(
         &mut self,
         message: &serde_json::Value,
@@ -236,7 +248,7 @@ impl GhostexGpuiApp {
             return;
         };
         let web_runtime_ready = cef::context_initialized();
-        if !web_runtime_ready && !web_runtime_available() {
+        if !web_runtime_ready && !web_runtime_available() && !web_runtime_loading() {
             visual_page_modal::open_timing::finish("webRuntimeNotInstalled");
             self.defer_gpui_app_modal_open_for_cef(
                 GpuiAppModalKind::VisualPage,
@@ -260,9 +272,18 @@ impl GhostexGpuiApp {
         }
         // A plain link to a page's address brings no title; the window takes the page's own.
         let title = text("title");
-        let source_session = text("sourceSessionId")
-            .and_then(|id| id.parse::<u64>().ok())
-            .map(TerminalSessionId);
+        let owner_chat = match (
+            text("ownerMachineId"),
+            text("ownerProjectId"),
+            text("ownerSessionId"),
+        ) {
+            (Some(machine_id), Some(project_id), Some(session_id)) => Some(PageOwnerChat {
+                machine_id,
+                project_id,
+                session_id,
+            }),
+            _ => None,
+        };
         let key = next_visual_page_key();
         let remote_project =
             text("remoteMachineId").map(|remote_machine_id| GpuiRemoteProjectReference {
@@ -278,7 +299,6 @@ impl GhostexGpuiApp {
         });
         let kind = GpuiAppModalKind::VisualPage;
         let (width, height) = self.chat_preview_modal_size(cx);
-        let open_message = message.clone();
         self.open_native_app_modal(
             kind,
             width,
@@ -288,11 +308,10 @@ impl GhostexGpuiApp {
                     GpuiVisualPageModalWindow::new(
                         url,
                         title,
-                        open_message,
                         palette,
                         host,
                         key,
-                        source_session,
+                        owner_chat,
                         remote,
                         web_runtime_ready,
                         window,
@@ -309,22 +328,15 @@ impl GhostexGpuiApp {
     }
 
     /// The web runtime changed (`refresh_web_runtime_views`): a page window opened before it was
-    /// up gets its page now, or says why it failed. A runtime that turned out not to be installed
-    /// closes the window for the install prompt, which opens the page once it is installed.
+    /// up gets its page now, says why it failed, or keeps saying it is loading.
     pub(crate) fn sync_visual_page_modal_with_web_runtime(&mut self, cx: &mut gpui::Context<Self>) {
-        let reopen = self
-            .update_native_app_modal(
-                GpuiAppModalKind::VisualPage,
-                cx,
-                |modal: &mut GpuiVisualPageModalWindow, window, cx| {
-                    modal.web_runtime_changed(window, cx)
-                },
-            )
-            .flatten();
-        if let Some(message) = reopen {
-            self.close_native_app_modal_from_bridge(cx);
-            self.defer_gpui_app_modal_open_for_cef(GpuiAppModalKind::VisualPage, message, cx);
-        }
+        let _ = self.update_native_app_modal(
+            GpuiAppModalKind::VisualPage,
+            cx,
+            |modal: &mut GpuiVisualPageModalWindow, window, cx| {
+                modal.web_runtime_changed(window, cx)
+            },
+        );
     }
 
     /// Closes the right-click menu open over the page window `page_window`, if one is
@@ -414,6 +426,10 @@ impl GhostexGpuiApp {
                 self.hide_visual_page_modal(cx);
                 return;
             }
+            VisualPageModalCommand::TryWebRuntimeDownloadAgain => {
+                self.try_web_runtime_download_again(cx);
+                return;
+            }
             VisualPageModalCommand::Close => {
                 self.close_native_app_modal_from_bridge(cx);
                 return;
@@ -433,8 +449,10 @@ impl GhostexGpuiApp {
                 });
                 return;
             }
-            VisualPageModalCommand::ReferenceInChat { session, text } => {
-                self.append_to_session_chat_composer(session, &text, cx);
+            VisualPageModalCommand::ReferenceInChat { owner, text } => {
+                if let Some(session) = self.shell_session_for_page_owner(&owner, cx) {
+                    self.append_to_session_chat_composer(session, &text, cx);
+                }
                 return;
             }
             VisualPageModalCommand::OpenInBrowser { url } => {

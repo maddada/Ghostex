@@ -267,6 +267,16 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                     profile.claude_add_dirs.push(folder.to_string());
                 }
             }
+            "--custom-agent" => {
+                i += 1;
+                if let Some(id) = args
+                    .get(i)
+                    .map(|s| s.trim())
+                    .filter(|s| super::custom_command::is_valid_custom_agent_id(s))
+                {
+                    profile.custom_agent = Some(id.to_string());
+                }
+            }
             "--channel-secret-file" => {
                 i += 1;
                 channel_secret_file = args.get(i).cloned();
@@ -318,6 +328,9 @@ pub(super) struct GxserverEndpoint {
     pub(super) session_id: String,
     pub(super) instance: String,
     saw_working: Arc<AtomicBool>,
+    /// Whether the turn that just ended ran no model reply (CDXC:Notifications 2026-12-05 in
+    /// agents/command_turns.rs).
+    pub(super) no_model_turn: Arc<AtomicBool>,
 }
 
 impl GxserverEndpoint {
@@ -375,6 +388,7 @@ impl GxserverEndpoint {
             session_id,
             instance,
             saw_working: Arc::new(AtomicBool::new(false)),
+            no_model_turn: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -491,6 +505,9 @@ impl GxserverEndpoint {
             if let Some(code) = stop_error.filter(|s| !s.trim().is_empty()) {
                 params["stopError"] = json!(code);
             }
+        }
+        if event_name == "Stop" && self.no_model_turn.load(Ordering::Relaxed) {
+            params[crate::agents::command_turns::NO_MODEL_TURN_PARAM] = json!(true);
         }
         if let Some(sid) = native_session_id.filter(|s| !s.is_empty()) {
             params["agentSessionId"] = json!(sid);
@@ -2356,7 +2373,11 @@ pub fn run(args: &[String]) -> i32 {
     let Some((acp_envs, prog, mut argv)) =
         build_acp_server_argv(spec, parsed.cli_command.as_deref(), &parsed.profile)
     else {
-        let msg = format!("Invalid Native host command for {}", spec.family);
+        let msg = if parsed.profile.custom_agent.is_some() {
+            "Ghostex could not read this agent's Command. Check it in Settings > Agents, then start the chat again.".to_string()
+        } else {
+            format!("Invalid Native host command for {}", spec.family)
+        };
         eprintln!("{msg}");
         report_driver_startup_error(endpoint.as_ref(), spec.family, &msg, false);
         return 1;

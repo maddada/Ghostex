@@ -662,7 +662,7 @@ pub(crate) fn add_view_card<V: 'static>(
             on_click(page, window, cx);
         }))
         .child(settings_icon(icon::PLUS, 16.0, p.muted))
-        .child("Add view")
+        .child(ghostex_i18n::tr("Add view"))
         .into_any_element()
 }
 

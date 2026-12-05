@@ -153,7 +153,7 @@ impl RowSpec {
         let parts: Vec<&str> = [self.description.as_ref(), self.subtitle.as_ref()]
             .into_iter()
             .flatten()
-            .map(|text| text.as_ref())
+            .map(|text| ghostex_i18n::tr(text.as_ref()))
             .filter(|text| !text.is_empty())
             .collect();
         (!parts.is_empty()).then(|| SharedString::from(parts.join("\n\n")))
@@ -198,7 +198,7 @@ fn settings_tooltip_bubble(
 pub(crate) fn tooltip_text(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
-    let text: SharedString = text.into();
+    let text: SharedString = tr_text(text);
     move |window, cx| settings_tooltip_bubble(text.clone(), None, None, false, window, cx)
 }
 
@@ -217,7 +217,7 @@ const WRAPPED_TOOLTIP_DROP: f32 = 20.0;
 pub(crate) fn wrapped_tooltip_text(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
-    let text: SharedString = text.into();
+    let text: SharedString = tr_text(text);
     move |window, cx| {
         let room = f32::from(window.viewport_size().width) - WRAPPED_TOOLTIP_WINDOW_MARGIN;
         settings_tooltip_bubble(
@@ -266,7 +266,7 @@ fn modified_reset_button(
     let button = div()
         .id(id)
         .role(gpui::Role::Button)
-        .aria_label("Reset to default")
+        .aria_label(tr_text("Reset to default"))
         .size(px(14.0))
         .flex()
         .items_center()
@@ -280,7 +280,7 @@ fn modified_reset_button(
     // `<TooltipContent className='whitespace-pre-line text-center' sideOffset={6}>` (below).
     let button = placed_tooltip(
         button,
-        MODIFIED_SETTING_TOOLTIP.into(),
+        tr_text(MODIFIED_SETTING_TOOLTIP),
         ManagedTooltipPlacement::Below,
         6.0,
         None,
@@ -352,7 +352,7 @@ pub(crate) fn description_info_button(
         group,
         icon::INFO_CIRCLE,
         p.muted,
-        tooltip.into(),
+        tr_text(tooltip),
     )
 }
 
@@ -373,13 +373,16 @@ pub(crate) fn setting_row<V: SettingsPage>(
         .filter(|_| spec.modified)
         .map(|on_reset| bind_press_rc(cx, on_reset));
     let control = control.into();
+    let id = id.into();
+    let from_primary = super::primary_line::primary_line(&id, cx);
     setting_row_bound(
         p,
-        id.into(),
+        id,
         spec,
         on_reset,
         control.element,
         control.toggle,
+        from_primary,
     )
 }
 
@@ -390,13 +393,14 @@ fn setting_row_bound(
     on_reset: Option<BoundPress>,
     control: AnyElement,
     toggle: Option<super::super::super::native_modal_kit::RowToggle>,
+    from_primary: Option<SharedString>,
 ) -> AnyElement {
     let group: SharedString = format!("settings-row-{id}").into();
     let tooltip = spec.tooltip_text();
     let label = if spec.dependent {
-        format!("    \u{21b3} {}", spec.label)
+        format!("    \u{21b3} {}", ghostex_i18n::tr(&spec.label))
     } else {
-        spec.label.to_string()
+        ghostex_i18n::tr(&spec.label).to_string()
     };
     let mut label_line = h_flex()
         .relative()
@@ -446,7 +450,7 @@ fn setting_row_bound(
                 .text_size(px(11.0))
                 .line_height(px(14.0))
                 .text_color(hsla(p.muted))
-                .child(badge),
+                .child(tr_text(badge)),
         );
     }
     if spec.experimental {
@@ -465,7 +469,7 @@ fn setting_row_bound(
                         14.0,
                         p.muted,
                     )),
-                "Experimental Feature".into(),
+                tr_text("Experimental Feature"),
                 ManagedTooltipPlacement::Below,
                 6.0,
                 None,
@@ -484,7 +488,42 @@ fn setting_row_bound(
             tooltip,
         ));
     }
-    let text = v_flex().flex_1().min_w_0().gap(px(4.0)).child(label_line);
+    // CDXC:SettingsSync 2026-12-05 DECISION: User (Q487, the picked mockup): a setting that follows the primary computer shows "From <primary>" with a computer icon under its label on the other computers. The one line a row shows besides its label, an exception to the 2026-09-09 rule of no subtitle text that the user approved with that mockup.
+    let from_primary = from_primary.map(|from| {
+        h_flex()
+            .items_center()
+            .gap(px(5.0))
+            .min_w_0()
+            // Under a `↳` label the line starts where the label's words do.
+            .when(spec.dependent, |line| {
+                line.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(14.0))
+                        .text_color(gpui::transparent_black())
+                        .child("    \u{21b3}"),
+                )
+            })
+            .child(settings_icon(
+                "modals/settings/device-desktop.svg",
+                13.0,
+                p.muted,
+            ))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(p.muted))
+                    .child(from),
+            )
+    });
+    let text = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(4.0))
+        .child(label_line)
+        .children(from_primary);
     let text = match spec.icon {
         Some(icon) => h_flex()
             .flex_1()
@@ -603,7 +642,8 @@ pub(crate) fn settings_section(
             .when(index > 0, |this| this.border_t_1().border_color(hairline))
             .child(row)
     });
-    let title: SharedString = title.into();
+    let title: SharedString = tr_text(title);
+    let description = tr_text_opt(description);
     let heading = (!title.is_empty() || description.is_some() || actions.is_some())
         .then(|| settings_section_heading(p, title, description, actions));
     Some(
@@ -629,7 +669,8 @@ pub(crate) fn settings_section_heading(
     description: Option<SharedString>,
     actions: Option<AnyElement>,
 ) -> Div {
-    let title: SharedString = title.into();
+    let title: SharedString = tr_text(title);
+    let description = tr_text_opt(description);
     // The links' element ids: the title, or the description itself when there is no title.
     let link_key = match (&title, &description) {
         (title, Some(description)) if title.is_empty() => description.to_string(),
@@ -830,7 +871,7 @@ pub(crate) fn static_note(
         return div()
             .text_size(px(14.0))
             .text_color(hsla(p.muted))
-            .child(value.into())
+            .child(tr_text(value))
             .into_any_element();
     }
     // A boxed note on the page (an error, a service it can't reach) is a one-row card: the
@@ -845,7 +886,7 @@ pub(crate) fn static_note(
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .text_color(hsla(p.muted))
-        .child(value.into())
+        .child(tr_text(value))
         .into_any_element()
 }
 

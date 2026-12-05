@@ -76,6 +76,12 @@ pub enum ReferenceKind {
     /// Text added from a terminal, `[Terminal, 18 lines](ghostex-terminal:…)`
     /// (`terminal_snippets.rs`).
     Terminal,
+    /// A model picked in the `@` list, `[Sonnet 5.5](model:claude/claude-sonnet-5-5)`
+    /// (`model_mentions.rs`).
+    Model,
+    /// A pull request the `#` list picked, `[#1081](https://github.com/o/r/pull/1081)`
+    /// (`pull_requests.rs`).
+    PullRequest,
 }
 
 impl ReferenceKind {
@@ -98,6 +104,8 @@ impl ReferenceKind {
             Self::PageRef => "pageRef",
             Self::Quote => "quote",
             Self::Terminal => "terminal",
+            Self::Model => "model",
+            Self::PullRequest => "pullRequest",
         }
     }
 }
@@ -203,11 +211,53 @@ pub fn media_kind(path: &str) -> Option<MediaKind> {
     }
 }
 
-/// Whether `path` names a web page the Browser can show: `.html` or `.htm`, a `:line` suffix ignored.
-/// CDXC:SessionChat 2026-11-09 WHY: GitHub #515: a page an agent linked in chat had no way into Ghostex's own Browser, so its menu gains an Open in Browser row for these files (`reference_menu.rs`).
-pub fn is_html_file(path: &str) -> bool {
+/// The kinds a browser shows well, which get Open in Embedded Browser and Open in External Browser
+/// in their menu: pages, PDFs, pictures, plain text and data, video and audio. Code, archives and
+/// other app files stay out.
+///
+/// CDXC:SessionChat 2026-12-05 SEE-ALSO: the user's picks (Q465 to Q470) are on
+/// server/src/project_docs/browser_link.rs, whose `BROWSER_EXTENSIONS` must list the same kinds:
+/// the link the rows open is refused for any other.
+const BROWSER_EXTENSIONS: &[&str] = &[
+    ".html",
+    ".htm",
+    ".svg",
+    ".pdf",
+    ".md",
+    ".markdown",
+    ".mdx",
+    ".txt",
+    ".log",
+    ".csv",
+    ".json",
+    ".xml",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".avif",
+    ".bmp",
+    ".ico",
+    ".mp4",
+    ".m4v",
+    ".webm",
+    ".ogv",
+    ".mp3",
+    ".m4a",
+    ".wav",
+    ".ogg",
+    ".oga",
+    ".opus",
+    ".flac",
+];
+
+/// Whether a browser shows `path` well (a `:line` suffix ignored).
+pub fn opens_in_browser(path: &str) -> bool {
     let lowered = crate::transcript::jsstr::ascii_lower(without_position(path));
-    lowered.ends_with(".html") || lowered.ends_with(".htm")
+    BROWSER_EXTENSIONS
+        .iter()
+        .any(|extension| lowered.ends_with(extension))
 }
 
 /// The noun a reference to `path` is named with: `Video` in "[Video #1](clip.mp4)", "Open Video
@@ -338,6 +388,7 @@ pub fn reference_path_label(label: &str, path: &str, kind: ReferenceKind) -> Opt
             | ReferenceKind::Quote
             | ReferenceKind::Terminal
             | ReferenceKind::Session
+            | ReferenceKind::PullRequest
     ) {
         return None;
     }
@@ -382,6 +433,7 @@ pub fn reference_display_label(label: &str, path: &str, kind: ReferenceKind) -> 
     if kind == ReferenceKind::Skill
         || kind == ReferenceKind::Comment
         || kind == ReferenceKind::Terminal
+        || kind == ReferenceKind::PullRequest
     {
         return label.to_string();
     }
@@ -393,6 +445,7 @@ pub fn reference_display_label(label: &str, path: &str, kind: ReferenceKind) -> 
         || kind == ReferenceKind::Boost
         || kind == ReferenceKind::QuestionRef
         || kind == ReferenceKind::PageRef
+        || kind == ReferenceKind::Model
     {
         return crate::transcript::session_mentions::pill_label(label);
     }
@@ -835,6 +888,18 @@ pub fn composer_references(text: &str) -> Vec<ComposerReference> {
             });
             continue;
         }
+        // A model picked in the `@` list: its name in a pill (`model_mentions.rs`).
+        if crate::composer::model_mentions::is_model_href(&destination.path) {
+            references.push(ComposerReference {
+                end: indexed.offset(destination.end),
+                identity: format!("model:{}", destination.path.trim()),
+                kind: ReferenceKind::Model,
+                label,
+                path: destination.path.trim().to_string(),
+                start: indexed.offset(start),
+            });
+            continue;
+        }
         // A Boost for this message: its name in a pill (`extras/boosts.rs`).
         if let Some(id) = crate::extras::boosts::boost_id_of_href(&destination.path) {
             let label =
@@ -867,6 +932,21 @@ pub fn composer_references(text: &str) -> Vec<ComposerReference> {
                 end: indexed.offset(destination.end),
                 identity: format!("quote:{}", destination.path.trim()),
                 kind: ReferenceKind::Quote,
+                label,
+                path: destination.path.trim().to_string(),
+                start: indexed.offset(start),
+            });
+            continue;
+        }
+        // A pull request the `#` list picked: its number in a pull request pill.
+        if label.starts_with('#')
+            && crate::composer::pull_requests::pull_request_number_of_url(&destination.path)
+                .is_some()
+        {
+            references.push(ComposerReference {
+                end: indexed.offset(destination.end),
+                identity: format!("pullRequest:{}", destination.path.trim()),
+                kind: ReferenceKind::PullRequest,
                 label,
                 path: destination.path.trim().to_string(),
                 start: indexed.offset(start),

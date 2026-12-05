@@ -110,10 +110,16 @@ pub(crate) enum SourceCodeServerRuntimeAvailability {
     Failed(SourceCodeServerRuntimeFailure),
 }
 
+/// The sealed manifest: the one beside the app, or (debug builds only, for tests)
+/// `GHOSTEX_ON_DEMAND_MANIFEST`.
+///
+/// CDXC:CefRuntime 2026-12-03 WHY: the sealed manifest decides which signed CEF, code-server and Easy Connect helper a package trusts, and on Linux whether stray runtimes or helpers may be used at all, so a release build only reads its own (the same rule as gxserver's `components::manifest_path`).
 pub(crate) fn on_demand_component_manifest_path() -> Option<PathBuf> {
-    if let Some(path) = env::var_os("GHOSTEX_ON_DEMAND_MANIFEST") {
-        let path = PathBuf::from(path);
-        return path.is_file().then_some(path);
+    if cfg!(debug_assertions) {
+        if let Some(path) = env::var_os("GHOSTEX_ON_DEMAND_MANIFEST") {
+            let path = PathBuf::from(path);
+            return path.is_file().then_some(path);
+        }
     }
     #[cfg(target_os = "macos")]
     if let Some(resources_dir) = gpui_app_bundle_resources_dir() {

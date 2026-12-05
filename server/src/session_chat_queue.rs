@@ -274,9 +274,23 @@ impl SessionChatQueueSnapshot {
             "firstMessage".to_string(),
             serde_json::to_value(&self.first_message).unwrap_or(Value::Null),
         );
+        // CDXC:ChatImport 2026-12-05: a continued imported chat's first message is queued with
+        // the handover's lead-in before the user's words (chat_import/continued.rs); its bubble
+        // shows only their words, as the transcript row does, so the two match once delivered.
+        let queue: Vec<SessionChatQueuedPrompt> = self
+            .queue
+            .iter()
+            .map(|prompt| {
+                let mut prompt = prompt.clone();
+                if let Some(words) = crate::chat_import::continued::without_lead_in(&prompt.text) {
+                    prompt.text = words;
+                }
+                prompt
+            })
+            .collect();
         target.insert(
             "queue".to_string(),
-            serde_json::to_value(&self.queue).unwrap_or_else(|_| Value::Array(Vec::new())),
+            serde_json::to_value(&queue).unwrap_or_else(|_| Value::Array(Vec::new())),
         );
         if let Some(queue_version) = self.queue_version {
             target.insert("queueVersion".to_string(), json!(queue_version));

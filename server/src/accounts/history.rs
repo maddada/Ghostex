@@ -15,18 +15,20 @@ use ghostex_find::scan::SessionScope;
 
 use super::{
     helpers,
-    history_parser::{Entry, Parser},
+    history_parser::{Entry, Parser, Source},
     model::Provider,
 };
 
+/// One transcript's records as read so far; a later read goes on from `offset`. Shared with the
+/// Usage window's scan (usage_summary.rs), which keeps its own copies over a longer window.
 #[derive(Default)]
-struct CachedFile {
-    modified: Option<SystemTime>,
-    size: u64,
+pub(super) struct CachedFile {
+    pub modified: Option<SystemTime>,
+    pub size: u64,
     offset: u64,
     parser: Parser,
-    entries: HashMap<String, Entry>,
-    partial: bool,
+    pub entries: HashMap<String, Entry>,
+    pub partial: bool,
 }
 
 #[derive(Default)]
@@ -143,15 +145,26 @@ fn in_scope(scope: &SessionScope, path: &Path) -> bool {
             .any(|name| scope.allows(name))
 }
 
-fn collect(
+/// Every transcript of `provider` that `scope` counts and that was written to on or after `first`,
+/// with whether some folder or file could not be read.
+pub(super) fn transcript_files(
     provider: Provider,
     scope: &SessionScope,
-    cache: &mut BTreeMap<(Provider, PathBuf), CachedFile>,
-    merged: &mut BTreeMap<Provider, (u64, Value)>,
-) -> Value {
-    let today = Local::now().date_naive();
-    let first = today - chrono::Duration::days(29);
-    let (roots, mut partial) = roots(provider);
+    first: NaiveDate,
+) -> (BTreeMap<PathBuf, fs::Metadata>, bool) {
+    let (roots, partial) = roots(provider);
+    jsonl_files(roots, partial, scope, first)
+}
+
+/// Every `.jsonl` file under `roots` (followed through symlinks, each folder once) that `scope`
+/// counts and that was written to on or after `first`, with whether something could not be read;
+/// `partial` starts it. A root that does not exist is skipped quietly.
+pub(super) fn jsonl_files(
+    roots: Vec<PathBuf>,
+    mut partial: bool,
+    scope: &SessionScope,
+    first: NaiveDate,
+) -> (BTreeMap<PathBuf, fs::Metadata>, bool) {
     // Each path with whether it is known to be canonical already.
     let mut pending: Vec<(PathBuf, bool)> = roots.into_iter().map(|root| (root, false)).collect();
     let mut directories = HashSet::new();
@@ -212,6 +225,18 @@ fn collect(
             files.insert(canonical, metadata);
         }
     }
+    (files, partial)
+}
+
+fn collect(
+    provider: Provider,
+    scope: &SessionScope,
+    cache: &mut BTreeMap<(Provider, PathBuf), CachedFile>,
+    merged: &mut BTreeMap<Provider, (u64, Value)>,
+) -> Value {
+    let today = Local::now().date_naive();
+    let first = today - chrono::Duration::days(29);
+    let (files, mut partial) = transcript_files(provider, scope, first);
     let fingerprint = {
         let mut hasher = DefaultHasher::new();
         (today, partial).hash(&mut hasher);
@@ -237,7 +262,7 @@ fn collect(
             if metadata.len() <= cached.size {
                 *cached = CachedFile::default();
             }
-            if update_file(provider, &path, metadata.len(), cached).is_err() {
+            if update_file(provider.into(), &path, metadata.len(), cached).is_err() {
                 partial = true;
             } else {
                 cached.size = metadata.len();
@@ -272,7 +297,7 @@ fn collect(
     value
 }
 
-fn merge(entries: &mut HashMap<String, Entry>, entry: Entry) {
+pub(super) fn merge(entries: &mut HashMap<String, Entry>, entry: Entry) {
     let replace = entries.get(&entry.key).is_none_or(|old| {
         if old.sidechain != entry.sidechain {
             old.sidechain
@@ -285,8 +310,8 @@ fn merge(entries: &mut HashMap<String, Entry>, entry: Entry) {
     }
 }
 
-fn update_file(
-    provider: Provider,
+pub(super) fn update_file(
+    source: Source,
     path: &Path,
     size: u64,
     cache: &mut CachedFile,
@@ -315,8 +340,13 @@ fn update_file(
         reader.consume(len);
         if newline.is_some() {
             if oversized {
-                cache.partial |= provider == Provider::Claude || Parser::relevant(provider, &line);
-            } else if let Some(entry) = cache.parser.observe(provider, &line, &file_key) {
+                // Only the first 8 MB of an oversized line is kept, so a Claude, Antigravity or Pi
+                // record whose token fields sit past it would be lost without a sign: mark it.
+                cache.partial |= source.claude_format()
+                    || source.pi_format()
+                    || source == Source::Antigravity
+                    || Parser::relevant(source, &line);
+            } else if let Some(entry) = cache.parser.observe(source, &line, &file_key) {
                 merge(&mut cache.entries, entry);
             }
             cache.offset += consumed;

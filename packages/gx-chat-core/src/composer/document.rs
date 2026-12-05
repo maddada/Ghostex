@@ -16,8 +16,9 @@ use crate::composer::policy::{
     STOP_BUTTON_COOLDOWN_MS, TOUCH_COMPOSER_PLACEHOLDER,
 };
 use crate::composer::queue::{
-    is_queue_row_busy, queue_capabilities, queue_row_detail, queue_row_more, queue_row_pictures,
-    queue_row_preview, QUEUE_LONG_PRESS_MS,
+    is_queue_row_busy, queue_capabilities, queue_row_detail, queue_row_detail_markdown,
+    queue_row_more, queue_row_pictures, queue_row_pictures_not_in_text, queue_row_preview,
+    QUEUE_LONG_PRESS_MS,
 };
 use crate::composer::suggestions::{composer_native_command, suggestion_popup};
 use crate::composer::view::{composer_sources, current_matches};
@@ -111,7 +112,10 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         note: composer.actions.note && state.session.agent_session_id.is_some(),
         stash: composer.actions.stash,
         attach: composer.actions.attach,
-        terminal: composer.actions.terminal,
+        // On a Native chat the terminal control is Switch to Terminal-based, which Regular leaves
+        // out (extras/native_switch.rs).
+        terminal: composer.actions.terminal
+            && !crate::extras::native_switch::switch_to_terminal_based_hidden(state),
         files: state.session.agent_session_id.is_some(),
     };
     into.composer_chrome = composer
@@ -165,6 +169,13 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     if crate::extras::collab::is_guest(state) {
         into.composer_placeholder = "Write a message".to_string();
     }
+    // Only over the box's usual hint: a held box, a question or a guest's box keeps its words.
+    into.composer_next_message = matches!(
+        into.composer_placeholder.as_str(),
+        DESKTOP_COMPOSER_PLACEHOLDER | TOUCH_COMPOSER_PLACEHOLDER
+    )
+    .then(|| crate::composer::next_message::suggestion(state))
+    .flatten();
 
     into.history_active = composer.history.is_active();
     into.pending_attachments = box_pending;
@@ -339,6 +350,8 @@ fn queued_prompt(prompt: &Value) -> QueuedPrompt {
     row.busy = is_queue_row_busy(&row.state);
     (row.images, row.pictures_label) = queue_row_pictures(&row.image_paths);
     (row.detail_title, row.detail_text) = queue_row_detail(&row.text);
+    (row.detail_markdown, row.detail_references) = queue_row_detail_markdown(&row.detail_text);
+    row.detail_images = queue_row_pictures_not_in_text(row.images.clone(), &row.detail_markdown);
     // A gxserver from before the status chip sends the sentence alone; its chip says this.
     if row
         .wait_label

@@ -880,6 +880,10 @@ stage_on_demand_remote_gxserver_manifest() {
 	fi
 	# Collab, the sharing extension gxserver downloads when the owner installs it (server/src/collab_shim/install.rs); release builds only.
 	"$REPO_ROOT/tooling/collab/seal-component.sh" "darwin-$GHOSTEX_MACOS_ARCH" "$component_manifest"
+	# The language files gxserver downloads when the Language setting picks one (server/src/languages.rs); release builds only.
+	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
+	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.
+	"$REPO_ROOT/tooling/code-grammars/seal-component.sh" "darwin-$GHOSTEX_MACOS_ARCH" "$component_manifest"
 	manifest_args=(
 		seal
 		--build-manifest "$build_manifest"
@@ -904,6 +908,30 @@ stage_released_collab_component() {
 	local_version="$(node "$REPO_ROOT/tooling/collab/component-identity.mjs" 2>/dev/null || true)"
 	if [[ -n "$local_version" && "$local_version" != "$released" ]]; then
 		echo "Note: Collab's source changed since the released Collab $released; this build installs the released one (Collab $local_version ships with the next release)."
+	fi
+}
+
+# CDXC:Languages 2026-12-03 WHY: a release carries no language file (the user: "not part of the actual app"; gxserver downloads the one the Language setting picks, server/src/languages.rs). A local build has no sealed manifest to download from, so it carries its own copy of every file in Web/languages/<code>/strings.json, which gxserver reads only when the app has no sealed record for that language. `GHOSTEX_LOCAL_LANGUAGE_FILES=0` leaves it out (to see a local build download).
+stage_local_language_files() {
+	rm -rf "$WEB_DIR/languages"
+	if [[ "${GHOSTEX_LOCAL_LANGUAGE_FILES:-1}" == "1" ]]; then
+		node "$REPO_ROOT/tooling/i18n/build-language-files.mjs" --files-only --out "$WEB_DIR/languages" >/dev/null
+		rm -f "$WEB_DIR/languages/languages.json"
+	fi
+}
+
+# CDXC:Highlighting 2026-12-03 WHY: a release downloads the code-grammars component (the ten heaviest
+# languages' code colouring) the first time it is needed. A local build has no sealed record to
+# download from, so it carries the library in Web/code-grammars, where codesign-gpui-app.sh signs it
+# with the app; the desktop reads it only when there is no sealed record
+# (apps/desktop/src/app/native_docs/code_grammars.rs). `GHOSTEX_LOCAL_CODE_GRAMMARS=0` leaves it out.
+stage_local_code_grammars() {
+	rm -rf "$WEB_DIR/code-grammars"
+	if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]]; then
+		local platform="darwin-arm64"
+		[[ "$GHOSTEX_MACOS_ARCH" == "x86_64" ]] && platform="darwin-x64"
+		"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "$platform" \
+			--stage-only "$WEB_DIR/code-grammars" >/dev/null
 	fi
 }
 
@@ -1467,10 +1495,13 @@ fi
 if [[ "$GHOSTEX_ON_DEMAND_ASSETS" == "1" ]]; then
 	stage_on_demand_remote_gxserver_manifest
 	rm -f "$WEB_DIR/released-components.json"
+	rm -rf "$WEB_DIR/languages" "$WEB_DIR/code-grammars"
 else
 	rm -f "$WEB_DIR/on-demand-resources.json"
 	stage_remote_gxserver_linux_packages_if_available
 	stage_released_collab_component
+	stage_local_language_files
+	stage_local_code_grammars
 fi
 
 # CDXC:Onboarding 2026-11-11 DECISION: User, on the first-run page (step 4), picked "On by default, never ask": SUEnableAutomaticChecks makes Sparkle check for updates on its own from the first launch, so it never asks "Check for updates automatically?" on the second one (tooling/release-gpui/macos.sh checks the key is there).

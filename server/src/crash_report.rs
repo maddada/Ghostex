@@ -211,9 +211,17 @@ pub(crate) fn install(paths: &GxserverPaths) {
             .map(|location| format!("{}:{}", location.file(), location.line()))
             .unwrap_or_default();
         let logger = PANIC_LOGGER.get_or_init(|| GxserverLogger::new(hook_paths.clone()));
+        // The Markdown parser catches its own panics and gives that text back plain
+        // (.dependencies/markdown-rs/GHOSTEX-PATCH.md): logged, but not a gxserver panic.
+        let parser_panic = markdown::panicking_inside_parse();
         let _ = logger.log(GxserverLogInput {
             level: LogLevel::Error,
-            event: "gxserverPanic".to_string(),
+            event: if parser_panic {
+                "chatMarkdownParserPanic"
+            } else {
+                "gxserverPanic"
+            }
+            .to_string(),
             server_id: None,
             request_id: None,
             client: None,
@@ -224,6 +232,9 @@ pub(crate) fn install(paths: &GxserverPaths) {
                 "thread": std::thread::current().name().unwrap_or("unnamed"),
             })),
         });
+        if parser_panic {
+            return;
+        }
         previous(info);
     }));
     #[cfg(windows)]

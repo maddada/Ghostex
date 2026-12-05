@@ -2,8 +2,9 @@
 //! own look file (app/helpers/titlebar/header_pins_look.rs): the 16px icon rule, the icon-only
 //! button and the ⋯ rows with their pin. The header strip around them is laid out as
 //! render/workarea_header/action_buttons.rs lays it out (Start and Commit in one outline, Work,
-//! the context ring, ⋯, the divider and the two panel toggles); the menu shows Share and Open in a
-//! popup under This chat, and Claude (on), Grok Bot and Voice under Agents. Point at a row
+//! the context ring, ⋯, the divider, the two panel toggles and the side panel's pop-out button); the
+//! menu shows Share and Open in a popup, a divider, then Claude (on), Grok Bot and Voice, with no
+//! group titles, and last, under a divider, Customize header buttons. Point at a row
 //! (`GHOSTEX_NATIVE_MODAL_DEMO_HOVER`) to see its pin. Dark theme only.
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, Hsla, InteractiveElement as _,
@@ -11,7 +12,7 @@ use gpui::{
 };
 use gpui_component::Side;
 use gpui_component::h_flex;
-use gpui_component::menu::{PopupMenu, PopupMenuAppearance, PopupMenuItem};
+use gpui_component::menu::{PopupMenu, PopupMenuAppearance};
 
 // Stand-ins for the `crate::app` items the look file reads, with the app's dark colours.
 fn titlebar_overlay_base() -> gpui::Rgba {
@@ -57,6 +58,7 @@ const TITLEBAR_ICON_FOLDER_OPEN: &str = "titlebar/folder-open.svg";
 const TITLEBAR_ICON_GIT_COMMIT: &str = "titlebar/git-commit.svg";
 const TITLEBAR_ICON_PANEL_BOTTOM: &str = "titlebar/panel-bottom.svg";
 const TITLEBAR_ICON_PANEL_RIGHT: &str = "titlebar/panel-right.svg";
+const TITLEBAR_ICON_PANEL_POP_OUT: &str = "titlebar/panel-pop-out.svg";
 const TITLEBAR_ICON_CHEVRON_DOWN: &str = "titlebar/chevron-down.svg";
 const TITLEBAR_ICON_DOTS: &str = "titlebar/dots.svg";
 
@@ -81,23 +83,6 @@ fn menu_appearance() -> PopupMenuAppearance {
         border: rgb(0xffffff).opacity(0.12).into(),
         hover: rgb(0xffffff).opacity(0.08).into(),
     }
-}
-
-/// The section heading the app's menus draw (helpers/titlebar/popup_rows.rs
-/// `titlebar_popup_git_section_label`).
-fn section_label(label: &'static str) -> PopupMenuItem {
-    PopupMenuItem::element(move |_, _| {
-        div()
-            .flex()
-            .w_full()
-            .min_h(px(22.0))
-            .items_center()
-            .text_size(px(11.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(titlebar_overlay_base().opacity(0.55))
-            .child(label)
-    })
-    .disabled(true)
 }
 
 /// The context ring (native_chat/session_details/ring.rs), with the header's visible track.
@@ -176,13 +161,13 @@ use gpui::prelude::FluentBuilder as _;
 
 struct HeaderMoreDemo {
     menu: Entity<PopupMenu>,
-    sections: Vec<(&'static str, Vec<HeaderMoreRow>)>,
+    sections: Vec<Vec<HeaderMoreRow>>,
     /// Controls pinned from the menu, drawn in the header before Start.
     pinned: Vec<HeaderSlot>,
 }
 
 fn build_menu(
-    sections: Vec<(&'static str, Vec<HeaderMoreRow>)>,
+    sections: Vec<Vec<HeaderMoreRow>>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<PopupMenu> {
@@ -192,11 +177,10 @@ fn build_menu(
             .min_w(px(MENU_WIDTH))
             .max_w(px(MENU_WIDTH))
             .check_side(Side::Right);
-        for (index, (title, rows)) in sections.iter().cloned().enumerate() {
+        for (index, rows) in sections.iter().cloned().enumerate() {
             if index > 0 {
                 menu = menu.separator();
             }
-            menu = menu.item(section_label(title));
             for row in rows {
                 let action = RunWorkareaHeaderSlot {
                     slot: row.slot.key().to_string(),
@@ -205,7 +189,10 @@ fn build_menu(
                     menu.menu_element(Box::new(action), move |_, _| header_more_row(row.clone()));
             }
         }
-        menu
+        menu.separator()
+            .menu_element(Box::new(CustomizeWorkareaHeaderButtons), |_, _| {
+                header_more_customize_row()
+            })
     })
 }
 
@@ -217,21 +204,15 @@ impl HeaderMoreDemo {
             live,
         };
         let sections = vec![
-            (
-                "This chat",
-                vec![
-                    row(HeaderSlot::Share, None, false),
-                    row(HeaderSlot::Popout, None, false),
-                ],
-            ),
-            (
-                "Agents",
-                vec![
-                    row(HeaderSlot::Claude, Some("On"), true),
-                    row(HeaderSlot::GrokBot, None, false),
-                    row(HeaderSlot::Voice, None, false),
-                ],
-            ),
+            vec![
+                row(HeaderSlot::Share, None, false),
+                row(HeaderSlot::Popout, None, false),
+            ],
+            vec![
+                row(HeaderSlot::Claude, Some("On"), true),
+                row(HeaderSlot::GrokBot, None, false),
+                row(HeaderSlot::Voice, None, false),
+            ],
         ];
         let menu = build_menu(sections.clone(), window, cx);
         menu.focus_handle(cx).focus(window, cx);
@@ -249,10 +230,10 @@ impl HeaderMoreDemo {
             return;
         };
         self.pinned.push(slot);
-        for (_, rows) in self.sections.iter_mut() {
+        for rows in self.sections.iter_mut() {
             rows.retain(|row| row.slot != slot);
         }
-        self.sections.retain(|(_, rows)| !rows.is_empty());
+        self.sections.retain(|rows| !rows.is_empty());
         cx.defer_in(window, |this, window, cx| {
             this.menu = build_menu(this.sections.clone(), window, cx);
             this.menu.focus_handle(cx).focus(window, cx);
@@ -367,6 +348,10 @@ impl Render for HeaderMoreDemo {
                     .child(
                         header_icon_button("demo-side", true)
                             .child(header_icon(TITLEBAR_ICON_PANEL_RIGHT, text)),
+                    )
+                    .child(
+                        header_icon_button("demo-side-pop-out", false)
+                            .child(header_icon(TITLEBAR_ICON_PANEL_POP_OUT, text)),
                     ),
             );
         div()

@@ -143,30 +143,54 @@ pub(crate) fn reveal_flash(start: Instant, scale: f32) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let elapsed = start.elapsed().as_secs_f32();
-            if elapsed >= 1.1 {
-                return;
-            }
-            let phase = (elapsed % 0.55) / 0.55;
-            let opacity = if phase < 0.2 {
-                phase / 0.2
-            } else if phase <= 0.55 {
-                1.0
-            } else {
-                (1.0 - phase) / 0.45
-            };
-            window.paint_quad(gpui::quad(
+            paint_flash_ring(
                 bounds,
+                start,
                 px(5.0 * scale),
-                gpui::rgba(0x00000000),
-                px(2.0 * scale),
-                chrome_color(0xffffff, 0x93c5fd).opacity(opacity),
-                gpui::BorderStyle::Solid,
-            ));
-            window.request_animation_frame();
+                chrome_color(0xffffff, 0x93c5fd).into(),
+                scale,
+                window,
+            );
         },
     )
     .absolute()
     .inset_0()
     .into_any_element()
+}
+
+/// How long a reveal's outline lasts: two pulses.
+pub(crate) const FLASH_SECONDS: f32 = 1.1;
+
+/// The reveal's outline around `bounds`, two pulses over [`FLASH_SECONDS`] from `start`, asking for
+/// the next frame while it lasts. The chat's Session details panel flashes its Background tasks
+/// card with it too.
+pub(crate) fn paint_flash_ring(
+    bounds: Bounds<Pixels>,
+    start: Instant,
+    radius: Pixels,
+    color: gpui::Hsla,
+    scale: f32,
+    window: &mut Window,
+) {
+    let elapsed = start.elapsed().as_secs_f32();
+    if elapsed >= FLASH_SECONDS {
+        return;
+    }
+    let phase = (elapsed % 0.55) / 0.55;
+    let opacity = if phase < 0.2 {
+        phase / 0.2
+    } else if phase <= 0.55 {
+        1.0
+    } else {
+        (1.0 - phase) / 0.45
+    };
+    window.paint_quad(gpui::quad(
+        bounds,
+        radius,
+        gpui::rgba(0x00000000),
+        px(2.0 * scale),
+        color.opacity(opacity),
+        gpui::BorderStyle::Solid,
+    ));
+    window.request_animation_frame();
 }

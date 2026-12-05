@@ -67,6 +67,9 @@ pub struct HomeHeaderView {
     pub machine_id: String,
     /// The computer's name, which the header shows with the computers combined.
     pub machine_label: String,
+    /// Its short name (computer_short_names.rs), which its "Start here" row reads before the
+    /// Chief's first open, the full name in the tooltip.
+    pub machine_short_label: String,
     pub is_local: bool,
     /// That computer's Chief; `None` before its first open.
     pub chief: Option<ChiefRowView>,
@@ -98,9 +101,11 @@ pub(crate) fn home_headers(
                 .map(|remote| MachineId::Remote(remote.machine_id.clone()))
                 .unwrap_or(MachineId::Local);
             let machine_id = machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string();
+            let machine_label = machine_label(inputs, &machine_id);
             HomeHeaderView {
                 group_id: group.core.group_id.clone(),
-                machine_label: machine_label(inputs, &machine_id),
+                machine_short_label: machine_short_label(inputs, &machine_id, &machine_label),
+                machine_label,
                 is_local: machine.is_local(),
                 chief: chief_row_for(store, inputs, &machine, focus, context),
                 machine_id,
@@ -166,6 +171,18 @@ fn machine_label(inputs: &SidebarInputs, machine_id: &str) -> String {
         .map(|tab| tab.label.trim().to_string())
         .filter(|label| !label.is_empty())
         .unwrap_or_else(|| "Local".to_string())
+}
+
+/// The short name picked for that computer, else one made from its name
+/// (CDXC:RemoteMachines 2026-12-05 in computer_short_names.rs).
+fn machine_short_label(inputs: &SidebarInputs, machine_id: &str, full_name: &str) -> String {
+    crate::computer_short_names::computer_short_name(
+        full_name,
+        inputs
+            .host
+            .machine(machine_id)
+            .and_then(|tab| tab.picked_short_name.as_deref()),
+    )
 }
 
 /// `machine`'s Chief, when it has one.
@@ -462,17 +479,23 @@ pub(crate) fn name_home_chief_rows(plans: &mut [super::groups::GroupPlan], input
         for index in named {
             let row = &mut plan.rows[index];
             let machine_id = row_machine_id(&row.row);
-            let label = machine_label(inputs, &machine_id);
-            if row.row.named_by_computer && row.row.display_title == label {
-                continue;
-            }
-            let mut named = (*row.row).clone();
-            let what = if named.is_chief {
+            let full_name = machine_label(inputs, &machine_id);
+            // Its short name; the full name stays in the tooltip.
+            let label = machine_short_label(inputs, &machine_id, &full_name);
+            let what = if row.row.is_chief {
                 CHIEF_TITLE
             } else {
                 AUTOPILOT_SUPERVISOR_TITLE
             };
-            named.title_tooltip = format!("{what} on {label}");
+            let tooltip = format!("{what} on {full_name}");
+            if row.row.named_by_computer
+                && row.row.display_title == label
+                && row.row.title_tooltip == tooltip
+            {
+                continue;
+            }
+            let mut named = (*row.row).clone();
+            named.title_tooltip = tooltip;
             named.display_title = label;
             named.named_by_computer = true;
             row.row = std::sync::Arc::new(named);
@@ -485,3 +508,64 @@ pub const CHIEF_TITLE: &str = "Ghostex AI";
 
 /// What an Autopilot supervisor row is, in its tooltip once the row reads its computer's name.
 const AUTOPILOT_SUPERVISOR_TITLE: &str = "Autopilot supervisor";
+
+/// What [`split_autopilot_rows`] found: whether any computer has an Autopilot row, whether the
+/// list is drawn as Autopilot's, and how those rows count for the rail's Autopilot button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AutopilotSplit {
+    pub(crate) available: bool,
+    pub(crate) mode: bool,
+    pub(crate) counts: super::view::MachineSummary,
+}
+
+/// Whether `row` is Autopilot's: one of its supervisor sessions, or a thread one of them started.
+fn is_autopilot_row(row: &SessionRow, autopilot_keys: &[SessionKey]) -> bool {
+    row.is_autopilot_supervisor
+        || row
+            .coordinator_parent
+            .as_ref()
+            .is_some_and(|parent| autopilot_keys.contains(parent))
+}
+
+/// Takes Autopilot's rows out of the Ghostex AI entry, or, while the list is Autopilot's, keeps
+/// only them there.
+///
+/// CDXC:Autopilot 2026-12-05 DECISION:
+/// User: "i think we only show the autopilot rows when i click on autopilot new icon in the rail that shows me sidebar of autopilot threads that i can click on and see basically (like we do for hermes bots now where they have their own space". The Ghostex AI entry keeps only the Ghostex AI rows. The rail's Autopilot button (`sidebar_rail.rs`) puts the sidebar in [`SidebarMode::Autopilot`]: the list is then only Autopilot's rows, one per computer named by its computer as before (`order_home_machine_rows`, `name_home_chief_rows`), with no header, Space or project around them, the way the Hermes button shows only the bots. With no Autopilot row on any computer the mode reads as Projects and the button is hidden. The Unified sidebar, which has no such mode, keeps them where they were. Supersedes the Autopilot section under the Ghostex AI header (2026-11-29 at `order_home_machine_rows`).
+/// SEE-ALSO: apps/desktop/src/app/sidebar_rail/host.rs (the button), apps/desktop/src/app/native_sidebar/rows.rs (the list), apps/mobile/app (the phone's same place).
+pub(crate) fn split_autopilot_rows(
+    plans: &mut [super::groups::GroupPlan],
+    inputs: &SidebarInputs,
+) -> AutopilotSplit {
+    let mut split = AutopilotSplit::default();
+    if inputs.settings.unified_sidebar {
+        return split;
+    }
+    let is_home = |plan: &super::groups::GroupPlan| {
+        plan.kind == super::groups::GroupKind::Project
+            && plan.project.as_ref().is_some_and(|project| project.is_home)
+    };
+    let autopilot_keys: Vec<SessionKey> = plans
+        .iter()
+        .filter(|plan| is_home(plan))
+        .flat_map(|plan| plan.rows.iter())
+        .filter(|row| row.row.is_autopilot_supervisor)
+        .filter_map(|row| row.row.key.clone())
+        .collect();
+    split.available = !autopilot_keys.is_empty();
+    split.mode =
+        split.available && inputs.ui.collapse.sidebar_mode == super::inputs::SidebarMode::Autopilot;
+    for plan in plans.iter_mut().filter(|plan| is_home(plan)) {
+        for row in plan
+            .rows
+            .iter()
+            .filter(|row| is_autopilot_row(&row.row, &autopilot_keys))
+        {
+            split.counts.count(row.row.counted_tile_status());
+        }
+        let keep_autopilot = split.mode;
+        plan.rows
+            .retain(|row| is_autopilot_row(&row.row, &autopilot_keys) == keep_autopilot);
+    }
+    split
+}

@@ -1,7 +1,8 @@
 //! Where the page window opens: where the reader last left it and at the size they last gave it,
 //! held against the main window (it moves with the main window as its child window), else centred
 //! on the main window at the chat's preview size. Either way it is kept reachable on a display that
-//! exists now (`reachable`).
+//! exists now (`reachable`). The Settings window opens by the same rules, at its own size
+//! (`SETTINGS_WINDOW`).
 //!
 //! CDXC:SessionChat 2026-11-04 DECISION:
 //! User: "also want to be able to resize and move them please". The page window stays a real window of its own, a child window of the main window: the page is a native browser view that nothing drawn inside the main window could sit above, and a window of its own is what can be dragged and resized by the system. Its header moves it (`window_drag_region`, double-click zooms), its edges and corners resize it (`ghostex_capture::platform::make_resizable`, as the Capture editor's window is, since GPUI gives a window without a title bar no resize edges on macOS), and the next page opens where the last one was left. The frame is kept as an offset from the main window's corner and a size, in `gpui-visual-page-window.json`, so it survives restarts and follows the main window to another place or screen.
@@ -21,7 +22,7 @@ pub(crate) const MIN_SIZE: Size<Pixels> = Size {
     height: px(300.0),
 };
 
-/// The page window's frame as last left: its top-left corner from the main window's, and its size.
+/// A movable window's frame as last left: its top-left corner from the main window's, and its size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Kept {
     x: f32,
@@ -30,34 +31,112 @@ struct Kept {
     height: f32,
 }
 
-/// `None` until read from disk; then the kept frame, if any.
-static KEPT: Mutex<Option<Option<Kept>>> = Mutex::new(None);
-
-fn kept_path() -> std::path::PathBuf {
-    crate::app::helpers::ghostex_state_root().join("gpui-visual-page-window.json")
+/// Where a movable window was last left, kept on disk for the next one: the page window's frame,
+/// and the Settings window's place (CDXC:Settings 2026-12-05 in app/window/settings_modal/shell.rs).
+pub(crate) struct FrameMemory {
+    file: &'static str,
+    /// Whether the size is kept too; Settings opens at its own size, only where it was left.
+    keeps_size: bool,
+    /// `None` until read from disk; then the kept frame, if any.
+    slot: Mutex<Option<Option<Kept>>>,
 }
 
-fn read_kept() -> Option<Kept> {
-    let text = std::fs::read_to_string(kept_path()).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let number = |key: &str| {
-        value
-            .get(key)
-            .and_then(serde_json::Value::as_f64)
-            .filter(|value| value.is_finite())
-            .map(|value| value as f32)
-    };
-    Some(Kept {
-        x: number("x")?,
-        y: number("y")?,
-        width: number("width")?,
-        height: number("height")?,
-    })
-}
+/// The floating page window's frame.
+pub(crate) static PAGE_WINDOW: FrameMemory = FrameMemory::new("gpui-visual-page-window.json", true);
+/// The Settings window's place.
+pub(crate) static SETTINGS_WINDOW: FrameMemory =
+    FrameMemory::new("gpui-settings-window.json", false);
 
-fn kept() -> Option<Kept> {
-    let mut slot = KEPT.lock().ok()?;
-    *slot.get_or_insert_with(read_kept)
+impl FrameMemory {
+    const fn new(file: &'static str, keeps_size: bool) -> Self {
+        Self {
+            file,
+            keeps_size,
+            slot: Mutex::new(None),
+        }
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        crate::app::helpers::ghostex_state_root().join(self.file)
+    }
+
+    fn read(&self) -> Option<Kept> {
+        let text = std::fs::read_to_string(self.path()).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+        let number = |key: &str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_f64)
+                .filter(|value| value.is_finite())
+                .map(|value| value as f32)
+        };
+        Some(Kept {
+            x: number("x")?,
+            y: number("y")?,
+            width: number("width")?,
+            height: number("height")?,
+        })
+    }
+
+    fn kept(&self) -> Option<Kept> {
+        let mut slot = self.slot.lock().ok()?;
+        *slot.get_or_insert_with(|| self.read())
+    }
+
+    /// Where the next window opens over a main window at `main` (in the shared space): where the
+    /// last one was left, else centred at `default_size`, kept reachable on `screens`.
+    pub(crate) fn opening_frame(
+        &self,
+        main: Bounds<Pixels>,
+        default_size: Size<Pixels>,
+        screens: &Screens,
+    ) -> Bounds<Pixels> {
+        let kept = self.kept().map(|kept| match self.keeps_size {
+            true => kept,
+            false => Kept {
+                width: f32::from(default_size.width),
+                height: f32::from(default_size.height),
+                ..kept
+            },
+        });
+        place(main, default_size, kept, screens)
+    }
+
+    /// Keeps `frame`, the window's frame now, against the main window's `main`. Returns whether it
+    /// changed, for the caller to save it.
+    pub(crate) fn keep(&self, main: Bounds<Pixels>, frame: Bounds<Pixels>) -> bool {
+        let next = Kept {
+            x: f32::from(frame.origin.x - main.origin.x).round(),
+            y: f32::from(frame.origin.y - main.origin.y).round(),
+            width: f32::from(frame.size.width).round(),
+            height: f32::from(frame.size.height).round(),
+        };
+        let Ok(mut slot) = self.slot.lock() else {
+            return false;
+        };
+        if *slot == Some(Some(next)) {
+            return false;
+        }
+        *slot = Some(Some(next));
+        true
+    }
+
+    /// Writes the kept frame to disk.
+    pub(crate) fn save(&self) {
+        let Some(kept) = self.slot.lock().ok().and_then(|slot| slot.flatten()) else {
+            return;
+        };
+        let _ = std::fs::write(
+            self.path(),
+            serde_json::json!({
+                "x": kept.x,
+                "y": kept.y,
+                "width": kept.width,
+                "height": kept.height,
+            })
+            .to_string(),
+        );
+    }
 }
 
 /// The displays the page window can be shown on, by their visible frames (no menu bar or Dock) in
@@ -161,16 +240,6 @@ pub(crate) fn shared_frame(window: &gpui::Window) -> Bounds<Pixels> {
         .unwrap_or_else(|| window.bounds())
 }
 
-/// Where the next page window opens over a main window at `main` (in the shared space): where the
-/// last one was left, else centred at `default_size`, kept reachable on `screens`.
-pub(crate) fn opening_frame(
-    main: Bounds<Pixels>,
-    default_size: Size<Pixels>,
-    screens: &Screens,
-) -> Bounds<Pixels> {
-    place(main, default_size, kept(), screens)
-}
-
 /// Where a page window now at `frame` has to go to be reachable, when it cannot stay there (a drag
 /// that ended on another display or off the top of the screen).
 pub(crate) fn settle(
@@ -198,11 +267,18 @@ fn place(
     reachable(main, frame, screens)
 }
 
-/// `frame`, at least `MIN_SIZE`, when its top band lies whole on a display it can be shown on, made
-/// to fit that display when it is larger; else centred on the main window on its display.
+/// How much of the top band's width has to be on a display for the reader to grab it there.
+const GRAB_WIDTH: f32 = 160.0;
+
+/// `frame`, at least `MIN_SIZE`, when enough of its top band to grab lies on a display it can be
+/// shown on (`grabbable_on`), made to fit that display when it is larger; else centred on the main
+/// window on its display.
 ///
 /// CDXC:SessionChat 2026-11-19 WHY:
 /// User: "i have a stuck inline html on windows ghostex pls fix". On Windows the page window ended up a 133×23 strip (Windows' minimised-window size, not minimised) showing only its header's ⋯, – and × over the chat. A drag that ended there was "put back" at that size, and the size was kept for the next page. A frame smaller than `MIN_SIZE` is now grown back to it wherever it comes from, so such a strip turns back into a usable page window once it stops moving.
+///
+/// CDXC:SessionChat 2026-12-05 DECISION:
+/// User (Windows): "i opened a live page. i dragged it away from my ghostex main window. scrolling in ghostex main window (not sure if related) and the live page pop up went back centered on the main window of ghostex. I don't like this. i want live page pop ups to stay where i put them PLEASE. also if i open another live page should open in the position i put that last live page on. if it's off screen then bring it back to be on top of ghostex main window thats fine but we need to keep the last position if it's available basically". A page window stays where it was dropped, and the next one opens there, as long as the reader can still grab its header on a display; only a frame with no such piece left on any display goes back over the main window. Until now the whole width of the header had to lie on one display (the 2026-11-11 rule above), so a page pushed partly past a screen edge, which is the only way to put it beside a main window that fills most of the screen, went back to the middle of the main window half a second after the drop, and that middle became the spot the next page opened at.
 fn reachable(main: Bounds<Pixels>, frame: Bounds<Pixels>, screens: &Screens) -> Bounds<Pixels> {
     let frame = Bounds::new(frame.origin, frame.size.max(&MIN_SIZE));
     let band = Bounds::new(
@@ -212,23 +288,25 @@ fn reachable(main: Bounds<Pixels>, frame: Bounds<Pixels>, screens: &Screens) -> 
     match screens
         .shown_on(frame)
         .into_iter()
-        .find(|display| lies_on(*display, band))
+        .find(|display| grabbable_on(*display, band))
     {
         Some(display) => fit(frame, display),
         None => centred(main, frame.size, screens.home),
     }
 }
 
-/// Whether `inner` lies whole on `outer`, with half a point to spare.
+/// Whether the top `band` can be grabbed on `display`: its whole height lies on it, with half a
+/// point to spare, and at least `GRAB_WIDTH` of its width (all of it when it is narrower), so a
+/// header that runs past a side of the display still counts while enough of it is left to drag.
 ///
 /// CDXC:SessionChat 2026-11-26 WHY:
 /// On Windows at 175% every page window jumped back to the middle of the main window half a second after it was moved or resized, and a page never reopened where it was left. Frames there are not whole points (1024 device pixels is 585.142857 points), and `Bounds::intersect` rebuilds the size as `(origin + size) - origin`, which in f32 came back 1023.99994 wide, so a band lying on the display never equalled its intersection with it and every frame counted as unreachable. The test compares edges instead, with a margin far below anything a reader could see.
-fn lies_on(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
+fn grabbable_on(display: Bounds<Pixels>, band: Bounds<Pixels>) -> bool {
     let slack = px(0.5);
-    inner.left() >= outer.left() - slack
-        && inner.top() >= outer.top() - slack
-        && inner.right() <= outer.right() + slack
-        && inner.bottom() <= outer.bottom() + slack
+    let shown_width = band.right().min(display.right()) - band.left().max(display.left());
+    band.top() >= display.top() - slack
+        && band.bottom() <= display.bottom() + slack
+        && shown_width + slack >= band.size.width.min(px(GRAB_WIDTH))
 }
 
 /// `size` (clamped to `display`) centred on the main window, moved onto `display` where it would
@@ -264,40 +342,80 @@ fn inside(frame: Bounds<Pixels>, display: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::new(point(x, y), frame.size)
 }
 
-/// Keeps `frame`, the page window's frame now, against the main window's `main`. Returns whether
-/// it changed, for the caller to save it.
-pub(crate) fn keep(main: Bounds<Pixels>, frame: Bounds<Pixels>) -> bool {
-    let next = Kept {
-        x: f32::from(frame.origin.x - main.origin.x).round(),
-        y: f32::from(frame.origin.y - main.origin.y).round(),
-        width: f32::from(frame.size.width).round(),
-        height: f32::from(frame.size.height).round(),
-    };
-    let Ok(mut slot) = KEPT.lock() else {
-        return false;
-    };
-    if *slot == Some(Some(next)) {
-        return false;
+/// Keeps where `window` was moved (and the size it was given) in `memory`, and returns the task
+/// that saves it once the window has been still for a moment; `None` when nothing changed. A drag
+/// that ended where the window cannot stay reachable (another display it cannot be shown on, off
+/// the top of the screen) puts it back first (`settle`, GitHub issue #560). `shown` says whether
+/// the window is still shown: a hidden one is neither kept nor moved back (CDXC:SessionChat
+/// 2026-11-19 on `keep_frame` in window/visual_page_modal.rs).
+pub(crate) fn keep_moved_frame<T: 'static>(
+    memory: &'static FrameMemory,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<T>,
+    shown: fn(&T) -> bool,
+) -> Option<gpui::Task<()>> {
+    // A minimised window (Windows) reports where Windows parks it, far off every display;
+    // keeping that or "putting it back" would move the window it is restored to.
+    if minimized(window) {
+        return None;
     }
-    *slot = Some(Some(next));
-    true
+    let frame = shared_frame(window);
+    let main = main_window_frame(cx)?;
+    if !memory.keep(main, frame) {
+        return None;
+    }
+    Some(cx.spawn_in(window, async move |this, cx| {
+        // Still while the button is held is a pause in the drag, not its end.
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            if !crate::app::ghostex_capture::platform::primary_mouse_button_down() {
+                break;
+            }
+        }
+        let back = this
+            .update_in(cx, |this, window, cx| {
+                if !shown(this) || minimized(window) {
+                    return None;
+                }
+                let main = main_window_frame(cx)?;
+                let native = crate::app::helpers::cef_parent_native_view(window).ok()?;
+                // Left on another display, it is a window of its own there and stays
+                // (CDXC:SessionChat 2026-12-01 above).
+                let held_by_main =
+                    crate::app::ghostex_capture::platform::has_parent(native as usize);
+                let to = settle(
+                    main,
+                    shared_frame(window),
+                    &Screens::now(main, held_by_main, cx),
+                )?;
+                Some((native as usize, to, window.scale_factor()))
+            })
+            .ok()
+            .flatten();
+        // Moved outside any update: AppKit reports the new frame to GPUI synchronously, and
+        // GPUI drops that report while the app is borrowed. The move is seen and kept as any
+        // other move is.
+        if let Some((native, to, scale)) = back {
+            crate::app::ghostex_capture::platform::set_window_frame(native, to, scale);
+        }
+        memory.save();
+    }))
 }
 
-/// Writes the kept frame to disk.
-pub(crate) fn save() {
-    let Some(kept) = KEPT.lock().ok().and_then(|slot| slot.flatten()) else {
-        return;
-    };
-    let _ = std::fs::write(
-        kept_path(),
-        serde_json::json!({
-            "x": kept.x,
-            "y": kept.y,
-            "width": kept.width,
-            "height": kept.height,
-        })
-        .to_string(),
-    );
+/// Whether the window is minimised (only Windows minimises a floating window on its own).
+pub(crate) fn minimized(window: &gpui::Window) -> bool {
+    crate::app::helpers::cef_parent_native_view(window).is_ok_and(|native| {
+        crate::app::ghostex_capture::platform::window_minimized(native as usize)
+    })
+}
+
+/// The main window's frame in the space all displays share (`shared_frame`).
+pub(crate) fn main_window_frame(cx: &mut App) -> Option<Bounds<Pixels>> {
+    crate::app::helpers::main_window_handle(cx)?
+        .update(cx, |_, window, _| shared_frame(window))
+        .ok()
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{
     category_setting_values, hlc_wall_ms, key_category, seed_hlc, setting_of_sync_key, SyncEntry,
+    PRIMARY_KEY,
 };
 use serde_json::{Map, Value};
 
@@ -40,10 +41,14 @@ const SIDEBAR_ORGANIZATION: &str = "spaces";
 /// The categories that sync values here: every category above, and Sidebar organization's
 /// settings and Session Tags.
 fn value_categories() -> impl Iterator<Item = &'static str> {
-    VALUE_CATEGORIES.into_iter().chain([
-        SIDEBAR_ORGANIZATION,
-        ghostex_gx_core::settings_sync::ALWAYS_CATEGORY,
-    ])
+    // The shared Sync switches go first, so a switch changed here decides this step's categories.
+    [ghostex_gx_core::settings_sync::PRIMARY_CATEGORY]
+        .into_iter()
+        .chain(VALUE_CATEGORIES)
+        .chain([
+            SIDEBAR_ORGANIZATION,
+            ghostex_gx_core::settings_sync::ALWAYS_CATEGORY,
+        ])
 }
 
 /// A key of category `prefix` that this file reads and writes: for Sidebar organization only its
@@ -112,6 +117,19 @@ fn log_incoming_instructions(wanted: &[(String, Option<Value>, String)]) {
     }
 }
 
+/// One of the single settings a primary computer replaces even where it has none (a model pin, the
+/// coordinator's playbooks and setup; a project's playbook only for a project it has), unlike the
+/// settings rows (one it lacks belongs to another system) and the lists kept item by item.
+fn single_setting_key(key: &str, playbook_prefix: &str, repos: &[(String, String)]) -> bool {
+    match key.strip_prefix(playbook_prefix) {
+        Some(repo) => repos.iter().any(|(_, known)| known == repo),
+        None => {
+            key.starts_with(MODEL_PIN_PREFIX)
+                || [PLAYBOOK_ALL, PLAYBOOK_OVERRIDES, SETUP_DEFAULTS, FLOW_SEEN].contains(&key)
+        }
+    }
+}
+
 /// "No choice" on the Claude and Codex sign-ins (`{}`, the default), which never replaces a saved
 /// choice: a file reset to its defaults or an older copy says it, and as an edit it would turn
 /// reading back on for every computer (CDXC:AgentDataAccess 2026-11-29 in
@@ -161,6 +179,70 @@ impl Engine<'_> {
             _ => {}
         }
         Ok((values, defaults.into_iter().collect()))
+    }
+
+    /// The keys of category `prefix` another computer wrote that the primary taking it over
+    /// doesn't have, among the single settings it replaces: model pins, the coordinator's
+    /// playbooks and setup (a project's playbook only for a project the primary has too). Settings
+    /// rows (one the primary lacks belongs to another system) and lists kept item by item (Spaces,
+    /// agents, skills, accounts, Session Tags) are left to merge.
+    fn missing_on_primary(
+        &self,
+        prefix: &str,
+        current: &BTreeMap<String, Value>,
+    ) -> Result<Vec<String>, DomainStateError> {
+        if !matches!(prefix, "agents" | "coordinator") {
+            return Ok(Vec::new());
+        }
+        let (playbook_prefix, repos) = self.playbook_keys()?;
+        Ok(self
+            .store
+            .entries
+            .values()
+            .filter(|entry| key_category(&entry.key) == prefix && entry.value.is_some())
+            .filter(|entry| !current.contains_key(&entry.key))
+            .filter(|entry| !self.playbook_entry_ignored(entry, current))
+            .filter(|entry| single_setting_key(&entry.key, playbook_prefix, &repos))
+            .map(|entry| entry.key.clone())
+            .collect())
+    }
+
+    /// On the primary, after a merge: a single setting another computer wrote before the pick
+    /// that arrives only after the takeover (so the takeover couldn't remove it) and that the
+    /// primary doesn't have is removed now, as the takeover would have.
+    pub(super) fn take_over_late(&mut self, arrived: &[String]) {
+        if !self.is_primary() || self.store.primary_taken.is_none() {
+            return;
+        }
+        let Some(pick) = self
+            .store
+            .entries
+            .get(PRIMARY_KEY)
+            .map(|entry| entry.hlc.clone())
+        else {
+            return;
+        };
+        let Ok((playbook_prefix, repos)) = self.playbook_keys() else {
+            return;
+        };
+        let late: Vec<String> = arrived
+            .iter()
+            .filter(|key| {
+                let prefix = key_category(key);
+                matches!(prefix, "agents" | "coordinator")
+                    && self.enabled(&format!("{prefix}/"))
+                    && single_setting_key(key, playbook_prefix, &repos)
+            })
+            .filter(|key| {
+                self.store.entries.get(*key).is_some_and(|entry| {
+                    entry.value.is_some() && entry.hlc < pick && entry.origin != self.server_id
+                })
+            })
+            .cloned()
+            .collect();
+        for key in late {
+            self.take_over(&key, None);
+        }
     }
 
     /// The prefix project playbooks sync under here and each project's key under it.
@@ -293,6 +375,19 @@ impl Engine<'_> {
                 && self.keep_status_entries_exported(&current))
             .then(super::sidebar_tags::tag_list_key);
             match self.store.value_baselines.get(prefix).cloned() {
+                None if self.takes_over(prefix) => {
+                    for (key, value) in &current {
+                        if !drops_sign_ins_choice(key, value) {
+                            self.take_over(key, Some(value.clone()));
+                        }
+                    }
+                    for key in self.missing_on_primary(prefix, &current)? {
+                        self.take_over(&key, None);
+                    }
+                }
+                // The shared Sync switches are the primary's to seed (it takes them over); another
+                // computer only writes one when its own switch is changed after this.
+                None if prefix == ghostex_gx_core::settings_sync::PRIMARY_CATEGORY => {}
                 None => {
                     for (key, value) in &current {
                         if !defaults.contains(key) {
@@ -357,6 +452,7 @@ impl Engine<'_> {
                 .filter(|entry| key_category(&entry.key) == prefix && value_key(prefix, &entry.key))
                 .filter(|entry| current.get(&entry.key) != entry.value.as_ref())
                 .filter(|entry| !self.playbook_entry_ignored(entry, &current))
+                .filter(|entry| !self.stale_shared_switch(entry))
                 // An extension's skill is never written from another computer
                 // (lists_bridge.rs), so it is not logged as a change either.
                 .filter(|entry| {

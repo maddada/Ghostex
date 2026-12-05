@@ -292,7 +292,7 @@ impl ExtensionsTab {
                 div()
                     .text_size(px(13.0))
                     .text_color(hsla(m.muted))
-                    .child("It asks for no permissions.")
+                    .child(ghostex_i18n::tr("It asks for no permissions."))
                     .into_any_element(),
             );
         }
@@ -459,7 +459,7 @@ pub(super) fn skill_choice(
                 .text_size(px(14.0))
                 .line_height(px(20.0))
                 .text_color(hsla(m.foreground))
-                .child("Also install its skill for your agents"),
+                .child(ghostex_i18n::tr("Also install its skill for your agents")),
         )
         .child(
             div()

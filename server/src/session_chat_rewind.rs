@@ -55,7 +55,8 @@ use crate::server::{
 };
 use crate::session_chat::{SessionChatRole, SessionChatTranscriptAgent, TranscriptLineage};
 use crate::session_chat_decode_claude::{
-    claude_transcript_lineage, decode_claude_transcript_line, is_noise_message, message_text,
+    claude_transcript_lineage, decode_claude_transcript_line_as_typed, is_noise_message,
+    message_text,
 };
 use crate::session_chat_rewind_state::{
     session_chat_pending_rewind, set_session_chat_pending_rewind, SessionChatPendingRewind,
@@ -517,7 +518,9 @@ fn read_claude_transcript_rows(path: &Path) -> std::io::Result<Vec<ClaudeTranscr
         if lineage.queue.is_some() {
             continue;
         }
-        let prompt_text = decode_claude_transcript_line(trimmed, &fallback_id)
+        // As typed, the way Claude's rewind picker lists it: no picture paths or hidden handover
+        // lead-in that the chat's own rows show (CDXC:ChatImport 2026-12-05).
+        let prompt_text = decode_claude_transcript_line_as_typed(trimmed, &fallback_id)
             .and_then(|message| claude_rewind_prompt_text(&message));
         rows.push(ClaudeTranscriptRow {
             lineage,

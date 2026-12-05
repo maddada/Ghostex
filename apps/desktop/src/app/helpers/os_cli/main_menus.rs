@@ -200,32 +200,35 @@ pub(crate) fn ghostex_gpui_main_menus_for_source_focus(
     equivalents stay on their normal actions.
     */
     let close_pane_item = if source_workarea_cef_owns_native_focus {
-        MenuItem::action("Close Pane", CloseFocusedSurfaceMenuOnly)
+        MenuItem::action(ghostex_i18n::tr("Close Pane"), CloseFocusedSurfaceMenuOnly)
     } else {
-        MenuItem::action("Close Pane", CloseFocusedSurface)
+        MenuItem::action(ghostex_i18n::tr("Close Pane"), CloseFocusedSurface)
     };
     vec![
         Menu::new("Ghostex").items(vec![
-            MenuItem::action("About Ghostex", AboutGhostexGpui),
-            MenuItem::action("Check for Updates…", CheckForGhostexGpuiUpdates),
+            MenuItem::action(ghostex_i18n::tr("About Ghostex"), AboutGhostexGpui),
+            MenuItem::action(
+                ghostex_i18n::tr("Check for Updates…"),
+                CheckForGhostexGpuiUpdates,
+            ),
             MenuItem::separator(),
-            MenuItem::action("Settings…", OpenGpuiSettingsModal),
+            MenuItem::action(ghostex_i18n::tr("Settings…"), OpenGpuiSettingsModal),
             MenuItem::separator(),
-            MenuItem::action("Hide Ghostex", HideGhostexGpui),
-            MenuItem::action("Hide Others", HideGhostexGpuiOthers),
-            MenuItem::action("Show All", ShowAllGhostexGpuiApps),
+            MenuItem::action(ghostex_i18n::tr("Hide Ghostex"), HideGhostexGpui),
+            MenuItem::action(ghostex_i18n::tr("Hide Others"), HideGhostexGpuiOthers),
+            MenuItem::action(ghostex_i18n::tr("Show All"), ShowAllGhostexGpuiApps),
             MenuItem::separator(),
             // CDXC:OsIntegration 2026-09-05 DECISION:
             // User: add Restart Ghostex to the app menu directly above Quit Ghostex.
-            MenuItem::action("Restart Ghostex", RestartGhostexGpui),
-            MenuItem::action("Quit Ghostex", QuitGhostexGpui),
+            MenuItem::action(ghostex_i18n::tr("Restart Ghostex"), RestartGhostexGpui),
+            MenuItem::action(ghostex_i18n::tr("Quit Ghostex"), QuitGhostexGpui),
             MenuItem::action(
-                "Quit Ghostex & BG Service",
+                ghostex_i18n::tr("Quit Ghostex & BG Service"),
                 QuitGhostexGpuiAndBackgroundServices,
             ),
         ]),
         Menu::new("File").items(vec![
-            MenuItem::action("New Window", NewGhostexGpuiWindow),
+            MenuItem::action(ghostex_i18n::tr("New Window"), NewGhostexGpuiWindow),
             MenuItem::separator(),
             close_pane_item,
         ]),
@@ -249,10 +252,13 @@ pub(crate) fn ghostex_gpui_main_menus_for_source_focus(
 fn ghostex_gpui_window_menu_items() -> Vec<gpui::MenuItem> {
     use gpui::MenuItem;
     let mut items = vec![
-        MenuItem::action("Minimize", MinimizeGhostexGpuiWindow),
-        MenuItem::action("Zoom", ZoomGhostexGpuiWindow),
+        MenuItem::action(ghostex_i18n::tr("Minimize"), MinimizeGhostexGpuiWindow),
+        MenuItem::action(ghostex_i18n::tr("Zoom"), ZoomGhostexGpuiWindow),
         MenuItem::separator(),
-        MenuItem::action("Cycle Through Windows", CycleGhostexGpuiWindows),
+        MenuItem::action(
+            ghostex_i18n::tr("Cycle Through Windows"),
+            CycleGhostexGpuiWindows,
+        ),
     ];
     let rows = crate::app::workspace_windows::workspace_window_menu_rows();
     if !rows.is_empty() {

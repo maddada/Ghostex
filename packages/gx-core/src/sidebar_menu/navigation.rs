@@ -7,6 +7,8 @@ use crate::app_lifecycle::APP_LIFECYCLE_ACTIONS;
 use crate::sidebar_actions::{
     GROUP_SESSIONS_BY_TAGS_ACTION, GROUP_WORKING_SESSIONS_ACTION,
     HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION, PINNED_ORDER_MANUAL_ACTION, PINNED_ORDER_RECENT_ACTION,
+    PROJECT_SESSION_ORDER_ALPHABETICAL_ACTION, PROJECT_SESSION_ORDER_CREATED_ACTION,
+    PROJECT_SESSION_ORDER_MANUAL_ACTION, PROJECT_SESSION_ORDER_RECENT_ACTION,
     SESSION_ORDER_ALPHABETICAL_ACTION, SESSION_ORDER_CREATED_ACTION, SESSION_ORDER_RECENT_ACTION,
     SWITCH_SIDEBAR_VIEW_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
 };
@@ -28,9 +30,15 @@ pub const COLLAPSE_ALL_ICON: &str = "arrows-diagonal-minimize-2";
 /// The outward arrows Expand All and Expand Previous show (see [`COLLAPSE_ALL_ICON`]).
 pub const EXPAND_ALL_ICON: &str = "arrows-diagonal";
 
+/// The Sort & Filter page's last row, the submenu of tag filters (CDXC:Sidebar 2026-12-05 in
+/// `more_menu`). The renderer keeps its tick current while the menu is open by this label.
+pub const SHOW_ONLY_TAGGED_LABEL: &str = "Show only tagged";
+
 /// The menu's Commands row, which opens Quick Access on its Commands tab; the host adds the
 /// hotkey's current binding as the row's hint.
 pub const COMMANDS_ACTION: &str = "commands";
+/// Opens the Import Chats window (CDXC:ChatImport).
+pub const IMPORT_CHATS_ACTION: &str = "importChats";
 
 /// The menu's Add Project row, which the host leaves out while the top row shows its Add project
 /// button.
@@ -193,6 +201,41 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             )
             .with_checked(input.settings.hide_projects_without_sessions),
         );
+        // The Project sidebar's Session order, ticked choices like the Unified one above
+        // (CDXC:Sidebar 2026-12-05 in sidebar_view/ordering.rs).
+        // CDXC:Sidebar 2026-12-05 DECISION:
+        // User (Q474): the Session order row is just "Manual" with a drag icon, so it no longer reads as Pinned order's "Manual (drag to rearrange)" right below it, which keeps the pin icon.
+        let order = input.settings.project_session_order;
+        sort.push(MenuItem::separator());
+        sort.push(MenuItem::heading("Session order"));
+        for (label, icon, action, value) in [
+            (
+                "Recent activity",
+                "clock",
+                PROJECT_SESSION_ORDER_RECENT_ACTION,
+                crate::sidebar_view::ProjectSessionOrder::Recent,
+            ),
+            (
+                "Alphabetical",
+                "letter-case",
+                PROJECT_SESSION_ORDER_ALPHABETICAL_ACTION,
+                crate::sidebar_view::ProjectSessionOrder::Alphabetical,
+            ),
+            (
+                "Created",
+                "plus",
+                PROJECT_SESSION_ORDER_CREATED_ACTION,
+                crate::sidebar_view::ProjectSessionOrder::Created,
+            ),
+            (
+                "Manual",
+                "grip-vertical",
+                PROJECT_SESSION_ORDER_MANUAL_ACTION,
+                crate::sidebar_view::ProjectSessionOrder::Manual,
+            ),
+        ] {
+            sort.push(intent(label, icon, action).with_checked(order == value));
+        }
         pinned_order(&mut sort);
         sort.push(MenuItem::separator());
         // The Cloud filter of Q1015 (CDXC:CloudBoxes in cloud_boxes.rs): offered on this
@@ -212,10 +255,13 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             );
             sort.push(MenuItem::separator());
         }
-        // CDXC:Sidebar 2026-10-31 DECISION: User (Q853): a heading says what the tag rows do. The reporter ticked one expecting it to tag something.
-        let tag_rows_start = sort.len();
+        /*
+        CDXC:Sidebar 2026-12-05 DECISION:
+        User, of the page's "Show only sessions tagged" section: "remove these rows from here and move them to a new sub menu at the bottom pls". The tag rows (Favorite, the status tags, the other tags and No tag, with their lines) open from one row at the end of the page, "Show only tagged", beside the menu like Tools and Keep Awake, in the same order with the same icons and ticks, and the row is ticked while one of them filters the list. Its name says what the rows do, so the submenu has no heading of its own (supersedes the 2026-10-31 heading over the rows on the page, User Q853). The Cloud Box Sessions row stays on the page.
+        */
+        let mut tag_rows: Vec<MenuItem> = Vec::new();
         // CDXC:SessionTags 2026-11-27 DECISION: User: "also dont show it here by default": the
-        // whole Show only sessions tagged section is left out while Session Tags is off.
+        // whole Show only tagged submenu is left out while Session Tags is off.
         let tag_list_items = if input.settings.session_tags_enabled {
             normalize_tag_list_items(&input.settings.tag_list_items, Some(input.filter_catalog))
         } else {
@@ -229,17 +275,19 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             }
             if item.kind == TagListItemKind::Separator {
                 if item.enabled {
-                    sort.push(MenuItem::separator());
+                    tag_rows.push(MenuItem::separator());
                 }
                 continue;
             }
             let Some(tag) = tag_list_item_filter(&item).map(str::to_string) else {
                 continue;
             };
-            sort.push(
+            tag_rows.push(
                 MenuItem {
                     label: Some(tag_list_item_label(&item, input.catalog)),
                     command: Some(MenuCommand::toggle_tag_filter(&tag)),
+                    // Ticking a tag keeps the submenu open, as the rows did on the page.
+                    keep_open: true,
                     ..MenuItem::default()
                 }
                 .with_tag_presentation(tag_presentation(Some(&tag), input.catalog).as_ref())
@@ -247,10 +295,19 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 .with_disabled(!item.enabled),
             );
         }
-        if sort[tag_rows_start..].iter().any(|item| !item.separator) {
-            sort.insert(
-                tag_rows_start,
-                MenuItem::heading("Show only sessions tagged"),
+        while tag_rows.first().is_some_and(|item| item.separator) {
+            tag_rows.remove(0);
+        }
+        while tag_rows.last().is_some_and(|item| item.separator) {
+            tag_rows.pop();
+        }
+        if !tag_rows.is_empty() {
+            // The page already ends on a line here (after Pinned order or Cloud Box Sessions).
+            let filtering = tag_rows.iter().any(|item| item.checked);
+            sort.push(
+                MenuItem::submenu(SHOW_ONLY_TAGGED_LABEL, "tag", tag_rows)
+                    .with_beside()
+                    .with_checked(filtering),
             );
         }
     }
@@ -379,6 +436,13 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         "device-laptop",
         "connectComputer",
     ));
+    // CDXC:ChatImport 2026-12-03 DECISION: User (import page Q6000 A): Import Chats... sits right
+    // below Connect a Computer with a New tag, grouping the rows that bring things into Ghostex, and
+    // the old Tools > Import Sessions row leaves Tools so there is one place only.
+    // It reads this computer's folders, so only the desktop app offers it (not a page in a browser).
+    if input.host.app_lifecycle {
+        more.push(intent("Import Chats...", "download", IMPORT_CHATS_ACTION).with_tag("New"));
+    }
     if input.settings.keep_awake_enabled && !input.settings.hide_keep_awake_titlebar_control {
         let active = input.host.keep_awake_minutes;
         let mut children: Vec<MenuItem> = KEEP_AWAKE_OPTIONS
@@ -433,17 +497,17 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     more.push(intent("Send Bug / Feedback", "message-circle", "feedback"));
     more.push(MenuItem::separator());
 
-    let mut tools = vec![
-        // Search by Prompt left Tools on 2026-11-27 (CDXC:Sessions in gx-core sidebar_rail.rs).
-        intent("Import Sessions", "download", "importSessions"),
-    ];
+    // Search by Prompt left Tools on 2026-11-27 (CDXC:Sessions in gx-core sidebar_rail.rs), and
+    // Import Sessions on 2026-12-03 for Import Chats... above (CDXC:ChatImport).
+    let mut tools = Vec::new();
     if input.host.menu_panels {
-        tools.push(MenuItem::separator());
         tools.push(panel("Extensions", "puzzle", MENU_PANEL_EXTENSIONS));
         tools.push(panel("Dev servers", "world", MENU_PANEL_DEV_SERVERS));
         tools.push(panel("Resources", "device-desktop", MENU_PANEL_RESOURCES));
     }
-    more.push(MenuItem::submenu("Tools", "tools", tools).with_beside());
+    if !tools.is_empty() {
+        more.push(MenuItem::submenu("Tools", "tools", tools).with_beside());
+    }
 
     if input.host.app_lifecycle {
         let mut app = Vec::new();
@@ -520,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn the_project_sidebars_page_has_the_hide_switch_and_a_heading_over_its_tags() {
+    fn the_project_sidebars_page_has_the_hide_switch_and_its_tags_in_a_submenu() {
         // The tag rows show while Session Tags is on (off by default since 2026-11-27).
         let settings = SidebarSettings {
             session_tags_enabled: true,
@@ -532,12 +596,18 @@ mod tests {
         assert_eq!(sort[1], "Show Hidden");
         assert_eq!(sort[2], "Group Working Sessions");
         assert_eq!(sort[3], "Hide Projects Without Sessions");
+        assert_eq!(sort[4], "Session order");
+        assert_eq!(sort[5], "Recent activity");
+        assert_eq!(sort[6], "Alphabetical");
+        assert_eq!(sort[7], "Created");
+        assert_eq!(sort[8], "Manual");
         // Pinned order, one setting with Settings > Advanced (CDXC:Sidebar 2026-11-07 above).
-        assert_eq!(sort[4], "Pinned order");
-        assert_eq!(sort[5], "Manual (drag to rearrange)");
-        assert_eq!(sort[6], "Most recently updated");
-        assert_eq!(sort[7], "Show only sessions tagged");
-        assert!(sort.len() > 8, "the tag rows follow the heading: {sort:?}");
+        assert_eq!(sort[9], "Pinned order");
+        assert_eq!(sort[10], "Manual (drag to rearrange)");
+        assert_eq!(sort[11], "Most recently updated");
+        // The tag rows are one submenu at the end (CDXC:Sidebar 2026-12-05 above).
+        assert_eq!(sort[12], SHOW_ONLY_TAGGED_LABEL);
+        assert_eq!(sort.len(), 13, "the tag rows are in the submenu: {sort:?}");
     }
 
     #[test]

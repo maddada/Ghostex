@@ -11,6 +11,7 @@ mod status;
 mod thread_account;
 mod threads;
 mod usage_room;
+mod work_pick;
 
 pub(super) use command::{
     asking_conversation, create_coordinator_from, run, target_coordinator as target_session,

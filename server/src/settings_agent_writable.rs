@@ -58,26 +58,40 @@ const OWNER_DEVICE_ONLY_API_KEYS: &[&str] = &[
 ];
 
 /// The keys of `patch` the API may not change, in the patch's order. "Trust project folders
-/// automatically" may be turned off here but never on (packages/settings-catalog/src/folder_trust.rs).
+/// automatically" may be turned off here but never on (packages/settings-catalog/src/folder_trust.rs),
+/// and so may "Run a status line command" (`CHAT_STATUS_LINE_COMMAND_RUN_SETTING`).
 pub(crate) fn refused_keys(patch: &Map<String, Value>) -> Vec<String> {
-    refused_keys_for_caller(patch, false)
+    refused_keys_for_caller(patch, false, false)
 }
 
 /// Like [`refused_keys`], additionally permitting [`OWNER_DEVICE_ONLY_API_KEYS`] when
 /// `caller_is_owner_device` is true (e.g. a paired Ghostex phone toggling Analytics in
-/// Mobile Settings and syncing it via `dispatchRendererCommand` -> `updateSettingsPatch`).
+/// Mobile Settings and syncing it via `dispatchRendererCommand` -> `updateSettingsPatch`), and
+/// turning on "Never stop for approvals" when `caller_is_paired_phone` is true (the phone asks
+/// for its Face ID or fingerprint first; packages/settings-catalog/src/never_stop.rs).
 pub(crate) fn refused_keys_for_caller(
     patch: &Map<String, Value>,
     caller_is_owner_device: bool,
+    caller_is_paired_phone: bool,
 ) -> Vec<String> {
+    use ghostex_settings_catalog::never_stop::{
+        api_write_turns_on_never_stop, NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING,
+    };
     let allowed = agent_writable_keys();
     patch
         .iter()
         .filter(|(key, value)| {
+            let never_stop_key =
+                key.as_str() == NEVER_STOP_SETTING || key.as_str() == NEVER_STOP_CONFIRMED_SETTING;
             let key_allowed = allowed.contains(key.as_str())
-                || (caller_is_owner_device && OWNER_DEVICE_ONLY_API_KEYS.contains(&key.as_str()));
+                || (caller_is_owner_device && OWNER_DEVICE_ONLY_API_KEYS.contains(&key.as_str()))
+                || never_stop_key;
             !key_allowed
                 || ghostex_settings_catalog::folder_trust::api_write_turns_on_folder_trust(
+                    key, value,
+                )
+                || api_write_turns_on_never_stop(key, value, caller_is_paired_phone)
+                || ghostex_settings_catalog::help::api_write_turns_on_status_line_command(
                     key, value,
                 )
         })
@@ -136,6 +150,21 @@ fn refused_words(keys: &[String]) -> String {
         key == TRUST_PROJECT_FOLDERS_SETTING || key == TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING
     }) {
         return TURN_ON_REFUSAL.to_string();
+    }
+    if keys
+        .iter()
+        .any(|key| key == ghostex_settings_catalog::help::CHAT_STATUS_LINE_COMMAND_RUN_SETTING)
+    {
+        return ghostex_settings_catalog::help::STATUS_LINE_COMMAND_TURN_ON_REFUSAL.to_string();
+    }
+    use ghostex_settings_catalog::never_stop::{
+        NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING, TURN_ON_REFUSAL as NEVER_STOP_REFUSAL,
+    };
+    if keys
+        .iter()
+        .any(|key| key == NEVER_STOP_SETTING || key == NEVER_STOP_CONFIRMED_SETTING)
+    {
+        return NEVER_STOP_REFUSAL.to_string();
     }
     let catalog = ghostex_settings_catalog::help::catalog();
     // Settings are named with their page; a key that is no setting (app state saved with the

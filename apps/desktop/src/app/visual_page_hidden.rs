@@ -11,7 +11,7 @@
 //! User, of the hidden page's tab squeezed and cut off in the chat's header between the back and forward buttons and the agent's buttons: "when we minimize the page there's no space for the minimized page here at the top. please move them to the pills bar above the composer instead, make the pill have preset width not too wide and make sure it makes sense in terms turning to icon with qs answered only on narrow screen". The button is a pill in the pills bar above the chat box, no longer a tab in the header: a preset width with the page's icon, its title cut short and its answered count ("3/16"), dropping the title on a narrow chat and the count on the narrowest, where a dot says questions are unanswered (native_chat/minimized_pages.rs). Supersedes the header tab (option C) and its count-less dot (option C) of 2026-11-11.
 
 use crate::app::native_app_modal_lifecycle::NativeAppModal;
-use crate::app::native_chat::minimized_pages::MinimizedPage;
+use crate::app::native_chat::minimized_pages::{MinimizedPage, PageOwnerChat};
 use crate::app::window::visual_page_modal::GpuiVisualPageModalWindow;
 use crate::*;
 use gpui::{Entity, WindowHandle};
@@ -22,6 +22,13 @@ pub(crate) struct HiddenVisualPage {
     pub(crate) key: u64,
     window: WindowHandle<Root>,
     view: Entity<GpuiVisualPageModalWindow>,
+}
+
+impl HiddenVisualPage {
+    /// The page window, still running.
+    pub(crate) fn view(&self) -> Entity<GpuiVisualPageModalWindow> {
+        self.view.clone()
+    }
 }
 
 /// The window's native view, for `ghostex_capture::platform`'s hide and show.
@@ -174,18 +181,18 @@ impl GhostexGpuiApp {
             .map(|page| page.key)
     }
 
-    /// The pills of the pages `session_id`'s card opened that are hidden, oldest first
+    /// The pills of the pages `owner`'s cards opened that are hidden, oldest first
     /// (native_chat/minimized_pages.rs reads them through its `visual_popup.rs`).
     pub(crate) fn minimized_page_pills(
         &self,
-        session_id: TerminalSessionId,
+        owner: &PageOwnerChat,
         cx: &gpui::App,
     ) -> Vec<MinimizedPage> {
         self.hidden_visual_pages
             .iter()
             .filter_map(|page| {
                 let view = page.view.read(cx);
-                (view.source_session() == Some(session_id)).then(|| MinimizedPage {
+                (view.owner_chat() == Some(owner)).then(|| MinimizedPage {
                     key: page.key,
                     title: view.title().to_string(),
                     questions_left: view.questions_left(),
@@ -193,6 +200,21 @@ impl GhostexGpuiApp {
                 })
             })
             .collect()
+    }
+
+    /// The open chat `owner` names (one of the project shown now, or a side chat), for Reference
+    /// in chat; none when that chat is not open here.
+    pub(crate) fn shell_session_for_page_owner(
+        &self,
+        owner: &PageOwnerChat,
+        cx: &gpui::App,
+    ) -> Option<TerminalSessionId> {
+        self.native_chat_views
+            .values()
+            .chain(self.side_panel_chat_views())
+            .map(|view| &view.read(cx).config)
+            .find(|config| PageOwnerChat::of_chat(config).as_ref() == Some(owner))
+            .map(|config| config.shell_session_id)
     }
 
     /// The chats draw their pills from the hidden pages, so they draw again when those change.

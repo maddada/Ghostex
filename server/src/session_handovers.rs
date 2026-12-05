@@ -161,6 +161,140 @@ pub(crate) fn list_handovers_for_session(
     Ok(out)
 }
 
+/// The chats this one was handed over from, newest first, each once: `{ projectId, sessionId,
+/// title, agent, lifecycleState, at }`. Read by the Session details panel's Related card
+/// (session_details/http.rs). A source whose row is gone is left out: it can't be opened.
+///
+/// CDXC:SessionDetails 2026-12-03 DECISION: User (Q5396, "Build now" on 3 Dec): "One Related card in
+/// Session details: the parent, forks, side chats and earlier agents it was handed over from, each
+/// one click to open." Handovers were recorded and never shown; this is where they are shown.
+pub(crate) fn handed_over_from(
+    db: &Connection,
+    server_id: &str,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<Value> {
+    let Ok(rows) = list_handovers_for_session(db, project_id, session_id) else {
+        return Vec::new();
+    };
+    let repository = DomainRepository::new(db, server_id);
+    let mut seen = std::collections::HashSet::new();
+    rows.iter()
+        .filter(|row| row["direction"] == "incoming")
+        .filter_map(|row| {
+            let from_project = row["fromProjectId"].as_str()?;
+            let from_session = row["fromSessionId"].as_str()?;
+            if !seen.insert((from_project.to_string(), from_session.to_string())) {
+                return None;
+            }
+            let source = repository.get_session(from_project, from_session).ok().flatten()?;
+            Some(json!({
+                "projectId": from_project,
+                "sessionId": from_session,
+                "title": source.get("title").and_then(Value::as_str).unwrap_or_default(),
+                "agent": row["fromAgent"],
+                "lifecycleState": source.get("lifecycleState").and_then(Value::as_str).unwrap_or_default(),
+                "at": row["createdAt"],
+            }))
+        })
+        .collect()
+}
+
+/// `/api/recordSessionHandover`: a Handoff that started a NEW chat (the desktop's Handoff dialog and
+/// a chat dropped on another project) says so once the new chat exists, so the new chat's Related
+/// card lists the chat it came from. `{ fromProjectId, fromSessionId, toProjectId, toSessionId }`;
+/// both chats must be on this computer.
+///
+/// CDXC:SessionDetails 2026-12-03 WHY: The other handovers are recorded where gxserver performs them
+/// (agents/fork_handover.rs, `handoffToExistingSession`, bring back); a Handoff to a new chat is
+/// put together by the desktop from an export and a new session, so gxserver never saw it as one.
+pub(crate) async fn handle_record_session_handover_http(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> RoutedResponse {
+    let params = match read_domain_rpc_params(body) {
+        Ok(params) => params,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let (from_project, from_session, to_project, to_session) = (
+        text("fromProjectId"),
+        text("fromSessionId"),
+        text("toProjectId"),
+        text("toSessionId"),
+    );
+    if [&from_project, &from_session, &to_project, &to_session]
+        .iter()
+        .any(|value| value.is_empty())
+        || (from_project == to_project && from_session == to_session)
+    {
+        return domain_error_response(
+            endpoint_path,
+            request_id,
+            DomainStateError {
+                code: "invalidParams",
+                message: "recordSessionHandover requires two different sessions.".to_string(),
+            },
+        );
+    }
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite gxserver state error: {error}"),
+        })?;
+        let repository = DomainRepository::new(&db, server_id.as_str());
+        let agent = |project: &str, session: &str| -> Result<String, DomainStateError> {
+            let row = repository.get_session(project, session)?.ok_or_else(|| {
+                DomainStateError::not_found(format!("Session {project}/{session} does not exist."))
+            })?;
+            Ok(session_chat_agent_for_session(&row).unwrap_or_default())
+        };
+        let from_agent = agent(&from_project, &from_session)?;
+        let to_agent = agent(&to_project, &to_session)?;
+        record_handover(
+            &db,
+            &HandoverRecordInput {
+                from_project_id: &from_project,
+                from_session_id: &from_session,
+                to_project_id: &to_project,
+                to_session_id: &to_session,
+                from_agent: &from_agent,
+                to_agent: &to_agent,
+                mode: "new_session",
+                preset: "",
+                from_turn_count: 0,
+                exported_turns: 0,
+                export_path: None,
+            },
+        )
+    })
+    .await
+    .map_err(|error| DomainStateError {
+        code: "internalError",
+        message: format!("Could not record the handover: {error}"),
+    })
+    .and_then(|res| res);
+    match result {
+        Ok(handover_id) => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, json!({ "handoverId": handover_id })),
+        ),
+        Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
 pub(crate) async fn handle_list_session_handovers_http(
     state: &AppState,
     endpoint_path: String,

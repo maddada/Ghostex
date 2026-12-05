@@ -107,12 +107,23 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     } else {
         probed_session.clone()
     };
-    if probe.lifecycle_state == "missing" && !cwd.as_deref().map(cwd_exists).unwrap_or(false) {
+    // CDXC:ChatImport 2026-12-03 WHY: a read-only imported chat (its agent transcript or folder is gone) is history only, so waking it never starts an agent; clients show any `restoreBlocked` as a session that cannot start, older phones included.
+    let read_only_import = crate::chat_import::is_read_only_import(&probed_session);
+    if probe.lifecycle_state == "missing"
+        && (read_only_import || !cwd.as_deref().map(cwd_exists).unwrap_or(false))
+    {
         let mut restore_blocked = Map::new();
         if let Some(cwd) = cwd.clone() {
             restore_blocked.insert("cwd".to_string(), Value::String(cwd));
         }
-        restore_blocked.insert("reason".to_string(), json!("missingCwd"));
+        restore_blocked.insert(
+            "reason".to_string(),
+            json!(if read_only_import {
+                "readOnlyImport"
+            } else {
+                "missingCwd"
+            }),
+        );
         let mut attach = Map::new();
         attach.insert("provider".to_string(), json!("zmx"));
         attach.insert("providerState".to_string(), probe_to_value(&probe));
@@ -539,8 +550,13 @@ pub(crate) fn start_session_provider_with_observed_state(
             })
             .flatten()
     });
-    if launched_acp.is_some() {
+    if let Some((family, _)) = launched_acp.as_ref() {
         crate::acp::startup_error::clear(&lifecycle.project_id, &lifecycle.session_id);
+        crate::acp::startup_error::note_host_launch(
+            &lifecycle.project_id,
+            &lifecycle.session_id,
+            family,
+        );
     } else if native_without_host {
         if let Some(reason) = hub_refusal.as_deref() {
             let family = crate::acp::session_acp_family(&probed_session).unwrap_or_default();

@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_chat/saved_copy_line.rs

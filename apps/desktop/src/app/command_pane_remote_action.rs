@@ -217,6 +217,7 @@ impl GhostexGpuiApp {
             target,
             title,
             Some(command),
+            None,
             cx,
         );
     }
@@ -230,6 +231,7 @@ impl GhostexGpuiApp {
         reference: GpuiRemoteProjectReference,
         title: String,
         startup_text: Option<String>,
+        typed_text: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(target) =
@@ -258,10 +260,14 @@ impl GhostexGpuiApp {
             target,
             title,
             startup_text,
+            typed_text,
             cx,
         );
     }
 
+    /// `typed_text` waits at the new shell's prompt, Enter left to the user (a chat's Paste in
+    /// terminal); `startup_text` runs as the session starts.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn create_remote_command_terminal_for_slot(
         &mut self,
         slot_id: CommandTerminalBodyMountSlotId,
@@ -270,6 +276,7 @@ impl GhostexGpuiApp {
         target: GpuiRemoteGxserverRequestTarget,
         title: String,
         startup_text: Option<String>,
+        typed_text: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
         let session_id = slot_id.session_id;
@@ -285,6 +292,7 @@ impl GhostexGpuiApp {
                         &reference,
                         title.as_str(),
                         startup_text.as_deref(),
+                        typed_text.as_deref(),
                     )
                 })
                 .await;

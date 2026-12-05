@@ -21,6 +21,7 @@ mod ask_card;
 mod async_questions;
 mod attachment_previews;
 mod attachments;
+mod autopilot_cards;
 mod background_tasks;
 mod binding;
 mod boosts;
@@ -41,6 +42,7 @@ mod completed_work_row;
 mod composer_animation;
 mod composer_attach;
 mod composer_cards;
+mod composer_code;
 mod composer_drop;
 mod composer_host;
 mod composer_not_ready;
@@ -98,6 +100,7 @@ mod quiet_view;
 mod quiet_work;
 mod quote_pill_drag;
 mod read_pictures;
+mod recent_panel;
 mod reference_menu;
 mod relayed_approval;
 mod resource_modal;
@@ -144,6 +147,7 @@ mod markdown_links;
 pub(crate) mod minimized_pages;
 mod picture_markup;
 mod pills_strip;
+mod saved_copy_line;
 mod saved_draft_pill;
 pub(crate) mod session_card;
 // Settings' preview uses more of this look than the transcript does.
@@ -155,6 +159,8 @@ mod hidden_work;
 #[allow(dead_code)]
 mod marked_look;
 pub(crate) mod marked_sections;
+mod math;
+mod math_render;
 mod maximized;
 mod mermaid;
 mod mermaid_render;
@@ -210,6 +216,7 @@ pub(crate) mod zoom;
 
 mod save_markdown;
 
+mod table_picture;
 pub(crate) mod table_preview;
 
 /// UTF-16 code-unit offset for a UTF-8 `byte_offset` in `text`, clamped to a char boundary.

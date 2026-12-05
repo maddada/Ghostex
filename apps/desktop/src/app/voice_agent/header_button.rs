@@ -123,7 +123,7 @@ impl GhostexGpuiApp {
                 }
             })
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Auto, |window, cx| {
-                titlebar_tooltip("All sessions or this session", window, cx)
+                titlebar_tooltip(ghostex_i18n::tr("All sessions or this session"), window, cx)
             })
             .child(titlebar_svg_icon(
                 TITLEBAR_ICON_CHEVRON_DOWN,

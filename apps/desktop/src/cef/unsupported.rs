@@ -82,11 +82,16 @@ pub enum BrowserPageMetadataEvent {
     TitleChanged(String),
     /// A page context-menu copy (link/image address, or the image itself).
     CopyToClipboard(gpui::ClipboardItem),
+    /// A page context-menu copy that could not be made, in the words the user sees.
+    #[allow(dead_code)]
+    CopyFailed(&'static str),
     /// A right-click on the page, shown in Ghostex's own menu instead of CEF's.
     ContextMenuRequested(BrowserPageContextMenu),
 }
 
 pub type BrowserPageMetadataHandler = Rc<dyn Fn(BrowserPageMetadataEvent)>;
+
+pub type PageFirstPaintHandler = Rc<dyn Fn()>;
 
 /// Plain Rust shared with the native app; see `app/helpers/web_bridge_types.rs`.
 pub use crate::app::helpers::web_bridge_types::{
@@ -310,9 +315,20 @@ impl CefBrowser {
 
     pub fn set_motion_hidden(&self, _hidden: bool, _fade_in: std::time::Duration) {}
 
+    pub fn hold_until_first_paint(&self, _painted: PageFirstPaintHandler) {}
+
+    pub fn end_first_paint_hold(&self) {}
+
     pub fn set_covered(&self, _covered: bool) {}
 
     pub fn order_front(&self) {}
+
+    pub(crate) fn reparent_native_view(
+        &self,
+        _parent: *mut std::ffi::c_void,
+        _from: *mut std::ffi::c_void,
+    ) {
+    }
 
     pub fn content_identity(&self) -> u64 {
         0
@@ -376,4 +392,10 @@ impl CefBrowser {
     pub fn reset_zoom(&self) {}
 
     pub fn toggle_dev_tools(&self) {}
+}
+
+pub(crate) fn move_native_views_between_windows(
+    _from: *mut std::ffi::c_void,
+    _to: *mut std::ffi::c_void,
+) {
 }

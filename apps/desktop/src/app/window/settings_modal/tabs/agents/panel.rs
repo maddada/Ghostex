@@ -198,6 +198,20 @@ impl AgentsTab {
         if defaults.remove(&family).is_some() {
             self.save("agentDefaultModels", Value::Object(defaults), cx);
         }
+        let mut efforts = self
+            .store
+            .read(cx)
+            .value(super::default_effort::AGENT_DEFAULT_EFFORTS)
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        if efforts.remove(&family).is_some() {
+            self.save(
+                super::default_effort::AGENT_DEFAULT_EFFORTS,
+                Value::Object(efforts),
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -569,6 +583,7 @@ impl AgentsTab {
                             )
                             .map(|m| m.value.clone())
                             .unwrap_or_else(|| options[0].value.clone());
+                        let explicit_model = explicit.clone();
                         let current_model = explicit.or(remembered).unwrap_or(fallback);
                         let save_family = model_family.clone();
                         let select = settings_select(
@@ -596,6 +611,23 @@ impl AgentsTab {
                             select,
                             cx,
                         )));
+                        // Its `↳ Default effort` row, only while a Default model is chosen
+                        // (default_effort.rs).
+                        if let Some(model) = explicit_model.as_deref().and_then(|value| {
+                            cat_agent.models.iter().find(|model| model.value == value)
+                        }) {
+                            if let Some(row) = self.default_effort_row(
+                                p,
+                                &agent_id,
+                                &model_family,
+                                model,
+                                &catalog,
+                                window,
+                                cx,
+                            ) {
+                                children.push(panel_child(row));
+                            }
+                        }
                     }
                 }
             }
@@ -603,6 +635,10 @@ impl AgentsTab {
             if agent.is_default && agent_id == super::claude_context::CLAUDE_AGENT_ID {
                 children.push(group_title(p, "Context"));
                 let rows = self.claude_context_rows(p, window, cx);
+                children.extend(rows.into_iter().map(panel_child));
+                // Suggested prompts and Status line command (claude_context.rs `claude_chat_rows`).
+                children.push(group_title(p, "Chat"));
+                let rows = self.claude_chat_rows(p, window, cx);
                 children.extend(rows.into_iter().map(panel_child));
             }
             // Compact idle chats, for the agents Ghostex compacts itself (idle_compaction.rs).

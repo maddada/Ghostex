@@ -159,6 +159,20 @@ impl GhostexPaths {
             .join("default-theme-accent-2026-11-24-migrated")
     }
 
+    /// Written once the built-in themes' old solid Your messages and Chat box fills have moved to
+    /// the see-through ones in an existing settings file (`migrate_see_through_chat_fills_once` in
+    /// the desktop app).
+    pub fn see_through_chat_fills_marker_file(&self) -> PathBuf {
+        self.state_dir
+            .join("see-through-chat-fills-2026-12-05-migrated")
+    }
+
+    /// Written once an existing settings file has been split into the Dark and Light setups
+    /// (`split_setups_once` in the desktop app).
+    pub fn theme_setups_split_marker_file(&self) -> PathBuf {
+        self.state_dir.join("theme-setups-2026-12-03-split")
+    }
+
     /// Written once the rail's on-by-default change has run over an existing settings file
     /// (`migrate_sidebar_rail_default_once` in the desktop app).
     pub fn sidebar_rail_default_marker_file(&self) -> PathBuf {
@@ -197,6 +211,18 @@ impl GhostexPaths {
         self.state_dir.join("sidebar-rail-settings-pinned")
     }
 
+    /// Written once Usage (the line chart at the rail's foot) has been pinned on the rail's saved
+    /// pins (`migrate_sidebar_rail_usage_once` in the desktop app).
+    pub fn sidebar_rail_usage_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-usage-pinned")
+    }
+
+    /// Written once Autopilot has been pinned on the rail's saved pins
+    /// (`migrate_sidebar_rail_autopilot_once` in the desktop app).
+    pub fn sidebar_rail_autopilot_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-autopilot-pinned")
+    }
+
     pub fn hub_secret_folders_marker_file(&self) -> PathBuf {
         self.state_dir.join("hub-secret-folders-added")
     }
@@ -207,10 +233,17 @@ impl GhostexPaths {
         self.state_dir.join("heavy-views-default-migrated")
     }
 
-    /// Written once the saved Experience level step (`mark_existing_advanced_once` in the desktop
-    /// app) has run, so someone already on Advanced keeps seeing the Power User Flags.
+    /// Written by the 2026-11-27 saved Experience level step (removed 2026-12-05), which saved
+    /// Advanced for everyone whose Experience matched it; read by `restore_untouched_level_once`
+    /// in the desktop app.
     pub fn experience_level_marker_file(&self) -> PathBuf {
         self.state_dir.join("experience-level-advanced-migrated")
+    }
+
+    /// Written once `restore_untouched_level_once` in the desktop app has run, so someone the
+    /// 2026-11-27 step set to Advanced from untouched settings goes back to Regular only once.
+    pub fn experience_level_restore_marker_file(&self) -> PathBuf {
+        self.state_dir.join("experience-level-untouched-restored")
     }
 
     /// Written once the Cloud Boxes default step (`keep_cloud_boxes_once` in the desktop app) has

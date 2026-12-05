@@ -1,24 +1,26 @@
-//! The Window transparency group of the Theme page: one Off / Dark only / Always control, Show
-//! behind (Fully transparent or Wallpaper), Strength and Blur (the points slider, or Windows' own
-//! blur choice); under More transparency options Same for light and dark, the wallpaper or video
-//! position, Live speed and brightness, Play only when plugged in, the four tints and Menu blur.
+//! The Window transparency group of the Theme page, for the setup on show (Dark or Light): its
+//! Off / On control, Show behind (Fully transparent or Wallpaper), Strength and Blur (the points
+//! slider, or Windows' own blur choice); under More transparency options the wallpaper or video
+//! position, the setup's two tints and Menu blur.
 //! Live's gallery (`live_gallery`) shows under Themes' Artwork strip, where Live is picked
 //! (artwork.rs).
 //!
 //! CDXC:Theming 2026-09-26 DECISION:
 //! User: rename Automatic to "Dark only", and when it is picked hide every light-mode transparency control (the light tints, the light picture and the light video); their saved values stay for when Always is picked again.
+//!
+//! CDXC:Theming 2026-12-03 DECISION:
+//! With the Dark and Light setups (settings catalog's setups.rs) the page edits one setup, so Transparency is Off or On for that setup (`windowGlass` keeps Off, Dark only, Always and the new Light only for the two together), Strength, the tints and the blurs are that setup's, and "Light mode: Same as dark / Its own" is gone: each setup always has its own.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, SliderBinding, SliderSaver, bool_segmented_field,
-    reset_key, segmented_field, select_field, setting_row, settings_sized_button,
-    slider_number_field, slider_number_field_with, stock_segmented, tooltip_text,
+    SizedButtonSize, SizedButtonVariant, SliderBinding, SliderSaver, reset_key, segmented_field,
+    select_field, setting_row, settings_sized_button, slider_number_field,
+    slider_number_field_with, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{SettingsStore, post_store_message};
 use super::colours::{
-    STRENGTH_MAX, STRENGTH_MIN, STRENGTH_STEP, preview_scheme_dark, strength_from_settings,
-    strength_gaps, strength_patch,
+    STRENGTH_MAX, STRENGTH_MIN, STRENGTH_STEP, strength_from_settings_in, strength_patch_in,
 };
 use super::controls::{
     ICON_BEHIND_GLASS, ICON_BLUR, ICON_STRENGTH, ICON_TRANSPARENCY, more_options_button, subhead,
@@ -31,7 +33,7 @@ use gpui::{
     StyledImage as _, Window, div, img, px,
 };
 use gpui_component::{h_flex, v_flex};
-use serde_json::{Map, json};
+use serde_json::json;
 use std::rc::Rc;
 
 /// The dark-mode glass keys and their light-mode twins, which Same for light and dark folds
@@ -102,6 +104,18 @@ const MAIN_KEYS: [&str; 4] = [
     "windowGlassWindowsBlur",
     "windowGlassSource",
 ];
+
+/// One setup's Transparency: Off or On (`windowGlass` as the Settings store shows it for the
+/// setup on show, opaque or frosted).
+pub(crate) fn setup_transparency_choices() -> Vec<SettingOption> {
+    [("Off", "opaque"), ("On", "frosted")]
+        .iter()
+        .map(|(label, value)| SettingOption {
+            label: label.to_string(),
+            value: value.to_string(),
+        })
+        .collect()
+}
 
 /// The one Transparency control: Off, Dark only, Always (`windowGlass` opaque, auto, frosted).
 pub(crate) fn transparency_choices() -> Vec<SettingOption> {
@@ -267,7 +281,7 @@ impl ThemeTab {
         {
             return None;
         }
-        let dark = preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark);
+        let dark = !self.store.read(cx).setup_light();
         let mut rows: Vec<AnyElement> = Vec::new();
         if let Some(name) = artwork::painted_name(&values, dark)
             && !t.searching
@@ -282,18 +296,15 @@ impl ThemeTab {
             )
             .map(IntoElement::into_any_element);
         }
+        // The store shows `windowGlass` as the setup's own On (frosted) or Off (opaque), and saves
+        // it into that setup only (`SettingsStore::setup_patch`).
         let glass = values.string("windowGlass");
         let glass_on = glass != "opaque";
-        let dark_only = glass == "auto";
-        // Same for light and dark: one set of picture, video, Live and tint rows (Q19). The app
-        // reads the dark-mode keys for light mode while it is on (helpers/window_glass.rs).
-        let same = same_for_light_and_dark(&values);
-        let single = dark_only || same;
         let source = values.string("windowGlassSource");
         let note = status_note(t.glass_blocked);
         // A search hit on a glass row while transparency is Off shows the control that turns it on.
         if visible("windowGlass") || (t.searching && !glass_on) {
-            let options = transparency_choices();
+            let options = setup_transparency_choices();
             rows.push(segmented_field(
                 &p,
                 "windowGlass",
@@ -301,7 +312,8 @@ impl ThemeTab {
                     "windowGlass",
                     "Transparency",
                     &format!(
-                        "Let your desktop show softly through the window. Dark only keeps light mode solid.{note}"
+                        "Let your desktop show softly through the window in the {} setup.{note}",
+                        if dark { "Dark" } else { "Light" }
                     ),
                 )
                 .icon(ICON_TRANSPARENCY),
@@ -373,20 +385,14 @@ impl ThemeTab {
                 &p,
                 "theme-more-transparency",
                 "More transparency options",
-                "Light mode, wallpaper position, sidebar and work area tints, menu blur",
+                "Wallpaper position, sidebar and work area tints, menu blur",
                 shown,
                 move |page, _window, cx| page.set_more_open(MoreGroup::Transparency, !open, cx),
                 cx,
             ));
         }
         if shown {
-            rows.extend(self.more_transparency_rows(
-                t,
-                single,
-                (!dark_only).then_some(same),
-                window,
-                cx,
-            ));
+            rows.extend(self.more_transparency_rows(t, dark, window, cx));
         }
         super::super::super::fields::settings_section(&p, SECTION_TITLE, None, None, rows)
             .map(IntoElement::into_any_element)
@@ -404,11 +410,13 @@ impl ThemeTab {
     ) -> AnyElement {
         let p = t.p;
         let values = t.values.clone();
-        let (exact, nearest) = strength_from_settings(&values);
+        // The setup on show's tints only (CDXC:Theming 2026-12-03 in setups.rs).
+        let light = self.store.read(cx).setup_light();
+        let (exact, nearest) = strength_from_settings_in(&values, light);
         let saver: SliderSaver = Rc::new(
-            |store: &Entity<SettingsStore>, value, _commit, cx: &mut App| {
+            move |store: &Entity<SettingsStore>, value, _commit, cx: &mut App| {
                 store.update(cx, |store, cx| {
-                    let patch = strength_patch(value, strength_gaps(&store.values()));
+                    let patch = strength_patch_in(value, &store.values(), light);
                     store.apply_patch(patch, "settings:control", cx)
                 });
             },
@@ -426,7 +434,12 @@ impl ThemeTab {
         } else {
             "Higher shows more of what is behind the window."
         };
-        let spec = t.spec_plain("windowGlassSidebarOpacityDark", "Strength", description);
+        let sidebar_key = if light {
+            "windowGlassSidebarOpacityLight"
+        } else {
+            "windowGlassSidebarOpacityDark"
+        };
+        let spec = t.spec_plain(sidebar_key, "Strength", description);
         let spec = if location == StrengthLocation::Transparency {
             spec.icon(ICON_STRENGTH)
         } else {
@@ -436,7 +449,7 @@ impl ThemeTab {
             self,
             &p,
             spec,
-            Some(reset_key::<Self>("windowGlassSidebarOpacityDark")),
+            Some(reset_key::<Self>(sidebar_key)),
             SliderBinding {
                 key: "themeTransparencyStrength",
                 min: STRENGTH_MIN,
@@ -612,8 +625,7 @@ impl ThemeTab {
     fn more_transparency_rows(
         &mut self,
         t: &ThemeCx,
-        single: bool,
-        same: Option<bool>,
+        dark: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -621,33 +633,6 @@ impl ThemeTab {
         let values = t.values.clone();
         let source = values.string("windowGlassSource");
         let mut rows: Vec<AnyElement> = Vec::new();
-        if let Some(same) = same.filter(|_| t.visible("windowGlassSameForLightAndDark")) {
-            rows.push(bool_segmented_field(
-                &p,
-                "windowGlassSameForLightAndDark",
-                t.spec(
-                    "windowGlassSameForLightAndDark",
-                    "Light mode",
-                    "Same as dark: light mode uses the dark-mode Animated background and tints too. Its own: pick them for light mode separately.",
-                ),
-                Some(reset_key::<Self>("windowGlassSameForLightAndDark")),
-                [("Same as dark", true), ("Its own", false)],
-                same,
-                |page: &mut Self, checked, _window, cx| {
-                    let mut patch = Map::new();
-                    patch.insert("windowGlassSameForLightAndDark".to_string(), json!(checked));
-                    if !checked {
-                        // Light mode starts from what it showed while the two were the same.
-                        let values = page.store.read(cx).values();
-                        for (dark, light) in GLASS_PAIRS {
-                            patch.insert(light.to_string(), values.value(dark));
-                        }
-                    }
-                    page.save_patch(patch, cx);
-                },
-                cx,
-            ));
-        }
         // Video position, Speed, Brightness and Play only when plugged in live directly under the
         // Animated gallery in Artwork above (artwork.rs); here only Wallpaper / legacy Picture has
         // a position to pick.
@@ -718,22 +703,23 @@ impl ThemeTab {
                 true,
             ),
         ];
+        // The setup on show's two tints (CDXC:Theming 2026-12-03 in setups.rs).
         let shown_tints: Vec<_> = tints
             .into_iter()
-            .filter(|(key, _, _, _, light)| !(*light && single) && t.visible(key))
+            .filter(|(key, _, _, _, light)| *light != dark && t.visible(key))
             .collect();
         if !shown_tints.is_empty() {
             rows.push(subhead(&p, None, "Fine-tune the tints"));
         }
         for (key, label, description, range, _) in shown_tints {
-            let (label, description) = if single {
-                (
-                    label.replace(" in dark mode", ""),
-                    description.replace(" in dark mode", ""),
-                )
-            } else {
-                (label.to_string(), description.to_string())
-            };
+            let (label, description) = (
+                label
+                    .replace(" in dark mode", "")
+                    .replace(" in light mode", ""),
+                description
+                    .replace(" in dark mode", "")
+                    .replace(" in light mode", ""),
+            );
             rows.push(slider_number_field(
                 self,
                 &p,
@@ -808,18 +794,16 @@ impl ThemeTab {
         &mut self,
         p: &SettingsPalette,
         values: &super::super::super::store::SettingsValues,
-        dark_only: bool,
+        light: bool,
         can_choose_video: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let dark_style = values.string("windowGlassLiveStyleDark");
-        let light_style = values.string("windowGlassLiveStyleLight");
-        let light = !dark_only && self.live_editing_light;
-        let selected = if light {
-            light_style.clone()
+        // The setup on show's animation only (CDXC:Theming 2026-12-03 in setups.rs).
+        let selected = values.string(if light {
+            "windowGlassLiveStyleLight"
         } else {
-            dark_style.clone()
-        };
+            "windowGlassLiveStyleDark"
+        });
         let video_key = if light {
             "windowGlassVideoLight"
         } else {
@@ -842,43 +826,25 @@ impl ThemeTab {
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            .child(if dark_only {
+            .child(
                 div()
                     .text_size(px(13.0))
                     .line_height(px(18.57))
                     .text_color(hsla(p.foreground))
-                    .child(format!("Dark mode: {}", style_label(&dark_style)))
-                    .into_any_element()
-            } else {
-                stock_segmented(
-                    p,
-                    "glass-live-appearance",
-                    &[
-                        (
-                            "dark".to_string(),
-                            format!("Dark mode · {}", style_label(&dark_style)),
-                        ),
-                        (
-                            "light".to_string(),
-                            format!("Light mode · {}", style_label(&light_style)),
-                        ),
-                    ],
-                    Some(if light { "light" } else { "dark" }),
-                    false,
-                    false,
-                    |page: &mut Self, value, _window, cx| {
-                        page.live_editing_light = value == "light";
-                        cx.notify();
-                    },
-                    cx,
-                )
-            })
+                    .child(format!(
+                        "{} setup: {}",
+                        if light { "Light" } else { "Dark" },
+                        style_label(&selected)
+                    )),
+            )
             .child(
                 div()
                     .text_size(px(12.0))
                     .line_height(px(17.14))
                     .text_color(hsla(p.muted))
-                    .child("Animations are drawn in your theme colours."),
+                    .child(ghostex_i18n::tr(
+                        "Animations are drawn in your theme colours.",
+                    )),
             );
         let ring = p.ring;
         let hover_border = p.foreground_alpha(0.22);
@@ -1024,7 +990,9 @@ impl ThemeTab {
                 .text_size(px(12.0))
                 .line_height(px(17.14))
                 .text_color(hsla(p.muted))
-                .child("Videos are chosen in the Ghostex desktop app.")
+                .child(ghostex_i18n::tr(
+                    "Videos are chosen in the Ghostex desktop app.",
+                ))
                 .into_any_element()
         };
         h_flex()

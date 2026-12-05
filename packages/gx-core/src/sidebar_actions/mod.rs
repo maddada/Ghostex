@@ -53,6 +53,7 @@ mod sleep_sweep;
 mod snooze;
 mod sort;
 mod terminal_lifecycle;
+mod undo;
 
 pub use agent_run::{owns_agent_run_command, plan_agent_run};
 pub(crate) use bulk::coordinators_with_inactive_threads;
@@ -82,8 +83,11 @@ pub use group_working::{
     GROUP_SESSIONS_BY_TAGS_ACTION, GROUP_WORKING_SESSIONS_ACTION,
     GROUP_WORKING_SESSIONS_SETTINGS_SOURCE, HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION,
     PINNED_ORDER_MANUAL_ACTION, PINNED_ORDER_RECENT_ACTION, SESSION_ORDER_ALPHABETICAL_ACTION,
-    SESSION_ORDER_CREATED_ACTION, SESSION_ORDER_RECENT_ACTION, SWITCH_SIDEBAR_VIEW_ACTION,
-    UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
+    PROJECT_SESSION_ORDER_ALPHABETICAL_ACTION, PROJECT_SESSION_ORDER_CREATED_ACTION,
+    PROJECT_SESSION_ORDER_MANUAL_ACTION, PROJECT_SESSION_ORDER_RECENT_ACTION,
+    SESSION_ORDER_CREATED_ACTION,
+    SESSION_ORDER_RECENT_ACTION, SWITCH_SIDEBAR_VIEW_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION,
+    UNIFIED_WORKING_SECTION_ACTION,
 };
 pub use lifecycle::{
     apply_lifecycle_answer, owns_lifecycle_message, plan_lifecycle_request, FocusOptions,
@@ -133,3 +137,4 @@ pub use snooze::{
 };
 pub use sort::{plan_sort_action, SORT_ACTIONS};
 pub use terminal_lifecycle::{provider_transition_committed, terminal_lifecycle_fallback_focus};
+pub use undo::{plan_sidebar_undo, sidebar_undo_title, SidebarUndoStep};

@@ -1,7 +1,9 @@
 #[cfg(not(windows))]
+mod atuin_pty_proxy;
+#[cfg(not(windows))]
 mod bash_startup;
 mod codex_wrapper;
-pub(crate) use codex_wrapper::{find_real_codex_on_path, is_codex_wrapper};
+pub(crate) use codex_wrapper::{find_real_codex_in, find_real_codex_on_path, is_codex_wrapper};
 pub mod endpoint;
 pub mod env;
 #[cfg(not(windows))]
@@ -20,6 +22,8 @@ mod process_context;
 pub mod process_identity;
 #[cfg(target_os = "macos")]
 pub(crate) mod process_table_macos;
+mod prompt_line_clear;
+pub(crate) use prompt_line_clear::session_line_clear_input;
 pub mod provider;
 mod read_text_suggestion;
 pub mod screen_capture;

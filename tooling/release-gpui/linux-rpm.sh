@@ -30,8 +30,9 @@ rm -rf "$RPM_ROOT"
 mkdir -p "$RPM_ROOT"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 # CDXC:Release 2026-10-19 WHY:
 # rpmbuild derives Requires from every ELF it packages, and the GPUI runtime and
-# CEF helper link libcef.so, which no distribution package provides: CEF is the
-# on-demand component the bootstrap installs and puts on LD_LIBRARY_PATH. Left
+# CEF helper linked libcef.so (until 12.8; they now load it by path, and
+# linux-stage.sh refuses a build that links it), which no distribution package
+# provides: CEF is the on-demand component. Left
 # in, `libcef.so()(64bit)` made dnf refuse the package; the release job's own
 # check installs with --nodeps, so it never noticed. The exclusion drops only
 # that one generated requirement.

@@ -315,7 +315,7 @@ pub(crate) fn command_icon_picker_field<V: 'static>(
                 .text_size(px(11.0))
                 .line_height(px(15.7))
                 .text_color(hsla(app_muted))
-                .child("ICON"),
+                .child(ghostex_i18n::tr("ICON")),
         )
         .child(
             div()

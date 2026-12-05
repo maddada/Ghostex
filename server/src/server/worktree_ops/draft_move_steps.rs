@@ -95,20 +95,18 @@ pub(crate) fn name_base(project_id: &str, session_id: &str, base: &str) {
     }
 }
 
-/// The project's worktree setup command (or the Global Default's), as `run_registered_worktree_setup_command`
-/// would run it; `None` when there is none.
+/// What `run_project_setup_command` would run in the new worktree (the project's own command, a
+/// trusted project file's commands, or the Global Default's), one command a line; `None` when there
+/// is none.
 fn setup_command(projects: &[Value], setup_project_id: &str) -> Option<String> {
-    let own = projects
+    let project = projects
         .iter()
-        .find(|project| project.get("projectId").and_then(Value::as_str) == Some(setup_project_id))
-        .and_then(|project| project.pointer("/gitConfig/worktreeCommand"))
-        .and_then(Value::as_str);
-    crate::global_project_defaults::resolve_with_global_default(
-        own,
-        &crate::global_project_defaults::read_global_project_defaults().worktree_command,
-    )
-    .map(|text| text.trim().to_string())
-    .filter(|text| !text.is_empty())
+        .find(|project| project.get("projectId").and_then(Value::as_str) == Some(setup_project_id));
+    let text = match crate::project_file::resolve_worktree_setup(project, None)? {
+        crate::project_file::WorktreeSetup::Command(text) => text,
+        crate::project_file::WorktreeSetup::File { file, .. } => file.setup.join("\n"),
+    };
+    Some(text.trim().to_string()).filter(|text| !text.is_empty())
 }
 
 /// "Setup: <the command's first line>", cut to fit one line of the card.

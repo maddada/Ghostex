@@ -275,11 +275,29 @@ pub fn note_reachable(state: &mut ChatState, context: &ChatContext, reachable: b
     }
     let since = &mut state.messages.unreachable_since_ms;
     match (reachable, since.is_some()) {
-        (true, true) => *since = None,
+        (true, true) => {
+            *since = None;
+            read_again_now(state, context);
+        }
         (false, false) => *since = Some(context.now_ms),
         _ => return,
     }
     state.core.request_publish();
+}
+
+/// The service answered again: a read waiting on the retry ladder goes now instead of at its step.
+///
+/// CDXC:SessionChat 2026-12-05 WHY: "Any answer starts the ladder over" reset only the count, so a
+/// retry already armed on the ladder's 15 s step still waited it out: a chat whose Ghostex was back
+/// showed its old copy, or an empty hold, for 1 to 19 seconds more (measured with a paused
+/// gxserver). Part of the user's "Saved copy first" (Q569, `extras/saved_copy.rs`), whose line
+/// promises the chat updates as soon as Ghostex answers.
+fn read_again_now(state: &mut ChatState, context: &ChatContext) {
+    for key in [TIMER_SEED_RETRY, TIMER_RESYNC_RETRY] {
+        if state.core.timers.is_armed(key) {
+            state.core.timers.arm(key, context.now_ms, 0.0);
+        }
+    }
 }
 
 /// What each lane does with a read that failed, including by timeout. `unreachable` is a failure

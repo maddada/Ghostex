@@ -555,7 +555,7 @@ impl GhostexGpuiApp {
             .managed_discrete_tooltip_with_placement(
                 ManagedTooltipPlacement::Auto,
                 Duration::from_millis(300),
-                |window, cx| titlebar_tooltip("Reload", window, cx),
+                |window, cx| titlebar_tooltip(ghostex_i18n::tr("Reload"), window, cx),
             );
         h_flex()
             .id(SharedString::from("ghostex-gpui-claude-web-account-bar"))

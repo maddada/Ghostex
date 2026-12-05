@@ -13,8 +13,11 @@
 //! CDXC:Collab 2026-11-08 DECISION:
 //! User (#495, Q1730): Collab is an extension component. Its on/off switch is gone: it is on while installed, installing asks for the owner's approval (Settings > Extensions), and uninstalling (here or there) never asks.
 //! SEE-ALSO: server/collab/src/config.rs (the choices and their defaults), packages/settings-catalog/src/pages/collab.rs (its search rows), apps/desktop/src/app/window/collab_share.rs (a chat's Share popover).
+use super::super::super::native_modal_kit::NoticeCard;
 use super::super::catalog::SettingOption;
-use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
+use super::super::fields::notice::{
+    is_service_unreachable, service_unreachable_state, settings_notice_colors,
+};
 use super::super::fields::{
     ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, ListItemStatus, RowSpec, SettingsPage,
     segmented_field, setting_row, settings_button, settings_list_item, settings_note_row,
@@ -29,7 +32,7 @@ use gpui::{
     AnyView, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Render,
     Styled as _, Task, Window, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -398,14 +401,22 @@ impl CollabTab {
             .unwrap_or_default();
         let mut rows = Vec::new();
         // The relay's guest page failed this release's check (server/collab/src/page_pin.rs):
-        // sharing waits until it passes.
-        if let Some(message) = self
+        // sharing waits until it passes. gxserver checks again by itself and the page reads
+        // every few seconds, so the card has no button.
+        let guest_page = self
             .view
             .as_ref()
             .and_then(|view| view["guestPage"]["message"].as_str())
-        {
-            rows.push(settings_note_row(p, message.to_string()));
-        }
+            .map(|message| {
+                NoticeCard::new(
+                    "collab-guest-page",
+                    "titlebar/alert-circle.svg",
+                    "The guest page isn't working",
+                )
+                .body("People you share a chat with can't open it until this is fixed.")
+                .detail(Some(message.to_string()))
+                .render(&settings_notice_colors(p))
+            });
         if shares.is_empty() {
             rows.push(settings_note_row(p, "No chat is shared right now."));
         }
@@ -455,7 +466,11 @@ impl CollabTab {
                 cx,
             )
         });
-        settings_section(p, "Shared now", None, stop_all, rows)
+        let section = settings_section(p, "Shared now", None, stop_all, rows)?;
+        Some(match guest_page {
+            Some(card) => v_flex().w_full().gap(px(12.0)).child(card).child(section),
+            None => section,
+        })
     }
 }
 

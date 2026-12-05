@@ -5,6 +5,9 @@
 #   <out>/<platform>/ota.json         platform, runtime version, release version, the main and phone
 #                                     commits, and the update's "What's new"
 #   <out>/certificate.pem             the certificate the app verifies updates with
+#   <out>/languages/<sha256>.json     the phone's language files (scripts/build-language-files.mjs)
+#   <out>/downloads/                  files the app downloads by SHA-256 the first time it needs them
+#                                     instead of carrying them (downloads.json and the files it names)
 # tooling/release-mobile/ota-publish.mjs signs and uploads it.
 #
 #   tooling/release-mobile/ota-export.sh <version> <out-dir>
@@ -52,9 +55,31 @@ node apps/mobile/app/scripts/generate-settings-search-words.mjs
 # which its menus use when the chat core cannot answer. Regenerate it from the release checkout
 # too, so a stale copy can never ship.
 node apps/mobile/app/scripts/generate-session-menu-layout.mjs
+# The phone's language files (not in the bundle: it downloads the picked one from the update
+# server) and their fingerprints, which the bundle carries (src/i18n/languageFiles.json). The
+# files go to <out>/languages/<sha256>.json; ota-publish.mjs uploads them before the update.
+node apps/mobile/app/scripts/build-language-files.mjs --out "$OUT/languages"
 
 cd "$MOBILE_ROOT"
 cp certs/certificate.pem "$OUT/certificate.pem"
+
+# CDXC:VoiceMode 2026-12-03 DECISION: The voice chat music other than Calm Loop is no longer in the
+# app or the update (Q5945); phones download it from the update server by SHA-256 the first time it
+# plays. Those files are not `require`d, so `expo export` leaves them out: copy them here, and
+# ota-publish.mjs uploads them before any manifest, so no update reaches phones before its music.
+# The list is the one the app checks downloads against (src/voice/music/downloads.json).
+MUSIC_DIR="src/voice/music"
+rm -rf "$OUT/downloads"
+if [[ -f "$MUSIC_DIR/downloads.json" ]]; then
+	mkdir -p "$OUT/downloads"
+	cp "$MUSIC_DIR/downloads.json" "$OUT/downloads/downloads.json"
+	node -e '
+		const list = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+		for (const item of list) console.log(item.file);
+	' "$MUSIC_DIR/downloads.json" | while IFS= read -r file; do
+		cp "$MUSIC_DIR/$file" "$OUT/downloads/$file"
+	done
+fi
 for platform in android ios; do
 	dir="$OUT/$platform"
 	rm -rf "$dir"

@@ -180,6 +180,11 @@ impl GhostexGpuiApp {
             // Raised only by the app's note after Canvas's boards became drawings
             // (app/canvas/note.rs), which a page does not get.
             GpuiAppToastAction::OpenCanvas => {}
+            // Desktop only: the web build answers chat file links with its own toast.
+            GpuiAppToastAction::OpenChatFileInCode { .. } => {}
+            // Raised only by the app's note that Cursor CLI is now Grok Build
+            // (app/cursor_retired_note.rs), which a page does not get.
+            GpuiAppToastAction::SetUpGrokBuild => {}
             GpuiAppToastAction::OpenAgentSettings => self.dispatch_gpui_workspace_action_toast(
                 "info",
                 "Not in the browser",
@@ -208,6 +213,11 @@ impl GhostexGpuiApp {
             // Raised only by the app's approval notices (app/owner_security/ui.rs); asking to
             // manage a computer needs this computer's own owner keys, which a page has not.
             GpuiAppToastAction::AskToManage { .. } => {}
+            // A page's calls never ask gxserver to wait for this question
+            // (app/project_file_trust.rs); answered for completeness.
+            GpuiAppToastAction::ProjectFileTrust { ask_id } => {
+                crate::app::project_file_trust::answer(ask_id, true);
+            }
         }
     }
 

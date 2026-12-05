@@ -36,6 +36,13 @@ pub(crate) fn require_launchable_agent(
         .map(|row| format!("{} ({})", text(row, "agentId"), text(row, "name")))
         .collect::<Vec<_>>()
         .join(", ");
+    // Cursor CLI is no longer offered, `--allow-hidden` or not (agents/retired.rs).
+    if crate::agents::retired::retired_for_new_chats(agent_id) {
+        return Err(CliError::Other(format!(
+            "{} Use a visible agent: {choices}.",
+            crate::agents::retired::NEW_SESSION_REFUSED
+        )));
+    }
     // A gxserver older than the Agents roster cannot tell a hidden agent from an unknown one.
     let Some(roster) = hud.get("agentRoster").and_then(Value::as_array) else {
         return if allow_hidden {

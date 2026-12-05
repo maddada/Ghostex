@@ -177,6 +177,11 @@ fn record_path(gxserver_state_dir: &Path, id: &str) -> PathBuf {
 
 /// The page's `<id>.json` record: its title, the session that published it, and its answers once
 /// the reader sends them.
+/// Whether a page with this id is stored here, checked before a route that takes a body reads it.
+pub(super) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
+    is_page_id(id) && record_path(gxserver_state_dir, id).is_file()
+}
+
 pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
     if !is_page_id(id) {
         return None;
@@ -211,6 +216,15 @@ pub(super) fn store_answers(
     id: &str,
     answers: &serde_json::Value,
 ) -> Result<serde_json::Value, StoreAnswersError> {
+    store_answers_with_delivery(gxserver_state_dir, id, answers, None)
+}
+
+pub(super) fn store_answers_with_delivery(
+    gxserver_state_dir: &Path,
+    id: &str,
+    answers: &serde_json::Value,
+    delivery: Option<&super::delivery::Delivery>,
+) -> Result<serde_json::Value, StoreAnswersError> {
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -226,7 +240,10 @@ pub(super) fn store_answers(
         fields.remove("draft");
         fields.remove("draftEditedAt");
     }
-    write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;
+    if let Some(delivery) = delivery {
+        record["answerDeliveries"]["owner"] = json!(delivery);
+    }
+    write_answers_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;
     Ok(record)
 }
 
@@ -241,31 +258,94 @@ pub(super) fn store_outside_answers(
     id: &str,
     by: &str,
     answers: &serde_json::Value,
-) -> Result<serde_json::Value, StoreAnswersError> {
+    delivery_id: &str,
+    delivery: &super::delivery::Delivery,
+) -> Result<String, StoreAnswersError> {
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
+    if let Some(previous) = record["outsideAnswers"].as_array().and_then(|entries| {
+        entries
+            .iter()
+            .find(|entry| entry["deliveryId"].as_str() == Some(delivery_id))
+    }) {
+        return Ok(previous["answeredAt"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string());
+    }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let entry = json!({
         "by": by,
+        "deliveryId": delivery_id,
         "answeredAt": now,
         "answers": answers,
     });
-    let list = record
-        .as_object_mut()
-        .ok_or(StoreAnswersError::NotFound)?
-        .entry("outsideAnswers")
-        .or_insert_with(|| json!([]));
-    if let Some(array) = list.as_array_mut() {
-        array.push(entry);
-        if array.len() > MAX_OUTSIDE_ANSWER_RECORDS {
-            let overflow = array.len() - MAX_OUTSIDE_ANSWER_RECORDS;
-            array.drain(0..overflow);
+    let Some(fields) = record.as_object_mut() else {
+        return Err(StoreAnswersError::NotFound);
+    };
+    fields.entry("outsideAnswers").or_insert_with(|| json!([]));
+    let Some(array) = record["outsideAnswers"].as_array() else {
+        return Err(StoreAnswersError::NotFound);
+    };
+    if array.len() >= MAX_OUTSIDE_ANSWER_RECORDS {
+        let drop_at = array
+            .iter()
+            .position(|entry| {
+                let key = entry["deliveryId"].as_str().unwrap_or_default();
+                record["answerDeliveries"][key].is_null()
+            })
+            .ok_or_else(|| {
+                let message = "This page has too many answers waiting to be sent. Try again later.";
+                StoreAnswersError::Io(std::io::Error::other(message))
+            })?;
+        if let Some(entries) = record["outsideAnswers"].as_array_mut() {
+            entries.remove(drop_at);
         }
     }
-    write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;
-    Ok(record)
+    if let Some(entries) = record["outsideAnswers"].as_array_mut() {
+        entries.push(entry);
+    }
+    record["answerDeliveries"][delivery_id] = json!(delivery);
+    write_answers_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;
+    Ok(now)
+}
+
+/// Edits one job alongside the answers, under the same lock used by drafts and submissions.
+pub(super) fn update_answer_delivery(
+    root: &Path,
+    page_id: &str,
+    delivery_id: &str,
+    update: impl FnOnce(&mut super::delivery::Delivery) -> bool,
+) -> Result<Option<super::delivery::Delivery>, StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(root, page_id).ok_or(StoreAnswersError::NotFound)?;
+    let Some(jobs) = record["answerDeliveries"].as_object_mut() else {
+        return Ok(None);
+    };
+    let Some(mut delivery) = jobs
+        .get(delivery_id)
+        .cloned()
+        .and_then(|job| serde_json::from_value::<super::delivery::Delivery>(job).ok())
+    else {
+        return Ok(None);
+    };
+    if !update(&mut delivery) {
+        return Ok(None);
+    }
+    if delivery.delivered {
+        jobs.remove(delivery_id);
+        if delivery_id == "owner" {
+            record["queuedAt"] = json!(crate::presentation::now_iso());
+        }
+    } else {
+        jobs.insert(delivery_id.to_string(), json!(delivery));
+    }
+    write_record(root, page_id, &record).map_err(StoreAnswersError::Io)?;
+    Ok(Some(delivery))
 }
 
 /// Keeps what the reader has picked and written so far on the page's record, so closing and
@@ -381,6 +461,25 @@ fn write_record(
         serde_json::to_vec_pretty(record).unwrap_or_default(),
     )
     .and_then(|()| fs::rename(&temporary, &path))
+}
+
+/// A successful submission acknowledges that the answers and delivery job reached disk together.
+fn write_answers_record(
+    gxserver_state_dir: &Path,
+    id: &str,
+    record: &serde_json::Value,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = record_path(gxserver_state_dir, id);
+    let temporary = path.with_extension("json.tmp");
+    let mut file = fs::File::create(&temporary)?;
+    file.write_all(&serde_json::to_vec_pretty(record)?)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, &path)?;
+    #[cfg(unix)]
+    fs::File::open(visual_pages_dir(gxserver_state_dir))?.sync_all()?;
+    Ok(())
 }
 
 /// Notes on the record that a picture of the page was just stored (`thumbnail.rs`), and whether the

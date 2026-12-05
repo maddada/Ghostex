@@ -14,71 +14,573 @@ use std::{
 };
 
 use windows_installer_payload::{
-    LENGTH_LEN as BUNDLED_SETUP_LENGTH_LEN, MAGIC as BUNDLED_SETUP_MAGIC,
+    LENGTH_LEN as BUNDLED_SETUP_LENGTH_LEN, MAGIC as BUNDLED_SETUP_MAGIC, VELOPACK_BUNDLE_SIGNATURE,
 };
 const BUNDLED_SETUP_SEARCH_LEN: u64 = 1024 * 1024;
+/// Velopack's bundle header sits in Setup.exe's data section, a few MB in (about 2.3 MB in 12.10.1).
+const VELOPACK_HEADER_SEARCH_LEN: u64 = 64 * 1024 * 1024;
 const INSTALL_ROOT_NAME: &str = "Ghostex";
 const INSTALLED_LAUNCHER_NAME: &str = "Ghostex.exe";
 const INSTALLER_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
 const SETUP_PARENT_DIR_NAME: &str = "Setup";
 const SETUP_FILE_STEM: &str = "Ghostex-Setup";
 const MAX_SETUP_FILE_ATTEMPTS: usize = 16;
+/// What Velopack itself puts in the install folder; everything else there is the user's (Data, State, Logs, Cache, Runtime).
+const VELOPACK_OWNED_ENTRIES: [&str; 4] = ["current", "packages", "Update.exe", "Ghostex.exe"];
+const INSTALL_FAILED_TITLE: &str = "Ghostex was not installed";
+const UPDATE_FAILED_TITLE: &str = "Ghostex was not updated";
 
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            show_error(&format!("Ghostex Setup could not finish.\n\n{error}"));
+        Err(failure) => {
+            show_error(&failure.message());
             ExitCode::FAILURE
         }
     }
 }
 
-fn run() -> Result<(), String> {
+/// A failure shown as a card: a short title, then what happened and what to do.
+struct SetupFailure {
+    title: &'static str,
+    body: String,
+}
+
+impl SetupFailure {
+    fn install(body: impl Into<String>) -> Self {
+        Self {
+            title: INSTALL_FAILED_TITLE,
+            body: body.into(),
+        }
+    }
+
+    fn message(&self) -> String {
+        format!("{}\n\n{}", self.title, self.body)
+    }
+}
+
+impl From<String> for SetupFailure {
+    fn from(body: String) -> Self {
+        Self::install(body)
+    }
+}
+
+/// CDXC:PlatformSupport 2026-12-05 WHY:
+/// Velopack's Setup.exe never updates a folder that already has files in it: it stops every program running from `%LOCALAPPDATA%\Ghostex`, renames the whole folder, installs fresh and then deletes the renamed folder. Ghostex keeps its Data, State and Logs in that folder, so a website download run over an existing install deleted them, and any other program with a file or folder open inside it (a shell, an Explorer window, an antivirus scan) made the rename fail with "exited with code 1" (5 Dec, 12.10.1). So Setup only ever runs into an empty folder: an existing release install updates in place through its own Update.exe (the in-app update's path, which replaces only `current`), and anything else there (a developer build, files left behind) moves aside for the install and its user folders move back. Setup and Update.exe log into one file whose path the error names.
+/// SEE-ALSO: tooling/release-gpui/windows.ps1 (bundling), src/windows_updater.rs (in-app updates), packages/paths/src/lib.rs (the per-user Data/State/Logs folders).
+fn run() -> Result<(), SetupFailure> {
     let original_args: Vec<OsString> = env::args_os().skip(1).collect();
     let install_root = requested_install_root(&original_args)?;
-    let replacing_existing_install = directory_has_entries(&install_root);
     let explicitly_silent = original_args
         .iter()
         .any(|argument| argument == OsStr::new("--silent") || argument == OsStr::new("-s"));
+    let log = SetupLog::new(&original_args);
 
     let extracted_setup = extract_bundled_setup()?;
-    let mut setup_args = original_args.clone();
-    let automatically_silent = replacing_existing_install
-        && !explicitly_silent
-        && installer_is_not_older_than_installed(&install_root);
-    if automatically_silent {
+    if !directory_has_entries(&install_root) {
+        log.line(&format!(
+            "Installing {INSTALLER_VERSION} into {}",
+            install_root.display()
+        ));
+        return run_setup(&extracted_setup, &original_args, false, &log)
+            .map_err(|error| error.into_failure(INSTALL_FAILED_TITLE, &install_root, &log));
+    }
+    if is_velopack_install(&install_root) {
+        log.line(&format!(
+            "Updating the install in {} to {INSTALLER_VERSION}",
+            install_root.display()
+        ));
+        return update_existing_install(
+            &extracted_setup,
+            &install_root,
+            &original_args,
+            explicitly_silent,
+            &log,
+        );
+    }
+    log.line(&format!(
+        "{} has files but no release install; installing {INSTALLER_VERSION} beside them",
+        install_root.display()
+    ));
+    install_over_other_files(
+        &extracted_setup,
+        &install_root,
+        &original_args,
+        explicitly_silent,
+        &log,
+    )
+}
+
+/// A release install: Velopack's Update.exe beside the app folder and the app's manifest inside it.
+fn is_velopack_install(install_root: &Path) -> bool {
+    install_root.join("Update.exe").is_file() && install_root.join("current/sq.version").is_file()
+}
+
+/// Runs Velopack's Setup.exe into an empty install folder, logging into the setup log.
+fn run_setup(
+    setup: &TemporarySetup,
+    original_args: &[OsString],
+    force_silent: bool,
+    log: &SetupLog,
+) -> Result<(), ChildFailure> {
+    let mut setup_args = original_args.to_vec();
+    let already_silent = original_args
+        .iter()
+        .any(|argument| argument == OsStr::new("--silent") || argument == OsStr::new("-s"));
+    if force_silent && !already_silent {
         setup_args.insert(0, OsString::from("--silent"));
     }
+    if !log.requested_by_user {
+        setup_args.insert(0, log.path.clone().into_os_string());
+        setup_args.insert(0, OsString::from("--log"));
+    }
+    run_child("setup", Command::new(setup.path()).args(&setup_args), log)
+}
 
-    let status = Command::new(extracted_setup.path())
-        .args(&setup_args)
-        .status()
-        .map_err(|error| format!("The bundled installer could not be started: {error}"))?;
-    if !status.success() {
-        return Err(match status.code() {
-            Some(code) => format!("The bundled installer exited with code {code}."),
-            None => "The bundled installer stopped unexpectedly.".to_string(),
-        });
+/// Applies the package inside Setup.exe with the installed Update.exe, which replaces only `current` and keeps the user's folders.
+fn update_existing_install(
+    setup: &TemporarySetup,
+    install_root: &Path,
+    original_args: &[OsString],
+    explicitly_silent: bool,
+    log: &SetupLog,
+) -> Result<(), SetupFailure> {
+    let fail = |body: String| SetupFailure {
+        title: UPDATE_FAILED_TITLE,
+        body,
+    };
+    let packages = install_root.join("packages");
+    fs::create_dir_all(&packages).map_err(|error| {
+        fail(format!(
+            "The update could not be saved in {}: {error}. Check that the drive is writable, then run Setup again.",
+            packages.display()
+        ))
+    })?;
+    let package_name = format!("{INSTALL_ROOT_NAME}-{INSTALLER_VERSION}-full.nupkg");
+    let package = packages.join(&package_name);
+    copy_velopack_package(setup.path(), &package).map_err(|error| {
+        fail(format!(
+            "The update could not be saved in {}: {error}. Free up some disk space, then run Setup again.",
+            packages.display()
+        ))
+    })?;
+
+    let mut update_args: Vec<OsString> = vec![
+        "apply".into(),
+        "--silent".into(),
+        "--log".into(),
+        log.path.clone().into_os_string(),
+        "--package".into(),
+        package.clone().into_os_string(),
+    ];
+    if explicitly_silent {
+        update_args.push("--norestart".into());
+    }
+    let exe_args = executable_args(original_args);
+    if !exe_args.is_empty() {
+        update_args.push("--".into());
+        update_args.extend(exe_args.iter().cloned());
+    }
+    run_child(
+        "update",
+        Command::new(install_root.join("Update.exe")).args(&update_args),
+        log,
+    )
+    .map_err(|error| error.into_failure(UPDATE_FAILED_TITLE, install_root, log))?;
+
+    // Velopack's own install keeps one full package, the one `current` came from; older ones only take space.
+    if let Ok(entries) = fs::read_dir(&packages) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.ends_with(".nupkg") && !name.eq_ignore_ascii_case(&package_name) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Installs into a folder that holds a developer build or leftover files: moves it aside, installs into the empty folder, then moves the user's folders back.
+fn install_over_other_files(
+    setup: &TemporarySetup,
+    install_root: &Path,
+    original_args: &[OsString],
+    explicitly_silent: bool,
+    log: &SetupLog,
+) -> Result<(), SetupFailure> {
+    stop_programs_running_from(install_root, log);
+    let aside = aside_path(install_root);
+    rename_with_retries(install_root, &aside).map_err(|error| {
+        log.line(&format!(
+            "Moving {} aside failed: {error}",
+            install_root.display()
+        ));
+        files_in_use_failure(INSTALL_FAILED_TITLE, install_root, log)
+    })?;
+    log.line(&format!("Moved the earlier files to {}", aside.display()));
+
+    // Silent so Setup does not start Ghostex before the user's folders are back.
+    if let Err(error) = run_setup(setup, original_args, true, log) {
+        let _ = remove_dir_all_with_retries(install_root);
+        if rename_with_retries(&aside, install_root).is_err() {
+            log.line(&format!(
+                "Putting the earlier files back failed; they are in {}",
+                aside.display()
+            ));
+            return Err(SetupFailure::install(format!(
+                "Setup stopped before it finished, and your earlier Ghostex files are in {}. Move that folder back to {} or run Setup again; the details are in {}.",
+                aside.display(),
+                install_root.display(),
+                log.path.display()
+            )));
+        }
+        return Err(error.into_failure(INSTALL_FAILED_TITLE, install_root, log));
     }
 
-    if automatically_silent {
-        let launcher = install_root.join(INSTALLED_LAUNCHER_NAME);
-        if !launcher.is_file() {
-            return Err(format!(
-                "The installation completed, but the Ghostex launcher is missing at {}.",
-                launcher.display()
+    let mut kept_aside = Vec::new();
+    if let Ok(entries) = fs::read_dir(&aside) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let owned_by_velopack = VELOPACK_OWNED_ENTRIES
+                .iter()
+                .any(|owned| name.to_string_lossy().eq_ignore_ascii_case(owned));
+            if owned_by_velopack {
+                continue;
+            }
+            let destination = install_root.join(&name);
+            if destination.exists() || rename_with_retries(&entry.path(), &destination).is_err() {
+                kept_aside.push(name);
+            }
+        }
+    }
+    if kept_aside.is_empty() {
+        if let Err(error) = remove_dir_all_with_retries(&aside) {
+            log.line(&format!(
+                "The earlier app files in {} could not be deleted: {error}",
+                aside.display()
             ));
         }
-        let restart_args = executable_args(&original_args);
-        Command::new(&launcher)
-            .args(restart_args)
-            .current_dir(&install_root)
-            .spawn()
-            .map_err(|error| format!("Ghostex was installed but could not be started: {error}"))?;
+    } else {
+        log.line(&format!(
+            "Kept {:?} in {} because the new install already has them",
+            kept_aside,
+            aside.display()
+        ));
     }
 
+    if !explicitly_silent {
+        let launcher = install_root.join(INSTALLED_LAUNCHER_NAME);
+        Command::new(&launcher)
+            .args(executable_args(original_args))
+            .current_dir(install_root)
+            .spawn()
+            .map_err(|error| {
+                SetupFailure::install(format!(
+                    "Ghostex was installed but did not start: {error}. Open it from the Start menu."
+                ))
+            })?;
+    }
     Ok(())
+}
+
+/// How Setup.exe or Update.exe failed, read back from their log lines.
+enum ChildFailure {
+    NotStarted(io::Error),
+    Exited { error_line: Option<String> },
+}
+
+impl ChildFailure {
+    fn into_failure(
+        self,
+        title: &'static str,
+        install_root: &Path,
+        log: &SetupLog,
+    ) -> SetupFailure {
+        let error_line = match self {
+            Self::NotStarted(error) => {
+                return SetupFailure {
+                    title,
+                    body: format!(
+                        "Windows did not start the installer: {error}. Run Setup again, or restart Windows first."
+                    ),
+                };
+            }
+            Self::Exited { error_line } => error_line.unwrap_or_default(),
+        };
+        if is_files_in_use_error(&error_line) {
+            return files_in_use_failure(title, install_root, log);
+        }
+        if error_line.contains("disk space") {
+            return SetupFailure {
+                title,
+                body: format!(
+                    "There is not enough free disk space. Free up some space, then run Setup again (details in {}).",
+                    log.path.display()
+                ),
+            };
+        }
+        SetupFailure {
+            title,
+            body: format!(
+                "Setup stopped before it finished. Run it again; the details are in {}.",
+                log.path.display()
+            ),
+        }
+    }
+}
+
+/// Velopack's messages when a running program keeps it from moving or replacing the app's files.
+fn is_files_in_use_error(error_line: &str) -> bool {
+    [
+        "Failed to remove existing application directory",
+        "Failed to stop application",
+        "one or more running processes prevented it",
+    ]
+    .iter()
+    .any(|message| error_line.contains(message))
+}
+
+fn files_in_use_failure(title: &'static str, install_root: &Path, log: &SetupLog) -> SetupFailure {
+    SetupFailure {
+        title,
+        body: format!(
+            "Another program is using files in {}. Close it or restart Windows, then run Setup again (details in {}).",
+            install_root.display(),
+            log.path.display()
+        ),
+    }
+}
+
+fn run_child(log_name: &str, command: &mut Command, log: &SetupLog) -> Result<(), ChildFailure> {
+    let mut child = command.spawn().map_err(ChildFailure::NotStarted)?;
+    let pid = child.id();
+    let status = child.wait().map_err(ChildFailure::NotStarted)?;
+    if status.success() {
+        log.line(&format!("{log_name} ({pid}) finished"));
+        return Ok(());
+    }
+    log.line(&format!("{log_name} ({pid}) exited with {status}"));
+    Err(ChildFailure::Exited {
+        error_line: log.last_error_line(log_name, pid),
+    })
+}
+
+/// The log Setup.exe and Update.exe append to (`--log`), plus a few lines of this launcher's own.
+struct SetupLog {
+    path: PathBuf,
+    requested_by_user: bool,
+}
+
+impl SetupLog {
+    fn new(arguments: &[OsString]) -> Self {
+        if let Some(path) = requested_log_path(arguments) {
+            return Self {
+                path,
+                requested_by_user: true,
+            };
+        }
+        // Beside the component store in `GhostexData`, which no install or update replaces.
+        let directory = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir)
+            .join("GhostexData")
+            .join("Logs");
+        let _ = fs::create_dir_all(&directory);
+        Self {
+            path: directory.join("setup.log"),
+            requested_by_user: false,
+        }
+    }
+
+    fn line(&self, message: &str) {
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
+            let _ = writeln!(
+                file,
+                "[ghostex-setup:{}] [INFO] {message}",
+                std::process::id()
+            );
+        }
+    }
+
+    /// The last `[ERROR]` line the child with this pid wrote (Velopack prefixes every line with `[setup:<pid>]` or `[update:<pid>]`).
+    fn last_error_line(&self, log_name: &str, pid: u32) -> Option<String> {
+        let contents = fs::read(&self.path).ok()?;
+        let contents = String::from_utf8_lossy(&contents);
+        let prefix = format!("[{log_name}:{pid}]");
+        let mut last = None;
+        let mut in_error = false;
+        for line in contents.lines() {
+            if line.starts_with('[') {
+                in_error = line.starts_with(&prefix) && line.contains("[ERROR]");
+                if in_error {
+                    last = Some(line.to_string());
+                }
+            } else if in_error && let Some(error) = last.as_mut() {
+                // Velopack's messages can span lines.
+                error.push(' ');
+                error.push_str(line.trim());
+            }
+        }
+        last
+    }
+}
+
+fn requested_log_path(arguments: &[OsString]) -> Option<PathBuf> {
+    let mut index = 0;
+    while index < arguments.len() {
+        let argument = &arguments[index];
+        if argument == OsStr::new("--") {
+            break;
+        }
+        if argument == OsStr::new("--log") || argument == OsStr::new("-l") {
+            return arguments
+                .get(index + 1)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from);
+        }
+        if let Some(path) = argument
+            .to_str()
+            .and_then(|argument| argument.strip_prefix("--log="))
+            .filter(|path| !path.is_empty())
+        {
+            return Some(PathBuf::from(path));
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Copies the update package Velopack embeds in its Setup.exe (the bytes its bundle header points at) to `destination`.
+fn copy_velopack_package(setup: &Path, destination: &Path) -> io::Result<()> {
+    let mut source = File::open(setup)?;
+    let total_len = source.metadata()?.len();
+    let search_len = total_len.min(VELOPACK_HEADER_SEARCH_LEN) as usize;
+    let mut head = vec![0_u8; search_len];
+    source.read_exact(&mut head)?;
+    let signature = head
+        .windows(VELOPACK_BUNDLE_SIGNATURE.len())
+        .position(|window| window == VELOPACK_BUNDLE_SIGNATURE)
+        .filter(|position| *position >= 16)
+        .ok_or_else(|| io::Error::other("the installer has no update package"))?;
+    let header = signature - 16;
+    let offset = u64::from_le_bytes(head[header..header + 8].try_into().unwrap());
+    let length = u64::from_le_bytes(head[header + 8..header + 16].try_into().unwrap());
+    drop(head);
+    if length == 0 || offset.checked_add(length).is_none_or(|end| end > total_len) {
+        return Err(io::Error::other(
+            "the installer's update package is damaged",
+        ));
+    }
+    source.seek(SeekFrom::Start(offset))?;
+    let partial = destination.with_extension("nupkg.partial");
+    let result = (|| {
+        let mut output = File::create(&partial)?;
+        let copied = io::copy(&mut (&mut source).take(length), &mut output)?;
+        if copied != length {
+            return Err(io::Error::other(
+                "the installer's update package is incomplete",
+            ));
+        }
+        output.flush()?;
+        drop(output);
+        fs::rename(&partial, destination)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    result
+}
+
+fn aside_path(install_root: &Path) -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default();
+    let mut name = install_root
+        .file_name()
+        .map(OsString::from)
+        .unwrap_or_else(|| OsString::from(INSTALL_ROOT_NAME));
+    name.push(format!(".before-setup-{stamp}"));
+    install_root.with_file_name(name)
+}
+
+/// Retries for about five seconds: a program that was just stopped releases its files a moment later.
+fn rename_with_retries(from: &Path, to: &Path) -> io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if attempt >= 20 => return Err(error),
+            Err(_) => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+    }
+}
+
+fn remove_dir_all_with_retries(directory: &Path) -> io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match fs::remove_dir_all(directory) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if attempt >= 8 => return Err(error),
+            Err(_) => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+    }
+}
+
+/// Stops every program started from the install folder (the app, gxserver, wmx and their helpers), as Velopack's Setup and Update.exe do before they replace it.
+#[cfg(target_os = "windows")]
+fn stop_programs_running_from(install_root: &Path, log: &SetupLog) {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+    let Ok(mut system) = System::new() else {
+        return;
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    let root = comparable_path(install_root);
+    let own_pid = std::process::id();
+    for (pid, process) in system.processes() {
+        if pid.as_u32() == own_pid {
+            continue;
+        }
+        let Some(executable) = process.exe() else {
+            continue;
+        };
+        let executable = comparable_path(executable);
+        if executable.starts_with(&root) && executable[root.len()..].starts_with('\\') {
+            let stopped = process.kill();
+            log.line(&format!(
+                "Stopping {executable} ({pid}): {}",
+                if stopped { "stopped" } else { "failed" }
+            ));
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn stop_programs_running_from(_install_root: &Path, _log: &SetupLog) {}
+
+/// A lowercase path without the `\\?\` prefix or a trailing separator, for prefix checks.
+#[cfg(target_os = "windows")]
+fn comparable_path(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('/', "\\");
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    path.trim_end_matches('\\').to_lowercase()
 }
 
 fn requested_install_root(arguments: &[OsString]) -> Result<PathBuf, String> {
@@ -117,39 +619,6 @@ fn directory_has_entries(directory: &Path) -> bool {
         .ok()
         .and_then(|mut entries| entries.next())
         .is_some()
-}
-
-fn installer_is_not_older_than_installed(install_root: &Path) -> bool {
-    let manifest = match fs::read_to_string(install_root.join("current/sq.version")) {
-        Ok(manifest) => manifest,
-        Err(_) => return true,
-    };
-    let Some(version_start) = manifest.find("<version>") else {
-        return true;
-    };
-    let version_start = version_start + "<version>".len();
-    let Some(version_end) = manifest[version_start..].find("</version>") else {
-        return true;
-    };
-    let installed_version = &manifest[version_start..version_start + version_end];
-    match (
-        numeric_version(INSTALLER_VERSION),
-        numeric_version(installed_version),
-    ) {
-        (Some(installer), Some(installed)) => installer >= installed,
-        _ => true,
-    }
-}
-
-fn numeric_version(version: &str) -> Option<[u64; 4]> {
-    let mut parsed = [0_u64; 4];
-    let version = version.split_once('-').map_or(version, |(core, _)| core);
-    let mut found_component = false;
-    for (index, component) in version.split('.').take(4).enumerate() {
-        parsed[index] = component.parse().ok()?;
-        found_component = true;
-    }
-    found_component.then_some(parsed)
 }
 
 fn executable_args(arguments: &[OsString]) -> &[OsString] {

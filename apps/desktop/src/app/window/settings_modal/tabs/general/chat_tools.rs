@@ -9,7 +9,6 @@ use super::super::super::fields::{
 };
 use super::super::super::page::PageBlock;
 use super::super::super::store::SettingsStore;
-use super::super::orchestrator_playbook::{playbook_control, playbook_overrides};
 use super::{GeneralCx, GeneralTab, save};
 use gpui::{AnyElement, App, Context, Entity, IntoElement as _, SharedString, Window};
 use serde_json::{Map, json};
@@ -192,8 +191,6 @@ fn chat_section(
             cx,
         ));
     }
-    // CDXC:SessionChat 2026-11-11 SEE-ALSO: Quiet View's user decision is in packages/gx-chat-core/src/transcript/quiet_view.rs.
-    rows.extend(page.toggle(g, s, "chatQuietViewCoordinators", "Coordinators open in Quiet View", "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.", false, cx));
     rows.extend(page.toggle(g, s, "chatQuietViewChats", "Other chats open in Quiet View", "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.", false, cx));
     rows.extend(page.toggle(g, s, "chatQuietViewExpandLast", "Expand the last turn in Quiet View", "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.", false, cx));
     // CDXC:Experience 2026-11-15 SEE-ALSO: Calm Quiet View and the chat box switches Settings > Experience sets (packages/settings-catalog/src/experience.rs has the user's decisions).
@@ -295,24 +292,6 @@ fn chat_section(
             cx,
         ));
     }
-    if g.visible(s, "coordinatorBoardView") {
-        let spec = g.spec(
-            "coordinatorBoardView",
-            "Coordinator board opens as",
-            "What the Board pill above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
-        );
-        rows.extend(page.segmented(
-            g,
-            s,
-            "coordinatorBoardView",
-            spec,
-            Some(reset_key::<GeneralTab>("coordinatorBoardView")),
-            g.options("COORDINATOR_BOARD_VIEW_OPTIONS"),
-            cx,
-        ));
-    }
-    rows.extend(page.toggle(g, s, "orchestratorAllEfforts", "Every effort level in coordinator pickers", "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.", false, cx));
-    rows.extend(orchestrator_playbook_row(page, g, s, cx));
     rows.extend(read_aloud_rows(page, g, s, window, cx));
     // No heading, here or in the Advanced fold: it would repeat the page title (CDXC:Settings
     // 2026-11-11 at fields/row.rs `settings_section`).
@@ -393,33 +372,6 @@ fn read_aloud_rows(
 /// Voice names carry their language ("Samantha · English (United States)"), so the field is wider
 /// than the usual select.
 const READ_ALOUD_VOICE_WIDTH: f32 = 280.0;
-
-/// The Coordinator playbook row: View playbook (Ghostex's playbook, the reply format, then the
-/// overrides) and Edit overrides (tabs/orchestrator_playbook.rs). They live in gxserver, not in the settings file.
-fn orchestrator_playbook_row(
-    page: &mut GeneralTab,
-    g: &GeneralCx,
-    section: &str,
-    cx: &mut Context<GeneralTab>,
-) -> Option<AnyElement> {
-    const KEY: &str = "orchestratorPlaybook";
-    if !g.visible(section, KEY) {
-        return None;
-    }
-    let known = playbook_overrides(page, cx);
-    let spec = RowSpec::new("Coordinator playbook").description(
-        "How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.",
-    );
-    let rpc_available = page.store.read(cx).request().gxserver_rpc_available;
-    let control = playbook_control(
-        &g.p,
-        "orchestrator-playbook",
-        known.as_ref(),
-        rpc_available,
-        cx,
-    );
-    Some(setting_row(&g.p, KEY, spec, None, control, cx))
-}
 
 /// The Grok Bot view's rows (claude_web/grok.rs), shown while the Grok Bot extension is on: the
 /// catalog hides a feature's `settingKeys` while the feature is off. They stayed here when the
@@ -588,11 +540,11 @@ fn editor_section(
         .map(|section| PageBlock::section("editor", section))
 }
 
-/// The "As before" choice of HTML, Markdown and images: shown only while an older per-kind choice
+/// The "As before" choice of Markdown and images: shown only while an older per-kind choice
 /// still decides (`documentFileOpenTarget` unsaved and one of the old keys not at its default).
 const DOCUMENT_FILE_OPEN_AS_BEFORE: &str = "asBefore";
 
-/// What the old Markdown, HTML and Images settings still choose, in words, or `None` when they
+/// What the old Markdown and Images settings still choose, in words, or `None` when they
 /// are all at their defaults (everything in Files).
 fn document_file_open_as_before(g: &GeneralCx) -> Option<String> {
     use ghostex_settings_catalog::file_opening::{
@@ -606,19 +558,16 @@ fn document_file_open_as_before(g: &GeneralCx) -> Option<String> {
         "system-app" => "the system app",
         _ => "Files",
     };
-    let (markdown, html, images) = (
+    // HTML has its own row since 2026-12-05 (`browserFileOpenTarget`), so only these two remain.
+    let (markdown, images) = (
         place(DocumentFileKind::Markdown),
-        place(DocumentFileKind::Html),
         place(DocumentFileKind::Image),
     );
-    if [markdown, html, images]
-        .iter()
-        .all(|place| *place == "Files")
-    {
+    if [markdown, images].iter().all(|place| *place == "Files") {
         return None;
     }
     Some(format!(
-        "As before: Markdown in {markdown}, HTML in {html}, images in {images}"
+        "As before: Markdown in {markdown}, images in {images}"
     ))
 }
 
@@ -666,12 +615,27 @@ fn file_opening_section(
             option.label = format!("{} (not installed)", option.label);
         }
     }
+    // HTML, SVG and PDF also offer Browser, first (CDXC:SessionChat 2026-12-05 in
+    // server/src/project_docs/browser_link.rs).
+    let mut browser_targets = targets.clone();
+    browser_targets.insert(
+        0,
+        SettingOption {
+            label: "Browser".to_string(),
+            value: "browser".to_string(),
+        },
+    );
     let mut rows: Vec<AnyElement> = Vec::new();
     for (key, label, subtitle) in [
         (
+            "browserFileOpenTarget",
+            "HTML, SVG and PDF",
+            ".html, .svg and .pdf files, opened from Quick Access, agent chat, the terminal or `ghostex open`. Browser opens them where Settings > Browser > Open links in says.",
+        ),
+        (
             "documentFileOpenTarget",
-            "HTML, Markdown and images",
-            ".html, .md and pictures such as .png, .jpg and .svg, opened from Quick Access, agent chat, the terminal or `ghostex open`. System App opens each in your computer's default app for its type.",
+            "Markdown and images",
+            ".md and pictures such as .png and .jpg, opened from Quick Access, agent chat, the terminal or `ghostex open`. System App opens each in your computer's default app for its type.",
         ),
         (
             "otherFileOpenTarget",
@@ -682,7 +646,11 @@ fn file_opening_section(
         if !g.visible(s, key) {
             continue;
         }
-        let mut options = targets.clone();
+        let mut options = if key == "browserFileOpenTarget" {
+            browser_targets.clone()
+        } else {
+            targets.clone()
+        };
         let as_before = (key == "documentFileOpenTarget")
             .then(|| document_file_open_as_before(g))
             .flatten();

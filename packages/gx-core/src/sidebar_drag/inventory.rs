@@ -18,8 +18,10 @@
 use crate::core::Core;
 use crate::keys::{parse_workspace_subgroup_id, MachineId, ProjectKey, SessionKey};
 use crate::sidebar_view::membership::project_members;
+use crate::sidebar_view::ordering::manual_session_cmp;
 use crate::sidebar_view::projects::build_project_meta;
-use crate::sidebar_view::SidebarInputs;
+use crate::sidebar_view::text::parse_iso_ms;
+use crate::sidebar_view::{ProjectSessionOrder, SidebarInputs};
 
 /// One row of a group's membership, with the two facts a move reads off it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +29,9 @@ pub(crate) struct MoveRow {
     pub(crate) sidebar_session_id: String,
     /// `sessionsById[id].isPinned`, which decides which of the two move rules applies.
     pub(crate) is_pinned: bool,
+    /// What Manual session order sorts a project's rows by (`sidebar_view::ordering::manual_session_cmp`).
+    sidebar_order: Option<i64>,
+    created_ms: i64,
 }
 
 /// A group the projection built, named the way `groupsById` names it.
@@ -144,11 +149,42 @@ fn project_membership(
         // since 2026-09-20 (they moved to the view panel's tab strip), and the two places their
         // absence could change an answer are refused by name in `session_move.rs` rather than
         // guessed at here.
-        rows: members
-            .session_ids
-            .iter()
-            .filter_map(|session_id| move_row(core, project, session_id))
-            .collect(),
+        rows: {
+            let mut rows: Vec<MoveRow> = members
+                .session_ids
+                .iter()
+                .filter_map(|session_id| move_row(core, project, session_id))
+                .collect();
+            // CDXC:Sidebar 2026-12-03 WHY:
+            // Under Manual session order the list is sorted by `sidebarOrder` (new sessions first),
+            // not in the daemon's order, and a drop writes this list back as the new order, so it
+            // must be sorted the same way or the first drop would reshuffle every other row. Pinned
+            // rows come first, in the Pinned section's own order (a missing order last), so the
+            // renumbering keeps the pinned sequence the user sees.
+            if inputs.settings.project_session_order == ProjectSessionOrder::Manual {
+                rows.sort_by(|left, right| {
+                    let pinned_order = |row: &MoveRow| row.sidebar_order.unwrap_or(i64::MAX);
+                    right.is_pinned.cmp(&left.is_pinned).then_with(|| {
+                        if left.is_pinned {
+                            return pinned_order(left).cmp(&pinned_order(right));
+                        }
+                        manual_session_cmp(
+                            (
+                                left.sidebar_order,
+                                left.created_ms,
+                                &left.sidebar_session_id,
+                            ),
+                            (
+                                right.sidebar_order,
+                                right.created_ms,
+                                &right.sidebar_session_id,
+                            ),
+                        )
+                    })
+                });
+            }
+            rows
+        },
     })
 }
 
@@ -203,6 +239,11 @@ fn move_row(core: &Core, project: &ProjectKey, session_id: &str) -> Option<MoveR
             session_id: session_id.to_string(),
         }
         .to_sidebar_session_id(),
+        sidebar_order: row
+            .sidebar_order
+            .filter(|order| order.is_finite())
+            .map(|order| order.round() as i64),
+        created_ms: parse_iso_ms(&row.created_at).unwrap_or(0),
     })
 }
 

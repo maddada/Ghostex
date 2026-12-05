@@ -325,29 +325,64 @@ fn decorate_usage_warning(object: &mut Map<String, Value>, hide_account_emails: 
     };
     let (_, fixes) = blocked_reasons(&facts, &name);
     let coordinator = facts.get("coordinator").and_then(Value::as_bool) == Some(true);
-    let mut items: Vec<Value> = fixes
-        .iter()
-        .filter(|fix| fix.kind != "accountUse")
-        .map(fix_item)
-        .collect();
+    let entry_for = |fix: &AccountFix| {
+        facts
+            .get("blocked")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|entry| {
+                entry.get("accountId").and_then(Value::as_str) == Some(fix.account_id.as_str())
+            })
+            .cloned()
+    };
+    let unread = |fix: &AccountFix| {
+        fix.kind == "accountUse" && entry_for(fix).is_some_and(|entry| entry["why"] == "unread")
+    };
+    // CDXC:AgentProviders 2026-12-05 DECISION:
+    // User, of the warning on m7-arch (2026-12-03): it "didn't offer switching to those accounts
+    // that were signed in". A signed-in account Ghostex can't pick by itself comes first as
+    // "Switch to 70", the account panel's own switch (`accountUse`, which shows the Switching
+    // Claude account card). It switches the card's session, so it is offered only on the
+    // coordinator's own account. Narrowed 2026-12-05 after the card offered an account whose
+    // last reading was already out: skip accounts out on the model you actually use. gxserver
+    // names such an account `full` by that window (server/src/accounts/limit_wait.rs), so only
+    // an account with no last reading, or one whose last reading has room, is offered here; a
+    // window of another model (Fable for an Opus session) never takes the offer away.
+    let mut items: Vec<Value> = if coordinator {
+        fixes
+            .iter()
+            .filter(|fix| unread(fix))
+            .map(fix_item)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    items.extend(
+        fixes
+            .iter()
+            .filter(|fix| fix.kind != "accountUse")
+            .map(fix_item),
+    );
     items.push(menu_item(
         "openAccountsSettings",
         "Open Accounts settings",
         "openAccountsSettings",
         None,
     ));
-    for fix in fixes.iter().filter(|fix| fix.kind == "accountUse") {
+    for fix in fixes
+        .iter()
+        .filter(|fix| fix.kind == "accountUse" && !unread(fix))
+    {
         let mut item = fix_item(fix);
         if coordinator {
-            let account = facts
-                .get("blocked")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .find(|entry| {
-                    entry.get("accountId").and_then(Value::as_str) == Some(fix.account_id.as_str())
+            let account = entry_for(fix)
+                .and_then(|entry| {
+                    entry
+                        .get("account")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
                 })
-                .and_then(|entry| entry.get("account").and_then(Value::as_str))
                 .map(|account| name(account.trim()))
                 .unwrap_or_default();
             if !account.is_empty() {
@@ -732,7 +767,7 @@ fn blocked_reasons(
 ) -> (Vec<String>, Vec<AccountFix>) {
     let mut fixes = Vec::new();
     // (account, what is said of one account, of several): accounts with the same reason are
-    // named together ("#4 and #5 need to sign in again"), in the order they first appear.
+    // named together ("ST and 70 need to sign in again"), in the order they first appear.
     let mut said: Vec<(Vec<String>, String, String)> = Vec::new();
     for entry in wait
         .get("blocked")
@@ -769,6 +804,15 @@ fn blocked_reasons(
                 )
             }
             "manual" => ("is manual only".to_string(), "are manual only".to_string()),
+            // A signed-in automatic account whose usage can't be read right now
+            // (CDXC:AgentProviders 2026-12-03 in server/src/accounts/limit_wait.rs).
+            "unread" => {
+                fix("accountUse", format!("Switch to {account}"));
+                (
+                    "has no usage reading right now".to_string(),
+                    "have no usage reading right now".to_string(),
+                )
+            }
             "off" => {
                 fix("accountTurnOn", format!("Turn on {account}"));
                 (
@@ -813,7 +857,7 @@ fn blocked_reasons(
                 Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
                 None => String::new(),
             };
-            // "#1's 7d limit is full" has no space before its apostrophe.
+            // "ST's 7d limit is full" has no space before its apostrophe.
             if tail.starts_with('\u{2019}') {
                 format!("{names}{tail}")
             } else {
@@ -973,6 +1017,54 @@ mod tests {
         let detail = object["detail"].as_str().unwrap();
         assert!(detail.contains("at 4:30 PM"));
         assert!(!detail.contains("sharptabs.com@gmail.com"));
+    }
+
+    /// The early warning m7-arch showed on 2026-12-03, with the facts gxserver sends now: accounts
+    /// by their short names, and a signed-in account offered by name to switch to.
+    #[test]
+    fn usage_warning_menu_names_accounts_and_offers_the_switch() {
+        let labels = |facts: Value| {
+            let mut object = json!({
+                "kind": USAGE_WARNING_KIND,
+                "title": "Claude MS is at 96% of its week",
+                "usageWarning": facts,
+            })
+            .as_object()
+            .cloned()
+            .unwrap();
+            decorate(&mut object, false, NOW, DUBAI);
+            object["actionMenu"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["label"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let blocked = json!([
+            { "account": "70", "accountId": "claude-70", "why": "unread" },
+            { "account": "71", "accountId": "claude-71", "why": "off" },
+            { "account": "SP", "accountId": "claude-sp", "why": "manual", "room": true },
+        ]);
+        assert_eq!(
+            labels(json!({ "account": "MS", "coordinator": true, "blocked": blocked })),
+            [
+                "Switch to 70",
+                "Turn on 71",
+                "Open Accounts settings",
+                "Use SP for this coordinator",
+                "Not now"
+            ]
+        );
+        // On a thread's account the switch would move the coordinator, so it isn't offered.
+        assert_eq!(
+            labels(json!({ "account": "MS", "coordinator": false, "blocked": blocked })),
+            [
+                "Turn on 71",
+                "Open Accounts settings",
+                "Use SP for this session",
+                "Not now"
+            ]
+        );
     }
 
     #[test]

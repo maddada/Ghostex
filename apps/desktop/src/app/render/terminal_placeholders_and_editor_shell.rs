@@ -12,80 +12,74 @@ use gpui::ParentElement as _;
 use gpui::Styled as _;
 use gpui::div;
 use gpui::px;
-use gpui::rgb;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, NoticeColors, bind_press};
 use crate::*;
 
+/// The colours of a notice card in a workspace pane (a terminal or chat tab): the pane's own
+/// placeholder card fill and hairline, with its title and message inks.
+pub(crate) fn workspace_pane_notice_colors() -> NoticeColors {
+    NoticeColors::new(
+        chrome_uses_light_appearance(),
+        glass_card(chrome_color(0x11151b, 0xf5f6f8).into(), 1.0).into(),
+        chrome_ink().opacity(0.12),
+        workspace_terminal_placeholder_title_color().into(),
+        workspace_terminal_placeholder_message_color().into(),
+    )
+}
+
+/// A notice card centred in a whole pane, no wider than a card reads well.
+pub(crate) fn workspace_pane_notice(id: String, card: AnyElement) -> AnyElement {
+    v_flex()
+        .id(id)
+        .flex_1()
+        .size_full()
+        .min_w_0()
+        .min_h_0()
+        .p(px(16.0))
+        .items_center()
+        .justify_center()
+        .child(div().w_full().max_w(px(380.0)).child(card))
+        .into_any_element()
+}
+
 impl GhostexGpuiApp {
+    /// The tab's terminal is gone: its record went away while the tab stayed. There is nothing
+    /// left to restart, so the card offers closing the tab.
     pub(crate) fn render_terminal_missing_session_placeholder(
         &self,
+        pane_id: WorkspacePaneId,
         session_id: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         /*
         CDXC:Terminal 2026-06-24-07:38:
         Missing-session visible copy must describe the terminal surface state without exposing source records or private details. Keep this source-only for the parity pass because runtime checks are user-side and validation commands are deferred.
         */
-        v_flex()
-            .id(format!(
+        let card = NoticeCard::new(
+            format!("terminal-missing-{}", session_id.0),
+            "titlebar/terminal-2.svg",
+            "This terminal is gone",
+        )
+        .body("Ghostex can't find what this tab was showing. Close the tab and open the agent again from the sidebar.")
+        .action(NoticeAction::primary(
+            "Close the tab",
+            bind_press(cx, move |this: &mut Self, _window, cx| {
+                this.close_agents_tab_from_action(pane_id, session_id, cx);
+            }),
+        ))
+        .render(&workspace_pane_notice_colors());
+        workspace_pane_notice(
+            format!(
                 "ghostex-gpui-terminal-missing-session-placeholder-{}",
                 session_id.0
-            ))
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .w_full()
-            .items_center()
-            .justify_center()
-            .child(
-                v_flex()
-                    .max_w(px(WORKSPACE_STATE_PLACEHOLDER_MAX_WIDTH))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(rgb(0x7f8a99).opacity(0.22))
-                    .bg(glass_card(chrome_color(0x11151b, 0xf5f6f8).into(), 1.0))
-                    .px(px(28.0))
-                    .py(px(24.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.0))
-                            .bg(rgb(0x7f8a99).opacity(0.16))
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(chrome_color(0xd8dee8, 0x252525).opacity(0.92))
-                            .child("Missing"),
-                    )
-                    .child(
-                        div()
-                            .mt(px(14.0))
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(workspace_terminal_placeholder_title_color())
-                            .child("Terminal session unavailable"),
-                    )
-                    .child(
-                        div()
-                            .mt(px(7.0))
-                            .max_w(px(390.0))
-                            .text_size(px(12.5))
-                            .line_height(px(18.0))
-                            .text_color(workspace_terminal_placeholder_message_color())
-                            .child(
-                                "This selected tab has no available terminal session, so no terminal surface can be shown.",
-                            ),
-                    ),
-            )
-            .into_any_element()
+            ),
+            card,
+        )
     }
 
     pub(crate) fn render_terminal_state_placeholder(

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 /// settings, Claude's and Codex's included, which Ghostex no longer writes (CDXC:AgentHooks in
 /// server/src/agent_hooks/hook_free.rs); it now says which agents are followed from their own
 /// transcripts and where a helper goes for the rest.
-const INTEGRATION_LEAD: &str = "Ghostex follows most agents from their own transcripts, built in. A few, like Cursor Agent, need a small Ghostex helper in their own settings.";
+const INTEGRATION_LEAD: &str = "Ghostex follows most agents from their own transcripts, built in. A few, like Grok Build, need a small Ghostex helper in their own settings.";
 const INTEGRATION_TERMS: [(&str, &str); 4] = [
     (
         "Built in",
@@ -29,7 +29,7 @@ const INTEGRATION_TERMS: [(&str, &str); 4] = [
     ),
     (
         "Helper",
-        "A small Ghostex helper in the settings of agents like Cursor Agent.",
+        "A small Ghostex helper in the settings of agents like Grok Build.",
     ),
     (
         "What you get",
@@ -55,13 +55,17 @@ const COMPUTER_USE_TERMS: [(&str, &str); 3] = [
 const INTEGRATION_SESSIONS: [(&str, &str, &str); 3] = [
     ("claude", "claude", "refactor-auth"),
     ("codex", "codex", "port-tests"),
-    ("cursor", "cursor-agent", "css-tokens"),
+    ("grok", "grok", "css-tokens"),
 ];
 /// Shown until detection answers: how Ghostex follows the three agents most people have.
 const DEFAULT_FOLLOWING: [(&str, &str, Option<&str>); 3] = [
     ("claude", "Claude Code", None),
     ("codex", "Codex", None),
-    ("cursor", "Cursor Agent", Some("~/.cursor/hooks.json")),
+    (
+        "grok",
+        "Grok Build",
+        Some("~/.grok/hooks/ghostex-session.json"),
+    ),
 ];
 const CURSOR_PATH: [(f32, f32); 6] = [
     (500.0, 230.0),
@@ -176,10 +180,9 @@ impl GpuiOnboardingWindow {
                     .border_1()
                     .border_dashed()
                     .border_color(white(0.14))
-                    .child(
-                        sans(s, 11.5, 400.0, hex(0x7c8598))
-                            .child("No alerts: you only find out when you look."),
-                    )
+                    .child(sans(s, 11.5, 400.0, hex(0x7c8598)).child(ghostex_i18n::tr(
+                        "No alerts: you only find out when you look.",
+                    )))
                     .into_any_element()
             } else if frame == 1 || frame == 2 {
                 let started = cycle.frame_at(1, 1300).max(mounted);
@@ -205,8 +208,13 @@ impl GpuiOnboardingWindow {
                     .child(agent_logo(s, &self.catalog, "codex", 14.0))
                     .child(
                         sans(s, 10.5, 400.0, hex(0xc9d0dc))
-                            .child(sans(s, 11.5, 700.0, gpui::white()).child("Codex needs you"))
-                            .child("Keep the global fixtures, or inline them?"),
+                            .child(
+                                sans(s, 11.5, 700.0, gpui::white())
+                                    .child(ghostex_i18n::tr("Codex needs you")),
+                            )
+                            .child(ghostex_i18n::tr(
+                                "Keep the global fixtures, or inline them?",
+                            )),
                     )
                     .into_any_element()
             } else {
@@ -357,7 +365,7 @@ impl GpuiOnboardingWindow {
                             .child(format!("Helper in {file}"))
                             .into_any_element(),
                         None => sans(s, 12.0, 500.0, hex(0x8fabff))
-                            .child("Built in")
+                            .child(ghostex_i18n::tr("Built in"))
                             .into_any_element(),
                     })
             }));
@@ -514,7 +522,7 @@ impl GpuiOnboardingWindow {
                     .text_size(s.px(12.0))
                     .text_color(hex(0xc9d0dc))
                     .child(lights(s, true))
-                    .child("Calendar"),
+                    .child(ghostex_i18n::tr("Calendar")),
             )
             .child(small_label(20.0, 48.0, "Title"))
             .child(
@@ -522,7 +530,7 @@ impl GpuiOnboardingWindow {
                     .when_some(typed, |this, typed| this.child(typed)),
             )
             .child(small_label(20.0, 112.0, "When"))
-            .child(field(128.0, false).child("Friday · 15:00"))
+            .child(field(128.0, false).child(ghostex_i18n::tr("Friday · 15:00")))
             .child(
                 div()
                     .absolute()
@@ -542,7 +550,7 @@ impl GpuiOnboardingWindow {
                     .font_weight(FontWeight(500.0))
                     .text_size(s.px(13.0))
                     .text_color(hex(0xeef1f7))
-                    .child("Save"),
+                    .child(ghostex_i18n::tr("Save")),
             )
             .child(
                 div()
@@ -668,7 +676,7 @@ impl GpuiOnboardingWindow {
                         sans(s, 12.0, 400.0, hex(0x8fabff))
                             .ml_auto()
                             .whitespace_nowrap()
-                            .child("Open"),
+                            .child(ghostex_i18n::tr("Open")),
                     )
                 });
             match open.filter(|_| active) {

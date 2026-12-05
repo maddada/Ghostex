@@ -221,7 +221,11 @@ impl GpuiCrashReportModalWindow {
             .on_bound_press(bind_press(cx, |this: &mut Self, _window, cx| {
                 this.toggle_expanded(cx)
             }))
-            .child(div().text_size(px(13.0)).child("What's sent"))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .child(ghostex_i18n::tr("What's sent")),
+            )
             .child(
                 div()
                     .text_size(px(12.0))

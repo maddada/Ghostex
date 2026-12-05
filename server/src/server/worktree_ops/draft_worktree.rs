@@ -402,6 +402,13 @@ pub(crate) async fn draft_worktree(
     }
     if params.get("start").is_some_and(Value::is_object) {
         let request = DraftMoveRequest::read(params)?;
+        // Asked before the move starts in the background, so the refusal reaches the caller.
+        if request.mode == DraftWorktreeMode::NewWorktree {
+            let mut context_params = Map::new();
+            context_params.insert("projectId".to_string(), json!(request.project_id));
+            let context = resolve_project_worktree_operation_context(state, &context_params)?;
+            refuse_untrusted_project_file(&context, params)?;
+        }
         start_draft_move(state, request, from_user)?;
         return Ok(json!({ "move": move_value(&project_id, &session_id) }));
     }
@@ -991,7 +998,7 @@ async fn start_moved_session(
     let project = worktree_project.clone();
     let draft = draft.clone();
     let text = request.text.clone();
-    let created = tokio::task::spawn_blocking(move || {
+    let (project_id, session_id, model_queued) = tokio::task::spawn_blocking(move || {
         create_and_start_moved_session(&blocking_state, &project, &draft, &text)
     })
     .await
@@ -999,7 +1006,45 @@ async fn start_moved_session(
         code: "internalError",
         message: format!("Worktree session task failed: {error}"),
     })??;
-    let (project_id, session_id) = created.clone();
+    if model_queued {
+        // The first message and its images must follow the startup model through the same queue.
+        let params = Map::from_iter([
+            ("projectId".into(), json!(project_id)),
+            ("sessionId".into(), json!(session_id)),
+            ("text".into(), json!(request.text)),
+            ("imagePaths".into(), json!(request.image_paths)),
+            ("startupSend".into(), json!(true)),
+        ]);
+        if from_user {
+            crate::session_chat_send::sender_mark::note_user_send(
+                &state.paths,
+                &project_id,
+                &session_id,
+                &request.text,
+            );
+        }
+        match crate::session_chat_queue::handle_session_chat_queue_endpoint(
+            &state.paths,
+            state.metadata.server_id.as_str(),
+            "/api/queueSessionChatPrompt",
+            &params,
+        ) {
+            Ok(_) => crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                state,
+                &project_id,
+                &session_id,
+            ),
+            Err(error) => log_worktree_session_failure(
+                state,
+                "draftWorktreeFirstMessageFailed",
+                &project_id,
+                &session_id,
+                &error.message,
+            ),
+        }
+        return Ok((project_id, session_id));
+    }
+    let created = (project_id.clone(), session_id.clone());
     let (state, text, images) = (
         state.clone(),
         request.text.clone(),
@@ -1057,7 +1102,7 @@ fn create_and_start_moved_session(
     worktree_project: &Value,
     draft: &Value,
     text: &str,
-) -> std::result::Result<(String, String), ProjectWorktreeOperationError> {
+) -> std::result::Result<(String, String, bool), ProjectWorktreeOperationError> {
     let db = open_repository(state)?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let project_id = value_text(worktree_project, "projectId")?;
@@ -1083,9 +1128,10 @@ fn create_and_start_moved_session(
             Ok((
                 value_text(&session, "projectId")?,
                 value_text(&session, "sessionId")?,
+                session,
             ))
         });
-    let (project_id, session_id) = match identity {
+    let (project_id, session_id, session) = match identity {
         Ok(identity) => identity,
         Err(error) => {
             remove_created_worktree_session_row(&repository, &created);
@@ -1118,8 +1164,10 @@ fn create_and_start_moved_session(
         let _ = repository.remove_session(&lifecycle);
         return Err(worktree_session_zmx_error(error).into());
     }
+    let model_queued =
+        crate::session_chat_opencode::queue_start_model(&db, worktree_project, &session);
     let _ = schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id);
-    Ok((project_id, session_id))
+    Ok((project_id, session_id, model_queued))
 }
 
 /// Takes back what a failed move made: the project it registered, then the checkout and the

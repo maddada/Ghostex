@@ -201,6 +201,9 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        // Files from Finder dropped on a card or slim row open the chat with them attached
+        // (native_sidebar/file_drop.rs).
+        let row = self.sidebar_file_drop_target(row, &card.session, false, appearance.scale, cx);
         let session_id = card.session.session_id.clone();
         let stop_id = session_id.clone();
         /*

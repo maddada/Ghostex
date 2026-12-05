@@ -82,6 +82,8 @@ pub(crate) mod git;
 mod host;
 mod hud;
 mod indicators;
+/// The current Language's file and its download (CDXC:Languages 2026-12-03).
+pub(crate) mod language_files;
 mod layout_persist;
 mod live_snapshot;
 mod local_delayed_sends;
@@ -168,7 +170,8 @@ mod workspaces;
 /// same connection pool rather than opening a second one: there is one client-storage database and
 /// one busy timeout, and a second pool would deadlock against this one.
 pub(crate) use records_storage::{
-    RecordRead, RecordStore, read_record_raw, remove_record, scan_record_raw, write_record,
+    RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, scan_record_raw,
+    write_record,
 };
 pub(crate) use sidebar_ui_storage::{
     read_preference_value, with_read_connection, with_write_connection, write_client_document_value,

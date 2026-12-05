@@ -255,7 +255,7 @@ impl ThemeTab {
             .line_height(px(19.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(hsla(p.foreground))
-            .child("Submit to Community themes");
+            .child(ghostex_i18n::tr("Submit to Community themes"));
         let panel = v_flex()
             .w_full()
             .gap(px(12.0))
@@ -380,7 +380,9 @@ impl ThemeTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.foreground))
-                    .child("I made this theme or may share it, and its artwork too.")
+                    .child(ghostex_i18n::tr(
+                        "I made this theme or may share it, and its artwork too.",
+                    ))
                     .into_any_element(),
             ),
             8.0,
@@ -515,7 +517,7 @@ impl ThemeTab {
                     .text_size(px(13.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.foreground))
-                    .child("The issue is open in your browser."),
+                    .child(ghostex_i18n::tr("The issue is open in your browser.")),
             )
             .child(line(if sent.picture_copied {
                 "Paste your screenshot into the Screenshot box, then press Create."

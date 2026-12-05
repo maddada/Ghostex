@@ -215,6 +215,27 @@ pub fn classify_thread_session(
     ThreadState::Finished
 }
 
+/// True when a running thread waits only because its hooks left it in attention: no turn-complete
+/// or manual-unread source, no stored card, no question, no screen reading and no usage limit.
+/// That is the "waiting for someone to look at its screen" fallback (`waiting_report_prompt` in
+/// server/src/server/coordinator_runtime.rs), which `thread_needs_user_approval` counts as an
+/// approval.
+pub fn waits_only_on_bare_attention(session: &Value) -> bool {
+    effective_lifecycle_state(session) == "running"
+        && presentation_activity(session, &crate::presentation::now_iso()) == "attention"
+        && !matches!(
+            attention_source(session).as_deref(),
+            Some(
+                TURN_COMPLETE_ATTENTION_SOURCE
+                    | crate::session_status::MANUAL_UNREAD_ATTENTION_SOURCE
+            )
+        )
+        && recorded_screen_wait(session).is_none()
+        && thread_prompt(session).is_none()
+        && !crate::session_approval::session_has_question(session)
+        && session_usage_limit_info(session, None, false).is_none()
+}
+
 fn session_has_seen_working(session: &Value) -> bool {
     session
         .pointer("/runtimeSettings/agentActivity/hasSeenWorking")
@@ -623,9 +644,8 @@ pub struct ThreadScreenWait {
     notice_resets_at: Option<String>,
     /// True when the usage-limit notice says it continues automatically at reset.
     notice_auto_recover: bool,
-    /// The notice itself, as a chat frame carries it, for a permission prompt (OMP's approval that
-    /// the chat leaves to the terminal included) or a folder-trust question: the card its
-    /// coordinator's chat relays (relay.rs).
+    /// The notice itself, as a chat frame carries it: the card its coordinator's chat relays
+    /// (relay.rs `relay_card`), for every screen a thread waits on.
     notice: Option<Value>,
 }
 
@@ -774,8 +794,19 @@ impl ThreadScreenWait {
             notice.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
                 || (notice.kind == SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN && notice.blocks_input())
         };
+        // A dialog the chat reads off the screen ("Enter plan mode?") or a screen it can only pass
+        // keys to holds the agent until someone answers it, though it is not marked as blocking
+        // input: it waits on the user too, and its card is relayed (CDXC:Coordinators 2026-12-05
+        // in relay.rs).
+        let on_screen_question = |notice: &SessionChatTerminalNotice| {
+            notice.dialog.is_some() || notice.passes_keys_through()
+        };
         if let Some(notice) = notice.filter(|notice| {
-            (notice.blocks_input() || at_limit(notice) || is_sign_in(notice)) && !notice.auto_trust
+            (notice.blocks_input()
+                || at_limit(notice)
+                || is_sign_in(notice)
+                || on_screen_question(notice))
+                && !notice.auto_trust
         }) {
             let kind = notice_wait_kind(notice);
             // What the screen asks, with its hidden characters written out; an approval's detail
@@ -822,16 +853,16 @@ impl ThreadScreenWait {
                 // permission prompt (`is_screen_approval`, CDXC:SessionChat 2026-11-25 in
                 // session_chat_omp_blocking.rs); its relayed card carries the notice, whose card
                 // points to the terminal and offers no answers.
-                asks: notice.is_screen_approval(),
+                // A dialog read off the screen asks too, so a thread whose hooks still say
+                // working waits on it (`applicable_screen_wait`).
+                asks: notice.is_screen_approval() || on_screen_question(notice),
                 approval: notice.is_screen_approval(),
                 agent_gone: notice.kind == SESSION_CHAT_NOTICE_AGENT_EXITED,
                 at_limit: at_limit(notice),
                 short_summary: notice_short_summary(notice, kind),
                 notice_resets_at: notice_resets_at(notice),
                 notice_auto_recover: notice_auto_recover(notice),
-                notice: (notice.kind == SESSION_CHAT_NOTICE_TRUST_PROMPT
-                    || notice.is_screen_approval())
-                .then(|| notice.to_value()),
+                notice: Some(notice.to_value()),
             });
         }
         let prompt = prompt?;
@@ -874,12 +905,15 @@ fn screen_fix(notice: &SessionChatTerminalNotice, thread_ref: &str) -> Option<St
         "Ghostex moves a thread to another account itself; do not switch it on your own (only if the user asks: `ghostex accounts status`, then `ghostex agents switch-account {thread_ref} --account <number>`)"
     );
     if notice.missing_login() {
-        let slot = notice
+        // The user reads this as the coordinator repeats it: the account by its short name or
+        // email, never its slot number (CDXC:AgentProviders 2026-12-03 on
+        // `SavedAccount::display_name`).
+        let account = notice
             .missing_login_slot()
-            .map(|slot| format!(" {slot}"))
-            .unwrap_or_default();
+            .map(|slot| crate::session_chat_notice::claude_slot_card_name(&slot))
+            .unwrap_or_else(|| "the account".to_string());
         return Some(format!(
-            "{switch}. If no account works, ask the user to sign in to account{slot} (Settings > Accounts)."
+            "{switch}. If no account works, ask the user to sign in to {account} (Settings > Accounts)."
         ));
     }
     if notice.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT {

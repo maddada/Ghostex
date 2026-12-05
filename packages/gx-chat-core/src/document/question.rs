@@ -39,6 +39,9 @@ pub struct QuestionCard {
     /// (`questions::unreachable_retry`); the card says it is reconnecting.
     #[serde(default)]
     pub reconnecting: bool,
+    /// Autopilot's line at the bottom of the card, `{ text, leave }` (`extras/autopilot_card.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autopilot: Option<serde_json::Value>,
 }
 
 /// The card's primary button.

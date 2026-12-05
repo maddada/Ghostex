@@ -24,6 +24,31 @@ pub(crate) fn computer_icon_facts(_machine_id: &str) -> Option<ComputerIconFacts
     None
 }
 
+fn local_short_name() -> &'static std::sync::Mutex<Option<String>> {
+    static PICKED: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
+        std::sync::OnceLock::new();
+    PICKED.get_or_init(Default::default)
+}
+
+/// Keeps the short name picked for the serving computer, as its gxserver answered when the page
+/// connected (web_transport.rs).
+pub(crate) fn set_local_picked_short_name(short_name: Option<&str>) {
+    let short_name = short_name
+        .map(ghostex_gx_core::computer_short_names::clean_computer_short_name)
+        .filter(|short_name| !short_name.is_empty());
+    *local_short_name()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = short_name;
+}
+
+/// The short name picked for the serving computer, which its Ghostex AI and Autopilot rows read.
+pub(crate) fn local_picked_short_name() -> Option<String> {
+    local_short_name()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
 impl GhostexGpuiApp {
     pub(super) fn gx_store_computer_marks(
         &self,

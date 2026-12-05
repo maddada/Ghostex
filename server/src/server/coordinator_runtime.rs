@@ -658,8 +658,25 @@ fn tick(state: &AppState, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     let Ok(threads) = crate::coordinators::list_open_threads(&db) else {
         return TickOutput::default();
     };
-    refresh_thread_screen_waits(state, &repository, &threads);
+    // A thread here that a coordinator on another computer reads (coordinators/remote_relay.rs) is
+    // read the same way, so its card and wait are this computer's own reading.
+    let mut screen_keys: Vec<(String, String)> = threads
+        .iter()
+        .filter(|thread| !thread.is_resolved())
+        .map(|thread| (thread.project_id.clone(), thread.session_id.clone()))
+        .collect();
+    for key in crate::coordinators::watched_peer_threads() {
+        if !screen_keys.contains(&key) {
+            screen_keys.push(key);
+        }
+    }
+    refresh_thread_screen_waits(state, &repository, &screen_keys);
     crate::coordinators::load_audit(&state.paths);
+    // The relayed account cards list the saved logins from the registry as last read
+    // (accounts/store.rs `switchable`); a fresh gxserver reads it once before its first panels.
+    if !crate::accounts::store::loaded() {
+        let _ = crate::accounts::store::read(&db);
+    }
     super::side_chat_http::refresh_side_chats(state, &db, &repository);
     let Ok(mut memory) = memory.lock() else {
         return TickOutput::default();
@@ -1062,10 +1079,8 @@ fn supervise(
                 memory.not_working_since.remove(&key);
                 let (prompt_key, mut summary) = waiting_report_prompt(&session);
                 // A card the coordinator's chat relays is the user's to answer there
-                // (coordinators/relay.rs).
-                if coordinators::thread_needs_user_approval(&session)
-                    && coordinators::relay_card(&session).is_some()
-                {
+                // (coordinators/relay.rs), an approval or any other screen the thread waits on.
+                if coordinators::relay_card(&session).is_some() {
                     summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
                 }
                 (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(
@@ -2743,16 +2758,20 @@ pub(crate) fn republish_session_chat(state: &AppState, project_id: &str, session
 fn refresh_thread_screen_waits(
     state: &AppState,
     repository: &DomainRepository<'_>,
-    threads: &[ThreadRecord],
+    threads: &[(String, String)],
 ) {
     let generated_at = crate::presentation::now_iso();
     let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
+    // CDXC:Coordinators 2026-12-05 WHY: a thread a coordinator on another computer watches
+    // (remote_relay.rs) usually has nobody looking at it here, and only a look fills the screen
+    // reading its card is built from, so this pass reads its screen itself (the detector's own
+    // cache keeps that to one read every few seconds, and only while that computer asks).
+    let watched = coordinators::watched_peer_threads();
     let waits = threads
         .iter()
-        .filter(|thread| !thread.is_resolved())
-        .filter(|thread| {
+        .filter(|(project_id, session_id)| {
             let Some(session) = repository
-                .get_session(&thread.project_id, &thread.session_id)
+                .get_session(project_id, session_id)
                 .ok()
                 .flatten()
                 .filter(|session| effective_lifecycle_state(session) == "running")
@@ -2767,32 +2786,26 @@ fn refresh_thread_screen_waits(
             ) && crate::presentation::presentation_activity(&session, &generated_at)
                 == "working")
                 || agent.as_deref() == Some("antigravity")
+                || watched.contains(&(project_id.clone(), session_id.clone()))
             {
-                detector.detect_blocking(
-                    &thread.project_id,
-                    &thread.session_id,
-                    agent.as_deref(),
-                    false,
-                );
+                detector.detect_blocking(project_id, session_id, agent.as_deref(), false);
             }
             true
         })
-        .filter_map(|thread| {
+        .filter_map(|(project_id, session_id)| {
             let screen = crate::session_chat_options::cached_session_chat_screen_state(
-                state,
-                &thread.project_id,
-                &thread.session_id,
+                state, project_id, session_id,
             );
             coordinators::ThreadScreenWait::from_screen(
                 screen.notice.as_ref(),
                 screen.prompt.as_ref(),
                 &crate::ids::create_global_session_ref(
                     state.metadata.server_id.as_str(),
-                    &thread.project_id,
-                    &thread.session_id,
+                    project_id,
+                    session_id,
                 ),
             )
-            .map(|wait| (thread.key(), wait))
+            .map(|wait| ((project_id.clone(), session_id.clone()), wait))
         })
         .collect();
     coordinators::replace_thread_screen_waits(waits);

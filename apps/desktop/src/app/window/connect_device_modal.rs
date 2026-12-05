@@ -966,7 +966,7 @@ impl GpuiConnectDeviceWindow {
                             .line_height(px(21.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("Installing the Easy Connect helper"),
+                            .child(ghostex_i18n::tr("Installing the Easy Connect helper")),
                     ),
             )
             .child(
@@ -980,7 +980,7 @@ impl GpuiConnectDeviceWindow {
                     .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child("It keeps going if you close this window. The code appears here when it's done."),
+                    .child(ghostex_i18n::tr("It keeps going if you close this window. The code appears here when it's done.")),
             )
             .into_any_element()
     }
@@ -1014,7 +1014,7 @@ impl GpuiConnectDeviceWindow {
                             .line_height(px(21.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("Can't show the code yet"),
+                            .child(ghostex_i18n::tr("Can't show the code yet")),
                     ),
             )
             .child(self.muted(message).w_full())

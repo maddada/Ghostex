@@ -644,7 +644,7 @@ pub(crate) fn validate_session(
             Some(account.provider),
             &format!(
                 "{}, whose saved login changed or is unavailable. Refresh Accounts and reconnect it before resuming",
-                account_label(&account.selector, &account.name)
+                saved_account_label(account)
             ),
         )
     })
@@ -654,6 +654,16 @@ pub(crate) fn validate_session(
 /// masked while emails are hidden), `account 3` only when it has no name
 /// (`card_account_name`, CDXC:AgentProviders 2026-11-06).
 pub(crate) fn account_label(selector: &str, name: &str) -> String {
+    account_label_inner(selector, name)
+}
+
+/// `account ST`: a saved account by the name every account card uses, its short name or else
+/// its email (`SavedAccount::display_name`), never its slot number when either is known.
+pub(crate) fn saved_account_label(account: &SavedAccount) -> String {
+    account_label_inner(&account.selector, &account.display_name())
+}
+
+fn account_label_inner(selector: &str, name: &str) -> String {
     match (selector.trim(), name.trim()) {
         ("", "") => "an account".to_string(),
         (selector, "") => format!("account {selector}"),

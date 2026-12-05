@@ -25,14 +25,14 @@ pub(crate) fn modal_header(
             div()
                 .text_size(px(16.0))
                 .line_height(px(20.8))
-                .child(title.into()),
+                .child(tr_text(title)),
         )
         .children(description.map(|description| {
             div()
                 .text_size(px(13.0))
                 .line_height(px(20.15))
                 .text_color(hsla(p.muted))
-                .child(description.into())
+                .child(tr_text(description))
         }))
         .into_any_element()
 }
@@ -44,7 +44,7 @@ pub(crate) fn modal_section_title(p: &ModalPalette, text: impl Into<SharedString
         .line_height(px(17.14))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(tr_text(text))
 }
 
 /// 12px muted helper copy with the 1.45 line height the modals use for hints.
@@ -53,7 +53,7 @@ pub(crate) fn modal_hint(p: &ModalPalette, text: impl Into<SharedString>) -> Div
         .text_size(px(12.0))
         .line_height(px(17.4))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(tr_text(text))
 }
 
 /// `.export-transcript-error` and friends: 12px destructive copy, line-height 1.5.
@@ -62,7 +62,7 @@ pub(crate) fn modal_error(p: &ModalPalette, text: impl Into<SharedString>) -> An
         .text_size(px(12.0))
         .line_height(px(18.0))
         .text_color(hsla(p.destructive))
-        .child(text.into())
+        .child(tr_text(text))
         .into_any_element()
 }
 
@@ -113,14 +113,14 @@ pub(crate) fn modal_panel_row(
                         .text_size(px(13.0))
                         .line_height(px(18.57))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(label.into()),
+                        .child(tr_text(label)),
                 )
                 .children(description.map(|description| {
                     div()
                         .text_size(px(12.0))
                         .line_height(px(17.14))
                         .text_color(hsla(p.muted))
-                        .child(description.into())
+                        .child(tr_text(description))
                 })),
         )
         .child(control)
@@ -355,42 +355,6 @@ impl From<BoundPress> for RowToggle {
 
 impl<E: gpui::StatefulInteractiveElement + gpui::Styled> SwitchRowExt for E {}
 
-/// The app's vertical scrollbar, the look of the chat transcript's: gpui-component's own geometry
-/// (a 16px strip, a 6px thumb 4px in from the edge that grows to 8px on hover or drag, the theme's
-/// radius and colours) and shown only while its content scrolls or the pointer is on it. Add
-/// nothing that changes its geometry (`thickness`, a thumb inset) at a call site, or that bar
-/// stops looking like this one.
-///
-/// CDXC:AppModal 2026-10-14 DECISION:
-/// User: "give the scrollbar in Settings margin from the right and make it look just like the one we have in the chat view instead of what we have now." The modal scroll areas along a window's edge (`modal_edge_scrollbar`, the Settings rail) and the chat transcript (`transcript_scrollbar` in native_chat/scrollbar.rs) build their bar here, so they cannot drift apart.
-#[track_caller]
-pub(crate) fn app_vertical_scrollbar<H: gpui_component::scroll::ScrollbarHandle + Clone>(
-    handle: &H,
-) -> gpui_component::scroll::Scrollbar {
-    gpui_component::scroll::Scrollbar::vertical(handle)
-        .mode(gpui_component::scroll::ScrollbarMode::Scrolling)
-}
-
-/// The vertical scrollbar of a scroll area that runs along the modal window's right edge: mount it
-/// beside the scroll area (never inside it) and let that area reach the window's edge, keeping a
-/// text gutter of at least the bar's 16px strip as padding inside it. It is the chat transcript's
-/// bar (CDXC:AppModal 2026-10-14 on `app_vertical_scrollbar`, which supersedes the 2026-10-08
-/// decision that put the thumb 1px from the border), so its thumb sits 4px in from that border.
-#[track_caller]
-pub(crate) fn modal_edge_scrollbar<H: gpui_component::scroll::ScrollbarHandle + Clone>(
-    handle: &H,
-) -> gpui_component::scroll::Scrollbar {
-    app_vertical_scrollbar(handle)
-}
-
-/// A 1px gap from the window border, for an edge bar with its own thickness (the account usage
-/// popup's). Apply it after `.thickness()`, which resets the inset.
-pub(crate) fn with_modal_edge_gap(
-    scrollbar: gpui_component::scroll::Scrollbar,
-) -> gpui_component::scroll::Scrollbar {
-    scrollbar.styles(|styles| styles.thumb(|thumb| thumb.inset(px(1.0))))
-}
-
 /// A rotating loader icon for busy primary buttons.
 pub(crate) fn modal_spinner(color: Rgba) -> AnyElement {
     modal_icon(ICON_LOADER, 15.0, color)
@@ -433,7 +397,7 @@ pub(crate) fn modal_action_button<V: 'static>(
     modal_action_button_bound(
         p,
         id,
-        label.into(),
+        tr_text(label),
         leading,
         tone,
         disabled,

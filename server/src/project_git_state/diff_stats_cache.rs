@@ -22,6 +22,7 @@ where
 {
     static CACHE: Cache<Value> = new_cache();
     read_change_gated(
+        "projectDiffStats",
         &CACHE,
         projects,
         &count_untracked_when_clean.to_string(),
@@ -41,7 +42,7 @@ where
     Fut: Future<Output = Result<Option<Value>, TypedOperationError>>,
 {
     static CACHE: Cache<Option<Value>> = new_cache();
-    read_change_gated(&CACHE, projects, "", true, read).await
+    read_change_gated("projectGitState", &CACHE, projects, "", true, read).await
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -62,6 +63,7 @@ const fn new_cache<V>() -> Cache<V> {
 /// read every time.
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
 async fn read_change_gated<V, F, Fut>(
+    kind: &'static str,
     cache: &'static Cache<V>,
     projects: &[Value],
     key: &str,
@@ -69,19 +71,24 @@ async fn read_change_gated<V, F, Fut>(
     read: F,
 ) -> Result<V, TypedOperationError>
 where
-    V: Clone,
+    V: Clone + Send + 'static,
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<V, TypedOperationError>>,
 {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        use crate::platform::folder_watch::{ChangeGatedCache, GitFolders};
+        use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Look};
         let path = projects
             .first()
             .and_then(|project| project.get("path"))
             .and_then(Value::as_str);
         if let Some(path) = path {
-            let cache = cache.get_or_init(ChangeGatedCache::new);
+            let cache: &'static ChangeGatedCache<V> =
+                cache.get_or_init(|| ChangeGatedCache::named(kind));
+            let project_id = projects
+                .first()
+                .and_then(|project| project.get("projectId"))
+                .and_then(Value::as_str);
             let key = format!("{path}\n{key}");
             let folders = if shared_refs {
                 GitFolders::WithSharedRefs
@@ -98,9 +105,17 @@ where
                 Some(lock) => Some(lock.lock().await),
                 None => None,
             };
-            if let Some(answer) = cache.unchanged(&key, std::path::Path::new(path), folders) {
-                return Ok(answer);
-            }
+            // A read made while the watch was starting is not kept: the watch did not see the
+            // changes made before it started.
+            let ticket = match cache.look(&key, std::path::Path::new(path), folders) {
+                Look::Kept(answer) => return Ok(answer),
+                Look::Read(ticket) => Some(ticket),
+                Look::Start(claim) => start_watch(claim.for_project(project_id)).await,
+                Look::Starting => None,
+            };
+            let Some(ticket) = ticket else {
+                return capped(read).await;
+            };
             // A read whose git just timed out answers the requests that waited behind it for a
             // few seconds, instead of each running its own read that times out the same way.
             if let Some(failure) = recent_timeout(&key) {
@@ -108,7 +123,7 @@ where
             }
             let result = capped(read).await;
             match &result {
-                Ok(answer) => cache.remember(&key, answer.clone()),
+                Ok(answer) => cache.remember(&key, ticket, answer.clone()),
                 Err(error) if super::is_git_timeout(error) => note_timeout(&key, error),
                 Err(_) => {}
             }
@@ -163,6 +178,31 @@ where
         }
     }
     read.await
+}
+
+/// Starts the project's folder watch on a blocking thread and waits at most
+/// `MAX_WATCH_START_WAIT`: the ticket for a read that keeps its answer, or `None` when the watch
+/// was not started in time (it goes on there, holding the claim, and serves later reads).
+///
+/// CDXC:Git 2026-12-05 WHY:
+/// The first look at a project started its folder watch on gxserver's async threads, and a watch
+/// start waits on the disk and the system's file-event service. On a MacBook short on memory,
+/// gxserver stopped answering for 30 s and more about 45 s after a start, its stall watch naming
+/// two project Git reads that had run 73 s (past `MAX_GIT_READ_TIME`, which only times the git
+/// part): every chat and terminal open failed meanwhile. Off the async threads a slow start holds
+/// up only the read that claimed it, and only for `MAX_WATCH_START_WAIT`; that read and every read
+/// of the project while the start goes on run git without keeping their answers
+/// (`folder_watch::Look::Starting`), and no second start is begun.
+#[cfg(any(windows, target_os = "macos"))]
+async fn start_watch<V: Clone + Send + 'static>(
+    claim: crate::platform::folder_watch::WatchClaim<'static, V>,
+) -> Option<crate::platform::folder_watch::ReadTicket> {
+    let start = tokio::task::spawn_blocking(move || claim.start());
+    tokio::time::timeout(crate::platform::folder_watch::MAX_WATCH_START_WAIT, start)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
 }
 
 /// How long a read whose git timed out answers the next requests for the same project.

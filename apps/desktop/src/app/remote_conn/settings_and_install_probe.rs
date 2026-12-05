@@ -142,6 +142,17 @@ impl GhostexGpuiApp {
             }
         }
 
+        // A new Language redraws every window and the menu bar in it (CDXC:Languages 2026-12-03).
+        if previous_settings_object.get(ghostex_i18n::SETTING_KEY)
+            != write_result
+                .snapshot
+                .object()
+                .get(ghostex_i18n::SETTING_KEY)
+        {
+            cx.refresh_windows();
+            #[cfg(not(ghostex_web))]
+            crate::app::helpers::refresh_ghostex_gpui_main_menus(cx);
+        }
         let next_agent_settings = write_result.snapshot.gxserver_agent_settings();
         let ghostty_config_backed_setting_keys_changed =
             shared_settings::ghostty_terminal_config_backed_setting_keys_changed(
@@ -492,11 +503,7 @@ impl GhostexGpuiApp {
         remote_machine_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.app_modal_window.is_none()
-            && !self
-                .native_app_modal_kind()
-                .is_some_and(|kind| kind.is_settings_modal_entry())
-        {
+        if self.app_modal_window.is_none() && self.settings_window.is_none() {
             /*
             Nothing can render the answer while no app modal is open (the React
             host or the native Settings modal), so skip the SSH round trip instead

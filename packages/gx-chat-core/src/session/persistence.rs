@@ -265,16 +265,7 @@ fn write_record(
 fn text_units(snapshot: &FoldedSnapshot, limit: usize) -> usize {
     let mut units = 0usize;
     for message in &snapshot.rows {
-        units += utf16_units(message.id.as_bytes());
-        for block in &message.blocks {
-            units += match block {
-                ghostex_gx_protocol::chat::ChatBlock::Text { text } => utf16_units(text.as_bytes()),
-                ghostex_gx_protocol::chat::ChatBlock::ToolResult { output, .. } => {
-                    utf16_units(output.as_bytes())
-                }
-                _ => 0,
-            };
-        }
+        units += row_text_units(message);
         if units > limit {
             break;
         }
@@ -338,6 +329,7 @@ pub fn adopt(state: &mut ChatState, value: Option<&str>, context: &ChatContext) 
     // Hydration is not a fold of its own: `emitSnapshot()` does NOT call `schedulePersistence()`,
     // so the record the core has just read must not be rewritten with a fresh stamp.
     state.messages.persisted_revision = state.messages.authoritative_revision;
+    crate::extras::saved_copy::painted(state, context.now_ms);
 }
 
 /// `schedulePersistence()`: stamp the fold, then debounce the write.
@@ -367,10 +359,10 @@ pub fn flush_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let Some(snapshot) = state.messages.snapshot.as_ref() else {
         return Vec::new();
     };
-    // An oversized snapshot deletes the record (`None`), as `encode` does.
+    // An oversized snapshot keeps its newest rows, or deletes the record (`None`).
     let kept = kept_sends(state);
     state.messages.persisted_send_ids = kept.iter().map(|send| send.id.clone()).collect();
-    let value = write_record(
+    let (value, trimmed) = write_fitting_record(
         &state.messages.retained_key,
         // `Date.now()` is an integer, and the record is read back by JavaScript.
         state.messages.retained_saved_at_ms as i64,
@@ -379,8 +371,152 @@ pub fn flush_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         snapshot,
         state.messages.persisted_over_bound,
     );
-    state.messages.persisted_over_bound = value.is_none();
+    state.messages.persisted_over_bound = trimmed || value.is_none();
     vec![Effect::WriteRetainedSnapshot { value }]
+}
+
+/// The record for `snapshot`, or for its newest rows when the whole of it is over the bound, and
+/// whether it had to be cut. `over_last_time` skips straight to the cut.
+///
+/// CDXC:SessionChat 2026-12-05 DECISION: the user picked "Saved copy first" (Q569) for a chat that
+/// is slow to load: it opens on its saved copy at once. A chat over the record bound used to keep
+/// no copy at all, so the long chats that load slowest opened empty. Such a chat now keeps its
+/// newest rows that fit; the copy says there is more before them, from the first kept row's place
+/// in the transcript, so scrolling up reads the older rows from gxserver as for any page.
+fn write_fitting_record(
+    key: &str,
+    saved_at: i64,
+    requested_window: Option<u32>,
+    pending_sends: &[KeptSend],
+    snapshot: &FoldedSnapshot,
+    over_last_time: bool,
+) -> (Option<String>, bool) {
+    if !over_last_time {
+        if let Some(value) = write_record(
+            key,
+            saved_at,
+            requested_window,
+            pending_sends,
+            snapshot,
+            false,
+        ) {
+            return (Some(value), false);
+        }
+    }
+    // The rows' own text is most of a record; half the bound leaves room for the rest of each row.
+    let mut budget = PERSISTED_MAX_RECORD_BYTES / 4;
+    for _ in 0..3 {
+        let value = match newest_rows_within(snapshot, budget) {
+            Cut::Whole => {
+                let value = write_record(
+                    key,
+                    saved_at,
+                    requested_window,
+                    pending_sends,
+                    snapshot,
+                    true,
+                );
+                if value.is_some() {
+                    return (value, false);
+                }
+                None
+            }
+            Cut::Newest(newest) => write_record(
+                key,
+                saved_at,
+                requested_window,
+                pending_sends,
+                &newest,
+                false,
+            ),
+            Cut::None => return (None, true),
+        };
+        if value.is_some() {
+            return (value, true);
+        }
+        budget /= 2;
+    }
+    (None, true)
+}
+
+/// Which rows of a snapshot a saved copy keeps.
+enum Cut {
+    /// Every row's text fits.
+    Whole,
+    /// Only the newest rows, with the read cursor moved to the first of them.
+    Newest(FoldedSnapshot),
+    /// No cut keeps the cursor true.
+    None,
+}
+
+/// The newest rows of `snapshot` whose own text fits `budget` UTF-16 units, with the read cursor
+/// moved to the first of them; [`Cut::None`] when no cut keeps the cursor true (a row without a
+/// place in its transcript, places out of order, or a cut inside one transcript line) or nothing
+/// fits.
+fn newest_rows_within(snapshot: &FoldedSnapshot, budget: usize) -> Cut {
+    let rows = &snapshot.rows;
+    let mut units = 0usize;
+    let mut start = rows.len();
+    for (index, message) in rows.iter().enumerate().rev() {
+        units += row_text_units(message);
+        if units > budget {
+            break;
+        }
+        start = index;
+    }
+    // A line can hold several rows; a cut between two of them would lose the older ones, since the
+    // next page reads only what comes before the line.
+    while start > 0 && start < rows.len() && rows[start - 1].byte_offset == rows[start].byte_offset
+    {
+        start += 1;
+    }
+    if start == 0 {
+        return Cut::Whole;
+    }
+    if start >= rows.len() {
+        return Cut::None;
+    }
+    let kept = &rows[start..];
+    // The cursor reads lines of this transcript file before it. A window whose own cursor is past
+    // the row before the cut is not one file read in order (a forked chat's rows from the chat it
+    // came from carry another file's places, behind a cursor of another kind), so it keeps none.
+    let (Some(first), Some(before_cut)) = (kept[0].byte_offset, rows[start - 1].byte_offset) else {
+        return Cut::None;
+    };
+    if snapshot.result.before_offset > before_cut || before_cut >= first {
+        return Cut::None;
+    }
+    let mut previous = first;
+    for message in kept {
+        match message.byte_offset {
+            Some(offset) if offset >= previous => previous = offset,
+            _ => return Cut::None,
+        }
+    }
+    let mut result = snapshot.result.clone();
+    result.has_more = true;
+    result.has_more_exact = Some(true);
+    result.before_offset = first;
+    Cut::Newest(FoldedSnapshot {
+        result,
+        rows: kept.to_vec(),
+        extra: snapshot.extra.clone(),
+    })
+}
+
+/// One row's own text in UTF-16 units: its id, its text and its tool output.
+fn row_text_units(message: &crate::state::ChatRow) -> usize {
+    let mut units = utf16_units(message.id.as_bytes());
+    for block in &message.blocks {
+        units += match block {
+            ghostex_gx_protocol::chat::ChatBlock::Text { text } => utf16_units(text.as_bytes()),
+            ghostex_gx_protocol::chat::ChatBlock::ToolResult { output, .. } => {
+                utf16_units(output.as_bytes())
+            }
+            _ => 0,
+        };
+    }
+    units
 }
 
 /// Whether a stored record is still usable, which is the read-side half of the bound.
@@ -391,8 +527,8 @@ pub fn is_fresh(record: &StoredSnapshot, now_ms: f64) -> bool {
 /// Whether a record may be written at all.
 ///
 /// The TypeScript measures `JSON.stringify(snapshot).length * 2`, which is the UTF-16 byte size of
-/// the serialized value; an oversized snapshot is dropped rather than sliced, because slicing
-/// would leave an invalid pagination cursor behind.
+/// the serialized value. A flush cuts an oversized snapshot to its newest rows that fit, with the
+/// read cursor moved to the first of them, or keeps no record when no cut leaves a true cursor.
 ///
 /// CDXC:SessionChat 2026-11-08 WHY:
 /// The check serialized the whole snapshot to measure it, once a second while rows arrived. A chat scrolled far up holds tens of megabytes of rows, far over the bound, so every flush wrote out the whole transcript only to throw it away, which was a fifth of the chat worker's time per new row on a 19,000-row chat (the user's "gets slower with time until it becomes super slow"). The writer below counts as it goes and stops at the bound, so an oversized snapshot costs what the bound costs, and the answer is the same.

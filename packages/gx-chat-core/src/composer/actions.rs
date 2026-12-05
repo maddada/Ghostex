@@ -103,6 +103,8 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::EditDraft => edit_draft(state, action, context),
         ActionKind::SaveDraft => save_draft(state, action),
         ActionKind::RecallHistory => recall_history(state, action),
+        ActionKind::AcceptNextMessage => crate::composer::next_message::accept(state),
+        ActionKind::DismissNextMessage => crate::composer::next_message::dismiss(state),
         ActionKind::OpenComposerReference => open_reference(state, action),
         ActionKind::RefreshComposerChrome => refresh_chrome(state, action),
         ActionKind::Stash => stash(state, action),
@@ -521,6 +523,14 @@ pub fn selection_changed(state: &mut ChatState, text: &str, caret: usize) -> boo
     {
         composer.suggestions.dismissed.boost = false;
     }
+    if next
+        .as_ref()
+        .map(|trigger| trigger.kind != crate::composer::trigger::TriggerKind::PullRequest)
+        .unwrap_or(true)
+        || next_start != previous_start
+    {
+        composer.suggestions.dismissed.pull_request = false;
+    }
     let is_boost = |trigger: &crate::composer::trigger::ComposerTrigger| {
         trigger.kind == crate::composer::trigger::TriggerKind::Boost
     };
@@ -580,6 +590,7 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
             SuggestionKind::Session => state.composer.suggestions.dismissed.session = true,
             SuggestionKind::Message => state.composer.suggestions.dismissed.message = true,
             SuggestionKind::Boost => state.composer.suggestions.dismissed.boost = true,
+            SuggestionKind::PullRequest => state.composer.suggestions.dismissed.pull_request = true,
         }
         return Vec::new();
     }
@@ -794,6 +805,9 @@ pub(crate) fn apply_recall(state: &mut ChatState, up: bool) -> Vec<Effect> {
                     boost: trigger.as_ref().is_some_and(|trigger| {
                         trigger.kind == crate::composer::trigger::TriggerKind::Boost
                     }),
+                    pull_request: trigger.as_ref().is_some_and(|trigger| {
+                        trigger.kind == crate::composer::trigger::TriggerKind::PullRequest
+                    }),
                 };
             vec![Effect::SetComposerText {
                 content: draft,
@@ -813,8 +827,11 @@ fn open_reference(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     if let Some(item) = crate::extras::coordinator_board::board_item(href) {
         return crate::extras::coordinator_board::show_item(state, item);
     }
-    // What a Reply in chat box answers: a label, never a place to open.
-    if crate::questions::answer_pills::parse_href(href).is_some() {
+    // What a Reply in chat box answers, or a model picked in the `@` list: a label, never a
+    // place to open.
+    if crate::questions::answer_pills::parse_href(href).is_some()
+        || crate::composer::model_mentions::is_model_href(href)
+    {
         return Vec::new();
     }
     // A mention of another session switches to it, as its pill does in the transcript.

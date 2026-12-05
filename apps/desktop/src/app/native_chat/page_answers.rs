@@ -40,7 +40,7 @@ fn outside_answered_tile(p: &ChatAppearance) -> AnyElement {
     div()
         .flex_shrink_0()
         .size(px(size))
-        .rounded(px(8.0 * s))
+        .rounded(px(6.0 * s))
         .bg(green.opacity(if p.light { 0.14 } else { 0.18 }))
         .border_1()
         .border_color(green.opacity(0.32))
@@ -50,7 +50,7 @@ fn outside_answered_tile(p: &ChatAppearance) -> AnyElement {
         .child(
             svg()
                 .path("titlebar/user.svg")
-                .size(px(15.0 * s))
+                .size(px(SINGLE_LINE_CARD.glyph_size() * s))
                 .text_color(green),
         )
         .into_any_element()
