@@ -11,7 +11,10 @@ use std::{
 
 use axum::http::HeaderMap;
 
-use crate::platform::shell::{command_shell, shell_quote};
+use crate::platform::{
+    process::ProcessTree,
+    shell::{command_shell, shell_quote},
+};
 
 use super::{
     new_extension_token, request_bearer_token, tokens_equal, ExtensionBadge, ExtensionError,
@@ -412,7 +415,7 @@ fn monitor_process(
         .map(|url| format!("{}://{}", url.scheme(), url.authority()))
         .unwrap_or_default();
     let mut child = match spawn_child(&runtime.api_url, &spec) {
-        Ok(child) => child,
+        Ok(tree) => tree,
         Err(error) => {
             runtime.clear_runtime(
                 &id,
@@ -427,7 +430,7 @@ fn monitor_process(
             return;
         }
     };
-    let pid = child.id();
+    let pid = child.child().id();
     // Dropped on every return below, once the server is stopped or gone; before the reply to a
     // stop, so a gxserver that exits right after stopping its servers leaves no record behind.
     let record = runtime.records.track(&id, &generation, pid);
@@ -443,14 +446,14 @@ fn monitor_process(
     let deadline = Instant::now() + spec.timeout;
     loop {
         if let Ok(reply) = stop_rx.try_recv() {
-            terminate_process_group(&mut child);
+            child.end();
             runtime.clear_runtime(&id, ExtensionRuntimeStatus::stopped(), Some(&generation));
             drop(record);
             let _ = reply.send(());
             let _ = started_tx.send(());
             return;
         }
-        match child.try_wait() {
+        match child.child().try_wait() {
             Ok(Some(status)) => {
                 runtime.clear_runtime(
                     &id,
@@ -465,7 +468,7 @@ fn monitor_process(
                 return;
             }
             Err(error) => {
-                terminate_process_group(&mut child);
+                child.end();
                 runtime.clear_runtime(
                     &id,
                     failed_status(
@@ -484,7 +487,7 @@ fn monitor_process(
             break;
         }
         if Instant::now() >= deadline {
-            terminate_process_group(&mut child);
+            child.end();
             runtime.clear_runtime(
                 &id,
                 failed_status(
@@ -516,20 +519,20 @@ fn monitor_process(
     loop {
         match stop_rx.recv_timeout(READINESS_POLL_INTERVAL) {
             Ok(reply) => {
-                terminate_process_group(&mut child);
+                child.end();
                 runtime.clear_runtime(&id, ExtensionRuntimeStatus::stopped(), Some(&generation));
                 drop(record);
                 let _ = reply.send(());
                 return;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                terminate_process_group(&mut child);
+                child.end();
                 runtime.clear_runtime(&id, ExtensionRuntimeStatus::stopped(), Some(&generation));
                 return;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        match child.try_wait() {
+        match child.child().try_wait() {
             Ok(Some(status)) => {
                 runtime.clear_runtime(
                     &id,
@@ -543,7 +546,7 @@ fn monitor_process(
                 return;
             }
             Err(error) => {
-                terminate_process_group(&mut child);
+                child.end();
                 runtime.clear_runtime(
                     &id,
                     failed_status(
@@ -581,7 +584,7 @@ fn spawnless_server_url(id: &str, manifest: &ExtensionManifest, api_url: &str) -
         .map(|_| format!("{api_url}/ext/{id}/"))
 }
 
-fn spawn_child(api_url: &str, spec: &LaunchSpec) -> io::Result<Child> {
+fn spawn_child(api_url: &str, spec: &LaunchSpec) -> io::Result<ProcessTree> {
     if !spec.data_dir.as_os_str().is_empty() {
         std::fs::create_dir_all(&spec.data_dir)?;
     }
@@ -605,8 +608,8 @@ fn spawn_child(api_url: &str, spec: &LaunchSpec) -> io::Result<Child> {
         .env("GHOSTEX_API_URL", api_url)
         .env("GHOSTEX_EXTENSION_DATA_DIR", &spec.data_dir)
         .env("GHOSTEX_API_TOKEN", &spec.token);
-    configure_process_group(&mut command);
-    command.spawn()
+    // Its own process group on Unix; on Windows a job that ends with gxserver (process.rs).
+    ProcessTree::spawn_ending_with_server(&mut command)
 }
 
 fn allocate_loopback_port() -> ExtensionResult<u16> {
