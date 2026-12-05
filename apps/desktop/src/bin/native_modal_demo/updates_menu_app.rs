@@ -582,3 +582,23 @@ pub(crate) mod native_sidebar {
         }
     }
 }
+
+/// The notice cards' update button for an older computer (app/remote_conn/app_update.rs): the
+/// preview has no computers, so the button only checks for updates.
+pub(crate) mod remote_conn {
+    pub(crate) mod app_update {
+        use crate::app::window::native_modal_kit::{BoundPress, NoticeAction, NoticeCard};
+
+        pub(crate) fn with_remote_update_action(
+            card: NoticeCard,
+            _machine_id: &str,
+            name: &str,
+            press: impl Fn(&'static str) -> BoundPress,
+        ) -> NoticeCard {
+            card.action(NoticeAction::primary(
+                format!("Check {name} for updates"),
+                press("check"),
+            ))
+        }
+    }
+}

@@ -5,7 +5,7 @@
 //! server/src/managed_tools/desktop_control.rs: Macs only, and an install without its macOS grants
 //! says who must allow them). Skills install and uninstall through that gxserver; a skill the machine's platform can't run says so instead
 //! of offering an install.
-use super::super::super::super::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
+use super::super::super::super::native_modal_kit::{NoticeCard, bind_press};
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_section,
@@ -277,11 +277,7 @@ impl IntegrationsTab {
             let mut trycua_rows = self.managed_rows_for(p, &["trycua"], cx);
             let mut spaceo_rows = self.managed_rows_for(p, &["spaceo"], cx);
             // A gxserver from before these tools lists the others without them.
-            if trycua_rows.is_empty()
-                && spaceo_rows.is_empty()
-                && self.managed.has_tools()
-                && let Some(machine_id) = self.shown_machine.clone()
-            {
+            if trycua_rows.is_empty() && spaceo_rows.is_empty() && self.managed.has_tools() {
                 let card = NoticeCard::new(
                     "remote-desktop-control-old",
                     "titlebar/download.svg",
@@ -290,21 +286,32 @@ impl IntegrationsTab {
                 .body(format!(
                     "Its Ghostex is too old to install {} or SpaceO from here.",
                     trycua_name()
-                ))
-                .action(NoticeAction::primary(
-                    format!("Update {machine}"),
-                    bind_press(cx, move |page: &mut Self, _window, cx| {
-                        post_store_message(
-                            &page.store,
-                            json!({
-                                "type": "remoteAppUpdate",
-                                "op": "install",
-                                "remoteMachineId": machine_id,
-                            }),
-                            cx,
-                        );
-                    }),
-                ))
+                ));
+                // Without the machine's id there is nothing to send an update to: the card only says why.
+                let card = match self.shown_machine.clone() {
+                    Some(machine_id) => {
+                        crate::app::remote_conn::app_update::with_remote_update_action(
+                            card,
+                            &machine_id,
+                            &machine,
+                            |op| {
+                                let machine_id = machine_id.clone();
+                                bind_press(cx, move |page: &mut Self, _window, cx| {
+                                    post_store_message(
+                                        &page.store,
+                                        json!({
+                                            "type": "remoteAppUpdate",
+                                            "op": op,
+                                            "remoteMachineId": machine_id,
+                                        }),
+                                        cx,
+                                    );
+                                })
+                            },
+                        )
+                    }
+                    None => card,
+                }
                 .render(&settings_notice_colors(p));
                 sections.push(("remoteGhostexOld", card));
             }

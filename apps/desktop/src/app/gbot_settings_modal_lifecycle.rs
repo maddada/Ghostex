@@ -107,6 +107,7 @@ impl GhostexGpuiApp {
             skips_asking_agents: gbot_skips_asking_agents(status.as_ref()),
             codex_agents: gbot_codex_agents(status.as_ref()),
             never_asks_agents: gbot_never_asks_agents(status.as_ref()),
+            remote: remote.is_some(),
             record,
             palette: self.gpui_native_panel_palette(),
             tab,

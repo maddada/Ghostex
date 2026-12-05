@@ -14,7 +14,7 @@ use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::SettingsStore;
-use ghostex_settings_catalog::experience::{Preset, writes_all};
+use ghostex_settings_catalog::experience::Preset;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Window,
 };
@@ -44,13 +44,16 @@ impl DebuggingTab {
 
     /// Saves Advanced for the whole app in one write, as picking it in Settings > Experience and
     /// pressing Apply does; that shows every page's Power User Flags, these among them.
+    /// CDXC:Settings 2026-12-05 DECISION:
+    /// The hidden-debug-tools card's Switch to Advanced changes only the experience level, never
+    /// the other settings the Advanced preset sets (user, on the notices page: "Level only").
     fn switch_to_advanced(&mut self, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| {
-            let mut settings = store.settings().clone();
-            for (key, value) in writes_all(Preset::Advanced) {
-                settings.insert(key.to_string(), value);
-            }
-            store.apply_settings(settings, "settings:bulk", cx);
+            store.update_setting(
+                ghostex_settings_catalog::power_user_flags::LEVEL_KEY,
+                serde_json::Value::String(Preset::Advanced.id().to_string()),
+                cx,
+            );
         });
     }
 }

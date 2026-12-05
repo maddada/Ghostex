@@ -158,11 +158,12 @@ pub(crate) enum BeadsRequest {
         issue: Value,
     },
     InstallBeads,
-    /// The update hint's Update button: install the Ghostex update on the computer that owns the
-    /// project (`handle_remote_app_update_command`, desktop only).
+    /// The update hint's button: check for or install the Ghostex update on the computer that owns
+    /// the project (`op` for `handle_remote_app_update_command`, desktop only).
     #[cfg(not(ghostex_web))]
     UpdateComputer {
         machine_id: String,
+        op: &'static str,
     },
 }
 

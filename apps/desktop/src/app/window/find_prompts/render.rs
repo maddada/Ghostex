@@ -568,7 +568,7 @@ impl GpuiFindPromptsModalWindow {
                     "No prompts yet",
                 )
                 .body("Prompts you send to agents on this computer show up here.")
-            } else if self.has_query() {
+            } else if self.has_query() && self.total > 0 {
                 NoticeCard::new(
                     "find-prompts-no-matches",
                     "titlebar/search.svg",

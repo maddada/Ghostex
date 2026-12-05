@@ -169,6 +169,8 @@ pub(crate) struct GbotSettingsModalConfig {
     pub(crate) codex_agents: Vec<String>,
     /// The agent ids that never ask (`gbot_never_asks_agents`).
     pub(crate) never_asks_agents: Vec<String>,
+    /// The GBot lives on another computer, whose own Settings change its connections.
+    pub(crate) remote: bool,
     pub(crate) palette: ModalPalette,
     /// The tab it opens on.
     pub(crate) tab: GbotSettingsTab,
@@ -190,6 +192,8 @@ pub(crate) struct GpuiGbotSettingsModalWindow {
     pub(super) skips_asking_agents: Vec<String>,
     pub(super) codex_agents: Vec<String>,
     pub(super) never_asks_agents: Vec<String>,
+    /// [`GbotSettingsModalConfig::remote`].
+    pub(super) remote: bool,
     pub(super) tab: GbotSettingsTab,
     pub(super) name_input: Entity<InputState>,
     pub(super) title_input: Entity<InputState>,
@@ -363,6 +367,7 @@ impl GpuiGbotSettingsModalWindow {
             skips_asking_agents: config.skips_asking_agents,
             codex_agents: config.codex_agents,
             never_asks_agents: config.never_asks_agents,
+            remote: config.remote,
             tab: config.tab,
             name_input,
             title_input,

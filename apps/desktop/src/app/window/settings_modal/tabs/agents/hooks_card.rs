@@ -240,8 +240,10 @@ impl AgentsTab {
                     // message twice, here in red under the same words at the top of the page (the
                     // remote tile audit, finding 6). The card says only what it means for hooks:
                     // a notice card under it with Update (`older_remote_notice`).
-                    if message.contains("runs an older Ghostex") {
-                        older_remote = self.shown_machine.clone();
+                    if message.contains("runs an older Ghostex")
+                        && let Some(machine_id) = self.shown_machine.clone()
+                    {
+                        older_remote = Some(machine_id);
                     } else {
                         text = text.child(
                             div()
@@ -287,26 +289,31 @@ impl AgentsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let machine = self.cli_machine_label();
-        NoticeCard::new(
+        let card = NoticeCard::new(
             "agents-hooks-older-remote",
             "titlebar/download.svg",
             format!("Update Ghostex on {machine}"),
         )
-        .body("It needs a newer Ghostex to set hooks from here.")
-        .action(NoticeAction::primary(
-            format!("Update {machine}"),
-            bind_press(cx, move |page: &mut Self, _window, cx| {
-                post_store_message(
-                    &page.store,
-                    json!({
-                        "type": "remoteAppUpdate",
-                        "op": "install",
-                        "remoteMachineId": machine_id,
-                    }),
-                    cx,
-                );
-            }),
-        ))
+        .body("It needs a newer Ghostex to set hooks from here.");
+        crate::app::remote_conn::app_update::with_remote_update_action(
+            card,
+            &machine_id,
+            &machine,
+            |op| {
+                let machine_id = machine_id.clone();
+                bind_press(cx, move |page: &mut Self, _window, cx| {
+                    post_store_message(
+                        &page.store,
+                        json!({
+                            "type": "remoteAppUpdate",
+                            "op": op,
+                            "remoteMachineId": machine_id,
+                        }),
+                        cx,
+                    );
+                })
+            },
+        )
         .render(&settings_notice_colors(p))
     }
 

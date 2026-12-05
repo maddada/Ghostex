@@ -387,19 +387,28 @@ impl GpuiGbotSettingsModalWindow {
             [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "them"),
             [] => (String::new(), "it"),
         };
-        NoticeCard::new(
+        let card = NoticeCard::new(
             "gbot-computer-agent-access-off",
             "titlebar/lock.svg",
             "Agent access is off",
-        )
-        .body(format!("Turn it on for {list} so GBots can use {them}."))
-        .action(NoticeAction::primary(
-            "Open Remote settings",
-            bind_press(cx, |this: &mut Self, _window, cx| {
-                (this.host)(GbotSettingsModalCommand::OpenRemoteSettings, cx);
-            }),
-        ))
-        .render(&NoticeColors::modal(&self.kit))
+        );
+        // A GBot on another computer: its connections change only in Ghostex on that computer,
+        // so the card says where instead of a button that could only say the same.
+        if self.remote {
+            return card
+                .body(format!(
+                    "Turn it on for {list} in Settings > Remote on the GBot's computer, so GBots can use {them}."
+                ))
+                .render(&NoticeColors::modal(&self.kit));
+        }
+        card.body(format!("Turn it on for {list} so GBots can use {them}."))
+            .action(NoticeAction::primary(
+                "Open Remote settings",
+                bind_press(cx, |this: &mut Self, _window, cx| {
+                    (this.host)(GbotSettingsModalCommand::OpenRemoteSettings, cx);
+                }),
+            ))
+            .render(&NoticeColors::modal(&self.kit))
     }
 
     fn computer_frame(&self, column: gpui::Div) -> AnyElement {

@@ -228,7 +228,7 @@ impl GhostexGpuiApp {
             .w_full()
             .px(px(9.0 * scale))
             .py(px(8.0 * scale))
-            .child(card.render(&appearance.notice_colors()))
+            .child(card.render(&appearance.notice_colors().scaled(scale)))
             .into_any_element()
     }
 }

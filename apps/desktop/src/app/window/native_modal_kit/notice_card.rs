@@ -24,6 +24,8 @@ pub(crate) struct NoticeColors {
     pub(crate) text: Rgba,
     pub(crate) icon: Rgba,
     pub(crate) light: bool,
+    /// The surface's own zoom (the sidebar's), applied to every size in the card.
+    pub(crate) scale: f32,
 }
 
 impl NoticeColors {
@@ -36,6 +38,7 @@ impl NoticeColors {
             text: p.muted,
             icon: p.muted,
             light: p.light,
+            scale: 1.0,
         }
     }
 
@@ -48,7 +51,14 @@ impl NoticeColors {
             text,
             icon: text,
             light,
+            scale: 1.0,
         }
+    }
+
+    /// Draws the card at the surface's zoom, for a surface that has one of its own (the sidebar).
+    pub(crate) fn scaled(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
     }
 }
 
@@ -123,8 +133,8 @@ impl NoticeCard {
         self
     }
 
-    /// The raw reason an error carries (a server's message), drawn small under the body and
-    /// selectable as text, so the title and body can stay plain.
+    /// The raw reason an error carries (a server's message), drawn small under the body, so the
+    /// title and body can stay plain.
     pub(crate) fn detail(mut self, detail: Option<impl Into<SharedString>>) -> Self {
         self.detail = detail
             .map(Into::into)
@@ -155,6 +165,7 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
         detail,
         actions,
     } = card;
+    let z = c.scale;
     let title = tr_text(title);
     let buttons: Vec<AnyElement> = actions
         .into_iter()
@@ -167,9 +178,9 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
         .aria_label(title.clone())
         .w_full()
         .min_w_0()
-        .px(px(16.0))
-        .py(px(14.0))
-        .rounded(px(MODAL_RADIUS_SECTION))
+        .px(px(16.0 * z))
+        .py(px(14.0 * z))
+        .rounded(px(MODAL_RADIUS_SECTION * z))
         .border_1()
         .border_color(hsla(c.border))
         .bg(hsla(c.fill))
@@ -177,15 +188,15 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
             h_flex()
                 .w_full()
                 .min_w_0()
-                .gap(px(8.0))
+                .gap(px(8.0 * z))
                 .items_center()
-                .child(modal_icon(icon, 16.0, c.icon).flex_shrink_0())
+                .child(modal_icon(icon, 16.0 * z, c.icon).flex_shrink_0())
                 .child(
                     div()
                         .min_w_0()
                         .flex_1()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
+                        .text_size(px(13.0 * z))
+                        .line_height(px(18.0 * z))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(hsla(c.title))
                         .child(title),
@@ -194,10 +205,10 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
         .when_some(body, |this, body| {
             this.child(
                 div()
-                    .mt(px(4.0))
-                    .pl(px(NOTICE_TEXT_INDENT))
-                    .text_size(px(12.0))
-                    .line_height(px(17.4))
+                    .mt(px(4.0 * z))
+                    .pl(px(NOTICE_TEXT_INDENT * z))
+                    .text_size(px(12.0 * z))
+                    .line_height(px(17.4 * z))
                     .text_color(hsla(c.text))
                     .child(tr_text(body)),
             )
@@ -205,10 +216,10 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
         .when_some(detail, |this, detail| {
             this.child(
                 div()
-                    .mt(px(6.0))
-                    .pl(px(NOTICE_TEXT_INDENT))
-                    .text_size(px(11.0))
-                    .line_height(px(15.0))
+                    .mt(px(6.0 * z))
+                    .pl(px(NOTICE_TEXT_INDENT * z))
+                    .text_size(px(11.0 * z))
+                    .line_height(px(15.0 * z))
                     .text_color(hsla(rgba_of(c.text, 0.85)))
                     .child(detail),
             )
@@ -216,10 +227,10 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
         .when(!buttons.is_empty(), |this| {
             this.child(
                 h_flex()
-                    .mt(px(12.0))
-                    .pl(px(NOTICE_TEXT_INDENT))
+                    .mt(px(12.0 * z))
+                    .pl(px(NOTICE_TEXT_INDENT * z))
                     .flex_wrap()
-                    .gap(px(8.0))
+                    .gap(px(8.0 * z))
                     .children(buttons),
             )
         })
@@ -238,6 +249,7 @@ fn notice_button(
         busy,
         on_press,
     } = action;
+    let z = c.scale;
     let fills = if primary {
         primary_button_fills_for(c.light)
     } else {
@@ -249,15 +261,15 @@ fn notice_button(
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .flex_shrink_0()
-        .h(px(28.0))
-        .px(px(12.0))
-        .gap(px(6.0))
+        .h(px(28.0 * z))
+        .px(px(12.0 * z))
+        .gap(px(6.0 * z))
         .items_center()
         .justify_center()
-        .rounded(px(7.0))
+        .rounded(px(7.0 * z))
         .bg(hsla(fills.rest))
-        .text_size(px(12.0))
-        .line_height(px(16.0))
+        .text_size(px(12.0 * z))
+        .line_height(px(16.0 * z))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(c.title))
         .whitespace_nowrap()
@@ -270,7 +282,7 @@ fn notice_button(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_bound_press(on_press)
+                .on_bound_press(stopping_press(on_press))
         })
         .child(label)
         .into_any_element()

@@ -17,7 +17,7 @@ use crate::app::helpers::titlebar_svg_icon;
 use crate::app::native_kanban::palette::KanbanPalette;
 use crate::app::native_kanban::widgets::text_field;
 #[cfg(not(ghostex_web))]
-use crate::app::window::native_modal_kit::{NoticeAction, bind_press};
+use crate::app::window::native_modal_kit::bind_press;
 use crate::app::window::native_modal_kit::{NoticeCard, NoticeColors};
 
 /// Which of a bead's two links.
@@ -304,18 +304,24 @@ impl BeadsView {
         .body("Its Ghostex is too old to edit links from here.");
         #[cfg(not(ghostex_web))]
         let card = match machine_id {
-            Some(machine_id) => card.action(NoticeAction::primary(
-                format!("Update {name}"),
-                bind_press(cx, move |this: &mut Self, window, cx| {
-                    (this.host.clone())(
-                        super::view::BeadsRequest::UpdateComputer {
-                            machine_id: machine_id.clone(),
-                        },
-                        window,
-                        cx,
-                    );
-                }),
-            )),
+            Some(machine_id) => crate::app::remote_conn::app_update::with_remote_update_action(
+                card,
+                &machine_id,
+                &name,
+                |op| {
+                    let machine_id = machine_id.clone();
+                    bind_press(cx, move |this: &mut Self, window, cx| {
+                        (this.host.clone())(
+                            super::view::BeadsRequest::UpdateComputer {
+                                machine_id: machine_id.clone(),
+                                op,
+                            },
+                            window,
+                            cx,
+                        );
+                    })
+                },
+            ),
             None => card,
         };
         #[cfg(ghostex_web)]

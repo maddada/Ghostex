@@ -146,8 +146,9 @@ impl AgentsTab {
         }
         // No agent on: a notice card above the list's card, whose buttons open More agents and
         // the custom agent form (so the list's own Add custom agent row hides while it shows).
-        let notice = agents
-            .is_empty()
+        // A Settings search shows only matching rows, so the card waits until the search is cleared.
+        let searching = self.store.read(cx).is_searching();
+        let notice = (agents.is_empty() && !searching)
             .then(|| self.render_no_agents_notice(p, !unlisted.is_empty(), cx));
         if !agents.is_empty() {
             let handle = self
