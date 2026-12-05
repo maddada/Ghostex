@@ -404,27 +404,69 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn stop_all_gpui_remote_gxserver_connections(&mut self) {
+        self.take_all_gpui_remote_gxserver_connections().stop();
+    }
+
+    /// Takes every remote link out of the app, still open, with the app's bookkeeping for them
+    /// done; they close when the returned links are stopped or dropped. The quit closes them only
+    /// after its pages saved over them (`flush_gpui_quit_persistence`).
+    pub(crate) fn take_all_gpui_remote_gxserver_connections(&mut self) -> RemoteLinksToClose {
         self.remote_attach_requests.clear();
         self.pending_keep_view_remote_focus.clear();
-        for (_, tunnel) in self.remote_browser.tunnels.drain() {
-            tunnel.stop();
-        }
-        let mut ended = Vec::new();
-        for (machine_id, mut connection) in self.remote_gxserver_connections.drain() {
-            connection.terminate();
-            ended.push((machine_id, connection.local_port));
-        }
-        for (machine_id, local_port) in ended {
-            self.unregister_connected_computer(&machine_id, local_port);
+        let tunnels: Vec<_> = self
+            .remote_browser
+            .tunnels
+            .drain()
+            .map(|(_, tunnel)| tunnel)
+            .collect();
+        let mut connections = Vec::new();
+        let drained: Vec<_> = self.remote_gxserver_connections.drain().collect();
+        for (machine_id, connection) in drained {
+            self.unregister_connected_computer(&machine_id, connection.local_port);
             crate::app::titlebar::account_usage::flag_stopped_machine_accounts(
                 &mut self.titlebar_accounts,
                 &machine_id,
             );
+            connections.push(connection);
         }
-        // The Easy Connect forwarders are process-wide, shared with another open window's
-        // connection to the same machine (app/workspace_windows/).
-        if self.is_last_workspace_window() {
+        RemoteLinksToClose {
+            tunnels,
+            connections,
+            // The Easy Connect forwarders are process-wide, shared with another open window's
+            // connection to the same machine (app/workspace_windows/).
+            easy_connect: self.is_last_workspace_window(),
+        }
+    }
+}
+
+/// Remote links taken out of the app (`take_all_gpui_remote_gxserver_connections`), closed by
+/// `stop` or, at the latest, when dropped.
+pub(crate) struct RemoteLinksToClose {
+    tunnels: Vec<Arc<RemoteBrowserTunnel>>,
+    connections: Vec<GpuiRemoteGxserverConnection>,
+    easy_connect: bool,
+}
+
+impl RemoteLinksToClose {
+    pub(crate) fn stop(mut self) {
+        self.close();
+    }
+
+    fn close(&mut self) {
+        for tunnel in self.tunnels.drain(..) {
+            tunnel.stop();
+        }
+        for mut connection in self.connections.drain(..) {
+            connection.terminate();
+        }
+        if std::mem::take(&mut self.easy_connect) {
             gpui_stop_all_easy_connect_forwards();
         }
+    }
+}
+
+impl Drop for RemoteLinksToClose {
+    fn drop(&mut self) {
+        self.close();
     }
 }

@@ -359,6 +359,12 @@ pub const CATALOG: &[CatalogStore] = &[
         false,
         Local,
     ),
+    store(
+        "visualPageKeptDrafts",
+        "ghostex.visualPage.keptDraft.",
+        true,
+        Records,
+    ),
     store("commitAgent", "ghostex.promptAgent.gitCommit", false, Local),
     store(
         "renameAgent",

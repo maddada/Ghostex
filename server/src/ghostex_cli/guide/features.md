@@ -3196,7 +3196,8 @@ again shows what you sent. The desktop's floating page window, a form's popup (t
 list) and the phone's page and form sheet fade out and close once your answers are
 sent, and stay open on your answers with the error if they could not be; in the Files view or your browser the page stays open. Until you send,
 what you picked and typed is kept, in a form and on a page alike, even when
-you close the page or the chat, switch sessions, or restart. A small "?"
+you close the page or the chat, switch sessions, restart, or lose the connection
+to the page's computer for a while. A small "?"
 button sits on the working card just above the chat box, left of the other
 pills (after Scroll to bottom when that shows), while a Ghostex form or
 page in the chat is still waiting for your answers (desktop, web and

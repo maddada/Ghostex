@@ -24,6 +24,13 @@ pub(crate) struct HiddenVisualPage {
     view: Entity<GpuiVisualPageModalWindow>,
 }
 
+impl HiddenVisualPage {
+    /// The page window, still running.
+    pub(crate) fn view(&self) -> Entity<GpuiVisualPageModalWindow> {
+        self.view.clone()
+    }
+}
+
 /// The window's native view, for `ghostex_capture::platform`'s hide and show.
 fn native_view(window: WindowHandle<Root>, cx: &mut gpui::App) -> Option<usize> {
     window

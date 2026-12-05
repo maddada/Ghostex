@@ -21,6 +21,7 @@
 //! SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (open and close), apps/desktop/src/app/native_chat/visual.rs (the card), packages/gx-visual (the `open` mark).
 pub(crate) mod frame;
 mod glass;
+pub(crate) mod kept_draft;
 mod live_backdrop;
 mod more_menu;
 mod more_menu_panel;
@@ -81,7 +82,7 @@ pub(crate) const VISUAL_PAGE_CEF_PROFILE_ID: &str = "visual-pages";
 /// `__flush`, server/src/visual_pages/theme.rs).
 const FLUSH_DRAFT: &str = "window.ghostex&&ghostex.__flush&&ghostex.__flush();";
 /// How long the app's quit waits for the page's flush, inside GPUI's 200 ms `SHUTDOWN_TIMEOUT`.
-const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
+pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 
 pub(crate) enum VisualPageModalCommand {
     /// Escape, the close button, or the page closing itself once its answers were sent.
@@ -215,6 +216,9 @@ pub(crate) struct GpuiVisualPageModalWindow {
     _click_away: Vec<Subscription>,
     /// The page's draft is flushed when the app quits and when the window goes away.
     _flush_draft: [Subscription; 2],
+    /// What the page typed that its computer does not have yet, kept on disk (`kept_draft.rs`).
+    kept: kept_draft::KeptDraft,
+    _open: crate::app::visual_page_quit::OpenPageWindow,
 }
 
 /// Which side of the floating window's top band holds its controls, as the page's
@@ -241,6 +245,8 @@ impl GpuiVisualPageModalWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let page_id = page::page_id(&url);
+        let page_id_for_kept = page_id.clone();
+        let remote_machine = remote.as_ref().map(|remote| remote.machine_id.clone());
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let theme = if palette.light { "light" } else { "dark" };
@@ -323,7 +329,14 @@ impl GpuiVisualPageModalWindow {
             _frame_save: None,
             _click_away: click_away,
             _flush_draft: flush_draft,
+            kept: kept_draft::KeptDraft::new(
+                page_id_for_kept.as_deref(),
+                remote_machine.as_deref(),
+            ),
+            _open: crate::app::visual_page_quit::OpenPageWindow::new(),
         };
+        modal.send_kept_draft_first(window, cx);
+        modal.watch_pending_draft(cx);
         modal.watch_page_source(cx);
         // The window opens on its glass; the page, made on a later frame, appears on it.
         modal.sync_page_glass(false, window, cx);
@@ -331,7 +344,7 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// Asks the page to save its draft now (`FLUSH_DRAFT`).
-    fn flush_draft(&self, cx: &mut App) {
+    pub(crate) fn flush_draft(&self, cx: &mut App) {
         if let Some(surface) = &self.surface {
             surface.update(cx, |surface, _| {
                 surface.execute_app_owned_script(FLUSH_DRAFT)
@@ -366,7 +379,7 @@ impl GpuiVisualPageModalWindow {
 
     /// Creates the page's browser under the header.
     fn create_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.surface.is_some() || self.error.is_some() {
+        if self.surface.is_some() || self.error.is_some() || self.kept.holds_page() {
             return;
         }
         open_timing::mark("pageCreateStarted");
