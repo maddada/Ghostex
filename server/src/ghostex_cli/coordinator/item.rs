@@ -246,6 +246,8 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             }
             if let Some(later) = flag_text(&parsed.flags, "later") {
                 params.insert("status".into(), json!(later));
+            } else if parsed.flags.truthy("later") {
+                params.insert("status".into(), json!("later"));
             }
         }
         "now" | "step" | "ask" | "wait" | "done" | "drop" | "restore" | "edit" => {
@@ -733,101 +735,10 @@ fn print_list(work: &Value, all: bool) {
     }
 }
 
-/// One thing the end-of-turn check finds on an item.
-pub(super) struct Problem {
-    /// `delivered`, `idle`, `mine`, `recheck`, `parked` or `quiet`.
-    pub kind: &'static str,
-    pub reference: String,
-    pub title: String,
-    /// What Ghostex said about it: the delivered event, the recheck reason, the quiet threads.
-    pub detail: String,
-}
-
-/// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
-/// `status` uses for "Needs a look", and the commands that settle one (`W<n>` stands for its item).
-pub(super) const PROBLEM_KINDS: [(&str, &str, &str, &str); 6] = [
-    (
-        "delivered",
-        "Delivered (what it waited on happened)",
-        "delivered",
-        "Check it shipped: item done W<n> \"<what; where it shipped>\", else item wait W<n> --on ...",
-    ),
-    (
-        "idle",
-        "Not being worked on (In progress, no thread on it)",
-        "not being worked on",
-        "Done? item done W<n> \"<what>\"; else item wait W<n> --on ..., item ask W<n>, or item now W<n>.",
-    ),
-    (
-        "mine",
-        "In progress on you, no thread on it (nobody's once your turn ends)",
-        "In progress on you",
-        "item done W<n> \"<what>\", item wait W<n> --on ..., item ask W<n>, or start a thread on it.",
-    ),
-    (
-        "recheck",
-        "Due a recheck",
-        "due a recheck",
-        "Happened or shipped? item done W<n> \"<line>\"; else item wait W<n> --on ... or item edit W<n> --status parked. Any item command counts as a recheck.",
-    ),
-    (
-        "parked",
-        "Later for 3 days or more with no thread",
-        "parked with no thread",
-        "Start it (start-thread, then item edit W<n> --thread <ref>), ask the user whether to keep it (item ask W<n>), or drop it (item drop W<n>). Any item command puts it off for 3 days.",
-    ),
-    (
-        "quiet",
-        "A thread on it is not moving, even after Ghostex nudged it",
-        "with a thread not moving",
-        "Heal it: ghostex coordinator thread <ref>.",
-    ),
-];
-
-/// CDXC:Coordinators 2026-11-22 DECISION:
-/// User (context-bloat page, fix 6): before every turn end the playbook had the coordinator read
-/// the whole `item list` (5 to 15 KB, every item with every thread it ever had) to spot a few
-/// problems. `item list --check` prints only those, the playbook's end-of-turn rules: what it
-/// waited on was delivered, In progress with nobody on it (Not being worked on, or the
-/// coordinator's own In progress that ends with its turn), a Waiting or Later item due a recheck,
-/// a Later item left 3 days with no thread (`parked`), and a thread on it that is not moving even
-/// after Ghostex nudged it. `coordinator status`
-/// prints the same list as its "Needs a look" line.
-pub(super) fn turn_problems(work: &Value) -> Vec<Problem> {
-    let mut problems = Vec::new();
-    for item in work["items"].as_array().into_iter().flatten() {
-        let mut add = |kind: &'static str, detail: &str| {
-            problems.push(Problem {
-                kind,
-                reference: agents::text(item, "ref").to_string(),
-                title: agents::text(item, "title").to_string(),
-                detail: detail.to_string(),
-            })
-        };
-        let delivered = agents::text(item, "delivered");
-        let status = agents::text(item, "status");
-        if !delivered.is_empty() {
-            add("delivered", delivered);
-        } else if status == "idle" {
-            add("idle", "");
-        } else if status == "moving" && item["owner"]["kind"] == "coordinator" {
-            add("mine", "");
-        }
-        let recheck = agents::text(item, "recheck");
-        if !recheck.is_empty() {
-            add("recheck", recheck);
-        }
-        let parked = agents::text(item, "parked");
-        if !parked.is_empty() {
-            add("parked", parked);
-        }
-        let quiet = agents::text(item, "quiet");
-        if !quiet.is_empty() {
-            add("quiet", quiet);
-        }
-    }
-    problems
-}
+pub(super) use crate::coordinators::{
+    short_work_title as short_title, turn_problems, WorkProblem as Problem,
+    WORK_PROBLEM_KINDS as PROBLEM_KINDS,
+};
 
 /// `item list --check`: the problems by kind, each kind's fix once, or one line saying all is
 /// clear with the counts.
@@ -881,14 +792,4 @@ fn print_check(work: &Value, problems: &[Problem]) {
         };
         println!("    -> {fix}");
     }
-}
-
-/// The title cut at `max` characters on a word, with "…" when it was cut.
-pub(super) fn short_title(title: &str, max: usize) -> String {
-    if title.chars().count() <= max {
-        return title.to_string();
-    }
-    let cut: String = title.chars().take(max).collect();
-    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
-    format!("{}…", cut.trim_end_matches([',', ';', ':', ' ']))
 }

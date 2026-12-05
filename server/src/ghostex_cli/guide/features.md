@@ -5681,6 +5681,12 @@ version of the Projects features in Cursor and Claude Code.
   repeated, so an answer may hold a comma; asking the same question again while
   it is still open prints the open one's tag instead of asking twice), `item wait`, `item done` and `item
   drop` change them; the older `ghostex coordinator board` commands still work.
+  Adding or editing an item with `--thread` starts it as In progress unless
+  `--later` is passed, and Later items whose threads finished, went to sleep or
+  closed are flagged for recheck. Ghostex also pushes open work-item problems to
+  the coordinator on its own whenever they change (and every 5 turns while
+  unresolved), plus a short summary of open work, next free question tag,
+  memory/override counts and open problems after a compaction or `/clear`.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as

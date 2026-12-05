@@ -4,6 +4,7 @@
 
 ### 🧭 Coordinators
 
+- **Coordinators hear about work item problems on their own, and finished threads no longer hide in Later:** Ghostex now sends open work-item problems directly to a coordinator whenever they change (and every 5 turns while unresolved) instead of waiting for `item list --check`, and gives a short summary of open work, the next free question tag, memory/override counts and open problems after a compaction or `/clear`. Adding or editing an item with `--thread` now starts it as In progress unless `--later` is passed, and Later items whose threads finished, went to sleep or closed are flagged for recheck instead of reporting all clear; plain-bold `**Needs you**` and `**Blocked**` sections with no open ping are also caught.
 - **Show every enabled OpenCode model in Settings > Coordinators:** Thread models and the coordinator setup lineup now list every model enabled in OpenCode (including models with names like Flash and older generations alongside newer ones), instead of trimming them the way built-in agent catalogs are trimmed ([#1268](https://github.com/maddada/Ghostex/issues/1268)).
 
 ### 🔗 Links and changes
