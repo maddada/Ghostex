@@ -21,7 +21,7 @@
 //! - `op: "setProject"`: `projectId` and `on`; a worktree's main project is changed instead.
 //! - `op: "setSession"`: `projectId`, `sessionId` and `on` (`toggle: true` flips it). Putting a
 //!   project or a session in is the user's too; taking one out is open to everyone.
-//! - `op: "leaveCard"`: `projectId` and `sessionId`; "Leave it to me" on the card that waits in
+//! - `op: "leaveCard"`: `projectId` and `sessionId`; "Leave it" on the card that waits in
 //!   that chat: Autopilot never answers that card (autopilot/card.rs). `{ left }` says whether a
 //!   card was taken back (false once Autopilot already decided). Open to everyone, as it only
 //!   narrows what Autopilot does.
@@ -666,7 +666,7 @@ async fn decide(
             session,
         )
     };
-    // The user pressed "Leave it to me" on the card that waits (an approval, a question or a
+    // The user pressed "Leave it" on the card that waits (an approval, a question or a
     // Ghostex question form): the supervisor neither answers it nor acts on the session while it
     // waits. Blocking: a Native chat's host is asked which card it waits on.
     let taken = {
@@ -680,7 +680,9 @@ async fn decide(
     if taken && (!answers.is_empty() || message.is_some() || reload) {
         return Err(DomainStateError {
             code: "invalidState",
-            message: "The user took this card back with \"Leave it to me\", so Autopilot leaves it to them.".to_string(),
+            message:
+                "The user took this card back with \"Leave it\", so Autopilot leaves it to them."
+                    .to_string(),
         });
     }
     // A bot's conversation is a chat, not a task: Autopilot types nothing into it (CDXC:Bots

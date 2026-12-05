@@ -2339,6 +2339,17 @@ impl NativeChatView {
                     .child(svg().path(icon).size(px(13.0 * s)).text_color(color)),
             )
             .child(question);
+        // An approval Autopilot has a line on takes its buttons on that line's row, at the row's
+        // bottom (`autopilot_card_line`), instead of beside its title or under its command.
+        let autopilot_buttons = if look.click.is_none()
+            && !opens_directly
+            && !settled
+            && Self::has_autopilot_line(&row["autopilot"])
+        {
+            std::mem::take(&mut buttons)
+        } else {
+            Vec::new()
+        };
         // Wrapped, the answers and Open take the line under the title, after the mark's room.
         let mut under = None;
         if wrap && !buttons.is_empty() {
@@ -2598,7 +2609,7 @@ impl NativeChatView {
         let shown = key.clone();
         // Autopilot's line at the bottom of the approval it is looking at (`autopilot_cards.rs`).
         let autopilot = self
-            .autopilot_card_line(&key, &row["autopilot"], p, cx)
+            .autopilot_card_line(&key, &row["autopilot"], autopilot_buttons, p, cx)
             .map(|line| {
                 div()
                     .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))

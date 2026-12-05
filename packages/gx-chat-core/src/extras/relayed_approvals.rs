@@ -32,10 +32,10 @@ pub struct RelayedApprovalsState {
     /// words, and until when its settled dock row shows (`extras::dock_approvals`).
     pub line_key: Option<String>,
     pub line_until: Option<f64>,
-    /// Cards whose Autopilot line the user took back here ("Leave it to me"), by key, so the line
+    /// Cards whose Autopilot line the user took back here ("Leave it"), by key, so the line
     /// goes before the next frame says so.
     pub autopilot_left: std::collections::BTreeSet<String>,
-    /// Those "Leave it to me" calls in flight: RPC id to the card's key.
+    /// Those "Leave it" calls in flight: RPC id to the card's key.
     pub autopilot_leave_calls: BTreeMap<u64, String>,
 }
 

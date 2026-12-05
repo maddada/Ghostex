@@ -189,14 +189,24 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
-        // Autopilot's line, as on the thread's own card.
-        if let Some(line) =
-            self.autopilot_card_line(&format!("relay:{place}:{key}"), &card["autopilot"], p, cx)
-        {
-            body.push(line);
-        }
         let busy = card["busy"] == true;
         let footer_end = self.relayed_buttons(card, place, busy, p, cx);
+        // Autopilot's line, as on the thread's own card, takes the card's buttons on its row
+        // (`autopilot_card_line`), pinned at the card's bottom as the buttons were.
+        let (autopilot, footer_end) = if Self::has_autopilot_line(&card["autopilot"]) {
+            (
+                self.autopilot_card_line(
+                    &format!("relay:{place}:{key}"),
+                    &card["autopilot"],
+                    footer_end,
+                    p,
+                    cx,
+                ),
+                Vec::new(),
+            )
+        } else {
+            (None, footer_end)
+        };
         // The answer on its way: the card dims and holds with "Sending…" until gxserver applied
         // it, then reads as answered here (CDXC:SessionChat 2026-11-08 in the chat core's
         // questions/pending_approval.rs).
@@ -235,6 +245,7 @@ impl NativeChatView {
                 p,
             )];
         }
+        footer_start.extend(autopilot);
         self.tone_card_with_displays(
             ToneCardParts {
                 look: super::tone_card::ToneLook {
@@ -495,8 +506,14 @@ impl NativeChatView {
         };
         height += wrapped(text(&card["reason"], "text"));
         height += wrapped(text(card, "error"));
-        // Autopilot's line, a little more for its "Leave it to me" button.
-        height += wrapped(text(&card["autopilot"], "text"));
+        // Autopilot's line takes the footer's row with the buttons; long words wrap beside them.
+        if !text(&card["autopilot"], "text").is_empty() {
+            height += (text(&card["autopilot"], "text").chars().count() as f32 / 40.0)
+                .ceil()
+                .max(1.0)
+                * 21.0
+                - 21.0;
+        }
         if card["autoBlockAt"]
             .as_str()
             .is_some_and(|at| !at.is_empty())

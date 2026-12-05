@@ -1,5 +1,5 @@
 //! Autopilot in the chat (gx-chat-core `extras/autopilot_card.rs`, `transcript/autopilot_runs.rs`):
-//! the line at the bottom of the card it is looking at, with "Leave it to me", and the
+//! the line at the bottom of the card it is looking at, with "Leave it", and the
 //! "Autopilot did 3 things" card, one line that opens to a row each (a plane for what it did, a
 //! block for what it declined or left for the user) and "Turn off for this chat" / "Open
 //! Autopilot log". This file owns only their GPUI layout.
@@ -63,12 +63,24 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// Autopilot's line at the bottom of the card it is looking at (`{ text, leave }`), or
-    /// nothing when it says nothing about this card.
+    /// Whether Autopilot has a line for this card (`{ text, leave }`).
+    pub(super) fn has_autopilot_line(line: &Value) -> bool {
+        !text(line, "text").is_empty()
+    }
+
+    /// Autopilot's line at the bottom of the card it is looking at (`{ text, leave }`), with the
+    /// card's own `buttons` after "Leave it" on its right end, or nothing when it says nothing
+    /// about this card. Long words wrap on the left while the buttons stay together on the right;
+    /// on a card too narrow for both, the buttons drop under the words, still one right-aligned
+    /// row.
+    ///
+    /// CDXC:Autopilot 2026-12-05 DECISION:
+    /// User, of the cards with Autopilot's line (round 3, their pictures of the won't-run card and the relayed card: "these are ugly"): the card's buttons go on the Autopilot line's row, right aligned, `[plane  Autopilot is asking its supervisor.  ...  Leave it  Allow  Deny]`, with no separate row of Allow / Deny under the line. The phone matches where its card has buttons (AutopilotLine.tsx).
     pub(super) fn autopilot_card_line(
         &self,
         scope: &str,
         line: &Value,
+        buttons: Vec<AnyElement>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -78,39 +90,83 @@ impl NativeChatView {
         }
         let s = p.scale;
         let leave = line["leave"].is_object().then(|| {
-            self.autopilot_quiet_button(
-                format!("autopilot-leave:{scope}"),
-                &text(&line["leave"], "label"),
-                line["leave"]["command"].clone(),
+            let id = format!("autopilot-leave:{scope}");
+            let label = text(&line["leave"], "label");
+            let command = line["leave"]["command"].clone();
+            if buttons.is_empty() {
+                return self.autopilot_quiet_button(id, &label, command, p, cx);
+            }
+            // Beside the card's own buttons it wears their shape, so the row reads as one.
+            self.tone_button(
+                SharedString::from(id),
+                &label,
+                None,
+                super::tone_card::ToneButton::Secondary,
+                None,
+                false,
                 p,
-                cx,
             )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.handle_action(
+                    &super::actions::NativeChatAction {
+                        command: command.clone(),
+                    },
+                    window,
+                    cx,
+                );
+            }))
+            .into_any_element()
         });
+        let actions: Vec<AnyElement> = leave.into_iter().chain(buttons).collect();
         Some(
             div()
                 .w_full()
                 .min_w_0()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(8.0 * s))
+                .gap_x(px(12.0 * s))
+                .gap_y(px(6.0 * s))
                 .pt(px(6.0 * s))
                 .child(
-                    gpui::svg()
-                        .path("titlebar/plane.svg")
-                        .size(px(13.0 * s))
-                        .flex_shrink_0()
-                        .text_color(p.card_muted),
-                )
-                .child(
+                    // Its least room before the buttons drop under it.
                     div()
-                        .flex_1()
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .flex_basis(px(200.0 * s))
                         .min_w_0()
-                        .whitespace_normal()
-                        .text_size(px(12.5 * s))
-                        .text_color(p.card_muted)
-                        .child(words),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0 * s))
+                        .child(
+                            gpui::svg()
+                                .path("titlebar/plane.svg")
+                                .size(px(13.0 * s))
+                                .flex_shrink_0()
+                                .text_color(p.card_muted),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_size(px(12.5 * s))
+                                .text_color(p.card_muted)
+                                .child(words),
+                        ),
                 )
-                .children(leave)
+                .when(!actions.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .ml_auto()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0 * s))
+                            .children(actions),
+                    )
+                })
                 .into_any_element(),
         )
     }

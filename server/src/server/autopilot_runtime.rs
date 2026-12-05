@@ -219,7 +219,7 @@ struct Plan {
     /// When it decided (ms). Its log line carries this time, not the time the answer went out, so
     /// the chat's "Autopilot did" card sits before what the agent did with the answer.
     decided_ms: i64,
-    /// The waiting card it decides about (its fingerprint), so "Leave it to me" pressed after the
+    /// The waiting card it decides about (its fingerprint), so "Leave it" pressed after the
     /// decision still stops it (`execute`).
     card: Option<String>,
 }
@@ -1032,7 +1032,7 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
     let key = plan.key.clone();
     let now = now_ms();
     let kind = plan_kind(&plan.act);
-    // "Leave it to me" pressed between the decision and now: the card is the user's, so nothing is
+    // "Leave it" pressed between the decision and now: the card is the user's, so nothing is
     // answered, declined or handed to the supervisor, and nothing is logged.
     if plan
         .card
@@ -1227,7 +1227,7 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                     ))
                 }
                 Ok(AutopilotForms::NeedsJudgment(questions)) => {
-                    // The forms' card says the supervisor is asked, with "Leave it to me".
+                    // The forms' card says the supervisor is asked, with "Leave it".
                     if let Some(card) = plan.card.as_deref() {
                         if crate::autopilot::card::set_line(
                             &key.0,

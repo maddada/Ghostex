@@ -251,7 +251,7 @@ pub(crate) fn republish_relaying_coordinators(
 }
 
 /// The relayed cards' Autopilot lines as they are now: the panel keeps the line it saw at its last
-/// rebuild, and a line that changed since (the user's "Leave it to me", Autopilot moving from
+/// rebuild, and a line that changed since (the user's "Leave it", Autopilot moving from
 /// looking to its supervisor) is written in here, so a frame never waits for the next rebuild.
 /// Unchanged lines leave the summary as it is, which keeps its digest.
 fn with_current_autopilot_lines(value: &mut Value) {

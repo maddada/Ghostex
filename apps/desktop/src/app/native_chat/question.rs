@@ -235,6 +235,7 @@ impl NativeChatView {
             .children(self.autopilot_card_line(
                 "question",
                 &self.snapshot["questionCard"]["autopilot"],
+                Vec::new(),
                 p,
                 cx,
             ))

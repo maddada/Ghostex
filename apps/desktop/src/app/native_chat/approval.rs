@@ -158,7 +158,7 @@ impl NativeChatView {
             );
         }
         let hints = self.snapshot["showShortcutLabels"] != false;
-        let footer_end = [
+        let footer_end: Vec<AnyElement> = [
             ("approval-deny", "Deny", ToneButton::Secondary, "Esc", ""),
             (
                 "approval-allow",
@@ -195,6 +195,28 @@ impl NativeChatView {
         })
         .collect();
         // CDXC:SessionChat 2026-10-14 DECISION: User (2026-09-07): card X buttons match Open terminal's (now Terminal view) color, outline and background, rather than a custom border and background of their own. Since "always use filled buttons everywhere" (CDXC:AppModal 2026-10-14 on `neutral_button_fills`) that is the neutral fill with no outline.
+        // Autopilot's line takes the card's buttons on its own row (`autopilot_card_line`): the
+        // footer keeps only "Sending…" while the answer is on its way.
+        let autopilot = &self.snapshot["questionCard"]["autopilot"];
+        let footer_end = if Self::has_autopilot_line(autopilot) {
+            // Copy joins the buttons; "Sending…" stays in the footer.
+            let mut buttons: Vec<AnyElement> = if pending {
+                Vec::new()
+            } else {
+                footer_start.drain(..).collect()
+            };
+            buttons.extend(footer_end);
+            footer_start.extend(self.autopilot_card_line(
+                "approval-card",
+                autopilot,
+                buttons,
+                p,
+                cx,
+            ));
+            Vec::new()
+        } else {
+            footer_end
+        };
         let dismiss = self
             .tone_icon_button("approval-cancel", "titlebar/x.svg", "Dismiss", p)
             .on_click(
@@ -207,17 +229,7 @@ impl NativeChatView {
                 title,
                 detail: text(card, "approvalDetail"),
                 trailing: if pending { Vec::new() } else { vec![dismiss] },
-                body: super::tone_card::dim_pending(
-                    body.into_iter()
-                        .chain(self.autopilot_card_line(
-                            "approval-card",
-                            &self.snapshot["questionCard"]["autopilot"],
-                            p,
-                            cx,
-                        ))
-                        .collect(),
-                    pending,
-                ),
+                body: super::tone_card::dim_pending(body, pending),
                 footer_start,
                 footer_note: None,
                 footer_end,

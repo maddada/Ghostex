@@ -189,7 +189,7 @@ pub(super) fn peek_flagged_check(key: &SessionKey, now: i64) -> Option<FlaggedCh
         .then(|| check.clone())
 }
 
-/// "Leave it to me" on a card the supervisor was asked to check: its check goes quietly, with its
+/// "Leave it" on a card the supervisor was asked to check: its check goes quietly, with its
 /// wake item, so nothing approves the card and no "settings changed" line is logged for it.
 pub(super) fn drop_flagged_check(key: &SessionKey) {
     let Ok(mut judge) = judge().lock() else {

@@ -5971,7 +5971,7 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   you, a line at the bottom of the card says so: "Autopilot is looking at
   this.", "Autopilot is asking its supervisor.", "Autopilot answers this at
   3:42 PM if you don't." for a question in its wait, or "Autopilot won't run
-  this:" and the reason. **Leave it to me** on that line keeps that one card
+  this:" and the reason. **Leave it** on that line keeps that one card
   for you; Autopilot still covers the rest of the chat. A thread's card shown
   in its coordinator's chat carries the same line and button. What Autopilot did
   shows in the chat as one card for each run of actions ("Autopilot did 3

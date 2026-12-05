@@ -337,7 +337,7 @@ enum Verdict {
 }
 
 /// CDXC:Autopilot 2026-12-05 DECISION:
-/// User, on the round 2 Autopilot page: "i think lets just get rid of the timer for auto pilot". Supersedes the 2026-11-14 decision (Q3034) that held every approval card a minute for the user: Autopilot checks a card as soon as it is stored (agent_http.rs wakes it) and answers it at once. The card says so while it checks ("Autopilot is looking at this.", server/src/autopilot/card.rs) and "Leave it to me" takes it back. Questions keep their own wait, which may now be "Right away" (config.rs `ANSWER_WAITS`).
+/// User, on the round 2 Autopilot page: "i think lets just get rid of the timer for auto pilot". Supersedes the 2026-11-14 decision (Q3034) that held every approval card a minute for the user: Autopilot checks a card as soon as it is stored (agent_http.rs wakes it) and answers it at once. The card says so while it checks ("Autopilot is looking at this.", server/src/autopilot/card.rs) and "Leave it" takes it back. Questions keep their own wait, which may now be "Right away" (config.rs `ANSWER_WAITS`).
 /// What the user's choices make of one approval. `read_only` is a card of a read-only thread that
 /// stays read-only (not its folder trust), and `reads` says the card only reads.
 ///
@@ -635,7 +635,7 @@ pub(super) fn flagged_hands_over_now(
     }
 }
 
-/// The fingerprint Autopilot keeps for a stored card (`decide_prompt`), for "Leave it to me".
+/// The fingerprint Autopilot keeps for a stored card (`decide_prompt`), for "Leave it".
 /// The name `decide_prompt` gives the card that waits on the user: its stored prompt, else the
 /// approval on its screen, else a read-only thread's "Ready to code?", else its open Ghostex
 /// question forms. `None` when nothing waits.
@@ -662,7 +662,7 @@ fn card_fingerprint(
     })
 }
 
-/// Whether the user took back the card that waits in this session with "Leave it to me", named
+/// Whether the user took back the card that waits in this session with "Leave it", named
 /// as `decide_prompt` names it (so a Ghostex question form counts too). The supervisor's answers
 /// check this (autopilot_http.rs `decide`).
 pub(super) fn waiting_card_taken_back(
@@ -872,7 +872,7 @@ pub(super) fn decide_prompt(
             act: PromptAct::Wait,
         });
     }
-    // The user pressed "Leave it to me" on this card: it is theirs.
+    // The user pressed "Leave it" on this card: it is theirs.
     if crate::autopilot::card::taken_back(&key.0, &key.1, &fingerprint) {
         memory.mark_done(&fingerprint);
         return Some(PromptDecision {

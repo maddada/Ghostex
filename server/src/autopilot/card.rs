@@ -5,12 +5,12 @@
 //!   question) while Autopilot looks at it, asks its supervisor, waits out the question's wait, or
 //!   after it left the card for the user. `{ state, reason?, at?, leave }`: `state` is `looking`,
 //!   `supervisor`, `answersAt` (with `at`, when it answers a question) or `wontRun` (with
-//!   `reason`); `leave` says whether "Leave it to me" shows. The chat core words it.
+//!   `reason`); `leave` says whether "Leave it" shows. The chat core words it.
 //! - `actions`: the newest things Autopilot did in this chat, from its log, for the "Autopilot did
 //!   3 things" card: `{ id, at, icon, title, asked, answer, why }`, `icon` `plane` for what it did
 //!   and `block` for what it declined or left for the user.
 //!
-//! "Leave it to me" (`/api/autopilot` `op: "leaveCard"`) takes the card back: Autopilot never
+//! "Leave it" (`/api/autopilot` `op: "leaveCard"`) takes the card back: Autopilot never
 //! answers that card, and its line goes.
 //!
 //! SEE-ALSO: server/src/server/autopilot_runtime.rs (sets the line), server/src/server/autopilot_answers.rs
@@ -47,7 +47,7 @@ pub enum Line {
 struct Cards {
     /// Each chat's line, with the fingerprint of the card it belongs to.
     lines: HashMap<Key, (String, Line)>,
-    /// Cards the user took back with "Leave it to me", by fingerprint.
+    /// Cards the user took back with "Leave it", by fingerprint.
     taken: HashMap<Key, String>,
     /// Bumped on every change, for the chat long-poll's fingerprint.
     revisions: HashMap<Key, u64>,
@@ -133,11 +133,11 @@ pub fn supervisor_left(project_id: &str, session_id: &str, reason: &str) -> bool
     true
 }
 
-/// "Leave it to me": the card whose line shows is the user's. Returns false when no line shows
+/// "Leave it": the card whose line shows is the user's. Returns false when no line shows
 /// (Autopilot already decided, or never looked at it).
 ///
 /// CDXC:Autopilot 2026-12-05 DECISION:
-/// User (Q511 B, Q512 A, round 1 Autopilot page): one line at the bottom of the card with "Leave it to me", which makes Autopilot skip this one card. It shows while Autopilot looks at the card, asks its supervisor or waits out a question's wait, and goes once Autopilot has decided.
+/// User (Q511 B, Q512 A, round 1 Autopilot page): one line at the bottom of the card with "Leave it", which makes Autopilot skip this one card. It shows while Autopilot looks at the card, asks its supervisor or waits out a question's wait, and goes once Autopilot has decided. Round 3: the user renamed the button from "Leave it to me" to "Leave it", everywhere.
 pub fn take_back(project_id: &str, session_id: &str) -> bool {
     let key = key(project_id, session_id);
     let mut cards = cards().lock().unwrap_or_else(PoisonError::into_inner);
