@@ -419,6 +419,9 @@ impl SettingsStore {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        if let Some(tab) = store.request.initial_extensions_tab.clone() {
+            store.extensions_tab = tab;
+        }
         store.active_tab = store.initial_tab();
         store
             .group_last_tab

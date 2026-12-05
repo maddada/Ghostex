@@ -65,6 +65,7 @@
 ### 🩹 Fixes and polish
 
 - **Settings stays dark over a Picture artwork:** with an artwork's Style set to Picture, Settings no longer turns light grey; it is the same dark blurred glass as with ASCII or Dither, and follows your Dimming.
+- **A calmer ⋯ menu at the top right of a chat:** its buttons are listed without the This chat, Project and Agents titles over them, and Customize header buttons at the bottom opens Settings > Extensions where the header buttons are turned on or off.
 - **Power User Flags stay hidden on Chill and Regular:** picking Chill or Regular one area at a time in Settings > Experience now hides them too, people who were put on Advanced without ever choosing it go back to Regular, and on Linux and Windows a changed Mac-only setting no longer opens a page's Power User Flags.
 - **A Live page window stays where you put it:** a page pushed partly past the edge of your screen, to sit beside the main window, no longer jumps back to the middle of the main window, and the next page opens in the same spot at the same size. Only a spot that is no longer on any screen brings the page back over the main window.
 - **Chats and terminals keep opening right after Ghostex starts:** on a Mac or Windows computer short on memory, Ghostex could stop answering for half a minute or more soon after a start, while it began watching your projects' folders for Git changes. That watching now happens on the side, so everything else keeps answering.
