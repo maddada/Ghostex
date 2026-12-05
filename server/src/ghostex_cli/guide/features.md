@@ -2465,7 +2465,7 @@ more often). Hover the microphone to see what will transcribe:
 "Dictate · Hex, Parakeet v3" (or "OpenAI gpt-4o-transcribe", "xAI speech to
 text") over the hotkey, or what is missing, such as Hex not running or no key.
 
-Settings > Dictation, under App in the Settings sidebar with Voice Agent right
+Settings > Dictation, under Input in the Settings sidebar with Voice Agent right
 below it, holds Dictate. Speech to text comes first: Engine (Hex, where Hex 3
 runs on that computer, OpenAI or xAI), right under it the key the picked cloud
 engine needs (OpenAI API key or xAI API key; the Voice Agent uses the same key,
@@ -7116,7 +7116,7 @@ the computer: a Waiting music switch (off until you turn it on), its own volume 
 switch is off. Calls from the desktop have no waiting music.
 
 The voice agent is a built-in extension, on by default; its settings are
-Settings > Voice Agent, under App in the Settings sidebar right below Dictation.
+Settings > Voice Agent, under Input in the Settings sidebar right below Dictation.
 Turn it off with its switch on Settings > Extensions (the Voice
 agent card) and the headset and its arrow leave the top
 of the window, the voice agent hotkeys stop working and leave Settings >
@@ -9118,20 +9118,16 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
 
 ## Extensions, Open In, and integrations
 
-- The **Extensions** row at the bottom of the Settings sidebar, below About,
-  opens the Extensions page. Under it, a small chevron row (*N extension
-  pages*) folds and unfolds the add-on pages: Voice agent, Workspaces, Cloud
-  Boxes, Connectors, Actions, Open In, OS Integration and Debugging, each only
-  while it is shown. Debugging is a built-in extension, on by default, with its
-  switch in the Extensions page's Built-in tab; Connectors and OS Integration are
-  experimental, off by default, with switches in its Experimental tab
-  (`connectorsHidden`, `osIntegrationHidden`, `debuggingHidden`). **Experience >
-  Advanced** never hides a page: it only shows or hides the Power User Flags
-  inside pages. The pages start folded and Settings remembers whether you left
-  them open; a search opens them and lists only the pages that match, and opening
-  one of them from elsewhere (a link, a menu, a turned-off message) opens
-  them too. While they are folded over the page you are on, the chevron row is
-  highlighted.
+- The **Extensions** group on the Settings icon rail, just above About at the
+  bottom, lists the Extensions page first and then the add-on pages: Workspaces,
+  Cloud Boxes, Connectors, Actions, Open In, Beads, OS Integration and
+  Debugging, each only while it is shown. Debugging is a built-in extension, on
+  by default, with its switch in the Extensions page's Built-in tab; Connectors
+  and OS Integration are experimental, off by default, with switches in its
+  Experimental tab (`connectorsHidden`, `osIntegrationHidden`,
+  `debuggingHidden`). **Experience > Advanced** never hides a page: it only shows
+  or hides the Power User Flags inside pages. A search lists only the pages that
+  match.
 - Settings > Extensions is in tabs: **On** (everything that is on, from every
   other tab, grouped under the tab it belongs to with how many are on there;
   something limited to some projects or Spaces says so on its row, and
@@ -9862,8 +9858,8 @@ brings it back when it is already in a popup.
 
 ## Updates (Settings > Updates)
 
-Settings > Updates (`ghostex settings open --tab updates`, first in the Settings
-list, with a count beside it) shows everything this computer uses that Ghostex
+Settings > Updates (`ghostex settings open --tab updates`, first on the Settings
+icon rail, with the count in its corner) shows everything this computer uses that Ghostex
 can update, as a grid of cards: Ghostex itself, your remote machines' Ghostex,
 the agent CLIs you have turned on in Settings > Agents (an agent you turned off
 is never checked, not even for its version), Claude Swap and
@@ -10227,10 +10223,10 @@ which stays see-through on window glass, or a colour (#7dd3fc, or #7dd3fc80 with
 one not set keeps the theme's own. Links follow the accent while Links is empty, and the chat's
 pill dots take the accent (questions), warning (working) and danger (approvals) once those are
 set. Agents set them with `ghostex theme set` ("the borders are too bright" becomes
-`ghostex theme set --dark border=4%`), and you can in Settings > Themes. **Chat colours** has Chat theme, a live chat preview and
-Your messages, Chat box, Cards and Accent; Your messages' slider says how see-through your bubble is, so the glass shows through it.
-**Fine-tune colours**, further down, has the rest under More theme colours (Borders, Dividers,
-Text, Grey text and the others), closed each time the app starts; opened or closed, it stays that
+`ghostex theme set --dark border=4%`), and you can in Settings > Themes. **Chat colours** has Chat theme and a live chat preview.
+**Fine-tune colours**, further down, has every colour under More theme colours: Your messages, Chat box, Cards and Accent first
+(Your messages' slider says how see-through your bubble is, so the glass shows through it), then Borders, Dividers,
+Text, Grey text and the others. It is closed each time the app starts; opened or closed, it stays that
 way until you quit, and its summary says how many of them are set. Every colour
 has a swatch that opens the colour picker, a box for an exact value, an opacity slider once it is
 set and Reset, with one line per appearance the app shows. After an agent-made look is applied, the

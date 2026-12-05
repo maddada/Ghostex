@@ -54,6 +54,10 @@
 
 - **Settings is a window you can move:** drag it by its top edge anywhere, onto another screen too, and it opens where you left it next time. It stays open while you click in Ghostex, switch apps or open other dialogs, and closes only with its × or Escape.
 
+### ⚙️ Settings
+
+- **A simpler Settings sidebar:** Updates and Experience sit on their own at the top of the icon rail and About at its bottom, Keys is now called Input, and in Themes the chat's colours (Your messages, Chat box, Cards, Accent) moved under More theme colours, which stays closed until you open it.
+
 ### 🔄 Sync
 
 - **Pick a primary computer for your settings:** in Settings > Sync, Use settings from picks one computer whose settings your other computers and phones use, for everything that syncs. The pick holds everywhere, settings that follow it show "From" and its name, a change made on another computer changes it on the primary too, and while it is offline the others keep what they got. Settings that belong to one computer, like the glass picture and zoom, stay on each computer.

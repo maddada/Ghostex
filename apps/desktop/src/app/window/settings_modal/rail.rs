@@ -1,6 +1,8 @@
-//! `SettingsSidebarNavigation`: the two-column Settings sidebar (CDXC:Settings 2026-12-02 at
-//! `RailTier` in model.rs): a narrow icon rail on the left for the eight groups beside a sub-page
-//! list of the selected group's pages with full labels, plus expandable Hotkeys sections (titles
+//! `SettingsSidebarNavigation`: the two-column Settings sidebar (CDXC:Settings 2026-12-02 and
+//! 2026-12-05 at `RailTier` in model.rs): a narrow icon rail on the left for the seven groups and
+//! the three pages that stand on it alone (Updates and Experience on top, About at the bottom),
+//! beside a sub-page list of the selected group's pages with full labels (none for a page that
+//! stands alone), plus expandable Hotkeys sections (titles
 //! navigate, only the chevrons expand: CDXC:Settings 2026-09-12 DECISION). The Installed fold is
 //! gone: Extensions lists the Extensions page first followed flatly by each enabled extension's
 //! page. The Show Advanced switch that stood in the footer is gone (CDXC:Settings 2026-10-29 in
@@ -23,7 +25,7 @@ use gpui_component::{h_flex, v_flex};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// Width of the left icon rail column (the 8 group icons + short labels).
+/// Width of the left icon rail column (the group and page icons + short labels).
 pub(crate) const ICON_RAIL_WIDTH: f32 = 64.0;
 /// Gap between the icon rail and the sub-page list.
 pub(crate) const DUAL_NAV_GAP: f32 = 6.0;
@@ -320,16 +322,6 @@ fn render_page(
     let page_fold_key = format!("page:{}", tab.id());
     let (page_fraction, page_present) = shell.rail.fold(&page_fold_key, has_sections && expanded);
     let active = active_tab == tab;
-    let updates_count = (tab == SettingsTabId::Updates)
-        .then(|| {
-            shell
-                .store
-                .read(cx)
-                .host_payload("updatesState")
-                .and_then(|payload| payload["count"].as_u64())
-        })
-        .flatten()
-        .filter(|count| *count > 0);
     let fill_when_active = active && !(has_sections && expanded);
     let row = h_flex()
         .w_full()
@@ -379,18 +371,7 @@ fn render_page(
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .child(ghostex_i18n::tr(tab.title())),
-                )
-                // CDXC:Updates 2026-11-05 DECISION: User (Q1360): the Updates row shows how many updates count (the top bar's number), muted at the row's end.
-                .when_some(updates_count, |this, count| {
-                    this.child(
-                        div()
-                            .ml_auto()
-                            .flex_shrink_0()
-                            .text_size(px(12.0))
-                            .text_color(hsla(p.muted))
-                            .child(count.to_string()),
-                    )
-                }),
+                ),
         )
         .when(has_sections, |this| {
             this.child(
@@ -591,7 +572,9 @@ fn render_page(
     group.into_any_element()
 }
 
-/// One button in the narrow left icon rail: neutral icon + short label for a `RailTier`.
+/// One button in the narrow left icon rail: neutral icon + short label for a `RailTier`, with
+/// `count` (the Updates count) muted in its top-right corner.
+#[allow(clippy::too_many_arguments)]
 fn render_icon_rail_button(
     p: &SettingsPalette,
     tier: RailTier,
@@ -599,6 +582,7 @@ fn render_icon_rail_button(
     target_tab: SettingsTabId,
     needs_switch: bool,
     start_at_top: bool,
+    count: Option<u64>,
     cx: &mut Context<GpuiSettingsModalWindow>,
 ) -> AnyElement {
     let accent = p.raised_hover;
@@ -614,6 +598,7 @@ fn render_icon_rail_button(
         .aria_label(tier.title())
         .aria_selected(selected)
         .accessibility_id(format!("rail-group-{}", tier.id()))
+        .relative()
         .w_full()
         .min_h(px(50.0))
         .px(px(2.0))
@@ -643,10 +628,24 @@ fn render_icon_rail_button(
                 .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
                 .child(ghostex_i18n::tr(tier.short_label())),
         )
+        // CDXC:Updates 2026-11-05 DECISION: User (Q1360): the Updates row shows how many updates count (the top bar's number), muted. Since Updates stands on the icon rail by itself (CDXC:Settings 2026-12-05 in model.rs) the number sits muted in its button's top-right corner.
+        .when_some(count, |this, count| {
+            this.child(
+                div()
+                    .absolute()
+                    .top(px(3.0))
+                    .right(px(4.0))
+                    .text_size(px(10.0))
+                    .line_height(px(12.0))
+                    .text_color(hsla(p.muted))
+                    .child(count.to_string()),
+            )
+        })
         .into_any_element()
 }
 
-/// The two-column Settings sidebar: narrow icon rail (8 groups) + selected group's sub-page list.
+/// The two-column Settings sidebar: narrow icon rail (groups and lone pages) + the selected
+/// group's sub-page list, left out while a page that stands on the rail alone is open.
 pub(crate) fn render_rail(
     shell: &GpuiSettingsModalWindow,
     p: &SettingsPalette,
@@ -669,6 +668,12 @@ pub(crate) fn render_rail(
     // Empty groups (hidden by search, Experience/Power User Flags or disabled extensions) hide
     // their icon from the rail.
     grouped.retain(|(_, bucket)| !bucket.is_empty());
+    let updates_count = shell
+        .store
+        .read(cx)
+        .host_payload("updatesState")
+        .and_then(|payload| payload["count"].as_u64())
+        .filter(|count| *count > 0);
 
     let active_tier = active_tab.tier();
     let selected_tier = if grouped.iter().any(|(tier, _)| *tier == active_tier) {
@@ -685,9 +690,11 @@ pub(crate) fn render_rail(
             .collect()
     };
 
-    let icon_buttons: Vec<AnyElement> = grouped
-        .iter()
-        .map(|(tier, bucket)| {
+    // About stands alone at the rail's bottom, under a spacer (CDXC:Settings 2026-12-05).
+    let mut bottom_buttons: Vec<AnyElement> = Vec::new();
+    let mut icon_buttons: Vec<AnyElement> = Vec::new();
+    for (tier, bucket) in grouped.iter() {
+        let button = {
             let selected = selected_tier == Some(*tier);
             let remembered = remembered_tabs.get(tier).copied();
             let target_tab = remembered
@@ -703,13 +710,27 @@ pub(crate) fn render_rail(
                 target_tab,
                 !active_in_bucket,
                 start_at_top,
+                (*tier == RailTier::Updates)
+                    .then_some(updates_count)
+                    .flatten(),
                 cx,
             )
-        })
-        .collect();
+        };
+        if *tier == RailTier::About {
+            bottom_buttons.push(button);
+        } else {
+            icon_buttons.push(button);
+        }
+    }
+    if !bottom_buttons.is_empty() {
+        icon_buttons.push(div().flex_1().min_h(px(4.0)).into_any_element());
+        icon_buttons.extend(bottom_buttons);
+    }
 
+    // A page that stands on the rail alone has no page list beside it.
+    let shows_sub_rail = selected_tier.is_some_and(|tier| tier.single_page().is_none());
     let mut sub_items: Vec<AnyElement> = Vec::new();
-    if let Some(tier) = selected_tier {
+    if let Some(tier) = selected_tier.filter(|_| shows_sub_rail) {
         sub_items.push(render_group_heading(p, tier));
         if let Some((_, bucket)) = grouped.into_iter().find(|(t, _)| *t == tier) {
             for page in bucket {
@@ -788,7 +809,7 @@ pub(crate) fn render_rail(
         .h_full()
         .gap(px(DUAL_NAV_GAP))
         .child(icon_rail)
-        .child(sub_rail)
+        .when(shows_sub_rail, |this| this.child(sub_rail))
         .into_any_element()
 }
 
