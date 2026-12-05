@@ -5699,7 +5699,13 @@ version of the Projects features in Cursor and Claude Code.
   `"after 12.9.0"` are refused. Question waits unanswered for 24 hours move to
   Needs you automatically, due dates fire on the day, `--every 7d` repeats
   weekly chores when marked done (`--final` stops the repeat), and dropped items
-  clear their waits so they never come back as delivered.
+  clear their waits so they never come back as delivered. Marking an item done
+  from the CLI requires a summary line and where it landed (`--landed
+  main|app|release|phone|none`, or stated plainly in the line), refuses while an
+  attached thread is still active or a linked PR is open or draft (`--force`
+  overrides), and is safe to repeat; items finished on `main` show as "in your
+  app after the next rebuild" until Ghostex is rebuilt, and a follow-up thread
+  working on a finished item resurfaces it as In progress in `item list --check`.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as

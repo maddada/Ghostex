@@ -172,8 +172,7 @@ plain words.
 Update the item in the turn something changes: `item add "<line of work>" --thread <ref>`,
 `item now W<n> "<where it stands>"` (only for work running right now), `item ask` (see above),
 `item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild>` (or `--until YYYY-MM-DD [--every 7d]`; free-text
-waits are refused), `item done W<n> "<the
-one line worth keeping>"`, `item drop W<n>`. Finished work is Done in the turn it is done (reported,
+waits are refused), `item done W<n> "<what changed>" --landed main|app|release|phone|none` (refused while a thread is active or a PR is open; `"on main"` shows as "in your app after the next rebuild" until rebuilt), `item drop W<n>`. Finished work is Done in the turn it is done (reported,
 on main and, for the desktop, in the user's rebuilt app); never hold it In progress waiting on the
 user. Read chapter `items` for statuses, Later and handovers.
 

@@ -40,9 +40,10 @@ USAGE
                               [--answers "A,B" | --answer "A" --answer "B"] [--recommended B]
                               [--multiple [--recommended A,B]] [--free-text] [--holds] [--steps <file|url>] [--tag Q12] [--json]
   ghostex coordinator item ask <W7> (--done <Q12> | --withdraw <Q12>) [--json]
-  ghostex coordinator item wait <W7> --on <W8|Q12|release|ota|rebuild|"words">... [--until <when>] ["<line>"] [--json]
+  ghostex coordinator item wait <W7> [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
   ghostex coordinator item delivered <release|ota|rebuild> [<name>] [--json]
-  ghostex coordinator item done <W7> ["<the one line worth keeping>"] [--json]
+  ghostex coordinator item done <W7> "<what changed>" [--landed main|app|release|phone|none]
+                              [--release <name>] [--link <url|path>] [--final] [--force] [--json]
   ghostex coordinator item drop <W7> [--json]
   ghostex coordinator item restore <W7> [--json]
   ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]
@@ -425,9 +426,17 @@ WORK ITEMS
   flow runs `item delivered release v11.7.1` (it can't be seen from here).
   The item then comes back as delivered: check it shipped and finish it.
   delivered records that an event happened now, for every coordinator of this
-  project, and lists the items it delivered. done finishes it with the one line worth keeping; its open
-  questions and tasks for the user stay under Needs you until they answer or
-  mark them done, or you withdraw them. drop takes it off with everything it asks
+  project, and lists the items it delivered (for rebuild, also any `--landed main`
+  items now in your app). done requires a summary line and where the change landed
+  (`--landed main|app|release|phone|none`, or inferred from phrases like "on main",
+  "in your app", "in release v12.9", "on the phone", or "no code change"); it refuses
+  while an attached thread is still working/waiting or a linked PR is open/draft
+  (pass --force to override), and `item edit --status finished` directs to `item done`.
+  Items finished on `main` show as "in your app after the next rebuild" until rebuilt.
+  Re-running done on an already-finished item is idempotent, and a follow-up thread
+  that becomes active after done resurfaces the item as In progress (flagged in
+  `item list --check`). Its open questions and tasks for the user stay under Needs you
+  until they answer or mark them done, or you withdraw them. drop takes it off with everything it asks
   (restore brings it back for 7 days). edit renames it, attaches or detaches threads, or sets its status
   (needs-you, blocked, moving, waiting, later, next, held, parked, backlog,
   finished). list prints the items by status with their asks, waits and

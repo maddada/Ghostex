@@ -503,6 +503,9 @@ pub struct WorkItem {
     pub now: String,
     pub link: String,
     pub release: String,
+    /// Where a finished item actually landed: `main`, `app`, `release`, `phone`, `none`, or `""`
+    /// for older items and user card drags (migration 0094, work-items review Card 6).
+    pub landed: String,
     pub untested: bool,
     /// The user's tag (one of the sidebar's session tags), "" for none.
     pub tag: String,
@@ -594,6 +597,7 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<WorkItem> {
         now: row.get("nowLine")?,
         link: row.get("link")?,
         release: row.get("release")?,
+        landed: row.get::<_, String>("landed").unwrap_or_default(),
         untested: row.get::<_, i64>("untested")? != 0,
         tag: row.get("tag")?,
         for_thread: row.get::<_, i64>("forThread")? != 0,
@@ -869,17 +873,18 @@ pub(crate) fn write_work_item(
         r#"
         INSERT INTO coordinator_work_items (
           coordinatorProjectId, coordinatorSessionId, itemNumber, title, status, reason, nowLine,
-          link, release, untested, tag, forThread, threadsJson, asksJson, waitsJson, stepsJson,
-          historyJson, createdAt, updatedAt, finishedAt, droppedAt
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+          link, release, landed, untested, tag, forThread, threadsJson, asksJson, waitsJson,
+          stepsJson, historyJson, createdAt, updatedAt, finishedAt, droppedAt
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
         ON CONFLICT (coordinatorProjectId, coordinatorSessionId, itemNumber) DO UPDATE SET
           title = excluded.title, status = excluded.status, reason = excluded.reason,
           nowLine = excluded.nowLine, link = excluded.link, release = excluded.release,
-          untested = excluded.untested, tag = excluded.tag, forThread = excluded.forThread,
-          threadsJson = excluded.threadsJson, asksJson = excluded.asksJson,
-          waitsJson = excluded.waitsJson, stepsJson = excluded.stepsJson,
-          historyJson = excluded.historyJson, updatedAt = excluded.updatedAt,
-          finishedAt = excluded.finishedAt, droppedAt = excluded.droppedAt
+          landed = excluded.landed, untested = excluded.untested, tag = excluded.tag,
+          forThread = excluded.forThread, threadsJson = excluded.threadsJson,
+          asksJson = excluded.asksJson, waitsJson = excluded.waitsJson,
+          stepsJson = excluded.stepsJson, historyJson = excluded.historyJson,
+          updatedAt = excluded.updatedAt, finishedAt = excluded.finishedAt,
+          droppedAt = excluded.droppedAt
         "#,
         params![
             key.0,
@@ -891,6 +896,7 @@ pub(crate) fn write_work_item(
             item.now,
             item.link,
             item.release,
+            item.landed,
             i64::from(item.untested),
             item.tag,
             i64::from(item.for_thread),
@@ -1246,6 +1252,270 @@ fn thread_has_paused_wait(row: &Value) -> bool {
     row["waitKind"] == "usageLimit" || row["state"] == "waiting"
 }
 
+/// Normalizes a `--landed` argument (`main`, `app`, `release`, `phone`, `none` and common
+/// spellings), or `None` when unrecognized (work-items review Card 6).
+pub fn parse_landed(word: &str) -> Option<&'static str> {
+    let norm = word.trim().to_ascii_lowercase().replace(['_', ' '], "-");
+    Some(match norm.as_str() {
+        "main" | "on-main" | "merged" | "branch-merged" => "main",
+        "app" | "in-app" | "in-your-app" | "in-the-app" | "rebuilt" | "rebuild" | "live" => "app",
+        "release" | "in-release" | "in-a-release" | "released" | "shipped" => "release",
+        "phone" | "on-phone" | "on-the-phone" | "ota" | "over-the-air" | "mobile" => "phone",
+        "none" | "no-code" | "no-code-change" | "doc" | "docs" | "answered" | "chore" | "check" => {
+            "none"
+        }
+        _ => return None,
+    })
+}
+
+/// Infers where a finished item landed when the coordinator wrote it plainly in the `done` line
+/// or supplied `--release`.
+fn infer_landed(line: &str, release: &str) -> Option<&'static str> {
+    let lower = line.to_ascii_lowercase();
+    let has_word = |needle: &str| {
+        lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|token| token == needle)
+    };
+    if [
+        "on the phone",
+        "on phone",
+        "phone update",
+        "phone build",
+        "over-the-air",
+        "over the air",
+        "testflight",
+        "app store",
+        "play store",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+        || has_word("ota")
+    {
+        return Some("phone");
+    }
+    if [
+        "in your app",
+        "in the app",
+        "live in the app",
+        "rebuilt",
+        "installed in",
+        "restarted app",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+    {
+        return Some("app");
+    }
+    if !release.trim().is_empty()
+        || ["in release", "in a release", "released in", "shipped in"]
+            .iter()
+            .any(|phrase| lower.contains(phrase))
+        || lower.split_whitespace().any(|token| {
+            let trimmed = token.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | ':'));
+            let Some(rest) = trimmed.strip_prefix('v') else {
+                return false;
+            };
+            let rest = rest.trim_end_matches('.');
+            let parts: Vec<&str> = rest.split('.').collect();
+            parts.len() >= 2
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+                && (lower.contains(&format!("in {trimmed}"))
+                    || lower.contains(&format!("release {trimmed}")))
+        })
+    {
+        return Some("release");
+    }
+    if [
+        "on main",
+        "to main",
+        "into main",
+        "landed on main",
+        "pushed to main",
+        "merged to main",
+        "merged into main",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+    {
+        return Some("main");
+    }
+    if [
+        "no code change",
+        "no code changes",
+        "docs only",
+        "doc only",
+        "config only",
+        "already fixed",
+        "already done",
+        "wontfix",
+        "won't fix",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+    {
+        return Some("none");
+    }
+    None
+}
+
+/// Effective landed state for a finished item: `(kind, label, awaiting_rebuild, rebuilt_at)`.
+/// An item finished on `main` shows as `"in your app after the next rebuild"` until a rebuild
+/// happens after `finished_at`, when it flips automatically to `"in your app"`.
+fn effective_landed(
+    item: &WorkItem,
+    context: &WorkContext<'_>,
+) -> Option<(&'static str, String, bool, Option<String>)> {
+    let finished_at = item.finished_at.as_deref()?;
+    match item.landed.as_str() {
+        "main" => {
+            if let Some(ev) = context.delivered("rebuild", finished_at) {
+                Some(("app", "in your app".to_string(), false, Some(ev.at)))
+            } else {
+                Some((
+                    "main",
+                    "in your app after the next rebuild".to_string(),
+                    true,
+                    None,
+                ))
+            }
+        }
+        "app" => Some(("app", "in your app".to_string(), false, None)),
+        "release" => {
+            let label = if item.release.is_empty() {
+                "in a release".to_string()
+            } else {
+                format!("in release {}", item.release)
+            };
+            Some(("release", label, false, None))
+        }
+        "phone" => Some(("phone", "on the phone".to_string(), false, None)),
+        "none" => Some(("none", "no code change".to_string(), false, None)),
+        _ => None,
+    }
+}
+
+/// Whether an attached thread row is actively running or waiting on live work (not exited to
+/// shell).
+fn thread_is_active_work(row: &Value) -> bool {
+    row["state"] == "working"
+        || (row["state"] == "waiting" && row["waitKind"] != "agentExited")
+        || !text(row, "unfinished").is_empty()
+}
+
+/// An attached thread that became active *after* `item.finished_at` (follow-up work started on an
+/// item already marked done, work-items review Card 6).
+fn reopening_thread<'a>(item: &WorkItem, threads: &[&'a Value]) -> Option<&'a Value> {
+    let finished = parse_time(item.finished_at.as_deref()?)?;
+    threads.iter().copied().find(|row| {
+        thread_is_active_work(row)
+            && parse_time(row["activeAt"].as_str().unwrap_or_default())
+                .is_some_and(|at| at > finished)
+    })
+}
+
+/// Whether any attached thread has activity recorded strictly after `item.finished_at`.
+fn has_thread_activity_after_finish(item: &WorkItem, context: &WorkContext<'_>) -> bool {
+    let Some(finished) = item.finished_at.as_deref().and_then(parse_time) else {
+        return false;
+    };
+    item.threads
+        .iter()
+        .filter_map(|thread| context.thread(thread))
+        .any(|row| {
+            parse_time(row["activeAt"].as_str().unwrap_or_default()).is_some_and(|at| at > finished)
+        })
+}
+
+/// Attached threads that block marking an item done (still working, waiting, or unfinished).
+fn active_threads_blocking_done(item: &WorkItem, context: &WorkContext<'_>) -> Vec<String> {
+    let mut active = Vec::new();
+    for thread in &item.threads {
+        let Some(row) = context.thread(thread) else {
+            continue;
+        };
+        let state = text(row, "state");
+        let unfinished = text(row, "unfinished");
+        let reason = if state == "working" {
+            "working".to_string()
+        } else if state == "waiting" && row["waitKind"] != "agentExited" {
+            "waiting".to_string()
+        } else if !unfinished.is_empty() {
+            unfinished
+        } else {
+            continue;
+        };
+        let title = text(row, "title");
+        if title.is_empty() {
+            active.push(format!("{} ({reason})", thread.session_id));
+        } else {
+            active.push(format!("{} {title} ({reason})", thread.session_id));
+        }
+    }
+    active
+}
+
+/// Open or draft pull requests linked on the item itself or any of its attached threads.
+fn open_prs_blocking_done(
+    item: &WorkItem,
+    extra_link: Option<&str>,
+    context: &WorkContext<'_>,
+) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut open = Vec::new();
+    let mut push_pr = |pr: &Value| {
+        let state = text(pr, "state").to_ascii_lowercase();
+        if !matches!(state.as_str(), "open" | "draft") {
+            return;
+        }
+        let key = pr
+            .get("number")
+            .and_then(Value::as_u64)
+            .map(|n| format!("#{n}"))
+            .or_else(|| {
+                let label = text(pr, "label");
+                (!label.is_empty()).then_some(label)
+            })
+            .or_else(|| {
+                let url = text(pr, "url");
+                (!url.is_empty()).then_some(url)
+            })
+            .unwrap_or_else(|| "PR".to_string());
+        if seen.insert(key.clone()) {
+            let label = if key.starts_with('#') {
+                format!("PR {key}")
+            } else {
+                key
+            };
+            open.push(format!("{label} ({state})"));
+        }
+    };
+    for link in [Some(item.link.as_str()), extra_link].into_iter().flatten() {
+        if link.trim().is_empty() {
+            continue;
+        }
+        if let Some(pr) = super::board::item_pr(link) {
+            push_pr(&pr);
+        }
+    }
+    for thread in &item.threads {
+        let Some(row) = context.thread(thread) else {
+            continue;
+        };
+        if let Some(pr) = row.get("pullRequest").filter(|pr| pr.is_object()) {
+            push_pr(pr);
+        }
+        for link in row["links"].as_array().into_iter().flatten() {
+            if text(link, "kind").eq_ignore_ascii_case("pr") {
+                push_pr(link);
+            }
+        }
+    }
+    open
+}
+
 /// The status the user sees and who has the ball.
 pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Value) {
     let you = || json!({ "kind": "user", "label": "You" });
@@ -1274,6 +1544,12 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
         }
         if item.asks.iter().any(WorkAsk::is_open) {
             return ("needs", you());
+        }
+        // CDXC:Coordinators 2026-12-06 WHY (work-items review Card 6):
+        // If a coordinator sent a follow-up to an attached thread after marking the item done, the
+        // work is active again and must not stay hidden under Finished.
+        if let Some(row) = reopening_thread(item, &threads) {
+            return ("moving", thread_owner(row));
         }
         return ("finished", nobody());
     }
@@ -1664,6 +1940,27 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     }
     if let Some(at) = &item.finished_at {
         out["finishedAt"] = json!(at);
+        if status == "moving" {
+            let thread_rows: Vec<&Value> = item
+                .threads
+                .iter()
+                .filter_map(|thread| context.thread(thread))
+                .collect();
+            if let Some(row) = reopening_thread(item, &thread_rows) {
+                let label = format!("{} {}", text(row, "sessionId"), text(row, "title"));
+                out["reopenedByThread"] = json!(label.trim());
+            }
+        }
+        if let Some((kind, label, awaiting_rebuild, rebuilt_at)) = effective_landed(item, context) {
+            out["landed"] = json!(kind);
+            out["landedLabel"] = json!(label);
+            if awaiting_rebuild {
+                out["awaitingRebuild"] = json!(true);
+            }
+            if let Some(rebuilt_at) = rebuilt_at {
+                out["rebuiltAt"] = json!(rebuilt_at);
+            }
+        }
     }
     if let Some(at) = &item.dropped_at {
         out["droppedAt"] = json!(at);
@@ -1954,6 +2251,8 @@ pub fn work_value(
         .iter()
         .filter(|item| {
             all || (item.dropped_at.is_none() && item.asks.iter().any(WorkAsk::is_open))
+                || (item.dropped_at.is_none()
+                    && effective_landed(item, &context).is_some_and(|(_, _, awaiting, _)| awaiting))
                 || item
                     .finished_at
                     .as_deref()
@@ -2078,7 +2377,7 @@ pub struct WorkProblem {
 /// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
 /// `status` and the automatic `<ghostex-system>` note use, and the commands that settle one
 /// (`W<n>` stands for its item).
-pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 8] = [
+pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 9] = [
     (
         "overdue",
         "Due today or overdue",
@@ -2090,6 +2389,12 @@ pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 8] = [
         "Published Live page not pasted in chat (added to Needs you automatically)",
         "unpasted Live page",
         "Paste its ```visual block in your reply, or run `ghostex page retire <id>` if obsolete.",
+    ),
+    (
+        "reopened",
+        "Marked done, but a thread is active again",
+        "active after done",
+        "Move it back (`item now W<n> \"<line>\"`), wait for the thread, then finish again (`item done W<n> \"<line>\" --landed ...`).",
     ),
     (
         "delivered",
@@ -2153,6 +2458,13 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
                 detail: detail.to_string(),
             })
         };
+        let reopened = item
+            .get("reopenedByThread")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !reopened.is_empty() {
+            add("reopened", reopened);
+        }
         let delivered = item
             .get("delivered")
             .and_then(Value::as_str)
@@ -2592,16 +2904,28 @@ fn delivered_request(
         .filter(|item| text(item, "delivered").contains(&format!("{kind}:")))
         .map(|item| json!({ "ref": item["ref"], "title": item["title"], "now": item["now"] }))
         .collect();
-    Ok((
-        json!({
-            "event": kind,
-            "name": name,
-            "at": now,
-            "items": delivered,
-            "notice": idle_notice(&work),
-        }),
-        true,
-    ))
+    let rebuilt: Vec<Value> = if kind == "rebuild" {
+        work["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| text(item, "rebuiltAt") == now)
+            .map(|item| json!({ "ref": item["ref"], "title": item["title"], "now": item["now"] }))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut response = json!({
+        "event": kind,
+        "name": name,
+        "at": now,
+        "items": delivered,
+        "notice": idle_notice(&work),
+    });
+    if !rebuilt.is_empty() {
+        response["rebuilt"] = json!(rebuilt);
+    }
+    Ok((response, true))
 }
 
 /// `/api/coordinatorWork`. `op` is `list` (default; `all` for finished and dropped too), `delivered`
@@ -2695,6 +3019,7 @@ pub fn handle_work_request(
             item.now = line.clone();
             item.status = "moving".to_string();
             item.finished_at = None;
+            item.landed.clear();
             // Drop one-off waits; keep any repeating-chore template so `item done` still re-arms it.
             item.waits.retain(|wait| !wait.every.is_empty());
             attach_threads(&mut item, param_threads(params), &now);
@@ -3014,6 +3339,7 @@ pub fn handle_work_request(
             item.waits = parsed_waits;
             item.status = "waiting".to_string();
             item.finished_at = None;
+            item.landed.clear();
             if let Some(line) = param_text(params, "text") {
                 item.now = line;
             }
@@ -3054,10 +3380,24 @@ pub fn handle_work_request(
             }
         }
         "done" => {
-            if let Some(line) = param_text(params, "text") {
-                item.now = line;
-            }
+            // CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 6):
+            // Marking an item done from the coordinator CLI requires a summary line and where it
+            // landed (`main`, `app`, `release`, `phone`, `none`), refuses while an attached thread
+            // is still active or a linked PR is still open/draft (unless `--force`), and is
+            // idempotent on already-finished items. User clicks/drags through `/api/coordinatorBoard`
+            // pass internal `byUser: true` (stripped on `/api/coordinatorWork`) so desktop, web and
+            // 11.2.1+ phone users are never blocked.
+            let by_user = params.get("byUser").and_then(Value::as_bool) == Some(true);
+            let force = params.get("force").and_then(Value::as_bool) == Some(true);
             let final_done = params.get("final").and_then(Value::as_bool) == Some(true);
+            let explicit_landed = match param_text(params, "landed") {
+                Some(raw) => Some(parse_landed(&raw).ok_or_else(|| {
+                    bad(format!(
+                        "Unknown --landed value \"{raw}\". Use main, app, release, phone, or none."
+                    ))
+                })?),
+                None => None,
+            };
             let repeating = if final_done {
                 None
             } else {
@@ -3065,6 +3405,71 @@ pub fn handle_work_request(
                     parse_repeat_days(&wait.every).map(|(days, norm)| (days, norm, wait.clone()))
                 })
             };
+            let all_items = list_work_items(db, key)?;
+            let context = WorkContext::new(threads, &all_items).with_coordinator(Some(key));
+            let incoming_line = param_text(params, "text");
+            let incoming_link = param_text(params, "link");
+            let incoming_release = param_text(params, "release");
+            if !by_user
+                && !force
+                && repeating.is_none()
+                && item.finished_at.is_some()
+                && !has_thread_activity_after_finish(&item, &context)
+                && !(item.landed.is_empty() && explicit_landed.is_some())
+            {
+                let mut out = answer(&item, threads, db, key);
+                out["alreadyDone"] = json!(true);
+                return Ok((out, false));
+            }
+            if !by_user {
+                let line = incoming_line.as_deref().ok_or_else(|| {
+                    bad(format!(
+                        "Say what changed and where it landed: `ghostex coordinator item done {name} \"<what changed>\" --landed main|app|release|phone|none`."
+                    ))
+                })?;
+                if !force {
+                    let active = active_threads_blocking_done(&item, &context);
+                    if !active.is_empty() {
+                        return Err(bad(format!(
+                            "Cannot mark {name} done while its thread is still active: {}. Wait for it to finish, detach it, or pass --force.",
+                            active.join("; ")
+                        )));
+                    }
+                    let open_prs = open_prs_blocking_done(&item, incoming_link.as_deref(), &context);
+                    if !open_prs.is_empty() {
+                        return Err(bad(format!(
+                            "Cannot mark {name} done while its pull request is still open: {}. Merge it first, or pass --force.",
+                            open_prs.join("; ")
+                        )));
+                    }
+                }
+                if repeating.is_none() {
+                    let effective_release = incoming_release
+                        .as_deref()
+                        .unwrap_or(item.release.as_str());
+                    let landed = explicit_landed
+                        .or_else(|| infer_landed(line, effective_release))
+                        .ok_or_else(|| {
+                            bad(format!(
+                                "Say where {name} landed: pass `--landed main|app|release|phone|none`, or include it in the line (\"on main\", \"in your app\", \"in release v12.9\", \"on the phone\", \"no code change\")."
+                            ))
+                        })?;
+                    item.landed = landed.to_string();
+                } else {
+                    item.landed.clear();
+                }
+            } else if let Some(landed) = explicit_landed {
+                item.landed = landed.to_string();
+            }
+            if let Some(line) = incoming_line {
+                item.now = line;
+            }
+            if let Some(link) = incoming_link {
+                item.link = link;
+            }
+            if let Some(release) = incoming_release {
+                item.release = release;
+            }
             if let Some((days, norm, template)) = repeating {
                 let today = Local::now().date_naive();
                 let old_due = NaiveDate::parse_from_str(template.until.trim(), "%Y-%m-%d")
@@ -3407,9 +3812,18 @@ fn apply_edit(
             )));
         }
         if status == "finished" {
+            let by_user = params.get("byUser").and_then(Value::as_bool) == Some(true);
+            if !by_user {
+                return Err(bad(format!(
+                    "Finish {} with `ghostex coordinator item done {} \"<what changed>\" --landed main|app|release|phone|none` so open threads, open PRs, and where it landed are checked.",
+                    item.reference(),
+                    item.reference()
+                )));
+            }
             item.finished_at = Some(at.to_string());
         } else {
             item.finished_at = None;
+            item.landed.clear();
         }
         if status != item.status || reason != item.reason {
             item.status = status.to_string();
