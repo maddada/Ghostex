@@ -165,6 +165,9 @@ impl GhostexGpuiApp {
             cef::BrowserPageMetadataEvent::CopyToClipboard(item) => {
                 gpui_copy_to_clipboard(item, cx);
             }
+            cef::BrowserPageMetadataEvent::CopyFailed(message) => {
+                gpui_copy_failed_feedback(message, cx);
+            }
             _ => return,
         }
         cx.notify();

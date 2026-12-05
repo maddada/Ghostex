@@ -465,6 +465,28 @@ impl GpuiVisualPageModalWindow {
                             .detach();
                         return;
                     }
+                    /*
+                    CDXC:ContextMenus 2026-12-05 WHY:
+                    User: "when i right click on an image inside the live page pop up and click on copy image that doesn't work ... make sure all copy actions in menu work in the live page pop up". The menu's Copy image, Copy link address and Copy image address rows hand what they copy to the page's owner (`run_browser_context_menu_command` in cef/shell/browser_handlers.rs), and this window dropped it, so they did nothing while the picture's own copy button, which copies inside the page, worked. It goes on the clipboard here the way every Browser page's does.
+                    */
+                    cef::BrowserPageMetadataEvent::CopyToClipboard(item) => {
+                        let async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                async_cx.update(|cx| gpui_copy_to_clipboard(item, cx));
+                            })
+                            .detach();
+                        return;
+                    }
+                    cef::BrowserPageMetadataEvent::CopyFailed(message) => {
+                        let async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                async_cx.update(|cx| gpui_copy_failed_feedback(message, cx));
+                            })
+                            .detach();
+                        return;
+                    }
                     _ => return,
                 };
                 let modal = modal.clone();
