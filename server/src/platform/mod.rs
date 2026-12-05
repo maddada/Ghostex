@@ -14,6 +14,7 @@ pub(crate) mod owner_only;
 pub(crate) mod process;
 #[cfg(windows)]
 pub(crate) mod process_files;
+pub(crate) mod process_start;
 pub mod resources;
 pub mod shell;
 #[cfg(windows)]

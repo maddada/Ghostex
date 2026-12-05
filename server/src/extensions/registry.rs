@@ -72,11 +72,14 @@ fn log_skipped_extension_once(id: &str, message: &str) {
 
 impl ExtensionRegistry {
     pub(crate) fn new_with_api_url(paths: &GxserverPaths, api_url: String) -> Self {
+        let records = super::server_record::ServerRecords::new(&paths.extensions_dir);
+        // Servers an earlier gxserver started and left running (server_record.rs).
+        records.stop_left_over_in_background();
         let registry = Self {
             extensions_dir: paths.extensions_dir.clone(),
             store_file: paths.extensions_store_file.clone(),
             gate: Arc::new(Mutex::new(())),
-            runtime: ExtensionRuntime::new(api_url),
+            runtime: ExtensionRuntime::new(api_url, records),
             store_content: Arc::new(Mutex::new(HashMap::new())),
             recent_catalog: Arc::new(Mutex::new(None)),
             panels: super::PanelStore::new(&paths.extensions_dir),
@@ -240,7 +243,7 @@ impl ExtensionRegistry {
 
     pub(crate) fn uninstall(&self, id: &str) -> ExtensionResult<()> {
         validate_extension_id(id)?;
-        self.runtime.stop(id)?;
+        self.stop_servers(id)?;
         self.runtime.forget_page_token(id);
         let _guard = self.lock()?;
         let destination = self.installed_dir().join(id);
@@ -389,7 +392,7 @@ impl ExtensionRegistry {
             None
         };
         if !state.enabled {
-            self.runtime.stop(id)?;
+            self.stop_servers(id)?;
             self.runtime.forget_page_token(id);
         }
         let installed = InstalledExtension {
@@ -511,7 +514,7 @@ impl ExtensionRegistry {
         }
         let previous_manifest = read_manifest(&self.installed_dir().join(&id), Some(&id)).ok();
         check_install_approval(&manifest, previous_manifest.as_ref(), approval)?;
-        self.runtime.stop(&id)?;
+        self.stop_servers(&id)?;
         self.runtime.forget_page_token(&id);
         let mut store = read_store(&self.store_file)?;
         let mut state = store_entry_for_install(&manifest, store.get(&id), approval);
@@ -775,6 +778,14 @@ impl ExtensionRegistry {
     pub(crate) fn stop(&self, id: &str) -> ExtensionResult<ExtensionRuntimeStatus> {
         validate_extension_id(id)?;
         self.runtime.stop(id)
+    }
+
+    /// Stops the extension's server, and any an earlier gxserver started for it and left running,
+    /// before its folder is replaced or removed or it is turned off.
+    fn stop_servers(&self, id: &str) -> ExtensionResult<()> {
+        self.runtime.stop(id)?;
+        self.runtime.records().stop_left_over(Some(id));
+        Ok(())
     }
 
     pub(crate) fn status(&self, id: &str) -> ExtensionResult<ExtensionRuntimeStatus> {

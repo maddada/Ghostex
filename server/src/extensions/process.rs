@@ -27,6 +27,8 @@ const STOP_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) struct ExtensionRuntime {
     inner: Arc<Mutex<ExtensionRuntimeInner>>,
     api_url: String,
+    /// The servers it started, on disk for the next gxserver (server_record.rs).
+    records: super::server_record::ServerRecords,
 }
 
 struct ExtensionRuntimeInner {
@@ -63,7 +65,7 @@ struct LaunchSpec {
 }
 
 impl ExtensionRuntime {
-    pub(crate) fn new(api_url: String) -> Self {
+    pub(crate) fn new(api_url: String, records: super::server_record::ServerRecords) -> Self {
         Self {
             inner: Arc::new(Mutex::new(ExtensionRuntimeInner {
                 statuses: HashMap::new(),
@@ -73,11 +75,16 @@ impl ExtensionRuntime {
                 page_tokens: HashMap::new(),
             })),
             api_url,
+            records,
         }
     }
 
     pub(crate) fn api_url(&self) -> &str {
         &self.api_url
+    }
+
+    pub(crate) fn records(&self) -> &super::server_record::ServerRecords {
+        &self.records
     }
 
     /// The extension's page token, made on first use.
@@ -421,6 +428,9 @@ fn monitor_process(
         }
     };
     let pid = child.id();
+    // Dropped on every return below, once the server is stopped or gone; before the reply to a
+    // stop, so a gxserver that exits right after stopping its servers leaves no record behind.
+    let record = runtime.records.track(&id, &generation, pid);
     runtime.update_status(
         &id,
         ExtensionRuntimeStatus {
@@ -435,6 +445,7 @@ fn monitor_process(
         if let Ok(reply) = stop_rx.try_recv() {
             terminate_process_group(&mut child);
             runtime.clear_runtime(&id, ExtensionRuntimeStatus::stopped(), Some(&generation));
+            drop(record);
             let _ = reply.send(());
             let _ = started_tx.send(());
             return;
@@ -507,6 +518,7 @@ fn monitor_process(
             Ok(reply) => {
                 terminate_process_group(&mut child);
                 runtime.clear_runtime(&id, ExtensionRuntimeStatus::stopped(), Some(&generation));
+                drop(record);
                 let _ = reply.send(());
                 return;
             }
