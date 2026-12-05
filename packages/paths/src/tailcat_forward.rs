@@ -757,7 +757,8 @@ enum ProbeOutcome {
 /// say anything or to close it.
 fn probe_client(port: u16, probe: ForwardProbe, shared: &Shared) -> ProbeOutcome {
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_secs(2)) else {
+    let Ok(mut stream) = crate::loopback_connect::connect_timeout(&address, Duration::from_secs(2))
+    else {
         // The client no longer listens: it is exiting, which the supervisor sees by itself.
         return ProbeOutcome::Aborted;
     };
@@ -868,7 +869,7 @@ fn serve_connection(id: u64, stream: TcpStream, shared: Arc<Shared>, speaks_firs
         let _ = stream.shutdown(Shutdown::Both);
         return;
     };
-    let Ok(upstream) = TcpStream::connect((FORWARD_HOST, port)) else {
+    let Ok(upstream) = crate::loopback_connect::connect((FORWARD_HOST, port)) else {
         // The client went away between printing its port and this connect; the supervisor starts
         // it again.
         let _ = stream.shutdown(Shutdown::Both);

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🐧 Linux
+
+- **Clients no longer hold port 58744 by connecting to themselves:** while Ghostex's background service is stopped, clients retrying the local port on Linux could be assigned port 58744 as their own local port and connect to themselves, blocking the service from starting until a reboot. Every Ghostex client now detects and resets a self-connected socket immediately before retrying, and the background service explains that case plainly if another program holds the port that way ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.

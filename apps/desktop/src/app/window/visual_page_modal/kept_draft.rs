@@ -147,8 +147,9 @@ fn post_kept(url: &str, body: &str) -> bool {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(SEND_TIMEOUT))
         .http_status_as_error(false)
+        .proxy(None)
         .build();
-    let agent = ureq::Agent::new_with_config(config);
+    let agent = ghostex_gx_client::loopback_safe_agent(config);
     let Some((status, answer)) = post_draft(&agent, url, body) else {
         return false;
     };

@@ -57,6 +57,10 @@ pub fn request(
             NoAnswer::TimedOut => NoAnswer::ConnectTimedOut,
             other => other,
         })?;
+    if matches!((stream.local_addr(), stream.peer_addr()), (Ok(local), Ok(peer)) if local == peer) {
+        abort_self_connected(stream);
+        return Err(NoAnswer::Refused);
+    }
     stream
         .set_write_timeout(Some(remaining(deadline)?))
         .map_err(no_answer)?;
@@ -107,6 +111,28 @@ fn remaining(deadline: Instant) -> Result<Duration, NoAnswer> {
         .checked_duration_since(Instant::now())
         .filter(|left| !left.is_zero())
         .ok_or(NoAnswer::TimedOut)
+}
+
+fn abort_self_connected(stream: TcpStream) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        // SAFETY: `stream` owns the descriptor and `linger` matches `SO_LINGER`'s C layout.
+        unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&linger as *const libc::linger).cast(),
+                std::mem::size_of::<libc::linger>() as libc::socklen_t,
+            );
+        }
+    }
+    drop(stream);
 }
 
 fn parse(body: Vec<u8>) -> Option<serde_json::Value> {
