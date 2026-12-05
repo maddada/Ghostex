@@ -305,10 +305,9 @@ impl GhostexGpuiApp {
             return;
         };
         let current = state.conversation.start_target;
-        let coordinator_label = match coordinator.trim() {
-            "" => KanbanStartTarget::Coordinator.label().to_string(),
-            title => format!("{} ({title})", KanbanStartTarget::Coordinator.label()),
-        };
+        // The coordinator's name goes on the row's dimmed second line (CDXC:ProjectBoard
+        // 2026-12-05 in context_menu.rs, `subtitle`).
+        let coordinator = coordinator.trim().to_string();
         let row = |target: KanbanStartTarget| {
             action(json!({
                 "type": "pickStartTarget",
@@ -318,12 +317,13 @@ impl GhostexGpuiApp {
         };
         GpuiContextMenu::new()
             .menu_with_icon_and_check(
-                coordinator_label,
+                KanbanStartTarget::Coordinator.label(),
                 KanbanStartTarget::Coordinator.icon(),
                 current == KanbanStartTarget::Coordinator,
                 false,
                 row(KanbanStartTarget::Coordinator),
             )
+            .subtitle(coordinator)
             .menu_with_icon_and_check(
                 KanbanStartTarget::NewSession.label(),
                 KanbanStartTarget::NewSession.icon(),

@@ -3,7 +3,8 @@
 //! sends the bead to the coordinator, so the desktop board, the GPUI web build, the phone's bead
 //! screen and `ghostex board start-work --coordinator` share one default and send the same words.
 //!
-//! SEE-ALSO: apps/desktop/src/app/native_kanban/start_target.rs (the split button and its menu),
+//! SEE-ALSO: apps/desktop/src/app/native_kanban/panel.rs and actions.rs (the split button and its
+//! menu),
 //! apps/desktop/src/app/gx_store/create/board.rs (`getState`, `sendToCoordinator`,
 //! `setStartWorkTarget`), apps/mobile/app/src/beads/startWork.ts (the phone's split button),
 //! server/src/server/board_start_work_target_http.rs (the endpoints).
@@ -17,6 +18,7 @@ use serde_json::{json, Map, Value};
 use crate::board_start_work::{
     bead_link_match_key, find_usable_linked_session, global_beads_directory, link_store_key,
     project_id_of, read_trimmed, read_trimmed_value, resolve_board_project_and_bead,
+    select_link_store_projects,
 };
 use crate::domain::{DomainRepository, DomainStateError};
 
@@ -131,8 +133,11 @@ fn update_board_config(
 
 /// What `/api/sendBoardWorkToCoordinator` does once the bead is resolved.
 pub enum CoordinatorSendPlan {
-    /// The bead already has a session working it: nothing is sent.
-    AlreadyLinked(Value),
+    /// The bead already has a session working it: nothing is sent. Carries the board's project id.
+    AlreadyLinked {
+        board_project_id: String,
+        answer: Value,
+    },
     Send(CoordinatorSend),
 }
 
@@ -145,8 +150,8 @@ pub struct CoordinatorSend {
     pub message: String,
 }
 
-/// Resolves the bead and the project's main coordinator, and notes the bead as sent so the
-/// coordinator's link moves its card to In Progress (`settle_coordinator_link`).
+/// Resolves the bead and the project's main coordinator without changing anything: the bead is
+/// noted as sent (`record_coordinator_send`) only once the coordinator got it.
 pub fn plan_coordinator_send(
     repository: &DomainRepository<'_>,
     db: &rusqlite::Connection,
@@ -172,20 +177,22 @@ pub fn plan_coordinator_send(
         &global_beads_directory(),
     )?;
     let board_project_id = project_id_of(&board_project)?;
-    if let Some((project_id, session_id)) = find_usable_linked_session(
-        repository,
-        db,
-        server_id,
-        std::slice::from_ref(&board_project),
-        &bead_id,
-        Some(board_project_id.as_str()),
-    )? {
-        return Ok(CoordinatorSendPlan::AlreadyLinked(json!({
-            "sent": false,
-            "alreadyLinked": true,
-            "projectId": project_id,
-            "sessionId": session_id,
-        })));
+    // A link written on a worktree or sibling project that shares this Beads store counts too, as
+    // in `associate_board_session`, so the coordinator never gets work a session already has.
+    let store_projects =
+        select_link_store_projects(&board_project, &projects, &global_beads_directory());
+    if let Some((project_id, session_id)) =
+        find_usable_linked_session(repository, db, server_id, &store_projects, &bead_id, None)?
+    {
+        return Ok(CoordinatorSendPlan::AlreadyLinked {
+            answer: json!({
+                "sent": false,
+                "alreadyLinked": true,
+                "projectId": project_id,
+                "sessionId": session_id,
+            }),
+            board_project_id,
+        });
     }
     let (project_id, session_id) =
         crate::coordinators::main_coordinator_of(db, repository, &board_project_id).ok_or_else(
@@ -207,9 +214,26 @@ pub fn plan_coordinator_send(
         read_trimmed_value(&bead, "description").as_deref(),
         read_trimmed_value(&bead, "external_ref").as_deref(),
     );
+    Ok(CoordinatorSendPlan::Send(CoordinatorSend {
+        project_id,
+        session_id,
+        title,
+        bead_id: canonical_bead_id,
+        board_project_id,
+        message,
+    }))
+}
+
+/// Notes a bead the coordinator got, so the link its session writes moves the card to In
+/// Progress (`settle_coordinator_link`).
+pub fn record_coordinator_send(
+    repository: &DomainRepository<'_>,
+    board_project_id: &str,
+    bead_id: &str,
+) -> Result<(), DomainStateError> {
     let sent_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    update_board_config(repository, &board_project_id, |config| {
-        let match_key = bead_link_match_key(&canonical_bead_id);
+    update_board_config(repository, board_project_id, |config| {
+        let match_key = bead_link_match_key(bead_id);
         let mut pending: Vec<Value> = config
             .get(PENDING_KEY)
             .and_then(Value::as_array)
@@ -223,19 +247,11 @@ pub fn plan_coordinator_send(
                     .is_some_and(|id| bead_link_match_key(id) != match_key)
             })
             .collect();
-        pending.push(json!({ "beadId": canonical_bead_id, "sentAt": sent_at }));
+        pending.push(json!({ "beadId": bead_id, "sentAt": sent_at }));
         let excess = pending.len().saturating_sub(PENDING_MAX);
         pending.drain(..excess);
         config.insert(PENDING_KEY.to_string(), Value::Array(pending));
-    })?;
-    Ok(CoordinatorSendPlan::Send(CoordinatorSend {
-        project_id,
-        session_id,
-        title,
-        bead_id: canonical_bead_id,
-        board_project_id,
-        message,
-    }))
+    })
 }
 
 /// The message the coordinator gets: the bead, and how to put the session it starts on the card.

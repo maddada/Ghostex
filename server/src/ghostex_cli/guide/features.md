@@ -6146,8 +6146,8 @@ stays on one line: search is an icon until you press it (then the field takes th
   child** opens it with that epic chosen.
 - **Board**: the board you know from the Kanban, drawn in the same quiet style:
   lanes follow the statuses (backlog, open, in progress, test, review, done),
-  you drag cards between lanes, and the card's start button sends it to work. In
-  a project with a coordinator the button is **Send to coordinator** or **Start
+  you drag cards between lanes, and the open card's Start work button sends it
+  to work. In a project with a coordinator the button is **Send to coordinator** or **Start
   new session**, with an arrow beside it to pick the other way; picking a row
   sends the bead now and becomes that project's default (the tick marks it), kept
   on the computer that owns the project, so the desktop, the web page and the
@@ -10581,4 +10581,4 @@ terminalViewWidthMode match-chat`.
   sidebar bell (kept visible with `notificationsTitlebarButtonHidden false`)
   lists every finished turn with what the agent said.
 - "What does the Beads view do, and how do I start work on a bead?" (also asked as "What does the Kanban board do"): see Beads view (was Kanban); on the Board, a card's Send to coordinator or Start new session button sends it to the project's coordinator or starts a new session for it (the arrow beside it picks the other way and makes it the project's default), and from the command line `ghostex board start-work <bead-id>` (add `--coordinator --project-id <id>` to send it to the coordinator).
-- "Does a coordinator use the Kanban board?": not on its own. A coordinator's Work panel is its own list of work (see Coordinators, Work items and The Work panel); the Beads view shows the Beads issues in the repository (Beads view). Tell the coordinator "use Beads to manage the work" (it reads `ghostex board guide`) or "work the high-priority beads on the board" and it keeps tasks as cards and starts a thread per card. Docs: ghostex.dev/docs/workflows/orchestrators.
+- "Does a coordinator use the Kanban board?": not on its own. A coordinator's Work panel is its own list of work (see Coordinators, Work items and The Work panel); the Beads view shows the Beads issues in the repository (Beads view). Tell the coordinator "use Beads to manage the work" (it reads `ghostex board guide`) or "work the high-priority beads on the board" and it keeps tasks as cards and starts a session for each card; a card you send it from the Board with **Send to coordinator** gets one too. Docs: ghostex.dev/docs/workflows/orchestrators.

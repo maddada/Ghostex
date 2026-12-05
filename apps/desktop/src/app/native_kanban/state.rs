@@ -113,9 +113,14 @@ pub(crate) enum KanbanPanel {
 #[derive(Clone, Debug)]
 pub(crate) enum KanbanConversationRequest {
     State,
-    StartWork { ticket_id: String },
+    StartWork {
+        ticket_id: String,
+    },
     SendToCoordinator,
-    SetStartTarget,
+    /// Saving the project's default to a new session, then starting `then_start` that way.
+    SetStartTarget {
+        then_start: String,
+    },
     Jump,
 }
 

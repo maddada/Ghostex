@@ -69,16 +69,13 @@ impl GhostexGpuiApp {
                     Some(
                         KanbanConversationRequest::StartWork { .. }
                         | KanbanConversationRequest::SendToCoordinator
+                        | KanbanConversationRequest::SetStartTarget { .. }
                         | KanbanConversationRequest::Jump,
                     ) => {
                         this.native_kanban.busy_ticket = None;
                         this.native_kanban_notify(cx);
                     }
-                    Some(
-                        KanbanConversationRequest::State
-                        | KanbanConversationRequest::SetStartTarget,
-                    )
-                    | None => {}
+                    Some(KanbanConversationRequest::State) | None => {}
                 }
             });
         })
@@ -143,7 +140,7 @@ impl GhostexGpuiApp {
         } else {
             self.native_kanban_toast(
                 "Could not start ticket work",
-                "The Ghostex sidebar runtime is not available.",
+                "Ghostex is not ready yet. Try again in a moment.",
                 cx,
             );
         }
@@ -164,7 +161,9 @@ impl GhostexGpuiApp {
     }
 
     /// A row of the Start work arrow's menu: sends the bead that way now and makes it the
-    /// project's default (Q497).
+    /// project's default (Q497). The button shows the new default only once gxserver saved it
+    /// (the answer's board state), so a failed send leaves it as it was. A new session waits for
+    /// the save: both rewrite the project's board details, and the save would drop the new link.
     pub(crate) fn native_kanban_pick_start_target(
         &mut self,
         ticket_id: &str,
@@ -174,21 +173,28 @@ impl GhostexGpuiApp {
         if self.native_kanban.busy_ticket.is_some() {
             return;
         }
-        self.native_kanban.conversation.start_target = target;
+        // As the main button does: the board shows the card move or the notice.
+        self.native_kanban.panel = None;
         match target {
             KanbanStartTarget::Coordinator => {
                 self.native_kanban_send_to_coordinator(ticket_id, true, cx);
             }
             KanbanStartTarget::NewSession => {
-                self.native_kanban_conversation_request(
+                if self.native_kanban_conversation_request(
                     "setStartWorkTarget",
                     json!({ "target": target.wire() }),
-                    KanbanConversationRequest::SetStartTarget,
+                    KanbanConversationRequest::SetStartTarget {
+                        then_start: ticket_id.to_string(),
+                    },
                     cx,
-                );
-                self.native_kanban_start_work(ticket_id, cx);
+                ) {
+                    self.native_kanban.busy_ticket = Some(ticket_id.to_string());
+                } else {
+                    self.native_kanban_start_work(ticket_id, cx);
+                }
             }
         }
+        self.native_kanban_notify(cx);
     }
 
     /// Sends the bead to the project's main coordinator. The card keeps its lane until the
@@ -216,7 +222,7 @@ impl GhostexGpuiApp {
         } else {
             self.native_kanban_toast(
                 "Could not send to coordinator",
-                "The Ghostex sidebar runtime is not available.",
+                "Ghostex is not ready yet. Try again in a moment.",
                 cx,
             );
         }
@@ -277,7 +283,14 @@ impl GhostexGpuiApp {
             }
         }
         match kind {
-            KanbanConversationRequest::State | KanbanConversationRequest::SetStartTarget => {}
+            KanbanConversationRequest::State => {}
+            KanbanConversationRequest::SetStartTarget { then_start } => {
+                // The pick starts the bead whether or not the default was saved; the button
+                // shows whatever gxserver answered.
+                changed = true;
+                self.native_kanban.busy_ticket = None;
+                self.native_kanban_start_work(&then_start, cx);
+            }
             KanbanConversationRequest::SendToCoordinator => {
                 changed = true;
                 self.native_kanban.busy_ticket = None;
@@ -307,7 +320,7 @@ impl GhostexGpuiApp {
                         &format!(
                             "{coordinator} will start a session for it and link it to this card."
                         ),
-                        "success",
+                        "info",
                         cx,
                     );
                 }

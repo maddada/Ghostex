@@ -63,6 +63,8 @@ pub(crate) fn skeleton_pulse() -> (Duration, f32) {
 enum WebMenuRow {
     Item {
         label: SharedString,
+        /// The dimmed second line (`GpuiContextMenu::subtitle`).
+        subtitle: Option<SharedString>,
         icon: Option<&'static str>,
         checked: bool,
         disabled: bool,
@@ -105,6 +107,7 @@ impl GpuiContextMenu {
     ) -> Self {
         self.rows.push(WebMenuRow::Item {
             label: label.into(),
+            subtitle: None,
             icon,
             checked,
             disabled,
@@ -149,6 +152,14 @@ impl GpuiContextMenu {
         action: Box<dyn Action>,
     ) -> Self {
         self.row(label, Some(icon), checked, disabled, action)
+    }
+
+    /// The desktop's dimmed second line under the row just added, cut with an ellipsis.
+    pub(crate) fn subtitle(mut self, text: impl Into<SharedString>) -> Self {
+        if let Some(WebMenuRow::Item { subtitle, .. }) = self.rows.last_mut() {
+            *subtitle = Some(text.into()).filter(|text| !text.is_empty());
+        }
+        self
     }
 
     pub(crate) fn separator(mut self) -> Self {
@@ -198,6 +209,7 @@ impl GpuiContextMenu {
             .rows
             .iter()
             .map(|row| match row {
+                WebMenuRow::Item { subtitle, .. } if subtitle.is_some() => 42.0,
                 WebMenuRow::Item { .. } => 28.0,
                 WebMenuRow::Separator => 9.0,
             })
@@ -381,13 +393,14 @@ impl GhostexGpuiApp {
                 }
                 WebMenuRow::Item {
                     label,
+                    subtitle,
                     icon,
                     checked,
                     disabled,
                     action,
                 } => div()
                     .id(ElementId::Name(format!("kanban-web-menu-{index}").into()))
-                    .h(px(28.0))
+                    .h(px(if subtitle.is_some() { 42.0 } else { 28.0 }))
                     .px(px(10.0))
                     .flex()
                     .items_center()
@@ -402,7 +415,22 @@ impl GhostexGpuiApp {
                     .when_some(icon, |this, icon| {
                         this.child(titlebar_svg_icon(icon, 14.0, p.muted))
                     })
-                    .child(div().flex_1().truncate().child(label))
+                    .child(match subtitle {
+                        None => div().flex_1().truncate().child(label),
+                        Some(subtitle) => div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child(label))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(p.muted)
+                                    .child(subtitle),
+                            ),
+                    })
                     .when(checked, |this| {
                         this.child(titlebar_svg_icon("titlebar/check.svg", 14.0, p.muted))
                     })
