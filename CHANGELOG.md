@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 💬 Chat
+
+- **Return sends from a hardware keyboard on the phone:** with a keyboard attached to your phone or tablet, the chat box follows the same Settings > Chat > Send with as the computer: Return sends and Shift+Return adds a new line, or Cmd+Return (Ctrl+Return on Android) sends and Return adds a new line. It comes with the next phone app build.
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.
