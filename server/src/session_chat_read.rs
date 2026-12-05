@@ -179,7 +179,12 @@ pub(crate) fn resolve_session_chat_read_state(
         .ok()
         .flatten()
         .is_some();
-    let native_mode_switch_capable = crate::acp::channel::session_is_switch_eligible(&session);
+    // An imported chat whose agent history is gone has no agent until its first message hands it
+    // over (chat_import/continued.rs), so until then it offers no switch to Native (or Terminal).
+    let native_mode_switch_capable = !crate::chat_import::is_read_only_import(&session)
+        && crate::acp::channel::session_is_switch_eligible(&session);
+    // A continued import between its first message and the agent's first record shows its history.
+    let starting_history = crate::chat_import::continued::history_while_starting(&session);
     drop(session);
     drop(repository);
     drop(db);
@@ -204,7 +209,8 @@ pub(crate) fn resolve_session_chat_read_state(
                         transcript_agent,
                         agent_session_id.as_deref(),
                         agent_session_path.as_deref(),
-                    ),
+                    )
+                    .or(starting_history),
                 }
             }
         };

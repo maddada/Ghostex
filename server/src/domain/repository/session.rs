@@ -137,6 +137,29 @@ impl<'a> DomainRepository<'a> {
         self.insert_session_for_project(&project, params, false)
     }
 
+    /// CDXC:ChatImport 2026-12-03 WHY:
+    /// A read-only imported chat goes into its project even when that folder is gone (the user's missing-folders toggle), so the launch-time folder check that `create_session` runs is skipped, as it is for outside-chat history. It never starts an agent: waking it is refused (zmx/provider.rs).
+    pub(crate) fn import_read_only_chat_session(
+        &self,
+        params: &Map<String, Value>,
+    ) -> DomainResult<Value> {
+        if params
+            .get("runtimeSettings")
+            .and_then(|settings| settings.get(crate::chat_import::READ_ONLY_KEY))
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
+            return Err(DomainStateError::bad_request(
+                "Only read-only imported chats skip the folder check.",
+            ));
+        }
+        let project_id = read_unvalidated_project_lookup_id(params);
+        let project = self.get_project(&project_id)?.ok_or_else(|| {
+            DomainStateError::not_found("The imported chat's project does not exist.")
+        })?;
+        self.insert_session_for_project(&project, params, false)
+    }
+
     fn insert_session_for_project(
         &self,
         project: &Value,

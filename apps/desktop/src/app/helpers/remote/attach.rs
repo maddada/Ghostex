@@ -264,7 +264,13 @@ pub(crate) fn gpui_validate_remote_attach_metadata(
     let attach = result
         .get("attach")
         .ok_or_else(|| "Remote attach metadata is unavailable.".to_string())?;
-    if attach.get("restoreBlocked").is_some() {
+    if let Some(blocked) = attach.get("restoreBlocked") {
+        if blocked["reason"] == "readOnlyImport" {
+            return Err(
+                "This imported chat continues here once you send it a message in its chat."
+                    .to_string(),
+            );
+        }
         return Err("Remote session restore is blocked on the remote machine.".to_string());
     }
     let attach_command = attach
