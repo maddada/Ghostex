@@ -33,6 +33,8 @@ pub(crate) enum ProjectEditorPlaceholderAction {
     /// open and close its exact reason.
     RetryWebRuntime,
     ToggleWebRuntimeDetails,
+    /// The failed download's Try again link, drawn under the message instead of as a button.
+    TryWebRuntimeDownloadAgain,
 }
 
 impl ProjectEditorPlaceholderSignature {

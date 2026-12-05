@@ -491,6 +491,16 @@ if ($OnDemandComponents -or ($WslCodeServerArchive -and (Test-Path $WslCodeServe
         & $GitBash (Join-Path $RepoRoot "tooling/i18n/seal-languages.sh") $ComponentManifest
         if ($LASTEXITCODE -ne 0) { throw "Could not record the language files" }
     }
+    # The grammars of the ten heaviest languages, downloaded on first use
+    # (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only (GHOSTEX_CODE_GRAMMARS_SEAL=1).
+    if ($env:GHOSTEX_CODE_GRAMMARS_SEAL -eq "1") {
+        if (!(Test-Path $ComponentManifest)) {
+            New-Item -ItemType Directory -Force -Path $ComponentRoot | Out-Null
+            [IO.File]::WriteAllText($ComponentManifest, '{"components":{}}' + "`n", [Text.UTF8Encoding]::new($false))
+        }
+        & $GitBash (Join-Path $RepoRoot "tooling/code-grammars/seal-component.sh") "windows-$ReleaseArch" $ComponentManifest
+        if ($LASTEXITCODE -ne 0) { throw "Could not record the code-grammars component" }
+    }
     & node (Join-Path $RepoRoot "tooling/release-gpui/on-demand-manifest.mjs") seal `
         --build-manifest $OnDemandBuildManifest `
         --component-manifest $ComponentManifest `
@@ -516,5 +526,33 @@ if (-not $NativeCodeOnDemand) {
     # The wrapper reports the code-server revision it was built from; the gitlink resolves even when the submodule is not initialized.
     $StagedPackage | Add-Member -NotePropertyName commit -NotePropertyValue ((& git -C $RepoRoot rev-parse "HEAD:.dependencies/code-server").Trim()) -Force
     [IO.File]::WriteAllText($StagedPackagePath, ($StagedPackage | ConvertTo-Json -Depth 100), [Text.UTF8Encoding]::new($false))
+}
+# A local build (`cargo xtask start`) bundles the grammar library of the ten heaviest languages in
+# resources/code-grammars, so they colour with nothing to download; a release seals the downloadable
+# component instead (CDXC:Highlighting 2026-12-03 in apps/desktop/src/app/native_docs/code_grammars.rs).
+# Built from its own folder so its .cargo/config.toml links the C runtime statically.
+if (-not $OnDemandComponents -and $env:GHOSTEX_LOCAL_CODE_GRAMMARS -ne "0") {
+    $CodeGrammarsTarget = Join-Path $RepoRoot "build/code-grammars/target"
+    Push-Location (Join-Path $RepoRoot "tooling/code-grammars")
+    try {
+        cargo build --release --locked --lib --target-dir $CodeGrammarsTarget
+        if ($LASTEXITCODE -ne 0) { throw "The code-grammars library build failed" }
+    }
+    finally { Pop-Location }
+    $CodeGrammarsLibrary = (Join-Path $CodeGrammarsTarget "release/ghostex_code_grammars.dll").Replace('\', '/')
+    $CodeGrammarsDir = (Join-Path $AppDir "resources/code-grammars").Replace('\', '/')
+    & $GitBash (Join-Path $RepoRoot "tooling/code-grammars/build-component.sh") --platform "windows-$ReleaseArch" `
+        --library $CodeGrammarsLibrary --stage-only $CodeGrammarsDir | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not stage the code-grammars library" }
+}
+# A local build carries its own copy of every language file in resources/languages/<code>/strings.json,
+# since it has no sealed record to download one from (CDXC:Languages 2026-12-03 in
+# apps/desktop/scripts/build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.
+if (-not $OnDemandComponents -and $env:GHOSTEX_LOCAL_LANGUAGE_FILES -ne "0") {
+    $LanguageFilesDir = Join-Path $AppDir "resources/languages"
+    if (Test-Path -LiteralPath $LanguageFilesDir) { Remove-Item -LiteralPath $LanguageFilesDir -Recurse -Force }
+    & node (Join-Path $RepoRoot "tooling/i18n/build-language-files.mjs") --files-only --out $LanguageFilesDir | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not stage the language files" }
+    Remove-Item -LiteralPath (Join-Path $LanguageFilesDir "languages.json") -Force -ErrorAction SilentlyContinue
 }
 Write-Host "Staged $AppDir"

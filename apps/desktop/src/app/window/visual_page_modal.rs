@@ -34,7 +34,9 @@ pub(crate) use page::page_id;
 
 use super::native_modal_kit::*;
 use crate::app::helpers::web_runtime::{
-    WEB_RUNTIME_LOADING_MESSAGE, WebRuntimeState, web_runtime_loading, web_runtime_state,
+    WEB_RUNTIME_DOWNLOAD_FAILED_TITLE, WEB_RUNTIME_TRY_AGAIN, WebRuntimeState,
+    web_runtime_download_failure, web_runtime_download_failure_line, web_runtime_loading,
+    web_runtime_loading_message, web_runtime_state,
 };
 use crate::app::helpers::*;
 use crate::*;
@@ -43,7 +45,7 @@ use gpui::{
     KeyDownEvent, ParentElement as _, Render, Styled as _, StyledImage as _, Subscription, Task,
     Window, div, point, px, size,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 use std::{
     rc::Rc,
     time::{Duration, Instant},
@@ -97,6 +99,9 @@ pub(crate) enum VisualPageModalCommand {
     /// The Settings hotkey pressed while the page had the keyboard: Settings opens over it, which
     /// puts the page aside as any other app window does.
     OpenSettings,
+    /// The Try again link the window shows while the browser component's download has failed
+    /// (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs): a download starts now.
+    TryWebRuntimeDownloadAgain,
     /// The page's link for the chat box (Reference in chat in its ⋯ menu), for the chat whose card
     /// opened it.
     ReferenceInChat {
@@ -812,14 +817,10 @@ impl GpuiVisualPageModalWindow {
     /// the window.
     fn top_band(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let glass = ControlGlass::for_theme(self.glass.light);
-        let status = div()
-            .flex()
-            .items_center()
-            .h_full()
-            .pl(px(12.0))
-            .when(!self.loaded && self.error.is_none(), |this| {
-                this.child(modal_spinner(glass.icon))
-            });
+        let status = div().flex().items_center().h_full().pl(px(12.0)).when(
+            !self.loaded && self.error.is_none() && web_runtime_download_failure().is_none(),
+            |this| this.child(modal_spinner(glass.icon)),
+        );
         let close = control_button("visual-page-close", ICON_CLOSE, "Close", glass).on_click(
             cx.listener(|this, _, _, cx| {
                 this.close_more_menu(cx);
@@ -953,16 +954,50 @@ impl Render for GpuiVisualPageModalWindow {
             .pb(px(RESIZE_EDGE))
             .children(self.surface.clone())
             .when(self.surface.is_none() && self.error.is_none(), |this| {
-                this.flex()
+                let this = this
+                    .flex()
                     .items_center()
                     .justify_center()
                     .text_size(px(13.0))
-                    .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr(if web_runtime_loading() {
-                        WEB_RUNTIME_LOADING_MESSAGE
-                    } else {
-                        "Opening the page…"
-                    }))
+                    .text_color(hsla(p.muted));
+                match web_runtime_download_failure() {
+                    Some(failure) => this.child(
+                        v_flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .px(px(28.0))
+                            .text_center()
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(hsla(p.foreground))
+                                    .child(ghostex_i18n::tr(WEB_RUNTIME_DOWNLOAD_FAILED_TITLE)),
+                            )
+                            .child(div().text_size(px(12.5)).max_w(px(250.0)).child(
+                                ghostex_i18n::tr(web_runtime_download_failure_line(failure)),
+                            ))
+                            .child(
+                                div()
+                                    .id("visual-page-web-runtime-try-again")
+                                    .cursor_pointer()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(hsla(p.foreground))
+                                    .underline()
+                                    .hover(|this| this.opacity(0.8))
+                                    .child(ghostex_i18n::tr(WEB_RUNTIME_TRY_AGAIN))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        (this.host)(
+                                            VisualPageModalCommand::TryWebRuntimeDownloadAgain,
+                                            cx,
+                                        )
+                                    })),
+                            ),
+                    ),
+                    None if web_runtime_loading() => this.child(web_runtime_loading_message()),
+                    None => this.child(ghostex_i18n::tr("Opening the page…")),
+                }
             })
             .when_some(self.error.clone(), |this, error| {
                 this.flex()

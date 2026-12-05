@@ -113,6 +113,9 @@ jobs:
       # And the language files (release-gpui-languages.yml, tooling/i18n/seal-languages.sh).
       GHOSTEX_LANGUAGES_SEAL: '1'
       GHOSTEX_LANGUAGES_OPTIONAL: ${{ inputs.build_only && '1' || '0' }}
+      # Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).
+      GHOSTEX_CODE_GRAMMARS_SEAL: '1'
+      GHOSTEX_CODE_GRAMMARS_OPTIONAL: ${{ inputs.build_only && '1' || '0' }}
       LINUX_ARCH: ${{ inputs.arch }}
       LINUX_DEB_ARCH: ${{ inputs.arch == 'arm64' && 'arm64' || 'amd64' }}
       LINUX_RPM_ARCH: ${{ inputs.arch == 'arm64' && 'aarch64' || 'x86_64' }}
@@ -353,7 +356,7 @@ jobs:
             build/on-demand-components/components.json \
             apps/desktop/build/linux/Ghostex/resources/on-demand-resources.json \
             "$GHOSTEX_LINUX_PACKAGE_ROOT/opt/ghostex/resources/on-demand-resources.json"
-      - name: Publish the CEF and Source components
+      - name: Publish the CEF, Easy Connect helper and Source components
         env:
           GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
@@ -392,8 +395,10 @@ jobs:
           sudo rpm --root "$RPM_TEST_ROOT" --initdb
           sudo rpm --root "$RPM_TEST_ROOT" --install --nodeps "$RPM_PATH"
           sudo rpm --root "$RPM_TEST_ROOT" --upgrade --replacepkgs --nodeps "$RPM_PATH"
+          sudo test -L "$RPM_TEST_ROOT/opt/ghostex/Ghostex"
           sudo test -x "$RPM_TEST_ROOT/opt/ghostex/Ghostex"
-          sudo test -x "$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/tailcat"
+          # The Easy Connect helper is the sealed tailcat component (CDXC:RemotePairing 2026-12-03).
+          sudo test ! -e "$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/tailcat"
           sudo test -x "$RPM_TEST_ROOT/usr/bin/ghostex"
           sudo test -L "$RPM_TEST_ROOT/usr/bin/gx"
       - name: Build the portable tarball
@@ -409,8 +414,9 @@ jobs:
           TAR_TEST_ROOT="$(mktemp -d)"
           trap 'sudo rm -rf "$TAR_TEST_ROOT"' EXIT
           zstd -dc "$TAR_PATH" | sudo tar -xpf - -C "$TAR_TEST_ROOT"
+          sudo test -L "$TAR_TEST_ROOT/opt/ghostex/Ghostex"
           sudo test -x "$TAR_TEST_ROOT/opt/ghostex/Ghostex"
-          sudo test -x "$TAR_TEST_ROOT/opt/ghostex/gxserver/bin/tailcat"
+          sudo test ! -e "$TAR_TEST_ROOT/opt/ghostex/gxserver/bin/tailcat"
           sudo test -x "$TAR_TEST_ROOT/usr/bin/ghostex"
           sudo test -L "$TAR_TEST_ROOT/usr/bin/gx"
           sudo test ! -e "$TAR_TEST_ROOT/DEBIAN"
@@ -440,9 +446,10 @@ jobs:
           grep -qx "${{ inputs.version }}-[0-9a-f]\{16\}" "$ROOT/.ghostex-appimage"
           grep -qx 'Exec=ghostex %U' "$ROOT/ghostex.desktop"
           test -s "$ROOT/ghostex.png"
+          test -L "$ROOT/opt/ghostex/Ghostex"
           test -x "$ROOT/opt/ghostex/Ghostex"
           test -x "$ROOT/opt/ghostex/gxserver/bin/ghostex"
-          test -x "$ROOT/opt/ghostex/gxserver/bin/tailcat"
+          test ! -e "$ROOT/opt/ghostex/gxserver/bin/tailcat"
           test ! -e "$ROOT/opt/ghostex/libcef.so"
           test ! -e "$ROOT/DEBIAN"
           grep -qx 'X-AppImage-Homepage=https://ghostex.dev' "$ROOT/ghostex.desktop"
@@ -469,14 +476,10 @@ jobs:
           sudo dpkg --install "$DEB_PATH"
           test -x /opt/ghostex/Ghostex
           test -x /usr/bin/ghostex
-          # The bundled tailcat must run on this host and be the pinned one
-          # (TOOLCHAIN.tailcat in product-inputs.mjs), or Cloud Boxes cannot dial.
-          TAILCAT_EXPECTED="$(bun -e 'import { TOOLCHAIN } from "./tooling/release-gpui/product-inputs.mjs"; console.log(TOOLCHAIN.tailcat)')"
-          TAILCAT_VERSION="$(/opt/ghostex/gxserver/bin/tailcat version | head -n 1)"
-          if [[ -z "$TAILCAT_EXPECTED" || "$TAILCAT_VERSION" != "$TAILCAT_EXPECTED" ]]; then
-            echo "Bundled tailcat reports '$TAILCAT_VERSION'; the release pins '$TAILCAT_EXPECTED'" >&2
-            exit 1
-          fi
+          # The Easy Connect helper is not in the package: gxserver downloads the sealed tailcat
+          # component, whose version tooling/tailcat/build-component.sh checked against the pin
+          # (TOOLCHAIN.tailcat in product-inputs.mjs) when it packed it.
+          test ! -e /opt/ghostex/gxserver/bin/tailcat
           test -L /usr/bin/gx
           test "$(dpkg-query --showformat='${Version}' --show ghostex)" = "${{ inputs.version }}"
       - name: Attest the RPM package
@@ -579,6 +582,7 @@ jobs:
           name: release-linux-cef-component-${{ env.LINUX_ARCH }}
           path: |
             build/on-demand-components/assets/cef-*-linux-${{ env.LINUX_ARCH }}.tar.gz
+            build/on-demand-components/assets/tailcat-*-linux-${{ env.LINUX_ARCH }}.tar.gz
             build/on-demand-components/components.json
           if-no-files-found: error
           retention-days: 14

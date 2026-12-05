@@ -1,12 +1,15 @@
+use super::super::native_modal_kit::{NoticeAction, NoticeCard, NoticeColors, bind_press};
+use super::super::resources_style::resource_card_fill;
 use super::panel::{SECTION_GAP, section_label};
 use super::{data::*, panel::AccountUsagePanel, style::*};
 use crate::*;
+use serde_json::Value;
 
 impl AccountUsagePanel {
     /// CDXC:AgentProviders 2026-09-12 DECISION:
     /// User: shared provider history stays always expanded below per-account live limits; both sections use gxserver snapshots.
     /// SEE-ALSO: server/src/accounts/history.rs owns the provider-wide history snapshot.
-    pub(super) fn render_history(&self) -> AnyElement {
+    pub(super) fn render_history(&self, cx: &mut gpui::Context<Self>) -> AnyElement {
         let p = self.palette;
         let provider = if p.codex { "Codex" } else { "Claude" };
         let history = &self.account["usageHistory"];
@@ -36,17 +39,8 @@ impl AccountUsagePanel {
             .nth(1)
             .and_then(|day| day["tokens"].as_f64())
             .unwrap_or(0.0);
-        let notice = if history.is_null() || history["status"] == "loading" {
-            "Reading shared history…"
-        } else if history["status"] == "unavailable" {
-            "Update Ghostex on this computer to read shared history."
-        } else if history["status"] == "partial" {
-            "Some history could not be read. Totals may be incomplete."
-        } else if !known {
-            "No recorded token usage in the last 30 days."
-        } else {
-            ""
-        };
+        let loading = history_notice(&self.account) == Some(HistoryNotice::Loading);
+        let notice_card = self.render_history_notice(cx);
         let zone = text(history, "timeZone");
         let card = p
             .card()
@@ -145,9 +139,9 @@ impl AccountUsagePanel {
                     .line_height(px(FINE_PRINT_LINE))
                     .mt(px(FINE_PRINT_GAP)),
             )
-            .when(!notice.is_empty(), |this| {
+            .when(loading, |this| {
                 this.child(
-                    label(notice, 11.5, amber())
+                    label("Reading shared history…", 11.5, amber())
                         .line_height(px(NOTICE_LINE))
                         .mt(px(FINE_PRINT_GAP)),
                 )
@@ -166,9 +160,121 @@ impl AccountUsagePanel {
                 ),
             )
             .child(card)
+            .children(notice_card)
             .into_any_element()
     }
+
+    /// The card under the history when it can't show (an older Ghostex, a partial read) or has
+    /// nothing to show yet.
+    fn render_history_notice(&self, cx: &mut gpui::Context<Self>) -> Option<AnyElement> {
+        let notice = history_notice(&self.account)?;
+        let machine = text(&self.account, "titlebarMachine");
+        let remote = !machine.is_empty() && machine != "local";
+        let card = match notice {
+            HistoryNotice::Loading => return None,
+            HistoryNotice::Outdated if remote => NoticeCard::new(
+                "account-usage-history-outdated",
+                "titlebar/download.svg",
+                "Update Ghostex",
+            )
+            .body(format!(
+                "{}'s Ghostex is too old to read shared history.",
+                crate::app::titlebar::account_usage::machine_label(machine)
+            ))
+            .action(NoticeAction::primary(
+                "Open Updates",
+                bind_press(cx, |this: &mut Self, _window, cx| this.update_ghostex(cx)),
+            )),
+            HistoryNotice::Outdated => NoticeCard::new(
+                "account-usage-history-outdated",
+                "titlebar/download.svg",
+                "Update Ghostex",
+            )
+            .body("This computer's Ghostex is too old to read shared history.")
+            .action(NoticeAction::primary(
+                "Check for updates",
+                bind_press(cx, |this: &mut Self, _window, cx| this.update_ghostex(cx)),
+            )),
+            // No button: the computer reads its history again on its own every few minutes,
+            // and nothing asks it to sooner.
+            HistoryNotice::Partial => NoticeCard::new(
+                "account-usage-history-partial",
+                "titlebar/alert-circle.svg",
+                "Some history is missing",
+            )
+            .body("Some history couldn't be read, so totals may be low."),
+            HistoryNotice::Empty => NoticeCard::new(
+                "account-usage-history-empty",
+                "titlebar/history.svg",
+                "No usage in the last 30 days",
+            )
+            .body("Usage shows here once your agents run."),
+        };
+        let p = self.palette;
+        let colors = NoticeColors::new(
+            chrome_uses_light_appearance(),
+            resource_card_fill().into(),
+            p.line.into(),
+            p.ink.into(),
+            p.muted.into(),
+        );
+        Some(
+            div()
+                .mt(px(NOTICE_CARD_GAP))
+                .child(card.render(&colors))
+                .into_any_element(),
+        )
+    }
+
+    /// The outdated card's button: this computer's update check, or Settings > Updates on the
+    /// account's computer.
+    fn update_ghostex(&mut self, cx: &mut gpui::Context<Self>) {
+        let machine = text(&self.account, "titlebarMachine").to_string();
+        let (id, app) = (self.id, self.main_app.clone());
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.update_ghostex_from_usage_popup(id, &machine, cx);
+            });
+        });
+    }
 }
+
+/// Why the history can't show its figures, or has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HistoryNotice {
+    Loading,
+    Outdated,
+    Partial,
+    Empty,
+}
+
+pub(super) fn history_notice(account: &Value) -> Option<HistoryNotice> {
+    let history = &account["usageHistory"];
+    if history.is_null() || history["status"] == "loading" {
+        Some(HistoryNotice::Loading)
+    } else if history["status"] == "unavailable" {
+        Some(HistoryNotice::Outdated)
+    } else if history["status"] == "partial" {
+        Some(HistoryNotice::Partial)
+    } else if history["hasData"] != true {
+        Some(HistoryNotice::Empty)
+    } else {
+        None
+    }
+}
+
+/// The notice card's height with the gap above it, before it is measured: the title, about two
+/// lines of body and, when it has one, its button row.
+pub(super) fn history_notice_height(notice: HistoryNotice) -> f32 {
+    let base = NOTICE_CARD_GAP + 2.0 + 28.0 + 18.0 + 4.0 + 2.0 * 17.4;
+    match notice {
+        HistoryNotice::Loading => FINE_PRINT_GAP + NOTICE_LINE,
+        HistoryNotice::Outdated => base + 12.0 + 28.0,
+        HistoryNotice::Partial | HistoryNotice::Empty => base,
+    }
+}
+
+const NOTICE_CARD_GAP: f32 = 8.0;
 
 /// "Tokens from conversation logs · Cached tokens included · Days in +04:00": the unit the three
 /// numbers above it no longer repeat.

@@ -473,6 +473,7 @@ impl Render for GhostexGpuiApp {
                         if target_chat_unpainted_composer
                             || !chat.read(cx).chat_text_field_focused(window, cx)
                         {
+                            this.note_chat_key_route_after_handoff(session_id, "chatBackground");
                             this.flush_pending_session_chat_typed_keys(session_id, window, cx);
                             chat.update(cx, |chat, cx| chat.composer_key_down(event, window, cx));
                             return;
@@ -480,10 +481,28 @@ impl Render for GhostexGpuiApp {
                     } else if !this.claude_cloud_chat_page_expected(session_id)
                         && this.buffer_pending_session_chat_key(session_id, event)
                     {
+                        this.note_chat_key_route_after_handoff(session_id, "buffered");
                         window.prevent_default();
                         cx.stop_propagation();
                         return;
                     }
+                } else if this
+                    .keyboard_handoff_requested_at
+                    .is_some_and(|at| at.elapsed().as_secs() < 3)
+                    && let ShellKeyboardOwner::ChatComposer(session_id) =
+                        this.shell_keyboard_owner()
+                {
+                    let in_chat_field = this
+                        .native_chat_view_for_shell_session(session_id)
+                        .is_some_and(|chat| chat.read(cx).chat_text_field_focused(window, cx));
+                    this.note_chat_key_route_after_handoff(
+                        session_id,
+                        if in_chat_field {
+                            "chatField"
+                        } else {
+                            "otherFocus"
+                        },
+                    );
                 }
                 let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
                     return;

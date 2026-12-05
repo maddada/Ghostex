@@ -497,6 +497,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 UNIFIED_SESSION_ORDER_OPTIONS.to_json(),
             ),
             (
+                "PROJECT_SESSION_ORDER_OPTIONS",
+                PROJECT_SESSION_ORDER_OPTIONS.to_json(),
+            ),
+            (
                 "SIDEBAR_THEME_SETTING_OPTIONS",
                 SIDEBAR_THEME_SETTING_OPTIONS.to_json(),
             ),

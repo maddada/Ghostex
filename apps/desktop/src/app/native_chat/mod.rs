@@ -98,6 +98,7 @@ mod quiet_view;
 mod quiet_work;
 mod quote_pill_drag;
 mod read_pictures;
+mod recent_panel;
 mod reference_menu;
 mod relayed_approval;
 mod resource_modal;

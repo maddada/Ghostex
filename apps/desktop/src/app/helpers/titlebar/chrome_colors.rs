@@ -12,6 +12,35 @@ pub(crate) static CHROME_LIGHT_APPEARANCE: std::sync::atomic::AtomicBool =
 static SYSTEM_LIGHT_APPEARANCE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// While Settings shows the setup Auto is not using, the light or dark mode Ghostex draws in
+/// instead of the computer's: 0 none, 1 dark, 2 light.
+///
+/// CDXC:Theming 2026-12-03 DECISION:
+/// Q5956 "Show it while you edit it": in Auto, flipping Settings > Themes to the other setup shows that setup live, everywhere Auto follows the computer, until you flip back or leave Themes (`SettingsModalCommand::PreviewAppearance`). Only Auto's reading of the computer changes; Dark and Light never preview.
+static APPEARANCE_PREVIEW: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Shows the `Some(light)` setup in place of the computer's mode while Auto is on, or stops.
+pub(crate) fn set_appearance_preview(light: Option<bool>) {
+    APPEARANCE_PREVIEW.store(
+        match light {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+fn appearance_preview() -> Option<bool> {
+    match APPEARANCE_PREVIEW.load(Ordering::Relaxed) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+/// Re-reads the computer's light or dark mode; returns the mode Auto draws in (a Settings preview
+/// wins over the computer's).
 pub(crate) fn refresh_gpui_system_appearance(cx: &App) -> bool {
     let light = cef::system_page_color_scheme()
         .map(|scheme| scheme == "light")
@@ -20,10 +49,16 @@ pub(crate) fn refresh_gpui_system_appearance(cx: &App) -> bool {
             gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
         ));
     SYSTEM_LIGHT_APPEARANCE.store(light, Ordering::Relaxed);
-    light
+    appearance_preview().unwrap_or(light)
 }
 
+/// The mode Auto draws in: the computer's, or the setup Settings is previewing.
 pub(crate) fn gpui_system_uses_light_appearance() -> bool {
+    appearance_preview().unwrap_or_else(real_system_uses_light_appearance)
+}
+
+/// The computer's own light or dark mode, whatever Settings previews.
+pub(crate) fn real_system_uses_light_appearance() -> bool {
     cef::system_page_color_scheme()
         .map(|scheme| scheme == "light")
         .unwrap_or_else(|| SYSTEM_LIGHT_APPEARANCE.load(Ordering::Relaxed))

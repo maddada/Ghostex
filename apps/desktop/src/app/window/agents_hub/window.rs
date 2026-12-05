@@ -774,6 +774,14 @@ impl GpuiAgentsHubModalWindow {
         self.send(AgentsHubModalCommand::RequestSyncReport, cx);
     }
 
+    /// Scan again after a failed scan: the panes say Scanning agents… until the new report.
+    pub(crate) fn rescan_sync_report(&mut self, cx: &mut Context<Self>) {
+        self.sync.report = None;
+        self.sync.requested = true;
+        self.refresh_sync_report(cx);
+        cx.notify();
+    }
+
     pub(crate) fn select_sync_agent(&mut self, id: String, cx: &mut Context<Self>) {
         if id == "all" {
             // The per-agent pane unmounts on the overview, which forgets its disclosures.

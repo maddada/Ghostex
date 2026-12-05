@@ -8,7 +8,8 @@ const HUB_ONLY_YOU: &str = "Only the user can manage CLIProxyAPI hubs and their 
 
 const ACCOUNTS_ONLY_YOU: &str = "Only the user can change accounts, sign in, or manage account helpers: in Settings > Accounts, on their phone, or from a terminal outside Ghostex.";
 
-const PRICES_ONLY_YOU: &str = "Only the user can set a model's price, in the Usage window.";
+const PRICES_ONLY_YOU: &str =
+    "Only the user can set a model's price: in Usage on their computer or on their phone.";
 
 const SWITCH_ONLY_HERE: &str = "Only the user can switch the Google account the Antigravity CLI uses, in Settings > Accounts on the computer it runs on.";
 

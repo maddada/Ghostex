@@ -1110,12 +1110,17 @@ impl TerminalView {
             if let TerminalEvent::Exited(exit) = event {
                 self.exit = Some(exit);
             }
-            if matches!(event, TerminalEvent::Wakeup | TerminalEvent::Exited(_)) {
+            if matches!(
+                event,
+                TerminalEvent::Wakeup | TerminalEvent::InputDrained | TerminalEvent::Exited(_)
+            ) {
                 cx.notify();
             }
             return;
         }
         match event {
+            // Writing input does not change the screen; only output needs a snapshot.
+            TerminalEvent::InputDrained => {}
             TerminalEvent::Wakeup => {
                 // Titles still sync while a refresh waits, so the sidebar stays current.
                 self.sync_title_and_pwd(cx);
@@ -1607,7 +1612,11 @@ impl TerminalView {
         }
 
         if let Some(input) = terminal_line_editing_input(keystroke) {
-            let _ = self.model.write_input(input);
+            let _ = if input == b"\x15" {
+                self.model.write_line_clear()
+            } else {
+                self.model.write_input(input)
+            };
             self.after_send_input(cx);
             cx.stop_propagation();
             return;

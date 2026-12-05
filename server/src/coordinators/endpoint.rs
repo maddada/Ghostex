@@ -74,8 +74,15 @@ pub fn handle_coordinator_endpoint(
         "/api/readCoordinator" => {
             let key = required_ids(params, "projectId", "sessionId")?;
             let coordinator = resolve_coordinator(db, &key)?;
+            let mut result = coordinator_view(db, repository, &coordinator)?;
+            // `ghostex coordinator status` asks for a new coordinator's first reply line, once
+            // (settings.rs `take_first_reply_line`).
+            if params.get("firstReply").and_then(Value::as_bool) == Some(true) {
+                result["firstReplyLine"] =
+                    json!(super::take_first_reply_line(db, repository, &key)?);
+            }
             Ok(CoordinatorEndpointOutput {
-                result: coordinator_view(db, repository, &coordinator)?,
+                result,
                 changed_sessions: Vec::new(),
             })
         }
@@ -160,6 +167,15 @@ pub fn handle_coordinator_endpoint(
             if params.get("op").and_then(Value::as_str).unwrap_or("list") == "list" {
                 result["topic"] = super::session_work::read_topic(db, &key);
                 result["ordinary"] = json!(ordinary);
+                // CDXC:Coordinators 2026-12-04 DECISION: Q400 "Repeat until read": the turn-end
+                // check (`item list --check`) repeats the "playbook changed" line at the end of
+                // every turn until the coordinator re-reads its guide; the note under a message
+                // still comes once.
+                if !ordinary {
+                    result["playbookNotice"] = json!(super::playbook::playbook_status_notice(
+                        db, repository, &key
+                    )?);
+                }
             }
             if ordinary {
                 super::session_work::name_agent_owner(&mut result);
@@ -350,6 +366,8 @@ pub fn handle_coordinator_endpoint(
                 &coordinator_key.1,
                 &task,
             )?;
+            // What the thread starts with, so a later change reaches it (thread_rules.rs).
+            super::record_thread_rules(db, &thread_key, &coordinator_key)?;
             super::keep_thread_under_coordinator(
                 repository,
                 &thread_key.0,

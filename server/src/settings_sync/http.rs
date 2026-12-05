@@ -3,7 +3,8 @@
 
 use axum::http::StatusCode;
 use ghostex_gx_core::settings_sync::{
-    category_enabled, group_deleted_edit, removed_key, SYNC_CATEGORIES,
+    followed_settings, group_deleted_edit, is_phone_member, member_key, primary_value, removed_key,
+    PRIMARY_KEY, SYNC_CATEGORIES,
 };
 use serde_json::{json, Value};
 
@@ -20,6 +21,7 @@ pub(crate) const SETTINGS_SYNC_ENDPOINTS: &[&str] = &[
     "/api/removeSettingsSyncComputer",
     "/api/restoreSettingsSyncComputer",
     "/api/deleteSyncedProjectGroup",
+    "/api/setSettingsSyncPrimary",
 ];
 
 pub(crate) fn handle_settings_sync_http(
@@ -86,6 +88,34 @@ pub(crate) fn handle_settings_sync_http(
             engine.edit(&removed_key(&server_id), value);
             Ok(status(engine))
         }
+        "/api/setSettingsSyncPrimary" => {
+            // This computer joins the group first, so it can be picked before its first sync round.
+            engine.export()?;
+            // An empty or missing serverId means no primary.
+            let value = match text("serverId") {
+                None => None,
+                Some(server_id) => {
+                    let name = engine
+                        .store
+                        .entries
+                        .get(&member_key(&server_id))
+                        .and_then(|entry| entry.value.as_ref())
+                        .and_then(|member| member.get("name"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .filter(|_| !is_phone_member(&server_id) && !engine.removed(&server_id))
+                        .ok_or_else(|| {
+                            DomainStateError::bad_request(
+                                "serverId must be one of your computers in Settings > Sync.",
+                            )
+                        })?;
+                    Some(primary_value(&server_id, &name))
+                }
+            };
+            engine.edit(PRIMARY_KEY, value);
+            engine.import()?;
+            Ok(status(engine))
+        }
         "/api/deleteSyncedProjectGroup" => {
             let group = text("collectionId")
                 .ok_or_else(|| DomainStateError::bad_request("collectionId is required."))?;
@@ -118,7 +148,6 @@ pub(crate) fn handle_settings_sync_http(
 
 /// What Settings > Sync shows.
 fn status(engine: &Engine<'_>) -> Value {
-    let settings = engine.settings();
     let connected: Vec<String> = crate::connected_computers::list()
         .into_iter()
         .filter(|computer| computer.agent_access)
@@ -132,7 +161,7 @@ fn status(engine: &Engine<'_>) -> Value {
                 "settingKey": category.setting_key,
                 "label": category.label,
                 "available": category.available,
-                "enabled": category_enabled(category, settings),
+                "enabled": engine.enabled(&format!("{}/", category.prefix)),
             })
         })
         .collect();
@@ -170,7 +199,21 @@ fn status(engine: &Engine<'_>) -> Value {
         .rev()
         .map(|note| json!({ "text": note.text, "atMs": note.at_ms }))
         .collect();
+    // Older apps read only the fields above; `primary` is new and optional, so an older desktop
+    // shows today's page.
+    let primary = engine.primary().map(|primary| {
+        let peer = engine.store.peers.get(&primary.server_id);
+        json!({
+            "serverId": primary.server_id,
+            "name": primary.name,
+            "thisComputer": primary.server_id == engine.server_id,
+            "connected": connected.iter().any(|id| *id == primary.server_id),
+            "lastSyncMs": peer.map(|peer| peer.last_sync_ms).filter(|ms| *ms > 0),
+            "followedSettings": followed_settings(&engine.store.entries),
+        })
+    });
     json!({
+        "primary": primary,
         "moves": moves,
         "serverId": engine.server_id,
         "name": engine.name,

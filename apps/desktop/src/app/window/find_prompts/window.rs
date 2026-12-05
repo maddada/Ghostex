@@ -731,6 +731,24 @@ impl GpuiFindPromptsModalWindow {
         }
     }
 
+    /// Whether an agent, project or kind filter narrows the list.
+    pub(super) fn has_filters(&self) -> bool {
+        self.agents.iter().any(|on| *on)
+            || self.project.is_some()
+            || self.scope != FindSearchScope::All
+    }
+
+    /// Whether the query line holds any text (the empty list then offers clearing it).
+    pub(super) fn has_query(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    /// Empties the query line, as `^u` at its end would.
+    pub(super) fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_query(|_, _| (String::new(), 0), window, cx);
+        self.search.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     pub(super) fn toggle_menu(
         &mut self,
         menu: FindMenu,

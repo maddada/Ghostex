@@ -37,6 +37,7 @@ fn wake_requires_session_provider_start_only_for_missing_zmx_provider() {
     })));
 }
 
+#[cfg(unix)]
 #[test]
 fn ghostex_attach_command_requires_a_prestarted_provider() {
     let command = build_zmx_attach_command(ZmxAttachCommandInput {
@@ -70,6 +71,7 @@ fn ghostex_attach_command_requires_a_prestarted_provider() {
     assert!(remote_command.contains("--prompt-editor=code-server"));
 }
 
+#[cfg(unix)]
 #[test]
 fn zmx_run_command_uses_initial_command_and_ghostex_identity() {
     let command = build_zmx_run_command(ZmxRunCommandInput {
@@ -444,6 +446,7 @@ fn codex_rollout_path_resolves_exact_session_identity() {
         );
 }
 
+#[cfg(unix)]
 #[test]
 fn codex_process_open_rollout_resolves_exact_session_identity() {
     let temp = tempfile::tempdir().expect("tempdir");

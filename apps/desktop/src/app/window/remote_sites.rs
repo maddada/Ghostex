@@ -417,18 +417,30 @@ impl RemoteSitesPanel {
                         }),
                 ),
             );
-        } else if group.sites.is_empty() && group.error.is_none() {
+        } else if group.sites.is_empty() && group.error.is_none() && group.loading {
             rows = rows.child(
                 resource_row_frame().child(
                     resource_row_content()
                         .text_size(px(12.0))
                         .text_color(chrome_ink().opacity(0.58))
-                        .child(if group.loading {
-                            "Checking this computer's local sites…"
-                        } else {
-                            "No dev servers found. Start a server on this computer."
-                        }),
+                        .child("Checking this computer's local sites…"),
                 ),
+            );
+        } else if group.sites.is_empty() && group.error.is_none() {
+            // The header's Recheck all is the way to look again, so the card names it rather than
+            // adding a second button for the same thing; this computer's list rechecks by itself.
+            rows = rows.child(
+                super::native_modal_kit::NoticeCard::new(
+                    gpui::SharedString::from(format!("remote-sites-empty-{id}")),
+                    BROWSER_ICON_WORLD,
+                    "No dev servers found",
+                )
+                .body(if group.local {
+                    "Start a server on this computer and it shows up here."
+                } else {
+                    "Start a server on that computer, then press Recheck all."
+                })
+                .render(&resource_notice_colors()),
             );
         }
         for site in &group.sites {

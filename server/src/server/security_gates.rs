@@ -186,6 +186,8 @@ const SESSION_INPUT_ROUTES: &[&str] = &[
     "/api/clearSessionConversation",
     // Standing role line injects context on SessionStart or after compaction (agents/standing_role.rs).
     "/api/sessionStandingRole",
+    // Settings > Coordinators' Tell it to re-read queues a message to a coordinator (coordinators/settings.rs).
+    "/api/tellCoordinatorReread",
 ];
 
 /// A custom agent's id and icon, which say which CLI Ghostex reads its command as
@@ -975,9 +977,10 @@ fn coordinator_refusal(
                 ("coordinatorProjectId", "coordinatorSessionId")
             }
         }
-        "/api/updateCoordinator" | "/api/setCoordinatorPlaybook" | "/api/promoteCoordinator" => {
-            ("projectId", "sessionId")
-        }
+        "/api/updateCoordinator"
+        | "/api/setCoordinatorPlaybook"
+        | "/api/promoteCoordinator"
+        | "/api/tellCoordinatorReread" => ("projectId", "sessionId"),
         _ => return None,
     };
     let own = text(params, project_key) == Some(project_id.as_str())

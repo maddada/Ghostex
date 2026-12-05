@@ -8,6 +8,7 @@ mod engine;
 mod exchange;
 mod http;
 mod lists_bridge;
+mod primary;
 mod runner;
 mod sidebar_tags;
 mod spaces_bridge;

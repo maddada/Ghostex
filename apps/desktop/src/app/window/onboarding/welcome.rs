@@ -210,20 +210,20 @@ const COORDINATOR_LOG: [LogLine; 5] = [
     (1, "", "Planning it as three threads"),
     (2, "acc", "Claude Code: the API"),
     (3, "acc", "Codex: the tests"),
-    (4, "acc", "Cursor Agent: the page"),
+    (4, "acc", "Grok Build: the page"),
     (6, "ok", "All three done. Reporting back."),
 ];
 /// The coordinator's threads: agent, name, session, the frame it starts and the frame it is done.
 const THREADS: [(&str, &str, &str, usize, usize); 3] = [
     ("claude", "Claude Code", "billing-api", 2, 5),
     ("codex", "Codex", "billing-tests", 3, 5),
-    ("cursor", "Cursor Agent", "billing-page", 4, 6),
+    ("grok", "Grok Build", "billing-page", 4, 6),
 ];
 
 const MONITOR_SESSIONS: [(&str, &str); 3] = [
     ("claude", "refactor-auth"),
     ("codex", "port-legacy-tests"),
-    ("cursor", "tokens-to-css-vars"),
+    ("grok", "tokens-to-css-vars"),
 ];
 
 impl GpuiOnboardingWindow {

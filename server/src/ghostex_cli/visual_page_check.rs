@@ -233,6 +233,13 @@ pub(crate) fn check_page_command(
             println!("  - {warning}");
         }
     }
+    let fill = super::visual_page_fill::findings_across(&results);
+    if !fill.is_empty() {
+        println!("Page colour:");
+        for warning in fill {
+            println!("  - {warning}");
+        }
+    }
     println!("Look at each screenshot before sending the page.");
     if cards > 0 {
         return Err(CliError::Other(format!(
@@ -264,6 +271,8 @@ pub(crate) fn check_page_command(
 pub(crate) struct ShowFindings {
     pub(crate) phone: Vec<String>,
     pub(crate) picks: Vec<String>,
+    /// The page-wide colours of a v2 page, which Ghostex doesn't show (visual_page_fill.rs).
+    pub(crate) fill: Vec<String>,
 }
 
 /// The narrow-screen check `ghostex show` runs after publishing: what to fix, each finding led by
@@ -299,6 +308,7 @@ pub(crate) fn findings_for_show(path: &Path) -> ShowFindings {
                     picks
                 })
                 .unwrap_or_default(),
+            fill: super::visual_page_fill::findings_across(&results),
         },
         Err(_) => ShowFindings::default(),
     }
@@ -388,10 +398,18 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
                 .unwrap_or("an error in the page")
         )));
     }
-    let report = answer
+    let mut report = answer
         .pointer("/result/value")
         .cloned()
         .unwrap_or(Value::Null);
+    // The page's own page-wide colour, read with the theme's rules lifted (visual_page_fill.rs).
+    let fill = cdp.call(
+        "Runtime.evaluate",
+        json!({ "expression": super::visual_page_fill::PROBE, "returnByValue": true }),
+    )?;
+    if let (Some(report), Some(fill)) = (report.as_object_mut(), fill.pointer("/result/value")) {
+        report.insert("pageFill".to_string(), fill.clone());
+    }
     let mut screenshots = Vec::new();
     if let Some(out) = &check.screenshot {
         let height = report

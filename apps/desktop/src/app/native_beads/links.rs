@@ -16,6 +16,9 @@ use super::view::BeadsView;
 use crate::app::helpers::titlebar_svg_icon;
 use crate::app::native_kanban::palette::KanbanPalette;
 use crate::app::native_kanban::widgets::text_field;
+#[cfg(not(ghostex_web))]
+use crate::app::window::native_modal_kit::bind_press;
+use crate::app::window::native_modal_kit::{NoticeCard, NoticeColors};
 
 /// Which of a bead's two links.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,13 +277,73 @@ impl BeadsView {
             }
         }
         let row = row.when(!editable, |this| {
-            this.child(
-                div()
-                    .w_full()
-                    .text_color(p.faint)
-                    .child("Update Ghostex on that computer to edit links."),
-            )
+            this.child(div().w_full().child(self.render_links_update_notice(p, cx)))
         });
         Some(row.into_any_element())
     }
+
+    /// The computer that owns the project runs a Ghostex too old to edit links: the card names
+    /// it and, on the desktop, installs the update there.
+    fn render_links_update_notice(&self, p: &KanbanPalette, cx: &mut Context<Self>) -> AnyElement {
+        let machine_id = self
+            .target
+            .as_ref()
+            .and_then(|target| match &target.machine {
+                ghostex_gx_core::MachineId::Remote(id) => Some(id.clone()),
+                ghostex_gx_core::MachineId::Local => None,
+            });
+        let name = machine_id
+            .as_deref()
+            .and_then(computer_name)
+            .unwrap_or_else(|| "that computer".to_string());
+        let card = NoticeCard::new(
+            "beads-links-update",
+            "titlebar/download.svg",
+            format!("Update Ghostex on {name}"),
+        )
+        .body("Its Ghostex is too old to edit links from here.");
+        #[cfg(not(ghostex_web))]
+        let card = match machine_id {
+            Some(machine_id) => crate::app::remote_conn::app_update::with_remote_update_action(
+                card,
+                &machine_id,
+                &name,
+                |op| {
+                    let machine_id = machine_id.clone();
+                    bind_press(cx, move |this: &mut Self, window, cx| {
+                        (this.host.clone())(
+                            super::view::BeadsRequest::UpdateComputer {
+                                machine_id: machine_id.clone(),
+                                op,
+                            },
+                            window,
+                            cx,
+                        );
+                    })
+                },
+            ),
+            None => card,
+        };
+        #[cfg(ghostex_web)]
+        let _ = cx;
+        card.render(&NoticeColors::new(
+            p.light,
+            p.card.into(),
+            p.border.into(),
+            p.foreground.into(),
+            p.muted.into(),
+        ))
+    }
+}
+
+/// The name this computer's settings give the computer `machine_id`.
+#[cfg(not(ghostex_web))]
+fn computer_name(machine_id: &str) -> Option<String> {
+    crate::app::helpers::gpui_remote_machine_name_from_settings(machine_id)
+}
+
+/// The web build keeps no list of computers, so the card says "that computer".
+#[cfg(ghostex_web)]
+fn computer_name(_machine_id: &str) -> Option<String> {
+    None
 }

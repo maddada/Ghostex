@@ -7,6 +7,7 @@
 //! CDXC:AgentLauncher 2026-10-06 DECISION:
 //! User: "ok implement the plan", choosing A1, B2, C1 and D3 of the Agents page mockup (docs/2026-10-06/agents-settings/). A1: agents that are off but were used before stay dimmed in place in the list. B2: agents that are off and never used are a compact chip grid under "More agents"; a click turns one on. C1: custom agents sit in the same list with a Custom tag and are the only rows with Delete; "Add custom agent" is the last row. D3: a row speaks only when something is wrong, with one summary line and Fix all above the list. Every agent has a switch; built-in agents can only be turned off, never removed.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     card_inset, reorder_handle, reorder_order, reorder_row, reorder_scroll_container,
     settings_icon, settings_section, switch_control, tooltip_text, wrapped_tooltip_text,
@@ -22,7 +23,7 @@ use super::model::{
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Transformation, Window, div, px,
     radians, rgb,
 };
@@ -143,33 +144,13 @@ impl AgentsTab {
         if let Some(line) = self.render_summary_line(p, &agents, status.as_ref(), loading, cx) {
             rows.push(card_inset(line));
         }
-        if agents.is_empty() {
-            rows.push(card_inset(
-                v_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.0))
-                    .text_center()
-                    .child(
-                        div()
-                            .text_size(px(16.0))
-                            .line_height(px(24.9))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(p.foreground))
-                            .child(ghostex_i18n::tr("No agents are on")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(21.1))
-                            .text_color(hsla(p.muted))
-                            .child(ghostex_i18n::tr(
-                                "Turn one on under More agents, or add a custom agent.",
-                            )),
-                    ),
-            ));
-        } else {
+        // No agent on: a notice card above the list's card, whose buttons open More agents and
+        // the custom agent form (so the list's own Add custom agent row hides while it shows).
+        // A Settings search shows only matching rows, so the card waits until the search is cleared.
+        let searching = self.store.read(cx).is_searching();
+        let notice = (agents.is_empty() && !searching)
+            .then(|| self.render_no_agents_notice(p, !unlisted.is_empty(), cx));
+        if !agents.is_empty() {
             let handle = self
                 .store
                 .update(cx, |store, _| store.scroll_handle(SettingsTabId::Agents));
@@ -220,11 +201,55 @@ impl AgentsTab {
                     .children(form)
                     .into_any_element(),
             );
-        } else {
+        } else if notice.is_none() {
             rows.push(self.render_add_custom_row(p, cx));
         }
         // No heading (Q2607): it would repeat the page title (CDXC:Settings 2026-11-11 at fields/row.rs).
-        settings_section(p, "", None, None, rows)
+        let section = settings_section(p, "", None, None, rows);
+        match notice {
+            Some(notice) => Some(
+                v_flex()
+                    .w_full()
+                    .gap(px(12.0))
+                    .child(notice)
+                    .children(section),
+            ),
+            None => section,
+        }
+    }
+
+    /// "No agents are on": Show more agents while More agents has some and is closed, and Add a
+    /// custom agent while its form is not open.
+    fn render_no_agents_notice(
+        &mut self,
+        p: &SettingsPalette,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut card = NoticeCard::new("agents-none-on", "titlebar/robot.svg", "No agents are on")
+            .body("Turn one on under More agents, or add your own.");
+        let show_more = has_more && !self.more_agents_open;
+        if show_more {
+            card = card.action(NoticeAction::primary(
+                "Show more agents",
+                bind_press(cx, |page: &mut Self, _window, cx| {
+                    page.more_agents_open = true;
+                    cx.notify();
+                }),
+            ));
+        }
+        if self.editor.is_none() {
+            let add = bind_press(cx, |page: &mut Self, window, cx| {
+                page.open_editor(None, window, cx);
+                cx.notify();
+            });
+            card = card.action(if show_more {
+                NoticeAction::secondary("Add a custom agent", add)
+            } else {
+                NoticeAction::primary("Add a custom agent", add)
+            });
+        }
+        card.render(&settings_notice_colors(p))
     }
 
     fn render_add_custom_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
@@ -314,6 +339,9 @@ impl AgentsTab {
                 .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.foreground))
                 .into_any_element(),
         );
+        if let Some(target) = agent.retired_for.clone() {
+            return self.render_retired_agent_row(p, agent, grip, &target, cx);
+        }
         let subtitle = if agent.enabled {
             agent
                 .command

@@ -539,6 +539,12 @@ async fn route_http_unboxed(
     };
     let mut body_json = body_json;
     drop_unrelayed_user_send(&caller, &parts.headers, &mut body_json);
+    crate::machine_extensions::mark_relayed_from_user(
+        &caller,
+        &endpoint.path,
+        &parts.headers,
+        &mut body_json,
+    );
     // A session moved to another project keeps answering to its old project + session pair
     // (no_project/moved_refs.rs). The ids a connected computer names for its own sessions (a
     // thread's note, the coordinator of a rename, the sender of a check) are that computer's,

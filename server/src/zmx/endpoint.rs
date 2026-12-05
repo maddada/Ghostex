@@ -882,6 +882,9 @@ pub fn read_zmx_queued_session_write(
 
 impl ZmxQueuedSessionWrite {
     fn steps(&self) -> Vec<crate::session_chat_send::SessionChatSendStep> {
+        if crate::session_chat_composer::session_chat_composer_agent_id(&self.session).is_none() {
+            return vec![super::prompt_line_clear::plain_shell_text_step(&self.text)];
+        }
         vec![crate::session_chat_send::SessionChatSendStep::Write(
             self.text.clone(),
         )]
@@ -1013,11 +1016,13 @@ impl ZmxQueuedSessionMessage {
             steps.insert(0, RETRY_AFTER_PROMPT);
             return steps;
         }
-        // CDXC:SessionChat 2026-09-26 WHY:
-        // Native Windows PowerShell clears its input with Escape. The agent Ctrl+U/Ctrl+K burst is inserted literally by its console reader and makes the next command fail.
-        let mut steps = if cfg!(windows) && agent.is_none() {
+        // CDXC:SessionChat 2026-12-03 WHY:
+        // A plain shell on native Windows clears its input with PowerShell's own Ctrl+End/Ctrl+Home (`plain_shell_clear_input`): the agent Ctrl+U/Ctrl+K burst is inserted literally by its console reader, and the Escape used before 2026-12-03 entered PSReadLine's Vi command mode (the message then ran as Vi commands) or started an Alt chord in Emacs mode. Supersedes the 2026-09-26 Escape clear.
+        let plain_shell_clear =
+            super::prompt_line_clear::plain_shell_clear_input().filter(|_| agent.is_none());
+        let mut steps = if let Some(clear) = plain_shell_clear {
             vec![
-                crate::session_chat_send::SessionChatSendStep::Write("\u{1b}".to_string()),
+                crate::session_chat_send::SessionChatSendStep::Write(clear.to_string()),
                 crate::session_chat_send::SessionChatSendStep::SleepMs(
                     crate::session_chat_send::SESSION_CHAT_CLEAR_INPUT_SETTLE_MS,
                 ),

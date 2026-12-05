@@ -327,7 +327,7 @@ impl GpuiTitlebarReadingPanel {
                                     .w_full()
                                     .min_h_0()
                                     .flex_1()
-                                    .child(Self::render_notifications_empty_state()),
+                                    .child(Self::render_notifications_empty_state(cx)),
                             )
                             .into_any_element()
                     } else {
@@ -829,33 +829,30 @@ impl GpuiTitlebarReadingPanel {
             .into_any_element()
     }
 
-    fn render_notifications_empty_state() -> AnyElement {
+    /// The empty list: a card that names what lands here and opens the Notifications settings.
+    fn render_notifications_empty_state(cx: &mut gpui::Context<Self>) -> AnyElement {
+        let card = super::native_modal_kit::NoticeCard::new(
+            "ghostex-gpui-titlebar-notifications-empty",
+            NOTIFICATION_PANEL_BELL_ICON,
+            "No notifications yet",
+        )
+        .body("Agents that finish or need you show up here.")
+        .action(super::native_modal_kit::NoticeAction::primary(
+            "Notification settings",
+            super::native_modal_kit::bind_press(cx, |this: &mut Self, window, cx| {
+                this.close_popup(window, cx);
+                let _ = this.main_app.update(cx, |app, cx| {
+                    app.open_gpui_settings_tab("notifications", None, cx);
+                });
+            }),
+        ))
+        .render(&resource_notice_colors());
         v_flex()
             .size_full()
+            .p(px(10.0))
             .items_center()
             .justify_center()
-            .gap(px(6.0))
-            .child(titlebar_svg_icon(
-                NOTIFICATION_PANEL_BELL_ICON,
-                32.0,
-                chrome_ink().opacity(0.35).into(),
-            ))
-            .child(
-                div()
-                    .mt(px(4.0))
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(chrome_ink().opacity(0.86))
-                    .child(ghostex_i18n::tr("No notifications yet")),
-            )
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(chrome_ink().opacity(0.50))
-                    .child(ghostex_i18n::tr(
-                        "Agents that finish or need you will show up here.",
-                    )),
-            )
+            .child(card)
             .into_any_element()
     }
 }

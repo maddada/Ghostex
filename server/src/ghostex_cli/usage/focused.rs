@@ -49,6 +49,11 @@ Commands:
                                         session's). From an agent the user gets an Open toast
                                         first, unless they let agents open pages without
                                         asking; --background adds the tab without showing it
+  builtin [<id> [on|off]] [--computer <name>] [--json]
+                                        Read or turn on/off a computer's CLIProxyAPI and GBots
+                                        built-in extensions (on/off: the user only, from a
+                                        terminal outside Ghostex or over SSH;
+                                        ghostex extensions builtin --help)
 
 Only the user installs extensions, from Settings > Extensions, where Ghostex shows what each
 one may do before it is installed. The CLI, agents and other computers are refused: tell the
@@ -326,7 +331,7 @@ Behavior:
   unless --allow-hidden is passed.
   --model and --effort start a new Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo or Antigravity worker
   on that model and effort for this session only (a Pi, OMP or Empryo model is <provider>/<model>, a Pi or OMP effort a
-  thinking level; Cursor CLI takes --model only); your default
+  thinking level); your default
   model is unchanged, and a resumed worker keeps them. A reused worker keeps
   whatever it already runs.
   Pass --project-path <repo> (or --project-id) to start the worker in the project the card is

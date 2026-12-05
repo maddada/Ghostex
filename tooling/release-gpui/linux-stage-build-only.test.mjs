@@ -16,7 +16,7 @@ const publishScript = path.join(repoRoot, 'tooling/release-gpui/publish-componen
 /*
  * CDXC:Release 2026-10-19 WHY: a build-only run publishes nothing, the
  * components repository included, so every publish-component call
- * linux-publish-components.sh makes (CEF and code-server) must take the same
+ * linux-publish-components.sh makes (CEF, the Easy Connect helper and code-server) must take the same
  * metadata-only mode.
  */
 const publishBlock = componentScript.slice(componentScript.indexOf('COMPONENT_PUBLISH_MODE=()'));
@@ -41,6 +41,7 @@ function recordedPublishCalls(buildOnly) {
     `node() { printf '%s\\n' "$*" >> "${log}"; }`,
     'REPO_ROOT=/repo',
     'CEF_COMPONENT_VERSION=1',
+    'TAILCAT_COMPONENT_VERSION=3',
     'SEALED_CODE_SERVER_COMPONENT_VERSION=2',
     'CODE_SERVER_ARCHIVE=/archives/code-server.tar.gz',
     publishBlock,
@@ -55,10 +56,10 @@ function recordedPublishCalls(buildOnly) {
 }
 
 describe('linux-publish-components.sh component publishing under a build-only run', () => {
-  test('publishes both components metadata-only when GHOSTEX_RELEASE_BUILD_ONLY=1', () => {
+  test('publishes every component metadata-only when GHOSTEX_RELEASE_BUILD_ONLY=1', () => {
     const calls = recordedPublishCalls('1');
-    expect(calls).toHaveLength(2);
-    expect(calls.map((call) => /--component (\S+)/.exec(call)?.[1])).toEqual(['cef', 'code-server']);
+    expect(calls).toHaveLength(3);
+    expect(calls.map((call) => /--component (\S+)/.exec(call)?.[1])).toEqual(['cef', 'tailcat', 'code-server']);
     for (const call of calls) expect(call).toContain('--metadata-only');
   });
 
@@ -66,14 +67,14 @@ describe('linux-publish-components.sh component publishing under a build-only ru
     'publishes neither component metadata-only when GHOSTEX_RELEASE_BUILD_ONLY=%s',
     (value) => {
       const calls = recordedPublishCalls(value);
-      expect(calls).toHaveLength(2);
+      expect(calls).toHaveLength(3);
       for (const call of calls) expect(call).not.toContain('--metadata-only');
     }
   );
 
   test('every publish-component call in the script goes through the shared mode', () => {
     const calls = componentScript.match(/publish-component\.mjs" \\\n[^\n]*\n/g) ?? [];
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
     for (const call of calls) expect(call).toContain('"${COMPONENT_PUBLISH_MODE[@]}"');
     // linux-stage.sh itself publishes nothing; it runs the component script unless signatures are deferred.
     expect(stageScript).not.toMatch(/node "\$REPO_ROOT\/tooling\/release-gpui\/publish-component\.mjs"/u);

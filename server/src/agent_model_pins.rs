@@ -414,16 +414,68 @@ pub(crate) fn session_choice(
         .and_then(|(selection, _)| live_pin(&selection.model, &selection.effort));
     match (statusline, reading) {
         (Some(mut newer), reading) => {
-            if newer.effort.is_none() {
-                newer.effort = reading
-                    .filter(|reading| reading.pin.model == newer.model)
-                    .and_then(|reading| reading.pin.effort);
+            let same_model = reading
+                .filter(|reading| reading.pin.model == newer.model)
+                .map(|reading| reading.pin);
+            if newer.effort.is_none() || keeps_ultracode(family, same_model.as_ref()) {
+                if let Some(remembered) = same_model {
+                    newer.effort = remembered.effort;
+                    newer.effort_label = remembered.effort_label;
+                }
             }
             Some(newer)
         }
         (None, reading) => reading.map(|reading| reading.pin),
     }
     .filter(|pin| launchable_model(family, &pin.model))
+}
+
+/// Whether a Claude conversation remembered on Ultracode stays on it although its newer statusline
+/// names a rail level.
+///
+/// CDXC:AgentProviders 2026-12-04 WHY:
+/// GitHub #1149: Claude sessions on Ultracode came back on xHigh after the app was updated. Claude's statusline JSON names only the rail level under the Ultracode switch (the 2026-09-29 WHY on `claude_ultracode_on` in session_chat_options/detection.rs), and Claude writes it on every repaint, so it was always newer than the remembered Ultracode and replaced it with that level. The next resume or wake was launched with `--effort xhigh`, which also turns the switch off (claude_launch_ultracode.rs), so the session lost Ultracode, and a coordinator's pickers, which list Low to XHigh plus the level the session is on, no longer offered it. The statusline cannot say the switch went off (`/effort high` leaves it on), so only an input box on screen that shows the switch off (`claude_ultracode` `Some(false)`, also under a custom statusLine that prints no effort) or a chat pick move a conversation off Ultracode. A screen with no input box (asleep, a dialog, an approval, a turn running) proves nothing, so the live readings recorded in `observe_detection` keep Ultracode through it too ([`with_ultracode_kept`]).
+fn keeps_ultracode(family: &str, remembered: Option<&ModelPin>) -> bool {
+    family == "claude"
+        && remembered.and_then(|pin| pin.effort.as_deref()) == Some(CLAUDE_ULTRACODE_EFFORT)
+}
+
+/// The effort the chat calls Ultracode, which Claude's statusline never names.
+const CLAUDE_ULTRACODE_EFFORT: &str = "ultracode";
+
+/// A live reading of a Claude conversation remembered on Ultracode keeps Ultracode unless the input
+/// box shows the switch off (`switch == Some(false)`). With no input box on screen (asleep, a
+/// dialog, an approval, a turn running) the effort comes from the statusline or a footer alone,
+/// neither of which can name Ultracode, so it proves nothing (the WHY on [`keeps_ultracode`]).
+fn with_ultracode_kept(
+    agent: Option<&str>,
+    project_id: &str,
+    session_id: &str,
+    mut pin: ModelPin,
+    switch: Option<bool>,
+) -> ModelPin {
+    let Some(family) = agent.map(str::trim).and_then(pin_family) else {
+        return pin;
+    };
+    if family != "claude" || switch == Some(false) {
+        return pin;
+    }
+    let key = session_key(project_id, session_id);
+    let remembered = store().lock().ok().and_then(|store| {
+        store
+            .file
+            .sessions
+            .get(&key)
+            .filter(|reading| reading.pin.model == pin.model)
+            .map(|reading| reading.pin.clone())
+    });
+    if let Some(remembered) =
+        remembered.filter(|remembered| keeps_ultracode(family, Some(remembered)))
+    {
+        pin.effort = remembered.effort;
+        pin.effort_label = remembered.effort_label;
+    }
+    pin
 }
 
 /// A pick applied in the chat is this conversation's choice at once, so a session slept before
@@ -584,11 +636,16 @@ pub(crate) fn observe_detection(
     if !detected.attempted {
         return;
     }
-    let Some(pin) = detected
-        .options
-        .as_ref()
-        .and_then(|options| live_pin(&options.selection.model, &options.selection.effort))
-    else {
+    let Some(pin) = detected.options.as_ref().and_then(|options| {
+        let pin = live_pin(&options.selection.model, &options.selection.effort)?;
+        Some(with_ultracode_kept(
+            agent,
+            project_id,
+            session_id,
+            pin,
+            options.selection.claude_ultracode,
+        ))
+    }) else {
         return;
     };
     if let Some(agent) = agent.map(str::trim).filter(|agent| !agent.is_empty()) {

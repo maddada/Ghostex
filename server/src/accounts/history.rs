@@ -15,7 +15,7 @@ use ghostex_find::scan::SessionScope;
 
 use super::{
     helpers,
-    history_parser::{Entry, Parser},
+    history_parser::{Entry, Parser, Source},
     model::Provider,
 };
 
@@ -250,7 +250,7 @@ fn collect(
             if metadata.len() <= cached.size {
                 *cached = CachedFile::default();
             }
-            if update_file(provider, &path, metadata.len(), cached).is_err() {
+            if update_file(provider.into(), &path, metadata.len(), cached).is_err() {
                 partial = true;
             } else {
                 cached.size = metadata.len();
@@ -299,7 +299,7 @@ pub(super) fn merge(entries: &mut HashMap<String, Entry>, entry: Entry) {
 }
 
 pub(super) fn update_file(
-    provider: Provider,
+    source: Source,
     path: &Path,
     size: u64,
     cache: &mut CachedFile,
@@ -328,8 +328,12 @@ pub(super) fn update_file(
         reader.consume(len);
         if newline.is_some() {
             if oversized {
-                cache.partial |= provider == Provider::Claude || Parser::relevant(provider, &line);
-            } else if let Some(entry) = cache.parser.observe(provider, &line, &file_key) {
+                // Only the first 8 MB of an oversized line is kept, so a Claude or Antigravity
+                // record whose token fields sit past it would be lost without a sign: mark it.
+                cache.partial |= source == Source::Claude
+                    || source == Source::Antigravity
+                    || Parser::relevant(source, &line);
+            } else if let Some(entry) = cache.parser.observe(source, &line, &file_key) {
                 merge(&mut cache.entries, entry);
             }
             cache.offset += consumed;

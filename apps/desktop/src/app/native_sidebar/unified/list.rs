@@ -2,16 +2,15 @@
 //! or each project's group with its own shelves, or what an empty list says.
 
 use gpui::prelude::FluentBuilder;
-use gpui::{
-    AnyElement, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, div, px,
-};
+use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::v_flex;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::model::{UnifiedShelfView, UnifiedSidebarSnapshot};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_ink;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
+use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
 
 impl GhostexGpuiApp {
     pub(in crate::app::native_sidebar) fn render_native_unified_list(
@@ -23,55 +22,9 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         self.keep_unified_timers_ticking(unified, cx);
         let scale = appearance.scale;
-        let empty = unified.is_empty().then(|| {
-            let copy = if !unified.has_projects {
-                "No projects yet".to_string()
-            } else if !unified.filter.query.trim().is_empty() {
-                format!("No sessions match \"{}\"", unified.filter.query.trim())
-            } else if unified.total > 0 {
-                "No sessions match this filter".to_string()
-            } else if unified.space.as_deref() == Some(ghostex_gx_core::ACTIVE_SPACE_LABEL) {
-                "Nothing active right now".to_string()
-            } else if let Some(space) = &unified.space {
-                // The total counts the active Space's sessions only.
-                format!("No sessions in {space}")
-            } else {
-                "No sessions yet".to_string()
-            };
-            // CDXC:Onboarding 2026-11-11 WHY: the hands-on check of the new setup ended in this empty
-            // list with no way to add a project in sight. With no project at all it offers Add Project,
-            // as the Project sidebar's empty state does (native_sidebar/empty.rs).
-            let add_project = !unified.has_projects;
-            v_flex()
-                .w_full()
-                .py(px(26.0 * scale))
-                .items_center()
-                .gap(px(12.0 * scale))
-                .text_size(px(13.0 * scale))
-                .text_color(appearance.muted)
-                .child(copy)
-                .when(add_project, |column| {
-                    column.child(
-                        super::super::empty::empty_action_button(
-                            "native-unified-empty-add-project",
-                            "Add Project",
-                            Some("titlebar/plus.svg"),
-                            appearance,
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            cx.stop_propagation();
-                            app.dispatch_native_sidebar_ui(
-                                serde_json::json!({"type": "sidebarAction", "action": "addProject"}),
-                                cx,
-                            );
-                        })),
-                    )
-                })
-                // A new user's import card (native_sidebar/import_card.rs).
-                .when(add_project, |column| {
-                    column.children(self.render_native_sidebar_import_card_for(0, appearance, cx))
-                })
-        });
+        let empty = unified
+            .is_empty()
+            .then(|| self.render_native_unified_empty(unified, appearance, cx));
         let drafts = (!unified.drafts.is_empty()).then(|| UnifiedShelfView {
             shelf: ghostex_gx_core::unified_sidebar::UnifiedShelf::Drafts,
             cards: unified.drafts.clone(),
@@ -172,5 +125,115 @@ impl GhostexGpuiApp {
                 cx.notify();
             });
         }));
+    }
+}
+
+/// What an empty Unified list says, and the one action that fixes it where there is one.
+struct UnifiedEmptyNotice {
+    icon: &'static str,
+    title: String,
+    body: Option<String>,
+    /// The button's label and the sidebar command it runs.
+    action: Option<(&'static str, Value)>,
+}
+
+fn unified_empty_notice(unified: &UnifiedSidebarSnapshot) -> UnifiedEmptyNotice {
+    let query = unified.filter.query.trim();
+    if !unified.has_projects {
+        // CDXC:Onboarding 2026-11-11 WHY: the hands-on check of the new setup ended in this empty
+        // list with no way to add a project in sight. With no project at all it offers Add Project,
+        // as the Project sidebar's empty state does (native_sidebar/empty.rs).
+        return UnifiedEmptyNotice {
+            icon: "titlebar/folder-plus.svg",
+            title: "No projects yet".to_string(),
+            body: Some("Add a project folder to start agents in it.".to_string()),
+            action: Some((
+                "Add Project",
+                json!({"type": "sidebarAction", "action": "addProject"}),
+            )),
+        };
+    }
+    if !query.is_empty() {
+        return UnifiedEmptyNotice {
+            icon: "titlebar/search.svg",
+            title: "Nothing matches your search".to_string(),
+            body: Some(format!("No agents match \"{query}\".")),
+            action: Some((
+                "Clear the search",
+                json!({"type": "unifiedFilter", "kind": "text", "text": ""}),
+            )),
+        };
+    }
+    if unified.total > 0 {
+        return UnifiedEmptyNotice {
+            icon: "titlebar/filter.svg",
+            title: "Nothing matches this filter".to_string(),
+            body: Some("None of your agents match what the filter picks.".to_string()),
+            action: Some((
+                "Clear the filter",
+                json!({"type": "unifiedFilter", "kind": "clear"}),
+            )),
+        };
+    }
+    // The New session row above the list starts an agent, so these cards name no button of their
+    // own (a second New session here would show the same action twice). Leaving the Active Space
+    // means picking another Space, which this list has no single answer for.
+    if unified.space.as_deref() == Some(ghostex_gx_core::ACTIVE_SPACE_LABEL) {
+        return UnifiedEmptyNotice {
+            icon: "titlebar/state-idle.svg",
+            title: "Nothing active right now".to_string(),
+            body: Some("Agents that are working show up here.".to_string()),
+            action: None,
+        };
+    }
+    if let Some(space) = &unified.space {
+        // The total counts the active Space's agents only.
+        return UnifiedEmptyNotice {
+            icon: "titlebar/inbox.svg",
+            title: format!("Nothing in {space} yet"),
+            body: Some("Start an agent here and it shows up in this list.".to_string()),
+            action: None,
+        };
+    }
+    UnifiedEmptyNotice {
+        icon: "titlebar/inbox.svg",
+        title: "No agents yet".to_string(),
+        body: Some("Start one and it shows up here.".to_string()),
+        action: None,
+    }
+}
+
+impl GhostexGpuiApp {
+    fn render_native_unified_empty(
+        &self,
+        unified: &UnifiedSidebarSnapshot,
+        appearance: &SidebarAppearance,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let scale = appearance.scale;
+        let notice = unified_empty_notice(unified);
+        let mut card = NoticeCard::new("native-unified-empty", notice.icon, notice.title);
+        if let Some(body) = notice.body {
+            card = card.body(body);
+        }
+        if let Some((label, command)) = notice.action {
+            card = card.action(NoticeAction::primary(
+                label,
+                bind_press(cx, move |app: &mut Self, _window, cx| {
+                    app.dispatch_native_sidebar_ui(command.clone(), cx);
+                }),
+            ));
+        }
+        // A new user's import card (native_sidebar/import_card.rs) under the No projects card.
+        let import_card = (!unified.has_projects)
+            .then(|| self.render_native_sidebar_import_card_for(0, appearance, cx))
+            .flatten();
+        div()
+            .w_full()
+            .px(px(9.0 * scale))
+            .py(px(8.0 * scale))
+            .child(card.render(&appearance.notice_colors().scaled(scale)))
+            .children(import_card)
+            .into_any_element()
     }
 }

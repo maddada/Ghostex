@@ -19,6 +19,7 @@ pub fn extensions_command(args: &[String]) -> CliResult<()> {
         Some("panel") => crate::ghostex_cli::extension_panel::panel_command(&args[1..]),
         Some("message") => crate::ghostex_cli::extension_panel::message_command(&args[1..]),
         Some("open") => open_command(&args[1..]),
+        Some("builtin" | "built-in") => crate::ghostex_cli::extensions_builtin::run(&args[1..]),
         None | Some("help") | Some("-h") | Some("--help") => {
             println!("{}", crate::ghostex_cli::usage::extensions_usage());
             Ok(())

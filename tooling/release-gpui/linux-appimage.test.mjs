@@ -11,6 +11,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -217,7 +218,10 @@ describe.skipIf(process.platform !== 'linux')('the AppImage launcher', () => {
     scratch = '';
   });
 
-  /* A fake AppDir whose Ghostex records where it ran and with which arguments. */
+  /*
+   * A fake AppDir whose ghostex-gpui-runtime records where it ran and with which arguments; as in
+   * the real package, Ghostex is a link to it and AppRun starts the runtime itself.
+   */
   function appDir(name, payloadId, files) {
     const root = path.join(scratch, name);
     mkdirSync(path.join(root, 'opt/ghostex'), { recursive: true });
@@ -225,10 +229,11 @@ describe.skipIf(process.platform !== 'linux')('the AppImage launcher', () => {
     chmodSync(path.join(root, 'AppRun'), 0o755);
     writeFileSync(path.join(root, '.ghostex-appimage'), `${payloadId}\n`);
     writeFileSync(
-      path.join(root, 'opt/ghostex/Ghostex'),
+      path.join(root, 'opt/ghostex/ghostex-gpui-runtime'),
       '#!/usr/bin/env bash\nprintf "%s\\n" "$0" "$@" >"$GHOSTEX_TEST_LAUNCH"\nls /proc/$$/fd >"$GHOSTEX_TEST_FDS"\n'
     );
-    chmodSync(path.join(root, 'opt/ghostex/Ghostex'), 0o755);
+    chmodSync(path.join(root, 'opt/ghostex/ghostex-gpui-runtime'), 0o755);
+    symlinkSync('ghostex-gpui-runtime', path.join(root, 'opt/ghostex/Ghostex'));
     for (const [relative, content] of Object.entries(files)) {
       mkdirSync(path.dirname(path.join(root, 'opt/ghostex', relative)), { recursive: true });
       writeFileSync(path.join(root, 'opt/ghostex', relative), content);
@@ -256,7 +261,11 @@ describe.skipIf(process.platform !== 'linux')('the AppImage launcher', () => {
     scratch = mkdtempSync(path.join(tmpdir(), 'ghostex-apprun-'));
     const install = path.join(scratch, 'data/ghostex/appimage');
     const first = appDir('v1', '7.8.0-aaaa', { 'gxserver/bin/gxserver': 'v1', 'resources/old.json': 'old' });
-    expect(launch(first, '--flag', 'two words')).toEqual([path.join(install, 'Ghostex'), '--flag', 'two words']);
+    expect(launch(first, '--flag', 'two words')).toEqual([
+      path.join(install, 'ghostex-gpui-runtime'),
+      '--flag',
+      'two words',
+    ]);
     expect(readFileSync(path.join(install, 'gxserver/bin/gxserver'), 'utf8')).toBe('v1');
     expect(readFileSync(path.join(install, '.ghostex-appimage'), 'utf8')).toBe('7.8.0-aaaa\n');
     /* Only stdio reaches the app, so the AppImage's keep-alive pipe cannot hold the mount. */

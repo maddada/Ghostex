@@ -104,7 +104,7 @@ const TAB_ORDER: [ViewKey; 5] = [
 pub(super) const DEMO_AGENTS: [(&str, &str, &str); 4] = [
     ("claude", "Claude Code", "Building feature..."),
     ("codex", "Codex", "Ready"),
-    ("cursor", "Cursor Agent", "Ready"),
+    ("grok", "Grok Build", "Ready"),
     ("other", "Other agents", "20+ agents"),
 ];
 fn tab_meta(tab: WsTab) -> (&'static str, &'static str) {

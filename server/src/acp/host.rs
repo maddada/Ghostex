@@ -267,6 +267,16 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                     profile.claude_add_dirs.push(folder.to_string());
                 }
             }
+            "--custom-agent" => {
+                i += 1;
+                if let Some(id) = args
+                    .get(i)
+                    .map(|s| s.trim())
+                    .filter(|s| super::custom_command::is_valid_custom_agent_id(s))
+                {
+                    profile.custom_agent = Some(id.to_string());
+                }
+            }
             "--channel-secret-file" => {
                 i += 1;
                 channel_secret_file = args.get(i).cloned();
@@ -2356,7 +2366,11 @@ pub fn run(args: &[String]) -> i32 {
     let Some((acp_envs, prog, mut argv)) =
         build_acp_server_argv(spec, parsed.cli_command.as_deref(), &parsed.profile)
     else {
-        let msg = format!("Invalid Native host command for {}", spec.family);
+        let msg = if parsed.profile.custom_agent.is_some() {
+            "Ghostex could not read this agent's Command. Check it in Settings > Agents, then start the chat again.".to_string()
+        } else {
+            format!("Invalid Native host command for {}", spec.family)
+        };
         eprintln!("{msg}");
         report_driver_startup_error(endpoint.as_ref(), spec.family, &msg, false);
         return 1;

@@ -944,6 +944,12 @@ impl GpuiOnboardingWindow {
             cx.notify();
             return;
         }
+        // Escape, like Continue, skips the intro video into setup (CDXC:Onboarding 2026-12-03 in intro_video.rs).
+        if self.intro_video_active() && intro_video::leaves_intro_video(key, &modifiers) {
+            self.leave_intro_video(cx);
+            cx.stop_propagation();
+            return;
+        }
         if key != "right" && key != "left" {
             return;
         }
@@ -951,9 +957,6 @@ impl GpuiOnboardingWindow {
             return;
         }
         if self.intro_video_active() {
-            if key == "right" {
-                self.leave_intro_video(cx);
-            }
             cx.stop_propagation();
             return;
         }
@@ -1434,6 +1437,7 @@ impl Render for GpuiOnboardingWindow {
                 }
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_any_mouse_down(cx.listener(|this, _, _, _| this.focus.pointer_used()))
             .size_full()
             .relative()
             .overflow_hidden()
@@ -1494,7 +1498,8 @@ impl GpuiOnboardingWindow {
 
 impl super::native_modal_kit::ModalCornerClose for GpuiOnboardingWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        // Escape never closes onboarding; the corner button is the window's close.
+        // Escape never closes onboarding (on the intro video page it only skips the video); the
+        // corner button is the window's close.
         self.close_from_chrome(cx);
     }
 }
