@@ -633,7 +633,7 @@ impl GhostexGpuiApp {
     ) {
         /*
         CDXC:Browser 2026-06-23-11:14:
-        Browser Profiles are a normal GPUI Browser toolbar feature. The menu reflects real shell profile state through an owned GPUI popup window with checked generated profile rows and New Profile; do not use GPUI overlays, hidden hit regions, hit-test routing, or user-entered profile names.
+        Browser Profiles are a normal GPUI Browser toolbar feature. The menu reflects real shell profile state through an owned GPUI popup window with checked profile rows, New Profile and Modify (CDXC:Browser 2026-12-06 DECISION at `BrowserProfileModel`: the rows read the names and icons picked on Settings > Browser Profiles); do not use GPUI overlays, hidden hit regions or hit-test routing.
         */
         // CDXC:Browser 2026-09-22 WHY:
         // Opening the menu must not run prepare_browser_toolbar_right_action: its keyboard handoff makes the CEF page first responder on the next render, and that responder transition is the boundary that closes every titlebar popup, so the menu appeared and vanished. The Select/New Profile handlers activate the pane when a row is chosen.
@@ -650,8 +650,9 @@ impl GhostexGpuiApp {
             .unwrap_or_else(|| self.browser_profiles.active_profile_id());
         let mut menu = GpuiContextMenu::new();
         for profile_id in self.browser_profiles.profile_ids() {
-            menu = menu.menu_with_check(
-                profile_id.display_label(),
+            menu = self.browser_profile_menu_row(
+                menu,
+                profile_id,
                 profile_id == selected_profile,
                 Box::new(SelectBrowserProfile {
                     pane_id: pane_id.0,
@@ -665,7 +666,29 @@ impl GhostexGpuiApp {
                 "New Profile...",
                 Box::new(CreateBrowserProfile { pane_id: pane_id.0 }),
             )
+            .menu("Modify...", Box::new(ModifyBrowserProfiles))
             .toggle_below(trigger_bounds, window, cx);
+    }
+
+    /// One profile's row in a Profile menu: its name, ticked when `checked`, with its icon while
+    /// any profile has one picked (the others show the Profile button's person icon, so the
+    /// labels line up).
+    pub(crate) fn browser_profile_menu_row(
+        &self,
+        menu: GpuiContextMenu,
+        profile_id: BrowserProfileId,
+        checked: bool,
+        action: Box<dyn gpui::Action>,
+    ) -> GpuiContextMenu {
+        let label = self.browser_profiles.label(profile_id);
+        if self.browser_profiles.icons.is_empty() {
+            return menu.menu_with_check(label, checked, action);
+        }
+        let icon = self
+            .browser_profiles
+            .icon_glyph(profile_id)
+            .unwrap_or(BROWSER_ICON_USER_CIRCLE);
+        menu.menu_with_icon_and_check(label, icon, checked, false, action)
     }
 
     pub(crate) fn select_browser_profile_from_menu(
@@ -735,7 +758,7 @@ impl GhostexGpuiApp {
         window.push_notification(
             Notification::info(format!(
                 "Created Browser profile: {}.",
-                profile_id.display_label()
+                self.browser_profiles.label(profile_id)
             )),
             cx,
         );

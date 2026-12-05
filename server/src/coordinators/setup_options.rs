@@ -15,7 +15,8 @@ use crate::paths::GxserverPaths;
 
 /// What `ghostex coordinator options --json` prints, from `/api/readSidebarHud`'s answer: each
 /// agent a coordinator can run on, its models and their efforts. Settings > Coordinators offers
-/// the same lineup (setup_lineup.rs keeps its current models).
+/// the same lineup (setup_lineup.rs keeps its current models, or every enabled model for
+/// OpenCode).
 pub fn coordinator_options_from_hud(hud: &Value, paths: &GxserverPaths) -> Value {
     crate::agent_model_catalog::adopt_cached_copy(paths);
     let catalog = crate::agent_model_catalog::current();

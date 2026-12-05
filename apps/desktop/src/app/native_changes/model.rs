@@ -12,6 +12,11 @@ pub(crate) enum ChangesScope {
     AgainstMain,
     /// Only what is not committed yet, against HEAD.
     Uncommitted,
+    /// Everything since this branch left the branch the view picked (`ChangesView::compare_branch`),
+    /// committed or not (Q5407).
+    Branch,
+    /// What the one commit the view picked changed (`ChangesView::compare_commit`) (Q5407).
+    Commit,
 }
 
 impl ChangesScope {
@@ -19,6 +24,8 @@ impl ChangesScope {
         match self {
             Self::AgainstMain => "main",
             Self::Uncommitted => "uncommitted",
+            Self::Branch => "branch",
+            Self::Commit => "commit",
         }
     }
 
@@ -27,6 +34,8 @@ impl ChangesScope {
         match self {
             Self::AgainstMain => "Whole branch",
             Self::Uncommitted => "Uncommitted only",
+            Self::Branch => "Against a branch",
+            Self::Commit => "One commit",
         }
     }
 
@@ -37,6 +46,58 @@ impl ChangesScope {
                 format!("Everything this branch changed against {base}, committed or not")
             }
             Self::Uncommitted => "Only what is not committed yet".to_string(),
+            Self::Branch => "Pick any branch to compare with".to_string(),
+            Self::Commit => "Show what a single commit changed".to_string(),
+        }
+    }
+}
+
+/// One commit `changesRefs` offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CompareCommit {
+    pub(crate) sha: String,
+    pub(crate) short: String,
+    pub(crate) subject: String,
+}
+
+/// What the compare picker offers (`changesRefs`): branches, most recently committed first, and
+/// this branch's own commits, newest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CompareRefs {
+    pub(crate) branches: Vec<String>,
+    pub(crate) commits: Vec<CompareCommit>,
+}
+
+impl CompareRefs {
+    pub(crate) fn from_answer(answer: &serde_json::Value) -> Self {
+        let text = |value: &serde_json::Value, key: &str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        };
+        let list = |key: &str| {
+            answer
+                .get(key)
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        Self {
+            branches: list("branches")
+                .iter()
+                .filter_map(|branch| text(branch, "name"))
+                .collect(),
+            commits: list("commits")
+                .iter()
+                .filter_map(|commit| {
+                    Some(CompareCommit {
+                        sha: text(commit, "sha")?,
+                        short: text(commit, "short")?,
+                        subject: text(commit, "subject").unwrap_or_default(),
+                    })
+                })
+                .collect(),
         }
     }
 }

@@ -68,6 +68,8 @@ pub struct DraftWorktreeState {
     pub sent: bool,
     /// The Cloud Box picker's picks of this chat (`menus/cloud_box.rs`).
     pub cloud: crate::menus::cloud_box::CloudPicks,
+    /// The steps the running worktree move last reported (`move.steps`, its setup card).
+    pub move_steps: Option<Value>,
     /// The running move starts a cloud box, and the box row it last reported (its boot card).
     pub cloud_start: bool,
     pub cloud_box: Option<Value>,
@@ -209,6 +211,65 @@ fn give_back(state: &mut ChatState, message: String) -> Vec<Effect> {
     }
 }
 
+/// Keeps the setup steps a worktree move reported (gxserver's
+/// server/worktree_ops/draft_move_steps.rs), for its setup card.
+fn note_steps(state: &mut ChatState, value: &Value) {
+    if let Some(steps) = value.get("steps").filter(|steps| steps.is_array()) {
+        if state.menus.draft_worktree.move_steps.as_ref() != Some(steps) {
+            state.menus.draft_worktree.move_steps = Some(steps.clone());
+            state.core.request_render();
+        }
+    }
+}
+
+/*
+CDXC:Worktrees 2026-12-03 DECISION:
+User (Q5409, Build now): a new chat's move into a worktree lists each setup step with its time and
+the setup command's last lines (gxserver's words are on server/src/worktree_setup_progress.rs).
+Q5903, "Steps with output", with the note "A but make it look like B by default until i click on
+chevron to expand the current step": the card starts as steps only, and the running step's
+chevron opens its last 3 lines of output. So a running step's `tail` comes with `tailFolded`, and
+the host shows it only once opened; a failed step's output always shows, under that step.
+The card is the Cloud Box start card's shape (`{title, message, steps: [{label, state, seconds,
+detail}]}`) plus each step's `tail`, so a client that draws the boot card draws this one, and one
+that does not know `tail` still shows the steps. A failed move keeps its card under the reason, so
+the failed step's output stays readable next to Try again. The card goes when the chat opens; the
+"Worktree ready" line that stays is the new chat's (Q5904, transcript/worktree_ready.rs).
+*/
+/// The setup card of a worktree move, or `Null` while gxserver has reported no steps.
+fn setup_card(label: &str, steps: Option<&Value>) -> Value {
+    let Some(steps) = steps
+        .and_then(Value::as_array)
+        .filter(|steps| !steps.is_empty())
+    else {
+        return Value::Null;
+    };
+    let steps: Vec<Value> = steps
+        .iter()
+        .map(|step| {
+            let state = text(step, "state").unwrap_or_else(|| "waiting".to_string());
+            let tail: Vec<Value> = step
+                .get("tail")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|line| line.is_string())
+                .cloned()
+                .collect();
+            let folded = state == "running" && !tail.is_empty();
+            json!({
+                "label": text(step, "label").unwrap_or_default(),
+                "state": state,
+                "seconds": step.get("seconds").and_then(Value::as_f64),
+                "detail": text(step, "detail"),
+                "tail": tail,
+                "tailFolded": folded,
+            })
+        })
+        .collect();
+    json!({ "title": label, "message": Value::Null, "steps": steps })
+}
+
 /// Folds what a running move reported: keep reading, give the message back, or open the new chat.
 fn follow(state: &mut ChatState, context: &ChatContext, answer: &Value) -> Vec<Effect> {
     match move_status(answer) {
@@ -217,13 +278,18 @@ fn follow(state: &mut ChatState, context: &ChatContext, answer: &Value) -> Vec<E
                 state.menus.draft_worktree.cloud_box = Some(row.clone());
                 state.core.request_render();
             }
+            note_steps(state, &value);
             state.core.timers.arm(POLL_TIMER, context.now_ms, POLL_MS);
             Vec::new()
         }
-        Some((status, value)) if status == "failed" => give_back(
-            state,
-            text(&value, "message").unwrap_or_else(|| "Could not create the worktree.".to_string()),
-        ),
+        Some((status, value)) if status == "failed" => {
+            note_steps(state, &value);
+            give_back(
+                state,
+                text(&value, "message")
+                    .unwrap_or_else(|| "Could not create the worktree.".to_string()),
+            )
+        }
         Some((status, value)) if status == "done" => {
             let (Some(project_id), Some(session_id)) =
                 (text(&value, "projectId"), text(&value, "sessionId"))
@@ -652,9 +718,11 @@ pub fn tray(state: &ChatState) -> Option<Value> {
             .and_then(|worktree| text(worktree, "name"))
     });
     let card = |label: &str, opening: bool| {
+        if !tray.cloud_start {
+            return setup_card(label, tray.move_steps.as_ref());
+        }
         tray.cloud_box
             .as_ref()
-            .filter(|_| tray.cloud_start)
             .map(|row| crate::menus::cloud_box::card(label, tray.message.as_deref(), row, opening))
             .unwrap_or(Value::Null)
     };
@@ -662,11 +730,15 @@ pub fn tray(state: &ChatState) -> Option<Value> {
         Some(MoveStatus::Creating { label }) => {
             json!({ "state": "creating", "label": label, "card": card(label, false) })
         }
-        Some(MoveStatus::Failed { message }) => json!({ "state": "failed", "message": message }),
+        Some(MoveStatus::Failed { message }) => json!({
+            "state": "failed",
+            "message": message,
+            "card": if tray.cloud_start { Value::Null } else { card(message, false) },
+        }),
         Some(MoveStatus::Opened) => json!({
             "state": "opened",
             "label": if tray.cloud_start { "Opening the chat on the box…" } else { "Opening the new chat…" },
-            "card": card("Opening the chat on the box…", true),
+            "card": if tray.cloud_start { card("Opening the chat on the box…", true) } else { Value::Null },
         }),
         None => Value::Null,
     };
@@ -1196,6 +1268,7 @@ pub fn intercept_send(
     };
     let tray_state = &mut state.menus.draft_worktree;
     tray_state.status = Some(MoveStatus::Creating { label });
+    tray_state.move_steps = None;
     let request_id = state.core.allocate_request_id();
     tray_state.start_request = Some(request_id);
     state.core.request_render();

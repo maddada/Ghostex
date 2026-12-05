@@ -85,7 +85,7 @@ fn settings_modal_http_get(url: &str) -> Result<Vec<u8>, String> {
         .http_status_as_error(false)
         .tls_config(tls_config)
         .build();
-    let mut response = ureq::Agent::new_with_config(config)
+    let mut response = ghostex_gx_client::loopback_safe_agent(config)
         .get(&url)
         .call()
         .map_err(|error| error.to_string())?;

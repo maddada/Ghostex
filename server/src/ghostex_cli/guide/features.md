@@ -458,6 +458,14 @@ view from the strip.
   loads dark (#121212) and gets light text (or white under it when its own text is
   dark), in Light it is white with dark text as in any browser. A site that sets
   its own background looks the same in both.
+  The toolbar's **Profile** button (the person) picks the page's Browser
+  profile: each profile keeps its own cookies, sign-ins and history, so a site
+  can be signed in as two accounts. **New Profile...** adds one and
+  **Modify...** opens Settings > Browser Profiles, where you rename a profile,
+  pick an icon for it (shown on the Profile button and on its pages' tabs) or
+  delete it. Delete asks first and names the projects and links still using the
+  profile; their pages move to Default and the profile's cookies, sign-ins and
+  history are removed. Default can't be deleted.
   Right-click a link or image in a page to open it in a new tab, save it
   (Save link as / Save image as ask where to save), copy its address, or copy
   the image itself; any page download also asks where to save.
@@ -1903,6 +1911,11 @@ is saved in ZCode's own session store once its session row exists (after the
 first prompt), and ZCode's automatic naming will not replace it. Before that,
 the rename is saved only in Ghostex and ZCode's later automatic naming may
 replace it.
+Sending `/clear` in a Claude Code or Codex Native chat on the computer does not
+clear at once: a line on top of the chat box says "Your next message starts a
+fresh session" with Keep this session to take it back. Your next message clears
+the conversation first and then goes, under a New session divider. If the clear
+fails, the message comes back to the box with the reason.
 `ghostex clear-command <session>` starts a Claude Code or Codex session's
 conversation over in the same session (it types the agent's own `/clear`, in
 Native and Terminal-based chats alike), so
@@ -7217,7 +7230,11 @@ agents, a connection from either side is enough.
   computer) first. It works from this computer to a remote one, back, and
   between two remote ones. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that
-  computer's own sessions.
+  computer's own sessions. When this computer is low on memory (memory
+  pressure at the system's warning level) or has under 20 GB of disk free, a
+  chip in the sidebar's top row says so ("Memory low", "Disk almost full"),
+  with the reason on hover; click it to open Resources. It goes by itself once
+  there is room again.
 - **One sidebar, shared projects (yes, the default)**: with Separate by
   machine off (Settings > Sidebar & Sessions, `sidebarSeparateByMachine`, off
   by default) every connected computer's projects and sessions are in one
@@ -8800,7 +8817,13 @@ branch is named for you from the message: `spx-123-fix-copy-link` when it names
 a ticket, issue or PR (`SPX-123`, `#123`, `owner/repo#123` or their links, using
 the title when Ghostex already knows it), else its first words. If the worktree
 cannot be made, nothing is sent and the message stays in the box with the
-reason and Try again. Each project remembers the last choice.
+reason and Try again. While the worktree is made the bar lists each step
+(create the worktree, the project's setup command when it has one, start the
+agent) with its time; the chevron on the running step shows the setup command's
+last three lines of output, so a long setup shows it is moving, and a step that
+fails shows its output under the reason. Once it works, the new chat starts with
+a "Worktree ready from main in 27 s" line; click it to see the steps again.
+Each project remembers the last choice.
 
 On a narrow chat the path moves to two lines lined up like a grid (project and
 computer over where and branch) and sits in the middle of the bar; a name too

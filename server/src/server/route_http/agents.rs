@@ -23,6 +23,11 @@ pub(super) async fn route_agents_http(
         | "/api/markAutomationRunRead" => {
             handle_automation_http(&state, endpoint.path, request_id, &body_json).await
         }
+        "/api/readComputerLoad" => routed_json(
+            Some(endpoint.path),
+            StatusCode::OK,
+            rpc_success(request_id, crate::computer_load::read_endpoint_value()),
+        ),
         "/api/readMemoryGuard" => routed_json(
             Some(endpoint.path),
             StatusCode::OK,

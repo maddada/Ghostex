@@ -235,8 +235,41 @@ pub(crate) fn current_models(models: &[Model]) -> Vec<Model> {
         .collect()
 }
 
+/// Agents whose catalog lineup already reflects the models the user enabled in that agent
+/// (rather than a fixed built-in catalog that needs trimming).
+///
+/// CDXC:Coordinators 2026-12-06 DECISION:
+/// GitHub #1268: user decided "Show every model enabled in OpenCode" in the coordinator setup
+/// lineup and Settings > Coordinators, keeping `current_models`'s trimming only for agents
+/// without a user-enabled list. OpenCode's `/api/model` already reports the models enabled in
+/// the user's OpenCode config (including ids carrying a `NEVER_OFFERED` token such as
+/// `opencode-go/deepseek-v4.1-flash`, older generations alongside newer ones such as
+/// `zai-coding-plan/glm-5.3` beside `glm-5.4`, and enabled `openrouter/` models), so every
+/// concrete model it reports stays offered.
+pub(crate) fn has_user_enabled_models(family: &str) -> bool {
+    family == "opencode"
+}
+
+/// The models offered for one agent: every concrete model it lists when the agent reports a
+/// user-enabled list ([`has_user_enabled_models`]), else [`current_models`]'s trimmed lineup.
+pub(crate) fn offered_models(family: &str, models: &[Model]) -> Vec<Model> {
+    if has_user_enabled_models(family) {
+        return models
+            .iter()
+            .filter(|model| {
+                !model.value.is_empty()
+                    && !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(
+                        &model.value,
+                    )
+            })
+            .cloned()
+            .collect();
+    }
+    current_models(models)
+}
+
 /// What Ghostex knows of an agent's usage, for its tile (nothing when it has no reading).
-/// The agents a coordinator's threads can run on, with their current models (from
+/// The agents a coordinator's threads can run on, with their offered models (from
 /// [`super::coordinator_options_from_hud`]).
 pub(crate) fn lineup(options: &Value) -> Vec<Agent> {
     options["agents"]
@@ -245,12 +278,18 @@ pub(crate) fn lineup(options: &Value) -> Vec<Agent> {
         .flatten()
         .filter_map(|row| {
             let id = row["agentId"].as_str()?.to_string();
+            let family = row["family"].as_str().unwrap_or_default().to_string();
             let all_models = model_rows(&row["models"]);
+            let model_family = if family.is_empty() {
+                id.as_str()
+            } else {
+                family.as_str()
+            };
             Some(Agent {
                 name: row["name"].as_str().unwrap_or(&id).to_string(),
-                family: row["family"].as_str().unwrap_or_default().to_string(),
+                models: offered_models(model_family, &all_models),
+                family,
                 icon: row["icon"].as_str().unwrap_or_default().to_string(),
-                models: current_models(&all_models),
                 all_models,
                 default_model: row["defaultModel"].as_str().map(str::to_string),
                 note: String::new(),
