@@ -54,9 +54,20 @@ pub(crate) fn approve_link_back_too(
     if approver == asking {
         return None;
     }
-    let far = candidates
+    /*
+    CDXC:ServerLinks 2026-12-05 WHY:
+    Review of #1258 (finding 3): a server id has only about 360 values (server/src/ids.rs), so two of the user's computers can share one, and the card on the approving computer names nothing else that tells the asking computer apart (its device key and address stay in that computer's own pairing). So the app never guesses: it approves the way back only when exactly one computer it reaches reports the asking id, and otherwise sends nothing, so the second card waits for its owner as before. The same computer added twice (over SSH and through Easy Connect) counts as two here and gets the second card too: from the id alone it can't be told apart from two computers.
+    */
+    let mut matching = candidates
         .into_iter()
-        .find(|candidate| server_id(candidate).as_deref() == Some(asking.as_str()))?;
+        .filter(|candidate| server_id(candidate).as_deref() == Some(asking.as_str()));
+    let far = matching.next()?;
+    if matching.next().is_some() {
+        log::info!(
+            "server link back not approved with the same click: more than one computer reports server id {asking}"
+        );
+        return None;
+    }
     // Only an owner session this app already has or opens without a card: the click proves
     // nothing to that computer otherwise, and its second card waits for its owner.
     ensure_owner_session(&far, false);

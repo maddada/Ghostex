@@ -549,7 +549,7 @@ pub fn begin_pairing(
             super::server_links::no_owner_refusal(&here, &params.device_name),
         ));
     }
-    // A code made for one server's device key only (CDXC:ServerLinks 2026-12-05 DECISION in
+    // A code made for one server's device key only (CDXC:ServerLinks 2026-11-19 DECISION in
     // pairing_code.rs): spent here by that key; any other key hears what an unknown code hears.
     let spent_bound_code =
         match pairing_runtime.take_bound_secret(&secret_hash, &device_key.public_key, now_ms()) {
@@ -690,7 +690,14 @@ pub fn begin_pairing(
     // This computer's owner already approved this link back in the click that approved the link's
     // first card on the other computer (`/api/approveServerLinkBack`).
     if let Some(server_id) = &link_back_of {
-        super::server_link_back::approve_if_owner_approved(security, &request.id, server_id, now);
+        super::server_link_back::approve_if_owner_approved(
+            security,
+            paths,
+            db,
+            &request.id,
+            server_id,
+            now,
+        );
     }
 
     let identity = read_remote_access_identity()?;

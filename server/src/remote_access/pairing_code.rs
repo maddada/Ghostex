@@ -629,17 +629,20 @@ impl RemotePairingRuntime {
     }
 
     /*
-    CDXC:ServerLinks 2026-12-05 DECISION:
+    CDXC:ServerLinks 2026-11-19 DECISION:
     Fable 5.2's review of the server link design (GitHub #674), adopted by the user (2A): the code a
     server makes for the second pairing of `ghostex computers add` (the other server pairing back to
     it) goes only to that other server, inside its signed ask, and works only for that server's
     pairing device key. A code taken on its way (or by an agent that read it) pairs nothing else, and
     the code the Connect a Computer window shows is untouched. Single use, five minutes, and the
     usual pairing attempt limit, like any code.
-    Since the user's "One approval if I own both" (2026-12-05, in server_links.rs), spending this
-    code is also what marks a card as that server's link back (`linkBackOf`), the only card this
-    computer's owner may approve with the same click as the link's first card
-    (server_link_back.rs); a card made with any other code waits for its own Approve.
+    */
+    /*
+    CDXC:ServerLinks 2026-12-05 WHY:
+    Spending this code is also what marks a card as that server's link back (`linkBackOf` in
+    `begin_pairing`), the only card this computer's owner may approve with the same click as the
+    link's first card (the user's "One approval if I own both" in server_links.rs;
+    server_link_back.rs). A card made with any other code waits for its own Approve.
     */
     /// A new code that pairs only `device_public_key`, for five minutes, once.
     pub fn bind_secret(&self, device_public_key: &str, now_ms: u64) -> String {
