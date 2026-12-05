@@ -65,6 +65,7 @@
 - **Ghostex no longer closes on some chat messages:** a message with a code block left open inside a list, a dash-underlined heading followed by `---` lines, or (when read aloud) a `---` at the very top could close the app a few seconds after opening (GitHub #1161). These now show normally, and a message the Markdown reader still can't handle shows as plain text instead of closing Ghostex.
 - **Chats start with Atuin's pty-proxy turned on,** in zsh and fish, instead of staying on "starting". If an agent still never comes up within a minute, the chat now says it didn't start, with Try again and Terminal view.
 - **Live pages always show your artwork or wallpaper behind them:** a page that colours itself no longer covers the top of its window and leaves the artwork below. Colours stay on its cards and panels, and the page check tells agents.
+- **Windows and Linux: a Live page's scrollbar is just the bar you drag:** no track behind it and no arrow buttons when you point at it, in the same colour as Ghostex's other scrollbars. A page that styles its own scrollbar keeps its own.
 - **Escape skips the intro video when Ghostex first starts,** thanks to @TheOrcDev.
 - **Moving a Session Tag moves only that tag, and the others keep their places,** on the computer and the phone, thanks to @cagatay-io.
 - **Claude chats on Ultracode stay on Ultracode when they wake or restart,** instead of coming back on xHigh or Max, so a coordinator's effort picker keeps offering Ultracode too.
