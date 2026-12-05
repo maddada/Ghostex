@@ -573,6 +573,11 @@ pub(crate) fn project_presentation_session(
     );
     insert_optional_string(&mut output, "subtitle", subtitle);
     output.insert("surface".to_string(), value_field(session, "surface"));
+    // Search leaves a coordinator's thread out, also one a coordinator on another computer
+    // started here (CDXC:Coordinators 2026-12-05 DECISION in coordinators/user_lists.rs).
+    if crate::coordinators::started_as_thread(session) {
+        output.insert("startedByCoordinator".to_string(), Value::Bool(true));
+    }
     insert_optional_value(
         &mut output,
         "titleObservation",

@@ -170,7 +170,8 @@ mod workspaces;
 /// same connection pool rather than opening a second one: there is one client-storage database and
 /// one busy timeout, and a second pool would deadlock against this one.
 pub(crate) use records_storage::{
-    RecordRead, RecordStore, read_record_raw, remove_record, scan_record_raw, write_record,
+    RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, scan_record_raw,
+    write_record,
 };
 pub(crate) use sidebar_ui_storage::{
     read_preference_value, with_read_connection, with_write_connection, write_client_document_value,

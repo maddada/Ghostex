@@ -191,6 +191,11 @@ impl ClaudeTakeover {
         self.place.as_ref()
     }
 
+    /// Whether the sidebar was on screen before the takeover came on.
+    pub(crate) fn sidebar_before(&self) -> bool {
+        self.before.sidebar
+    }
+
     /// Which page is on: Claude, Grok, Agents Hub, All Automations or Usage.
     pub(crate) fn view(&self) -> TakeoverPage {
         self.view
@@ -442,14 +447,25 @@ impl GhostexGpuiApp {
         if page != TakeoverPage::Usage {
             self.usage_takeover = None;
         }
+        let mut switched_from = None;
         if let Some(takeover) = self
             .claude_takeover
             .as_mut()
             .filter(|takeover| takeover.view() != page)
         {
+            switched_from = Some((takeover.view(), takeover.sidebar_before()));
             takeover.set_view(page);
             if let Some(mode) = mode {
                 self.open_views.retain(|tab| *tab != mode);
+            }
+        }
+        // Between Usage, which keeps the sidebar, and a page that hides it: the sidebar follows.
+        if let Some((from, sidebar_before)) = switched_from
+            && from.keeps_sidebar() != page.keeps_sidebar()
+        {
+            let shown = page.keeps_sidebar() && sidebar_before;
+            if self.sidebar_collapsed == shown {
+                self.toggle_gpui_sidebar_collapsed(cx);
             }
         }
         if self.claude_takeover.is_none() {
@@ -461,8 +477,11 @@ impl GhostexGpuiApp {
             if let Some(mode) = mode {
                 self.open_views.retain(|tab| *tab != mode);
             }
-            let (mut takeover, alone) =
-                ClaudeTakeover::turn_on(self.claude_layout_now(), self.claude_place_now());
+            let now = self.claude_layout_now();
+            let (mut takeover, mut alone) = ClaudeTakeover::turn_on(now, self.claude_place_now());
+            if page.keeps_sidebar() {
+                alone.sidebar = now.sidebar;
+            }
             takeover.set_view(page);
             self.claude_takeover = Some(takeover);
             self.apply_claude_layout(alone, cx);
@@ -517,7 +536,12 @@ impl GhostexGpuiApp {
     /// `ghostex` toggle-sidebar): with Claude on and the sidebar hidden, showing it leaves Claude
     /// for where the user was before (the 2026-10-29 decision above). The left-edge peek never comes here.
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.claude_on() && self.sidebar_collapsed {
+        if self.claude_on()
+            && self.sidebar_collapsed
+            && !self
+                .takeover_page_on()
+                .is_some_and(TakeoverPage::keeps_sidebar)
+        {
             self.leave_claude_by_showing_sidebar(cx);
         } else {
             self.toggle_gpui_sidebar_collapsed(cx);

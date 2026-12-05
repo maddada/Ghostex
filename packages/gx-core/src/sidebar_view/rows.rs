@@ -462,6 +462,7 @@ pub(crate) fn session_row(
         is_coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
         is_main_coordinator: session.is_main_coordinator
             && session.coordinator_role.as_deref() == Some("coordinator"),
+        started_by_coordinator: session.started_by_coordinator,
         coordinator_parent: match (
             session.coordinator_project_id.as_deref(),
             session.coordinator_session_id.as_deref(),
