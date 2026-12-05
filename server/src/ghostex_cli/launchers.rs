@@ -729,6 +729,45 @@ fn activate_running_linux_desktop() -> CliResult<()> {
     Ok(())
 }
 
+/// Checks whether a local X11 display (`:0`, `:0.0`, `:99`) accepts a unix or
+/// abstract socket connection. Remote/TCP displays return `None` so the desktop
+/// app validates them itself.
+#[cfg(any(target_os = "linux", test))]
+fn local_linux_x11_display_unreachable_reason(display: &str) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::linux::net::SocketAddrExt as _;
+        use std::os::unix::net::{SocketAddr, UnixStream};
+
+        let number = display
+            .strip_prefix(':')?
+            .split('.')
+            .next()
+            .filter(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })?;
+        let socket_path = format!("/tmp/.X11-unix/X{number}");
+        if UnixStream::connect(&socket_path).is_ok() {
+            return None;
+        }
+        if let Ok(abstract_addr) = SocketAddr::from_abstract_name(socket_path.as_bytes()) {
+            if UnixStream::connect_addr(&abstract_addr).is_ok() {
+                return None;
+            }
+        }
+        let error = UnixStream::connect(&socket_path).err().map_or_else(
+            || "no X server answered".to_string(),
+            |error| error.to_string(),
+        );
+        Some(error)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = display;
+        None
+    }
+}
+
 /// CDXC:PlatformSupport 2026-09-11 WHY:
 /// The desktop entry runs `ghostex` with no arguments, and this used to decide whether the app was running by listing X11 windows with wmctrl, failing outright when the listing failed.
 /// On Wayland compositors without an EWMH client list on XWayland (niri, GitHub issue #123) that meant Ghostex never launched at all.
@@ -739,12 +778,21 @@ fn activate_or_launch_linux_desktop() -> CliResult<()> {
         return activate_running_linux_desktop();
     }
     // The desktop app itself renders through X11 (XWayland on Wayland
-    // sessions), so a missing DISPLAY means it cannot start.
-    if !std::env::var("DISPLAY").is_ok_and(|display| !display.trim().is_empty()) {
+    // sessions), so a missing or unreachable local DISPLAY means it cannot start.
+    let display = std::env::var("DISPLAY")
+        .ok()
+        .map(|display| display.trim().to_string())
+        .filter(|display| !display.is_empty());
+    let Some(display) = display else {
         return Err(CliError::Other(
             "Ghostex desktop needs an X11 DISPLAY (XWayland on Wayland sessions) to start."
                 .to_string(),
         ));
+    };
+    if let Some(error) = local_linux_x11_display_unreachable_reason(&display) {
+        return Err(CliError::Other(format!(
+            "Ghostex could not connect to the X11 display {display:?} ({error}). Start Ghostex from a graphical session with X11 or XWayland running."
+        )));
     }
     let launch = resolve_linux_desktop_launch_from_cli(&current_cli_executable())?;
     spawn_detached_desktop(&launch)
