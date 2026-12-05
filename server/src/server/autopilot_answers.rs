@@ -476,10 +476,21 @@ fn plan_exit(
     read_only: bool,
     is_acp: bool,
     dialog: Option<&crate::session_chat_terminal_dialog::TerminalDialog>,
+    card: Option<&Value>,
 ) -> PromptAct {
     if !config.answer_approvals || config.tier == Tier::Heal {
         return PromptAct::Wait;
     }
+    // Bound to the stored ExitPlanMode card (`promptTool`, `promptSummary`, `toolUseId`) like
+    // every other approval answer, so one that arrives after the user answered it never answers
+    // the next card. "Ready to code?" with no stored card has nothing to bind to.
+    let approval = |send: &str| {
+        let mut params = json!({ "kind": "approval", "approvalSend": send });
+        if let (Some(Value::Object(card)), Value::Object(params)) = (card, &mut params) {
+            params.extend(card.clone());
+        }
+        params
+    };
     let row = |wanted: &dyn Fn(&str) -> bool| {
         dialog.and_then(|dialog| {
             dialog.rows.iter().enumerate().find_map(|(index, row)| {
@@ -495,7 +506,7 @@ fn plan_exit(
     };
     if read_only {
         return PromptAct::Decline {
-            params: json!({ "kind": "approval", "approvalSend": "" }),
+            params: approval(""),
             message: KEEP_PLANNING_MESSAGE.to_string(),
             note: KEEP_PLANNING_DID.to_string(),
             did: Some(KEEP_PLANNING_DID.to_string()),
@@ -503,7 +514,7 @@ fn plan_exit(
     }
     if is_acp && dialog.is_none() {
         return PromptAct::Answer {
-            params: json!({ "kind": "approval", "approvalSend": "1" }),
+            params: approval("1"),
             did: "Approved its plan: it leaves plan mode, because \"Let read-only threads leave plan mode\" is on.".to_string(),
         };
     }
@@ -1070,6 +1081,11 @@ pub(super) fn decide_prompt(
                         read_only,
                         crate::acp::session_is_acp(session),
                         plan_dialog,
+                        Some(&json!({
+                            "promptTool": tool,
+                            "promptSummary": summary,
+                            "toolUseId": tool_use_id,
+                        })),
                     ) {
                         PromptAct::Wait => wait(),
                         act => decision("approval", saw, act),
@@ -1498,6 +1514,7 @@ pub(super) fn decide_prompt(
             read_only,
             crate::acp::session_is_acp(session),
             plan_dialog,
+            None,
         ) {
             PromptAct::Wait => wait(),
             act => decision("approval", saw, act),
