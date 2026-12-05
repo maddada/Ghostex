@@ -216,6 +216,9 @@ struct Plan {
     quiet_since: Option<i64>,
     /// Why it did it, in the user's words, for the chat's "Autopilot did" rows.
     why: String,
+    /// When it decided (ms). Its log line carries this time, not the time the answer went out, so
+    /// the chat's "Autopilot did" card sits before what the agent did with the answer.
+    decided_ms: i64,
 }
 
 enum Act {
@@ -408,6 +411,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
                     },
                     quiet_since: None,
                     why: String::new(),
+                    decided_ms: now,
                 });
             }
             continue;
@@ -420,7 +424,15 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
             continue;
         }
         let pilot = memory.pilots.entry(key.clone()).or_default();
-        if pilot.busy || autopilot::user_has_it(&key.0, &key.1, now) {
+        if pilot.busy {
+            // A card stored while Autopilot still answers the one before (the agent asks again
+            // right after a decline): look again once that answer is done, not at the next sweep.
+            if signalled.contains(&key) {
+                requeue_after(key.clone(), 2_000);
+            }
+            continue;
+        }
+        if autopilot::user_has_it(&key.0, &key.1, now) {
             continue;
         }
         // Its agent's API stopped answering although the computer is online: nothing sent to it
@@ -705,6 +717,7 @@ fn decide(
             act,
             quiet_since: None,
             why: String::new(),
+            decided_ms: now,
         })
     };
     // A question, a form or an approval waits on the user: what the user's choices allow, else
@@ -1403,7 +1416,9 @@ fn log(state: &AppState, plan: &Plan, did: &str, outcome: Outcome) {
     autopilot::append_log(
         &state.paths,
         &LogEntry {
-            at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            at: chrono::DateTime::from_timestamp_millis(plan.decided_ms)
+                .unwrap_or_else(chrono::Utc::now)
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             project_id: plan.key.0.clone(),
             session_id: plan.key.1.clone(),
             title: plan.title.clone(),

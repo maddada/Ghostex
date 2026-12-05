@@ -138,6 +138,17 @@ fn run_row(run: &[AutopilotAction], turn_off: bool) -> ChatRow {
     })
 }
 
+/// A run's row. It stays in view where it happened instead of folding into the turn's work
+/// (`turns::partition_completed_work`): Autopilot answers cards while a turn runs, and a card folded
+/// under "Worked for 1m" would hide what it did.
+pub fn is_autopilot_run_row(message: &ChatMessage) -> bool {
+    message.id.starts_with(AUTOPILOT_RUN_ID_PREFIX)
+        && message
+            .custom_message
+            .as_ref()
+            .is_some_and(|custom| custom.custom_type == AUTOPILOT_RUN_CUSTOM_TYPE)
+}
+
 /// The `autopilot-run` system card of a run's row (times are added by the projection, which knows
 /// the clock), or nothing for any other row. `text` keeps the one line for a renderer that does
 /// not know the kind.

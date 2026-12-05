@@ -321,7 +321,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 }
                 if matches!(
                     path.as_str(),
-                    "/api/readSettingsSync" | "/api/setSettingsSyncPrimary"
+                    "/api/readSettingsSync" | "/api/setSettingsSyncPrimary" | "/api/autopilot"
                 ) && std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV").is_some()
                 {
                     let background = cx.background_executor().clone();
@@ -944,7 +944,8 @@ thread_local! {
 }
 
 /// Forwards `path` to the throwaway test gxserver `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV` names (a
-/// `cargo xtask test-server` env.sh), so Settings › Sync shows that server's computers and primary.
+/// `cargo xtask test-server` env.sh), so Settings › Sync shows that server's computers and primary,
+/// and Settings › Autopilot that server's Autopilot.
 fn forward_local(path: &str, params: &Value) -> Result<Value, String> {
     let env_file = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV").unwrap_or_default();
     let body = json!({ "protocolVersion": 1, "params": params }).to_string();

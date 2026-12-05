@@ -352,13 +352,26 @@ fn action_json(entry: &LogEntry) -> Value {
             .map(|(_, note)| note.to_string())
             .unwrap_or_default()
     };
+    // The reason shows once, under Why: "Declined it and told the agent to carry on without it.
+    // Left for you: <why>" answers "Declined it and told the agent to carry on without it.".
+    let answer = match entry
+        .did
+        .split_once("Left for you: ")
+        .or_else(|| entry.did.split_once("Left it for you: "))
+    {
+        Some((before, note)) if note.trim() == why.trim() => match before.trim_end() {
+            "" => "Left it for you.".to_string(),
+            before => before.to_string(),
+        },
+        _ => entry.did.clone(),
+    };
     json!({
         "id": format!("{:x}", hasher.finish()),
         "at": entry.at,
         "icon": if held(entry) { "block" } else { "plane" },
         "title": title(entry),
         "asked": entry.saw,
-        "answer": entry.did,
+        "answer": answer,
         "why": why,
     })
 }
