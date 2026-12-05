@@ -4,7 +4,7 @@
 //! found nothing, until CDXC:Settings 2026-11-19 in the settings catalog's general/theme.rs.
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
-    PageAction, SliderBinding, reset_key, segmented_field, select_field, settings_section,
+    PageAction, RowSpec, SliderBinding, reset_key, segmented_field, select_field, settings_section,
     slider_number_field, toggle_field,
 };
 use super::{ThemeCx, ThemeTab};
@@ -18,6 +18,7 @@ const ANIMATION_KEY: &str = "panelAnimationSpeed";
 const FOLD_SPEED_KEY: &str = "sidebarCollapseAnimationDurationMs";
 const CLOSE_SIDE_PANEL_KEY: &str = "closeSidePanelWithLastTab";
 const COMMANDS_SIDE_KEY: &str = "commandsPanelSide";
+pub(super) const SCROLLBARS_KEY: &str = "scrollbars";
 
 fn number(name: &str) -> f64 {
     settings_catalog().number(module::SETTINGS, name)
@@ -69,6 +70,27 @@ impl ThemeTab {
             ));
         }
         settings_section(&p, "Panel sizes", None, None, rows).map(IntoElement::into_any_element)
+    }
+
+    /// Window & Layout's Scrollbars: System, Always or While scrolling (CDXC:DesignSystem 2026-12-05
+    /// in native_modal_kit/app_scrollbar.rs). The Window frame section draws it.
+    pub(super) fn scrollbars_row(&mut self, t: &ThemeCx, cx: &mut Context<Self>) -> AnyElement {
+        let options = settings_catalog().options(module::SETTINGS, "SCROLLBARS_OPTIONS");
+        let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+        segmented_field(
+            &t.p,
+            SCROLLBARS_KEY,
+            RowSpec::new("Scrollbars")
+                .subtitle("System does what your computer's settings ask; otherwise they show always, or only while you scroll or point at them.")
+                .keyed(&t.values, SCROLLBARS_KEY)
+                .marker_after_label(),
+            Some(reset_key::<Self>(SCROLLBARS_KEY)),
+            &options,
+            Some(t.values.choice(SCROLLBARS_KEY, &allowed).as_str()),
+            None,
+            |page: &mut Self, next, _window, cx| page.save(SCROLLBARS_KEY, json!(next), cx),
+            cx,
+        )
     }
 
     /// Window & Layout's Panels.

@@ -154,7 +154,7 @@ How to use this file:
 - **Paste protection** `terminalClipboardPasteProtection` (boolean, default true) [power user flag]: Ask before pasting text Ghostty considers unsafe.
 - **Paste images as preview links** `terminalPastePreviewableImages` (boolean, default true) [power user flag]: Paste clipboard images as previewable Markdown links with ⌘V. Hold ⌘ over the linked path to preview it in the terminal, and see the same image preview in the ⌃G Rich Prompt Editor.
 - **Hide mouse while typing** `terminalMouseHideWhileTyping` (boolean, default false) [power user flag]: Hide the pointer while typing in the terminal.
-- **Scrollbar** `terminalScrollbar` (one of system | never; default system) [power user flag]: Control whether Ghostty shows its native scrollback scrollbar. Option labels: system = System, never = Never.
+- **Scrollbar** `terminalScrollbar` (one of system | never; default system) [power user flag]: System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it. Option labels: system = System, never = Never.
 ### Scrolling
 
 - **Trackpad scroll speed** `terminalMouseScrollMultiplierPrecision` (number default 1) [power user flag]: Trackpads and high-resolution scroll wheels. Ghostty default is 1.
@@ -365,6 +365,7 @@ How to use this file:
 - **Layout** `windowLayout` (one of framedWorkArea | floatingSidebar; default framedWorkArea): Framed work area draws the work area as a card beside the sidebar. Floating sidebar draws the sidebar as the card, floating over the work area, which runs to the window's edges. Option labels: framedWorkArea = Framed work area, floatingSidebar = Floating sidebar.
 - **Show the window buttons when the sidebar is collapsed** `showWindowButtonsWhenSidebarCollapsed` (boolean, default false) [power user flag]: Keep the red, yellow and green window buttons in the window's top left while the sidebar is collapsed. Off hides them until you open the floating sidebar, which carries them in its top row. Full screen keeps its own title bar either way. Only on macOS.
 - **Close buttons** `closeButtonsOnRight` (boolean, default false): Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button. Only on macOS.
+- **Scrollbars** `scrollbars` (one of system | always | scrolling; default system): When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them. Option labels: system = System, always = Always, scrolling = While scrolling.
 - **Show active pane outline** `showActivePaneOutline` (boolean, default false): Show an outline around the currently focused pane.
 - **Active pane outline colour** `workspaceActivePaneBorderColor` (text, default #5581a9): Color of the outline around the currently focused pane.
 - **Active pane outline colour in light mode** `workspaceActivePaneBorderColorLight` (text, default #5581a9): Color of the outline around the currently focused pane. Kept apart for the Light setup.

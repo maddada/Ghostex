@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use gpui::{Bounds, Context, Pixels, Point, px};
-use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_component::scroll::Scrollbar;
 
 use super::palette::KanbanPalette;
 use crate::GhostexGpuiApp;
@@ -16,26 +16,16 @@ const DRAG_AUTOSCROLL_EDGE: f32 = 56.0;
 const DRAG_AUTOSCROLL_MAX_STEP: f32 = 14.0;
 const DRAG_AUTOSCROLL_FRAME: Duration = Duration::from_millis(16);
 
-/// A scrollbar in the board's own colours, shown while the pointer is over its scroll area.
+/// The board's scrollbars (under the lanes and in each lane): the app's hairline and show rule
+/// (CDXC:DesignSystem 2026-12-05 in native_modal_kit/app_scrollbar.rs), so the board follows
+/// Settings > Interface > Window & layout > Scrollbars like every other list.
 ///
 /// CDXC:ProjectBoard 2026-10-10 WHY:
 /// The lanes row has scrolled sideways since the native board arrived, but nothing showed it: a
 /// trackpad swipe or Shift+wheel moved it, and a mouse alone had no way to. The bar is what a
 /// mouse has, and it also tells the user that there are lanes off screen.
 pub(crate) fn kanban_scrollbar(scrollbar: Scrollbar, p: &KanbanPalette) -> Scrollbar {
-    let thumb = p.foreground.opacity(if p.glass { 0.30 } else { 0.22 });
-    let thumb_hover = p.foreground.opacity(if p.glass { 0.48 } else { 0.38 });
-    scrollbar.mode(ScrollbarMode::Hover).styles(|styles| {
-        styles
-            .thumb(|style| {
-                style
-                    .bg(thumb)
-                    .width(px(6.0))
-                    .inset(px(2.0))
-                    .radius(px(3.0))
-            })
-            .thumb_hover(|style| style.bg(thumb_hover))
-    })
+    crate::app::window::native_modal_kit::app_scrollbar_for(scrollbar, p.light)
 }
 
 /// How far the board scrolls per frame for a card dragged at `position` over the lanes at

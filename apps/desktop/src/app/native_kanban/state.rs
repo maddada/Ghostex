@@ -211,6 +211,8 @@ pub(crate) struct NativeKanbanState {
     pub(crate) lane_lists: HashMap<String, KanbanLaneList>,
     /// The lanes' sideways scroll; lanes scrolled out of view skip their cards.
     pub(crate) lanes_scroll: ScrollHandle,
+    /// The Edit / New ticket panel's form, for its scrollbar (`panel.rs`).
+    pub(crate) ticket_panel_scroll: ScrollHandle,
     /// While a card is dragged near the board's left or right edge: how far the board scrolls per
     /// frame (negative towards the left) and the task that applies it (`board_scroll.rs`).
     pub(crate) drag_autoscroll_step: f32,

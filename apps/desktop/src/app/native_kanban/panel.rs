@@ -265,17 +265,25 @@ impl GhostexGpuiApp {
                 .join(" · ")
             })
             .filter(|line| !line.is_empty());
-        let body = div()
+        let form_body = div()
             .id("kanban-ticket-panel-body")
-            .flex_1()
-            .min_h_0()
+            .size_full()
+            // The scrollbar's strip, kept free of the form's controls: it takes 12 of the form's
+            // 16px right padding, so the fields stay where they were.
+            .pr(px(
+                crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP,
+            ))
             .overflow_y_scroll()
+            .track_scroll(&state.ticket_panel_scroll)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
                     .p(px(16.0))
+                    .pr(px(
+                        16.0 - crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP
+                    ))
                     .child(field("Title", p, text_field(&form.title, p, window, cx)))
                     .child(field(
                         "Prompt",
@@ -351,6 +359,12 @@ impl GhostexGpuiApp {
                         ))
                     }),
             );
+        let body = div().relative().flex_1().min_h_0().child(form_body).child(
+            crate::app::window::native_modal_kit::app_vertical_scrollbar_for(
+                &state.ticket_panel_scroll,
+                p.light,
+            ),
+        );
         let footer = if editing {
             let delete_id = ticket_id.clone();
             let start_button: AnyElement = match link {
