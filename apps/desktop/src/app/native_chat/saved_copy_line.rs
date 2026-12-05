@@ -7,8 +7,8 @@ use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::{Value, json};
 use std::time::Duration;

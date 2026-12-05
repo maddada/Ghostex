@@ -2341,6 +2341,11 @@ reason under it and Retry, Edit and Remove. Edit is the only thing that moves
 its words back to the chat box (Escape still takes back a message that has not
 left). An answer given in a coordinator's list or Work panel waits out a
 restarting service the same way.
+A chat you open while Ghostex is busy shows the copy it saved last time at once,
+with "Updating" above the chat box until Ghostex answers. After 10 seconds the
+line says "Ghostex is busy, so this may be out of date." with Try now; the chat
+updates by itself as soon as Ghostex answers. Very long chats keep their newest
+messages in that copy.
 Type `/` in the chat box to pick one of the agent's skills (`$` opens the same
 list), `@` to mention a project file, and `+` (at the start or after a space) to mention another agent
 session: the list shows this project's agents first, then every other agent you can
