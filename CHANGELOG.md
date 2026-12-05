@@ -6,6 +6,10 @@
 
 - **Ghostex gets past a taken port on Linux:** when its own stuck background service holds the port after login, the next start ends it and takes over, and when another program holds it, the message now names that program and its process number ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
 
+### 🧰 For contributors
+
+- **Menus show up in Linux screenshots:** the web build's screenshot script (`apps/gpui-web/shot.mjs`) now opens chat menus, the model picker and dialogs on Linux, with or without a graphics card.
+
 ### 🩹 Fixes and polish
 
 - **No "finished" notice after `/compact`:** compacting or clearing a chat, or running a Claude Code command that gets no model reply (such as `/context`), no longer marks it as finished with a dot, sound or notification. Real replies notify as before.
