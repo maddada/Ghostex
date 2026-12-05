@@ -55,7 +55,7 @@ fn pr_cache() -> &'static AsyncSectionCache<(String, String), Option<SessionPull
 fn folder_watch_dirty(cwd: &str) -> bool {
     use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Lookup};
     static WATCH: OnceLock<ChangeGatedCache<()>> = OnceLock::new();
-    let watch = WATCH.get_or_init(ChangeGatedCache::new);
+    let watch = WATCH.get_or_init(|| ChangeGatedCache::named("sessionChanges"));
     let folder = Path::new(cwd);
     match watch.lookup(cwd, folder, GitFolders::WithSharedRefs) {
         Lookup::Kept(()) => false,
