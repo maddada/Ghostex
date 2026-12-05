@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 12.10.1 - 2026-12-05
+
+**Ghostex 12.10.1 is out.** Ghostex gets past a taken port on Linux, and `/compact` no longer rings as a finished reply.
+
 ### 🐧 Linux
 
 - **Ghostex gets past a taken port on Linux:** when its own stuck background service holds the port after login, the next start ends it and takes over, and when another program holds it, the message now names that program and its process number ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
