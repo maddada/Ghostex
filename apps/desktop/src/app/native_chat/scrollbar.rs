@@ -13,16 +13,28 @@
 //! pane's edge, so the column beside them covers nothing interactive.
 
 use super::state::NativeChatView;
-use crate::app::window::native_modal_kit::app_vertical_scrollbar;
+use crate::app::window::native_modal_kit::{
+    APP_SCROLLBAR_STRIP, app_scrollbar_light, app_vertical_scrollbar_for,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, IntoElement as _, ParentElement as _, Styled as _, div, px, size};
-use gpui_component::scroll::Scrollbar;
 
 /// Unscaled track and thumb width of the transcript's table scrollbars, the value in
 /// session-chat-scrollbar.css. The transcript's own scrollbar does not use it (see below).
 pub(super) const THICKNESS: f32 = 5.0;
 
 impl NativeChatView {
+    /// Whether the chat's scrollbars draw for a light surface: the chat's own theme, which can
+    /// differ from the window's, except under window glass, where the chat paints no background
+    /// and sits on the window's frosted column.
+    pub(super) fn scrollbar_light(&self) -> bool {
+        if crate::app::helpers::window_glass_active_for(self.main_window) {
+            app_scrollbar_light()
+        } else {
+            super::appearance::ChatAppearance::current(&self.snapshot).light
+        }
+    }
+
     /// The thin thumb beside the transcript: it fades in while the list scrolls
     /// or the pointer is on it, fades out when the reader stops, and drags.
     ///
@@ -59,11 +71,11 @@ impl NativeChatView {
     /// "Make the scrollbar stick to the side in the chat view when it's wide, like we do when it's narrow." The bar draws in this column (`viewport_from_layout`), not in the list's viewport, which gpui-component uses by default: on a wide pane the list sits between the minimap's gutters, so the bar floated left of the minimap rail instead of on the pane's right edge, and it ended at the list's bottom rather than the pane's.
     ///
     /// CDXC:SessionChat 2026-10-11 DECISION:
-    /// User: "make the scrollbar in the chat view EXACTLY match the scroll bar in the files view when looking at md file (gap from edge, how it gets bigger when i hover, the width values color etc". Both bars are built by `app_scrollbar` (native_modal_kit/app_scrollbar.rs), so they share the hairline of CDXC:DesignSystem 2026-12-05: 3px at rest, 8px when the pointer is near or drags it, 2px from the edge, the same colours. Setting `thickness` here, or scaling with the chat zoom, would part the two again. Only when it shows may differ: the Files bar is always shown, this one follows the Scrollbars setting.
+    /// User: "make the scrollbar in the chat view EXACTLY match the scroll bar in the files view when looking at md file (gap from edge, how it gets bigger when i hover, the width values color etc". Both bars are built by `app_scrollbar` (native_modal_kit/app_scrollbar.rs), so they share the hairline of CDXC:DesignSystem 2026-12-05: 3px at rest, 8px when the pointer is near or drags it, 2px from the edge, the same colours (drawn for the chat's own light or dark, `scrollbar_light`). Setting `thickness` here, or scaling with the chat zoom, would part the two again. Only when it shows may differ: the Files bar is always shown, this one follows the Scrollbars setting.
     pub(super) fn transcript_scrollbar(&self) -> AnyElement {
         let track = self.scrollbar_track.get();
         let measured = track > px(0.0);
-        let mut bar = app_vertical_scrollbar(&self.list)
+        let mut bar = app_vertical_scrollbar_for(&self.list, self.scrollbar_light())
             .id("chat-transcript-scrollbar")
             .viewport_from_layout()
             .shown_by_host_scroll(self.transcript_scrolled_at);
@@ -78,7 +90,7 @@ impl NativeChatView {
             .absolute()
             .top_0()
             .right_0()
-            .w(Scrollbar::width())
+            .w(px(APP_SCROLLBAR_STRIP))
             // Before the first measurement the column is the transcript region alone, the placement
             // and the content size the component computes on its own.
             .map(|column| {

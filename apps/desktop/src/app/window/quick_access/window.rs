@@ -1116,6 +1116,10 @@ impl GpuiQuickAccessWindow {
             .min_h_0()
             .w_full()
             .p(px(QUICK_ACCESS_LIST_PADDING))
+            // The scrollbar's strip, kept free of the rows.
+            .pr(px(
+                crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP,
+            ))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .on_scroll(cx.listener(|this, _, _window, cx| {

@@ -4,7 +4,7 @@
 //! found nothing, until CDXC:Settings 2026-11-19 in the settings catalog's general/theme.rs.
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
-    PageAction, SliderBinding, reset_key, segmented_field, select_field, settings_section,
+    PageAction, RowSpec, SliderBinding, reset_key, segmented_field, select_field, settings_section,
     slider_number_field, toggle_field,
 };
 use super::{ThemeCx, ThemeTab};
@@ -80,11 +80,10 @@ impl ThemeTab {
         segmented_field(
             &t.p,
             SCROLLBARS_KEY,
-            t.spec(
-                SCROLLBARS_KEY,
-                "Scrollbars",
-                "When scrollbars show. System follows your computer: always when its settings ask for scrollbars that always show, and only while you scroll otherwise.",
-            ),
+            RowSpec::new("Scrollbars")
+                .subtitle("System does what your computer's settings ask; otherwise they show always, or only while you scroll or point at them.")
+                .keyed(&t.values, SCROLLBARS_KEY)
+                .marker_after_label(),
             Some(reset_key::<Self>(SCROLLBARS_KEY)),
             &options,
             Some(t.values.choice(SCROLLBARS_KEY, &allowed).as_str()),

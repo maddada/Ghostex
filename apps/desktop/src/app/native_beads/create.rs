@@ -621,6 +621,10 @@ impl BeadsView {
                             div()
                                 .id("beads-create-body")
                                 .size_full()
+                                // The scrollbar's strip, kept free of the form's controls.
+                                .pr(px(
+                                    crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP,
+                                ))
                                 .overflow_y_scroll()
                                 .track_scroll(&self.create_scroll)
                                 .child(body),

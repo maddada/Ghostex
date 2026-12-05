@@ -17,11 +17,12 @@ pub(crate) const SCROLLBARS_SETTING: &str = "scrollbars";
 
 /// The hairline's width at rest.
 pub(crate) const APP_SCROLLBAR_REST_WIDTH: f32 = 3.0;
-/// Its width while the pointer is near it (on the thumb's strip) or drags it.
+/// Its width while the pointer is near it (anywhere on the bar's strip) or drags it.
 pub(crate) const APP_SCROLLBAR_NEAR_WIDTH: f32 = 8.0;
 /// The gap between the bar and the edge it runs along.
 pub(crate) const APP_SCROLLBAR_EDGE_GAP: f32 = 2.0;
-/// The strip the bar takes the pointer in, while it shows: the widened thumb plus its gap.
+/// The strip along the edge that the bar takes the pointer in: the pointer there brings the bar up and widens it, and
+/// a press there goes to the bar. The widened thumb plus its gap.
 pub(crate) const APP_SCROLLBAR_STRIP: f32 = 12.0;
 /// The shortest the thumb gets.
 const APP_SCROLLBAR_MIN_THUMB: f32 = 32.0;
@@ -67,6 +68,11 @@ static SYSTEM_ALWAYS: AtomicBool = AtomicBool::new(false);
 /// The app is in light mode, so the hairline is drawn dark.
 static LIGHT: AtomicBool = AtomicBool::new(false);
 
+/// The Scrollbars setting as last stored.
+pub(crate) fn scrollbars_choice() -> ScrollbarsChoice {
+    ScrollbarsChoice::from_code(SCROLLBARS_CHOICE.load(Ordering::Relaxed))
+}
+
 /// Stores the Scrollbars setting. Returns true when it changed what the bars do, so the caller redraws.
 pub(crate) fn set_scrollbars_choice(choice: ScrollbarsChoice) -> bool {
     let before = app_scrollbars_always_shown();
@@ -98,6 +104,11 @@ pub(crate) fn set_app_scrollbar_light(light: bool) {
     LIGHT.store(light, Ordering::Relaxed);
 }
 
+/// Whether the app (the window's chrome) is light, which the hairline follows by default.
+pub(crate) fn app_scrollbar_light() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+
 /// Whether every app scrollbar shows all the time (else only while its content scrolls or the pointer is on it).
 pub(crate) fn app_scrollbars_always_shown() -> bool {
     match ScrollbarsChoice::from_code(SCROLLBARS_CHOICE.load(Ordering::Relaxed)) {
@@ -107,12 +118,13 @@ pub(crate) fn app_scrollbars_always_shown() -> bool {
     }
 }
 
-/// The show mode every app scrollbar uses.
+/// The show mode every app scrollbar uses. While scrolling is gpui-component's Hover mode: the bar shows while its list
+/// moves and while the pointer is on its strip, as the Settings row says.
 pub(crate) fn app_scrollbar_mode() -> ScrollbarMode {
     if app_scrollbars_always_shown() {
         ScrollbarMode::Always
     } else {
-        ScrollbarMode::Scrolling
+        ScrollbarMode::Hover
     }
 }
 
@@ -170,11 +182,27 @@ pub(crate) fn app_scrollbar(scrollbar: Scrollbar) -> Scrollbar {
     app_scrollbar_with_colors(scrollbar, rest, near)
 }
 
-/// `app_scrollbar` in a view's own colours (the Beads board's palette).
-pub(crate) fn app_scrollbar_with_colors(scrollbar: Scrollbar, rest: Hsla, near: Hsla) -> Scrollbar {
+/// `app_scrollbar` for a surface with a light or dark look of its own (the chat follows its own
+/// theme, the Beads board its palette), not the window's.
+pub(crate) fn app_scrollbar_for(scrollbar: Scrollbar, light: bool) -> Scrollbar {
+    let (rest, near) = app_scrollbar_colors(light);
+    app_scrollbar_with_colors(scrollbar, rest, near)
+}
+
+fn app_scrollbar_with_colors(scrollbar: Scrollbar, rest: Hsla, near: Hsla) -> Scrollbar {
     scrollbar
         .mode(app_scrollbar_mode())
+        .widen_on_bar_hover()
         .styles(|styles| hairline_styles(styles, rest, near))
+}
+
+/// `app_vertical_scrollbar` for a surface with a light or dark look of its own.
+#[track_caller]
+pub(crate) fn app_vertical_scrollbar_for<H: ScrollbarHandle + Clone>(
+    handle: &H,
+    light: bool,
+) -> Scrollbar {
+    app_scrollbar_for(Scrollbar::vertical(handle), light)
 }
 
 /// The app's vertical scrollbar. Mount it beside the scroll area, never inside it (GPUI moves a scrolling

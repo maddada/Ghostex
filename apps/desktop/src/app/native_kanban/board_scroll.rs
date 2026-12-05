@@ -24,8 +24,8 @@ const DRAG_AUTOSCROLL_FRAME: Duration = Duration::from_millis(16);
 /// The lanes row has scrolled sideways since the native board arrived, but nothing showed it: a
 /// trackpad swipe or Shift+wheel moved it, and a mouse alone had no way to. The bar is what a
 /// mouse has, and it also tells the user that there are lanes off screen.
-pub(crate) fn kanban_scrollbar(scrollbar: Scrollbar, _p: &KanbanPalette) -> Scrollbar {
-    crate::app::window::native_modal_kit::app_scrollbar(scrollbar)
+pub(crate) fn kanban_scrollbar(scrollbar: Scrollbar, p: &KanbanPalette) -> Scrollbar {
+    crate::app::window::native_modal_kit::app_scrollbar_for(scrollbar, p.light)
 }
 
 /// How far the board scrolls per frame for a card dragged at `position` over the lanes at

@@ -10032,7 +10032,7 @@
     {
       "key": "scrollbars",
       "title": "Scrollbars",
-      "subtitle": "When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise only while you scroll. Always keeps them on screen; While scrolling shows them only while a list moves or the pointer is on them.",
+      "subtitle": "When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them.",
       "tab": "windowLayout",
       "tabTitle": "Window & Layout",
       "group": "appearance",

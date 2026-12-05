@@ -85,7 +85,7 @@ use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement, T
 
 use crate::app::window::native_modal_kit::{
     APP_SCROLLBAR_EDGE_GAP, APP_SCROLLBAR_NEAR_WIDTH, APP_SCROLLBAR_REST_WIDTH,
-    app_scrollbar_colors, app_scrollbars_always_shown,
+    APP_SCROLLBAR_STRIP, app_scrollbar_colors, app_scrollbars_always_shown,
 };
 use crate::ghostty_vt::{
     VtCellWide, VtDirty, VtImage, VtImageLayer, VtKey, VtKeyAction, VtKeyInput, VtMods,
@@ -139,9 +139,6 @@ const ZMX_REFLOW_CAP: Duration = Duration::from_millis(400);
 /// producer that never sends the closing reset cannot freeze the view.
 const SYNCHRONIZED_OUTPUT_TIMEOUT: Duration = Duration::from_millis(300);
 const TERMINAL_SCROLLBAR_MIN_KNOB_HEIGHT: f32 = 24.0;
-/// Extra pointer room beside the widened track that keeps a revealed bar up
-/// while the pointer travels to it.
-const TERMINAL_SCROLLBAR_GUTTER_PADDING: f32 = 4.0;
 const TERMINAL_SCROLL_BUTTON_SIZE: f32 = 28.125;
 /// Edge inset for the terminal's remaining overlay chrome: scroll-to-top and
 /// scroll-to-bottom sit 13px in from the bottom-right pane edge.
@@ -2394,11 +2391,13 @@ impl TerminalView {
         let was_held = self.scrollbar_reveal.held();
         self.scrollbar_reveal
             .set_hovered(over_gutter, Instant::now());
+        if was_held != self.scrollbar_reveal.held() {
+            // The bar widens as the pointer comes onto it and narrows as it leaves, also while a
+            // reveal is already running (which does not redraw for the hover on its own).
+            cx.notify();
+        }
         if over_gutter {
             self.drive_scrollbar_reveal(cx);
-        } else if was_held != self.scrollbar_reveal.held() {
-            // An always-shown bar narrows again as the pointer leaves it.
-            cx.notify();
         }
         if let Some(grab_offset) = self.scrollbar_drag_offset
             && event.pressed_button == Some(MouseButton::Left)
@@ -2706,9 +2705,9 @@ impl TerminalView {
         if !self.settings.scrollbar_visible || scrollbar.total <= scrollbar.len {
             return None;
         }
-        let width = px(APP_SCROLLBAR_NEAR_WIDTH
-            + APP_SCROLLBAR_EDGE_GAP
-            + TERMINAL_SCROLLBAR_GUTTER_PADDING);
+        // The app scrollbar's strip: the pointer anywhere on it widens the bar, as on every
+        // other app bar.
+        let width = px(APP_SCROLLBAR_STRIP);
         Some(Bounds::new(
             point(bounds.right() - width, bounds.top()),
             size(width, bounds.size.height),
