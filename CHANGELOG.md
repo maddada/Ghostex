@@ -21,6 +21,10 @@
 - **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update` there, and only switches an older build to the unified channel.
 - **Live page answers send without the wait:** Ghostex saves your answers right away and keeps trying in the background. If the answers still cannot reach the chat, Ghostex tells you why and lets you send the saved answers again.
 
+### 🧰 For contributors
+
+- **Menus show up in Linux screenshots:** the web build's screenshot script (`apps/gpui-web/shot.mjs`) now opens chat menus, the model picker and dialogs on Linux, with or without a graphics card.
+
 ## 12.10.1 - 2026-12-05
 
 **Ghostex 12.10.1 is out.** Ghostex gets past a taken port on Linux, and `/compact` no longer rings as a finished reply.
@@ -28,10 +32,6 @@
 ### 🐧 Linux
 
 - **Ghostex gets past a taken port on Linux:** when its own stuck background service holds the port after login, the next start ends it and takes over, and when another program holds it, the message now names that program and its process number ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
-
-### 🧰 For contributors
-
-- **Menus show up in Linux screenshots:** the web build's screenshot script (`apps/gpui-web/shot.mjs`) now opens chat menus, the model picker and dialogs on Linux, with or without a graphics card.
 
 ### 🩹 Fixes and polish
 
