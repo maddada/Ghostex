@@ -5,6 +5,7 @@
 //! CDXC:RemotePairing 2026-11-14 DECISION:
 //! User, on the Easy Connect page ("the flow we have now for connecting my machine to another pc is super confusing and dumb... there's no clear guidance, we have 2 windows for it"): Q1 "A. One window, both ways": both computers open the same Connect a computer window, which opens on this computer's code with a box for the other computer's code under it; pasting there pairs this computer with that one, the other approves its three words, and one progress list shows each step until "<computer> is connected". Q2 "Connect back after", named "Connect both ways": that Done screen offers Connect both ways, which makes the other computer connect back with no second code (server/src/remote_access/connect_back.rs). Q3 "Key first, password fallback": no password is asked unless the other computer runs an older Ghostex that didn't keep this computer's key; then the window asks for that computer's password once. Q4 "Two items": Connect a Phone and Connect a Computer are separate items in the sidebar menu and on Settings > Remote, and Add a computer opens this window too, with SSH details one quiet link away. Errors follow the card wording rule: a short title, at most two sentences, one button that fixes it.
 //! SEE-ALSO: apps/desktop/src/app/connect_computer_lifecycle.rs (the gxserver calls), server/src/remote_access/computer_pairing.rs.
+use super::unreachable::{approved_unreachable, lost_touch_unreachable};
 use super::*;
 use gpui_component::input::{InputEvent, InputState};
 use std::time::Instant;
@@ -87,6 +88,8 @@ pub(crate) struct JoinFailure {
     pub(crate) title: String,
     pub(crate) message: String,
     pub(crate) fix: JoinFix,
+    /// Also offers Use SSH details (unreachable.rs).
+    pub(crate) ssh_details: bool,
 }
 
 /// The pairing this computer started by entering the other computer's code.
@@ -312,24 +315,20 @@ impl GpuiConnectDeviceWindow {
                         new_code_hint(&name)
                     ),
                     fix: JoinFix::NewCode,
+                    ssh_details: false,
                 });
             }
             // gxserver asked again for a minute and heard nothing: it may have been approved there
             // (CDXC:RemotePairing 2026-12-06 in server/src/remote_access/computer_pairing.rs).
             (Some("unreachable"), _) => {
-                flow.step = JoinStep::Failed(JoinFailure {
-                    title: format!("Lost touch with {name}"),
-                    message: format!(
-                        "If it was approved there, {name} couldn't be reached to finish. Try Add a computer > SSH details instead."
-                    ),
-                    fix: JoinFix::NewCode,
-                });
+                flow.step = JoinStep::Failed(lost_touch_unreachable(&name));
             }
             (_, Err(message)) => {
                 flow.step = JoinStep::Failed(JoinFailure {
                     title: format!("Lost touch with {name}"),
                     message: format!("{message} {}", new_code_hint(&name)),
                     fix: JoinFix::NewCode,
+                    ssh_details: false,
                 });
             }
             _ => {
@@ -337,6 +336,7 @@ impl GpuiConnectDeviceWindow {
                     title: "Nobody approved in time".to_string(),
                     message: new_code_hint(&name),
                     fix: JoinFix::NewCode,
+                    ssh_details: false,
                 });
             }
         }
@@ -446,6 +446,7 @@ impl GpuiConnectDeviceWindow {
                         .or_else(|| reason.map(str::to_string))
                         .unwrap_or_else(|| "The connection didn't work.".to_string()),
                     fix: JoinFix::Reconnect(remote_machine_id),
+                    ssh_details: false,
                 });
             }
             // Installing gxserver there takes as long as it takes; a sign-in that only waits
@@ -490,6 +491,7 @@ impl GpuiConnectDeviceWindow {
                 },
                 message,
                 fix: JoinFix::ConnectBackAgain(remote_machine_id),
+                ssh_details: false,
             }),
         };
         cx.notify();
@@ -669,6 +671,7 @@ impl GpuiConnectDeviceWindow {
             JoinStep::Connected { remote_machine_id } => remote_machine_id.clone(),
             JoinStep::Failed(JoinFailure {
                 fix: JoinFix::ConnectBackAgain(remote_machine_id),
+                ssh_details: false,
                 ..
             }) => remote_machine_id.clone(),
             _ => return,
@@ -690,7 +693,7 @@ impl GpuiConnectDeviceWindow {
         );
     }
 
-    fn apply_fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(JoinStep::Failed(failure)) = self.join.as_ref().map(|flow| flow.step.clone())
         else {
             return;
@@ -1427,20 +1430,7 @@ impl GpuiConnectDeviceWindow {
                         )
                         .child(self.muted(failure.message.clone()).flex_1().min_w_0()),
                 )
-                .child(modal_footer(vec![modal_action_button(
-                    &p,
-                    "connect-computer-fix",
-                    match failure.fix {
-                        JoinFix::NewCode => "Try another code",
-                        JoinFix::Reconnect(_) => "Reconnect",
-                        JoinFix::ConnectBackAgain(_) => "Try again",
-                    },
-                    None,
-                    ModalButtonTone::Primary,
-                    false,
-                    |this: &mut Self, window, cx| this.apply_fix(window, cx),
-                    cx,
-                )]))
+                .child(self.failure_footer(&failure, cx))
                 .into_any_element(),
         }
     }
@@ -1471,21 +1461,6 @@ fn new_code_hint(name: &str) -> String {
     )
 }
 
-/*
-CDXC:RemotePairing 2026-12-06 WHY:
-GitHub #1271: after "Approved" on the other computer this window could wait with no end and no word (on "Waiting for you to approve" while the approved answer never arrived, and on "Signing in" while the connection only waited). A pairing that was approved but can't be finished now says so plainly ("Approved, but <computer> couldn't be reached to finish. Try Add a computer > SSH details."): when signing in can't reach it, or only waits for 90 s (installing gxserver there is not cut short), and, worded as "if it was approved", when gxserver heard nothing for a minute while waiting (`unreachable`, server/src/remote_access/computer_pairing.rs). SSH details reaches a computer over its own SSH, which works where the Easy Connect link doesn't (a gxserver in WSL2 behind Windows, in the report).
-*/
-/// An approved pairing whose computer can't be reached to sign in.
-fn approved_unreachable(name: &str, remote_machine_id: String) -> JoinFailure {
-    JoinFailure {
-        title: format!("Can't reach {name}"),
-        message: format!(
-            "Approved, but {name} couldn't be reached to finish. Try Add a computer > SSH details."
-        ),
-        fix: JoinFix::Reconnect(remote_machine_id),
-    }
-}
-
 /// Why `/api/pairComputer` didn't start, in the window's words.
 fn start_failure(name: &str, message: &str) -> JoinFailure {
     if message.contains("different words") {
@@ -1496,6 +1471,7 @@ fn start_failure(name: &str, message: &str) -> JoinFailure {
                 new_code_hint(name)
             ),
             fix: JoinFix::NewCode,
+            ssh_details: false,
         };
     }
     if message.contains("expired")
@@ -1509,6 +1485,7 @@ fn start_failure(name: &str, message: &str) -> JoinFailure {
                 new_code_hint(name)
             ),
             fix: JoinFix::NewCode,
+            ssh_details: false,
         };
     }
     if message.contains("did not answer") || message.contains("tunnel") {
@@ -1518,11 +1495,13 @@ fn start_failure(name: &str, message: &str) -> JoinFailure {
                 "Keep Connect a Computer open on {name} (or ghostex computer-code running, if it has no screen), check both computers are online, then try again."
             ),
             fix: JoinFix::NewCode,
+            ssh_details: false,
         };
     }
     JoinFailure {
         title: format!("Can't connect to {name}"),
         message: message.to_string(),
         fix: JoinFix::NewCode,
+        ssh_details: false,
     }
 }
