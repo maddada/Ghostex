@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::v_flex;
 use serde_json::{Value, json};
 
 impl GhostexGpuiApp {
@@ -31,77 +31,6 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
-    }
-
-    /// No project's quiet "New Chat" row at the end of Chats. Clicking it starts a new chat in
-    /// No project through the shared `start_new_agent_session_in_group` entry point.
-    ///
-    /// CDXC:Projects 2026-11-27 DECISION:
-    /// User (Q5260 C, Q5263 A, Q5283 A): the row moved with the chats from Main Hub to No
-    /// project, reads "New Chat" like the phone's sheet entry, and shows even while No project
-    /// has no chats (it stands in for the empty project's "New Session" row).
-    ///
-    /// CDXC:Chief 2026-11-26 DECISION:
-    /// User picked Part 2 option A (2026-11-24): rename Main Hub's "Sessions" section to "Chats"
-    /// and end it with a quiet "New chat" row (chat-bubble outline icon, muted text). User
-    /// (2026-11-26): remove the "Anything, no project needed" line that sat under it, so the row
-    /// is one line.
-    fn render_native_no_project_new_chat_row(
-        &self,
-        group: &NativeSidebarGroup,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let scale = appearance.scale;
-        let group_id = group.group_id.clone();
-        h_flex()
-            .id(format!("native-no-project-new-chat-{}", group.group_id))
-            .role(gpui::Role::Button)
-            .aria_label("New Chat in No project")
-            .h(px(super::session_list::SESSION_HEIGHT * scale))
-            .flex_shrink_0()
-            .mx(px(super::session_list::SESSION_INSET_X * scale))
-            .pl(px(5.0 * scale))
-            .pr(px(6.0 * scale))
-            .gap(px(6.0 * scale))
-            .rounded(px(5.0 * scale))
-            .cursor_pointer()
-            .hover(|row| row.bg(appearance.session_hover))
-            .child(
-                div()
-                    .size(px(15.0 * scale))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(titlebar_svg_icon(
-                        "titlebar/message-plus.svg",
-                        14.0 * scale,
-                        appearance.muted,
-                    )),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(appearance.muted)
-                    .child(ghostex_i18n::tr("New Chat")),
-            )
-            .on_click(cx.listener(move |app, _, _, cx| {
-                cx.stop_propagation();
-                app.start_new_agent_session_in_group(group_id.clone(), cx);
-            }))
-            .map(|row| {
-                self.sidebar_focus_stop(
-                    row,
-                    format!("no-project-new-chat:{}", group.group_id),
-                    super::focus_order::SidebarStopPlace::List,
-                    appearance,
-                    cx,
-                )
-            })
-            .into_any_element()
     }
 
     /// A project's block: its header and, while it is open or folding, its rows and then its
@@ -130,10 +59,6 @@ impl GhostexGpuiApp {
             .sections
             .iter()
             .position(|section| section.id == "pinned");
-        let has_sessions_section = group
-            .sections
-            .iter()
-            .any(|section| section.id == "sessions");
         let hide_lone_sessions_heading =
             gbots.is_none() && matches!(group.sections.as_slice(), [only] if only.id == "sessions");
         // CDXC:Autopilot 2026-12-05 DECISION in gx-core sidebar_view/chief.rs
@@ -160,6 +85,7 @@ impl GhostexGpuiApp {
                     .when(gbots_after.is_none(), |column| {
                         column.children(gbots.take())
                     })
+                    // CDXC:Projects 2026-12-05 DECISION: User, of the quiet "New Chat" row that ended No project's Chats: "remove this please from the sidebar". No project draws no start row of its own, not even while it has no chats; its header's New Chat button and menu, the sidebar menu's New Chat and the New session button start one. Supersedes the 2026-11-26 and 2026-11-27 decisions that added the row (Q5260 C, Q5263 A, Q5283 A).
                     .when(
                         !group.is_home
                             && !group.is_no_project
@@ -212,7 +138,6 @@ impl GhostexGpuiApp {
                             &section.session_ids,
                             collapsed,
                         );
-                        let append_new_chat_row = group.is_no_project && section.id == "sessions";
                         let body = self
                             .native_sidebar
                             .disclosures
@@ -235,19 +160,7 @@ impl GhostexGpuiApp {
                                     appearance,
                                     cx,
                                 );
-                                let section_content = if append_new_chat_row {
-                                    v_flex()
-                                        .w_full()
-                                        .flex_shrink_0()
-                                        .child(rows)
-                                        .child(self.render_native_no_project_new_chat_row(
-                                            group, appearance, cx,
-                                        ))
-                                        .into_any_element()
-                                } else {
-                                    rows
-                                };
-                                self.render_native_disclosure(key, section_content, cx)
+                                self.render_native_disclosure(key, rows, cx)
                             });
                         // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): the Ghostex AI header
                         // is followed straight by one row per computer, with no "Pinned" heading
@@ -282,17 +195,7 @@ impl GhostexGpuiApp {
                                 column.children(gbots.take())
                             })
                             .into_any_element()
-                    }))
-                    .when(group.is_no_project && !has_sessions_section, |column| {
-                        column
-                            .when(!group.sections.is_empty(), |column| {
-                                column
-                                    .child(div().h(px(super::sections::SECTION_GAP_ABOVE * scale)))
-                            })
-                            .child(
-                                self.render_native_no_project_new_chat_row(group, appearance, cx),
-                            )
-                    });
+                    }));
                 self.render_native_project_fold(
                     key,
                     content.into_any_element(),

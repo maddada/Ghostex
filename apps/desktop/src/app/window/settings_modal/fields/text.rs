@@ -1,16 +1,17 @@
 //! `TextField` and `SettingsInput`: a 32px input on the raised tone at 82% that saves on every
 //! change and on blur, keeps its own buffer while focused (settings echoes never repaint it), and
-//! may carry a Browse button.
+//! may carry a Browse button. [`text_field_with_save`] is the same input holding a draft that is
+//! saved only by its Save button or Enter.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
-use super::controls::{ButtonVariant, settings_icon_button};
+use super::controls::{ButtonVariant, settings_button, settings_icon_button};
 use super::row::{CONTROL_LANE_WIDTH, PageAction, RowSpec, setting_row};
 use super::{FieldStates, SettingsPage, icon};
 use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size as ComponentSize, h_flex};
@@ -238,4 +239,124 @@ pub(crate) fn text_field<V: SettingsPage>(
             .into_any_element(),
     };
     setting_row(p, key, spec, on_reset, control, cx)
+}
+
+/// A text setting whose edits stay a draft until the user saves them: the Save button or Enter
+/// saves the trimmed text (an empty one clears the setting), Escape puts back the saved value, and
+/// leaving the field keeps the draft unsaved. The buffer follows the saved value only while the
+/// field is not focused, so a value saved elsewhere (Reset, another window) replaces the draft.
+///
+/// CDXC:Settings 2026-12-05 WHY: the review of PR #1108: Settings > Agents > Claude Code > Status
+/// line command saved on every keystroke like [`text_field`], and Claude's next status refresh ran
+/// whatever half-typed command was saved. A setting whose value is run must take effect only when
+/// the user says so; the input and the Outline button are the ones the voice key rows use.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn text_field_with_save<V: SettingsPage>(
+    page: &mut V,
+    p: &SettingsPalette,
+    key: &'static str,
+    spec: RowSpec,
+    on_reset: Option<PageAction<V>>,
+    value: &str,
+    placeholder: Option<&str>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let id = SharedString::from(format!("{key}-draft"));
+    if !page.field_states().texts.contains_key(&id) {
+        let placeholder = placeholder.map(str::to_string);
+        let input = cx.new(|cx| {
+            let input = InputState::new(window, cx).default_value(value.to_string());
+            match placeholder {
+                Some(placeholder) => input.placeholder(placeholder),
+                None => input,
+            }
+        });
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            move |page: &mut V, input, event: &InputEvent, _window, cx| match event {
+                // The Save button follows the draft.
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => {
+                    let text = input.read(cx).value().trim().to_string();
+                    save_draft(page, key, text, cx);
+                }
+                _ => {}
+            },
+        );
+        let states = page.field_states();
+        states.subscriptions.push(subscription);
+        states.texts.insert(
+            id.clone(),
+            TextFieldState {
+                input,
+                shown: value.to_string(),
+            },
+        );
+    }
+    let state = page.field_states().texts.get_mut(&id).expect("text state");
+    let input = state.input.clone();
+    if state.shown != value {
+        state.shown = value.to_string();
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        if !focused && input.read(cx).value().as_ref() != value {
+            let value = value.to_string();
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+    }
+    let changed = input.read(cx).value().trim() != value.trim();
+    let saved = value.to_string();
+    let escape_input = input.clone();
+    let control = h_flex()
+        .w(px(CONTROL_LANE_WIDTH))
+        .max_w_full()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                // Escape puts the saved value back while there is a draft; without one it reaches
+                // the Settings window as before.
+                .on_key_down(cx.listener(move |_page, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key != "escape" {
+                        return;
+                    }
+                    if escape_input.read(cx).value().as_ref() == saved {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let saved = saved.clone();
+                    escape_input.update(cx, |input, cx| input.set_value(saved, window, cx));
+                    cx.notify();
+                }))
+                .child(settings_text_input(p, &input, None, false, window, cx)),
+        )
+        .child(settings_button(
+            p,
+            SharedString::from(format!("{key}-save")),
+            "Save",
+            None,
+            ButtonVariant::Outline,
+            !changed,
+            None,
+            move |page: &mut V, _window, cx| {
+                let text = input.read(cx).value().trim().to_string();
+                save_draft(page, key, text, cx);
+            },
+            cx,
+        ))
+        .into_any_element();
+    setting_row(p, key, spec, on_reset, control, cx)
+}
+
+fn save_draft<V: SettingsPage>(page: &mut V, key: &'static str, text: String, cx: &mut Context<V>) {
+    let store = page.settings_store().clone();
+    store.update(cx, |store, cx| {
+        if store.string(key) != text {
+            store.update_setting(key, serde_json::Value::String(text), cx);
+        }
+    });
+    cx.notify();
 }

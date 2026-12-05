@@ -293,6 +293,38 @@ async fn handle_shared_answers(state: &ProxyState, page_id: &str, req: Request) 
             json!({ "ok": false, "error": "Invalid JSON body." }),
         );
     };
+    for field in ["checkDeliveryId", "retryDeliveryId"] {
+        if let Some(raw) = payload[field].as_str() {
+            let Ok(delivery_id) = uuid::Uuid::parse_str(raw) else {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"ok": false, "error": "Invalid answer reference."}),
+                );
+            };
+            if field == "checkDeliveryId" {
+                return match crate::visual_pages::shared_answer_status(
+                    &state.app_state,
+                    page_id,
+                    delivery_id,
+                )
+                .await
+                {
+                    Some(result) => json_response(StatusCode::OK, result),
+                    None => json_response(
+                        StatusCode::NOT_FOUND,
+                        json!({"ok": false, "error": "Those answers could not be found."}),
+                    ),
+                };
+            }
+            let (status, result) = crate::visual_pages::retry_answer_delivery(
+                state.app_state.clone(),
+                page_id.to_string(),
+                delivery_id.to_string(),
+            )
+            .await;
+            return json_response(status, result);
+        }
+    }
     let name = payload
         .get("name")
         .and_then(Value::as_str)
@@ -307,7 +339,18 @@ async fn handle_shared_answers(state: &ProxyState, page_id: &str, req: Request) 
             json!({ "ok": false, "error": "Missing answers." }),
         );
     };
-    match submit_outside_answers(state.app_state.clone(), page_id, &name, answers).await {
+    let submission_id = payload["submissionId"]
+        .as_str()
+        .and_then(|id| uuid::Uuid::parse_str(id).ok());
+    match submit_outside_answers(
+        state.app_state.clone(),
+        page_id,
+        &name,
+        answers,
+        submission_id,
+    )
+    .await
+    {
         Ok(result) => json_response(StatusCode::OK, result),
         Err((status, error)) => json_response(status, json!({ "ok": false, "error": error })),
     }

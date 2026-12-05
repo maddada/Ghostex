@@ -81,12 +81,11 @@ pub(crate) struct NativeSidebarGroup {
     pub(crate) sections: Vec<NativeSidebarSection>,
     pub(crate) title: String,
     pub(crate) is_active: bool,
-    /// The home project (Main Hub): its "Sessions" section reads "Chats" and ends with the quiet
-    /// "New chat" row.
+    /// The home project (Main Hub).
     #[serde(default)]
     pub(crate) is_home: bool,
-    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats", it always
-    /// shows, and its list ends with the quiet "New Chat" row.
+    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats" and it always
+    /// shows.
     #[serde(default)]
     pub(crate) is_no_project: bool,
     #[serde(default)]

@@ -109,7 +109,7 @@ pub(crate) fn guest_file_page(
 fn page_with_state(
     gxserver_state_dir: &Path,
     id: &str,
-    record: Value,
+    mut record: Value,
     answerable: bool,
 ) -> Option<GuestPage> {
     let title = record
@@ -118,6 +118,10 @@ fn page_with_state(
         .unwrap_or("Live page")
         .to_string();
     // The guest's viewer frames this HTML itself, so the page has no gxserver address to name.
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("outsideAnswers");
+        fields.remove("answerDeliveries");
+    }
     let page = with_page_state(
         read_page(gxserver_state_dir, id)?,
         Some(record),
@@ -163,6 +167,34 @@ pub(crate) fn guest_page_answers_message(
         title,
         answers,
     ))
+}
+
+/// The Collab host has checked that the page belongs to this chat and that its images belong to the share.
+pub(crate) fn save_guest_answers(
+    state: std::sync::Arc<crate::server::AppState>,
+    page_id: &str,
+    guest: &str,
+    answers: Value,
+    message: String,
+    submission_id: Option<uuid::Uuid>,
+) -> Result<Value, String> {
+    if super::answers::too_long_for_agent(&message) {
+        return Err(super::answers::ANSWERS_TOO_LONG.to_string());
+    }
+    let key = submission_id.unwrap_or_else(uuid::Uuid::new_v4).to_string();
+    let mut delivery = super::delivery::Delivery::new(message, false);
+    delivery.collab = true;
+    let answered_at = super::store::store_outside_answers(
+        &state.paths.root_dir,
+        page_id,
+        guest,
+        &answers,
+        &key,
+        &delivery,
+    )
+    .map_err(|_| "The answers could not be saved.".to_string())?;
+    super::delivery::start(state, page_id.to_string(), key);
+    Ok(serde_json::json!({"answeredAt": answered_at}))
 }
 
 #[cfg(test)]

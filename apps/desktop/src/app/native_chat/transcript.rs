@@ -1059,9 +1059,10 @@ impl NativeChatView {
                 });
             }
         } else {
+            let mut cards: Vec<AnyElement> = Vec::new();
             if !tool_card {
                 for card in self.file_change_cards(message, p, cx) {
-                    row = row.child(card);
+                    cards.push(card);
                     card_above = true;
                 }
             }
@@ -1073,9 +1074,23 @@ impl NativeChatView {
                     // Inside an opened Quiet View line the plain rows are a card too (tool_run.rs).
                     card_above = tool_card || self.quiet_boxed_here();
                 }
-                for tool in tools {
-                    row = row.child(tool);
-                }
+                cards.extend(tools);
+            }
+            // On an opened Quiet View line the edited files card and the calls' card sit the
+            // rail's gap apart (`card_stack_gap`), as every other card there, not the message's
+            // part gap (the 2026-12-05 decision on `RAIL_ROW_GAP`).
+            if self.quiet_boxed_here() && cards.len() > 1 {
+                row = row.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(self.card_stack_gap(p) * s))
+                        .children(cards),
+                );
+            } else {
+                row = row.children(cards);
             }
         }
         // The rows' own 8px part gap is already there; a card under a card adds the rest.

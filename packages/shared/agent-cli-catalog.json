@@ -136,6 +136,7 @@
     "native": {
       "install": "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
       "update": "grok update --channel unified",
+      "onChannel": { "versionMarker": "[unified]", "update": "grok update" },
       "windowsInstall": "irm https://x.ai/cli/unified/install.ps1 | iex"
     },
     "miseTool": "grok",
