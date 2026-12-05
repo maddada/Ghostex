@@ -96,7 +96,7 @@ impl GpuiVisualPageModalWindow {
     /// knows the chat whose card opened it).
     fn reference_rows(&self) -> (bool, bool) {
         let copy = self.page_id.is_some();
-        (copy, copy && self.source_session.is_some())
+        (copy, copy && self.owner_chat.is_some())
     }
 
     /// The page's link for the chat box: `[<its title>](page:<id>)` (gx-chat-core
@@ -313,13 +313,9 @@ impl GpuiVisualPageModalWindow {
             // The page's pill at the end of the chat box of the chat that opened it; the window is
             // put aside so the chat box is in reach.
             MoreAction::ReferenceInChat => {
-                if let (Some(text), Some(session)) =
-                    (self.page_reference(), self.source_session.clone())
+                if let (Some(text), Some(owner)) = (self.page_reference(), self.owner_chat.clone())
                 {
-                    (self.host)(
-                        VisualPageModalCommand::ReferenceInChat { session, text },
-                        cx,
-                    );
+                    (self.host)(VisualPageModalCommand::ReferenceInChat { owner, text }, cx);
                     (self.host)(VisualPageModalCommand::Hide, cx);
                 }
             }
