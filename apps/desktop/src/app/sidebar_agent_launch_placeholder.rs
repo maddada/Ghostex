@@ -56,10 +56,15 @@ impl GhostexGpuiApp {
         if !launch || cfg!(target_os = "windows") {
             return;
         }
+        // Only the shown project's tabs can be looked up by number; another project's placeholder
+        // is judged once its project is shown again.
+        let shown_project = self.agents_workspace_project_id.as_deref();
+        let workspace = &self.agents_workspace;
         self.agent_launch_placeholders.retain(|placeholder| {
-            self.agents_workspace
-                .pane_id_for_session(placeholder.shell_session_id)
-                .is_some()
+            shown_project != Some(placeholder.project_id.as_str())
+                || workspace
+                    .pane_id_for_session(placeholder.shell_session_id)
+                    .is_some()
         });
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return;

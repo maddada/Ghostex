@@ -11,14 +11,14 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 use super::model::{ChangesScope, Row};
-use super::rows::{ICON_CHECK, ICON_CHEVRON_DOWN, stat, status_badge};
+use super::rows::{ICON_CHECK, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, stat, status_badge};
 use super::style::{
     CODE_SIZE, CONTROL_HEIGHT, ChangesStyle, FILE_HEADER_HEIGHT, ICON_SIZE, SMALL_SIZE, UI_SIZE,
 };
 use super::test_files::hidden_tests_label;
-use super::view::{ChangesRequest, ChangesView, Confirm};
+use super::view::{ChangesRequest, ChangesView, Confirm, ScopePage};
 use crate::app::window::native_modal_kit::{
-    MODAL_UI_FONT, hsla, modal_icon, modal_spinner, rgba_of,
+    MODAL_MONO_FONT, MODAL_UI_FONT, hsla, modal_icon, modal_spinner, modal_text_area, rgba_of,
 };
 
 const ICON_UNIFIED: &str = "modals/git-commit/layout-rows.svg";
@@ -32,6 +32,7 @@ const ICON_FOLD: &str = "titlebar/arrows-diagonal-minimize-2.svg";
 const ICON_UNFOLD: &str = "titlebar/arrows-diagonal.svg";
 const ICON_BRANCH: &str = "titlebar/git-branch.svg";
 const ICON_PENCIL: &str = "titlebar/pencil.svg";
+const ICON_CHEVRON_LEFT: &str = "titlebar/chevron-left.svg";
 
 impl Render for ChangesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -93,7 +94,7 @@ impl Render for ChangesView {
             .children(self.render_commit_bar(&s, window, cx))
             .children(self.render_file_menu(&s, cx))
             .children(self.render_jump_menu(&s, cx))
-            .children(self.render_scope_menu(&s, cx))
+            .children(self.render_scope_menu(&s, window, cx))
             .into_any_element()
     }
 }
@@ -106,8 +107,12 @@ impl ChangesView {
             match self.scope {
                 // CDXC:Changes 2026-10-25 DECISION: User: "remove '(uncommitted)' which comes after the main branch name there"; on the default branch the toolbar names just the branch.
                 ChangesScope::AgainstMain if data.on_default_branch => branch,
-                ChangesScope::AgainstMain => format!("{branch} \u{2192} {}", data.base_label),
+                ChangesScope::AgainstMain | ChangesScope::Branch => {
+                    format!("{branch} \u{2192} {}", data.base_label)
+                }
                 ChangesScope::Uncommitted => branch,
+                // The commit's short hash.
+                ChangesScope::Commit => data.base_label.clone(),
             }
         });
         let file_count = data.map_or(0, |data| data.files.len());
@@ -313,7 +318,7 @@ impl ChangesView {
     fn render_scope_button(&mut self, s: &ChangesStyle, cx: &mut Context<Self>) -> AnyElement {
         let anchor = cx.entity().downgrade();
         let icon = match self.scope {
-            ChangesScope::AgainstMain => ICON_BRANCH,
+            ChangesScope::AgainstMain | ChangesScope::Branch | ChangesScope::Commit => ICON_BRANCH,
             ChangesScope::Uncommitted => ICON_PENCIL,
         };
         h_flex()
@@ -335,6 +340,7 @@ impl ChangesView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.scope_open = !this.scope_open;
+                this.scope_page = ScopePage::Scopes;
                 this.jump_open = false;
                 this.file_menu = None;
                 cx.notify();
@@ -350,15 +356,20 @@ impl ChangesView {
                 .size_full(),
             )
             .child(modal_icon(icon, ICON_SIZE - 1.0, s.muted))
-            .child(self.scope.label())
+            .child(self.scope_button_label())
             .child(modal_icon(ICON_CHEVRON_DOWN, ICON_SIZE - 2.0, s.muted))
             .into_any_element()
     }
 
-    /// The scope button's menu: both scopes with a line on what each shows, the current one ticked.
+    /// The scope button's menu: the four scopes with a line on what each shows, the current one
+    /// ticked; Against a branch and One commit open a searchable list inside the same menu.
+    ///
+    /// CDXC:Changes 2026-12-03 DECISION:
+    /// User picked "A. Two more rows in the scope menu" (Q5914) for comparing against another branch or showing one commit (Q5407): no new toolbar button; the button then reads "vs develop" or the commit's short hash.
     fn render_scope_menu(
         &mut self,
         s: &ChangesStyle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.scope_open {
@@ -373,53 +384,10 @@ impl ChangesView {
             .min(self.view_width - width - px(8.0))
             .max(px(8.0));
         let top = self.scope_anchor.bottom() - self.view_origin.y + px(4.0);
-        let items: Vec<_> = [ChangesScope::AgainstMain, ChangesScope::Uncommitted]
-            .into_iter()
-            .map(|scope| {
-                let on = self.scope == scope;
-                h_flex()
-                    .id(SharedString::from(format!(
-                        "changes-scope-{}",
-                        scope.wire()
-                    )))
-                    .w_full()
-                    .items_start()
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded(px(5.0))
-                    .cursor_pointer()
-                    .when(on, |this| this.bg(hsla(s.selected)))
-                    .hover(|this| this.bg(hsla(s.hover)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.scope_open = false;
-                        this.set_scope(scope, cx);
-                        cx.notify();
-                    }))
-                    .child(div().flex_none().w(px(14.0)).pt(px(2.0)).when(on, |this| {
-                        this.child(modal_icon(ICON_CHECK, 12.0, s.accent))
-                    }))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .gap(px(1.0))
-                            .child(
-                                div()
-                                    .text_size(px(SMALL_SIZE))
-                                    .text_color(hsla(s.text))
-                                    .child(scope.label()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(SMALL_SIZE - 1.0))
-                                    .text_color(hsla(s.muted))
-                                    .whitespace_normal()
-                                    .child(scope.detail(&base)),
-                            ),
-                    )
-            })
-            .collect();
+        let items: Vec<AnyElement> = match self.scope_page {
+            ScopePage::Scopes => self.scope_menu_rows(s, &base, cx),
+            page => self.scope_list_rows(s, page, window, cx),
+        };
         Some(
             v_flex()
                 .id("changes-scope-menu")
@@ -438,6 +406,294 @@ impl ChangesView {
                 .children(items)
                 .into_any_element(),
         )
+    }
+
+    /// One row of the scope menu: a tick for the one shown, its name and a line under it, and a
+    /// chevron when it opens a list.
+    fn scope_menu_row(
+        s: &ChangesStyle,
+        id: SharedString,
+        on: bool,
+        label: String,
+        detail: String,
+        opens_list: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        h_flex()
+            .id(id)
+            .w_full()
+            .items_start()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .py(px(6.0))
+            .rounded(px(5.0))
+            .cursor_pointer()
+            .when(on, |this| this.bg(hsla(s.selected)))
+            .hover(|this| this.bg(hsla(s.hover)))
+            .child(div().flex_none().w(px(14.0)).pt(px(2.0)).when(on, |this| {
+                this.child(modal_icon(ICON_CHECK, 12.0, s.accent))
+            }))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(SMALL_SIZE))
+                            .text_color(hsla(s.text))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(SMALL_SIZE - 1.0))
+                            .text_color(hsla(s.muted))
+                            .whitespace_normal()
+                            .child(detail),
+                    ),
+            )
+            .when(opens_list, |this| {
+                this.child(div().flex_none().pt(px(2.0)).child(modal_icon(
+                    ICON_CHEVRON_RIGHT,
+                    12.0,
+                    s.muted,
+                )))
+            })
+    }
+
+    fn scope_menu_rows(
+        &mut self,
+        s: &ChangesStyle,
+        base: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = [ChangesScope::AgainstMain, ChangesScope::Uncommitted]
+            .into_iter()
+            .map(|scope| {
+                Self::scope_menu_row(
+                    s,
+                    SharedString::from(format!("changes-scope-{}", scope.wire())),
+                    self.scope == scope,
+                    scope.label().to_string(),
+                    scope.detail(base),
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.scope_open = false;
+                    this.set_scope(scope, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+            })
+            .collect();
+        let branch_detail = match (&self.scope, &self.compare_branch) {
+            (ChangesScope::Branch, Some(branch)) => format!("Now against {branch}"),
+            _ => ChangesScope::Branch.detail(base),
+        };
+        let commit_detail = match (&self.scope, &self.compare_commit) {
+            (ChangesScope::Commit, Some(commit)) => {
+                format!("Now {}", commit.chars().take(7).collect::<String>())
+            }
+            _ => ChangesScope::Commit.detail(base),
+        };
+        for (scope, page, detail) in [
+            (ChangesScope::Branch, ScopePage::Branches, branch_detail),
+            (ChangesScope::Commit, ScopePage::Commits, commit_detail),
+        ] {
+            rows.push(
+                Self::scope_menu_row(
+                    s,
+                    SharedString::from(format!("changes-scope-{}", scope.wire())),
+                    self.scope == scope,
+                    scope.label().to_string(),
+                    detail,
+                    true,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_scope_page(page, window, cx);
+                }))
+                .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    /// The branch or commit list: a back row, the search field, then what matches it.
+    fn scope_list_rows(
+        &mut self,
+        s: &ChangesStyle,
+        page: ScopePage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let title = if page == ScopePage::Branches {
+            ChangesScope::Branch.label()
+        } else {
+            ChangesScope::Commit.label()
+        };
+        let mut rows: Vec<AnyElement> = vec![
+            h_flex()
+                .id("changes-scope-back")
+                .w_full()
+                .gap(px(6.0))
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .hover(|this| this.bg(hsla(s.hover)))
+                .text_size(px(SMALL_SIZE))
+                .text_color(hsla(s.muted))
+                .child(modal_icon(ICON_CHEVRON_LEFT, 12.0, s.muted))
+                .child(title)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.scope_page = ScopePage::Scopes;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ];
+        if let Some(input) = self.scope_filter.clone() {
+            rows.push(
+                div()
+                    .px(px(4.0))
+                    .pb(px(4.0))
+                    .child(modal_text_area(&s.p, &input, None, false, window, cx))
+                    .into_any_element(),
+            );
+        }
+        let filter = self.scope_filter_text(cx);
+        let Some(refs) = self.compare_refs.clone() else {
+            rows.push(
+                div()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .text_size(px(SMALL_SIZE))
+                    .text_color(hsla(s.muted))
+                    .child(
+                        self.compare_refs_error
+                            .clone()
+                            .unwrap_or_else(|| "Loading\u{2026}".to_string()),
+                    )
+                    .into_any_element(),
+            );
+            return rows;
+        };
+        let mut list = v_flex()
+            .id("changes-scope-list")
+            .max_h(px(280.0))
+            .overflow_y_scroll();
+        let mut shown = 0;
+        if page == ScopePage::Branches {
+            for branch in refs
+                .branches
+                .iter()
+                .filter(|branch| filter.is_empty() || branch.to_lowercase().contains(&filter))
+            {
+                shown += 1;
+                let on = self.scope == ChangesScope::Branch
+                    && self.compare_branch.as_deref() == Some(branch.as_str());
+                let picked = branch.clone();
+                list = list.child(
+                    Self::scope_list_row(
+                        s,
+                        SharedString::from(format!("changes-scope-branch-{branch}")),
+                        on,
+                        None,
+                        branch.clone(),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.scope_open = false;
+                        this.scope_page = ScopePage::Scopes;
+                        this.compare_with_branch(picked.clone(), cx);
+                        cx.notify();
+                    })),
+                );
+            }
+        } else {
+            for commit in refs.commits.iter().filter(|commit| {
+                filter.is_empty()
+                    || commit.subject.to_lowercase().contains(&filter)
+                    || commit.sha.starts_with(&filter)
+            }) {
+                shown += 1;
+                let on = self.scope == ChangesScope::Commit
+                    && self.compare_commit.as_deref() == Some(commit.sha.as_str());
+                let picked = commit.sha.clone();
+                list = list.child(
+                    Self::scope_list_row(
+                        s,
+                        SharedString::from(format!("changes-scope-commit-{}", commit.sha)),
+                        on,
+                        Some(commit.short.clone()),
+                        commit.subject.clone(),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.scope_open = false;
+                        this.scope_page = ScopePage::Scopes;
+                        this.show_commit(picked.clone(), cx);
+                        cx.notify();
+                    })),
+                );
+            }
+        }
+        if shown == 0 {
+            list = list.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .text_size(px(SMALL_SIZE))
+                    .text_color(hsla(s.muted))
+                    .child(if filter.is_empty() {
+                        if page == ScopePage::Branches {
+                            "No other branches."
+                        } else {
+                            "No commits on this branch."
+                        }
+                    } else {
+                        "Nothing matches."
+                    }),
+            );
+        }
+        rows.push(list.into_any_element());
+        rows
+    }
+
+    /// A branch, or a commit's short hash and subject, in the scope menu's list.
+    fn scope_list_row(
+        s: &ChangesStyle,
+        id: SharedString,
+        on: bool,
+        hash: Option<String>,
+        text: String,
+    ) -> gpui::Stateful<gpui::Div> {
+        h_flex()
+            .id(id)
+            .w_full()
+            .min_w_0()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(5.0))
+            .cursor_pointer()
+            .when(on, |this| this.bg(hsla(s.selected)))
+            .hover(|this| this.bg(hsla(s.hover)))
+            .text_size(px(SMALL_SIZE))
+            .child(div().flex_none().w(px(14.0)).when(on, |this| {
+                this.child(modal_icon(ICON_CHECK, 12.0, s.accent))
+            }))
+            .children(hash.map(|hash| {
+                div()
+                    .flex_none()
+                    .font_family(MODAL_MONO_FONT)
+                    .text_color(hsla(s.muted))
+                    .child(hash)
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(hsla(s.text))
+                    .child(text),
+            )
     }
 
     fn render_body(
@@ -485,6 +741,8 @@ impl ChangesView {
                 ChangesScope::AgainstMain if data.on_default_branch => "No uncommitted changes.",
                 ChangesScope::AgainstMain => "This branch has no changes against its base.",
                 ChangesScope::Uncommitted => "No uncommitted changes.",
+                ChangesScope::Branch => "No changes against that branch.",
+                ChangesScope::Commit => "This commit changed no files.",
             };
             return message(s, text, None);
         }
@@ -836,16 +1094,19 @@ impl ChangesView {
                         }),
                     ),
                 )
-                .child(div().h(px(1.0)).my(px(4.0)).bg(hsla(s.hairline)))
-                .child(
-                    item("changes-menu-revert", "Revert file\u{2026}", true).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.file_menu = None;
-                            this.confirm = Some(Confirm::RevertFile(revert.clone()));
-                            this.scroll_to_file(&revert, cx);
-                        },
-                    )),
-                )
+                // One commit is shown as it was: nothing in it can be reverted from here.
+                .when(self.scope != ChangesScope::Commit, |menu| {
+                    menu.child(div().h(px(1.0)).my(px(4.0)).bg(hsla(s.hairline)))
+                        .child(
+                            item("changes-menu-revert", "Revert file\u{2026}", true).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.file_menu = None;
+                                    this.confirm = Some(Confirm::RevertFile(revert.clone()));
+                                    this.scroll_to_file(&revert, cx);
+                                }),
+                            ),
+                        )
+                })
                 .into_any_element(),
         )
     }

@@ -1,0 +1,304 @@
+//! Watch a PR (Q5405): a PR a person switched Watch on for tells its session's agent when it
+//! changes. Runs at the end of the session links pass (session_links_sync.rs), on what that pass
+//! just read, so it costs no `gh` call of its own.
+//!
+//! CDXC:SessionLinks 2026-12-03 DECISION:
+//! User (28 Nov chat features page, Q5405 "Watch a PR and wake the agent", Build now; "Watching PRs: on by default or opt in?" answered "Opt in per PR"; confirmed Build now on 3 Dec, Q5844). A watched PR sends the agent one message when its checks fail or pass, someone reviews or comments, the branch starts to conflict with its base, or it is merged or closed. The first read after Watch is switched on only records where the PR stands; a merged or closed PR stops being watched once the agent was told. This is the opt-in exception to the 2026-10-24 "dot-only" rule in session_links_sync.rs, which still holds for every PR nobody watches.
+//! SEE-ALSO: server/src/session_links/store.rs (`set_watched`, `watch_seen`),
+//! server/src/server/route_http/session_links.rs (`/api/watchSessionLink`).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use rusqlite::Connection;
+use serde_json::{json, Value};
+
+use super::AppState;
+use crate::domain::{DomainRepository, DomainStateError};
+use crate::session_git_status::effective_session_git_cwd;
+use crate::session_links::{
+    pull_request_info, session_repo, stored_session_links, write_session_links, SessionLinkRef,
+};
+use crate::work_mode::WorkPullRequestInfo;
+
+/// The first line of every watch message. Clients may draw a message that starts with it as a
+/// PR update rather than as something the person typed.
+pub(crate) const PULL_REQUEST_WATCH_PREFIX: &str = "Ghostex PR watch:";
+
+/// What a watched PR is compared by between reads.
+pub(crate) fn watch_snapshot(info: &WorkPullRequestInfo) -> Value {
+    json!({
+        "state": info.state.as_wire(),
+        "checks": info.checks,
+        "review": info.review,
+        "conflicts": info.conflicts,
+        "activity": info.activity,
+    })
+}
+
+/// One thing that changed on a watched PR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WatchEvent {
+    Merged,
+    Closed,
+    ChecksFailing,
+    ChecksPassed,
+    Approved,
+    ChangesRequested,
+    Conflicts,
+    NewActivity,
+}
+
+impl WatchEvent {
+    fn words(self, base: &str) -> String {
+        match self {
+            Self::Merged => "it was merged".to_string(),
+            Self::Closed => "it was closed without merging".to_string(),
+            Self::ChecksFailing => "checks are failing".to_string(),
+            Self::ChecksPassed => "checks passed".to_string(),
+            Self::Approved => "it was approved".to_string(),
+            Self::ChangesRequested => "a reviewer asked for changes".to_string(),
+            Self::Conflicts => format!("the branch now conflicts with {base}"),
+            Self::NewActivity => "there is a new review or comment".to_string(),
+        }
+    }
+
+    fn advice(self, base: &str) -> Option<String> {
+        match self {
+            Self::ChecksFailing => Some(
+                "Read the failing logs (gh pr checks, then gh run view --log-failed), fix the cause and push."
+                    .to_string(),
+            ),
+            Self::Conflicts => Some(format!(
+                "Merge {base} into the branch, resolve the conflicts, check that it still builds and push. Do not force-push."
+            )),
+            Self::ChangesRequested | Self::NewActivity => Some(
+                "Read the new review and comments (gh pr view --comments) and address what they ask."
+                    .to_string(),
+            ),
+            Self::Merged | Self::Closed | Self::ChecksPassed | Self::Approved => None,
+        }
+    }
+}
+
+/// What changed between two snapshots of the same PR, most important first.
+pub(crate) fn watch_events(before: &Value, now: &Value) -> Vec<WatchEvent> {
+    let text = |snapshot: &Value, key: &str| {
+        snapshot
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let mut events = Vec::new();
+    let (state_before, state_now) = (text(before, "state"), text(now, "state"));
+    if state_before != state_now {
+        match state_now.as_deref() {
+            Some("merged") => events.push(WatchEvent::Merged),
+            Some("closed") => events.push(WatchEvent::Closed),
+            _ => {}
+        }
+    }
+    if !events.is_empty() {
+        // A merge or a close says it all; its last checks and comments no longer matter.
+        return events;
+    }
+    let (checks_before, checks_now) = (text(before, "checks"), text(now, "checks"));
+    if checks_before != checks_now {
+        match checks_now.as_deref() {
+            Some("failing") => events.push(WatchEvent::ChecksFailing),
+            Some("passing") => events.push(WatchEvent::ChecksPassed),
+            _ => {}
+        }
+    }
+    let conflicts = |snapshot: &Value| snapshot.get("conflicts").and_then(Value::as_bool);
+    if conflicts(now) == Some(true) && conflicts(before) != Some(true) {
+        events.push(WatchEvent::Conflicts);
+    }
+    let (review_before, review_now) = (text(before, "review"), text(now, "review"));
+    let mut reviewed = false;
+    if review_before != review_now {
+        match review_now.as_deref() {
+            Some("approved") => {
+                events.push(WatchEvent::Approved);
+                reviewed = true;
+            }
+            Some("changesRequested") => {
+                events.push(WatchEvent::ChangesRequested);
+                reviewed = true;
+            }
+            _ => {}
+        }
+    }
+    let activity = |snapshot: &Value| snapshot.get("activity").and_then(Value::as_u64);
+    if let (Some(before), Some(now)) = (activity(before), activity(now)) {
+        if now > before && !reviewed {
+            events.push(WatchEvent::NewActivity);
+        }
+    }
+    events
+}
+
+/// The message the agent gets for one PR's changes.
+pub(crate) fn watch_message(
+    label: &str,
+    info: &WorkPullRequestInfo,
+    url: Option<&str>,
+    events: &[WatchEvent],
+) -> String {
+    let base = info.base_ref.as_deref().unwrap_or("the base branch");
+    let mut header = format!("{PULL_REQUEST_WATCH_PREFIX} {label}");
+    if let Some(title) = info.title.as_deref() {
+        header.push(' ');
+        header.push_str(title);
+    }
+    let changed = events
+        .iter()
+        .map(|event| event.words(base))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut lines = vec![header];
+    if let Some(url) = url {
+        lines.push(url.to_string());
+    }
+    lines.push(String::new());
+    lines.push(format!("What changed: {changed}."));
+    let advice: Vec<String> = events.iter().filter_map(|event| event.advice(base)).fold(
+        Vec::new(),
+        |mut kept, advice| {
+            if !kept.contains(&advice) {
+                kept.push(advice);
+            }
+            kept
+        },
+    );
+    if advice.is_empty() {
+        lines.push(
+            "Nothing to do unless you were waiting for this; carry on or wrap up.".to_string(),
+        );
+    } else {
+        lines.extend(advice);
+    }
+    lines.join("\n")
+}
+
+/// Compares every watched PR with what it was last seen as and sends its session's agent a
+/// message for what changed. Blocking (the links pass runs on the blocking pool); the sends run on
+/// the server's runtime.
+pub(crate) fn run_pull_request_watch(
+    state: &Arc<AppState>,
+    db: &Connection,
+    projects_by_id: &HashMap<String, &Value>,
+    sessions: &[Value],
+) -> Result<(), DomainStateError> {
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    let mut sends: Vec<(String, String, String)> = Vec::new();
+    for session in sessions {
+        if stored_session_links(session).watched.is_empty() {
+            continue;
+        }
+        let (Some(project_id), Some(session_id)) = (
+            session.get("projectId").and_then(Value::as_str),
+            session.get("sessionId").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let Some(project) = projects_by_id.get(project_id) else {
+            continue;
+        };
+        // Read again right before writing, so a pin, a removal or a Watch switched meanwhile is
+        // kept.
+        let current = repository
+            .get_session(project_id, session_id)?
+            .unwrap_or_else(|| session.clone());
+        let mut stored = stored_session_links(&current);
+        let cwd = effective_session_git_cwd(&current, Some(project));
+        let repo = session_repo(project, &current);
+        let agent_session =
+            crate::session_chat_follower::session_chat_display_agent_for_session(&current)
+                .is_some();
+        let mut changed = false;
+        for key in stored.watched.clone() {
+            let Some(link) = SessionLinkRef::from_key(&key) else {
+                continue;
+            };
+            let Some(info) = pull_request_info(&link, cwd.as_deref()) else {
+                continue;
+            };
+            let now = watch_snapshot(&info);
+            let before = stored.watch_seen.get(&key).cloned();
+            if before.as_ref() == Some(&now) {
+                continue;
+            }
+            stored.watch_seen.insert(key.clone(), now.clone());
+            changed = true;
+            let Some(before) = before else {
+                // Watch was just switched on: this is where the PR stands, nothing changed yet.
+                continue;
+            };
+            let events = watch_events(&before, &now);
+            if events.is_empty() {
+                continue;
+            }
+            if agent_session {
+                let url = info.url.clone().or_else(|| link.github_url());
+                sends.push((
+                    project_id.to_string(),
+                    session_id.to_string(),
+                    watch_message(&link.label(repo.as_deref()), &info, url.as_deref(), &events),
+                ));
+            }
+            if events
+                .iter()
+                .any(|event| matches!(event, WatchEvent::Merged | WatchEvent::Closed))
+            {
+                stored.set_watched(&key, false);
+            }
+        }
+        if changed {
+            write_session_links(db, project_id, session_id, &stored)?;
+            super::schedule_presentation_session_delta(
+                state,
+                db,
+                &repository,
+                project_id,
+                session_id,
+            )?;
+        }
+    }
+    if sends.is_empty() {
+        return Ok(());
+    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return Ok(());
+    };
+    for (project_id, session_id, text) in sends {
+        let state = state.clone();
+        runtime.spawn(async move {
+            if let Err(error) = crate::carry_on_compaction::send_like_coordinator(
+                &state,
+                &project_id,
+                &session_id,
+                &text,
+            )
+            .await
+            {
+                super::session_links_sync::log_session_links_refresh_failure(
+                    &state,
+                    &format!("PR watch could not message {project_id}/{session_id}: {error}"),
+                );
+            }
+        });
+    }
+    Ok(())
+}
+
+/// What a PR is seen as right now, for `/api/watchSessionLink` to record when Watch is switched
+/// on, so the next pass compares against that and not against nothing.
+pub(crate) fn current_watch_snapshot(
+    project: &Value,
+    session: &Value,
+    link: &SessionLinkRef,
+) -> Option<Value> {
+    let cwd = effective_session_git_cwd(session, Some(project));
+    pull_request_info(link, cwd.as_deref()).map(|info| watch_snapshot(&info))
+}

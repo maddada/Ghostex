@@ -206,6 +206,7 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         browser_tab_icon_element(
             profile_id,
+            self.browser_profiles.icon_glyph(profile_id),
             chrome_status,
             runtime_favicon_image,
             runtime_favicon_fetch,

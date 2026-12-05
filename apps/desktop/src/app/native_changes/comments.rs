@@ -113,6 +113,8 @@ pub(crate) fn review_comment(
         scope: match scope {
             ChangesScope::AgainstMain => "the branch's changes",
             ChangesScope::Uncommitted => "the uncommitted changes",
+            ChangesScope::Branch => "the changes against another branch",
+            ChangesScope::Commit => "one commit's changes",
         }
         .to_string(),
         excerpt: range.excerpt.clone(),

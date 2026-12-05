@@ -10,6 +10,9 @@
 //! against HEAD. Untracked files are part of both, as new files, because they are what an agent
 //! most often adds. Renames are not detected (`-M`): a renamed file is a deletion and an addition,
 //! so every hunk the view shows can be reverted on its own path.
+//!
+//! CDXC:Changes 2026-12-03 DECISION:
+//! User (28 Nov chat features page, Q5407 "Diff against a chosen branch or one commit", Build now; confirmed 3 Dec, Q5845 "The Changes view compares against any branch you pick, or shows one commit on its own"). Two more scopes: "branch" diffs the working tree against `merge-base(<picked branch>, HEAD)`, the way Whole branch does against the default branch (untracked files included); "commit" shows one commit against its first parent (a root commit against the empty tree) and never the working tree, so it cannot be reverted from. `changesRefs` lists the branches and this branch's commits to pick from.
 use serde_json::{json, Map, Value};
 
 use super::values::{
@@ -27,24 +30,43 @@ const MAX_UNTRACKED_FILE_BYTES: u64 = 1024 * 1024;
 /// The whole patch the view receives.
 const MAX_PATCH_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum ChangesScope {
     AgainstMain,
     Uncommitted,
+    /// Against `merge-base(<branch>, HEAD)`.
+    Branch(String),
+    /// One commit against its first parent.
+    Commit(String),
+}
+
+/// A branch or commit name a client sent, refused when git could read it as an option.
+fn ref_param(params: &Map<String, Value>, key: &str) -> Result<String, TypedOperationError> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.starts_with('-') && !name.contains(".."))
+        .map(str::to_string)
+        .ok_or_else(|| refuse(&format!("Pass {key}.")))
 }
 
 impl ChangesScope {
-    fn read(params: &Map<String, Value>) -> Self {
-        match params.get("scope").and_then(Value::as_str) {
+    fn read(params: &Map<String, Value>) -> Result<Self, TypedOperationError> {
+        Ok(match params.get("scope").and_then(Value::as_str) {
             Some("uncommitted") => Self::Uncommitted,
+            Some("branch") => Self::Branch(ref_param(params, "compareBranch")?),
+            Some("commit") => Self::Commit(ref_param(params, "commit")?),
             _ => Self::AgainstMain,
-        }
+        })
     }
 
-    fn name(self) -> &'static str {
+    fn name(&self) -> &'static str {
         match self {
             Self::AgainstMain => "main",
             Self::Uncommitted => "uncommitted",
+            Self::Branch(_) => "branch",
+            Self::Commit(_) => "commit",
         }
     }
 }
@@ -53,6 +75,8 @@ impl ChangesScope {
 struct ChangesBase {
     /// A commit (or the empty tree) to pass to `git diff`.
     rev: String,
+    /// The other side when it is a commit rather than the working tree (the "commit" scope).
+    head_rev: Option<String>,
     /// What the toolbar names it: the default branch, or `HEAD`.
     label: String,
     branch: Option<String>,
@@ -87,7 +111,7 @@ async fn git_text(context: &TypedOperationContext, list: &[&str]) -> Option<Stri
 
 async fn resolve_base(
     context: &TypedOperationContext,
-    scope: ChangesScope,
+    scope: &ChangesScope,
 ) -> Result<Option<ChangesBase>, TypedOperationError> {
     if git_text(context, &["rev-parse", "--is-inside-work-tree"])
         .await
@@ -105,14 +129,60 @@ async fn resolve_base(
     .await
     .ok()
     .flatten();
+    if let ChangesScope::Commit(name) = scope {
+        let Some(commit) = git_text(
+            context,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{name}^{{commit}}"),
+            ],
+        )
+        .await
+        else {
+            return Err(refuse(&format!("{name} is not a commit here.")));
+        };
+        let parent = git_text(
+            context,
+            &["rev-parse", "--verify", "--quiet", &format!("{commit}^1")],
+        )
+        .await
+        .unwrap_or_else(|| EMPTY_TREE.to_string());
+        let short = git_text(context, &["rev-parse", "--short", &commit])
+            .await
+            .unwrap_or_else(|| commit.chars().take(7).collect());
+        return Ok(Some(ChangesBase {
+            rev: parent,
+            head_rev: Some(commit),
+            label: short,
+            branch,
+            default_branch: default_branch.map(|branch| branch.name),
+        }));
+    }
     let Some(head) = head else {
         return Ok(Some(ChangesBase {
             rev: EMPTY_TREE.to_string(),
+            head_rev: None,
             label: "HEAD".to_string(),
             branch,
             default_branch: default_branch.map(|branch| branch.name),
         }));
     };
+    if let ChangesScope::Branch(name) = scope {
+        let Some(base) = git_text(context, &["merge-base", name.as_str(), "HEAD"]).await else {
+            return Err(refuse(&format!(
+                "{name} shares no history with this branch, or is not a branch here."
+            )));
+        };
+        return Ok(Some(ChangesBase {
+            rev: base,
+            head_rev: None,
+            label: name.clone(),
+            branch,
+            default_branch: default_branch.map(|branch| branch.name),
+        }));
+    }
     let merge_base = match (&default_branch, scope) {
         (Some(default), ChangesScope::AgainstMain)
             if branch.as_deref() != Some(default.name.as_str()) =>
@@ -127,13 +197,19 @@ async fn resolve_base(
     };
     Ok(Some(ChangesBase {
         rev,
+        head_rev: None,
         label,
         branch,
         default_branch: default_branch.map(|branch| branch.name),
     }))
 }
 
-fn diff_args(base: &str, ignore_whitespace: bool, binary: bool, path: Option<&str>) -> Vec<String> {
+fn diff_args(
+    base: &ChangesBase,
+    ignore_whitespace: bool,
+    binary: bool,
+    path: Option<&str>,
+) -> Vec<String> {
     let mut list = args(&[
         "-c",
         "core.quotePath=false",
@@ -152,7 +228,10 @@ fn diff_args(base: &str, ignore_whitespace: bool, binary: bool, path: Option<&st
     if binary {
         list.push("--binary".to_string());
     }
-    list.push(base.to_string());
+    list.push(base.rev.clone());
+    if let Some(head) = &base.head_rev {
+        list.push(head.clone());
+    }
     list.push("--".to_string());
     if let Some(path) = path {
         list.push(path.to_string());
@@ -210,14 +289,14 @@ pub(crate) async fn changes_diff(
             return crate::multi_repo::changes::multi_repo_diff(params, context, &set).await;
         }
     }
-    let scope = ChangesScope::read(params);
+    let scope = ChangesScope::read(params)?;
     let ignore_whitespace = params.get("ignoreWhitespace").and_then(Value::as_bool) == Some(true);
-    let Some(base) = resolve_base(context, scope).await? else {
+    let Some(base) = resolve_base(context, &scope).await? else {
         return Ok(json!({ "action": "changesDiff", "exitCode": 0, "isRepo": false }));
     };
     let diff = git(
         context,
-        diff_args(&base.rev, ignore_whitespace, false, None),
+        diff_args(&base, ignore_whitespace, false, None),
         true,
     )
     .await?;
@@ -235,7 +314,11 @@ pub(crate) async fn changes_diff(
         true,
     )
     .await?;
-    let (uncommitted, untracked) = parse_status_paths(&status.stdout);
+    let (uncommitted, mut untracked) = parse_status_paths(&status.stdout);
+    // One commit is what it changed then; today's untracked files are not part of it.
+    if base.head_rev.is_some() {
+        untracked.clear();
+    }
     let mut too_large = Vec::new();
     for path in untracked.iter().take(MAX_UNTRACKED_FILES) {
         if patch.len() >= MAX_PATCH_BYTES {
@@ -281,6 +364,7 @@ pub(crate) async fn changes_diff(
         "scope": scope.name(),
         "base": base.rev,
         "baseLabel": base.label,
+        "commit": base.head_rev,
         "branch": base.branch,
         "defaultBranch": base.default_branch,
         "onDefaultBranch": base.branch.is_some() && base.branch == base.default_branch,
@@ -290,6 +374,91 @@ pub(crate) async fn changes_diff(
         "untrackedPaths": untracked,
         "testPaths": test_paths(&patch, &too_large),
         "tooLargePaths": too_large,
+    }))
+}
+
+/// Branches listed by `changesRefs`, most recently committed first.
+const MAX_REF_BRANCHES: usize = 200;
+/// Commits listed by `changesRefs`.
+const MAX_REF_COMMITS: usize = 50;
+
+/// What the Changes compare picker offers: every local and remote branch, most recently committed
+/// first, and this branch's own commits (since it left the default branch; on the default branch
+/// its latest ones), newest first.
+pub(crate) async fn changes_refs(
+    _params: &Map<String, Value>,
+    context: &TypedOperationContext,
+) -> Result<Value, TypedOperationError> {
+    let Some(base) = resolve_base(context, &ChangesScope::AgainstMain).await? else {
+        return Ok(json!({ "action": "changesRefs", "exitCode": 0, "isRepo": false }));
+    };
+    let current = base.branch.clone();
+    let listed = git(
+        context,
+        args(&[
+            "for-each-ref",
+            "--sort=-committerdate",
+            &format!("--count={MAX_REF_BRANCHES}"),
+            "--format=%(refname:short)%09%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ]),
+        false,
+    )
+    .await?;
+    let branches: Vec<Value> = listed
+        .stdout
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        // `origin/HEAD` (and a bare remote name) only points at another branch.
+        .filter(|(_, full)| !full.ends_with("/HEAD"))
+        .filter(|(name, _)| Some(*name) != current.as_deref())
+        .map(|(name, full)| json!({ "name": name, "remote": full.starts_with("refs/remotes/") }))
+        .collect();
+    let range = if base.rev != EMPTY_TREE
+        && git_text(context, &["rev-parse", "--verify", "--quiet", "HEAD"])
+            .await
+            .as_deref()
+            != Some(base.rev.as_str())
+    {
+        format!("{}..HEAD", base.rev)
+    } else {
+        "HEAD".to_string()
+    };
+    let log = git(
+        context,
+        args(&[
+            "log",
+            &format!("-n{MAX_REF_COMMITS}"),
+            "--format=%H%x1f%h%x1f%s%x1f%an%x1f%cI",
+            &range,
+            "--",
+        ]),
+        false,
+    )
+    .await?;
+    let commits: Vec<Value> = log
+        .stdout
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\u{1f}');
+            Some(json!({
+                "sha": parts.next()?,
+                "short": parts.next()?,
+                "subject": parts.next()?,
+                "author": parts.next()?,
+                "date": parts.next()?,
+            }))
+        })
+        .collect();
+    Ok(json!({
+        "action": "changesRefs",
+        "exitCode": 0,
+        "isRepo": true,
+        "branch": current,
+        "defaultBranch": base.default_branch,
+        "branches": branches,
+        "commits": commits,
     }))
 }
 
@@ -336,14 +505,19 @@ pub(crate) async fn changes_revert(
             return crate::multi_repo::changes::multi_repo_revert(params, context, &set).await;
         }
     }
-    let scope = ChangesScope::read(params);
+    let scope = ChangesScope::read(params)?;
+    if matches!(scope, ChangesScope::Commit(_)) {
+        return Err(refuse(
+            "A single commit is shown as it was; switch to Whole branch to revert a change.",
+        ));
+    }
     let ignore_whitespace = params.get("ignoreWhitespace").and_then(Value::as_bool) == Some(true);
     let path = normalize_relative_file_path(params.get("filePath"))?;
     let hunk = params
         .get("hunk")
         .and_then(Value::as_str)
         .filter(|hunk| !hunk.trim().is_empty());
-    let Some(base) = resolve_base(context, scope).await? else {
+    let Some(base) = resolve_base(context, &scope).await? else {
         return Err(refuse("This folder is not a Git repository."));
     };
     let tracked = git(
@@ -384,7 +558,7 @@ pub(crate) async fn changes_revert(
     }
     let file_patch = git(
         context,
-        diff_args(&base.rev, ignore_whitespace, hunk.is_none(), Some(&path)),
+        diff_args(&base, ignore_whitespace, hunk.is_none(), Some(&path)),
         true,
     )
     .await?
