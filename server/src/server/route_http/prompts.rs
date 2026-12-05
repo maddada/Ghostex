@@ -48,6 +48,14 @@ pub(super) async fn route_prompts_http(
             &body_json,
             |repository, db, params, _| {
                 let result = repository.save_stashed_prompt(params)?;
+                // A re-save of the same text (`created: false`) is not a new saved prompt.
+                if result.get("created").and_then(Value::as_bool) == Some(true) {
+                    crate::telemetry::feature_used(
+                        "saved_prompt",
+                        "created",
+                        crate::telemetry::feature_client_for(&caller),
+                    );
+                }
                 if let Some((project_id, session_id)) = result
                     .get("prompt")
                     .and_then(Value::as_object)
@@ -168,8 +176,19 @@ pub(super) async fn route_prompts_http(
             &body_json,
             |repository, _, params, _| repository.read_session_agent_note(params),
         ),
+        // Search by Prompt (desktop) and the phone's Find; `ghostex f` searches in its own process
+        // and reports `prompt_find` `opened` itself (ghostex_cli/launchers.rs).
         "/api/searchAgentPrompts" => {
-            handle_search_agent_prompts_http(&state, endpoint.path, request_id, &body_json)
+            let response =
+                handle_search_agent_prompts_http(&state, endpoint.path, request_id, &body_json);
+            if response.response.status().is_success() {
+                crate::telemetry::feature_used(
+                    "prompt_find",
+                    "searched",
+                    crate::telemetry::feature_client_for(&caller),
+                );
+            }
+            response
         }
         "/api/readAgentPromptText" => {
             handle_read_agent_prompt_text_http(&state, endpoint.path, request_id, &body_json)
@@ -178,7 +197,20 @@ pub(super) async fn route_prompts_http(
             handle_toggle_agent_prompt_favorite_http(&state, endpoint.path, request_id, &body_json)
         }
         "/api/resolveAgentPromptLaunch" => {
-            handle_resolve_agent_prompt_launch_http(&state, endpoint.path, request_id, &body_json)
+            let response = handle_resolve_agent_prompt_launch_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            );
+            if response.response.status().is_success() {
+                crate::telemetry::feature_used(
+                    "prompt_find",
+                    "picked",
+                    crate::telemetry::feature_client_for(&caller),
+                );
+            }
+            response
         }
         _ => {
             return Err(RouteHttpRequest {

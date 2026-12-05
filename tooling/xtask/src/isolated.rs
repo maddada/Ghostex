@@ -147,6 +147,9 @@ pub fn configuration(variant_name: &str) -> Res<Isolated> {
             ),
             ("GHOSTEX_GXSERVER_CLI", gxserver.clone()),
             ("GHOSTEX_GXSERVER_BIN", gxserver),
+            // A second dev copy is not a customer install: it sends no analytics
+            // (CDXC:Telemetry 2026-12-06 in tooling/xtask/src/test_server.rs).
+            ("GHOSTEX_TELEMETRY_DISABLED", "1".into()),
         ],
     })
 }

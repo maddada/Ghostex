@@ -119,6 +119,9 @@ pub(crate) fn handle_publish_visual_page_http(
             }
         }
     }
+    // Here, not in `publish_page`: forward.rs also calls that to copy a thread's page to its
+    // coordinator, which is not another page. Only the `ghostex` CLI calls this route.
+    crate::telemetry::feature_used("live_page", "published", Some("cli"));
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,

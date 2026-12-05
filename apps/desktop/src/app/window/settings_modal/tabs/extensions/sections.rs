@@ -390,6 +390,10 @@ impl ExtensionsTab {
                 let key = settings_key.clone();
                 let value = official_switch_value(&switch_extension, next);
                 store.update(cx, |store, cx| store.update_setting(&key, json!(value), cx));
+                crate::app::helpers::telemetry::record_gpui_built_in_extension_toggled_telemetry(
+                    &switch_extension.id,
+                    next,
+                );
             },
             cx,
         );

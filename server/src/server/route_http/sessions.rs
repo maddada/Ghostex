@@ -170,6 +170,13 @@ pub(super) async fn route_sessions_http(
                     apply_created_session_identity(repository, &created_session, &create_params)?;
                 let is_coordinator =
                     crate::coordinators::register_created_coordinator(db, params, &session)?;
+                if is_coordinator {
+                    crate::telemetry::feature_used(
+                        "coordinator",
+                        "created",
+                        crate::telemetry::feature_client_for(&caller),
+                    );
+                }
                 // Another computer's GBot chat gets the playbook its first message names.
                 crate::gbots::install_gbots_skill_for_visiting_chat(
                     &state.paths,

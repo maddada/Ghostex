@@ -361,6 +361,32 @@ pub const EVENT_RELIABILITY_ERROR: &str = "reliability.error";
 pub const EVENT_SESSION_MODE_STATE: &str = "session_mode.state";
 pub const EVENT_SESSION_MODE_SWITCHED: &str = "session_mode.switched";
 pub const EVENT_SESSION_MODE_DAILY_ROLLUP: &str = "session_mode.daily_rollup";
+pub const EVENT_FEATURE_USED: &str = "feature.used";
+
+/*
+CDXC:Telemetry 2026-12-06 WHY:
+The December 2026 PostHog audit found four of Ghostex's own features had no
+events at all: Live pages (`ghostex show`), Coordinators, Saved prompts and
+prompt-history Find (`ghostex f`, Search by Prompt, the phone's Find). One
+event, `feature.used`, says which feature and what happened, from a closed
+table each, plus which client when gxserver knows it. Nothing about the page,
+prompt, coordinator or search itself (titles, text, queries, paths) is sent.
+*/
+pub const FEATURES: &[&str] = &["coordinator", "live_page", "prompt_find", "saved_prompt"];
+pub const FEATURE_ACTIONS: &[&str] = &[
+    "created",
+    "opened",
+    "picked",
+    "published",
+    "searched",
+    "thread_started",
+    "used",
+];
+pub const FEATURE_CLIENTS: &[&str] = &["cli", "desktop", "mobile", "web"];
+/// The `feature.used` pairs a client may report through `/api/recordClientEvent`
+/// (what gxserver cannot see itself); every other pair is gxserver's own.
+pub const CLIENT_FEATURE_ACTIONS: &[(&str, &str)] =
+    &[("prompt_find", "opened"), ("saved_prompt", "used")];
 
 /// Zero-PII onboarding funnel milestones emitted by desktop onboarding.
 pub const ONBOARDING_STEPS: &[&str] = &[
@@ -476,6 +502,11 @@ pub const CLIENT_PING_EVENTS: &[&str] = &[
     EVENT_ONBOARDING_STEP,
     EVENT_RELIABILITY_ERROR,
     EVENT_SESSION_MODE_SWITCHED,
+    // A built-in extension's switch pressed on the desktop's Extensions page (client_events.rs).
+    EVENT_EXTENSION_ENABLED,
+    EVENT_EXTENSION_DISABLED,
+    // Only the `CLIENT_FEATURE_ACTIONS` pairs.
+    EVENT_FEATURE_USED,
 ];
 
 const MAX_VERSION_LENGTH: usize = 32;
@@ -560,6 +591,7 @@ pub fn is_known_event(event: &str) -> bool {
             | EVENT_SESSION_MODE_STATE
             | EVENT_SESSION_MODE_SWITCHED
             | EVENT_SESSION_MODE_DAILY_ROLLUP
+            | EVENT_FEATURE_USED
     )
 }
 
@@ -769,6 +801,9 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
             Some(PropertySpec::Enum(SESSION_MODE_SWITCH_SOURCES))
         }
         (EVENT_SESSION_MODE_SWITCHED, "client") => Some(PropertySpec::Enum(SESSION_MODE_CLIENTS)),
+        (EVENT_FEATURE_USED, "feature") => Some(PropertySpec::Enum(FEATURES)),
+        (EVENT_FEATURE_USED, "action") => Some(PropertySpec::Enum(FEATURE_ACTIONS)),
+        (EVENT_FEATURE_USED, "client") => Some(PropertySpec::Enum(FEATURE_CLIENTS)),
         (EVENT_SESSION_MODE_DAILY_ROLLUP, "preferred_view") => {
             Some(PropertySpec::Enum(INTERFACE_KINDS))
         }

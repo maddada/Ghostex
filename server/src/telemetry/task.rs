@@ -34,7 +34,7 @@ use tokio::sync::{broadcast, Notify};
 
 use crate::paths::GxserverPaths;
 
-use super::{client, extensions::ExtensionRef, gate, heartbeat, queue, settings_snapshot, state};
+use super::{client, gate, heartbeat, queue, settings_snapshot, state};
 
 pub const DEFAULT_FLUSH_INTERVAL: Duration = Duration::from_secs(30);
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -199,6 +199,7 @@ pub(super) fn flush_telemetry(telemetry: &queue::Telemetry) {
         if let Ok(db) = crate::storage::open_gxserver_database(telemetry.paths()) {
             state::persist_pending_switches(&db);
             state::persist_pending_activity(&db);
+            super::onboarding::persist_pending(&db);
         }
     }
     if telemetry.queue_is_empty() {
@@ -539,18 +540,17 @@ where
     let live_modes = collect_live_modes();
     let switches = state::take_daily_switches(&db);
     super::capture::session_mode_daily_rollup(install_modes, live_modes, switches);
-    let known = super::extensions::known_built_in_extensions();
-    if let Some((previous_known, previous_on)) = state::read_built_in_extensions(&db) {
-        for (id, enabled) in super::extensions::built_in_extension_changes(
-            &previous_known,
-            &previous_on,
-            &known,
-            &snapshot.built_in_extensions_on,
-        ) {
-            super::capture::extension_toggled(ExtensionRef::BuiltIn(id), "built_in", enabled);
-        }
-    }
-    state::write_built_in_extensions(&db, &known, &snapshot.built_in_extensions_on);
+    /*
+    CDXC:Telemetry 2026-12-06 WHY:
+    Built-in extension `extension.enabled` / `extension.disabled` used to come from
+    comparing the settings between two daily snapshots. The settings file stores every
+    default, so a release that changed a default or migrated a key (12.5 to 12.9:
+    148 `cloudBoxes` and 106 `notifications` "disabled") looked exactly like a user
+    flipping the switch. They are now sent only when someone presses the switch on the
+    Extensions page (`/api/recordClientEvent`, client_events.rs); which built-ins are
+    on still rides `heartbeat` / `settings.snapshot`. Do not bring the diff back.
+    */
+    state::clear_built_in_extensions(&db);
     state::write_last_heartbeat_at(
         &db,
         &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),

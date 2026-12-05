@@ -436,6 +436,8 @@ pub fn handle_coordinator_endpoint(
                     ],
                 )
                 .map_err(super::records::sql_error)?;
+                // Only `start-thread` and `agents create` set the flag, so a re-link is not counted.
+                crate::telemetry::feature_used("coordinator", "thread_started", Some("cli"));
             }
             // A thread started for a Live page puts it on the user's Being built list
             // (coming_pages.rs): named by `--page`, or found in its brief. A session linked by

@@ -10849,6 +10849,10 @@ for the full table):
 - Extensions: installs, uninstalls, and switching an extension on or off, named
   only when it is a built-in extension or one from the official Ghostex Store
   (with its version); your own extensions are counted in buckets, never named.
+- Feature use (`feature.used`): that a Live page was published or opened, a
+  coordinator was created or started a thread, a saved prompt was created or
+  used, and that prompt-history Find was opened, searched or a result picked;
+  never the page, prompt, goal or search text.
 - Once per active day (`heartbeat` and `settings.snapshot`), what your setup
   looks like: your computer's operating system and major version (on Linux the
   distribution and numeric version for known distros, the desktop environment,

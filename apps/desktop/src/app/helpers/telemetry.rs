@@ -260,6 +260,40 @@ pub(crate) fn record_gpui_onboarding_step_telemetry(step: &'static str) {
     record_gpui_client_event_on_thread("onboarding.step", serde_json::json!({ "step": step }));
 }
 
+/// One of Ghostex's own features used where gxserver cannot see it (a saved prompt inserted). gxserver
+/// accepts only its `CLIENT_FEATURE_ACTIONS` pairs (server/src/telemetry/taxonomy.rs).
+pub(crate) fn record_gpui_feature_used_telemetry(feature: &'static str, action: &'static str) {
+    record_gpui_client_event_on_thread(
+        "feature.used",
+        serde_json::json!({ "feature": feature, "action": action, "client": "desktop" }),
+    );
+}
+
+/// The user pressed a built-in extension's switch on the Extensions page. The only source of
+/// built-in `extension.enabled` / `extension.disabled` (CDXC:Telemetry 2026-12-06 in
+/// server/src/telemetry/task.rs): gxserver re-checks `id` against the settings catalog.
+pub(crate) fn record_gpui_built_in_extension_toggled_telemetry(id: &str, enabled: bool) {
+    record_gpui_client_event_on_thread(
+        if enabled {
+            "extension.enabled"
+        } else {
+            "extension.disabled"
+        },
+        serde_json::json!({ "extension": id, "kind": "built_in" }),
+    );
+}
+
+/// CDXC:Telemetry 2026-12-06 WHY: the onboarding funnel's `project_opened`: the first project this
+/// app run opened (project activation: Add Project, Recent Projects, Quick Access, the menu bar).
+/// gxserver sends it only once per install and only while first-run onboarding's funnel is open
+/// (server/src/telemetry/onboarding.rs), so this only keeps the app from pinging on every switch.
+pub(crate) fn record_gpui_project_opened_telemetry() {
+    static SENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SENT.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        record_gpui_onboarding_step_telemetry("project_opened");
+    }
+}
+
 /// Zero-PII reliability error category (`server/src/telemetry/taxonomy.rs`
 /// `RELIABILITY_ERROR_CATEGORIES`).
 #[allow(dead_code)]

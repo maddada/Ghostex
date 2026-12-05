@@ -628,6 +628,11 @@ impl Start {
             if let Some(store) = util::env_trimmed("GHOSTEX_OWNER_KEYS_STORE") {
                 launch.env("GHOSTEX_OWNER_KEYS_STORE", store);
             }
+            // A test copy started from a test server's env.sh keeps its analytics opt-out
+            // (CDXC:Telemetry 2026-12-06 in tooling/xtask/src/test_server.rs).
+            if let Some(disabled) = util::env_trimmed("GHOSTEX_TELEMETRY_DISABLED") {
+                launch.env("GHOSTEX_TELEMETRY_DISABLED", disabled);
+            }
         }
         if let Some(config) = &self.isolated {
             launch.envs(config.environment.iter().map(|(k, v)| (*k, v.as_str())));
