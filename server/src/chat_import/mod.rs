@@ -13,8 +13,8 @@
 //! server/src/zmx/provider.rs (such a chat starts no agent until its first message hands it over).
 
 mod claude_desktop;
-mod locations;
 pub(crate) mod continued;
+mod locations;
 mod plan;
 mod read_only;
 mod t3_code;
