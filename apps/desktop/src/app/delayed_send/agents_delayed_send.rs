@@ -202,6 +202,8 @@ impl GhostexGpuiApp {
             )
         };
         let background = cx.background_executor().clone();
+        // The tab's number restarts in every project, so the answer is matched to its session.
+        let session = GpuiWorkspaceTerminalSessionKey::Local(key);
         cx.spawn(async move |this, cx| {
             let result = background
                 .spawn(async move {
@@ -210,8 +212,10 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if result.is_ok() {
-                    this.agents_delayed_send_timers.remove(&session_id);
-                    this.agents_send_when_stopped_watchers.remove(&session_id);
+                    if let Some(session_id) = this.shell_session_if_still(session_id, &session) {
+                        this.agents_delayed_send_timers.remove(&session_id);
+                        this.agents_send_when_stopped_watchers.remove(&session_id);
+                    }
                     this.refresh_sidebar_agents_delayed_sends_if_changed(cx);
                     this.persist_shell_layout_state();
                     this.dispatch_gpui_app_modal_toast(

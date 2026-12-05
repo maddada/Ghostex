@@ -21,6 +21,8 @@ impl GhostexGpuiApp {
             return;
         }
         self.agents_chat_prewarm_scheduled = true;
+        // The candidates are this project's tab numbers, which every other project reuses.
+        let project = self.agents_workspace_project_id.clone();
         cx.spawn(async move |this, cx| {
             for session_id in pending {
                 cx.background_executor()
@@ -28,7 +30,8 @@ impl GhostexGpuiApp {
                     .await;
                 let keep = this
                     .update(cx, |this, cx| {
-                        if this.native_chat_views.len() >= NATIVE_CHAT_WARM_VIEWS_PER_PROJECT
+                        if this.agents_workspace_project_id != project
+                            || this.native_chat_views.len() >= NATIVE_CHAT_WARM_VIEWS_PER_PROJECT
                             || this.native_chat_views_total() >= NATIVE_CHAT_WARM_VIEWS_TOTAL
                         {
                             return false;

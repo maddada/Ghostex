@@ -142,11 +142,20 @@ impl GhostexGpuiApp {
         let trimmed = trimmed.to_string();
         let path = trimmed.clone();
         let background = cx.background_executor().clone();
+        // The chat by computer, project and session: its tab number restarts in every project,
+        // and a project switched to meanwhile must not get this file or become its notes' target.
+        let chat = self.workspace_terminal_key_for_shell_session(session_id);
         cx.spawn_in(window, async move |this, cx| {
             let resolved = background
                 .spawn(async move { resolve_session_chat_file(context, &path) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if chat
+                    .as_ref()
+                    .is_some_and(|chat| this.shell_session_if_still(session_id, chat).is_none())
+                {
+                    return;
+                }
                 this.finish_session_chat_file_open(
                     resolved,
                     trimmed,

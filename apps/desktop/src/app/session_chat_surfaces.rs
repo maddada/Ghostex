@@ -1091,6 +1091,7 @@ impl GhostexGpuiApp {
         if let Some(key) = self.workspace_terminal_key_for_shell_session(session_id) {
             self.account_switch_progress.remove(&key);
             self.forget_session_chat_presentation(&key);
+            self.pending_session_chat_composer_insert.remove(&key);
         }
         self.agents_chat_mode_sessions.remove(&session_id);
         self.agents_chat_notice_admitted_sessions
@@ -1105,8 +1106,6 @@ impl GhostexGpuiApp {
             self.forget_session_chat_presentation(key);
         }
         self.drop_pending_keyboard_handoff_for_session(session_id);
-        self.pending_session_chat_composer_insert
-            .remove(&session_id);
         self.pending_session_chat_typed_keys.remove(&session_id);
         /*
         CDXC:Drafts 2026-08-24:
@@ -1170,7 +1169,6 @@ impl GhostexGpuiApp {
             native_views: std::mem::take(&mut self.native_chat_views),
             composer_ready_sessions: std::mem::take(&mut self.session_chat_composer_ready_sessions),
             composer_empty_reports: std::mem::take(&mut self.session_chat_composer_empty_reports),
-            pending_composer_insert: std::mem::take(&mut self.pending_session_chat_composer_insert),
         }
     }
 
@@ -1184,6 +1182,5 @@ impl GhostexGpuiApp {
         self.native_chat_views = parked.native_views;
         self.session_chat_composer_ready_sessions = parked.composer_ready_sessions;
         self.session_chat_composer_empty_reports = parked.composer_empty_reports;
-        self.pending_session_chat_composer_insert = parked.pending_composer_insert;
     }
 }
