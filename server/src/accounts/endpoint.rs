@@ -1220,6 +1220,8 @@ pub(crate) fn select(
     // The in-place restart starts an automatic continuation only after verifying the new login; starting it here would let the dot reach the CLI that is about to exit.
     if !restarting_in_place {
         super::continuation::start(state, repository, session, source)?;
+        // An in-place restart refreshes the cards once its new login is verified (restart.rs).
+        super::usage_warning::refresh_now(state);
     }
     crate::session_chat_options::session_chat_terminal_notice_publisher(
         state,
