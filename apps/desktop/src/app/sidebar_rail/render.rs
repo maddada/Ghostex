@@ -724,6 +724,8 @@ impl GhostexGpuiApp {
         let selected = appearance.selected;
         let temporary_border = appearance.muted.opacity(0.55);
         let bounds = self.sidebar_rail.item_bounds(&key);
+        // Autopilot's button carries a dot while one of its rows needs the user (host.rs).
+        let dot = key == "autopilot" && self.sidebar_rail_item_state("autopilot", cx).dot;
         let button = div()
             .id(gpui::SharedString::from(format!(
                 "ghostex-gpui-sidebar-rail-{key}"
@@ -761,6 +763,19 @@ impl GhostexGpuiApp {
                     .when(look.temporary, |icon| icon.opacity(0.8))
                     .child(rail_button_artwork(&face, color)),
             )
+            .when(dot, |button| {
+                button.child(
+                    div()
+                        .absolute()
+                        .right(px(4.0))
+                        .bottom(px(4.0))
+                        .size(px(7.0))
+                        .rounded_full()
+                        .bg(gpui::rgb(
+                            crate::app::native_sidebar::status::APPROVAL_COLOR,
+                        )),
+                )
+            })
             .on_click({
                 let key = key.clone();
                 let bounds = bounds.clone();

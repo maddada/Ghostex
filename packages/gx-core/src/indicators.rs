@@ -362,6 +362,7 @@ mod tests {
             machine_id: machine_id.to_string(),
             label: machine_id.to_string(),
             short_name: String::new(),
+            picked_short_name: None,
             state: state.to_string(),
             message: None,
             fed: true,

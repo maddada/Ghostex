@@ -56,6 +56,14 @@ impl GhostexGpuiApp {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
             }
+            // CDXC:Autopilot 2026-12-05 DECISION in gx-core sidebar_view/chief.rs
+            // `split_autopilot_rows`: shown while some computer has an Autopilot row; on while the
+            // sidebar shows only those rows; a dot while one of them needs the user.
+            "autopilot" => {
+                state.available = snapshot.is_some_and(|snapshot| snapshot.autopilot_available);
+                state.showing = snapshot.is_some_and(|snapshot| snapshot.autopilot_mode);
+                state.dot = snapshot.is_some_and(|snapshot| snapshot.autopilot_needs_you);
+            }
             "voiceCall" => {
                 state.available = crate::app::voice_agent::voice_agent_on();
                 state.showing = self.voice_agent.active();
@@ -202,6 +210,7 @@ impl GhostexGpuiApp {
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
+            "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "voiceCall" => self.toggle_voice_agent_conversation(cx),
             "usage" => self.toggle_usage_takeover(cx),
             // The ☰ menu's Settings row and the Settings hotkey open it the same way.

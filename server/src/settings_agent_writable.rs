@@ -58,7 +58,8 @@ const OWNER_DEVICE_ONLY_API_KEYS: &[&str] = &[
 ];
 
 /// The keys of `patch` the API may not change, in the patch's order. "Trust project folders
-/// automatically" may be turned off here but never on (packages/settings-catalog/src/folder_trust.rs).
+/// automatically" may be turned off here but never on (packages/settings-catalog/src/folder_trust.rs),
+/// and so may "Run a status line command" (`CHAT_STATUS_LINE_COMMAND_RUN_SETTING`).
 pub(crate) fn refused_keys(patch: &Map<String, Value>) -> Vec<String> {
     refused_keys_for_caller(patch, false, false)
 }
@@ -90,6 +91,9 @@ pub(crate) fn refused_keys_for_caller(
                     key, value,
                 )
                 || api_write_turns_on_never_stop(key, value, caller_is_paired_phone)
+                || ghostex_settings_catalog::help::api_write_turns_on_status_line_command(
+                    key, value,
+                )
         })
         .map(|(key, _)| key.clone())
         .collect()
@@ -146,6 +150,12 @@ fn refused_words(keys: &[String]) -> String {
         key == TRUST_PROJECT_FOLDERS_SETTING || key == TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING
     }) {
         return TURN_ON_REFUSAL.to_string();
+    }
+    if keys
+        .iter()
+        .any(|key| key == ghostex_settings_catalog::help::CHAT_STATUS_LINE_COMMAND_RUN_SETTING)
+    {
+        return ghostex_settings_catalog::help::STATUS_LINE_COMMAND_TURN_ON_REFUSAL.to_string();
     }
     use ghostex_settings_catalog::never_stop::{
         NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING, TURN_ON_REFUSAL as NEVER_STOP_REFUSAL,

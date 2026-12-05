@@ -182,6 +182,7 @@ mod this_computer_tests {
             machine_id: "remote-loop".to_string(),
             label: "Loopback".to_string(),
             short_name: String::new(),
+            picked_short_name: None,
             state: state.to_string(),
             message: None,
             fed: true,

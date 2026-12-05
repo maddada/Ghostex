@@ -29,7 +29,7 @@ pub(crate) fn run_relay(listen: &str, target: &str) -> Result<(), String> {
         let Ok(client) = incoming else { continue };
         let target = target.to_string();
         thread::spawn(move || {
-            let Ok(upstream) = TcpStream::connect(&target) else {
+            let Ok(upstream) = ghostex_paths::loopback_connect::connect(&target) else {
                 return;
             };
             let (Ok(client_read), Ok(upstream_read)) = (client.try_clone(), upstream.try_clone())

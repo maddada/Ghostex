@@ -63,8 +63,8 @@ pub(crate) struct ProjectContextInput {
     /// Ask Ghostex AI's project (`PresentationProject::is_help_home`): its chats are listed in
     /// Main Hub (`chief.rs` `lift_into_home`) and its own group is never drawn empty.
     pub(crate) is_help_home: bool,
-    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, with
-    /// its New Chat row, and its menu offers only New Chat and Hide (Q5282 A).
+    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, and
+    /// its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
@@ -392,12 +392,17 @@ pub(crate) fn lay_out_group_rows(
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);
-    let section_collapse = ui
+    let mut section_collapse = ui
         .collapse
         .section_collapse
         .get(storage_id)
         .copied()
         .unwrap_or_default();
+    // Autopilot's rows reach the home group only in Autopilot's own list, which draws no heading
+    // to unfold them by (CDXC:Autopilot 2026-12-05 in chief.rs `split_autopilot_rows`).
+    if is_home {
+        section_collapse.autopilot = false;
+    }
     let layout =
         project_session_sections(&sessions, &section_by_session, is_active, section_collapse);
     GroupLayout {

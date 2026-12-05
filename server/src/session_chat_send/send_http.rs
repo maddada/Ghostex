@@ -670,8 +670,9 @@ pub(super) async fn send_session_chat_message_attempt(
         // card too, whoever sent them, and the form stays answered while the card holds them
         // (CDXC:SessionChat 2026-11-26 DECISION in apps/desktop/src/app/native_chat/resource_modal.rs).
         Err(error)
-            if !ghostex_gx_chat_core::transcript::page_answers::answers_page_ids(&text)
-                .is_empty() =>
+            if !crate::visual_pages::is_retried_answer_send(&params)
+                && !ghostex_gx_chat_core::transcript::page_answers::answers_page_ids(&text)
+                    .is_empty() =>
         {
             crate::session_chat_send_wake::queue_failed_composer_send(
                 state,

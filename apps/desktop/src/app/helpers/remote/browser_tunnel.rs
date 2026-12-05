@@ -4,7 +4,7 @@ use crate::app::helpers::*;
 use crate::*;
 use std::{
     io::{BufRead, BufReader, ErrorKind, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     process::{Child, Stdio},
     sync::{
         Arc, Mutex,
@@ -268,9 +268,10 @@ fn gpui_wait_for_remote_browser_forward(
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
-        if let Ok(mut stream) =
-            TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(150))
-        {
+        if let Ok(mut stream) = ghostex_paths::loopback_connect::connect_timeout(
+            &([127, 0, 0, 1], port).into(),
+            Duration::from_millis(150),
+        ) {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
             let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
             let mut reply = [0; 2];

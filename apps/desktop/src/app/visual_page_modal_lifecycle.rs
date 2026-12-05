@@ -3,6 +3,7 @@
 //! SEE-ALSO: apps/desktop/src/app/window/visual_page_modal.rs (the window entity), apps/desktop/src/app/native_docs/published_page.rs (the page in the Files view), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), apps/desktop/src/app/cef_deferred_startup.rs (an open that waits for the web runtime).
 use crate::app::helpers::web_runtime::{web_runtime_available, web_runtime_loading};
 use crate::app::helpers::*;
+use crate::app::native_chat::minimized_pages::PageOwnerChat;
 use crate::app::visual_page_hidden::same_page;
 use crate::app::window::*;
 use crate::web_bridge_types::AppModalHostBridgeEvent;
@@ -97,9 +98,18 @@ impl GhostexGpuiApp {
             });
         match target {
             ChatPageOpenTarget::Popup => {
-                // The chat whose header shows the page's tab while it is hidden.
+                // The chat whose pills bar shows the page's pill while it is hidden, by the ids
+                // gxserver knows it by (CDXC:SessionChat 2026-12-05 in
+                // native_chat/minimized_pages.rs).
                 let mut message = message.clone();
-                message["sourceSessionId"] = session_id.0.to_string().into();
+                if let Some(owner) = self
+                    .native_chat_view_for_shell_session(session_id)
+                    .and_then(|chat| PageOwnerChat::of_chat(&chat.read(cx).config))
+                {
+                    message["ownerMachineId"] = owner.machine_id.into();
+                    message["ownerProjectId"] = owner.project_id.into();
+                    message["ownerSessionId"] = owner.session_id.into();
+                }
                 self.receive_app_modal_host_bridge_event(
                     AppModalHostBridgeEvent::Message(message.to_string()),
                     window,
@@ -262,9 +272,18 @@ impl GhostexGpuiApp {
         }
         // A plain link to a page's address brings no title; the window takes the page's own.
         let title = text("title");
-        let source_session = text("sourceSessionId")
-            .and_then(|id| id.parse::<u64>().ok())
-            .map(TerminalSessionId);
+        let owner_chat = match (
+            text("ownerMachineId"),
+            text("ownerProjectId"),
+            text("ownerSessionId"),
+        ) {
+            (Some(machine_id), Some(project_id), Some(session_id)) => Some(PageOwnerChat {
+                machine_id,
+                project_id,
+                session_id,
+            }),
+            _ => None,
+        };
         let key = next_visual_page_key();
         let remote_project =
             text("remoteMachineId").map(|remote_machine_id| GpuiRemoteProjectReference {
@@ -292,7 +311,7 @@ impl GhostexGpuiApp {
                         palette,
                         host,
                         key,
-                        source_session,
+                        owner_chat,
                         remote,
                         web_runtime_ready,
                         window,
@@ -430,8 +449,10 @@ impl GhostexGpuiApp {
                 });
                 return;
             }
-            VisualPageModalCommand::ReferenceInChat { session, text } => {
-                self.append_to_session_chat_composer(session, &text, cx);
+            VisualPageModalCommand::ReferenceInChat { owner, text } => {
+                if let Some(session) = self.shell_session_for_page_owner(&owner, cx) {
+                    self.append_to_session_chat_composer(session, &text, cx);
+                }
                 return;
             }
             VisualPageModalCommand::OpenInBrowser { url } => {

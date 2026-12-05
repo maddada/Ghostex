@@ -954,6 +954,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/removeSessionLink"
         | "/api/restoreSessionLink"
         | "/api/pinSessionLink"
+        // CDXC:SessionLinks 2026-12-03 WHY: Watch, Merge, Ready, Close, Fix and Resolve are clicks on a link row, which a sidebar or phone showing a remote machine's sessions draws too; they take opaque ids and a link key and act with that machine's own gh login.
+        | "/api/watchSessionLink"
+        | "/api/sessionPullRequestAction"
+        | "/api/sessionPullRequestTask"
         | "/api/refreshSessionLinks"
         | "/api/readSessionLinks"
         /*
@@ -981,7 +985,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         "/api/createGithubIssue" | "/api/dismissWorkNotice" => remote_allowed(path),
         // CDXC:RemoteMachines 2026-11-12 WHY: a computer's icon is a picture name the user picked for it (computer_icon.rs); every client that reaches this computer reads it, and the desktop app and phone of its owner set it from wherever they are, so both answer on either listener.
-        "/api/computerIcon" | "/api/setComputerIcon" => remote_allowed(path),
+        "/api/computerIcon" | "/api/setComputerIcon" | "/api/setComputerShortName" => {
+            remote_allowed(path)
+        }
         "/api/readWorkTracker" | "/api/setWorkTracker" => full_local(path),
         "/api/updateTeamFlow" => full_local(path),
         /*

@@ -89,6 +89,7 @@ function latestRelease() {
 
 async function resolvePlan(platforms) {
   const runtimes = checkoutRuntimes(platforms);
+  /** @type {Record<string, Awaited<ReturnType<typeof fetchServed>>>} */
   const served = {};
   for (const platform of platforms) served[platform] = await fetchServed({ platform, runtime: runtimes[platform] });
   return { plan: planOtaRelease({ platforms, runtimes, served, latestRelease: latestRelease() }), served };

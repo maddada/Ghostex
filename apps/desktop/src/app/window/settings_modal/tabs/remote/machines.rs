@@ -1065,6 +1065,18 @@ pub(super) fn machine_dialog(
     // CDXC:RemoteMachines 2026-11-12: the computer's icon (gx-core computer_icons.rs), which
     // replaced its short name; a saved computer's, since it is kept on that computer.
     if let Some(machine_id) = machine_id.as_deref() {
+        // CDXC:RemoteMachines 2026-12-05: its short name (gx-core computer_short_names.rs), kept
+        // on that computer like its icon.
+        fields.push(field(
+            t,
+            &colors,
+            "Short name",
+            super::computer_icon::computer_short_name_field(tab, t, machine_id, window, cx),
+            Some(
+                "What its Ghostex AI and Autopilot rows say, on every device. Leave it empty to use the name shown greyed.",
+            ),
+            None,
+        ));
         fields.push(field(
             t,
             &colors,

@@ -577,6 +577,7 @@ pub(crate) fn browser_has_ascii_prefix(value: &str, prefix: &str) -> bool {
 
 pub(crate) fn browser_tab_icon_element(
     profile_id: BrowserProfileId,
+    profile_icon: Option<&'static str>,
     chrome_status: BrowserTabChromeStatus,
     runtime_favicon_image: Option<&BrowserFaviconImage>,
     runtime_favicon_fetch: Option<&BrowserFaviconFetchSource>,
@@ -585,8 +586,22 @@ pub(crate) fn browser_tab_icon_element(
     CDXC:Browser 2026-09-21 DECISION:
     User: "please stop putting a bg behind the favicon. I want the default icon if we don't have a favicon to be the default browser icon and then we replace it with the actual site's favicon". The slot is a bare image with no tile, border or tint. Supersedes the 2026-06-22 status dots and coloured "F" marker: loading, failed, unsupported or oversized favicons, restored tabs and address-only tabs all show the globe (or the icon cached for the site) instead. HTTP(S) favicons still load through the favicon-only asset loader with its byte, redirect, format and dimension caps, and nothing about a failed fetch is logged.
 
-    Non-default profiles replace the favicon slot with their stable generated profile number in a circular badge. The badge is tab-owned chrome, so mixed-profile tabs remain visible without adding overlays or another interactive hit region.
+    Non-default profiles replace the favicon slot with their stable generated profile number in a circular badge, or with the icon picked for the profile on Settings > Browser Profiles (CDXC:Browser 2026-12-06 at `BrowserProfileModel`). The badge is tab-owned chrome, so mixed-profile tabs remain visible without adding overlays or another interactive hit region.
     */
+    if let Some(icon) = profile_icon.filter(|_| profile_id.display_number().is_some()) {
+        return div()
+            .flex()
+            .flex_shrink_0()
+            .size(px(BROWSER_TAB_ICON_SIZE))
+            .items_center()
+            .justify_center()
+            .child(titlebar_svg_icon(
+                icon,
+                BROWSER_TAB_ICON_SIZE,
+                chrome_ink().opacity(0.9).into(),
+            ))
+            .into_any_element();
+    }
     if let Some(profile_number) = profile_id.display_number() {
         return div()
             .flex()

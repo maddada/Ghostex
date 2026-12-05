@@ -323,28 +323,80 @@ pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
 }
 
 pub(super) fn remote_rpc(computer: &ConnectedComputer, path: &str, params: Value) -> Option<Value> {
+    remote_rpc_response(computer, path, params, false)
+        .filter(|(status, _)| status.is_success())
+        .and_then(|(_, envelope)| envelope.get("result").cloned())
+}
+
+/// Remote page answers use the same request ID on every POST, including after a tunnel drops.
+pub(crate) async fn deliver_remote_page_answers(
+    server_id: &str,
+    project_id: &str,
+    session_id: &str,
+    message: String,
+    request_id: &str,
+    as_user: bool,
+) -> Result<(), String> {
+    let offline = || "The chat's computer could not be reached.".to_string();
+    let computer = crate::connected_computers::find(server_id).ok_or_else(offline)?;
+    let mut params = json!({
+        "projectId": project_id,
+        "sessionId": session_id,
+        "text": message,
+        "sendRequestId": request_id,
+    });
+    if as_user {
+        params[crate::session_chat_send::sender_mark::RELAYED_USER_SEND] = json!(true);
+    }
+    let response = tokio::task::spawn_blocking(move || {
+        remote_rpc_response(&computer, "/api/sendSessionChatMessage", params, as_user)
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or_else(offline)?;
+    match response.0 {
+        status if status.is_success() && response.1["result"]["notSent"] != true => Ok(()),
+        status if status.as_u16() == 404 => {
+            Err("The original chat could not be found.".to_string())
+        }
+        _ => Err("The chat's computer could not accept your answers.".to_string()),
+    }
+}
+
+fn remote_rpc_response(
+    computer: &ConnectedComputer,
+    path: &str,
+    params: Value,
+    as_user: bool,
+) -> Option<(ureq::http::StatusCode, Value)> {
     // The grant goes only to a listener of this account: once the tunnel drops, its port could be
     // someone else's (ghostex_paths::loopback_owner, as relay.rs and settings_sync do).
     ghostex_paths::loopback_owner::check_url(&computer.base_url).ok()?;
     let body = json!({ "params": params, "protocolVersion": GXSERVER_PROTOCOL_VERSION });
-    let response = crate::http_agent::answering_agent()
+    let mut request = crate::http_agent::answering_agent()
         .post(format!("{}{path}", computer.base_url))
         .header("authorization", format!("Bearer {}", computer.token()))
         .header("content-type", "application/json")
         .header(
             crate::constants::GXSERVER_PROTOCOL_HEADER,
             GXSERVER_PROTOCOL_VERSION.to_string(),
-        )
+        );
+    if as_user {
+        request = request.header(
+            crate::session_chat_send::sender_mark::RELAYED_USER_SEND_HEADER,
+            "1",
+        );
+    }
+    let response = request
         .config()
         .timeout_global(Some(REMOTE_READ_TIMEOUT))
+        .http_status_as_error(false)
         .build()
         .send(body.to_string())
         .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let envelope: Value = crate::http_agent::read_json(response).ok()?;
-    envelope.get("result").cloned()
+    let status = response.status();
+    Some((status, crate::http_agent::read_json(response).ok()?))
 }
 
 fn now_ms() -> i64 {

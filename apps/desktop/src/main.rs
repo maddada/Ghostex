@@ -269,6 +269,13 @@ fn main() {
     if session_link_handoff::hand_off_to_running_app(&launch_links) {
         return;
     }
+    // The Linux app is X11-only for v1 (CEF child-window embedding requires
+    // an X11 host window). Probe the X server and steer backend selection
+    // before go_back::note_launch() or background threads start, so an
+    // unreachable DISPLAY exits cleanly without counting as a crash or racing
+    // on process environment mutation (GitHub #1246, #1262).
+    #[cfg(target_os = "linux")]
+    force_gpui_x11_backend_for_windowed_cef();
     // This launch, for going back after an update that keeps crashing (go_back/mod.rs): the
     // message shows before any window when it is due.
     let go_back_offer = go_back::note_launch();
@@ -305,11 +312,6 @@ fn main() {
             app::helpers::web_runtime::WebRuntimeState::Installed,
         );
     }
-    // The Linux app is X11-only for v1 (CEF child-window embedding requires
-    // an X11 host window), so backend selection must happen before framework
-    // initialization or background work can read the environment.
-    #[cfg(target_os = "linux")]
-    force_gpui_x11_backend_for_windowed_cef();
     // Omarchy's Super+C / Super+V reach Ghostex as Ctrl+Insert / Shift+Insert, its dialogs float
     // undecorated, and glass follows Hyprland's blur (linux_hyprland.rs).
     #[cfg(target_os = "linux")]
@@ -355,6 +357,7 @@ fn main() {
     // (the same file), so unpinning it afterwards sticks.
     shared_settings::sidebar_rail_bell::migrate_sidebar_rail_settings_once();
     shared_settings::sidebar_rail_bell::migrate_sidebar_rail_usage_once();
+    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_autopilot_once();
     // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
     // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.
     shared_settings::dark_look_default::keep_old_dark_look_once();
@@ -424,6 +427,8 @@ fn main() {
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);
         crate::app::helpers::install_tooltip_backdrop(cx);
+        // A tooltip with no room beside a web page covers it (element/page_cover.rs).
+        crate::app::element::page_cover::install_tooltip_cover(cx);
         // Every text field's right-click menu is Ghostex's own (window/text_field_menu.rs).
         crate::app::window::text_field_menu::install(cx);
         crate::app::native_docs::grammars::register();
@@ -645,6 +650,64 @@ pub(crate) fn restore_wayland_display_for_process_command(command: &mut std::pro
 }
 
 #[cfg(target_os = "linux")]
+fn linux_wayland_socket_reachable(wayland_display: &str) -> bool {
+    let socket_path = if wayland_display.starts_with('/') {
+        PathBuf::from(wayland_display)
+    } else {
+        let Some(runtime_dir) = env::var_os("XDG_RUNTIME_DIR").filter(|value| !value.is_empty())
+        else {
+            return false;
+        };
+        PathBuf::from(runtime_dir).join(wayland_display)
+    };
+    std::os::unix::net::UnixStream::connect(&socket_path).is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn exit_without_linux_display(
+    reason: &str,
+    display: Option<&str>,
+    wayland_display: Option<&str>,
+    connect_error: Option<&str>,
+) -> ! {
+    let wayland_reachable = wayland_display.is_some_and(linux_wayland_socket_reachable);
+    match (display, connect_error, wayland_reachable) {
+        (Some(display), Some(error), true) => {
+            eprintln!(
+                "Ghostex could not connect to the X11 display {display:?} ({error}). On Linux, Ghostex currently requires X11 or XWayland for its embedded views. Check that XWayland is enabled and running, or check your DISPLAY setting."
+            );
+        }
+        (Some(display), Some(error), false) => {
+            eprintln!(
+                "Ghostex could not connect to the X11 display {display:?} ({error}). Start Ghostex from a graphical session with an X11 or XWayland display running."
+            );
+        }
+        (None, _, true) => {
+            eprintln!(
+                "Ghostex could not open because DISPLAY is not set. On Linux, Ghostex currently requires X11 or XWayland for its embedded views. Enable XWayland or set DISPLAY before starting Ghostex."
+            );
+        }
+        _ => {
+            eprintln!(
+                "Ghostex could not open because no display server is available (DISPLAY is not set). Start Ghostex from a graphical session with an X11 or XWayland display running."
+            );
+        }
+    }
+    support_logs::append_always(
+        support_logs::GpuiSupportLog::HostLifecycle,
+        "gpui.host.displayUnavailable",
+        serde_json::json!({
+            "reason": reason,
+            "display": display.unwrap_or(""),
+            "hasWaylandDisplay": wayland_display.is_some(),
+            "waylandReachable": wayland_reachable,
+            "error": connect_error.unwrap_or(""),
+        }),
+    );
+    std::process::exit(1);
+}
+
+#[cfg(target_os = "linux")]
 fn force_gpui_x11_backend_for_windowed_cef() {
     /*
     CDXC:PlatformSupport 2026-07-04:
@@ -655,32 +718,53 @@ fn force_gpui_x11_backend_for_windowed_cef() {
     (LinuxPlatform/X11Client are crate-private); its selection input is
     guess_compositor()'s WAYLAND_DISPLAY/DISPLAY environment probe, the same
     mechanism Zed documents as `WAYLAND_DISPLAY='' zed`. Removing the
-    variable here — as the first statement of main(), before any thread can
-    read the environment — is therefore the intended API, not a workaround.
+    variable here — before any thread can read the environment — is therefore
+    the intended API, not a workaround.
     Chromium's Ozone side of the same constraint lives in
     cef/linux_x11.rs (`--ozone-platform=x11`). Accepted v1 trade-offs,
     revisited when browser OSR unlocks native Wayland (plan Phase 4):
     fractional-scaling sharpness and weaker IME under XWayland.
+
+    CDXC:PlatformSupport 2026-12-06 WHY:
+    Checking only that DISPLAY is non-empty let a stale or unreachable DISPLAY
+    (such as `:0` after XWayland closed, GitHub #1246 and #1262) pass through
+    into GPUI, where LinuxPlatform::connect_initially panicked on the main
+    thread at platform.rs:381 and recorded a crash report. Connecting via
+    x11rb here verifies the X server answers before go_back::note_launch() or
+    GPUI starts, exiting with a plain message on stderr and an entry in
+    gpui-host-lifecycle.log when no X11 display answers.
     */
     let inherited = env::var("WAYLAND_DISPLAY")
         .ok()
         .filter(|value| !value.is_empty());
     let _ = LINUX_INHERITED_WAYLAND_DISPLAY.set(inherited);
+    let inherited_wayland = linux_inherited_wayland_display();
 
-    let has_x11_display = env::var("DISPLAY").is_ok_and(|value| !value.is_empty());
-    if !has_x11_display {
-        // Without X11/XWayland the app cannot run at all in v1; failing
-        // loudly here beats gpui silently picking its headless client after
-        // WAYLAND_DISPLAY disappears.
-        eprintln!("ghostex-gpui requires an X11 display (Xorg or XWayland): DISPLAY is not set");
-        std::process::exit(1);
-    }
+    let display = env::var("DISPLAY")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let Some(display) = display else {
+        exit_without_linux_display("missingDisplay", None, inherited_wayland, None);
+    };
 
-    // SAFETY: called before GPUI starts background threads or framework-owned
-    // environment readers, so no concurrent environment access is possible.
+    let (connection, screen_index) = match x11rb::connect(None) {
+        Ok(connection) => connection,
+        Err(error) => {
+            let error = error.to_string();
+            exit_without_linux_display(
+                "x11ConnectFailed",
+                Some(&display),
+                inherited_wayland,
+                Some(&error),
+            );
+        }
+    };
+
+    // SAFETY: called before GPUI or any other background thread starts, so no
+    // concurrent environment access is possible.
     unsafe { env::remove_var("WAYLAND_DISPLAY") };
 
-    linux_x11_scale::pin_gpui_x11_scale_factor();
+    linux_x11_scale::pin_gpui_x11_scale_factor(&connection, screen_index);
 }
 
 /// The X11 class (`WM_CLASS`) of every Ghostex window on Linux. Every window passes it as

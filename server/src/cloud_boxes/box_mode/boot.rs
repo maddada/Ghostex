@@ -128,7 +128,7 @@ fn running_endpoint(gxserver: &Path) -> Option<Value> {
                 .and_then(Value::as_u64)
                 .and_then(|port| u16::try_from(port).ok())
                 .is_some_and(|port| {
-                    std::net::TcpStream::connect_timeout(
+                    ghostex_paths::loopback_connect::connect_timeout(
                         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
                         Duration::from_secs(2),
                     )
@@ -171,7 +171,7 @@ fn start_gxserver(bin: &Path, identity_reset: bool) -> Result<Value, String> {
 /// Starts `ghostex box relay` in the background unless something already listens on its port.
 fn start_relay(bin: &Path, gxserver_port: u16) -> Result<(), String> {
     let port = ghostex_gx_cloud::local::RELAY_PORT;
-    if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+    if ghostex_paths::loopback_connect::connect(("127.0.0.1", port)).is_ok() {
         return Ok(());
     }
     let mut command = Command::new(bin.join("ghostex"));
@@ -196,7 +196,7 @@ fn start_relay(bin: &Path, gxserver_port: u16) -> Result<(), String> {
         .spawn()
         .map_err(|error| format!("Can't start the relay: {error}"))?;
     let started = Instant::now();
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+    while ghostex_paths::loopback_connect::connect(("127.0.0.1", port)).is_err() {
         if started.elapsed() > Duration::from_secs(10) {
             return Err("The relay did not start.".to_string());
         }

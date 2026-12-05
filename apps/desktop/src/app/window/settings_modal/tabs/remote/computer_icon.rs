@@ -7,9 +7,11 @@ use super::RemoteTab;
 use super::style::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, svg,
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, px, svg,
 };
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -23,6 +25,16 @@ pub(crate) struct ComputerIcons {
     defaults: HashMap<String, String>,
     /// The saved computers connected now, whose icon can be changed from here.
     connected: HashSet<String>,
+    /// The short name picked for each computer, by machine id; `None` when it reads the default
+    /// (CDXC:RemoteMachines 2026-12-05 in gx-core computer_short_names.rs).
+    short_names: HashMap<String, Option<String>>,
+    /// The short name each computer reads unpicked, by machine id.
+    default_short_names: HashMap<String, String>,
+    /// Each computer's short name field, made the first time it is drawn.
+    short_name_inputs: HashMap<String, Entity<InputState>>,
+    /// The placeholder each field was last given (its computer's default short name).
+    short_name_placeholders: HashMap<String, String>,
+    subscriptions: Vec<Subscription>,
 }
 
 impl ComputerIcons {
@@ -72,6 +84,31 @@ impl RemoteTab {
                 .entry(ghostex_gx_core::LOCAL_MACHINE_ID.to_string())
                 .or_insert_with(|| local.to_string());
         }
+        let text_map = |key: &str| -> HashMap<String, String> {
+            message
+                .get(key)
+                .and_then(Value::as_object)
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(|(id, name)| Some((id.clone(), name.as_str()?.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        if message.get("shortNames").is_some() {
+            icons.short_names = message
+                .get("shortNames")
+                .and_then(Value::as_object)
+                .map(|names| {
+                    names
+                        .iter()
+                        .map(|(id, name)| (id.clone(), name.as_str().map(str::to_string)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            icons.default_short_names = text_map("defaultShortNames");
+        }
         icons.connected = message
             .get("connected")
             .and_then(Value::as_array)
@@ -104,6 +141,135 @@ impl RemoteTab {
         );
         cx.notify();
     }
+}
+
+impl RemoteTab {
+    /// Sends the short name typed for that computer, when it differs from the one picked there.
+    fn commit_computer_short_name(&mut self, machine_id: &str, cx: &mut Context<Self>) {
+        let Some(input) = self.computer_icons.short_name_inputs.get(machine_id) else {
+            return;
+        };
+        let typed = ghostex_gx_core::computer_short_names::clean_computer_short_name(
+            input.read(cx).value().as_ref(),
+        );
+        let picked = self
+            .computer_icons
+            .short_names
+            .get(machine_id)
+            .cloned()
+            .flatten()
+            .unwrap_or_default();
+        if typed == picked {
+            return;
+        }
+        self.computer_icons.short_names.insert(
+            machine_id.to_string(),
+            (!typed.is_empty()).then(|| typed.clone()),
+        );
+        self.post(
+            json!({
+                "type": "computerIcon",
+                "op": "setShortName",
+                "machineId": machine_id,
+                "shortName": typed,
+            }),
+            cx,
+        );
+        cx.notify();
+    }
+}
+
+/// The short name field for `machine_id` (`local` for this computer): the name its Ghostex AI and
+/// Autopilot rows read, saved on that computer when the field is left or Enter is pressed. Empty,
+/// it reads the default, which the field shows greyed. A saved computer that is not connected
+/// shows it faded with a line saying why.
+pub(super) fn computer_short_name_field(
+    tab: &mut RemoteTab,
+    t: &RemoteTokens,
+    machine_id: &str,
+    window: &mut Window,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let local = machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
+    let enabled = local || tab.computer_icons.connected.contains(machine_id);
+    let picked = tab
+        .computer_icons
+        .short_names
+        .get(machine_id)
+        .cloned()
+        .flatten()
+        .unwrap_or_default();
+    let placeholder = tab
+        .computer_icons
+        .default_short_names
+        .get(machine_id)
+        .cloned()
+        .unwrap_or_default();
+    let input = match tab
+        .computer_icons
+        .short_name_inputs
+        .get(machine_id)
+        .cloned()
+    {
+        Some(input) => {
+            let focused = {
+                use gpui::Focusable as _;
+                input.read(cx).focus_handle(cx).is_focused(window)
+            };
+            if !focused && input.read(cx).value().as_ref() != picked {
+                input.update(cx, |input, cx| input.set_value(picked.clone(), window, cx));
+            }
+            if tab.computer_icons.short_name_placeholders.get(machine_id) != Some(&placeholder) {
+                tab.computer_icons
+                    .short_name_placeholders
+                    .insert(machine_id.to_string(), placeholder.clone());
+                input.update(cx, |input, cx| {
+                    input.set_placeholder(placeholder.clone(), window, cx)
+                });
+            }
+            input
+        }
+        None => {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder.clone())
+                    .default_value(picked.clone())
+            });
+            let machine = machine_id.to_string();
+            let subscription = cx.subscribe_in(
+                &input,
+                window,
+                move |tab: &mut RemoteTab, _input, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        tab.commit_computer_short_name(&machine, cx);
+                    }
+                },
+            );
+            tab.computer_icons.subscriptions.push(subscription);
+            tab.computer_icons
+                .short_name_placeholders
+                .insert(machine_id.to_string(), placeholder.clone());
+            tab.computer_icons
+                .short_name_inputs
+                .insert(machine_id.to_string(), input.clone());
+            input
+        }
+    };
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(6.0))
+        .child(remote_input(
+            &t.p, &input, 32.0, 10.0, None, false, !enabled, window, cx,
+        ))
+        .when(!enabled, |field| {
+            field.child(detail(
+                t,
+                "Connect to this computer to change its short name.",
+                true,
+            ))
+        })
+        .into_any_element()
 }
 
 /// The drawing a computer wears unpicked until the app says its system.

@@ -21,6 +21,7 @@ use futures::FutureExt as _;
 
 use crate::app::helpers::web_runtime::{WebRuntimeState, web_runtime_state};
 use crate::app::helpers::*;
+use crate::app::native_chat::minimized_pages::PageOwnerChat;
 use crate::app::visual_page_thumbnails::{
     CAPTURE_VIEWPORT, CAPTURING, capture_and_store_themed_pictures, read_picture_state,
     served_page_id,
@@ -45,8 +46,10 @@ pub(crate) struct UnopenedPage {
     pub(crate) page_id: String,
     /// The page's address as this computer reaches it.
     pub(crate) url: String,
-    /// The chat the card is drawn in (`None` for a stale page queued from the floating page window).
-    pub(crate) session_id: Option<TerminalSessionId>,
+    /// The chat the card is drawn in (`None` for a stale page queued from the floating page window),
+    /// by its computer, project and session: a chat's number restarts in every project, so the
+    /// queue could otherwise outlive a project switch and start for another project's chat.
+    pub(crate) owner: Option<PageOwnerChat>,
     pub(crate) remote: Option<GpuiRemoteGxserverRequestTarget>,
     /// True when the user opened a stale/answered/refreshed page, so capture proceeds without
     /// requiring `backgroundPicture` or checking whether its chat is currently on screen.
@@ -227,11 +230,17 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        let Some(owner) = self
+            .native_chat_view_for_shell_session(session_id)
+            .and_then(|view| PageOwnerChat::of_chat(&view.read(cx).config))
+        else {
+            return;
+        };
         let offered = QUEUE.with(|queue| {
             queue.borrow_mut().offer(UnopenedPage {
                 page_id: page_id.to_ascii_lowercase(),
                 url,
-                session_id: Some(session_id),
+                owner: Some(owner),
                 remote,
                 force_stale: false,
             })
@@ -262,7 +271,7 @@ impl GhostexGpuiApp {
             queue.offer(UnopenedPage {
                 page_id,
                 url: url.to_string(),
-                session_id: None,
+                owner: None,
                 remote,
                 force_stale: true,
             })
@@ -272,11 +281,19 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The chat `session_id` is on screen: an Agents pane shows it as a chat, or the side panel shows
-    /// it.
-    fn session_chat_on_screen(&self, session_id: TerminalSessionId) -> bool {
-        self.agents_terminal_chat_is_visible(session_id)
-            || self.side_panel_chat_on_screen_shell_session() == Some(session_id)
+    /// The chat `owner` is on screen: an Agents pane of the current project shows it as a chat, or
+    /// the side panel shows it.
+    fn page_owner_chat_on_screen(&self, owner: &PageOwnerChat, cx: &gpui::App) -> bool {
+        self.native_chat_views
+            .values()
+            .chain(self.side_panel_chat_views())
+            .map(|view| &view.read(cx).config)
+            .filter(|config| PageOwnerChat::of_chat(config).as_ref() == Some(owner))
+            .any(|config| {
+                let session_id = config.shell_session_id;
+                self.agents_terminal_chat_is_visible(session_id)
+                    || self.side_panel_chat_on_screen_shell_session() == Some(session_id)
+            })
     }
 
     fn picture_next_unopened_page(&mut self, cx: &mut gpui::Context<Self>) {
@@ -295,8 +312,9 @@ impl GhostexGpuiApp {
             queue.borrow_mut().start_next(|page| {
                 page.force_stale
                     || page
-                        .session_id
-                        .is_some_and(|session_id| self.session_chat_on_screen(session_id))
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| self.page_owner_chat_on_screen(owner, cx))
             })
         });
         let Some(page) = next else {
@@ -466,7 +484,11 @@ mod tests {
         UnopenedPage {
             page_id: id.to_string(),
             url: format!("http://127.0.0.1:1/visual/{id}"),
-            session_id: Some(TerminalSessionId(session)),
+            owner: Some(PageOwnerChat {
+                machine_id: "local".to_string(),
+                project_id: "project".to_string(),
+                session_id: session.to_string(),
+            }),
             remote: None,
             force_stale: false,
         }
@@ -531,7 +553,11 @@ mod tests {
         let mut queue = UnopenedPageQueue::default();
         queue.offer(page("hidden", 1));
         queue.offer(page("shown", 2));
-        let on_screen = |p: &UnopenedPage| p.session_id == Some(TerminalSessionId(2));
+        let on_screen = |p: &UnopenedPage| {
+            p.owner
+                .as_ref()
+                .is_some_and(|owner| owner.session_id == "2")
+        };
         assert_eq!(
             queue.start_next(on_screen).map(|p| p.page_id),
             Some("shown".into())

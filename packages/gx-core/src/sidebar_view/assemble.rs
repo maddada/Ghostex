@@ -41,6 +41,8 @@ pub(crate) struct AssembleInput<'a> {
     pub(crate) joined_spaces: BTreeMap<String, (String, String)>,
     /// The section's machine shows Spaces (`machine_spaces::spaces_enabled_on`).
     pub(crate) spaces_enabled: bool,
+    /// Autopilot's rows and mode (`chief.rs` `split_autopilot_rows`).
+    pub(crate) autopilot: super::chief::AutopilotSplit,
     pub(crate) collections: CollectionsState,
     /// THIS COMPUTER's first snapshot has arrived, which is what `ready` and the loading and error
     /// branches of the empty state are about on every tab.
@@ -158,6 +160,9 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         )
     };
     let bots_mode = effective_sidebar_mode(input.settings, input.ui) == SidebarMode::Bots;
+    // Autopilot's list: only the Ghostex AI entry, which holds nothing but Autopilot's rows then
+    // (`chief.rs` `split_autopilot_rows`).
+    let autopilot_mode = input.autopilot.mode;
     let is_bot_group = |group_id: &str| bot_groups.contains(group_id);
     let is_gbot_group = |group_id: &str| gbot_groups.contains(&group_id);
     let is_autopilot_group = |group_id: &str| {
@@ -360,7 +365,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
                 }
             }
             // The Hermes button is the selected slot while Bots is showing.
-            row.selected = !bots_mode && selection.space_id() == row.id;
+            row.selected = !bots_mode && !autopilot_mode && selection.space_id() == row.id;
             row.contains_active_session = active_space_id.as_deref() == Some(row.id.as_str());
             // CDXC:Spaces 2026-10-21 DECISION:
             // User: "if a space is active please don't show the dots under it's space button". The Space being shown has its sessions on screen, so only the other Spaces carry status counts.
@@ -378,7 +383,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
 
     // CDXC:Sidebar 2026-10-31 DECISION:
     // User (Q851, issue #359, "show all row"): `sidebarHideProjectsWithoutSessions` leaves out a project with no open session of any kind (working, idle, asleep, parked or snoozed, its session groups' included), with a Show all projects row at the end of the list that turns the full list back on until it is clicked again. The project open now always stays. Tag filters don't count here: a project they empty is the filter's business.
-    let hiding_on = input.settings.hide_projects_without_sessions && !bots_mode;
+    let hiding_on = input.settings.hide_projects_without_sessions && !bots_mode && !autopilot_mode;
     let projects_with_sessions: BTreeSet<String> = if hiding_on {
         input
             .plans
@@ -405,6 +410,18 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         let Some(build) = input.builds.get(&plan.group_id) else {
             continue;
         };
+        if autopilot_mode {
+            if home_groups.contains(plan.group_id.as_str()) && !build.tag_filtered_out {
+                groups.push(GroupView {
+                    core: build.core.clone(),
+                    collection_color: None,
+                    collection_id: None,
+                    space_project: None,
+                    holds_active_session_group: false,
+                });
+            }
+            continue;
+        }
         // A GBot follows Main Hub wherever it is drawn: no Space, Bots mode or hiding of projects
         // without sessions applies to it (gbots.rs).
         if is_gbot_group(&plan.group_id) {
@@ -443,7 +460,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             continue;
         }
         // The home group is Main Hub's row: it stays with no loose sessions. So does No project,
-        // which always shows with its New Chat row (Q5283 A, server/src/no_project/project.rs).
+        // which always shows (server/src/no_project/project.rs).
         if hiding_on
             && plan.project.is_some()
             && !home_groups.contains(plan.group_id.as_str())
@@ -512,13 +529,18 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             id: group_id.clone(),
         });
     }
-    let gbots = gbots_section(
-        &home_ids,
-        &rendered_ids,
-        &gbot_groups,
-        &gbot_looks,
-        input.ui,
-    );
+    // Autopilot's list draws no GBots heading under its rows.
+    let gbots = if autopilot_mode {
+        Vec::new()
+    } else {
+        gbots_section(
+            &home_ids,
+            &rendered_ids,
+            &gbot_groups,
+            &gbot_looks,
+            input.ui,
+        )
+    };
     for section in gbots.iter().filter(|section| {
         !section.collapsed
             && !input
@@ -548,6 +570,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
     // Space's own project order inside it (a stable sort keeps the list's order, and a session
     // group stays right after its project). No collection folds it.
     let active_view = !bots_mode
+        && !autopilot_mode
         && selection
             .as_ref()
             .is_some_and(SpaceSelection::is_active_projects);
@@ -568,7 +591,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         };
         rendered_ids.sort_by_cached_key(rank);
     }
-    let collection_items = if bots_mode || active_view {
+    let collection_items = if bots_mode || autopilot_mode || active_view {
         rendered_ids
             .iter()
             .map(|group_id| CollectionItem::Project {
@@ -733,6 +756,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             input.ui.selected_machine_id,
             match &selection {
                 _ if bots_mode => "bots",
+                _ if autopilot_mode => "autopilot",
                 Some(selection) => selection.space_id(),
                 None => "all",
             }
@@ -743,6 +767,9 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         active_projects_until_ms: active_until_ms,
         bots_enabled: input.settings.bots_enabled,
         bots_mode,
+        autopilot_available: input.autopilot.available,
+        autopilot_mode,
+        autopilot_counts: input.autopilot.counts,
         // Bot automations is Hermes' cron feed.
         automations_row: bots_mode && input.settings.bot_automations_enabled,
         automations_today: bot_runs_today,

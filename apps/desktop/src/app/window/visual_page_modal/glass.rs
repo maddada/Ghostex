@@ -399,6 +399,7 @@ static PAGE_WINDOWS_OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 
 /// How long a picture read off the screen is used before it is read again while a page window
 /// stays open: a wallpaper app may change its picture without a new name.
+#[cfg(target_os = "macos")]
 const CAPTURE_KEPT_FOR: Duration = Duration::from_secs(30);
 
 /// The desktop of the display at `display` as it is on screen, cut to the display's shape and
@@ -497,6 +498,7 @@ fn wallspace_poster(_desktop: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// The wallpaper's key in the name of Wallspace's still `desktop`, `StaticWallpaper/<key>_static.*`.
 /// Only digits, letters, `-` and `_`, since it names a file.
+#[cfg(any(target_os = "macos", test))]
 fn wallspace_key(desktop: &std::path::Path) -> Option<String> {
     let folder = desktop.parent()?.file_name()?.to_str()?;
     if folder != "StaticWallpaper" {

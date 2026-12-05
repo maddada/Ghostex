@@ -99,7 +99,7 @@ pub(crate) fn connect(
         .ok_or_else(|| "the daemon address resolved to nothing".to_string())?;
     ghostex_paths::loopback_owner::check_host_port(&endpoint.host, endpoint.port)
         .map_err(|error| error.to_string())?;
-    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
+    let stream = ghostex_paths::loopback_connect::connect_timeout(&address, CONNECT_TIMEOUT)
         .map_err(|error| format!("could not reach the daemon: {error}"))?;
     let configure = |result: std::io::Result<()>| {
         result.map_err(|error| format!("could not configure the event socket: {error}"))

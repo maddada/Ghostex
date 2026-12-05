@@ -515,7 +515,7 @@ pub fn dismiss_stopped_threads(repository: &DomainRepository<'_>, coordinator: &
 
 /// The card's Carry on: each held thread loses its hold, is compacted first when its checkbox is
 /// ticked, and is told to carry on (which wakes it). Not now dismisses.
-pub async fn answer_stopped_threads(
+pub(crate) async fn answer_stopped_threads(
     state: &crate::server::AppState,
     params: &Map<String, Value>,
     carry_on: bool,

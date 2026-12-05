@@ -298,7 +298,10 @@ fn port_held_message(port: u16, holder: Option<&PortHolder>) -> String {
             PortUse::Listening => format!(
                 "Port {port} is already in use by {who}, which is not Ghostex's server. Quit that program, then start Ghostex again."
             ),
-            PortUse::SelfConnected | PortUse::Connection => format!(
+            PortUse::SelfConnected => format!(
+                "Port {port} is already in use by {who}, which self-connected on this port while gxserver was not running (both ends of its socket are on port {port}). Quit or restart that program, then start Ghostex again."
+            ),
+            PortUse::Connection => format!(
                 "Port {port} is already in use by {who}, which holds it for a connection of its own without listening there. Quit that program, then start Ghostex again."
             ),
         };
@@ -310,12 +313,26 @@ fn port_held_message(port: u16, holder: Option<&PortHolder>) -> String {
         .iter()
         .find(|socket| socket.inode != 0 && socket.uid != euid)
     {
+        if other.port_use == PortUse::SelfConnected {
+            return format!(
+                "Port {port} is already in use by a self-connected socket of another account (user id {}). `sudo ss -tanp 'sport = :{port}'` names it. Stop that program, then start Ghostex again.",
+                other.uid
+            );
+        }
         return format!(
             "Port {port} is already in use by a program of another account (user id {}). `sudo ss -tanp 'sport = :{port}'` names it. Stop it, then start Ghostex again.",
             other.uid
         );
     }
     if only_closing_connections_hold(port) {
+        if sockets
+            .iter()
+            .any(|socket| socket.port_use == PortUse::SelfConnected)
+        {
+            return format!(
+                "Port {port} is already in use by a closing self-connected socket from while gxserver was not running. Start Ghostex again in a minute."
+            );
+        }
         return format!(
             "Port {port} is already in use by a connection that is still closing. Start Ghostex again in a minute."
         );
@@ -465,9 +482,14 @@ pub(super) async fn bind_taking_over_holder(
                 "localPortHeld",
                 started,
                 Some(message.clone()),
-                holder
-                    .map(|holder| holder.details())
-                    .unwrap_or_else(|| json!({ "port": port })),
+                holder.map(|holder| holder.details()).unwrap_or_else(|| {
+                    json!({
+                        "port": port,
+                        "selfConnected": sockets_holding(port)
+                            .iter()
+                            .any(|socket| socket.port_use == PortUse::SelfConnected),
+                    })
+                }),
             );
             return Err(anyhow::anyhow!(message));
         }

@@ -57,6 +57,9 @@ impl GhostexGpuiApp {
         self.agents_terminal_action_bar_skills = Some(vec![json!({"label": "Loading skills…"})]);
         cx.notify();
         let params = json!({"projectId": key.project_id, "sessionId": key.session_id});
+        // The menu's session by its ids: the open menu outlives a project switch, whose tabs
+        // reuse this tab's number, and another session's rows would type its skills there.
+        let session = GpuiWorkspaceTerminalSessionKey::Local(key);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -71,6 +74,7 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| {
                 if this.agents_terminal_action_bar_menu_session != Some(session_id)
                     || this.agents_terminal_action_bar_skills.is_none()
+                    || this.shell_session_if_still(session_id, &session).is_none()
                 {
                     return;
                 }

@@ -7,7 +7,7 @@ pub(super) const FLOATING_PAGES: bool = false;
 /// The page floats no page, so none is ever hidden for the pills bar (minimized_pages.rs).
 pub(super) fn minimized_pages(
     _app: &gpui::Entity<crate::GhostexGpuiApp>,
-    _session: crate::app::model::TerminalSessionId,
+    _owner: &super::minimized_pages::PageOwnerChat,
     _cx: &gpui::App,
 ) -> Vec<super::minimized_pages::MinimizedPage> {
     Vec::new()

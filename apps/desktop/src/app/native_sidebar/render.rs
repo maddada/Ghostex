@@ -126,14 +126,16 @@ impl GhostexGpuiApp {
         let extension_mode = extension_view.active.clone().filter(|_| classic);
         // The classic list's own rows, which an extension's mode replaces.
         let list_classic = classic && extension_mode.is_none();
-        // An extension's mode draws no project rows, so no project header is pinned over it.
-        let sticky_clip_top = if list_classic {
+        // An extension's mode draws no project rows, so no project header is pinned over it; nor
+        // does Autopilot's list, whose rows have no header (rows.rs).
+        let headers_drawn = list_classic && !content.autopilot_mode;
+        let sticky_clip_top = if headers_drawn {
             self.native_sticky_project_clip_top(&content, &appearance)
         } else {
             None
         };
         // The project header pinned at the top: focusing it reveals nothing, its pinned copy shows.
-        let pinned_header = if list_classic {
+        let pinned_header = if headers_drawn {
             self.native_sticky_project_group_id(&content, &appearance)
         } else {
             None
@@ -372,13 +374,18 @@ impl GhostexGpuiApp {
                                             cx,
                                         ))
                                     })
-                                    .when(list_classic && !content.bots_mode, |column| {
-                                        column.children(self.render_native_extension_sections(
-                                            &extension_view.sections_top,
-                                            &appearance,
-                                            cx,
-                                        ))
-                                    })
+                                    .when(
+                                        list_classic
+                                            && !content.bots_mode
+                                            && !content.autopilot_mode,
+                                        |column| {
+                                            column.children(self.render_native_extension_sections(
+                                                &extension_view.sections_top,
+                                                &appearance,
+                                                cx,
+                                            ))
+                                        },
+                                    )
                                     .when(list_classic && content.automations_row, |column| {
                                         column.child(self.render_native_sidebar_automations_row(
                                             content.automations_today,
@@ -449,13 +456,18 @@ impl GhostexGpuiApp {
                                             },
                                         ),
                                     )
-                                    .when(list_classic && !content.bots_mode, |column| {
-                                        column.children(self.render_native_extension_sections(
-                                            &extension_view.sections_bottom,
-                                            &appearance,
-                                            cx,
-                                        ))
-                                    })
+                                    .when(
+                                        list_classic
+                                            && !content.bots_mode
+                                            && !content.autopilot_mode,
+                                        |column| {
+                                            column.children(self.render_native_extension_sections(
+                                                &extension_view.sections_bottom,
+                                                &appearance,
+                                                cx,
+                                            ))
+                                        },
+                                    )
                                     .when(list_classic && content.bots_mode, |column| {
                                         column.child(
                                             self.render_native_sidebar_new_bot_row(&appearance, cx),
@@ -477,6 +489,7 @@ impl GhostexGpuiApp {
                                     .when(
                                         list_classic
                                             && !content.bots_mode
+                                            && !content.autopilot_mode
                                             && !content.order.is_empty(),
                                         |column| {
                                             column.children(

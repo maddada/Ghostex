@@ -1,6 +1,7 @@
 //! What an approval asks that Autopilot must not do on its own; asked.rs says how it is told.
 
 mod asked;
+mod connector;
 mod git;
 mod github;
 mod scripts;

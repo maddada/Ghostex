@@ -31,6 +31,9 @@ pub(super) const TERMINAL_DICTATION: bool = crate::app::native_chat::dictation::
 /// The session the microphone is working for, and the subscription that pastes its result.
 pub(crate) struct TerminalDictation {
     session_id: TerminalSessionId,
+    /// The same session by computer, project and session: its tab number restarts in every
+    /// project, and a dictation outlives a project switch.
+    session: Option<GpuiWorkspaceTerminalSessionKey>,
     dictate: Entity<Dictate>,
     shown: TerminalDictationState,
     _subscription: Subscription,
@@ -51,10 +54,16 @@ impl GhostexGpuiApp {
         &self,
         session_id: TerminalSessionId,
     ) -> TerminalDictationState {
-        self.terminal_dictation
-            .as_ref()
-            .filter(|dictation| dictation.session_id == session_id)
+        self.terminal_dictation_for(session_id)
             .map_or(TerminalDictationState::Idle, |dictation| dictation.shown)
+    }
+
+    /// The dictation working for the tab `session_id` of the project on screen.
+    fn terminal_dictation_for(&self, session_id: TerminalSessionId) -> Option<&TerminalDictation> {
+        self.terminal_dictation.as_ref().filter(|dictation| {
+            dictation.session_id == session_id
+                && self.workspace_terminal_key_for_shell_session(session_id) == dictation.session
+        })
     }
 
     /// Start recording for `session_id`, stop a recording (and transcribe it), or cancel a
@@ -77,7 +86,7 @@ impl GhostexGpuiApp {
                 cx.notify();
                 return;
             }
-            if transcribing && dictation.session_id == session_id {
+            if transcribing && self.terminal_dictation_for(session_id).is_some() {
                 dictate.update(cx, |dictate, cx| dictate.cancel(cx));
                 // CDXC:Dictate 2026-11-21 on `DictatePhase::Cancelled`: say the recording is kept
                 // and where to get it back (this bar draws no pill for Restore).
@@ -128,15 +137,22 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Entity<Dictate> {
-        if let Some(dictation) = &self.terminal_dictation
-            && dictation.session_id == session_id
-        {
+        if let Some(dictation) = self.terminal_dictation_for(session_id) {
             return dictation.dictate.clone();
         }
+        let session = self.workspace_terminal_key_for_shell_session(session_id);
+        let target = session.clone();
         let dictate = cx.new(|_| Dictate::new());
         let subscription = cx.subscribe_in(&dictate, window, move |this, _, event, _, cx| {
             match event {
-                DictateEvent::Text(text) => this.paste_terminal_dictation(session_id, text, cx),
+                // Only into its own session's terminal: after a project switch the same number
+                // is another project's tab.
+                DictateEvent::Text(text)
+                    if this.workspace_terminal_key_for_shell_session(session_id) == target =>
+                {
+                    this.paste_terminal_dictation(session_id, text, cx)
+                }
+                DictateEvent::Text(_) => {}
                 DictateEvent::Failure { title, message } => {
                     let message = if title == "Transcription failed" {
                         format!(
@@ -174,6 +190,7 @@ impl GhostexGpuiApp {
         .detach();
         self.terminal_dictation = Some(TerminalDictation {
             session_id,
+            session,
             dictate: dictate.clone(),
             shown: TerminalDictationState::Idle,
             _subscription: subscription,

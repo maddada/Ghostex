@@ -64,6 +64,12 @@ pub struct SessionLink {
     pub branch: Option<String>,
     /// Never read yet, with a read on its way: the lists say "Loading…" and keep it out of Open.
     pub loading: bool,
+    /// The branch an open PR merges into (`baseRefName`).
+    pub base: Option<String>,
+    /// An open PR whose branch conflicts with its base.
+    pub conflicts: bool,
+    /// A person switched Watch on for this PR (opt in per PR, Q5405).
+    pub watched: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,6 +168,9 @@ impl SessionLinks {
                     pinned: item.pinned,
                     loading: item.loading,
                     branch: item.branch.clone(),
+                    base: item.base.clone(),
+                    conflicts: item.conflicts,
+                    watched: item.watched,
                 })
                 .collect(),
             suggested: links.suggested.iter().map(other_link).collect(),
@@ -384,13 +393,65 @@ impl SessionLink {
     /// User: "i dont like the "You added"/"mentioned in chat" text there i think no need for that". Where a link came from ("You added", "Agent added", "From branch", "Mentioned in the chat") is not shown; only "Closed by #284" stays, with an open PR's checks and review.
     pub fn detail_line(&self) -> String {
         let (checks, review) = (self.checks_words(), self.review_words());
+        let conflicts = self.conflicts_words();
         let closed_by = (self.source == "closes").then_some(self.source_label.as_str());
-        [checks, review, closed_by]
+        [checks, conflicts.as_deref(), review, closed_by]
             .into_iter()
             .flatten()
             .filter(|part| !part.trim().is_empty())
             .collect::<Vec<_>>()
             .join(" · ")
+    }
+
+    /// "Conflicts with main" for an open PR whose branch conflicts with its base.
+    fn conflicts_words(&self) -> Option<String> {
+        (self.conflicts && !self.finished).then(|| {
+            format!(
+                "Conflicts with {}",
+                self.base.as_deref().unwrap_or("its base")
+            )
+        })
+    }
+
+    /// Whether the second line is something to fix (failing checks or a conflict), which the
+    /// lists draw in red.
+    pub fn detail_is_bad(&self) -> bool {
+        !self.finished && (self.checks.as_deref() == Some("failing") || self.conflicts)
+    }
+
+    fn open_pull_request(&self) -> bool {
+        self.kind == SessionLinkKind::PullRequest && !self.finished && !self.loading
+    }
+
+    /// An open PR whose checks fail offers Fix (Q5403).
+    pub fn offers_fix(&self) -> bool {
+        self.open_pull_request() && self.checks.as_deref() == Some("failing")
+    }
+
+    /// An open PR whose branch conflicts offers Resolve (Q5403).
+    pub fn offers_resolve(&self) -> bool {
+        self.open_pull_request() && self.conflicts
+    }
+
+    /// A draft PR offers Ready for review; an open one Merge (Q5404).
+    pub fn is_draft(&self) -> bool {
+        self.state.as_deref() == Some("draft")
+    }
+
+    /// An open PR that is ready to go in shows a Merge button on its row (Q5911): checks pass or
+    /// there are none, it does not conflict, and no reviewer asked for changes. Merge stays in the
+    /// row's menu otherwise, where GitHub says why when it refuses.
+    pub fn offers_merge_button(&self) -> bool {
+        self.open_pull_request()
+            && !self.is_draft()
+            && !self.conflicts
+            && !matches!(self.checks.as_deref(), Some("failing" | "pending"))
+            && self.review.as_deref() != Some("changesRequested")
+    }
+
+    /// Whether the row offers PR actions at all: Merge or Ready, Close, and Watch.
+    pub fn offers_pull_request_actions(&self) -> bool {
+        self.open_pull_request()
     }
 
     fn checks_words(&self) -> Option<&'static str> {
@@ -454,6 +515,7 @@ impl SessionLink {
     /// a draft.
     fn pressing_rank(&self) -> (u8, SessionLinkTone) {
         if self.checks.as_deref() == Some("failing")
+            || self.conflicts
             || self.review.as_deref() == Some("changesRequested")
         {
             (0, SessionLinkTone::Closed)
@@ -521,6 +583,9 @@ impl SuggestedSessionLink {
             pinned: false,
             loading: self.loading,
             branch: self.branch.clone(),
+            base: None,
+            conflicts: false,
+            watched: false,
         }
     }
 }
@@ -781,6 +846,9 @@ mod tests {
             pinned: false,
             loading: false,
             branch: None,
+            base: None,
+            conflicts: false,
+            watched: false,
         }
     }
 
