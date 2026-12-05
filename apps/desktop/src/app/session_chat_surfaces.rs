@@ -119,6 +119,7 @@ impl GhostexGpuiApp {
         // The live terminal already accepts that prompt, so chat must be able to open before a transcript exists, just as it does for sidebar-created drafts.
         // Command Code writes its conversation file only with the first message (session_chat_commandcode.rs), so it takes the same path.
         session.is_draft
+            || session.is_native_chat
             || (session.presentation_state.is_running()
                 && matches!(session.agent_icon, Some("codex" | "command-code")))
             // A Claude cloud session's chat is its claude.ai page (claude_cloud_chat_page.rs).
@@ -127,6 +128,59 @@ impl GhostexGpuiApp {
                 .agent_session_id
                 .as_deref()
                 .is_some_and(|agent_session_id| !agent_session_id.trim().is_empty())
+    }
+
+    /// Whether `session_id` is presented by gxserver as a Native chat (`nonCliMode`), on this
+    /// computer or a remote one. A Native chat (including an untouched imported chat) has no
+    /// terminal view and never shows the sleeping Resume screen.
+    pub(crate) fn agents_session_is_native_chat(&self, session_id: TerminalSessionId) -> bool {
+        let Some(key) = self.agents_session_store_key(session_id) else {
+            return false;
+        };
+        self.gx_store
+            .core
+            .presentation()
+            .session(&key)
+            .is_some_and(|row| row.non_cli_mode)
+    }
+
+    /// Ensures every mapped Native chat tab in the active workspace is in
+    /// `agents_chat_mode_sessions`, including sleeping ones (untouched imported chats and idle
+    /// released Native chats) and ones whose `nonCliMode` flag arrives after the first frame.
+    ///
+    /// CDXC:ChatImport 2026-12-05 WHY:
+    /// At startup, `reconcile_with_sidebar_tab_sessions` materializes sleeping rows as workspace
+    /// tabs without adding them to `agents_chat_mode_sessions`, and the automatic Chat switch only
+    /// sweeps sessions with a live terminal runtime. An untouched imported chat (or any sleeping
+    /// Native chat) selected at launch therefore fell through to `render_terminal_body_slot`'s
+    /// sleeping Resume card until the user clicked away and back. Promoting every Native chat tab
+    /// into Chat mode on reconcile, focus-state updates and project switches keeps the Resume
+    /// screen from ever showing for a Native chat.
+    pub(crate) fn promote_native_chat_sessions_to_chat_mode(&mut self) -> bool {
+        let mut promoted = false;
+        let session_ids = self
+            .agents_workspace
+            .terminal_sessions
+            .iter()
+            .map(|session| session.id)
+            .collect::<Vec<_>>();
+        for session_id in session_ids {
+            if self.agents_chat_mode_sessions.contains(&session_id) {
+                continue;
+            }
+            if !self.agents_session_is_native_chat(session_id) {
+                continue;
+            }
+            if self
+                .agents_session_chat_transcript_agent(session_id)
+                .is_none()
+            {
+                continue;
+            }
+            self.agents_chat_mode_sessions.insert(session_id);
+            promoted = true;
+        }
+        promoted
     }
 
     pub(crate) fn agents_session_chat_eligible(&self, session_id: TerminalSessionId) -> bool {
@@ -586,10 +640,16 @@ impl GhostexGpuiApp {
         session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.agents_chat_mode_sessions.contains(&session_id)
-            || self
-                .agents_chat_auto_switch_observed_sessions
-                .contains_key(&session_id)
+        if self.agents_chat_mode_sessions.contains(&session_id) {
+            return;
+        }
+        if self.agents_session_is_native_chat(session_id) {
+            let _ = self.show_agents_session_chat_mode(session_id, cx);
+            return;
+        }
+        if self
+            .agents_chat_auto_switch_observed_sessions
+            .contains_key(&session_id)
         {
             return;
         }

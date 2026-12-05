@@ -41,6 +41,9 @@ pub(crate) struct GpuiSidebarWorkspaceTabSession {
     /// An orchestrator never takes Close After Done, so its action bar menu hides the row
     /// (CDXC:Sessions 2026-10-21 in server/src/close_after_done.rs).
     pub(crate) is_orchestrator: bool,
+    /// True when gxserver presents this session as a Native chat (`nonCliMode`), including
+    /// untouched imported chats that have no running terminal yet.
+    pub(crate) is_native_chat: bool,
     pub(crate) title: String,
 }
 

@@ -509,6 +509,7 @@ impl GhostexGpuiApp {
         self.local_workspace_lifecycle_requests.clear();
         self.local_workspace_latest_focus_key = None;
         self.agents_chat_mode_sessions = chat_mode_sessions;
+        self.promote_native_chat_sessions_to_chat_mode();
         self.terminal_agent_bar_sessions.clear();
         self.agents_terminal_startup_coordinator = AgentsTerminalStartupCoordinator::new();
         self.agents_terminal_startup_launch_payload_source =
