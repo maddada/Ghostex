@@ -1,18 +1,19 @@
 //! Remote screen HTTP endpoints:
 //! - `/api/remoteScreenStart` (with ask-once per-device consent for remote devices)
 //! - `/api/remoteScreenStop`
-//! - `/api/remoteScreenStatus`
-//! - `/api/remoteScreenApprovals` (owner-only)
-//! - `/api/remoteScreenApprove` (owner-only)
-//! - `/api/remoteScreenRevoke` (owner-only)
+//! - `/api/remoteScreenStatus` (includes `locked`, platform, approvals, and option flags)
+//! - `/api/remoteScreenApprovals`, `/api/remoteScreenApprove`, `/api/remoteScreenRevoke` (owner-only)
 //! - `/api/remoteScreenResetPortalToken` (owner-only, Linux portal consent reset)
+//! - `/api/remoteScreenDisplays` (list or switch displays)
+//! - `/api/remoteScreenScreenshot`, `/api/remoteScreenWait`, `/api/remoteScreenInput` (opt-in agent access)
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
+use base64::Engine as _;
 use serde_json::{json, Value};
 
 use super::{
     approvals::{self, ApprovalDecision},
-    gate, helper,
+    gate, helper, lock,
     proxy::REMOTE_SCREEN_PROXY_PREFIX,
 };
 use crate::{
@@ -30,6 +31,10 @@ pub(crate) const REMOTE_SCREEN_APPROVE_ENDPOINT: &str = "/api/remoteScreenApprov
 pub(crate) const REMOTE_SCREEN_REVOKE_ENDPOINT: &str = "/api/remoteScreenRevoke";
 pub(crate) const REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT: &str =
     "/api/remoteScreenResetPortalToken";
+pub(crate) const REMOTE_SCREEN_DISPLAYS_ENDPOINT: &str = "/api/remoteScreenDisplays";
+pub(crate) const REMOTE_SCREEN_SCREENSHOT_ENDPOINT: &str = "/api/remoteScreenScreenshot";
+pub(crate) const REMOTE_SCREEN_WAIT_ENDPOINT: &str = "/api/remoteScreenWait";
+pub(crate) const REMOTE_SCREEN_INPUT_ENDPOINT: &str = "/api/remoteScreenInput";
 
 /// The smallest `maxPixels` a viewer may ask for (640x360).
 const MIN_MAX_PIXELS: u64 = 640 * 360;
@@ -42,6 +47,10 @@ pub(crate) const REMOTE_SCREEN_ENDPOINTS: &[&str] = &[
     REMOTE_SCREEN_APPROVE_ENDPOINT,
     REMOTE_SCREEN_REVOKE_ENDPOINT,
     REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT,
+    REMOTE_SCREEN_DISPLAYS_ENDPOINT,
+    REMOTE_SCREEN_SCREENSHOT_ENDPOINT,
+    REMOTE_SCREEN_WAIT_ENDPOINT,
+    REMOTE_SCREEN_INPUT_ENDPOINT,
 ];
 
 /// Who may start, stop or read a screen session.
@@ -49,6 +58,18 @@ fn may_use_screen(caller: &Principal) -> bool {
     matches!(
         caller,
         Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent
+    )
+}
+
+/// Who may invoke gated agent screen tools (`screenshot`, `wait`, `input`, `displays`) when
+/// `remoteScreenAgentAccess` is switched on.
+fn may_use_agent_screen(caller: &Principal) -> bool {
+    matches!(
+        caller,
+        Principal::Owner { .. }
+            | Principal::Device { .. }
+            | Principal::LocalAgent
+            | Principal::Session { .. }
     )
 }
 
@@ -66,6 +87,43 @@ fn broadcast_state_changed(state: &AppState) {
     state.event_hub.broadcast(payload);
 }
 
+async fn ensure_helper_for_agent(
+    state: &AppState,
+    viewer_name: String,
+) -> Result<helper::HelperTarget, (StatusCode, &'static str, String)> {
+    if let Some(target) = helper::active_target() {
+        return Ok(target);
+    }
+    let options = helper::StartOptions {
+        view_only: false,
+        file_transfers: gate::remote_screen_file_transfer_enabled(&state.paths),
+        display: None,
+        max_pixels: None,
+        viewer_device_id: None,
+        viewer_name: Some(viewer_name),
+    };
+    match helper::start(&state.paths, options).await {
+        Ok(_) => {
+            broadcast_state_changed(state);
+            helper::active_target().ok_or((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "remoteScreenFailed",
+                "Screen helper started but is no longer reachable.".to_string(),
+            ))
+        }
+        Err(helper::StartError::HelperMissing) => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "remoteScreenHelperMissing",
+            "This computer's Ghostex has no screen helper.".to_string(),
+        )),
+        Err(helper::StartError::Failed(message)) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "remoteScreenFailed",
+            message,
+        )),
+    }
+}
+
 pub(crate) async fn handle_remote_screen_http(
     state: &AppState,
     caller: &Principal,
@@ -80,7 +138,22 @@ pub(crate) async fn handle_remote_screen_http(
             rpc_error(code, message, Some(request_id.clone())),
         )
     };
-    if !may_use_screen(caller) {
+    let is_agent_route = matches!(
+        endpoint_path.as_str(),
+        REMOTE_SCREEN_DISPLAYS_ENDPOINT
+            | REMOTE_SCREEN_SCREENSHOT_ENDPOINT
+            | REMOTE_SCREEN_WAIT_ENDPOINT
+            | REMOTE_SCREEN_INPUT_ENDPOINT
+    );
+    if is_agent_route {
+        if !may_use_agent_screen(caller) {
+            return fail(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "This caller cannot access the computer's screen.".to_string(),
+            );
+        }
+    } else if !may_use_screen(caller) {
         return fail(
             StatusCode::FORBIDDEN,
             "forbidden",
@@ -209,6 +282,183 @@ pub(crate) async fn handle_remote_screen_http(
             broadcast_state_changed(state);
             json!({ "cleared": cleared })
         }
+        REMOTE_SCREEN_DISPLAYS_ENDPOINT => {
+            if !enabled {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "remoteScreenOff",
+                    "Remote screen is off on this computer.".to_string(),
+                );
+            }
+            if matches!(caller, Principal::Session { .. })
+                && !gate::remote_screen_agent_access_enabled(&state.paths)
+            {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "remoteScreenAgentAccessOff",
+                    "Agent access to the screen is off on this computer.".to_string(),
+                );
+            }
+            let target = match ensure_helper_for_agent(state, "Agent".to_string()).await {
+                Ok(t) => t,
+                Err((status, code, msg)) => return fail(status, code, msg),
+            };
+            if let Some(switch_id) = params.get("id").and_then(Value::as_u64) {
+                let body = json!({ "id": switch_id });
+                match helper::request_helper(&target, Method::POST, "/displays", Some(&body)).await
+                {
+                    Ok((200, _, bytes)) => {
+                        serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({ "ok": true }))
+                    }
+                    Ok((_, _, bytes)) => {
+                        return fail(
+                            StatusCode::BAD_REQUEST,
+                            "remoteScreenDisplaySwitchFailed",
+                            String::from_utf8_lossy(&bytes).into_owned(),
+                        )
+                    }
+                    Err(e) => return fail(StatusCode::BAD_GATEWAY, "remoteScreenFailed", e),
+                }
+            } else {
+                match helper::request_helper(&target, Method::GET, "/displays", None).await {
+                    Ok((200, _, bytes)) => serde_json::from_slice(&bytes)
+                        .unwrap_or_else(|_| json!({ "selected": 0, "available": [] })),
+                    Ok((_, _, bytes)) => {
+                        return fail(
+                            StatusCode::BAD_GATEWAY,
+                            "remoteScreenFailed",
+                            String::from_utf8_lossy(&bytes).into_owned(),
+                        )
+                    }
+                    Err(e) => return fail(StatusCode::BAD_GATEWAY, "remoteScreenFailed", e),
+                }
+            }
+        }
+        REMOTE_SCREEN_SCREENSHOT_ENDPOINT => {
+            if !gate::remote_screen_agent_access_enabled(&state.paths) {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "remoteScreenAgentAccessOff",
+                    "Agent access to the screen is off on this computer.".to_string(),
+                );
+            }
+            if lock::is_screen_locked() {
+                return fail(
+                    StatusCode::LOCKED,
+                    "remoteScreenLocked",
+                    "This computer is locked. Unlock it to capture the screen.".to_string(),
+                );
+            }
+            let target = match ensure_helper_for_agent(state, "Agent".to_string()).await {
+                Ok(t) => t,
+                Err((status, code, msg)) => return fail(status, code, msg),
+            };
+            match helper::request_helper(&target, Method::GET, "/screenshot", None).await {
+                Ok((200, headers, bytes)) => {
+                    let seq = headers
+                        .iter()
+                        .find(|(k, _)| k == "x-voxl-seq")
+                        .and_then(|(_, v)| v.parse::<u64>().ok());
+                    json!({
+                        "pngBase64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                        "bytes": bytes.len(),
+                        "seq": seq,
+                    })
+                }
+                Ok((status, _, bytes)) => {
+                    return fail(
+                        StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+                        "remoteScreenFailed",
+                        String::from_utf8_lossy(&bytes).into_owned(),
+                    )
+                }
+                Err(e) => return fail(StatusCode::BAD_GATEWAY, "remoteScreenFailed", e),
+            }
+        }
+        REMOTE_SCREEN_WAIT_ENDPOINT => {
+            if !gate::remote_screen_agent_access_enabled(&state.paths) {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "remoteScreenAgentAccessOff",
+                    "Agent access to the screen is off on this computer.".to_string(),
+                );
+            }
+            let target = match ensure_helper_for_agent(state, "Agent".to_string()).await {
+                Ok(t) => t,
+                Err((status, code, msg)) => return fail(status, code, msg),
+            };
+            let mut query_parts: Vec<String> = Vec::new();
+            if params.get("change").and_then(Value::as_bool) == Some(true) {
+                query_parts.push("change=1".into());
+            } else if let Some(idle) = params.get("idle").and_then(Value::as_u64) {
+                query_parts.push(format!("idle={idle}"));
+            }
+            if let Some(since) = params.get("since").and_then(Value::as_u64) {
+                query_parts.push(format!("since={since}"));
+            }
+            if let Some(timeout) = params.get("timeout").and_then(Value::as_u64) {
+                query_parts.push(format!("timeout={timeout}"));
+            }
+            if let Some(region) = params
+                .get("region")
+                .and_then(Value::as_str)
+                .filter(|r| r.bytes().all(|b| b.is_ascii_digit() || b == b','))
+            {
+                query_parts.push(format!("region={region}"));
+            }
+            let uri = if query_parts.is_empty() {
+                "/wait".to_string()
+            } else {
+                format!("/wait?{}", query_parts.join("&"))
+            };
+            match helper::request_helper(&target, Method::GET, &uri, None).await {
+                Ok((200, _, bytes)) => {
+                    serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({ "ok": true }))
+                }
+                Ok((status, _, bytes)) => {
+                    return fail(
+                        StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+                        "remoteScreenFailed",
+                        String::from_utf8_lossy(&bytes).into_owned(),
+                    )
+                }
+                Err(e) => return fail(StatusCode::BAD_GATEWAY, "remoteScreenFailed", e),
+            }
+        }
+        REMOTE_SCREEN_INPUT_ENDPOINT => {
+            if !gate::remote_screen_agent_access_enabled(&state.paths) {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "remoteScreenAgentAccessOff",
+                    "Agent access to the screen is off on this computer.".to_string(),
+                );
+            }
+            if lock::is_screen_locked() {
+                return fail(
+                    StatusCode::LOCKED,
+                    "remoteScreenLocked",
+                    "This computer is locked. Unlock it before controlling the screen.".to_string(),
+                );
+            }
+            let target = match ensure_helper_for_agent(state, "Agent".to_string()).await {
+                Ok(t) => t,
+                Err((status, code, msg)) => return fail(status, code, msg),
+            };
+            let payload = Value::Object(params);
+            match helper::request_helper(&target, Method::POST, "/input", Some(&payload)).await {
+                Ok((200, _, bytes)) => {
+                    serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({ "ok": true }))
+                }
+                Ok((status, _, bytes)) => {
+                    return fail(
+                        StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+                        "remoteScreenInputFailed",
+                        String::from_utf8_lossy(&bytes).into_owned(),
+                    )
+                }
+                Err(e) => return fail(StatusCode::BAD_GATEWAY, "remoteScreenFailed", e),
+            }
+        }
         REMOTE_SCREEN_START_ENDPOINT => {
             if !enabled {
                 return fail(
@@ -303,6 +553,7 @@ pub(crate) async fn handle_remote_screen_http(
                     .get("viewOnly")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                file_transfers: gate::remote_screen_file_transfer_enabled(&state.paths),
                 display: params
                     .get("display")
                     .and_then(|value| match value {
@@ -380,6 +631,7 @@ fn status_json(state: &AppState, enabled: bool) -> Value {
         "enabled": enabled,
         "helperInstalled": helper::helper_binary().is_some(),
         "running": session.is_some(),
+        "locked": lock::is_screen_locked(),
         "viewOnly": session.as_ref().map(|info| info.view_only),
         "startedAtMs": session.as_ref().map(|info| info.started_at_ms),
         "viewerDeviceId": session.as_ref().and_then(|info| info.viewer_device_id.clone()),

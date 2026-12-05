@@ -159,11 +159,254 @@ pub fn router(state: AppState) -> Router {
         .route("/inter.woff2", asset!("inter.woff2", "font/woff2"))
         .route("/healthz", get(|| async { "ok" }))
         .route("/stats", get(stats))
+        .route("/displays", get(get_displays).post(switch_display_http))
+        .route("/input", axum::routing::post(post_input))
         .route("/ws", get(ws_handler))
         .with_state(state)
         .merge(file_routes)
         .merge(record_routes)
         .merge(wait_routes)
+}
+
+async fn get_displays(State(s): State<AppState>) -> Response {
+    let extra = s.hub.hello_extra.lock();
+    let body = extra
+        .get("displays")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({ "selected": 0, "available": [] }));
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+async fn switch_display_http(
+    State(s): State<AppState>,
+    axum::Json(payload): axum::Json<serde_json::Value>,
+) -> Response {
+    if s.read_only {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            "view-only session cannot switch displays",
+        )
+            .into_response();
+    }
+    let Some(id) = payload.get("id").and_then(|v| v.as_u64()).map(|v| v as u32) else {
+        return (axum::http::StatusCode::BAD_REQUEST, "missing display id").into_response();
+    };
+    #[cfg(target_os = "macos")]
+    let res = crate::mac::request_display(&s.hub, id, u64::MAX);
+    #[cfg(target_os = "linux")]
+    let res = crate::linux::request_display(&s.hub, id, u64::MAX);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let res: Result<bool, String> = Err("display switching is not available on this platform yet".into());
+    match res {
+        Ok(switched) => (
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({ "ok": true, "switched": switched, "id": id }).to_string(),
+        )
+            .into_response(),
+        Err(e) => (
+            axum::http::StatusCode::BAD_REQUEST,
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({ "ok": false, "error": e }).to_string(),
+        )
+            .into_response(),
+    }
+}
+
+async fn post_input(
+    State(s): State<AppState>,
+    axum::Json(payload): axum::Json<serde_json::Value>,
+) -> Response {
+    if s.read_only {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            "view-only session refuses input",
+        )
+            .into_response();
+    }
+    let Some(tx) = s.hub.input.lock().clone() else {
+        return (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "input channel is unavailable",
+        )
+            .into_response();
+    };
+    let action = payload
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    match action {
+        "move" => {
+            let Some(x) = payload.get("x").and_then(|v| v.as_i64()).map(|v| v as i32) else {
+                return (axum::http::StatusCode::BAD_REQUEST, "missing x").into_response();
+            };
+            let Some(y) = payload.get("y").and_then(|v| v.as_i64()).map(|v| v as i32) else {
+                return (axum::http::StatusCode::BAD_REQUEST, "missing y").into_response();
+            };
+            let _ = tx.send(InputEvent::Move { x, y });
+        }
+        "click" | "doubleClick" => {
+            let Some(x) = payload.get("x").and_then(|v| v.as_i64()).map(|v| v as i32) else {
+                return (axum::http::StatusCode::BAD_REQUEST, "missing x").into_response();
+            };
+            let Some(y) = payload.get("y").and_then(|v| v.as_i64()).map(|v| v as i32) else {
+                return (axum::http::StatusCode::BAD_REQUEST, "missing y").into_response();
+            };
+            let button = match payload.get("button").and_then(|v| v.as_str()).unwrap_or("left") {
+                "middle" => 2u8,
+                "right" => 3u8,
+                _ => 1u8,
+            };
+            let taps = if action == "doubleClick" { 2 } else { 1 };
+            let _ = tx.send(InputEvent::Move { x, y });
+            for i in 0..taps {
+                let _ = tx.send(InputEvent::Button { button, down: true });
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                let _ = tx.send(InputEvent::Button {
+                    button,
+                    down: false,
+                });
+                if i + 1 < taps {
+                    tokio::time::sleep(Duration::from_millis(45)).await;
+                }
+            }
+        }
+        "scroll" => {
+            let dx = payload.get("dx").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let dy = payload.get("dy").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let _ = tx.send(InputEvent::ScrollPx { dx, dy });
+        }
+        "type" => {
+            let Some(text) = payload.get("text").and_then(|v| v.as_str()) else {
+                return (axum::http::StatusCode::BAD_REQUEST, "missing text").into_response();
+            };
+            for ch in text.chars().take(4096) {
+                if let Some(ks) = char_to_keysym_http(ch) {
+                    let _ = tx.send(InputEvent::Key {
+                        keysym: ks,
+                        down: true,
+                    });
+                    tokio::time::sleep(Duration::from_millis(8)).await;
+                    let _ = tx.send(InputEvent::Key {
+                        keysym: ks,
+                        down: false,
+                    });
+                }
+            }
+        }
+        "key" => {
+            let Some(key) = payload.get("key").and_then(|v| v.as_str()) else {
+                return (axum::http::StatusCode::BAD_REQUEST, "missing key").into_response();
+            };
+            let parts: Vec<&str> = key.split('+').map(str::trim).filter(|s| !s.is_empty()).collect();
+            let mut mods = Vec::new();
+            let mut main_ks = None;
+            for (i, part) in parts.iter().enumerate() {
+                if i + 1 < parts.len() {
+                    if let Some(m) = named_key_to_keysym(part) {
+                        mods.push(m);
+                    }
+                } else {
+                    main_ks = named_key_to_keysym(part);
+                }
+            }
+            let Some(main_ks) = main_ks else {
+                return (axum::http::StatusCode::BAD_REQUEST, "unknown key").into_response();
+            };
+            for &m in &mods {
+                let _ = tx.send(InputEvent::Key {
+                    keysym: m,
+                    down: true,
+                });
+            }
+            let _ = tx.send(InputEvent::Key {
+                keysym: main_ks,
+                down: true,
+            });
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let _ = tx.send(InputEvent::Key {
+                keysym: main_ks,
+                down: false,
+            });
+            for &m in mods.iter().rev() {
+                let _ = tx.send(InputEvent::Key {
+                    keysym: m,
+                    down: false,
+                });
+            }
+        }
+        _ => {
+            return (axum::http::StatusCode::BAD_REQUEST, "unknown input action").into_response();
+        }
+    }
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        serde_json::json!({ "ok": true }).to_string(),
+    )
+        .into_response()
+}
+
+fn char_to_keysym_http(ch: char) -> Option<u32> {
+    match ch {
+        '\n' | '\r' => Some(0xff0d),
+        '\t' => Some(0xff09),
+        c => {
+            let cp = c as u32;
+            if (0x20..=0x7e).contains(&cp) || (0xa0..=0xff).contains(&cp) {
+                Some(cp)
+            } else if cp > 0xff {
+                Some(0x0100_0000 | cp)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn named_key_to_keysym(name: &str) -> Option<u32> {
+    match name.to_ascii_lowercase().as_str() {
+        "enter" | "return" => Some(0xff0d),
+        "backspace" => Some(0xff08),
+        "tab" => Some(0xff09),
+        "esc" | "escape" => Some(0xff1b),
+        "space" => Some(0x0020),
+        "delete" | "del" => Some(0xffff),
+        "insert" | "ins" => Some(0xff63),
+        "home" => Some(0xff50),
+        "end" => Some(0xff57),
+        "pageup" | "pgup" => Some(0xff55),
+        "pagedown" | "pgdn" => Some(0xff56),
+        "left" => Some(0xff51),
+        "up" => Some(0xff52),
+        "right" => Some(0xff53),
+        "down" => Some(0xff54),
+        "shift" => Some(0xffe1),
+        "ctrl" | "control" => Some(0xffe3),
+        "alt" | "option" => Some(0xffe9),
+        "super" | "meta" | "cmd" | "command" | "win" => Some(0xffeb),
+        "f1" => Some(0xffbe),
+        "f2" => Some(0xffbf),
+        "f3" => Some(0xffc0),
+        "f4" => Some(0xffc1),
+        "f5" => Some(0xffc2),
+        "f6" => Some(0xffc3),
+        "f7" => Some(0xffc4),
+        "f8" => Some(0xffc5),
+        "f9" => Some(0xffc6),
+        "f10" => Some(0xffc7),
+        "f11" => Some(0xffc8),
+        "f12" => Some(0xffc9),
+        other => {
+            let mut chars = other.chars();
+            match (chars.next(), chars.next()) {
+                (Some(ch), None) => char_to_keysym_http(ch),
+                _ => None,
+            }
+        }
+    }
 }
 
 async fn stats(State(s): State<AppState>) -> Response {
