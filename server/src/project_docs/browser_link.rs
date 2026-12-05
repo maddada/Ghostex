@@ -7,7 +7,7 @@
 //! SEE-ALSO: packages/gx-chat-core/src/composer/reference_pills.rs (`opens_in_browser`, the same kinds), server/src/file_links/ (what the link serves), apps/desktop/src/app/session_chat/file_open.rs, apps/gpui-web/src/app/chat_host.rs, apps/mobile/app/src/docs/openComputerFile.ts.
 //!
 //! CDXC:SessionChat 2026-12-05 WHY:
-//! A file inside the project gets the project's folder link, as Files' Open in Browser does. A file outside it opens only when the session's chat names it (the rule `chat_file.rs` keeps for Files), and a page that loads files beside it (HTML, SVG, Markdown) gets a link to its own folder and below, the folder rule Files' HTML viewer has (CDXC:Docs 2026-11-14 in html-viewer.tsx); every other kind, and a page sitting right in the home folder or a top-level folder, gets a link to that one file.
+//! A browser link opens with no gxserver token and can be copied, so only the user's own apps make one (an agent's session token is refused), and it reaches as little as it can. A file inside the project gets the project's folder link, as Files' Open in Browser does. A file outside it opens for a phone only when the session's chat names it (the rule `chat_file.rs` keeps for Files, through the phone's device token or its SSH bridge, which marks its calls `chatOnly`), and for an agent's `ghostex` in a Ghostex terminal the same way; the desktop and web apps on this computer's token (here, or a connected computer's desktop) open any file they are asked to, since the person chose it (`ghostex open`, a terminal link, a chat link) and that token already reaches every file here. An outside page that loads files beside it (HTML, SVG, Markdown) gets a link to its own folder and below, the folder rule Files' HTML viewer has (CDXC:Docs 2026-11-14 in html-viewer.tsx), only when that folder is a folder of its own: never a hidden file or a folder with a hidden part (`~/.config/…`, `~/.local/share/…`), the home folder or one right under it (`~/Downloads`, `~/Desktop`, `~/Documents`), anything in `~/Library` or `~/AppData`, a temp folder itself (`/tmp`, `/var/tmp`, the system's temp folder) or a folder right under the top of the disk. Every other file gets a link to that one file (Neon review of PR #1197: a folder link for `~/Downloads` or `~/.config` read everything in it).
 
 use std::path::{Path, PathBuf};
 
@@ -31,6 +31,9 @@ const BROWSER_EXTENSIONS: &[&str] = &[
 pub const BROWSER_LINK_NOT_NAMED: &str =
     "Ghostex opens a file outside the project only when this session's chat links to it.";
 
+/// Why a caller that is not one of the user's own apps gets no link.
+pub const BROWSER_LINK_NOT_YOURS: &str = "Only your own Ghostex apps can open files in a browser.";
+
 /// Pages that load files beside them, so their link covers their folder.
 const PAGE_EXTENSIONS: &[&str] = &["html", "htm", "svg", "md", "markdown", "mdx"];
 
@@ -41,7 +44,12 @@ pub struct BrowserLinkRequest {
     pub project_id: String,
     pub session_id: String,
     pub path: String,
+    /// Set by the phone's SSH bridge: the chat rule applies whoever's token carried it.
+    pub chat_only: bool,
 }
+
+/// The parameter the phone's SSH bridge sets on its Files calls.
+pub const BROWSER_LINK_CHAT_ONLY: &str = "chatOnly";
 
 /// What a `browserLink` path is, once resolved against the project.
 pub enum BrowserLinkTarget {
@@ -72,6 +80,10 @@ pub fn browser_link_request(params: &Map<String, Value>) -> Option<BrowserLinkRe
         project_id: text("projectId"),
         session_id: text("sessionId"),
         path: text("path"),
+        chat_only: params
+            .get(BROWSER_LINK_CHAT_ONLY)
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -125,6 +137,15 @@ pub fn browser_link_target(project_path: &str, path: &str) -> Result<BrowserLink
     }
 }
 
+/// The answer for a caller that may not make browser links.
+pub fn browser_link_refused(request: &BrowserLinkRequest) -> Value {
+    json!({
+        "action": BROWSER_LINK_ACTION,
+        "requestId": request.request_id,
+        "error": BROWSER_LINK_NOT_YOURS,
+    })
+}
+
 /// The answer to a `browserLink` request: `{linkPath}` or `{error}`. `named` says whether the
 /// chat names an outside file (ignored for a file inside the project).
 pub fn browser_link_answer(
@@ -157,21 +178,56 @@ pub fn browser_link_answer(
     answer
 }
 
-/// A page gets its own folder unless that folder is the home folder, holds it, or sits right
-/// under the top of the disk; everything else gets the one file.
+/// A page gets its own folder when [`own_folder`] says it is one; everything else gets the one
+/// file.
 fn outside_link(file: &Path) -> Result<String, String> {
     let page = PAGE_EXTENSIONS.contains(&lowercase_extension(file).as_str());
     if let (true, Some(folder), Some(name)) = (page, file.parent(), file.file_name()) {
-        let home = crate::paths::get_gxserver_paths(None).home_dir;
-        let home = std::fs::canonicalize(&home).unwrap_or(home);
-        let deep_enough = folder
-            .components()
-            .filter(|component| matches!(component, std::path::Component::Normal(_)))
-            .count()
-            >= 2;
-        if deep_enough && !home.starts_with(folder) {
-            return crate::file_links::folder_link_path(folder, &name.to_string_lossy());
+        let name = name.to_string_lossy();
+        if !name.starts_with('.') && own_folder(folder) {
+            return crate::file_links::folder_link_path(folder, &name);
         }
     }
     crate::file_links::browser_file_link_path(file)
+}
+
+/// Whether `folder` (a real path) is a folder of its own that a page's link may cover, not a
+/// hidden, shared or broad one.
+fn own_folder(folder: &Path) -> bool {
+    let real = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
+    let normal_parts = |path: &Path| {
+        path.components()
+            .filter_map(|component| match component {
+                std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let parts = normal_parts(folder);
+    if parts.len() < 2 || parts.iter().any(|part| part.starts_with('.')) {
+        return false;
+    }
+    let home = real(crate::paths::get_gxserver_paths(None).home_dir);
+    if home.starts_with(folder) {
+        return false;
+    }
+    if let Ok(below_home) = folder.strip_prefix(&home) {
+        let below_home = normal_parts(below_home);
+        let shared = below_home.first().is_some_and(|first| {
+            first.eq_ignore_ascii_case("Library") || first.eq_ignore_ascii_case("AppData")
+        });
+        if below_home.len() < 2 || shared {
+            return false;
+        }
+    }
+    let temp_folders = [
+        PathBuf::from("/tmp"),
+        PathBuf::from("/private/tmp"),
+        PathBuf::from("/var/tmp"),
+        PathBuf::from("/private/var/tmp"),
+        std::env::temp_dir(),
+    ];
+    !temp_folders
+        .into_iter()
+        .any(|temp| folder == temp || folder == real(temp))
 }

@@ -610,6 +610,11 @@ fn file_opening_section(
             !matches!(value.as_str(), "files" | "code" | "system-app") && !installed.contains(value)
         })
         .collect();
+    for option in &mut targets {
+        if unavailable.contains(&option.value) {
+            option.label = format!("{} (not installed)", option.label);
+        }
+    }
     // HTML, SVG and PDF also offer Browser, first (CDXC:SessionChat 2026-12-05 in
     // server/src/project_docs/browser_link.rs).
     let mut browser_targets = targets.clone();
@@ -620,11 +625,6 @@ fn file_opening_section(
             value: "browser".to_string(),
         },
     );
-    for option in &mut targets {
-        if unavailable.contains(&option.value) {
-            option.label = format!("{} (not installed)", option.label);
-        }
-    }
     let mut rows: Vec<AnyElement> = Vec::new();
     for (key, label, subtitle) in [
         (

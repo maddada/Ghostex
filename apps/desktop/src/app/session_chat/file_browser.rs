@@ -290,9 +290,13 @@ fn browser_link_failure(
     };
     match answer {
         Ok(value) => match value.get("error").and_then(serde_json::Value::as_str) {
+            // A gxserver from before browser links refuses the action (project_docs/actions.rs).
+            Some("Unsupported Files action.") if remote.is_some() => format!(
+                "{} runs an older Ghostex that can't open files in a browser. Update Ghostex there, then try again.",
+                computer()
+            ),
             Some(error) if !error.trim().is_empty() => error.to_string(),
-            // A gxserver from before browser links answers the action as an ordinary Files
-            // request, without a link.
+            // Or answers it as an ordinary Files request, without a link.
             _ if remote.is_some() => format!(
                 "{} runs an older Ghostex that can't open files in a browser. Update Ghostex there, then try again.",
                 computer()
