@@ -65,6 +65,8 @@ pub(super) struct Subscription {
     shared: Arc<SharedWatch>,
     /// The change count this holder saw last.
     seen: u64,
+    /// Whether the watch was already running when this holder subscribed.
+    joined: bool,
 }
 
 impl Subscription {
@@ -74,6 +76,11 @@ impl Subscription {
         let changed = now != self.seen;
         self.seen = now;
         changed
+    }
+
+    /// Whether this holder joined a watch that was already running, so subscribing started nothing.
+    pub(super) fn joined(&self) -> bool {
+        self.joined
     }
 
     pub(super) fn shared(&self) -> &SharedWatch {
@@ -115,7 +122,8 @@ pub(super) fn subscribe(folders: &[PathBuf], tree: Tree) -> Option<Subscription>
         slots.entry((folders.clone(), tree)).or_default().clone()
     };
     let mut running = slot.lock().ok()?;
-    let shared = match running.upgrade() {
+    let joined = running.upgrade();
+    let shared = match joined.clone() {
         Some(shared) => shared,
         None => {
             let shared = Arc::new(SharedWatch {
@@ -131,7 +139,11 @@ pub(super) fn subscribe(folders: &[PathBuf], tree: Tree) -> Option<Subscription>
     };
     drop(running);
     let seen = shared.changes();
-    Some(Subscription { shared, seen })
+    Some(Subscription {
+        shared,
+        seen,
+        joined: joined.is_some(),
+    })
 }
 
 fn start(folders: &[PathBuf], tree: Tree) -> Option<FolderWatch> {
