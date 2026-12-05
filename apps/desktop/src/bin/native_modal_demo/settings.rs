@@ -10,6 +10,8 @@
 //! `dictation`, `dictation-hex-missing`, `dictation-openai` and `voice-agent` are Settings › Dictation and
 //! Voice Agent (settings_voice.rs).
 //! `page-<id>` opens the rail page with that id (`page-connectors`, `page-tools`).
+//! `browser-profiles`, `browser-profiles-edit` and `browser-profiles-delete` are Settings ›
+//! Browser Profiles (settings_browser_profiles.rs).
 //! `agents-advanced` is Settings › Agents scrolled to its open Advanced fold.
 //! `about-reset-confirm` is Settings › About with the Reset all settings? confirmation open.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1` previews the frosted palette.
@@ -25,6 +27,8 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[path = "settings_browser_profiles.rs"]
+mod settings_browser_profiles;
 #[path = "settings_cloud_boxes.rs"]
 mod settings_cloud_boxes;
 #[path = "settings_coordinators.rs"]
@@ -222,6 +226,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     deliver(&host_slot, payload, cx);
                 }
                 for payload in settings_e::answers(&message) {
+                    deliver(&host_slot, payload, cx);
+                }
+                for payload in settings_browser_profiles::answers(&message) {
                     deliver(&host_slot, payload, cx);
                 }
                 for payload in settings_machines::answers(&message) {
@@ -557,6 +564,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .or_else(|| settings_sync::open_message(&state))
             .or_else(|| settings_cloud_boxes::open_message(&state))
             .or_else(|| settings_secrets::open_message(&state))
+            .or_else(|| settings_browser_profiles::open_message(&state))
             .or_else(|| settings_grok_bot::open_message(&state))
             .or_else(|| settings_voice::open_message(&state))
             .or_else(|| settings_f2::open_message(&state))

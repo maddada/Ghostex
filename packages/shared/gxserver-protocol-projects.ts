@@ -188,6 +188,7 @@ export type GxserverGitAction =
   | 'addAll'
   | 'changesDiff'
   | 'changesRevert'
+  | 'changesRefs'
   | 'checkout'
   | 'checkoutNewBranch'
   | 'commit'
