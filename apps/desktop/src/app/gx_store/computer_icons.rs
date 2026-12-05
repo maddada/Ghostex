@@ -635,7 +635,7 @@ impl GhostexGpuiApp {
                 None => {
                     self.dispatch_gpui_workspace_action_toast(
                         "error",
-                        "Name not changed",
+                        "Name not saved",
                         "Connect to that computer first, then set its short name again.",
                         cx,
                     );
@@ -659,8 +659,8 @@ impl GhostexGpuiApp {
                 }
                 Err(_) => this.dispatch_gpui_workspace_action_toast(
                     "error",
-                    "Name not changed",
-                    "That computer runs an older Ghostex. Update Ghostex there, then try again.",
+                    "Name not saved",
+                    "That computer could not be reached or runs an older Ghostex. Update Ghostex there, then try again.",
                     cx,
                 ),
             });
