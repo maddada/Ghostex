@@ -789,19 +789,29 @@ impl SidebarMenuState {
         for collection in &snapshot.collections {
             collect(&collection.menu, &mut current);
         }
+        /// Refreshes a row and every row of the submenu it carries: a submenu reopened from its
+        /// row (Show only tagged, or a page after Back) draws that row's own copy of its rows.
+        fn update(item: &mut Value, current: &std::collections::HashMap<String, Value>) {
+            if let Some(updated) = refresh_key(item).and_then(|key| current.get(&key)) {
+                for key in ["label", "checked", "disabled"] {
+                    if let Some(value) = updated.get(key) {
+                        item[key] = value.clone();
+                    }
+                }
+            }
+            if let Some(children) = item.get_mut("children").and_then(Value::as_array_mut) {
+                for child in children {
+                    update(child, current);
+                }
+            }
+        }
         for panel in &mut self.panels {
             for item in panel
                 .items
                 .iter_mut()
                 .chain(panel.pages.iter_mut().flatten())
             {
-                if let Some(updated) = refresh_key(item).and_then(|key| current.get(&key)) {
-                    for key in ["label", "checked", "disabled"] {
-                        if let Some(value) = updated.get(key) {
-                            item[key] = value.clone();
-                        }
-                    }
-                }
+                update(item, &current);
             }
         }
     }
