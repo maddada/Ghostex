@@ -1,6 +1,8 @@
 use std::{sync::atomic::AtomicBool, time::Duration};
 
-use super::store::{self, NewSecretRequest, SecretAnswer, SecretRequestError, SecretRequestStatus};
+use super::store::{
+    self, NewSecretRequest, SecretAnswer, SecretKeep, SecretRequestError, SecretRequestStatus,
+};
 use crate::paths::get_gxserver_paths;
 
 /// The registry is process-wide and tests run in parallel, so each test uses its own session.
@@ -33,7 +35,7 @@ fn a_saved_secret_reaches_only_an_owner_only_file() {
         "Ptest",
         "save",
         &id,
-        SecretAnswer::Save("not-a-real-token-123".to_string()),
+        SecretAnswer::Save("not-a-real-token-123".to_string(), SecretKeep::Always),
     )
     .unwrap();
     // What clients see never carries the value or the file.
@@ -98,7 +100,7 @@ fn an_empty_answer_is_refused_and_the_card_stays_open() {
             "Ptest",
             "empty",
             &id,
-            SecretAnswer::Save("   ".to_string())
+            SecretAnswer::Save("   ".to_string(), SecretKeep::Always)
         ),
         Err(SecretRequestError::Invalid(_))
     ));
@@ -139,7 +141,7 @@ fn a_request_nobody_waits_for_closes_and_refuses_answers() {
             "Ptest",
             "gone",
             &id,
-            SecretAnswer::Save("not-a-real-token".to_string())
+            SecretAnswer::Save("not-a-real-token".to_string(), SecretKeep::Always)
         ),
         Err(SecretRequestError::Ended)
     );

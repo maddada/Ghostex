@@ -62,10 +62,60 @@ pub fn queue_row_preview(text: &str) -> String {
         return format!(
             "From {}: {}",
             message.agent_name,
-            first_content_line(&message.body)
+            first_content_line(&picture_references_as_labels(&message.body))
         );
     }
-    first_content_line(text)
+    first_content_line(&picture_references_as_labels(text))
+}
+
+/// CDXC:SessionChat 2026-12-05 WHY:
+/// A pasted picture rides in the message as `[Image #1](path)`, and the queue's one-line row (and
+/// its hover text) showed that whole link, path and all, cut off mid-path. The row's words are
+/// plain text, so each such reference reads as its label, "Image #1"; the popup a click opens
+/// shows the picture itself (`queue_row_detail_markdown`). A destination is bare up to its `)` or
+/// bracketed (`<path with spaces>`, `native_markdown::bracket_spaced_image_references`); a bare
+/// one may hold spaces, as a clipboard app's `Application Support` folder does.
+fn picture_references_as_labels(text: &str) -> std::borrow::Cow<'_, str> {
+    const OPEN: &str = "[Image #";
+    if !text.contains(OPEN) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(OPEN) {
+        let after = &rest[at + OPEN.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        let reference_end = (digits > 0)
+            .then(|| after[digits..].strip_prefix("]("))
+            .flatten()
+            .and_then(|destination| {
+                let length = match destination.strip_prefix('<') {
+                    Some(bracketed) => {
+                        let close = bracketed.find(['>', '\n'])?;
+                        bracketed[close..].starts_with(">)").then_some(close + 3)?
+                    }
+                    None => {
+                        let close = destination.find([')', '\n'])?;
+                        (close > 0 && destination[close..].starts_with(')')).then_some(close + 1)?
+                    }
+                };
+                Some(at + OPEN.len() + digits + 2 + length)
+            });
+        match reference_end {
+            Some(end) => {
+                out.push_str(&rest[..at]);
+                out.push_str("Image #");
+                out.push_str(&after[..digits]);
+                rest = &rest[end..];
+            }
+            None => {
+                out.push_str(&rest[..at + OPEN.len()]);
+                rest = &rest[at + OPEN.len()..];
+            }
+        }
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
 }
 
 /// Most lines of a queued message its row's tooltip quotes.
@@ -95,6 +145,8 @@ pub fn queue_row_more(text: &str) -> Option<QueueRowMore> {
         Some(message) => message.body,
         None => text.to_string(),
     };
+    // The hover text is plain words, as the row is (`picture_references_as_labels`).
+    let body = picture_references_as_labels(&body).into_owned();
     let more = body
         .split('\n')
         .filter(|line| !line.trim().is_empty())
@@ -183,6 +235,50 @@ pub fn queue_row_detail(text: &str) -> (String, String) {
         ),
         None => ("Queued message".to_string(), text.trim().to_string()),
     }
+}
+
+/// CDXC:SessionChat 2026-12-05 DECISION:
+/// User: "please show thumbnail here for image when i look at queued message". The popup showed a
+/// picture written into the message (`[Image #1](path)`, how the chat box sends a pasted picture)
+/// as a blue "Image #1" link. Its words are now marked exactly as a sent prompt's bubble marks them
+/// (`transcript/presentation.rs`), so both renderers draw each such picture as the sent message's
+/// own thumbnail, in place of the link, opening the viewer on a click. Returns the marked text and
+/// its reference pills (`markdownReferences`).
+pub fn queue_row_detail_markdown(detail_text: &str) -> (String, Vec<Value>) {
+    if detail_text.trim().is_empty() {
+        return (String::new(), Vec::new());
+    }
+    let marked = crate::transcript::native_markdown::without_question_forms(
+        crate::transcript::native_markdown::native_markdown_with_mentions(
+            &crate::transcript::line_breaks::user_line_breaks(detail_text),
+            true,
+            &[],
+        ),
+    );
+    let references = crate::transcript::markdown_links::markdown_references(&marked);
+    (marked, references)
+}
+
+/// `images` without the pictures the marked words already draw: a tile whose file the text names
+/// (the queue's copy keeps the original's name after its `<n>-`, `queue_row_pictures`) would show
+/// the same picture twice.
+pub fn queue_row_pictures_not_in_text(images: Vec<Value>, marked: &str) -> Vec<Value> {
+    let written: Vec<String> = crate::transcript::pictures::marked_pictures(marked)
+        .iter()
+        .filter_map(|picture| picture.get("path").and_then(Value::as_str))
+        .map(|path| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if written.is_empty() {
+        return images;
+    }
+    images
+        .into_iter()
+        .filter(|image| {
+            let label = image.get("label").and_then(Value::as_str).unwrap_or("");
+            !written.iter().any(|name| name == label)
+        })
+        .collect()
 }
 
 fn first_content_line(text: &str) -> String {

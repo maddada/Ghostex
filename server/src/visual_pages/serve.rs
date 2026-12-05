@@ -249,6 +249,29 @@ pub(super) fn with_page_state(
             "draftEditedAt": record.as_ref().and_then(|record| record.get("draftEditedAt")).cloned(),
         }),
     };
+    if let Some(record) = &record {
+        // Only reader-facing status crosses into the page. The on-disk jobs also contain
+        // internal send data and may include submissions by other visitors.
+        if let Some(jobs) = record["answerDeliveries"].as_object() {
+            let failures: serde_json::Map<String, serde_json::Value> = jobs
+                .iter()
+                .filter_map(|(key, job)| {
+                    job["failure"]
+                        .as_str()
+                        .map(|reason| (key.clone(), serde_json::json!(reason)))
+                })
+                .collect();
+            if !failures.is_empty() {
+                state["deliveryFailures"] = serde_json::Value::Object(failures);
+            }
+            if jobs
+                .get(super::delivery::OWNER)
+                .is_some_and(|job| job["failure"].is_null())
+            {
+                state["deliveryPending"] = serde_json::Value::Bool(true);
+            }
+        }
+    }
     // A page that asks nothing and waits to be marked seen ends with the kit's Mark as read
     // footer (publish.rs), answered or not.
     if record
