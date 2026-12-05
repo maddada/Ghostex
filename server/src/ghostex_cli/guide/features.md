@@ -5226,12 +5226,9 @@ version of the Projects features in Cursor and Claude Code.
   coordinator.
 - **Threads in the Project sidebar**: a coordinator's row shows the coordinator crown (a three-point outline) in
   place of its agent's logo (Ghostex AI and department leads keep their filled crown), and a crew icon
-  with one number: how many sessions under it (its threads' threads too) are
-  stuck waiting for your approval; when none, how many of its threads are
-  waiting on you; when none are waiting, how many are working; when neither,
-  how many threads it lists. The icon and number are red when the number counts
-  sessions waiting for approval, light blue when it counts threads waiting on
-  you, orange when it counts working threads, and grey otherwise. Point at the
+  with one number: in red, how many sessions under it (its threads' threads too)
+  are stuck waiting for your approval; when none, in orange, how many of its
+  threads are working. When neither, the crew icon is hidden. Point at the
   crown or the crew icon for a tooltip that says what they mean. The crown shows
   even with **Card details: agent icon** (`hideSessionAgentIconUntilHover`) on. Its
   threads sit indented right under it, without status dots of their own: the ones
@@ -5249,10 +5246,8 @@ version of the Projects features in Cursor and Claude Code.
   the coordinator itself is idle, and the red dot while a thread waits on you for
   something only you can do, such as a sign-in (a thread waiting for your
   approval turns the number red instead). The coordinator's own red dot or
-  question still shows over the yellow one. Opening an
-  coordinator marks its finished threads as seen, so their blue dots clear
-  (a thread waiting on a question or approval keeps its dot); otherwise opening
-  its chat leaves the fold and the older threads as you set them; opening one of its threads
+  question still shows over the yellow one. Opening the coordinator's chat
+  leaves the fold and the older threads as you set them; opening one of its threads
   unfolds the coordinator so the thread shows. A thread always shows right
   under its coordinator, whichever project, worktree or session group it runs
   in: it has no Park, Pin or Snooze (in its menu, its hover buttons or by
