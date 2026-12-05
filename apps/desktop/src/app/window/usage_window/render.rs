@@ -5,7 +5,7 @@
 use gpui::{
     AnimationExt as _, AnyElement, ClickEvent, Context, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative,
+    Styled as _, Window, deferred, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::input::Input;
 use gpui_component::tooltip::Tooltip;
@@ -16,8 +16,9 @@ use super::UsageWindowRoot;
 use super::data::{self, Breakdown, ComputerState, Metric, Period, Phase, Sum, View};
 use super::saved;
 use crate::app::helpers::{
-    chrome_agent_icon_color, chrome_color, chrome_ink, titlebar_svg_icon,
-    workspace_column_background, workspace_tab_agent_icon_path,
+    chrome_agent_icon_color, chrome_color, chrome_ink, chrome_uses_light_appearance,
+    floating_glass_active, floating_glass_backdrop, titlebar_svg_icon, workspace_column_background,
+    workspace_tab_agent_icon_path,
 };
 use crate::app::window::resources_style::{resource_card_border, resource_card_fill};
 
@@ -33,6 +34,7 @@ use placeholders::{placeholder_chart, placeholder_left};
 
 const SIDE_WIDTH: f32 = 132.0;
 const LEFT_COLUMN: f32 = 272.0;
+/// The plot's least height; it grows with the Agents list beside it (`render_chart`).
 const CHART_HEIGHT: f32 = 190.0;
 const CARD_RADIUS: f32 = 10.0;
 
@@ -222,7 +224,7 @@ fn picker_button(
 }
 
 impl Render for UsageWindowRoot {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_accounts(cx);
         let p = Ink::new();
         let view = data::build(
@@ -241,7 +243,7 @@ impl Render for UsageWindowRoot {
             .px(px(16.0))
             .pt(px(12.0))
             .pb(px(18.0))
-            .child(self.render_top(&view, p, cx))
+            .child(self.render_top(&view, p, window, cx))
             .child(match self.metric {
                 Metric::Limits => self.render_limits(p, cx),
                 _ => self.render_dashboard(&view, p, cx),
@@ -305,7 +307,13 @@ impl UsageWindowRoot {
             .into_any_element()
     }
 
-    fn render_top(&self, view: &View, p: Ink, cx: &mut Context<Self>) -> AnyElement {
+    fn render_top(
+        &self,
+        view: &View,
+        p: Ink,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let computers = if self.chosen_computers.len() == self.computers.len() {
             "All computers".to_string()
         } else if self.chosen_computers.len() == 1 {
@@ -364,8 +372,13 @@ impl UsageWindowRoot {
                         .text_size(px(12.0))
                         .text_color(p.muted)
                         .whitespace_nowrap()
-                        .child(data::range_label(&view.buckets)),
+                        .child(if view.buckets.is_empty() {
+                            data::period_range_label(self.period)
+                        } else {
+                            data::range_label(&view.buckets)
+                        }),
                 )
+                .children(self.render_reading_status(view, p, window, cx))
             })
             .child(div().flex_1())
             .child(segment(
@@ -406,14 +419,15 @@ impl UsageWindowRoot {
     }
 
     fn render_dashboard(&self, view: &View, p: Ink, cx: &mut Context<Self>) -> AnyElement {
-        let computers_card = self.render_computers_card(view, p, cx);
+        let computers_list = self.render_computers_list(view, p, cx);
         let has_figures = self
             .computers
             .iter()
             .any(|c| self.chosen_computers.contains(&c.id) && c.figures().is_some());
         if !has_figures {
             // Nothing to count yet: grey shapes of the figures while a computer is read; with none
-            // left to read (all out of date or not answering), the card alone says why, never $0.
+            // left to read (all out of date or not answering), the computers' list alone says why,
+            // never $0.
             let reading = self
                 .computers
                 .iter()
@@ -421,13 +435,13 @@ impl UsageWindowRoot {
             return h_flex()
                 .mt(px(14.0))
                 .w_full()
-                .items_start()
+                .items_stretch()
                 .gap(px(18.0))
                 .child(
                     v_flex()
                         .w(px(LEFT_COLUMN))
                         .flex_shrink_0()
-                        .children(computers_card)
+                        .children(computers_list)
                         .when(reading, |this| this.child(placeholder_left(p))),
                 )
                 .when(reading, |this| this.child(placeholder_chart(p)))
@@ -447,10 +461,8 @@ impl UsageWindowRoot {
         let left = v_flex()
             .w(px(LEFT_COLUMN))
             .flex_shrink_0()
-            .children(computers_card)
             .child(
                 div()
-                    .mt(px(14.0))
                     .text_size(px(28.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(p.ink)
@@ -525,10 +537,12 @@ impl UsageWindowRoot {
         v_flex()
             .w_full()
             .child(
+                // Stretched: the chart card is as tall as the column beside it, so no empty area
+                // shows under it however many agents the column lists.
                 h_flex()
                     .mt(px(14.0))
                     .w_full()
-                    .items_start()
+                    .items_stretch()
                     .gap(px(18.0))
                     .child(left)
                     .child(chart),
@@ -545,6 +559,11 @@ impl UsageWindowRoot {
             .into_any_element()
     }
 
+    /// The chart card. It stretches to the left column's height and its plot takes the room left
+    /// over, never less than `CHART_HEIGHT`.
+    ///
+    /// CDXC:AgentProviders 2026-12-05 DECISION:
+    /// User, of the empty area under the Daily cost chart when the Agents list beside it runs longer: "i hate seeing this empty area here pls fix ... make the chart have more height". The chart's bottom lines up with the left column's last row in Cost and Tokens, and in their loading skeleton.
     fn render_chart(&self, view: &View, p: Ink, cx: &mut Context<Self>) -> AnyElement {
         let metric = self.metric;
         let title = match (metric, view.hourly) {
@@ -753,7 +772,9 @@ impl UsageWindowRoot {
             .child(
                 h_flex()
                     .mt(px(8.0))
-                    .h(px(CHART_HEIGHT))
+                    .flex_1()
+                    .min_h(px(CHART_HEIGHT))
+                    .items_stretch()
                     .gap(px(8.0))
                     .child(
                         v_flex()
