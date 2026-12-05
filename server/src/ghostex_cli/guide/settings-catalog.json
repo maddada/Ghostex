@@ -12151,6 +12151,18 @@
       "agentWritable": false
     },
     {
+      "key": "agentDefaultEfforts",
+      "title": "Default effort",
+      "subtitle": "Choose the effort new OpenCode chats and threads start on with its Default model. Lists only the levels that model has; a level it lacks starts on the model's own. In OpenCode's row, shown once a Default model is chosen.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "json",
+      "default": {},
+      "agentWritable": false
+    },
+    {
       "key": "preferredAgentInterfaceOverrides",
       "title": "Default view per agent",
       "subtitle": "Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.",
