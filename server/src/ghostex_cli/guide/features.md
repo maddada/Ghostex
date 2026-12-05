@@ -1274,9 +1274,11 @@ with your computers: Hide Projects Without Sessions in its computer menu (hold
 the title), in Sort & Filter in its ⋯ menu and in its Settings > Sidebar &
 Sessions changes it on your computers too. On the same Sort & Filter page, while Session Tags is on, its last row,
 Show only tagged, opens the tag filters (Favorite, the status tags, your other
-tags and No tag); the row is ticked while one of them filters the list. When
-nothing matches, the list says "No sessions tagged X. Right-click a session >
-Tag As" with a Clear filter button.
+tags and No tag); the row is ticked while one of them filters the list. The
+phone's Sort & Filter has the same Show only tagged row, and its screen ends
+with Clear filter while a tag filters the list. When nothing matches, the list
+says "No sessions tagged X. Right-click a session > Tag As" with a Clear filter
+button.
 
 Workspaces keep different parts of your work apart, for example one per company
 you work for and a Personal one. Workspaces is an experimental built-in

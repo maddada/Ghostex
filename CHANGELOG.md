@@ -33,7 +33,7 @@
 
 - **Session order in the Project sidebar:** order a project's sessions by recent activity, alphabetically, by when they were created, or by hand (drag them, including sessions on your other computers), in Settings > Sidebar & Sessions or the sidebar's Sort & Filter menu. The phone's project list follows the same order, thanks to @roypadina.
 - **Change Session order from the phone:** the phone's Settings > Sidebar & Sessions and its Sort & Filter menu have the same four orders, and a pick there changes it on your computers. A computer with an older Ghostex asks to be updated first.
-- **Tag filters have their own submenu:** in the Project sidebar's Sort & Filter menu, the tag rows moved from the end of the page into Show only tagged, its last row, which is ticked while a tag filters the list.
+- **Tag filters have their own submenu:** in the Project sidebar's Sort & Filter menu, the tag rows moved from the end of the page into Show only tagged, its last row, which is ticked while a tag filters the list. The same on the phone, where Clear filter is at the bottom of Show only tagged.
 
 ### 🔄 Sync
 
