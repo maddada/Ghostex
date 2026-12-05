@@ -312,15 +312,27 @@ pub(crate) async fn send(
     } else {
         Duration::from_secs(20)
     };
-    match request(
+    // CDXC:Notifications 2026-12-05 in agents/command_turns.rs: marked before the command goes
+    // out, because its turn can end before the host's answer is read.
+    let marked = crate::agents::command_turns::mark_native_send(paths, target, text, interrupt);
+    let answer = request(
         &target.project_id,
         &target.session_id,
         "send",
         params,
         timeout,
     )
-    .await
-    {
+    .await;
+    let started_no_turn = match &answer {
+        Ok(result) => result.get("midTurn").and_then(Value::as_bool) == Some(true),
+        // The host may have taken it, so its turn may still run.
+        Err(ChannelError::NoAnswer) => false,
+        Err(_) => true,
+    };
+    if marked && started_no_turn {
+        crate::agents::command_turns::unmark_native_send(paths, target);
+    }
+    match answer {
         Ok(result) => Ok(result),
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
@@ -1356,6 +1368,16 @@ pub(crate) async fn switch_to_cli(
         if let Some(reason) = super::antigravity_profile::terminal_refusal(&session) {
             return Ok(Some(reason.to_string()));
         }
+        // CDXC:ChatImport 2026-12-05: an imported chat whose history is gone is presented as a
+        // Native chat so it opens on its chat (the user's pick "chat first"), which makes the
+        // phone offer Switch to Terminal-based on it. It has no agent to switch until its first
+        // message hands it over (chat_import/continued.rs), so the switch says so.
+        if crate::chat_import::is_read_only_import(&session) {
+            return Ok(Some(
+                "This imported chat continues here once you send it a message in its chat. Its terminal opens after that."
+                    .to_string(),
+            ));
+        }
         Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
             &paths, &session,
         ))
@@ -1543,7 +1565,8 @@ pub(crate) async fn switch_to_cli(
                 crate::agent_model_pins::SESSION_PIN_KEY.to_string(),
                 Value::Object(pin_json),
             );
-            if fam != "hermes" {
+            // OpenCode's terminal app takes no model option (its conversation keeps the model).
+            if fam != "hermes" && fam != "opencode" {
                 if let Some(existing_cmd) = runtime_settings
                     .get("agentCommand")
                     .and_then(Value::as_str)

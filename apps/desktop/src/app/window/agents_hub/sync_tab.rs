@@ -4,7 +4,8 @@
 //! CDXC:AgentSync 2026-09-16 WHY:
 //! The tab keeps no filesystem state of its own: the report, the plan and the apply result all arrive from the app, and every action is one command, so the Hub, the CLI and a remote host behave identically. The plan sheet always precedes an apply.
 use super::super::native_modal_kit::{
-    ModalRailItem, hsla, modal_bordered_segmented_control, rgba_of,
+    ModalRailItem, NoticeAction, NoticeCard, NoticeColors, bind_press, hsla,
+    modal_bordered_segmented_control, rgba_of,
 };
 use super::files_tab::hub_layout;
 use super::palette::HubPalette;
@@ -160,6 +161,33 @@ fn agent_name(
         .into_any_element()
 }
 
+/// The scan's failure in the detail pane, with the scan's own reason under it.
+fn render_scan_error(
+    hp: &HubPalette,
+    message: &str,
+    cx: &mut Context<GpuiAgentsHubModalWindow>,
+) -> AnyElement {
+    let colors = NoticeColors::new(hp.modal.light, hp.raised, hp.line, hp.foreground, hp.muted);
+    div()
+        .p(px(16.0))
+        .child(
+            NoticeCard::new(
+                "agents-hub-sync-scan-error",
+                "titlebar/alert-circle.svg",
+                "Couldn't scan your agents",
+            )
+            .detail(Some(message.to_string()))
+            .action(NoticeAction::primary(
+                "Scan again",
+                bind_press(cx, |this: &mut GpuiAgentsHubModalWindow, _window, cx| {
+                    this.rescan_sync_report(cx);
+                }),
+            ))
+            .render(&colors),
+        )
+        .into_any_element()
+}
+
 impl GpuiAgentsHubModalWindow {
     pub(crate) fn render_sync_tab(
         &mut self,
@@ -204,7 +232,7 @@ impl GpuiAgentsHubModalWindow {
         let detail = match self.sync.report.as_ref() {
             None => empty_note(&hp, "Scanning agents…"),
             Some(report) => match report.error_message.as_ref() {
-                Some(message) => empty_note(&hp, message.clone()),
+                Some(message) => render_scan_error(&hp, message, cx),
                 None => match report.agent(&self.sync.selected_id) {
                     Some(agent) => self.render_sync_agent_pane(&hp, report, agent, cx),
                     None => self.render_sync_overview(&hp, report, cx),

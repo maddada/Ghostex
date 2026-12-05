@@ -1,14 +1,26 @@
 use super::*;
 
-/// CDXC:Security 2026-11-21 DECISION:
-/// Fable's security review of the Claude limit resets (finding 1, proven live): any agent could spend one of the user's banked limit resets with `operation: "redeemReset"`, since this route took no caller and the account and grant ids are in `ghostex accounts --json`. A reset is the user's to spend: only their own computer (the desktop app's owner session, or the token file the app and their terminal use) or a paired phone may redeem one. An agent's session token, another computer, an extension or a Collab guest is refused with 403 and the refusal goes to the security log. Autopilot's own claims run inside gxserver and never come through here.
-const REDEEM_ONLY_YOU: &str = "Only the user can use a limit reset: from the account's usage panel in Ghostex or on their phone. Tell the user a reset is available; never use it for them.";
+/// CDXC:Security 2026-11-21 DECISION (updated 2026-12-05):
+/// Originally (2026-11-21), `redeemReset` was restricted to the user's own devices after Fable's
+/// security review.
+///
+/// CDXC:AgentProviders 2026-12-05 DECISION:
+/// User (2026-12-05): "Add the command to do this then use it :) I'm not on my pc. I want this
+/// command in the app for agents to be able to reset for claude and Codex when user asks for it".
+/// Local agent sessions (`Principal::Session`) and the user's own devices on this computer (or a
+/// paired phone) may call `redeemReset` (for agents, only when the user asks, via `ghostex
+/// accounts use-reset`). Other callers (peers, extensions, Collab guests, anonymous) remain
+/// refused with 403, and every `redeemReset` call is recorded in the security log. Autopilot's own
+/// claims run inside gxserver and never come through here.
+const REDEEM_LOCAL_ONLY: &str =
+    "Only the user or a local agent session on this computer can use a limit reset.";
 
 const HUB_ONLY_YOU: &str = "Only the user can manage CLIProxyAPI hubs and their accounts: in Settings > Accounts, on their phone, or from a terminal outside Ghostex (agent sessions and Ghostex terminal panes can't run hub add, update, or remove).";
 
 const ACCOUNTS_ONLY_YOU: &str = "Only the user can change accounts, sign in, or manage account helpers: in Settings > Accounts, on their phone, or from a terminal outside Ghostex.";
 
-const PRICES_ONLY_YOU: &str = "Only the user can set a model's price, in the Usage window.";
+const PRICES_ONLY_YOU: &str =
+    "Only the user can set a model's price: in Usage on their computer or on their phone.";
 
 const SWITCH_ONLY_HERE: &str = "Only the user can switch the Google account the Antigravity CLI uses, in Settings > Accounts on the computer it runs on.";
 
@@ -40,9 +52,6 @@ fn antigravity_summary(operation: &str) -> &'static str {
 /// Operations on `/api/agentAccounts` restricted to the user's own devices (owner session,
 /// paired phone, or the token file from a terminal outside a Ghostex session).
 fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
-    if operation == "redeemReset" {
-        return Some(("Use a limit reset", REDEEM_ONLY_YOU));
-    }
     if operation == "switchAntigravityAccount" {
         return Some((antigravity_summary(operation), SWITCH_ONLY_HERE));
     }
@@ -105,6 +114,12 @@ fn audit_target(params: &Map<String, Value>) -> String {
     String::new()
 }
 
+/// One of the user's own devices or a local agent session on this computer, allowed to run
+/// `redeemReset` (for agents, only when the user asks, via `ghostex accounts use-reset`).
+fn caller_may_redeem_reset(caller: &crate::security::Principal) -> bool {
+    caller.is_owner_device() || matches!(caller, crate::security::Principal::Session { .. })
+}
+
 /// Refuses a user-only account operation when `caller` is not one of the user's own devices
 /// (or is a token-file caller running inside a Ghostex session pane), recording a security-log
 /// entry with a non-secret target.
@@ -113,6 +128,17 @@ pub(crate) fn refuse_non_user_account_op(
     operation: &str,
     params: &Map<String, Value>,
 ) -> Option<DomainStateError> {
+    if operation == "redeemReset" {
+        if caller_may_redeem_reset(caller) {
+            return None;
+        }
+        return refused(
+            "accounts.redeemReset",
+            "Use a limit reset",
+            REDEEM_LOCAL_ONLY,
+            audit_target(params),
+        );
+    }
     let (summary, message) = user_only_gate(operation)?;
     // CDXC:AgentProviders 2026-12-01 DECISION: Q230 ("Allow it, Switch Google account stays on the computer"): the owner's paired phone may start, read and cancel Antigravity's Sign in from its Accounts screen, with the code box, as its chat card already can (Q216). Switch Google account stays on this computer: it changes the account every Antigravity on it uses. Replaces the 2026-11-29 rule that only this computer could start the Sign in (`refuse_unless_user_here`). Q326 ("Computer only"): Switch Google account stays on the computer from start to finish: while one runs, a paired phone gets no sign-in page or code id for it, and its Cancel, Sign in and code are refused (`ON_PHONE`, agent_sign_in.rs `hide_switch_from_phone`); the phone only says the switch is happening on the computer.
     if operation == "switchAntigravityAccount" {
@@ -216,6 +242,7 @@ pub(crate) async fn handle_accounts_http(
     let switch = ANTIGRAVITY_SIGN_IN_OPS
         .contains(&operation)
         .then(|| (operation.to_string(), audit_target(&params)));
+    let redeem_target = (operation == "redeemReset").then(|| audit_target(&params));
     let owned = state.clone();
     let answer =
         tokio::task::spawn_blocking(move || crate::accounts::endpoint::dispatch(&owned, &params))
@@ -233,6 +260,29 @@ pub(crate) async fn handle_accounts_http(
                 antigravity_summary(&operation),
             )
             .target(target),
+            crate::audit::Actor::current(),
+            outcome,
+            None,
+        );
+    }
+    // Every limit reset claim goes to the security log with who ran it and how it ended.
+    if let Some(target) = redeem_target {
+        let outcome = match &answer {
+            Ok(Ok(value)) if value["outcome"].as_str() == Some("success") => {
+                crate::audit::Outcome::Done
+            }
+            Ok(Ok(value)) => crate::audit::Outcome::Failed(
+                value["message"]
+                    .as_str()
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or("Limit reset was not used.")
+                    .to_string(),
+            ),
+            Ok(Err(error)) => crate::audit::Outcome::Failed(error.message.clone()),
+            Err(error) => crate::audit::Outcome::Failed(error.to_string()),
+        };
+        crate::audit::record(
+            crate::audit::Action::new("accounts.redeemReset", "Use a limit reset").target(target),
             crate::audit::Actor::current(),
             outcome,
             None,

@@ -92,6 +92,10 @@ pub struct MessagesState {
     /// When reads started getting no answer from Ghostex's service, while they still get none.
     /// Cleared by any answer, a refusal included.
     pub unreachable_since_ms: Option<f64>,
+    /// When the chat began showing a copy it kept (the saved copy on disk, or the host's cached
+    /// fold), while Ghostex has not yet answered with the chat as it is now
+    /// (`extras::saved_copy`).
+    pub saved_copy_since_ms: Option<f64>,
     /// Reads in a row that got no answer, which picks the next retry's delay
     /// (`unreachable_retry_delay_ms`). Cleared with `unreachable_since_ms`.
     pub unreachable_failures: u32,
@@ -105,8 +109,8 @@ pub struct MessagesState {
     pub retained_saved_at_ms: f64,
     /// When the debounced retained write is due, or `None` when none is pending.
     pub persist_due_ms: Option<f64>,
-    /// The last retained write found the snapshot over the record bound, so the next one counts
-    /// it before keeping any of it (`session::persistence::flush_due`).
+    /// The last retained write found the snapshot over the record bound, so the next one goes
+    /// straight to keeping its newest rows (`session::persistence::flush_due`).
     pub persisted_over_bound: bool,
     /// The ids of the sends the last retained write was asked to keep with the chat
     /// (`session::persistence::kept_sends`), so a send coming or going asks for another.

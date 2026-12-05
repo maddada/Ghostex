@@ -354,6 +354,7 @@ pub fn partition_completed_work(
                 && !(grouped && is_subagent_report(message)))
             || suppressed_turn_label(message).as_deref() == Some("Interrupted")
             || is_setting_status(message)
+            || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
             || crate::transcript::open_questions::asks_questions(message)
         {
             visible_artifacts.push(message.clone());

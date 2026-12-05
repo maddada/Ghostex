@@ -42,6 +42,17 @@ mod crash_report {
     pub(crate) fn record_uncaught_exception(_name: &str, _reason: &str, _call_stack: &[String]) {}
     pub(crate) fn note_event(_event: &str) {}
 }
+// terminal_element.rs draws the app's scrollbar hairline (`crate::app::window::native_modal_kit`);
+// this demo has no app module, so it carries just that file, which is pure gpui.
+#[path = "../app/window/native_modal_kit/app_scrollbar.rs"]
+mod app_scrollbar;
+mod app {
+    pub(crate) mod window {
+        pub(crate) mod native_modal_kit {
+            pub(crate) use crate::app_scrollbar::*;
+        }
+    }
+}
 #[path = "../spawn_without_fork.rs"]
 mod spawn_without_fork;
 #[path = "../terminal_element.rs"]

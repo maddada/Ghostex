@@ -40,8 +40,10 @@ pub(super) async fn handle_peer_http_request(
             format!("{path} is not available to another computer's agents."),
         ));
     }
-    match bearer_token(request.headers()).and_then(authorize_peer_token) {
-        Some(PeerAuthorization::Allowed { .. }) => {}
+    let caller = match bearer_token(request.headers()).and_then(authorize_peer_token) {
+        Some(PeerAuthorization::Allowed { server_id, name }) => {
+            crate::audit::Caller::ConnectedComputer { server_id, name }
+        }
         Some(PeerAuthorization::AccessOff { name }) => {
             let this = crate::connected_computers::this_computer_name();
             return Ok(refuse(
@@ -57,10 +59,14 @@ pub(super) async fn handle_peer_http_request(
                 "Only a connected computer's agents can use this port.".to_string(),
             ));
         }
-    }
-    Ok(route_http(state, request, request_id.clone())
-        .await
-        .response)
+    };
+    // The security log names the connected computer that asked, as the main listener does
+    // (http_dispatch.rs).
+    Ok(
+        crate::audit::with_caller(caller, route_http(state, request, request_id.clone()))
+            .await
+            .response,
+    )
 }
 
 /// Binds the way-back listener on a free loopback port and serves it until shutdown.

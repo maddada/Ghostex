@@ -358,6 +358,9 @@ fn create_and_start_agent_session(
         &agent_settings,
     )
     .map_err(zmx_error)?;
+    if resume_agent_session_id.is_none() {
+        crate::session_chat_opencode::queue_start_model(db, &project_value, &session);
+    }
     Ok(session)
 }
 

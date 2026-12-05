@@ -358,10 +358,15 @@ impl GhostexGpuiApp {
                         && self.renderer_open_remote_machine_id(&message).is_none()
                     {
                         self.open_browser_url_behind_install_prompt(message, window, cx);
+                        // After a failed download the Browser says so with Try again
+                        // (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs), and the agent
+                        // is told the same instead of "still loading".
+                        let error =
+                            crate::app::helpers::web_runtime::web_runtime_not_ready_agent_message();
                         return Ok(json!({
                             "accepted": false,
                             "action": action,
-                            "error": "The Browser's web runtime is still loading; Ghostex installs it on its own. Open the page again in a minute.",
+                            "error": error,
                             "ok": false,
                         }));
                     }

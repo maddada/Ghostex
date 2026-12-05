@@ -53,6 +53,7 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
     "agentAcceptAllEnabled",
     "agentSessionMode",
     "agentDefaultModels",
+    "agentDefaultEfforts",
     "nativeSwitchOfferDismissedAgents",
     "showQuickModelPickerInTerminal",
 ];
@@ -105,6 +106,7 @@ pub const SIDEBAR_ORGANIZATION_KEYS: &[&str] = &[
     "unifiedWorkingSection",
     "unifiedGroupByProject",
     "unifiedSessionOrder",
+    "projectSessionOrder",
     "groupSessionsByTags",
     "unifiedProjectOrder",
     "sidebarSessionTagListItems",
@@ -145,6 +147,12 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
         "coordinator" => COORDINATOR_KEYS.to_vec(),
         "spaces" => SIDEBAR_ORGANIZATION_KEYS.to_vec(),
         super::ALWAYS_CATEGORY => ALWAYS_SYNCED_KEYS.to_vec(),
+        // Settings > Sync's own switches, shared while a primary computer is set (primary.rs).
+        super::PRIMARY_CATEGORY => super::SYNC_CATEGORIES
+            .iter()
+            .filter(|category| category.available)
+            .map(|category| category.setting_key)
+            .collect(),
         _ => Vec::new(),
     }
 }

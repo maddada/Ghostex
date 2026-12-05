@@ -113,7 +113,14 @@ pub(crate) enum KanbanPanel {
 #[derive(Clone, Debug)]
 pub(crate) enum KanbanConversationRequest {
     State,
-    StartWork { ticket_id: String },
+    StartWork {
+        ticket_id: String,
+    },
+    SendToCoordinator,
+    /// Saving the project's default to a new session, then starting `then_start` that way.
+    SetStartTarget {
+        then_start: String,
+    },
     Jump,
 }
 
@@ -122,6 +129,8 @@ pub(crate) enum KanbanConversationRequest {
 pub(crate) struct KanbanMenuAnchors {
     pub(crate) filters: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) card_view: Rc<Cell<Bounds<Pixels>>>,
+    /// The ticket panel's Start work arrow.
+    pub(crate) start_target: Rc<Cell<Bounds<Pixels>>>,
 }
 
 /// The notice's Install Beads button: gxserver's managed Beads tool and the install it runs.
@@ -202,6 +211,8 @@ pub(crate) struct NativeKanbanState {
     pub(crate) lane_lists: HashMap<String, KanbanLaneList>,
     /// The lanes' sideways scroll; lanes scrolled out of view skip their cards.
     pub(crate) lanes_scroll: ScrollHandle,
+    /// The Edit / New ticket panel's form, for its scrollbar (`panel.rs`).
+    pub(crate) ticket_panel_scroll: ScrollHandle,
     /// While a card is dragged near the board's left or right edge: how far the board scrolls per
     /// frame (negative towards the left) and the task that applies it (`board_scroll.rs`).
     pub(crate) drag_autoscroll_step: f32,

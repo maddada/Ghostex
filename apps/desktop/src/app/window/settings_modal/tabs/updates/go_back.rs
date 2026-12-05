@@ -250,7 +250,7 @@ impl UpdatesTab {
     }
 }
 
-fn muted(p: &SettingsPalette, text: impl Into<SharedString>) -> AnyElement {
+pub(super) fn muted(p: &SettingsPalette, text: impl Into<SharedString>) -> AnyElement {
     div()
         .whitespace_normal()
         .text_color(hsla(p.muted))

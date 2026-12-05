@@ -638,11 +638,48 @@ pub(crate) struct KanbanConversationLink {
     pub(crate) live: bool,
 }
 
+/// Where Start work sends a bead in this project: gxserver keeps the project's last pick
+/// (CDXC:ProjectBoard 2026-12-05 in server/src/board_start_work_target.rs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum KanbanStartTarget {
+    #[default]
+    NewSession,
+    Coordinator,
+}
+
+impl KanbanStartTarget {
+    pub(crate) fn wire(self) -> &'static str {
+        match self {
+            Self::NewSession => "newSession",
+            Self::Coordinator => "coordinator",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::NewSession => "Start new session",
+            Self::Coordinator => "Send to coordinator",
+        }
+    }
+
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            Self::NewSession => "titlebar/player-play.svg",
+            Self::Coordinator => "titlebar/coordinator-crown-points.svg",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct KanbanConversationState {
     pub(crate) agents: Vec<KanbanAgent>,
     pub(crate) default_agent_id: Option<String>,
     pub(crate) links: Vec<KanbanConversationLink>,
+    /// The project's Start work default; always `NewSession` without a coordinator, or when the
+    /// computer's Ghostex is older and does not say.
+    pub(crate) start_target: KanbanStartTarget,
+    /// The project's main coordinator's title, when it has one (empty when it has no title yet).
+    pub(crate) coordinator: Option<String>,
 }
 
 impl KanbanConversationState {
@@ -701,10 +738,24 @@ impl KanbanConversationState {
             .unwrap_or_default();
         // Newest first, like `compareConversationLinksNewestFirst`.
         links.sort_by(|left, right| right.0.cmp(&left.0));
+        let start_work = value.get("startWork");
+        let coordinator = start_work
+            .and_then(|start| start.get("coordinator"))
+            .filter(|coordinator| coordinator.is_object())
+            .map(|coordinator| string(coordinator, "title").unwrap_or_default());
+        let start_target = match start_work
+            .and_then(|start| start.get("target"))
+            .and_then(Value::as_str)
+        {
+            Some("coordinator") if coordinator.is_some() => KanbanStartTarget::Coordinator,
+            _ => KanbanStartTarget::NewSession,
+        };
         Self {
             agents,
             default_agent_id: string(value, "defaultAgentId"),
             links: links.into_iter().map(|(_, link)| link).collect(),
+            start_target,
+            coordinator,
         }
     }
 

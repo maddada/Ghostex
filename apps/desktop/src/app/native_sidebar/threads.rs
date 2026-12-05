@@ -631,22 +631,17 @@ impl GhostexGpuiApp {
     }
 }
 
-/// The overlapping dots a coordinator draws for its threads, with its own status: folded, the
-/// threads its fold hides (gx-core `RowNesting::folded_status`); open, its whole team
-/// (`RowNesting::team_status`); `None` while none has a dot.
+/// The dots a row with threads draws in place of its own (gx-core `RowNesting::team_status`): a
+/// coordinator's red dot while a worker under it waits on the user alone, a lead's linked
+/// sessions' stack with its own; `None` while there is none, so the row draws its own dot.
 ///
-/// CDXC:Coordinators 2026-11-15 DECISION (issue #618, Q3275): coloured status dots on each
-/// coordinator, open or folded, sub-coordinators' threads included; the phone does the same.
-///
-/// CDXC:Coordinators 2026-10-24 SEE-ALSO: the user's decision on gx-core `RowNesting::folded_status` ("show 2 dots (yellow and blue) in this case (they need to be overlapping dots pls)"); the phone draws the same stack in apps/mobile/app/src/components/sessions/SessionRow.tsx.
+/// CDXC:Coordinators 2026-12-04 SEE-ALSO: the user's decision on gx-core `SessionRow::is_worker` ("the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar"); the phone draws the same in apps/mobile/app/src/components/sessions/SessionRow.tsx.
 pub(crate) fn folded_status_indicator(
     session: &NativeSidebarSession,
     scale: f32,
     ring: gpui::Hsla,
 ) -> Option<AnyElement> {
-    // Folded, the threads the fold hides; unfolded, the whole team (gx-core
-    // `RowNesting::team_status`), so a coordinator with sub-coordinators under it still says its
-    // team works or needs you.
+    // Folded or open, the same dots (gx-core `RowNesting::team_status`).
     let threads = session.details.get("coordinatorThreads")?;
     let status = threads
         .get("foldedStatus")

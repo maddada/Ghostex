@@ -117,6 +117,7 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
             .answer_request
             .as_ref()
             .is_some_and(|request| request.retry.reconnecting),
+        autopilot: crate::extras::autopilot_card::line(state, context),
         loading: card.loading,
         approval_ask: match prompt.as_ref() {
             Some(InteractivePrompt::Approval { tool, .. }) => approval_ask(tool).to_string(),

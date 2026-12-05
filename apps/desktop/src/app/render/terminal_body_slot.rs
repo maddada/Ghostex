@@ -54,6 +54,7 @@ impl GhostexGpuiApp {
     pub(crate) fn render_terminal_body_slot(
         &self,
         leaf: &WorkspaceLeaf,
+        right_rail_reach: f32,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         if let Some(session_id) = leaf.tab_group.active_session_id() {
@@ -69,6 +70,11 @@ impl GhostexGpuiApp {
             remain retained because they own the process.
             */
             if self.agents_chat_mode_sessions.contains(&session_id) {
+                if let Some(chat) = self.native_chat_views.get(&session_id) {
+                    chat.update(cx, |chat, cx| {
+                        chat.set_right_rail_reach(right_rail_reach, cx)
+                    });
+                }
                 return self.render_agents_session_chat_body(leaf.pane_id, session_id, cx);
             }
         }
@@ -197,6 +203,8 @@ impl GhostexGpuiApp {
             .min_h_0()
             .w_full()
             .bg(workspace_terminal_body_color(presentation_state))
+            // The terminal's own padding already keeps part of the rail's reach clear.
+            .pr(px((right_rail_reach - terminal_horizontal_padding).max(0.0)))
             .when_some(gpui_engine_slot_id, |this, slot_id| {
                 this.capture_any_mouse_down(cx.listener(
                     move |this, _event: &MouseDownEvent, window, cx| {
@@ -319,7 +327,7 @@ impl GhostexGpuiApp {
                         }
                     }
                     AgentsTerminalBodyPresentation::MissingSessionPlaceholder => {
-                        this.child(self.render_terminal_missing_session_placeholder(session_id))
+                        this.child(self.render_terminal_missing_session_placeholder(pane_id, session_id, cx))
                     }
                     AgentsTerminalBodyPresentation::EmptyWorkspacePlaceholder => this,
                     AgentsTerminalBodyPresentation::MountSlot

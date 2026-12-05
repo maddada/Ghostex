@@ -206,6 +206,7 @@ pub(crate) fn apply_gpui_component_theme(cx: &mut gpui::App) {
     if Theme::global(cx).mode != mode {
         Theme::change(mode, None, cx);
     }
+    crate::app::window::native_modal_kit::set_app_scrollbar_light(mode == ThemeMode::Light);
     let menu = crate::app::helpers::titlebar_popup_menu_background();
     let theme = Theme::global_mut(cx);
     theme.popover = menu;

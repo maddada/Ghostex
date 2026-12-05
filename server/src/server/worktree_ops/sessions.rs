@@ -920,9 +920,9 @@ pub(crate) fn create_and_start_worktree_session(
         apply_created_session_identity(&repository, &created, &create_params).and_then(|session| {
             let project_id = value_text(&session, "projectId")?;
             let session_id = value_text(&session, "sessionId")?;
-            Ok((project_id, session_id))
+            Ok((project_id, session_id, session))
         });
-    let (project_id, session_id) = match identity {
+    let (project_id, session_id, session) = match identity {
         Ok(identity) => identity,
         Err(error) => {
             remove_created_worktree_session_row(&repository, &created);
@@ -975,6 +975,7 @@ pub(crate) fn create_and_start_worktree_session(
     a delta that cannot be published is logged instead — the next presentation
     snapshot carries the row anyway.
     */
+    crate::session_chat_opencode::queue_start_model(&db, &project, &session);
     if let Err(error) =
         schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id)
     {

@@ -337,7 +337,7 @@ impl GhostexGpuiApp {
                 this.native_kanban_upsert_local_issue(issue);
                 this.native_kanban_write_staged_blockers(&issue_id, staged_blockers, cx);
                 if start_after_create {
-                    this.native_kanban_start_work(&issue_id, cx);
+                    this.native_kanban_start_default(&issue_id, cx);
                 }
                 this.native_kanban_reconcile_created(
                     &issue_id,

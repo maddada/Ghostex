@@ -340,6 +340,14 @@ pub(crate) enum GpuiAppToastAction {
     /// "Trust <project>'s project file?": Not now or Trust this project, answered to the call
     /// waiting on it (app/project_file_trust.rs).
     ProjectFileTrust { ask_id: String },
+    /// Open in VS Code on "File too big for Files": the file a chat on another computer linked,
+    /// in the VS Code view (session_chat_context_menu/remote_files.rs).
+    OpenChatFileInCode {
+        remote_machine_id: String,
+        project_id: String,
+        session_id: String,
+        path: String,
+    },
 }
 
 impl GpuiAppToastAction {
@@ -357,6 +365,7 @@ impl GpuiAppToastAction {
             Self::ResetInterfaceScale => "Set to 100%",
             Self::RepairSpaceo => "Repair",
             Self::ProjectFileTrust { .. } => "Trust this project",
+            Self::OpenChatFileInCode { .. } => "Open in VS Code",
             Self::SecurityApproval { deny: false, .. } => "Approve",
             Self::SecurityApproval { deny: true, .. } => "Deny",
             Self::NativeProjectPathAction { label, .. }

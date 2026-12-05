@@ -772,6 +772,7 @@ pub(super) fn match_grok_segment(segment: &str) -> Option<SessionChatDetectedSel
         checkout_status: None,
         model_catalog: None,
         prompt_suggestion: None,
+        claude_ultracode: None,
     })
 }
 
@@ -1030,6 +1031,7 @@ pub(super) fn match_antigravity_statusline(line: &str) -> Option<SessionChatDete
             checkout_status: None,
             model_catalog: None,
             prompt_suggestion: None,
+            claude_ultracode: None,
         });
     }
     let mode = before.last().and_then(|segment| antigravity_mode(segment));
@@ -1097,6 +1099,7 @@ pub(super) fn match_antigravity_statusline(line: &str) -> Option<SessionChatDete
         checkout_status: None,
         model_catalog: None,
         prompt_suggestion: None,
+        claude_ultracode: None,
     })
 }
 

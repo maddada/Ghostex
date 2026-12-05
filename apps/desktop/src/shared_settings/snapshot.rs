@@ -506,6 +506,17 @@ impl SharedSidebarSettingsSnapshot {
         legacy_document_file_open_target(&self.object, kind)
     }
 
+    /// Where an HTML, SVG or PDF file opens: the browser unless the user picked another place
+    /// (CDXC:SessionChat 2026-12-05 in server/src/project_docs/browser_link.rs).
+    pub fn browser_file_open_target(&self) -> SharedFileOpenTarget {
+        SharedFileOpenTarget::from_settings_value(Some(
+            self.object
+                .get("browserFileOpenTarget")
+                .and_then(Value::as_str)
+                .unwrap_or("browser"),
+        ))
+    }
+
     /// Where every other file (code and text) opens.
     pub fn other_file_open_target(&self) -> SharedFileOpenTarget {
         SharedFileOpenTarget::from_settings_value(

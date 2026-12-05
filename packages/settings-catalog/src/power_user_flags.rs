@@ -2,11 +2,17 @@
 //! that has some keeps them together in a collapsed "Power User Flags" section at its bottom (the
 //! desktop's fold row, `settings_modal/fields/advanced.rs`); the rows never move to another page.
 //! The section is hidden unless the saved Experience level is Advanced, or one of that page's
-//! flags differs from its default, so nobody loses a setting they changed. Settings search finds
-//! a flag only while its page's section shows. The desktop, `ghostex settings` and the Help files
-//! read these tables; the phone keeps its own Settings > Advanced page.
+//! flags whose row this platform shows differs from its default, so nobody loses a setting they
+//! changed. Settings search finds a flag only while its page's section shows. The desktop,
+//! `ghostex settings` and the Help files read these tables; the phone keeps its own Settings >
+//! Advanced page.
 //!
-//! CDXC:Settings 2026-11-27 DECISION:
+//! CDXC:Settings 2026-12-05 DECISION:
+//! User, Q565, asked whether a changed flag should still open its page's section on Chill and
+//! Regular: "Keep the rule". Only a flag whose row this platform shows counts (`page_shown`): on
+//! Linux the Theme page stayed open over the macOS-only menu blur rows, which nobody there can see
+//! or change. Supersedes the date of the 2026-11-27 decision below and keeps its words.
+//! The 2026-11-27 decision:
 //! User: "ok i changed my mind, i don't want advanced flag like this as a new page.. i think let's
 //! just hide settings from the advanced area of each page we currently have unless the user has
 //! "Advanced" mode enabled. my picks above is everything that should be set to that basically but
@@ -21,8 +27,10 @@
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/search.rs (`RowTier`), store.rs
 //! (`power_user_flags_shown`), tabs/general/experience/page.rs (saving the level).
 
-use crate::experience::{area_matches, Preset, AREAS};
+use crate::availability;
+use crate::experience::{Preset, AREAS};
 use crate::json::ToJson;
+use crate::Platform;
 use serde_json::{Map, Value};
 
 /// The section's title on every page.
@@ -263,59 +271,69 @@ pub fn level_is_advanced(value: &dyn Fn(&str) -> Value) -> bool {
 }
 
 /// Whether page `page` shows its Power User Flags section: on Advanced, or while one of its flags
-/// differs from its default (`is_modified`).
-pub fn page_shown(page: &str, advanced: bool, is_modified: &dyn Fn(&str) -> bool) -> bool {
-    advanced || keys_of(page).iter().any(|key| is_modified(key))
+/// differs from its default (`is_modified`) and its row exists on `platform` (`read` gives another
+/// setting's saved value as text, for rows another setting hides; `availability::row_hidden`).
+pub fn page_shown(
+    page: &str,
+    advanced: bool,
+    platform: Platform,
+    is_modified: &dyn Fn(&str) -> bool,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    advanced
+        || keys_of(page)
+            .iter()
+            .any(|key| is_modified(key) && !availability::row_hidden(platform, key, read))
 }
 
 /// The flags of every page whose section is hidden: Settings search and the pages leave them out.
-pub fn hidden_keys(advanced: bool, is_modified: &dyn Fn(&str) -> bool) -> Vec<&'static str> {
+pub fn hidden_keys(
+    advanced: bool,
+    platform: Platform,
+    is_modified: &dyn Fn(&str) -> bool,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Vec<&'static str> {
     if advanced {
         return Vec::new();
     }
     PAGES
         .iter()
-        .filter(|flags| !page_shown(flags.page, false, is_modified))
+        .filter(|flags| !page_shown(flags.page, false, platform, is_modified, read))
         .flat_map(|flags| flags.keys.iter().copied())
         .collect()
 }
 
-/// Saves the Advanced level for someone whose Experience already matches Advanced in every area but
-/// who has never saved a level (`LEVEL_KEY` missing or empty), so their Power User Flags show as they
-/// did before the level existed. Returns whether it changed `settings`; a saved level, or any area
-/// that is not on Advanced, is left alone.
+/// Puts the level back to Regular, the first-run level, for someone the 2026-11-27 start-up step
+/// set to Advanced only because their Experience settings were never touched: the level is still
+/// Advanced and every setting an Experience area sets still holds its default (the defaults are
+/// Advanced's values). Only the level changes; the area settings and every other setting stay.
+/// Returns whether it changed `settings`.
 ///
-/// CDXC:Settings 2026-11-27 DECISION:
-/// User, asked whether people who already match Advanced should get the saved level: "Migrate
-/// them." The desktop runs this once, behind a marker file, at start-up when the settings file
-/// already exists (`mark_existing_advanced_once` in apps/desktop/src/shared_settings/
-/// experience_level.rs), with no UI. A key the file does not hold reads as its default.
-pub fn mark_existing_advanced(settings: &mut Map<String, Value>) -> bool {
-    let saved_level = settings
-        .get(LEVEL_KEY)
-        .and_then(Value::as_str)
-        .is_some_and(|level| !level.is_empty());
-    if saved_level {
+/// CDXC:Settings 2026-12-05 DECISION:
+/// The 2026-11-27 step ("Migrate them") saved Advanced for everyone whose areas matched Advanced,
+/// which included everyone who had never opened Experience, so they saw every page's Power User
+/// Flags. User, Q564: "A. Fix both": the step is gone, and the desktop runs this once, behind its
+/// own marker file, only where the old step's marker says it saved Advanced
+/// (`restore_untouched_level_once` in apps/desktop/src/shared_settings/experience_level.rs). Someone
+/// who picked Advanced on purpose but never changed an area's switch cannot be told apart and goes
+/// to Regular too; clicking the Advanced card brings the flags back. Supersedes CDXC:Settings
+/// 2026-11-27 "Migrate them".
+pub fn restore_untouched_level(settings: &mut Map<String, Value>) -> bool {
+    if settings.get(LEVEL_KEY).and_then(Value::as_str) != Some(Preset::Advanced.id()) {
         return false;
     }
-    let advanced = {
-        let value = |key: &str| {
-            settings
-                .get(key)
-                .cloned()
-                .or_else(|| crate::default_value(key).map(|value| value.to_json().to_value()))
-                .unwrap_or(Value::Null)
-        };
-        AREAS
-            .iter()
-            .all(|area| area_matches(area, &value).contains(&Preset::Advanced))
-    };
-    if !advanced {
+    let untouched = AREAS.iter().flat_map(|area| area.keys()).all(|key| {
+        let default = crate::default_value(key).map(|value| value.to_json().to_value());
+        settings
+            .get(key)
+            .is_none_or(|value| Some(value) == default.as_ref())
+    });
+    if !untouched {
         return false;
     }
     settings.insert(
         LEVEL_KEY.to_string(),
-        Value::String(Preset::Advanced.id().to_string()),
+        Value::String(crate::experience::FIRST_RUN_PRESET.id().to_string()),
     );
     true
 }

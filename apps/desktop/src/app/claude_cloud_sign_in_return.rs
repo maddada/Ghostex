@@ -112,8 +112,8 @@ impl GhostexGpuiApp {
         return_tab: &'static str,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.native_app_modal_kind() == Some(GpuiAppModalKind::Settings) {
-            self.close_native_app_modal_from_bridge(cx);
+        if self.settings_window_kind() == Some(GpuiAppModalKind::Settings) {
+            self.remove_settings_window(cx);
         }
         hide_claude_sign_in_return_button(cx);
         let main = self.main_window_bounds;

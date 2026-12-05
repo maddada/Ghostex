@@ -289,6 +289,11 @@ pub struct NoteTurns {
     in_note_turn: bool,
     /// Whether that row is in a turn a message from another agent (a thread's report) opened.
     in_report_turn: bool,
+    /// Whether a note joined the running turn (it opened none of its own) since the last message
+    /// the user or another agent sent.
+    note_joined: bool,
+    /// Whether the agent wrote a real reply (more than an acknowledgement) since that message.
+    replied: bool,
 }
 
 /// What an agent answers a message that needs nothing of it: a bare acknowledgement, matched
@@ -314,6 +319,30 @@ fn is_acknowledgement(message: &ChatMessage) -> bool {
         .trim()
         .to_lowercase();
     ACKNOWLEDGEMENTS.contains(&words.as_str())
+}
+
+/// Whether `message` is the agent's reply in words: text that is more than an acknowledgement.
+fn is_real_reply(message: &ChatMessage) -> bool {
+    if message.role != ChatRole::Assistant {
+        return false;
+    }
+    let mut words = String::new();
+    for block in &message.blocks {
+        if let ChatBlock::Text { text } = block {
+            let text = text.trim();
+            // Longer than every acknowledgement: no need to gather the rest.
+            if text.len() > 16 {
+                return true;
+            }
+            words.push_str(text);
+        }
+    }
+    let words = words
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim()
+        .to_lowercase();
+    !ACKNOWLEDGEMENTS.contains(&words.as_str())
 }
 
 /// Whether `message` is another agent's message delivered as a user row: a thread's report, drawn
@@ -365,14 +394,31 @@ fn opens_own_turn(row: &ChatMessage, turns: &NoteTurns) -> bool {
 /// only right after the agent's finished reply does the report open a turn, and the user's own
 /// words end it. A real reply is never hidden, nor anything in a turn the user's message opened.
 /// A turn a note opened already goes whole, its "ok" with it.
+///
+/// CDXC:Coordinators 2026-12-05 WHY:
+/// GitHub #1192: a user asked a coordinator a question and the chat showed only "ok". Ghostex's
+/// note went with the question and joined the same turn; the coordinator answered the question,
+/// then answered the note's "if nothing is left to do, reply ok" with "ok". That "ok" was the
+/// turn's last text, so it was drawn as the reply and the real answer folded into "Worked for".
+/// In a turn the user's message opened, a bare acknowledgement after a note that joined it is
+/// dropped once the agent has already replied in words, so the answer is the turn's reply again.
+/// A lone "ok" (the turn's only words) still shows: it may be the reply to the user.
 pub fn without_note_turns_after(
     rows: Vec<crate::state::ChatRow>,
     turns: &mut NoteTurns,
 ) -> Vec<crate::state::ChatRow> {
     if !turns.in_note_turn
         && !turns.in_report_turn
+        && !turns.note_joined
         && !rows.iter().any(|row| is_system_only(row) || is_report(row))
     {
+        for row in &rows {
+            if row.role == ChatRole::User {
+                turns.replied = false;
+            } else if !turns.replied && is_real_reply(row) {
+                turns.replied = true;
+            }
+        }
         if let Some(last) = rows.iter().rev().find(|row| row.role != ChatRole::System) {
             turns.previous = Some(last.role.clone());
             turns.previous_at = last.timestamp;
@@ -395,6 +441,7 @@ pub fn without_note_turns_after(
             // running turn, and nothing is hidden (`opens_own_turn`).
             if !row.queued {
                 turns.in_note_turn = opens_own_turn(&row, turns);
+                turns.note_joined |= !turns.in_note_turn;
             }
             turns.previous = Some(row.role.clone());
             turns.previous_at = row.timestamp;
@@ -403,6 +450,8 @@ pub fn without_note_turns_after(
         if row.role == ChatRole::User {
             // Any user row ends a note's turn, a report included: the report card always shows.
             turns.in_note_turn = false;
+            turns.note_joined = false;
+            turns.replied = false;
             if is_report(&row) {
                 // Like a note: a report opens a turn of its own only after the agent's finished
                 // reply; landing in a running turn it changes nothing.
@@ -416,9 +465,13 @@ pub fn without_note_turns_after(
         }
         turns.previous = Some(row.role.clone());
         turns.previous_at = row.timestamp;
-        if turns.in_note_turn || (turns.in_report_turn && is_acknowledgement(&row)) {
+        let acknowledges = is_acknowledgement(&row);
+        if turns.in_note_turn
+            || (acknowledges && (turns.in_report_turn || (turns.note_joined && turns.replied)))
+        {
             continue;
         }
+        turns.replied |= !acknowledges && is_real_reply(&row);
         kept.push(row);
     }
     kept

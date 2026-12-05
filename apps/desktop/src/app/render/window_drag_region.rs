@@ -83,7 +83,7 @@ fn window_drag_double_click_action(_window: &mut gpui::Window) {}
 /// on the region: the tabs stop only their presses and the sidebar's buttons only their clicks, and
 /// double-clicking either must stay theirs.
 pub(crate) fn window_drag_region<E: InteractiveElement>(element: E) -> E {
-    drag_region(element, false)
+    drag_region(element, false, true)
 }
 
 /// A drag region for a child window that moves on its own (the page window, a dock row's
@@ -91,15 +91,22 @@ pub(crate) fn window_drag_region<E: InteractiveElement>(element: E) -> E {
 /// GpuiGhostexCapture.m). Every other region keeps `window_drag_region`, and with it the drag it
 /// always had.
 pub(crate) fn child_window_drag_region<E: InteractiveElement>(element: E) -> E {
-    drag_region(element, true)
+    drag_region(element, true, true)
 }
 
-fn drag_region<E: InteractiveElement>(element: E, child_window: bool) -> E {
+/// `child_window_drag_region` for a window that is moved but never zoomed (Settings, which keeps
+/// its size): a double click on it does nothing. The web build draws no Settings window.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn child_window_move_region<E: InteractiveElement>(element: E) -> E {
+    drag_region(element, true, false)
+}
+
+fn drag_region<E: InteractiveElement>(element: E, child_window: bool, zooms: bool) -> E {
     #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
     let _ = child_window;
     element
         .window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
+        .on_mouse_down(MouseButton::Left, move |event, window, _| {
             let app_owned = window_drag_is_app_owned(window);
             log_window_drag(
                 "press",
@@ -108,7 +115,7 @@ fn drag_region<E: InteractiveElement>(element: E, child_window: bool) -> E {
             );
             set_window_drag_press(app_owned.then_some(event.position));
             WINDOW_DRAG_DOUBLE_PRESS.store(
-                event.click_count == 2,
+                zooms && event.click_count == 2,
                 std::sync::atomic::Ordering::Relaxed,
             );
             WINDOW_DRAG_MOVE_LOGGED.store(false, std::sync::atomic::Ordering::Relaxed);

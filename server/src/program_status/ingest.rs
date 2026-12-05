@@ -315,6 +315,16 @@ pub(crate) fn apply_program_status(
     CDXC:SessionStatus 2026-10-15 WHY:
     The same report applied again (a Combined -> Detection -> Combined round trip on a program that is still blocked, done or failed) brings its attention back under the event id it was announced with, and skips the notification feed: switching modes must not notify the user twice about one state (the regression test saw two "Waiting for your input" rows for one block).
     */
+    // A command or compaction that ran no model reply ends without telling anyone
+    // (command_turn.rs).
+    if matches!(effective, "done" | "finished")
+        && super::command_turn::ended_a_command(&repository, project_id, session_id, &derived)
+    {
+        params.insert(
+            crate::agents::command_turns::NO_MODEL_TURN_PARAM.to_string(),
+            json!(true),
+        );
+    }
     let reused_event_id = entry
         .notified
         .as_ref()

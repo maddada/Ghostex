@@ -101,7 +101,11 @@ pub(crate) fn update_agent_activity_endpoint(
     // (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
     let compaction_turn_end =
         super::idle_compaction::quiet_compaction_turn_end(&current, &mut update);
+    // A Terminal-based Claude chat's command turn (program_status/command_turn.rs).
+    let no_model_turn_end =
+        !compaction_turn_end && super::command_turns::quiet_no_model_turn_end(params, &mut update);
     let quiet_turn_end = !compaction_turn_end
+        && !no_model_turn_end
         && crate::coordinators::quiet_turn_end(repository, &current, &mut update);
     let mut runtime_settings = object_field(&current, "runtimeSettings");
     if compaction_turn_end {
@@ -269,6 +273,15 @@ pub(crate) fn ingest_agent_hook_event(
             &lifecycle.session_id,
         );
     }
+    // The end of a `/clear` turn runs no model reply (program_status/command_turn.rs).
+    if normalized_event.eq_ignore_ascii_case("SessionStart")
+        && read_text(params, "hookSource")
+            .or_else(|| read_text(params, "source"))
+            .as_deref()
+            == Some("clear")
+    {
+        crate::program_status::note_claude_cleared(&lifecycle.project_id, &lifecycle.session_id);
+    }
     if normalize_agent_id(params.get("agentName").and_then(Value::as_str)).as_deref()
         == Some("antigravity")
     {
@@ -375,7 +388,12 @@ pub(crate) fn ingest_agent_hook_event(
             // user sees (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
             let compaction_turn_end =
                 super::idle_compaction::quiet_compaction_turn_end(&session, &mut update);
+            // A command's turn that ran no model reply (CDXC:Notifications 2026-12-05 in
+            // agents/command_turns.rs).
+            let no_model_turn_end = !compaction_turn_end
+                && super::command_turns::quiet_no_model_turn_end(params, &mut update);
             quiet_turn_end = !compaction_turn_end
+                && !no_model_turn_end
                 && crate::coordinators::quiet_turn_end(repository, &session, &mut update);
             let next_activity_name = update
                 .activity

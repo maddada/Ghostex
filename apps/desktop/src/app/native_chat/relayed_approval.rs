@@ -1,6 +1,6 @@
 //! A coordinator's threads' approval cards, relayed to its own chat (`relayedApprovals` in the chat
 //! core's snapshot, gx-chat-core extras/relayed_approvals.rs, which holds the DECISION): the card
-//! under the thread's "waiting for an answer" report, the Approvals pill's menu, the buttons on the
+//! under the thread's "waiting for an answer" report, the Needs you pill's menu, the buttons on the
 //! board's Needs you row, and, in the thread's own chat, the "Approved from <coordinator>" line.
 //!
 //! The buttons are neutral fills, never the dark primary fill, because the card sits on the chat's
@@ -16,7 +16,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-/// The Approvals pill's id and its menu's trigger (menu_toggle.rs).
+/// The Needs you pill's id and its menu's trigger (menu_toggle.rs).
 pub(super) const APPROVALS_MENU: &str =
     ghostex_gx_chat_core::extras::relayed_approvals::APPROVALS_PILL;
 pub(super) const APPROVALS_TRIGGER: &str = "chat-pill-approvals";
@@ -56,11 +56,19 @@ impl NativeChatView {
             .cloned()
     }
 
-    /// The open card of the thread `session_id`, for its board row.
+    /// The open card of the thread `session_id`, for its board row and its Needs you row, when it
+    /// has buttons: a card with none (one from an older computer) leaves the row its Open. OMP's
+    /// approval left to its terminal has one, Open terminal.
     pub(super) fn relayed_card_for_thread(&self, session_id: &str) -> Option<Value> {
         self.relayed_cards()
             .iter()
-            .find(|card| card["open"] == true && card["sessionId"].as_str() == Some(session_id))
+            .find(|card| {
+                card["open"] == true
+                    && card["sessionId"].as_str() == Some(session_id)
+                    && card["choices"]
+                        .as_array()
+                        .is_some_and(|choices| !choices.is_empty())
+            })
             .cloned()
     }
 
@@ -183,6 +191,22 @@ impl NativeChatView {
         }
         let busy = card["busy"] == true;
         let footer_end = self.relayed_buttons(card, place, busy, p, cx);
+        // Autopilot's line, as on the thread's own card, takes the card's buttons on its row
+        // (`autopilot_card_line`), pinned at the card's bottom as the buttons were.
+        let (autopilot, footer_end) = if Self::has_autopilot_line(&card["autopilot"]) {
+            (
+                self.autopilot_card_line(
+                    &format!("relay:{place}:{key}"),
+                    &card["autopilot"],
+                    footer_end,
+                    p,
+                    cx,
+                ),
+                Vec::new(),
+            )
+        } else {
+            (None, footer_end)
+        };
         // The answer on its way: the card dims and holds with "Sending…" until gxserver applied
         // it, then reads as answered here (CDXC:SessionChat 2026-11-08 in the chat core's
         // questions/pending_approval.rs).
@@ -192,7 +216,9 @@ impl NativeChatView {
             "projectId": text(card, "projectId"),
             "sessionId": text(card, "sessionId"),
         });
-        let mut footer_start = vec![
+        let note = text(card, "note");
+        let mut footer_start = Vec::new();
+        footer_start.extend((!note.is_empty()).then(|| {
             div()
                 .id(gpui::SharedString::from(format!(
                     "relay-open:{place}:{key}"
@@ -205,13 +231,13 @@ impl NativeChatView {
                 .tooltip(|window, cx| {
                     gpui_component::tooltip::Tooltip::new("Open the thread").build(window, cx)
                 })
-                .child(text(card, "note"))
+                .child(note)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.invoke(open_thread.clone(), cx);
                 }))
-                .into_any_element(),
-        ];
+                .into_any_element()
+        }));
         if busy {
             footer_start = vec![super::tone_card::pending_answer_note(
                 "relay-pending",
@@ -219,6 +245,7 @@ impl NativeChatView {
                 p,
             )];
         }
+        footer_start.extend(autopilot);
         self.tone_card_with_displays(
             ToneCardParts {
                 look: super::tone_card::ToneLook {
@@ -479,6 +506,14 @@ impl NativeChatView {
         };
         height += wrapped(text(&card["reason"], "text"));
         height += wrapped(text(card, "error"));
+        // Autopilot's line takes the footer's row with the buttons; long words wrap beside them.
+        if !text(&card["autopilot"], "text").is_empty() {
+            height += (text(&card["autopilot"], "text").chars().count() as f32 / 40.0)
+                .ceil()
+                .max(1.0)
+                * 21.0
+                - 21.0;
+        }
         if card["autoBlockAt"]
             .as_str()
             .is_some_and(|at| !at.is_empty())
@@ -507,7 +542,7 @@ impl NativeChatView {
         let count = open.len();
         let header = super::chat_pills::pill_menu_header(
             "titlebar/shield-check.svg",
-            "Approvals",
+            "Needs you",
             format!(
                 "{count} {} waiting for you",
                 if count == 1 { "thread" } else { "threads" }
@@ -547,7 +582,7 @@ impl NativeChatView {
             .into_any_element();
         Some(super::chat_pills::pill_menu_column(
             "chat-approvals-menu",
-            "Approvals",
+            "Needs you",
             header,
             Some(list),
             None,

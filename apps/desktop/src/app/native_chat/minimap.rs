@@ -90,10 +90,8 @@ impl MinimapState {
                 })
                 .unwrap_or_default(),
         );
-        if self
-            .hovered
-            .is_some_and(|index| index >= self.markers.len())
-        {
+        // One past the last dash is the bottom tick (`minimap_bottom_tick`).
+        if self.hovered.is_some_and(|index| index > self.markers.len()) {
             self.hovered = None;
         }
     }
@@ -266,6 +264,65 @@ impl NativeChatView {
         }
     }
 
+    /// One more dash under the prompts' dashes that scrolls the transcript to its very bottom, as
+    /// the "Scroll to bottom" pill does. It is drawn and coloured like the other dashes (in the
+    /// foreground tone while the view is at the bottom) and widens with them near the pointer.
+    ///
+    /// CDXC:SessionChat 2026-12-05 DECISION:
+    /// User, of the minimap's dashes: "when i click on the bottom one here then we need to scroll to the bottom of the chat please (add 1 extra one here at the bottom that scrolls me to bottom)". The newest prompt's dash scrolls to the end of the chat rather than to that prompt's top, and an extra dash below it always does; its tooltip is the pill's "Scroll to bottom". The phone has no minimap, so it has neither.
+    fn minimap_bottom_tick(
+        &self,
+        index: usize,
+        step: Pixels,
+        dash_height: Pixels,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale * SPEC.scale;
+        let distance = self
+            .minimap
+            .hovered
+            .map_or(usize::MAX, |active| active.abs_diff(index));
+        let dash_width = SPEC.dash_widths[distance.min(SPEC.dash_widths.len() - 1)];
+        let at_bottom = !super::scroll_bottom::transcript_left_bottom(
+            &self.list,
+            &self.spliced_height,
+            p.scale,
+        );
+        let color = self.minimap_dash_color(distance, at_bottom, p);
+        let label = super::scroll_bottom::label();
+        div()
+            .id("chat-minimap-bottom")
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .h(step)
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_end()
+            .chat_cursor_pointer()
+            .on_hover(cx.listener(move |chat, hovered: &bool, _, cx| {
+                let next = hovered.then_some(index);
+                if chat.minimap.hovered != next && (*hovered || chat.minimap.hovered == Some(index))
+                {
+                    chat.minimap.hovered = next;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(|chat, _, _, cx| chat.jump_to_bottom(cx)))
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+            })
+            .child(
+                div()
+                    .h(dash_height)
+                    .w(px(dash_width * s))
+                    .rounded_full()
+                    .bg(color),
+            )
+            .into_any_element()
+    }
+
     fn render_minimap_column(
         &self,
         p: &ChatAppearance,
@@ -289,8 +346,10 @@ impl NativeChatView {
         } else {
             cap
         };
-        let slots = minimap_slots(markers.len(), height, SPEC.min_step * s);
-        let step = px((SPEC.spacing * s).min(height / slots.len().max(1) as f32));
+        // The bottom tick takes one step of the rail, so the prompts' dashes share what is left.
+        let min_step = SPEC.min_step * s;
+        let slots = minimap_slots(markers.len(), (height - min_step).max(min_step), min_step);
+        let step = px((SPEC.spacing * s).min(height / (slots.len() + 1) as f32));
         let dash_height = px(SPEC.dash_height * s).min(step);
         let bounds = self.minimap.bounds.clone();
         let mut rail = div()
@@ -309,8 +368,11 @@ impl NativeChatView {
                     .w(px(1.0))
                     .bg(p.border.opacity(0.15)),
             );
+        let bottom_index = slots.len();
         for (index, turns) in slots.into_iter().enumerate() {
             let distance = hovered.map_or(usize::MAX, |active| active.abs_diff(index));
+            // The newest prompt's dash goes to the very bottom (`minimap_bottom_tick`).
+            let newest = turns.end == markers.len();
             let dash_width = SPEC.dash_widths[distance.min(SPEC.dash_widths.len() - 1)];
             let shown = turns.start < in_view.end && in_view.start < turns.end;
             let color = self.minimap_dash_color(distance, shown, p);
@@ -339,7 +401,13 @@ impl NativeChatView {
                             cx.notify();
                         }
                     }))
-                    .on_click(cx.listener(move |chat, _, _, cx| chat.minimap_jump(item, cx)))
+                    .on_click(cx.listener(move |chat, _, _, cx| {
+                        if newest {
+                            chat.jump_to_bottom(cx);
+                        } else {
+                            chat.minimap_jump(item, cx);
+                        }
+                    }))
                     .tooltip(move |window, cx| {
                         let (prompt, reply) = (prompt.clone(), reply.clone());
                         let appearance = appearance.clone();
@@ -357,6 +425,7 @@ impl NativeChatView {
                     ),
             );
         }
+        rail = rail.child(self.minimap_bottom_tick(bottom_index, step, dash_height, p, cx));
         div()
             // Hidden until the reader hovers this column, the rule session-chat-minimap.css
             // carries as a user decision. The column keeps its width either way, so

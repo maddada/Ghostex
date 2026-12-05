@@ -465,7 +465,7 @@ impl GpuiOnboardingWindow {
     }
 
     pub(super) fn look_slider_key(&mut self, right: bool, cx: &mut Context<Self>) -> bool {
-        if self.panel != 2 {
+        if self.panel != PREFERENCES_PANEL {
             return false;
         }
         let Some(&id) = LOOK_SLIDER_IDS
@@ -1205,7 +1205,7 @@ impl GpuiOnboardingWindow {
             },
         );
         out.push(
-            foot_actions(s, 2)
+            foot_actions(s, PREFERENCES_PANEL)
                 .gap(s.px(14.0))
                 .child(all_options)
                 .child(self.control(
@@ -1223,7 +1223,7 @@ impl GpuiOnboardingWindow {
                     interact::Ring::new(10.0, 1.0),
                     interact::Keys::EnterSpace,
                     cx,
-                    |this, _, cx| this.go(3, cx),
+                    |this, _, cx| this.go(START_PANEL, cx),
                 ))
                 .into_any_element(),
         );

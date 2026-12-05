@@ -10,6 +10,7 @@ use crate::app::helpers::{
     CHROME_LIGHT_APPEARANCE, glass_clear, window_glass_active_in, workspace_background_color,
 };
 use crate::app::view_skeletons::{ViewSkeletonKind, render_view_skeleton};
+use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, NoticeColors, bind_press};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -338,13 +339,43 @@ impl NativeAutomateView {
         if let Some(scope) = self.scope.as_ref()
             && scope.coming_soon
         {
-            return empty_state(
-                p,
+            // Turn on the preview sets the switch Settings > Extensions > Experimental's All
+            // Automations card sets; the page shows the board once the setting reaches it.
+            let card = NoticeCard::new(
+                "automate-all-coming-soon",
                 ICON_CLOCK,
-                "All Automations is coming very soon",
-                "Turn on All Automations in Settings > Extensions > Experimental to preview it before launch.",
-                None,
-            );
+                "All Automations is coming soon",
+            )
+            .body("Turn on the preview to try it before launch.")
+            .action(NoticeAction::primary(
+                "Turn on the preview",
+                bind_press(cx, |this: &mut Self, _window, cx| {
+                    let _ = this.app.update(cx, |app, cx| {
+                        app.handle_gpui_app_modal_update_settings_patch_message(
+                            &serde_json::json!({
+                                "patch": { "allAutomationsEnabled": true },
+                                "source": "automate:allAutomationsPreview",
+                            }),
+                            cx,
+                        );
+                    });
+                }),
+            ))
+            .render(&NoticeColors::new(
+                p.light,
+                p.card.into(),
+                p.border.into(),
+                p.foreground.into(),
+                p.muted.into(),
+            ));
+            return v_flex()
+                .size_full()
+                .min_h_0()
+                .p(px(32.0))
+                .items_center()
+                .justify_center()
+                .child(div().w_full().max_w(px(380.0)).child(card))
+                .into_any_element();
         }
         if self.state.is_none()
             && let Some(error) = self.load_error.clone()

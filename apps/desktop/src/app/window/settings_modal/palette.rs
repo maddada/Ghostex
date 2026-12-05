@@ -75,7 +75,7 @@ const DEFAULT_GHOSTEX_ACCENT: u32 = 0x86d3f8;
 impl SettingsPalette {
     pub(crate) fn resolve(modal: &ModalPalette) -> Self {
         let palette = Self::derive(modal).with_theme_roles();
-        if crate::app::helpers::window_art_frosted().is_some() {
+        if crate::app::helpers::art_window_glass_ready() {
             palette.over_artwork()
         } else {
             palette
@@ -89,12 +89,15 @@ impl SettingsPalette {
     ///
     /// CDXC:Settings 2026-11-29 WHY:
     /// GBot Settings and the theme editor took the clear surface without this glass, so on Linux (issue 801, X11 with Transparency off) the window behind showed through their text.
+    ///
+    /// CDXC:Settings 2026-12-05 DECISION:
+    /// User, of Settings turning light grey when the artwork Style is Picture: "when i select 'picture' instead of dither or ascii the settings window becomes lighter color i dont like that please fix." The glass and its palette came only with an ASCII or Dither artwork, so over a Picture Settings fell back to the see-through glass palette and showed the compositor's blur of the window behind it. Every artwork style now gets this glass, with the artwork dimmed as the main window dims it (`art_window_glass_backdrop`), so Picture reads as dark as Dither at the same Strength and Dimming.
     pub(crate) fn window_backdrop(&self) -> Option<gpui::AnyElement> {
-        crate::app::helpers::frosted_glass_backdrop(gpui::Corners::default(), self.light)
+        crate::app::helpers::art_window_glass_backdrop(gpui::Corners::default(), self.light)
     }
 
     /// Settings over an art theme's artwork: the window is the dark frosted glass
-    /// the sidebar card uses (`frosted_glass_backdrop`, drawn by the window in shell.rs), and the
+    /// the sidebar card uses (`art_window_glass_backdrop`, drawn by the window in shell.rs), and the
     /// rail, the section cards and the inputs are faint washes of the ink with hairline edges over
     /// it, instead of grey slabs.
     ///

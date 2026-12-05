@@ -752,6 +752,17 @@ impl SidebarMenuState {
     }
 
     pub(crate) fn refresh(&mut self, snapshot: &super::model::NativeSidebarSnapshot) {
+        /// What an open row is found by in the new menus: its command, or for the Sort & Filter
+        /// page's Show only tagged row, which opens a submenu and has no command, its label (one
+        /// row of that name in any menu), so its tick follows the tag filters ticked under it.
+        fn refresh_key(item: &Value) -> Option<String> {
+            match item.get("command") {
+                Some(command) => Some(command.to_string()),
+                None => (item.get("children").is_some()
+                    && item["label"] == ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL)
+                    .then(|| format!("submenu:{}", ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL)),
+            }
+        }
         fn collect(value: &Value, items: &mut std::collections::HashMap<String, Value>) {
             match value {
                 Value::Array(values) => {
@@ -760,8 +771,8 @@ impl SidebarMenuState {
                     }
                 }
                 Value::Object(object) => {
-                    if let Some(command) = object.get("command") {
-                        items.insert(command.to_string(), value.clone());
+                    if let Some(key) = refresh_key(value) {
+                        items.insert(key, value.clone());
                     }
                     if let Some(children) = object.get("children") {
                         collect(children, items);
@@ -778,22 +789,29 @@ impl SidebarMenuState {
         for collection in &snapshot.collections {
             collect(&collection.menu, &mut current);
         }
+        /// Refreshes a row and every row of the submenu it carries: a submenu reopened from its
+        /// row (Show only tagged, or a page after Back) draws that row's own copy of its rows.
+        fn update(item: &mut Value, current: &std::collections::HashMap<String, Value>) {
+            if let Some(updated) = refresh_key(item).and_then(|key| current.get(&key)) {
+                for key in ["label", "checked", "disabled"] {
+                    if let Some(value) = updated.get(key) {
+                        item[key] = value.clone();
+                    }
+                }
+            }
+            if let Some(children) = item.get_mut("children").and_then(Value::as_array_mut) {
+                for child in children {
+                    update(child, current);
+                }
+            }
+        }
         for panel in &mut self.panels {
             for item in panel
                 .items
                 .iter_mut()
                 .chain(panel.pages.iter_mut().flatten())
             {
-                if let Some(updated) = item
-                    .get("command")
-                    .and_then(|command| current.get(&command.to_string()))
-                {
-                    for key in ["label", "checked", "disabled"] {
-                        if let Some(value) = updated.get(key) {
-                            item[key] = value.clone();
-                        }
-                    }
-                }
+                update(item, &current);
             }
         }
     }

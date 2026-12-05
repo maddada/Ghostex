@@ -6,6 +6,10 @@
 //! what the same tokens would cost at the public API prices, and it says so ("at API prices").
 //! User (Q5864, "own prices"): a model the list has no price for shows as Unpriced, and the user
 //! can give it prices of their own (per million tokens), which win over the list.
+//! User, 2026-12-05 ("do the 6 u recommend", the research's recommendation): Cost stays this
+//! API-price estimate for every agent; the cost an agent records itself (OpenCode, Pi, OMP, Grok
+//! Build) counts only for a model the list has no price for (usage_summary.rs `aggregate`), and a
+//! model with neither stays Unpriced.
 //! WHY the LiteLLM list: it is the public, maintained price table the other agent GUI's Usage page
 //! reads (Q5826 note: "same thing basically with all the features there"); it carries cache read
 //! and write prices and the long-prompt tiers. GHOSTEX_USAGE_PRICES_REMOTE=off stops the fetch.
@@ -275,7 +279,37 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// The names to look a transcript's model up by, most specific first: as written, without a
-/// context suffix (`[1m]`) or a date (`-20251101`), and with the providers' prefixes.
+/// context suffix (`[1m]`), a date (`-20251101`) or Antigravity's thinking level (`-high`), and
+/// with the providers' prefixes.
+///
+/// CDXC:AgentProviders 2026-12-04 WHY:
+/// Antigravity's step log names the model with its thinking level (`gemini-4-neon-high`), which
+/// LiteLLM does not list; the level changes how many tokens are spent, not their price, so it is
+/// priced as the base model. LiteLLM keeps Google's own API prices (Google AI Studio) under
+/// `gemini/` (`gemini/gemini-4-neon`), so that prefix is tried with the others.
+///
+/// CDXC:AgentProviders 2026-12-05 WHY:
+/// OpenCode, Grok Build, Pi and OMP run models of many makers, and LiteLLM keeps each maker's own
+/// API prices under the maker's prefix (`xai/grok-build-0.1`, `deepseek/deepseek-flash`,
+/// `moonshot/kimi-k3`, `zai/glm-5.3`, ...), so those prefixes are tried too, after the bare name
+/// and the earlier three. A name the agent wrote with a reseller's prefix (`moonshotai/kimi-k3`)
+/// is looked up by its bare name under each maker. `opencode_go/` (OpenCode's own paid models) is
+/// last, as it only holds names the makers' lists don't.
+const PREFIXES: [&str; 12] = [
+    "anthropic",
+    "openai",
+    "gemini",
+    "xai",
+    "deepseek",
+    "moonshot",
+    "zai",
+    "minimax",
+    "xiaomi_mimo",
+    "mistral",
+    "dashscope",
+    "opencode_go",
+];
+
 fn candidates(model: &str) -> Vec<String> {
     let mut names = Vec::new();
     let lower = model.trim().to_ascii_lowercase();
@@ -291,22 +325,25 @@ fn candidates(model: &str) -> Vec<String> {
         .rsplit_once('-')
         .filter(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
         .map(|(name, _)| name.to_string());
+    let base_level = ["-minimal", "-low", "-medium", "-high"]
+        .iter()
+        .find_map(|level| bare.strip_suffix(level))
+        .filter(|name| name.starts_with("gemini-"))
+        .map(str::to_string);
     for name in [
         Some(lower.clone()),
         Some(without_suffix),
         Some(bare),
         undated,
+        base_level,
     ]
     .into_iter()
     .flatten()
     {
-        for prefixed in [
-            name.clone(),
-            format!("anthropic/{name}"),
-            format!("openai/{name}"),
-        ] {
-            if !names.contains(&prefixed) {
-                names.push(prefixed);
+        let prefixed = PREFIXES.iter().map(|prefix| format!("{prefix}/{name}"));
+        for candidate in std::iter::once(name.clone()).chain(prefixed) {
+            if !names.contains(&candidate) {
+                names.push(candidate);
             }
         }
     }

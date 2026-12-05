@@ -11,6 +11,7 @@ mod boosts;
 pub(crate) mod cloud_boxes;
 pub(crate) mod collab;
 pub(crate) mod connectors;
+pub(crate) mod coordinators;
 pub(crate) mod debugging;
 pub(crate) mod extensions;
 pub(crate) mod general;
@@ -79,6 +80,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::OsIntegration => os_integration::os_integration_tab_view(store, cx),
         SettingsTabId::Extensions => extensions::extensions_tab_view(store, window, cx),
         SettingsTabId::Accounts => accounts::accounts_tab_view(store, window, cx),
+        SettingsTabId::Coordinators => coordinators::coordinators_tab_view(store, window, cx),
         SettingsTabId::Autopilot => autopilot::autopilot_tab_view(store, cx),
         SettingsTabId::Boosts => boosts::boosts_tab_view(store, cx),
         SettingsTabId::Collab => collab::collab_tab_view(store, cx),

@@ -472,6 +472,29 @@ impl GhostexGpuiApp {
                                             },
                                         ),
                                     )
+                                    // A new user's import card under their first projects
+                                    // (an empty list has it under Add Project, empty.rs).
+                                    .when(
+                                        list_classic
+                                            && !content.bots_mode
+                                            && !content.order.is_empty(),
+                                        |column| {
+                                            column.children(
+                                                self.render_native_sidebar_import_card(
+                                                    &content,
+                                                    &appearance,
+                                                    cx,
+                                                )
+                                                .map(|card| {
+                                                    div()
+                                                        .pl(px(18.0 * appearance.scale))
+                                                        .mr(px(5.0 * appearance.scale))
+                                                        .mb(px(8.0 * appearance.scale))
+                                                        .child(card)
+                                                }),
+                                            )
+                                        },
+                                    )
                                     // The Unified list's cards drag only onto the panes: there
                                     // the zone would move a session into the classic list's last
                                     // project.
@@ -493,6 +516,14 @@ impl GhostexGpuiApp {
                             ),
                     ))
                     .child(self.render_native_sidebar_list_fade(&appearance))
+                    // Beside the scroll view, never inside it (GPUI moves a scrolling element's
+                    // children with its offset).
+                    .child(
+                        crate::app::window::native_modal_kit::app_vertical_scrollbar(
+                            &self.native_sidebar.scroll,
+                        )
+                        .id("native-sidebar-scrollbar"),
+                    )
                     .when_some(
                         content.machine_notice.as_ref().filter(|_| classic),
                         |list, notice| {
@@ -627,7 +658,9 @@ fn track_pointer_presence(
 /// 18pt less the 15pt it reaches back over its chevron) and the classic list's other top-level
 /// rows sit 3pt in on the left and 8pt in on the right (the block's 5pt and their own 3pt);
 /// the Unified sidebar's rows 3pt in on both sides. The right one goes below zero docked beside
-/// the work area card (`native_sidebar_right_gutter`).
+/// the work area card (`native_sidebar_right_gutter`). The scrollbar's strip on the right takes the
+/// pointer (it brings the bar up and a press there goes to the bar), so the rows' boxes stay out
+/// of it.
 fn native_sidebar_list_insets(
     insets: super::navigation::SidebarSideInsets,
     classic: bool,
@@ -635,8 +668,11 @@ fn native_sidebar_list_insets(
 ) -> super::navigation::SidebarSideInsets {
     let row_left = 3.0 * scale;
     let row_right = if classic { 8.0 } else { 3.0 } * scale;
+    let right_edge = insets
+        .right
+        .max(crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP);
     super::navigation::SidebarSideInsets {
         left: insets.left - row_left,
-        right: insets.right - row_right,
+        right: right_edge - row_right,
     }
 }

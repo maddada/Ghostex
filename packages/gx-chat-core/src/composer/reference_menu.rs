@@ -11,7 +11,7 @@ use crate::composer::links::{
     classify_link_href, file_position_from_href, FilePosition, LinkTarget,
 };
 use crate::composer::reference_pills::{
-    is_html_file, media_kind, path_noun, reference_kind, ReferenceKind,
+    media_kind, opens_in_browser, path_noun, reference_kind, ReferenceKind,
 };
 use crate::ordered;
 
@@ -75,6 +75,26 @@ pub fn reference_menu_rows(href: &str) -> Vec<ReferenceMenuRow> {
     let position = file_position_from_href(href);
     let mut rows = Vec::new();
     let noun = path_noun(&path);
+    // CDXC:SessionChat 2026-12-05 DECISION:
+    // User (Q467 and Q468 on the HTML links page): a file a browser shows well gets Open in Embedded Browser and Open in External Browser on top of its menu, the same two rows a web link's menu has, and "other formats also that make sense to open there my friend should get open in browser and open in embeded browser". Both open the file through a link from the computer that has it, so they work for a chat on another computer too (server/src/project_docs/browser_link.rs). Supersedes the 2026-11-09 single Open in Browser row (GitHub #515), which only worked on this computer. A phone shows the Embedded row as Open in Browser in its Web preview and leaves the External row out, since its own browser can't reach the computer.
+    if opens_in_browser(&path) {
+        for (external, icon, label) in [
+            (false, "titlebar/world.svg", "Open in Embedded Browser"),
+            (true, "titlebar/link.svg", "Open in External Browser"),
+        ] {
+            rows.push(ReferenceMenuRow {
+                command: ordered! {
+                    "action": "openInBrowser",
+                    "external": external,
+                    "path": path.clone(),
+                    "type": "host",
+                },
+                icon_path: icon.to_string(),
+                label: label.to_string(),
+                disabled: None,
+            });
+        }
+    }
     if media_kind(&path).is_some() {
         // No `view`: the host picks where media opens (the desktop's "open in" settings).
         rows.push(ReferenceMenuRow {
@@ -100,16 +120,6 @@ pub fn reference_menu_rows(href: &str) -> Vec<ReferenceMenuRow> {
             command: file_command(&path, "docs", position),
             icon_path: "titlebar/file-text.svg".to_string(),
             label: "Open in Files".to_string(),
-            disabled: None,
-        });
-    }
-    // CDXC:SessionChat 2026-11-09 DECISION:
-    // GitHub #515: an HTML file an agent linked can be opened in Ghostex's own Browser (a new tab of the session's project, from its `file://` address), not only in VS Code, Files or the system app. The desktop leaves the row out for a remote session (`keep_available_file_rows` in apps/desktop/src/app/native_chat/file_actions.rs): that file is on the other computer. Ghostex web shows it and answers with the "opens in the Ghostex app" toast, as it does for Open in Files. The phone does not serve the action, so its menu leaves the row out.
-    if is_html_file(&path) {
-        rows.push(ReferenceMenuRow {
-            command: ordered! { "action": "openInBrowser", "path": path.clone(), "type": "host" },
-            icon_path: "titlebar/world.svg".to_string(),
-            label: "Open in Browser".to_string(),
             disabled: None,
         });
     }

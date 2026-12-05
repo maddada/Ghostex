@@ -361,6 +361,9 @@ fn main() {
     // Move existing default-theme settings off the dark `#5581a9` accent to `#95d7f6` (and `#0c74a6`
     // in light mode) once (shared_settings/dark_look_default.rs).
     shared_settings::dark_look_default::migrate_default_theme_accent_once();
+    // A built-in theme's old solid Your messages and Chat box fills move to its see-through ones
+    // once (shared_settings/see_through_chat_fills.rs).
+    shared_settings::see_through_chat_fills::migrate_see_through_chat_fills_once();
     // The look settings that were one value for both appearances get a Light setup twin holding the
     // same value, once, after the steps above filled in old defaults (shared_settings/setups_split.rs).
     shared_settings::setups_split::split_setups_once();
@@ -370,10 +373,10 @@ fn main() {
     // VS Code, Beads and Automate are opt-in for new installs; existing users keep them
     // (shared_settings/heavy_views_default.rs). Before the first settings read too.
     shared_settings::heavy_views_default::keep_old_heavy_views_once();
-    // Someone already on Advanced in every Experience area gets the saved Advanced level once, so
-    // the Power User Flags keep showing (shared_settings/experience_level.rs). Before the first
-    // settings read too.
-    shared_settings::experience_level::mark_existing_advanced_once();
+    // Someone the 2026-11-27 step set to Advanced from untouched Experience settings goes back to
+    // Regular once, so the Power User Flags hide (shared_settings/experience_level.rs). Before the
+    // first settings read too.
+    shared_settings::experience_level::restore_untouched_level_once();
     // Cloud Boxes is off for new installs; whoever already set up a box or provider keeps it on
     // (shared_settings/cloud_boxes_default.rs). Before the first settings read too.
     shared_settings::cloud_boxes_default::keep_cloud_boxes_once();

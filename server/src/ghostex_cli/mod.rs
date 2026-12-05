@@ -36,6 +36,7 @@ pub mod diagnostics;
 pub mod editors;
 pub mod extension_panel;
 pub mod extensions;
+mod extensions_builtin;
 mod feedback;
 mod gbots_api_cli;
 mod gbots_cli;
@@ -53,6 +54,7 @@ pub mod guide;
 mod help_ask;
 mod hidden_input;
 mod hookless_activity;
+mod import_chats;
 pub mod launchers;
 mod mcp_stdio;
 mod message;
@@ -104,6 +106,7 @@ mod visual_choice_mix;
 mod visual_export;
 mod visual_guide;
 mod visual_page_check;
+mod visual_page_fill;
 mod visual_page_media;
 mod voice;
 pub mod wait;
@@ -277,6 +280,7 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "quick-actions",
     "previous-sessions",
     "restore-previous-session",
+    "import-chats",
     "saved-prompts",
     "acp-agents",
     "session-chat-rpc",
@@ -488,6 +492,7 @@ fn is_known_command(name: &str) -> bool {
         "saved-prompts",
         "previous-sessions",
         "restore-previous-session",
+        "import-chats",
         "paired-device-seen",
         "pin-session",
         "park-session",
@@ -933,6 +938,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "acp-agents" => acp_agents::acp_agents_command(args),
         "previous-sessions" => previous_sessions::previous_sessions_command(args),
         "restore-previous-session" => previous_sessions::restore_previous_session_command(args),
+        "import-chats" => import_chats::run(args),
         "paired-device-seen" => paired_device::paired_device_seen_command(args),
         "pin-session" => {
             run_bridge_action("pinSession", Parser::SessionBoolean("pinned"), plain, args)

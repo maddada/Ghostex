@@ -407,6 +407,10 @@ impl GhostexGpuiApp {
                 self.hide_visual_page_modal(cx);
                 return;
             }
+            VisualPageModalCommand::TryWebRuntimeDownloadAgain => {
+                self.try_web_runtime_download_again(cx);
+                return;
+            }
             VisualPageModalCommand::Close => {
                 self.close_native_app_modal_from_bridge(cx);
                 return;

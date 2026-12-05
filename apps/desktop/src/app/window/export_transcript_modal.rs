@@ -58,8 +58,9 @@ const COMPUTER: &str = "Computer";
 const SELECT_COMPUTER_PLACEHOLDER: &str = "Select computer";
 const PROJECT: &str = "Project";
 const SELECT_PROJECT_PLACEHOLDER: &str = "Select project";
-const NO_COMPUTER_HINT: &str =
-    "No computer is connected. Connect one from the sidebar's computer tabs to hand off to it.";
+const NO_COMPUTER_TITLE: &str = "No other computer connected";
+const NO_COMPUTER_BODY: &str = "Connect a computer to hand off to it.";
+const CONNECT_COMPUTER: &str = "Connect a computer";
 const BRANCH_NOTICE_TITLE: &str = "Please note the difference in branches";
 const BRANCH_NOTICE_SUBTITLE: &str =
     "We're just handing off the session, not switching the branch there";
@@ -453,6 +454,9 @@ pub(crate) enum ExportTranscriptModalCommand {
         picks: ExportTranscriptPicks,
     },
     Cancel,
+    /// The no-computer card's Connect a computer: the dialog closed (as on Cancel) and the
+    /// Connect a computer window opens.
+    ConnectComputer,
     Reveal,
     /// The exported file's path was just written to the clipboard; the host gives the copy feedback.
     PathCopied,
@@ -1136,6 +1140,10 @@ impl GpuiExportTranscriptModalWindow {
         self.close_window_and_send(ExportTranscriptModalCommand::Cancel, window, cx);
     }
 
+    fn connect_computer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_window_and_send(ExportTranscriptModalCommand::ConnectComputer, window, cx);
+    }
+
     fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_window_and_send(ExportTranscriptModalCommand::Reveal, window, cx);
     }
@@ -1546,7 +1554,21 @@ impl GpuiExportTranscriptModalWindow {
             .child(computer_row)
             .child(project_row);
         if self.computers.is_empty() {
-            rows = rows.child(modal_hint(&p, NO_COMPUTER_HINT));
+            rows = rows.child(
+                NoticeCard::new(
+                    "export-transcript-no-computer",
+                    "titlebar/devices.svg",
+                    NO_COMPUTER_TITLE,
+                )
+                .body(NO_COMPUTER_BODY)
+                .action(NoticeAction::primary(
+                    CONNECT_COMPUTER,
+                    bind_press(cx, |this: &mut Self, window, cx| {
+                        this.connect_computer(window, cx)
+                    }),
+                ))
+                .render(&NoticeColors::modal(&p)),
+            );
         } else if let Some(computer) = computer
             && computer.projects.iter().all(|project| !project.same_repo)
         {

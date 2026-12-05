@@ -57,6 +57,7 @@ impl NativeChatView {
                 self.subagent_message_card(id, card, &message["markdownReferences"], p, cx)
             }
             "advisor" => self.advisor_card(id, card, p, cx),
+            "autopilot-run" => self.autopilot_run_card(id, card, p, cx),
             _ => self.system_marker_row(card, p),
         }
     }

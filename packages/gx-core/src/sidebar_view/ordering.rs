@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::inputs::{SectionId, SessionSortMode};
+use super::inputs::{ProjectSessionOrder, SectionId, SessionSortMode};
 use super::view::{SessionRow, SessionView};
 
 /// A new session leads the list for ten minutes.
@@ -153,10 +153,12 @@ pub(crate) fn row_deadline_ms(row: &SessionRow, now_ms: u64) -> Option<u64> {
 pub(crate) fn order_rows_for_display(
     rows: &[std::sync::Arc<SessionRow>],
     sort_mode: SessionSortMode,
+    session_order: ProjectSessionOrder,
     pinned_order: super::inputs::PinnedSessionOrder,
     enable_parking: bool,
     group_working: bool,
     held: &HashSet<String>,
+    saved_order: bool,
     now_ms: u64,
 ) -> Vec<usize> {
     let mut browser: Vec<usize> = Vec::new();
@@ -173,20 +175,24 @@ pub(crate) fn order_rows_for_display(
         rows,
         &browser,
         sort_by_last_activity,
+        session_order,
         pinned_order,
         enable_parking,
         group_working,
         held,
+        saved_order,
         now_ms,
     );
     ordered.extend(order_kind(
         rows,
         &terminal,
         sort_by_last_activity,
+        session_order,
         pinned_order,
         enable_parking,
         group_working,
         held,
+        saved_order,
         now_ms,
     ));
     ordered
@@ -197,12 +203,15 @@ fn order_kind(
     rows: &[std::sync::Arc<SessionRow>],
     indices: &[usize],
     sort_by_last_activity: bool,
+    session_order: ProjectSessionOrder,
     pinned_order: super::inputs::PinnedSessionOrder,
     enable_parking: bool,
     group_working: bool,
     held: &HashSet<String>,
+    saved_order: bool,
     now_ms: u64,
 ) -> Vec<usize> {
+    let manual = session_order == ProjectSessionOrder::Manual;
     let mut pinned: Vec<usize> = Vec::new();
     let mut autopilot: Vec<usize> = Vec::new();
     let mut drafts: Vec<usize> = Vec::new();
@@ -228,7 +237,10 @@ fn order_kind(
             && !held.contains(&row.sidebar_session_id)
         {
             working.push(*index);
-        } else if !row.is_browser && is_new_session(row, now_ms) {
+        } else if session_order == ProjectSessionOrder::Recent
+            && !row.is_browser
+            && is_new_session(row, now_ms)
+        {
             new_sessions.push(*index);
         } else {
             other.push(*index);
@@ -236,17 +248,47 @@ fn order_kind(
     }
     // Newest first by creation time; an unparsable time reads as 0, and equal times keep the
     // existing order.
-    let by_created_desc = |left: &usize, right: &usize| {
-        let created = |index: &usize| rows[*index].timing.created_ms.unwrap_or(0);
-        created(right).cmp(&created(left))
-    };
+    let created = |index: &usize| rows[*index].timing.created_ms.unwrap_or(0);
+    let by_created_desc = |left: &usize, right: &usize| created(right).cmp(&created(left));
     drafts.sort_by(by_created_desc);
     new_sessions.sort_by(by_created_desc);
     sort_pinned(rows, &mut pinned, pinned_order);
     sort_autopilot(rows, &mut autopilot);
-    if sort_by_last_activity {
-        sort_by_activity(rows, &mut working);
-        sort_by_activity(rows, &mut other);
+    // CDXC:Sidebar 2026-12-05 DECISION:
+    // User (Q473, "yes, as built" with the review's bugs fixed; Q474 both places): Settings > Sidebar & Sessions' Session order (`projectSessionOrder`, also in Sort & Filter) orders the Project sidebar's Working and Sessions by Recent activity (`sort_by_activity`, the default), Alphabetical, Created (newest first) or Manual (the dragged `sidebarOrder`, a new session first). Only Recent activity keeps the 10-minute New bucket: under Alphabetical and Created a new session takes its place in that order at once, and Manual never moves a row on its own. Pinned, Drafts, Autopilot, Parked and Snoozed keep their own order. Supersedes the 2026-12-03 WHY.
+    // SEE-ALSO: unified_sidebar/build.rs `unified_session_cmp` (same title comparison).
+    if sort_by_last_activity || manual {
+        for section in [&mut working, &mut other] {
+            match session_order {
+                ProjectSessionOrder::Recent => sort_by_activity(rows, section),
+                ProjectSessionOrder::Alphabetical => section.sort_by(|left, right| {
+                    let title = |index: &usize| rows[*index].display_title.to_lowercase();
+                    title(left).cmp(&title(right)).then_with(|| {
+                        rows[*left]
+                            .sidebar_session_id
+                            .cmp(&rows[*right].sidebar_session_id)
+                    })
+                }),
+                ProjectSessionOrder::Created => section.sort_by(by_created_desc),
+                // Rows of a session group arrive in its own saved order, which a drop in it
+                // writes; only a project's rows follow `sidebarOrder`.
+                ProjectSessionOrder::Manual if saved_order => section.sort_by(|left, right| {
+                    manual_session_cmp(
+                        (
+                            rows[*left].sidebar_order,
+                            created(left),
+                            &rows[*left].sidebar_session_id,
+                        ),
+                        (
+                            rows[*right].sidebar_order,
+                            created(right),
+                            &rows[*right].sidebar_session_id,
+                        ),
+                    )
+                }),
+                ProjectSessionOrder::Manual => {}
+            }
+        }
     }
     sort_parked_by_last_activity(rows, &mut parked);
 
@@ -259,6 +301,20 @@ fn order_kind(
     ordered.extend(parked);
     ordered.extend(snoozed);
     ordered
+}
+
+/// Manual order: `sidebarOrder` ascending with a missing or 0 first (a new session leads until it is
+/// moved), then newest first, then the id. The drag's membership list sorts by the same key
+/// (`sidebar_drag/inventory.rs`), so a drop writes the order the list shows.
+pub(crate) fn manual_session_cmp(
+    left: (Option<i64>, i64, &str),
+    right: (Option<i64>, i64, &str),
+) -> std::cmp::Ordering {
+    left.0
+        .unwrap_or(0)
+        .cmp(&right.0.unwrap_or(0))
+        .then(right.1.cmp(&left.1))
+        .then(left.2.cmp(right.2))
 }
 
 /// Autopilot supervisors in Main Hub: this computer's first, then the other computers' newest
@@ -415,4 +471,156 @@ fn sort_parked_by_last_activity(rows: &[std::sync::Arc<SessionRow>], indices: &m
                 .cmp(&rows[*right].sidebar_session_id)
         })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::sidebar_view::PinnedSessionOrder;
+
+    const NOW: u64 = 10_000_000;
+
+    fn row(
+        id: &str,
+        title: &str,
+        created: i64,
+        interaction: i64,
+        activity: &str,
+    ) -> Arc<SessionRow> {
+        let mut row = SessionRow {
+            sidebar_session_id: id.to_string(),
+            display_title: title.to_string(),
+            activity: activity.to_string(),
+            ..SessionRow::default()
+        };
+        row.timing.created_ms = Some(created);
+        row.timing.last_interaction_ms = Some(interaction);
+        Arc::new(row)
+    }
+
+    /// The Sessions section's order under `order`, for three rows whose orders all differ.
+    fn ordered(order: ProjectSessionOrder, mode: SessionSortMode) -> Vec<String> {
+        let rows = vec![
+            row("a", "beta", 200, 900, "idle"),
+            row("b", "Alpha", 100, 100, "idle"),
+            row("c", "alpha", 150, 50, "attention"),
+        ];
+        order_rows_for_display(
+            &rows,
+            mode,
+            order,
+            PinnedSessionOrder::Manual,
+            false,
+            false,
+            &HashSet::new(),
+            true,
+            NOW,
+        )
+        .into_iter()
+        .map(|index| rows[index].sidebar_session_id.clone())
+        .collect()
+    }
+
+    /// Rows as (id, created ms, `sidebarOrder`), all idle, in Sessions order under `order`.
+    fn by_saved_order(
+        order: ProjectSessionOrder,
+        specs: &[(&str, i64, Option<i64>)],
+    ) -> Vec<String> {
+        let rows: Vec<Arc<SessionRow>> = specs
+            .iter()
+            .map(|(id, created, saved)| {
+                let mut row = (*row(id, id, *created, 0, "attention")).clone();
+                row.sidebar_order = *saved;
+                Arc::new(row)
+            })
+            .collect();
+        order_rows_for_display(
+            &rows,
+            SessionSortMode::LastActivity,
+            order,
+            PinnedSessionOrder::Manual,
+            false,
+            false,
+            &HashSet::new(),
+            true,
+            NOW,
+        )
+        .into_iter()
+        .map(|index| rows[index].sidebar_session_id.clone())
+        .collect()
+    }
+
+    #[test]
+    fn manual_orders_by_saved_order_with_unsaved_first_then_newest() {
+        let specs = [
+            ("a", 100, Some(2000)),
+            ("b", 200, Some(1000)),
+            ("c", 300, None),
+            ("d", 400, Some(0)),
+        ];
+        // d and c have no saved place: newest first, ahead of every saved row.
+        let order = by_saved_order(ProjectSessionOrder::Manual, &specs);
+        assert_eq!(order, ["d", "c", "b", "a"]);
+    }
+
+    #[test]
+    fn manual_keeps_a_young_session_in_sessions_where_recent_lifts_it() {
+        // Created a minute before NOW: Recent lifts it into the New bucket above the older
+        // attention row; Manual leaves it where its saved order puts it.
+        let specs = [
+            ("old", 0, Some(1000)),
+            ("young", NOW as i64 - 60_000, Some(2000)),
+        ];
+        assert_eq!(
+            by_saved_order(ProjectSessionOrder::Recent, &specs),
+            ["young", "old"]
+        );
+        assert_eq!(
+            by_saved_order(ProjectSessionOrder::Manual, &specs),
+            ["old", "young"]
+        );
+    }
+
+    #[test]
+    fn recent_puts_attention_first_then_the_last_interaction() {
+        let order = ordered(ProjectSessionOrder::Recent, SessionSortMode::LastActivity);
+        assert_eq!(order, ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn created_is_newest_first_whatever_needs_attention() {
+        let order = ordered(ProjectSessionOrder::Created, SessionSortMode::LastActivity);
+        assert_eq!(order, ["a", "c", "b"]);
+    }
+
+    #[test]
+    fn alphabetical_ignores_case_and_breaks_ties_by_id() {
+        let order = ordered(
+            ProjectSessionOrder::Alphabetical,
+            SessionSortMode::LastActivity,
+        );
+        assert_eq!(order, ["b", "c", "a"]);
+    }
+
+    #[test]
+    fn manual_sort_mode_sorts_nothing_whatever_the_order() {
+        let order = ordered(ProjectSessionOrder::Alphabetical, SessionSortMode::Manual);
+        assert_eq!(order, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn manual_session_order_reads_as_manual_sort_mode_so_a_drag_is_allowed() {
+        // `plan_session_move` refuses an in-group drag of an unpinned row unless the mode is Manual.
+        let read = |value: &str| {
+            crate::sidebar_view::SidebarSettings::from_settings_json(
+                &serde_json::json!({ "projectSessionOrder": value }),
+                SessionSortMode::LastActivity,
+            )
+            .sort_mode
+        };
+        assert_eq!(read("manual"), SessionSortMode::Manual);
+        assert_eq!(read("created"), SessionSortMode::LastActivity);
+    }
 }

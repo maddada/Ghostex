@@ -461,12 +461,20 @@ pub(crate) async fn run_zmx_title_observer(
                     if let Some(program_status) =
                         crate::program_status::parse_program_status_line(&line)
                     {
-                        crate::program_status::ingest_program_status_line(
-                            &state,
-                            &project_id,
-                            &session_id,
-                            program_status,
-                        );
+                        // Off the async worker: ending a Claude turn can wait for its
+                        // transcript (program_status/command_turn.rs). Awaited, so lines stay in
+                        // order.
+                        let (state, project_id, session_id) =
+                            (state.clone(), project_id.clone(), session_id.clone());
+                        let _ = tokio::task::spawn_blocking(move || {
+                            crate::program_status::ingest_program_status_line(
+                                &state,
+                                &project_id,
+                                &session_id,
+                                program_status,
+                            );
+                        })
+                        .await;
                         continue;
                     }
                     if let Some(title) = parse_zmx_title_line(&line) {

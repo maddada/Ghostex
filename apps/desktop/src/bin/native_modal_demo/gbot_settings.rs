@@ -129,6 +129,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 .detach();
             }
             GbotSettingsModalCommand::Reveal { path } => eprintln!("reveal {path}"),
+            GbotSettingsModalCommand::OpenRemoteSettings => eprintln!("open Settings > Remote"),
             GbotSettingsModalCommand::Cancel => {
                 eprintln!("cancel");
                 cx.quit();
@@ -147,6 +148,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         skips_asking_agents: gbot_skips_asking_agents(Some(&status)),
         codex_agents: gbot_codex_agents(Some(&status)),
         never_asks_agents: gbot_never_asks_agents(Some(&status)),
+        remote: false,
         record,
         palette: demo.palette,
         tab: match demo.state.as_str() {

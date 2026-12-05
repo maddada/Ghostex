@@ -76,6 +76,10 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // coordinator on the calling computer started there, named by the session's own
     // `remoteCoordinatorThreadOf` (coordinators/rename.rs `peer_may_rename`), never by itself.
     "/api/renameCoordinatorThread",
+    // CDXC:Coordinators 2026-12-05 FIX: Q504, a coordinator answers its thread on another computer.
+    // That coordinator's gxserver reads the thread's card and wait here; this computer answers only
+    // for a session a coordinator on the calling computer started (coordinators/remote_relay.rs).
+    "/api/readRemoteThreadWait",
     // `ghostex coordinator note` from a thread there, sent by that computer's gxserver for the
     // thread itself (server/coordinator_remote_note.rs) and taken here only for a thread a
     // coordinator here started on that very computer. Never relayed (relay.rs `relay_forwards`).
@@ -103,6 +107,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // <path>` publishes a page file there (visual_pages/forward.rs). Reads only: a stored page, or
     // an absolute `.html` file prepared as `ghostex show` does.
     "/api/readVisualPage",
+    // CDXC:Extensions 2026-12-04 DECISION:
+    // User decision Q453 ("Keep --computer, add the owner check"): a linked computer may switch CLIProxyAPI and GBots here through --computer, only when relayed from its owner. `ghostex extensions builtin <id> [on|off] --computer <name>`: anyone the relay lets through reads the switches; a `set` changes one only when the relay vouches it came from the user there and the owner's app connected that computer here (`app_connected` in registry.rs, `may_switch_with` in machine_extensions.rs). A server link from `ghostex computers add` is refused: its card only asked to link the two computers' agents.
+    crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT,
 ];
 
 pub(crate) fn is_peer_allowed(path: &str) -> bool {

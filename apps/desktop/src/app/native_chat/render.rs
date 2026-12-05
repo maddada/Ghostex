@@ -135,6 +135,14 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// Set by the app each frame from the pane's rails (`render_workspace_leaf`).
+    pub(crate) fn set_right_rail_reach(&mut self, reach: f32, cx: &mut Context<Self>) {
+        if self.right_rail_reach != reach {
+            self.right_rail_reach = reach;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn transcript_scrolled_to_top(&self) -> bool {
         let top = self.list.logical_scroll_top();
         top.item_ix == 0 && top.offset_in_item <= px(0.0)
@@ -478,6 +486,7 @@ impl Render for NativeChatView {
             .when_some(subagent_viewer, |this, viewer| this.child(viewer))
             .child(self.render_live_announcement());
         // The Session details panel docks beside the chat as its own column (session_details/).
+        let rail_reach = self.right_rail_reach;
         div()
             .id("native-session-chat-pane")
             .relative()
@@ -485,6 +494,12 @@ impl Render for NativeChatView {
             .min_w_0()
             .min_h_0()
             .flex()
+            // Room for a resize rail's grab strip on the pane's right, in the chat's own colour, so
+            // the strip and the scrollbar are side by side instead of one over the other.
+            .when(rail_reach > 0.0, |pane| {
+                pane.pr(px(rail_reach))
+                    .when(!glass, |pane| pane.bg(p.background))
+            })
             .child(chat)
             .children(board_dock)
             .children(session_details_dock)

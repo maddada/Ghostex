@@ -32,8 +32,8 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const EXCLUDELIST_PATH = path.join(repoRoot, 'tooling/packaging/appimage/excludelist');
 
-/* The ELF executables in opt/ghostex; gxserver, ghostex and zmx are static. */
-export const ENTRY_POINTS = ['Ghostex', 'ghostex-gpui-runtime', 'ghostex-gpui-cef-helper'];
+/* The ELF executables in opt/ghostex (`Ghostex` is a link to the program); gxserver, ghostex and zmx are static. */
+export const ENTRY_POINTS = ['ghostex-gpui-runtime', 'ghostex-gpui-cef-helper'];
 
 /* Installed later as the verified CEF component, never bundled (linux-appimage.sh checks). */
 export const ON_DEMAND_LIBRARIES = new Set(['libcef.so']);

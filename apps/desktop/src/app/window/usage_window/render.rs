@@ -1,11 +1,11 @@
-//! What the Usage window draws (mod.rs has the decisions): the periods down the left, the filters
+//! What Usage draws in its takeover (mod.rs has the decisions): the periods down the left, the filters
 //! and views along the top, then the Cost or Tokens dashboard or the Limits view, and the model
 //! card and prices editor over it.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, point, prelude::FluentBuilder as _, px, relative,
+    AnimationExt as _, AnyElement, ClickEvent, Context, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::input::Input;
 use gpui_component::tooltip::Tooltip;
@@ -13,35 +13,49 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
 use super::UsageWindowRoot;
-use super::data::{self, Breakdown, ComputerState, Metric, Period, Sum, View};
+use super::data::{self, Breakdown, ComputerState, Metric, Period, Phase, Sum, View};
+use super::saved;
 use crate::app::helpers::{
-    chrome_color, chrome_ink, sync_own_window_glass, titlebar_svg_icon, workspace_column_background,
+    chrome_agent_icon_color, chrome_color, chrome_ink, titlebar_svg_icon,
+    workspace_column_background, workspace_tab_agent_icon_path,
 };
 use crate::app::window::resources_style::{resource_card_border, resource_card_fill};
 
+// Explicit paths: the native-modal-demo includes this file by path too.
+#[path = "render/computers_card.rs"]
+mod computers_card;
+#[path = "render/model_prices.rs"]
+mod model_prices;
+#[path = "render/placeholders.rs"]
+mod placeholders;
+
+use placeholders::{placeholder_chart, placeholder_left};
+
 const SIDE_WIDTH: f32 = 132.0;
-const LEFT_COLUMN: f32 = 250.0;
+const LEFT_COLUMN: f32 = 272.0;
 const CHART_HEIGHT: f32 = 190.0;
 const CARD_RADIUS: f32 = 10.0;
-/// The titlebar row the window draws itself on macOS (`render_header`); none elsewhere.
-#[cfg(target_os = "macos")]
-const HEADER_HEIGHT: f32 = crate::app::consts::WORKAREA_HEADER_HEIGHT;
-#[cfg(not(target_os = "macos"))]
-const HEADER_HEIGHT: f32 = 0.0;
 
-/// The window's colours: the app's ink at the Notifications panel's strengths, and the agents'
-/// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel).
+/// Usage's colours: the app's ink at the Notifications panel's strengths, and the agents'
+/// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel; Antigravity's
+/// brand blue as in Settings > Accounts for its logo; Cursor, Copilot and Grok Build in the ink, as
+/// their logos are plain white), and Limits' one warm colour for a limit nearly used up. The lines
+/// in Cost and Tokens take the colour each computer sends with its agents (`data::Agent::line`).
 #[derive(Clone, Copy)]
-struct Ink {
-    ink: Hsla,
-    muted: Hsla,
-    dim: Hsla,
-    line: Hsla,
-    card: Hsla,
-    raised: Hsla,
+pub(super) struct Ink {
+    pub(super) ink: Hsla,
+    pub(super) muted: Hsla,
+    pub(super) dim: Hsla,
+    pub(super) line: Hsla,
+    pub(super) card: Hsla,
+    pub(super) raised: Hsla,
     selected: Hsla,
     claude: Hsla,
     codex: Hsla,
+    antigravity: Hsla,
+    pub(super) warm: Hsla,
+    /// A counted computer's check in the Computers card.
+    good: Hsla,
 }
 
 impl Ink {
@@ -57,27 +71,60 @@ impl Ink {
             selected: ink.opacity(0.11),
             claude: chrome_color(0xd97757, 0xb85a3a).into(),
             codex: chrome_color(0x8cbbe8, 0x285b8c).into(),
+            antigravity: chrome_color(0x749bff, 0x3d62c4).into(),
+            warm: chrome_color(0xe2a03f, 0xa8650f).into(),
+            good: chrome_color(0x5bbf7a, 0x2f8a4e).into(),
         }
     }
 
-    fn agent(self, agent: &str) -> Hsla {
-        if agent == "codex" {
-            self.codex
-        } else {
-            self.claude
+    /// An agent's line, dot and bar colour in Cost and Tokens, as its computer sent it
+    /// (`data::Agent::line`); an agent with none takes the muted ink rather than another agent's
+    /// colour. Logos keep `agent`.
+    fn agent_color(self, agent: &data::Agent) -> Hsla {
+        agent
+            .line
+            .map_or(self.muted, |(dark, light)| chrome_color(dark, light).into())
+    }
+
+    /// An agent's or account provider's colour; one Limits' account cards also draw by.
+    pub(super) fn agent(self, agent: &str) -> Hsla {
+        match agent {
+            "codex" => self.codex,
+            "antigravity" => self.antigravity,
+            "cursor" | "copilot" | "grok" => self.ink,
+            _ => self.claude,
         }
     }
 }
 
-fn agent_logo(agent: &str) -> &'static str {
-    if agent == "codex" {
-        "agent-icons/codex.svg"
-    } else {
-        "agent-icons/claude.svg"
+/// An agent's or account provider's logo (Limits shows Cursor, Copilot, Antigravity and Grok
+/// Build accounts too, which drew Claude's logo before 2026-12-04).
+pub(super) fn agent_logo(agent: &str) -> &'static str {
+    match agent {
+        "codex" => "agent-icons/codex.svg",
+        "cursor" => "agent-icons/cursor-cli.svg",
+        "copilot" => "agent-icons/copilot.svg",
+        "antigravity" => "agent-icons/antigravity-cli.svg",
+        "grok" => "agent-icons/grok-build.svg",
+        _ => "agent-icons/claude.svg",
     }
 }
 
-fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Div {
+/// An agent's logo in Cost and Tokens: the same logo and colour Limits draws it with for Claude,
+/// Codex and Antigravity, and for any other agent the logo and accent its session tabs show (the
+/// icon id its computer sent); an icon this app has no logo for leaves the space empty.
+fn agent_icon(agent: &data::Agent, size: f32, p: Ink) -> AnyElement {
+    let (logo, tint) = match agent.id.as_str() {
+        "claude" | "codex" | "antigravity" => (agent_logo(&agent.id), p.agent(&agent.id)),
+        _ => match workspace_tab_agent_icon_path(&agent.icon) {
+            Some(logo) => (logo, chrome_agent_icon_color(&agent.icon).into()),
+            None => return div().size(px(size)).into_any_element(),
+        },
+    };
+    titlebar_svg_icon(logo, size, tint).into_any_element()
+}
+
+pub(super) fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Div {
     div()
         .text_size(px(size))
         .text_color(color)
@@ -94,7 +141,7 @@ fn section_label(text: &'static str, p: Ink) -> gpui::Div {
         .child(text.to_uppercase())
 }
 
-fn card(p: Ink) -> gpui::Div {
+pub(super) fn card(p: Ink) -> gpui::Div {
     v_flex()
         .rounded(px(CARD_RADIUS))
         .border_1()
@@ -175,14 +222,13 @@ fn picker_button(
 }
 
 impl Render for UsageWindowRoot {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        sync_own_window_glass(window);
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_accounts(cx);
         let p = Ink::new();
         let view = data::build(
             &self.computers,
             &self.chosen_computers,
-            &self.chosen_agents,
+            &self.hidden_agents,
             self.metric,
         );
         let body = v_flex()
@@ -196,12 +242,13 @@ impl Render for UsageWindowRoot {
             .pt(px(12.0))
             .pb(px(18.0))
             .child(self.render_top(&view, p, cx))
-            .children(self.render_notes(&view, p))
             .child(match self.metric {
-                Metric::Limits => self.render_limits(p),
+                Metric::Limits => self.render_limits(p, cx),
                 _ => self.render_dashboard(&view, p, cx),
             });
-        let column = div()
+        // The takeover's column (claude_web/column.rs) already sits below the window's floating
+        // header and over the window's own art, so Usage draws no title row or backdrop of its own.
+        div()
             .relative()
             .size_full()
             .flex()
@@ -209,55 +256,22 @@ impl Render for UsageWindowRoot {
             .bg(workspace_column_background())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .children(render_header(p))
             .child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .items_start()
-                    .child(self.render_side(p, cx))
+                    // Limits shows every computer's accounts as they are now, so the periods
+                    // and the computer choice (Cost and Tokens filters) are not shown with it.
+                    .when(self.metric != Metric::Limits, |this| {
+                        this.child(self.render_side(p, cx))
+                    })
                     .child(body),
             )
             .children(self.render_menus(p, cx))
             .children(self.render_model_detail(&view, p, cx))
-            .children(self.render_prices(&view, p, cx));
-        match crate::app::helpers::window_art_backdrop(cx) {
-            Some(art) => div()
-                .relative()
-                .size_full()
-                .child(art)
-                .child(column)
-                .into_any_element(),
-            None => column.into_any_element(),
-        }
+            .children(self.render_prices(&view, p, cx))
     }
-}
-
-/// The macOS titlebar row the transparent titlebar leaves to the app (as the board's window).
-#[cfg(target_os = "macos")]
-fn render_header(p: Ink) -> Option<AnyElement> {
-    use crate::app::consts::{WINDOW_CONTROLS_LEADING_RESERVE, WORKAREA_HEADER_HEIGHT};
-    Some(
-        crate::app::render::window_drag_region::window_drag_region(div())
-            .h(px(WORKAREA_HEADER_HEIGHT))
-            .w_full()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .px(px(WINDOW_CONTROLS_LEADING_RESERVE))
-            .border_b_1()
-            .border_color(p.line)
-            .text_size(px(13.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.ink)
-            .child("Usage")
-            .into_any_element(),
-    )
-}
-
-#[cfg(not(target_os = "macos"))]
-fn render_header(_p: Ink) -> Option<AnyElement> {
-    None
 }
 
 impl UsageWindowRoot {
@@ -303,43 +317,47 @@ impl UsageWindowRoot {
         } else {
             format!("{} computers", self.chosen_computers.len())
         };
-        let agents = match self.chosen_agents.len() {
-            2 => "Claude, Codex".to_string(),
-            0 => "No agents".to_string(),
-            _ => self
-                .chosen_agents
-                .iter()
-                .map(|a| data::agent_name(a))
-                .collect::<Vec<_>>()
-                .join(", "),
+        let shown: Vec<&str> = view
+            .catalog
+            .iter()
+            .filter(|agent| !self.hidden_agents.contains(&agent.id))
+            .map(|agent| agent.name.as_str())
+            .collect();
+        // No agent picker until the computers' answers name their agents (the catalog is empty
+        // while they are read), so it never says "No agents" for a moment.
+        let agents = match shown.len() {
+            _ if view.catalog.is_empty() => None,
+            0 => Some("No agents".to_string()),
+            n if n == view.catalog.len() => Some("All agents".to_string()),
+            _ => Some(shown.join(", ")),
         };
         let metric = self.metric;
         h_flex()
             .w_full()
             .gap(px(6.0))
-            .child(
-                picker_button(
-                    "usage-computers",
-                    Some("titlebar/device-desktop.svg"),
-                    computers,
-                    p,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.computer_menu = !this.computer_menu;
-                    this.agent_menu = false;
-                    cx.notify();
-                })),
-            )
             .when(metric != Metric::Limits, |this| {
                 this.child(
-                    picker_button("usage-agents", None, agents, p).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
+                    picker_button(
+                        "usage-computers",
+                        Some("titlebar/device-desktop.svg"),
+                        computers,
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.computer_menu = !this.computer_menu;
+                        this.agent_menu = false;
+                        cx.notify();
+                    })),
+                )
+                .when_some(agents, |this, agents| {
+                    this.child(picker_button("usage-agents", None, agents, p).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.agent_menu = !this.agent_menu;
                             this.computer_menu = false;
                             cx.notify();
-                        },
-                    )),
-                )
+                        }),
+                    ))
+                })
                 .child(
                     div()
                         .ml(px(4.0))
@@ -352,15 +370,15 @@ impl UsageWindowRoot {
             .child(div().flex_1())
             .child(segment(
                 vec![
+                    ("Limits", metric == Metric::Limits, "usage-metric-limits"),
                     ("Cost", metric == Metric::Cost, "usage-metric-cost"),
                     ("Tokens", metric == Metric::Tokens, "usage-metric-tokens"),
-                    ("Limits", metric == Metric::Limits, "usage-metric-limits"),
                 ],
                 p,
                 false,
                 cx,
                 |this, index, cx| {
-                    let metric = [Metric::Cost, Metric::Tokens, Metric::Limits][index];
+                    let metric = [Metric::Limits, Metric::Cost, Metric::Tokens][index];
                     this.set_metric(metric, cx);
                 },
             ))
@@ -387,47 +405,34 @@ impl UsageWindowRoot {
             .into_any_element()
     }
 
-    /// One quiet line per computer that is still reading, out of date or did not answer.
-    fn render_notes(&self, _view: &View, p: Ink) -> Vec<AnyElement> {
-        if self.metric == Metric::Limits {
-            return Vec::new();
-        }
-        self.computers
-            .iter()
-            .filter(|c| self.chosen_computers.contains(&c.id))
-            .filter_map(|c| {
-                let text = match &c.state {
-                    ComputerState::Loading => format!("Reading {}'s usage…", c.name),
-                    ComputerState::Outdated => {
-                        format!("Update Ghostex on {} to count its usage.", c.name)
-                    }
-                    ComputerState::Failed(error) => format!(
-                        "{} did not answer ({}). Its usage is not counted.",
-                        c.name,
-                        error.trim().trim_end_matches('.')
-                    ),
-                    ComputerState::Ready(answer) => match answer["status"].as_str() {
-                        Some("scanning") => format!("Reading {}'s usage…", c.name),
-                        Some("partial") => format!(
-                            "Some of {}'s records could not be read. Totals may be incomplete.",
-                            c.name
-                        ),
-                        _ => return None,
-                    },
-                };
-                Some(
-                    div()
-                        .mt(px(8.0))
-                        .text_size(px(12.0))
-                        .text_color(p.muted)
-                        .child(text)
-                        .into_any_element(),
-                )
-            })
-            .collect()
-    }
-
     fn render_dashboard(&self, view: &View, p: Ink, cx: &mut Context<Self>) -> AnyElement {
+        let computers_card = self.render_computers_card(view, p, cx);
+        let has_figures = self
+            .computers
+            .iter()
+            .any(|c| self.chosen_computers.contains(&c.id) && c.figures().is_some());
+        if !has_figures {
+            // Nothing to count yet: grey shapes of the figures while a computer is read; with none
+            // left to read (all out of date or not answering), the card alone says why, never $0.
+            let reading = self
+                .computers
+                .iter()
+                .any(|c| self.chosen_computers.contains(&c.id) && c.phase() == Phase::Reading);
+            return h_flex()
+                .mt(px(14.0))
+                .w_full()
+                .items_start()
+                .gap(px(18.0))
+                .child(
+                    v_flex()
+                        .w(px(LEFT_COLUMN))
+                        .flex_shrink_0()
+                        .children(computers_card)
+                        .when(reading, |this| this.child(placeholder_left(p))),
+                )
+                .when(reading, |this| this.child(placeholder_chart(p)))
+                .into_any_element();
+        }
         let metric = self.metric;
         let total = view.total.value(metric);
         let mut subtitle = format!(
@@ -442,28 +447,43 @@ impl UsageWindowRoot {
         let left = v_flex()
             .w(px(LEFT_COLUMN))
             .flex_shrink_0()
+            .children(computers_card)
             .child(
                 div()
+                    .mt(px(14.0))
                     .text_size(px(28.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(p.ink)
                     .child(data::figure(total, metric)),
             )
             .child(label(subtitle, 12.0, p.muted))
+            .when(view.includes_saved, |this| {
+                this.child(
+                    label(
+                        "Not the latest yet. Saved figures show until every computer is read.",
+                        11.5,
+                        p.dim,
+                    )
+                    .mt(px(2.0)),
+                )
+            })
             .when(metric == Metric::Cost && unpriced > 0.0, |this| {
                 this.child(
+                    // Wraps inside the column, so all of "Set prices" is on the clickable row.
                     h_flex()
                         .id("usage-unpriced")
+                        .w_full()
+                        .flex_wrap()
                         .mt(px(2.0))
                         .gap(px(4.0))
                         .text_size(px(11.5))
                         .text_color(p.dim)
                         .cursor_pointer()
-                        .child(format!(
+                        .child(div().child(format!(
                             "{} of {} tokens have no known price.",
                             data::share(unpriced, view.total.tokens()),
                             data::tokens(view.total.tokens())
-                        ))
+                        )))
                         .child(div().text_color(p.muted).underline().child("Set prices"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             let view = this.view();
@@ -486,8 +506,8 @@ impl UsageWindowRoot {
                     format!("{} tokens", data::tokens(sum.tokens()))
                 };
                 row(
-                    titlebar_svg_icon(agent_logo(agent), 15.0, p.agent(agent)).into_any_element(),
-                    data::agent_name(agent).to_string(),
+                    agent_icon(agent, 15.0, p),
+                    agent.name.clone(),
                     format!(
                         "{} · {other} · {sessions} {}",
                         data::share(value, total),
@@ -500,36 +520,7 @@ impl UsageWindowRoot {
                     data::figure(value, metric),
                     p,
                 )
-            }))
-            .child(section_label("Computers", p))
-            .children(
-                self.computers
-                    .iter()
-                    .filter(|c| self.chosen_computers.contains(&c.id))
-                    .map(|computer| {
-                        let sum = view
-                            .computers
-                            .iter()
-                            .find(|(id, _)| *id == computer.id)
-                            .map(|(_, sum)| sum.value(metric));
-                        let sub = if computer.this_computer {
-                            "This computer".to_string()
-                        } else if computer.platform == "windows" {
-                            "Windows".to_string()
-                        } else {
-                            "Connected computer".to_string()
-                        };
-                        row(
-                            titlebar_svg_icon("titlebar/device-desktop.svg", 15.0, p.muted)
-                                .into_any_element(),
-                            computer.name.clone(),
-                            sub,
-                            sum.map(|v| data::figure(v, metric))
-                                .unwrap_or_else(|| "…".into()),
-                            p,
-                        )
-                    }),
-            );
+            }));
         let chart = self.render_chart(view, p, cx);
         v_flex()
             .w_full()
@@ -567,7 +558,7 @@ impl UsageWindowRoot {
             .iter()
             .map(|(agent, (_, _, per))| {
                 (
-                    p.agent(agent),
+                    p.agent_color(agent),
                     per.iter().map(|s| s.value(metric)).collect(),
                 )
             })
@@ -689,8 +680,8 @@ impl UsageWindowRoot {
                     total += value;
                     h_flex()
                         .gap(px(6.0))
-                        .child(div().size(px(7.0)).rounded_full().bg(p.agent(agent)))
-                        .child(label(data::agent_name(agent), 11.5, p.muted))
+                        .child(div().size(px(7.0)).rounded_full().bg(p.agent_color(agent)))
+                        .child(label(agent.name.clone(), 11.5, p.muted))
                         .child(div().flex_1())
                         .child(label(data::figure(value, metric), 11.5, p.ink))
                         .into_any_element()
@@ -752,11 +743,11 @@ impl UsageWindowRoot {
                             .text_color(p.ink)
                             .child(title),
                     )
-                    .children(view.agents.keys().map(|agent| {
+                    .children(view.agents.iter().map(|(agent, _)| {
                         h_flex()
                             .gap(px(5.0))
-                            .child(div().size(px(8.0)).rounded_full().bg(p.agent(agent)))
-                            .child(label(data::agent_name(agent), 11.5, p.muted))
+                            .child(div().size(px(8.0)).rounded_full().bg(p.agent_color(agent)))
+                            .child(label(agent.name.clone(), 11.5, p.muted))
                     })),
             )
             .child(
@@ -834,8 +825,8 @@ impl UsageWindowRoot {
                     } else {
                         0.0
                     };
-                    let color = p.agent(model.agent);
-                    let key = (model.agent, model.model.clone());
+                    let color = p.agent_color(&model.agent);
+                    let key = (model.agent.id.clone(), model.model.clone());
                     let priced = model.priced || model.sum.cost() > 0.0;
                     h_flex()
                         .id(("usage-model-row", index))
@@ -851,7 +842,7 @@ impl UsageWindowRoot {
                             div().flex_1().min_w_0().child(
                                 h_flex()
                                     .gap(px(6.0))
-                                    .child(titlebar_svg_icon(agent_logo(model.agent), 13.0, color))
+                                    .child(agent_icon(&model.agent, 13.0, p))
                                     .child(div().truncate().child(model.model.clone())),
                             ),
                         )
@@ -893,7 +884,7 @@ impl UsageWindowRoot {
                 rows
             }
             Breakdown::Day => {
-                let agents: Vec<&'static str> = view.agents.keys().copied().collect();
+                let agents: Vec<&data::Agent> = view.agents.iter().map(|(a, _)| a).collect();
                 let mut cells: Vec<AnyElement> = vec![
                     cell(
                         false,
@@ -906,7 +897,7 @@ impl UsageWindowRoot {
                     .into_any_element(),
                 ];
                 for agent in &agents {
-                    cells.push(cell(true, data::agent_name(agent).to_string()).into_any_element());
+                    cells.push(cell(true, agent.name.clone()).into_any_element());
                 }
                 // The other figure beside the total: tokens on the Cost view, cost on the Tokens view.
                 let tokens_view = metric == Metric::Tokens;
@@ -930,7 +921,7 @@ impl UsageWindowRoot {
                     let mut cells: Vec<AnyElement> =
                         vec![cell(false, data::bucket_label(bucket)).into_any_element()];
                     for agent in &agents {
-                        let sum = by_agent.get(agent).copied().unwrap_or_default();
+                        let sum = by_agent.get(&agent.id).copied().unwrap_or_default();
                         all.add(&sum);
                         cells.push(
                             cell(true, data::figure(sum.value(metric), metric)).into_any_element(),
@@ -1047,104 +1038,12 @@ impl UsageWindowRoot {
             .into_any_element()
     }
 
-    /// The Limits view: every account the sidebar's usage strip shows, with its windows.
-    fn render_limits(&self, p: Ink) -> AnyElement {
-        let mut seen = std::collections::BTreeSet::new();
-        let accounts: Vec<&Value> = self
-            .accounts
-            .iter()
-            .filter(|a| {
-                let key = a["titlebarKey"].as_str().unwrap_or_default().to_string();
-                seen.insert(key)
-            })
-            .filter(|a| {
-                self.chosen_computers.contains(text(a, "titlebarMachine"))
-                    || text(a, "titlebarMachine").is_empty()
-            })
-            .collect();
-        if accounts.is_empty() {
-            return div()
-                .mt(px(18.0))
-                .text_size(px(12.5))
-                .text_color(p.muted)
-                .child("No account reports its limits. Add your accounts in Settings > Accounts.")
-                .into_any_element();
-        }
-        let now = chrono::Utc::now().timestamp_millis();
-        v_flex()
-            .mt(px(14.0))
-            .gap(px(12.0))
-            .children(accounts.into_iter().map(|account| {
-                let provider = text(account, "provider");
-                let name = crate::app::titlebar::account_usage::account_display_name(account);
-                let plan = text(account, "plan");
-                let machine = text(account, "titlebarMachine");
-                let mut title = if provider == "codex" {
-                    "Codex"
-                } else {
-                    "Claude"
-                }
-                .to_string();
-                if !matches!(provider, "claude" | "codex") {
-                    title = crate::app::titlebar::account_usage::provider_label(provider).into();
-                }
-                if !plan.is_empty() {
-                    title = format!("{title} · {plan}");
-                }
-                let sub = if matches!(machine, "" | "local") {
-                    name
-                } else {
-                    format!(
-                        "{name} · {}",
-                        crate::app::titlebar::account_usage::machine_label(machine)
-                    )
-                };
-                let windows = account["usage"].as_array().cloned().unwrap_or_default();
-                card(p)
-                    .px(px(14.0))
-                    .py(px(12.0))
-                    .child(
-                        h_flex()
-                            .gap(px(7.0))
-                            .child(titlebar_svg_icon(
-                                agent_logo(provider),
-                                15.0,
-                                p.agent(provider),
-                            ))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.ink)
-                                    .child(title),
-                            )
-                            .child(div().flex_1())
-                            .child(label(sub, 11.5, p.muted)),
-                    )
-                    .when(windows.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .mt(px(8.0))
-                                .text_size(px(12.0))
-                                .text_color(p.muted)
-                                .child(if account["usageError"].is_string() {
-                                    "Could not read this account's limits."
-                                } else {
-                                    "No limits reported yet."
-                                }),
-                        )
-                    })
-                    .children(windows.iter().map(|w| limit_row(w, now, p, provider)))
-            }))
-            .into_any_element()
-    }
-
     fn render_menus(&self, p: Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut menus = Vec::new();
         let menu = |left: f32| {
             v_flex()
                 .absolute()
-                .top(px(HEADER_HEIGHT + 44.0))
+                .top(px(44.0))
                 .left(px(SIDE_WIDTH + 16.0 + left))
                 .w(px(240.0))
                 .p(px(4.0))
@@ -1180,23 +1079,15 @@ impl UsageWindowRoot {
                     )
                     .into_any_element(),
             ];
+            // Only the names: each computer's state shows once, in the Computers card.
             for (index, computer) in self.computers.iter().enumerate() {
                 let id = computer.id.clone();
-                let status = match &computer.state {
-                    ComputerState::Loading => "Reading…",
-                    ComputerState::Ready(answer) => match answer["status"].as_str() {
-                        Some("scanning" | "refreshing") => "Reading…",
-                        _ => "Ready",
-                    },
-                    ComputerState::Outdated => "Update required",
-                    ComputerState::Failed(_) => "Unavailable",
-                };
                 rows.push(
                     menu_row(
                         ("usage-menu-computer", index).into(),
                         self.chosen_computers.contains(&computer.id),
                         computer.name.clone(),
-                        Some(status.to_string()),
+                        None,
                     )
                     .on_click(
                         cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1209,22 +1100,22 @@ impl UsageWindowRoot {
             menus.push(menu(0.0).children(rows).into_any_element());
         }
         if self.agent_menu {
-            let rows: Vec<AnyElement> =
-                data::AGENTS
-                    .into_iter()
-                    .map(|agent| {
-                        menu_row(
-                            SharedString::from(format!("usage-menu-agent-{agent}")).into(),
-                            self.chosen_agents.contains(agent),
-                            data::agent_name(agent).to_string(),
-                            None,
-                        )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.toggle_agent(agent, cx)
-                        }))
-                        .into_any_element()
-                    })
-                    .collect();
+            let rows: Vec<AnyElement> = data::agents(&self.computers)
+                .into_iter()
+                .map(|agent| {
+                    let id = agent.id.clone();
+                    menu_row(
+                        SharedString::from(format!("usage-menu-agent-{id}")).into(),
+                        !self.hidden_agents.contains(&id),
+                        agent.name,
+                        None,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_agent(&id, cx)),
+                    )
+                    .into_any_element()
+                })
+                .collect();
             menus.push(menu(150.0).children(rows).into_any_element());
         }
         if !menus.is_empty() {
@@ -1246,392 +1137,18 @@ impl UsageWindowRoot {
         menus
     }
 
-    fn render_model_detail(
-        &self,
-        view: &View,
-        p: Ink,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let (agent, model) = self.model_detail.clone()?;
-        let row = view
-            .models
-            .iter()
-            .find(|m| m.agent == agent && m.model == model)?
-            .clone();
-        let sum = row.sum;
-        let cost_total = view.total.cost();
-        let per_million = if sum.tokens() > 0.0 {
-            sum.cost() / sum.tokens() * 1_000_000.0
-        } else {
-            0.0
-        };
-        let tiles = [
-            ("Cost", data::money(sum.cost())),
-            ("Tokens", data::tokens(sum.tokens())),
-            ("Per 1M tokens", data::money(per_million)),
-            (
-                "Cache hit",
-                format!("{}%", (sum.cache_hit() * 100.0).round() as u64),
-            ),
-        ];
-        let peak = row
-            .per_bucket
-            .iter()
-            .map(|s| s.value(self.metric))
-            .fold(0.0_f64, f64::max);
-        let color = p.agent(agent);
-        let bars = h_flex()
-            .mt(px(10.0))
-            .h(px(70.0))
-            .items_end()
-            .gap(px(2.0))
-            .border_b_1()
-            .border_color(p.line)
-            .children(row.per_bucket.iter().map(|s| {
-                let v = s.value(self.metric);
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h(relative(if peak > 0.0 && v > 0.0 {
-                        ((v / peak) as f32).max(0.03)
-                    } else {
-                        0.0
-                    }))
-                    .rounded_t(px(1.5))
-                    .bg(color.opacity(0.75))
-            }));
-        let own = view.own_prices.contains_key(&model.to_ascii_lowercase());
-        let model_for_prices = model.clone();
-        let panel = card(p)
-            .w(px(440.0))
-            .px(px(16.0))
-            .py(px(14.0))
-            .bg(gpui::Hsla::from(chrome_color(0x17181b, 0xffffff)))
-            .shadow_lg()
-            .child(
-                h_flex()
-                    .gap(px(7.0))
-                    .child(titlebar_svg_icon(agent_logo(agent), 15.0, color))
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.ink)
-                            .child(model.clone()),
-                    )
-                    .child(div().flex_1())
-                    .child(close_button("usage-model-close", p, cx, |this, cx| {
-                        this.model_detail = None;
-                        cx.notify();
-                    })),
-            )
-            .child(label(
-                format!(
-                    "{} · {} of cost · {} sessions",
-                    data::agent_name(agent),
-                    data::share(sum.cost(), cost_total),
-                    row.sessions
-                ),
-                11.5,
-                p.muted,
-            ))
-            .child(
-                h_flex()
-                    .mt(px(10.0))
-                    .gap(px(8.0))
-                    .children(tiles.into_iter().map(|(title, value)| {
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .px(px(9.0))
-                            .py(px(6.0))
-                            .rounded(px(8.0))
-                            .border_1()
-                            .border_color(p.line)
-                            .child(label(title, 11.0, p.muted))
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.ink)
-                                    .child(value),
-                            )
-                    })),
-            )
-            .child(bars)
-            .child(render_by_type(
-                &sum,
-                Metric::Cost,
-                p,
-                "Cost by type",
-                "Cost by type",
-            ))
-            .child(render_by_type(
-                &sum,
-                Metric::Tokens,
-                p,
-                "Tokens by type",
-                "Tokens by type",
-            ))
-            .child(
-                h_flex()
-                    .mt(px(12.0))
-                    .gap(px(8.0))
-                    .text_size(px(11.5))
-                    .text_color(p.muted)
-                    .child(if sum.unpriced > 0.0 {
-                        format!("{} tokens have no known price", data::tokens(sum.unpriced))
-                    } else if own {
-                        "Priced with your own prices".to_string()
-                    } else {
-                        "Priced at the public API list".to_string()
-                    })
-                    .child(div().flex_1())
-                    .child(
-                        button("usage-model-set-price", "Set price", false, p).on_click(
-                            cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                let view = this.view();
-                                this.open_prices(model_for_prices.clone(), &view, window, cx);
-                            }),
-                        ),
-                    ),
-            );
-        Some(overlay("usage-model-overlay", panel, cx, |this, cx| {
-            this.model_detail = None;
-            cx.notify();
-        }))
-    }
-
-    fn render_prices(&self, view: &View, p: Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let editor = self.prices.as_ref()?;
-        let selected = editor.model.clone();
-        let models: Vec<(String, bool)> = {
-            let mut list: Vec<(String, bool)> = view
-                .models
-                .iter()
-                .map(|m| (m.model.clone(), m.priced || m.sum.cost() > 0.0))
-                .collect();
-            for model in view.own_prices.keys() {
-                if !list.iter().any(|(m, _)| m.eq_ignore_ascii_case(model)) {
-                    list.push((model.clone(), true));
-                }
-            }
-            if !selected.is_empty() && !list.iter().any(|(m, _)| *m == selected) {
-                list.push((selected.clone(), false));
-            }
-            list
-        };
-        let price_text = |model: &str| -> [String; 3] {
-            let own = view.own_prices.get(&model.to_ascii_lowercase());
-            let list = view.list_prices.get(model);
-            match own.or(list) {
-                Some(price) => {
-                    if own.is_none() {
-                        return ["Automatic".into(), String::new(), String::new()];
-                    }
-                    let f = |k: &str| {
-                        price[k]
-                            .as_f64()
-                            .map(|v| format!("{v:.2}"))
-                            .unwrap_or_default()
-                    };
-                    [f("input"), f("output"), f("cacheRead")]
-                }
-                None => ["No price".into(), String::new(), String::new()],
-            }
-        };
-        let table_cell = |text: String, w: f32| {
-            div()
-                .w(px(w))
-                .flex_shrink_0()
-                .text_size(px(12.0))
-                .whitespace_nowrap()
-                .child(text)
-        };
-        let header = h_flex()
-            .py(px(3.0))
-            .border_b_1()
-            .border_color(p.line)
-            .text_color(p.muted)
-            .child(div().flex_1().text_size(px(10.5)).child("Model"))
-            .child(table_cell("Input".into(), 70.0).text_size(px(10.5)))
-            .child(table_cell("Output".into(), 70.0).text_size(px(10.5)))
-            .child(table_cell("Cache read".into(), 74.0).text_size(px(10.5)));
-        let rows: Vec<AnyElement> = models
-            .into_iter()
-            .enumerate()
-            .map(|(index, (model, _priced))| {
-                let [input, output, cache] = price_text(&model);
-                let on = model == selected;
-                let pick = model.clone();
-                let automatic = input == "Automatic" || input == "No price";
-                h_flex()
-                    .id(("usage-price-row", index))
-                    .py(px(5.0))
-                    .px(px(4.0))
-                    .rounded(px(6.0))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .text_color(p.ink)
-                    .when(on, |this| this.bg(p.selected))
-                    .cursor_pointer()
-                    .hover(move |this| this.bg(p.raised))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.0))
-                            .child(model),
-                    )
-                    .child(table_cell(input, 70.0).when(automatic, |this| this.text_color(p.muted)))
-                    .child(table_cell(output, 70.0))
-                    .child(table_cell(cache, 74.0))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        let view = this.view();
-                        this.open_prices(pick.clone(), &view, window, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        let field = |index: usize, title: &'static str| {
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(3.0))
-                .child(label(title, 11.0, p.muted))
-                .child(
-                    div()
-                        .h(px(28.0))
-                        .px(px(8.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(7.0))
-                        .border_1()
-                        .border_color(p.line)
-                        .bg(p.raised)
-                        .child(
-                            Input::new(&editor.fields[index])
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .w_full()
-                                .text_size(px(12.5)),
-                        ),
-                )
-        };
-        let has_own = view.own_prices.contains_key(&selected.to_ascii_lowercase());
-        let unpriced = view.total.unpriced;
-        let panel = card(p)
-            .w(px(520.0))
-            .px(px(16.0))
-            .py(px(14.0))
-            .bg(gpui::Hsla::from(chrome_color(0x17181b, 0xffffff)))
-            .shadow_lg()
-            .child(
-                h_flex()
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.ink)
-                            .child("Model prices"),
-                    )
-                    .child(div().flex_1())
-                    .child(label("$ per 1M tokens", 11.5, p.muted))
-                    .child(div().w(px(8.0)))
-                    .child(close_button("usage-prices-close", p, cx, |this, cx| {
-                        this.prices = None;
-                        cx.notify();
-                    })),
-            )
-            .child(v_flex().mt(px(8.0)).child(header).children(rows))
-            .child(
-                div()
-                    .mt(px(12.0))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.ink)
-                    .child(if selected.is_empty() {
-                        "Pick a model above".to_string()
-                    } else {
-                        selected.clone()
-                    }),
-            )
-            .child(
-                h_flex()
-                    .mt(px(6.0))
-                    .gap(px(8.0))
-                    .child(field(0, "Input"))
-                    .child(field(1, "Output"))
-                    .child(field(2, "Cache read"))
-                    .child(field(3, "Cache write")),
-            )
-            .when_some(editor.error.clone(), |this, error| {
-                this.child(
-                    div()
-                        .mt(px(6.0))
-                        .text_size(px(11.5))
-                        .text_color(gpui::Hsla::from(chrome_color(0xf07171, 0xc0392b)))
-                        .child(error),
-                )
-            })
-            .child(
-                h_flex()
-                    .mt(px(12.0))
-                    .gap(px(8.0))
-                    .text_size(px(11.5))
-                    .text_color(p.muted)
-                    .child(if unpriced > 0.0 {
-                        format!("{} tokens have no known price", data::tokens(unpriced))
-                    } else {
-                        "Every model has a price".to_string()
-                    })
-                    .child(div().flex_1())
-                    .when(has_own, |this| {
-                        this.child(
-                            button("usage-prices-automatic", "Automatic", false, p).on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.save_prices(true, cx)
-                                }),
-                            ),
-                        )
-                    })
-                    .child(
-                        button(
-                            "usage-prices-save",
-                            if editor.saving { "Saving…" } else { "Save" },
-                            true,
-                            p,
-                        )
-                        .when(
-                            !selected.is_empty() && !editor.saving,
-                            |this| {
-                                this.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.save_prices(false, cx)
-                                }))
-                            },
-                        ),
-                    ),
-            );
-        Some(overlay("usage-prices-overlay", panel, cx, |this, cx| {
-            this.prices = None;
-            cx.notify();
-        }))
-    }
-
     /// The numbers as drawn now (handlers need them too).
     pub(super) fn view(&self) -> View {
         data::build(
             &self.computers,
             &self.chosen_computers,
-            &self.chosen_agents,
+            &self.hidden_agents,
             self.metric,
         )
     }
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
 
@@ -1784,83 +1301,6 @@ fn render_by_type(
                     ))
             }),
         ))
-        .into_any_element()
-}
-
-fn limit_row(window: &Value, now: i64, p: Ink, provider: &str) -> AnyElement {
-    let used = window["usedPercent"]
-        .as_f64()
-        .unwrap_or(0.0)
-        .clamp(0.0, 100.0);
-    let left = (100.0 - used).round() as u64;
-    let reset = crate::notification_feed::parse_iso_epoch_secs(text(window, "resetsAt"))
-        .map(|secs| secs * 1000);
-    let period = window["limitWindowSeconds"].as_f64().unwrap_or(0.0) * 1000.0;
-    // Where even spending would be by now: the share of the window that has passed.
-    let pace = reset.filter(|_| period > 0.0).map(|reset| {
-        let start = reset as f64 - period;
-        ((now as f64 - start) / period).clamp(0.0, 1.0) as f32
-    });
-    let reset_text = match reset {
-        Some(reset) if reset > now => {
-            let minutes = (reset - now) / 60_000;
-            let (days, hours, mins) = (minutes / 1440, minutes % 1440 / 60, minutes % 60);
-            if days > 0 {
-                format!("resets in {days}d {hours}h")
-            } else if hours > 0 {
-                format!("resets in {hours}h {mins}m")
-            } else {
-                format!("resets in {}m", mins.max(1))
-            }
-        }
-        Some(_) => "resets now".to_string(),
-        None => String::new(),
-    };
-    let detail = if reset_text.is_empty() {
-        format!("{left}% left")
-    } else {
-        format!("{left}% left · {reset_text}")
-    };
-    v_flex()
-        .mt(px(8.0))
-        .pt(px(6.0))
-        .border_t_1()
-        .border_color(p.line)
-        .child(
-            h_flex()
-                .text_size(px(12.0))
-                .text_color(p.ink)
-                .child(text(window, "label").to_string())
-                .child(div().flex_1())
-                .child(label(detail, 11.5, p.muted)),
-        )
-        .child(
-            div()
-                .relative()
-                .mt(px(6.0))
-                .h(px(6.0))
-                .w_full()
-                .rounded(px(3.0))
-                .bg(p.raised)
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative((used / 100.0) as f32))
-                        .rounded(px(3.0))
-                        .bg(p.agent(provider)),
-                )
-                .when_some(pace, |this, pace| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .top(px(-3.0))
-                            .left(relative(pace))
-                            .w(px(2.0))
-                            .h(px(12.0))
-                            .bg(p.muted),
-                    )
-                }),
-        )
         .into_any_element()
 }
 

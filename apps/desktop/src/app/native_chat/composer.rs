@@ -1020,6 +1020,10 @@ impl NativeChatView {
                     .when(!collapsed, |this| this.child(measurement)),
             )
             .when(!maximized, |this| this.child(content_measure));
+        // The saved copy's "Updating" line (saved_copy_line.rs).
+        if !maximized && let Some(line) = self.render_saved_copy_line(p, cx) {
+            waiting.push(line);
+        }
         if !maximized && let Some(run_location) = self.render_run_location(p, cx) {
             waiting.push(run_location.into_any_element());
         }

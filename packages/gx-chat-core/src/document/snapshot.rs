@@ -23,8 +23,8 @@ use serde_json::{Map, Value};
 use crate::document::{
     AccountStatus, AsyncQuestions, ChatPill, ComposerActions, ComposerChrome, ComposerOverflow,
     DeferredWorkRow, Draft, EmptyState, HostAction, IncomingDraft, Interaction, InterruptToast,
-    LoadingNotice, NewSessionWelcome, Note, QuestionCard, Queue, TerminalTail, ViewChip, ViewState,
-    WorkingCard, WorkingStrip,
+    LoadingNotice, NewSessionWelcome, Note, QuestionCard, Queue, SavedCopyNotice, TerminalTail,
+    ViewChip, ViewState, WorkingCard, WorkingStrip,
 };
 
 /// Everything the chat renderer draws, in one value.
@@ -356,7 +356,7 @@ pub struct Document {
     /// from" cards, a guest's waiting rows and chat box note; `null` while not shared. Family f.
     pub collab: Tri<Value>,
     /// A coordinator's relayed thread approval cards (`extras::relayed_approvals::project`), an
-    /// array, empty when none: drawn under each thread's report, in the Approvals pill's menu and
+    /// array, empty when none: drawn under each thread's report, in the Needs you pill's menu and
     /// on the board's Needs you row. Family f.
     pub relayed_approvals: Tri<Value>,
     /// Which card the approval the agent waits on would be, `"notice"` or `"prompt"`, while it
@@ -477,6 +477,10 @@ pub struct Document {
     /// The loading hold draws the transcript skeleton rows (`visual/transcript-skeleton.json`):
     /// Ghostex's service is not answering and the core is retrying it.
     pub transcript_skeleton: bool,
+    /// The line above the composer while the chat shows its saved copy and Ghostex has not
+    /// answered yet; `null` otherwise.
+    #[serde(default)]
+    pub saved_copy: Option<SavedCopyNotice>,
     pub skills_loading: bool,
     pub files_loading: bool,
 

@@ -214,6 +214,7 @@ pub(crate) fn gxserver_workspace_tab_session_from_value(
             "isSleeping",
             "kind",
             "lifecycleState",
+            "nonCliMode",
             "projectId",
             // CDXC:SessionChat 2026-08-21: gxserver publishes a
             // session's queued-prompt count on the presentation snapshot the
@@ -356,6 +357,7 @@ pub(crate) fn gxserver_workspace_tab_session_from_value(
         stashed_prompt_count,
         switchable_agents,
         is_orchestrator: json_string_field(object, "coordinatorRole") == Some("coordinator"),
+        is_native_chat: json_bool_field(object, "nonCliMode").unwrap_or(false),
         title,
     })
 }
