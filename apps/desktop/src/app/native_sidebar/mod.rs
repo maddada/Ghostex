@@ -11,6 +11,7 @@ pub(crate) mod chief_row_view;
 mod claude_cloud;
 mod cloud_box;
 mod collections;
+mod computer_load_chip;
 pub(crate) mod computer_mark;
 mod decorations;
 mod disclosure;

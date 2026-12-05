@@ -22,6 +22,10 @@
 ### 💬 Chat
 
 - **Return sends from a hardware keyboard on the phone:** with a keyboard attached to your phone or tablet, the chat box follows the same Settings > Chat > Send with as the computer: Return sends and Shift+Return adds a new line, or Cmd+Return (Ctrl+Return on Android) sends and Return adds a new line. It comes with the next phone app build.
+### 🧭 Sidebar
+- **A warning when your computer is slowing the agents down:** a chip in the sidebar's top row says "Memory low" or "Disk almost full" (under 20 GB free), with the reason on hover; clicking it opens Resources, and it goes away by itself once there is room again.
+- **/clear waits for your next message, with undo:** in a Claude Code or Codex chat, /clear now puts "Your next message starts a fresh session." on top of the chat box with Keep this session, and your next message clears and sends. A sent /clear shows as a "New session" divider.
+- **See a new worktree's setup as it runs:** a new chat moving into a worktree shows its steps (create the worktree, the project's setup command, start the agent), with the setup command's last lines behind a chevron; afterwards a "Worktree ready from main in 27 s" line stays at the top of the chat and shows the steps again when clicked.
 
 ### 🩹 Fixes and polish
 
