@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🧭 Coordinators
+
+- **See which Live pages are still coming:** the coordinator's Inbox has a Being built row beside Snoozed and Recent that lists every page you asked for that isn't ready yet, in your own words, with who is making it, when you asked and how far along it is (Stopped ones have Restart and Drop). A page leaves the list when it is shown. Coordinators add one with `start-thread --page "<title>"` or `ghostex coordinator page add`. On the computer, the web and the phone.
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.

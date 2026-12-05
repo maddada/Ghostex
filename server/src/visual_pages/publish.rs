@@ -152,6 +152,13 @@ pub(crate) fn publish_page(
             let _ = crate::session_needs_you::hold_tags(&db, key, highest);
         }
     }
+    // A page the user was waiting for leaves their Being built list now that it is shown
+    // (coordinators/coming_pages.rs).
+    if let Some(key) = &publisher {
+        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            crate::coordinators::note_page_shown(&db, key, title, source, &id);
+        }
+    }
     Ok(id)
 }
 

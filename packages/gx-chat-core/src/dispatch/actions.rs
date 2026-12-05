@@ -229,6 +229,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
+        | ActionKind::BeingBuilt
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
         | ActionKind::ShowInChat
@@ -447,6 +448,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
+        | ActionKind::BeingBuilt
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
         | ActionKind::ShowInChat
@@ -532,6 +534,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::SnoozeWorkAsk
             | ActionKind::SetWorkTopic
             | ActionKind::UnsnoozeWorkAsk
+            | ActionKind::BeingBuilt
             | ActionKind::RunNeedsYouCommand
             | ActionKind::StopNeedsYouCommand
             | ActionKind::ShowInChat

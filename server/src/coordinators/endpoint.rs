@@ -106,6 +106,14 @@ pub fn handle_coordinator_endpoint(
                     changed_sessions: Vec::new(),
                 });
             }
+            // The Being built list: the coordinator adds its own coming page, lists them, or the
+            // user drops one (coming_pages.rs).
+            if let Some(result) = super::coming_pages::handle_coming_pages_op(db, &key, params) {
+                return Ok(CoordinatorEndpointOutput {
+                    result: result?,
+                    changed_sessions: Vec::new(),
+                });
+            }
             // "Don't show again" on the old How to use pill: the pill is gone, and every client is
             // told so (`introHidden` in panel.rs), so a window from before only gets that answer.
             if params.get("op").and_then(Value::as_str) == Some("hideIntro") {
@@ -398,6 +406,35 @@ pub fn handle_coordinator_endpoint(
                     ],
                 )
                 .map_err(super::records::sql_error)?;
+            }
+            // A thread started for a Live page puts it on the user's Being built list
+            // (coming_pages.rs): named by `--page`, or found in its brief. A session linked by
+            // `coordinator link` adds one only when `--page` names it.
+            let started = params
+                .get(STARTED_BY_COORDINATOR_KEY)
+                .and_then(Value::as_bool)
+                == Some(true);
+            let page = text(params, "page");
+            if started || page.is_some() {
+                let thread_title = text(params, "title")
+                    .or_else(|| {
+                        repository
+                            .get_session(&thread_key.0, &thread_key.1)
+                            .ok()
+                            .flatten()
+                            .map(|session| session_title_of(&session))
+                    })
+                    .unwrap_or_default();
+                super::coming_pages::note_thread_page(
+                    db,
+                    &coordinator_key,
+                    None,
+                    &thread_key,
+                    &task,
+                    page.as_deref(),
+                    text(params, "pageAsk").as_deref(),
+                    &thread_title,
+                );
             }
             let watching = watch_pending_message(db, &thread_key, params)?;
             Ok(CoordinatorEndpointOutput {

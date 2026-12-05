@@ -5510,7 +5510,18 @@ version of the Projects features in Cursor and Claude Code.
   recommended one has a small star) or **Done**, and how long ago it was asked;
   below them, blocked work, plus collapsible **Snoozed** and **Recent**
   (recently handled questions, asks, approvals, to-dos, and work finished in the
-  latest turn, newest first; it clears itself) drawers at the bottom. At most four rows show (three on the phone),
+  latest turn, newest first; it clears itself) drawers at the bottom. Above them,
+  **Being built** with its count lists the Live pages you asked for that are not
+  ready yet: click it (tap it on the phone) for each page's title, what you asked
+  in your own words, which thread (or the coordinator itself) is making it, when
+  you asked and how far along it is (Being built, Almost ready once its thread
+  handed it in, or Stopped when its thread ended first, with **Restart**, which
+  asks the coordinator to start it again on the same brief, and **Drop**). A page
+  leaves the list when it is shown and then waits in the Inbox like any Live page.
+  A coordinator adds a thread's page with `ghostex coordinator start-thread
+  --page "<title>"` (a brief that asks for a Live page is listed too) and its own
+  with `ghostex coordinator page add "<title>"`; `ghostex coordinator page list`
+  and `page drop <id>` show and remove them. At most four rows show (three on the phone),
   then **N more need you**: on the computer it opens the rest right there, under
   the first rows, and **Show fewer** folds them back (a long list scrolls inside
   the dock); on the phone it opens the Work panel at Needs you. Something

@@ -23,6 +23,7 @@ mod attachment_previews;
 mod attachments;
 mod autopilot_cards;
 mod background_tasks;
+mod being_built;
 mod binding;
 mod boosts;
 mod box_notes;
