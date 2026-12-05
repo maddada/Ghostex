@@ -1593,7 +1593,7 @@
  "Enter the report directory.": "Wpisz katalog raportów.",
  "Enter the username and password you sign in with there.": "Wpisz nazwę użytkownika i hasło, którymi się tam logujesz.",
  "Enter this code on GitHub to list your repositories here.": "Wpisz ten kod na GitHubie, aby wyświetlić tutaj swoje repozytoria.",
- "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.": "Enter: Enter wysyła wiadomość, a Shift+Enter dodaje nowy wiersz. Cmd+Enter (Ctrl+Enter w Linux i Windows): Cmd+Enter wysyła, a Enter dodaje nowy wiersz.",
+ "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.": "Enter: Enter wysyła wiadomość, a Shift+Enter dodaje nowy wiersz. Cmd+Enter (Ctrl+Enter w Linux i Windows): Cmd+Enter wysyła, a Enter dodaje nowy wiersz. Dotyczy też klawiatury sprzętowej w telefonie.",
  "Entry page": "Strona wejściowa",
  "Error": "Błąd",
  "Errors, and buttons that remove or delete.": "Błędy i przyciski, które usuwają.",
