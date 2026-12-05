@@ -285,6 +285,28 @@ impl Row {
     }
 }
 
+/// An answer's own cost (one figure, from the agent) split over its token types as
+/// [input, cache read, cache write, output], so Cost by type still adds up to it.
+///
+/// CDXC:AgentProviders 2026-12-05 WHY:
+/// Agents that record a cost record one figure per answer, not one per token type. Split by token
+/// count, cache reads (most of the tokens, the cheapest) would take most of it; so each type is
+/// weighted by how API prices usually relate (cache read 0.1, input 1, cache write 1.25, output
+/// 5). The total is the agent's own; only the split is an estimate.
+fn split_own_cost(cost: f64, parts: &super::history_parser::Parts) -> [f64; 4] {
+    let weights = [
+        parts.input as f64,
+        parts.cache_read as f64 * 0.1,
+        parts.cache_write as f64 * 1.25,
+        parts.output as f64 * 5.0,
+    ];
+    let total: f64 = weights.iter().sum();
+    if total <= 0.0 {
+        return [0.0, 0.0, 0.0, cost];
+    }
+    weights.map(|weight| cost * weight / total)
+}
+
 fn aggregate(
     records: &Records,
     prices: &usage_prices::PriceBook,
@@ -362,9 +384,22 @@ fn aggregate(
                 row.cost_output += parts.output as f64 * rates.output;
                 row.savings += parts.cache_read as f64 * (rates.input - rates.cache_read).max(0.0);
             }
-            None => {
-                row.unpriced += parts.input + parts.cache_read + parts.cache_write + parts.output;
-            }
+            None => match entry
+                .own_cost
+                .filter(|cost| cost.is_finite() && *cost > 0.0)
+            {
+                Some(cost) => {
+                    let [input, cache_read, cache_write, output] = split_own_cost(cost, &parts);
+                    row.cost_input += input;
+                    row.cost_cache_read += cache_read;
+                    row.cost_cache_write += cache_write;
+                    row.cost_output += output;
+                }
+                None => {
+                    row.unpriced +=
+                        parts.input + parts.cache_read + parts.cache_write + parts.output;
+                }
+            },
         }
     }
     let slot: HashMap<&str, usize> = buckets
@@ -422,6 +457,10 @@ fn aggregate(
             .iter()
             .map(|((provider, model), (sum, buckets))| {
                 let mut entry = model_json(*provider, model);
+                // A model the agent's own cost covered counts as priced.
+                if sum.unpriced == 0 {
+                    entry["priced"] = json!(true);
+                }
                 entry["sum"] = sum.sum_json();
                 entry["perBucket"] = json!(per_bucket(buckets));
                 entry

@@ -81,6 +81,9 @@ pub(super) struct Entry {
     /// The conversation the record belongs to, for the Usage window's session counts.
     pub session: String,
     pub parts: Parts,
+    /// The dollars the agent itself recorded for the answer, where it records one; Usage uses it
+    /// only for a model with no known price (usage_summary.rs `aggregate`).
+    pub own_cost: Option<f64>,
 }
 
 /// One record's tokens by type, priced separately (usage_summary.rs). Codex counts its cached input
@@ -215,6 +218,7 @@ impl Parser {
                     cache_write: number(usage, "cache_creation_input_tokens"),
                     output: number(usage, "output_tokens"),
                 },
+                own_cost: None,
             });
         }
         let payload = &record["payload"];
@@ -308,6 +312,7 @@ impl Parser {
             model: self.model.clone(),
             session: self.session.clone().unwrap_or_else(|| file.to_owned()),
             parts,
+            own_cost: None,
         })
     }
 }
