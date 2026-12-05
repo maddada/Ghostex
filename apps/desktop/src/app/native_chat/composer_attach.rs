@@ -363,7 +363,12 @@ impl NativeChatView {
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
                     .then(|| std::fs::metadata(&path).ok())
                     .flatten()
-                    .filter(|metadata| metadata.is_file() && metadata.len() <= 256 * 1024)
+                    .filter(|metadata| {
+                        metadata.is_file()
+                            && metadata.len()
+                                <= ghostex_gx_chat_core::questions::page_import::EXPORTED_MAX_BYTES
+                                    as u64
+                    })
                     .and_then(|_| std::fs::read_to_string(&path).ok())
                     .filter(|text| {
                         ghostex_gx_chat_core::questions::page_import::is_exported_answers(text)

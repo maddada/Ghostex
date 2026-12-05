@@ -30,10 +30,9 @@ use std::rc::Rc;
 /// Between the ⋯ button's bottom and the menu's top, and between the menu and its submenu.
 const MENU_GAP: f32 = 6.0;
 const SUBMENU_GAP: f32 = 4.0;
-/// The answers an exported page gives are at most this long: gxserver's
-/// `EXPORTED_ANSWERS_MAX_BYTES` (server/src/visual_pages/import.rs), as in gx-chat-core
-/// `page_import.rs`.
-const ANSWERS_MAX_BYTES: u64 = 2 * 1024 * 1024;
+/// The answers an exported page gives are at most this long (gx-chat-core `page_import.rs`).
+const ANSWERS_MAX_BYTES: u64 =
+    ghostex_gx_chat_core::questions::page_import::EXPORTED_MAX_BYTES as u64;
 
 #[derive(Clone, Copy)]
 enum MoreAction {

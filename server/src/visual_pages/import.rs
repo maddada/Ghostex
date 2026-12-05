@@ -24,9 +24,7 @@ use crate::{
 };
 
 use super::{
-    answers::{
-        answers_message, deliver, too_long_for_agent, ANSWERS_BODY_MAX_BYTES, ANSWERS_TOO_LONG,
-    },
+    answers::{answers_message, deliver, too_long_for_agent, ANSWERS_BODY_MAX_BYTES},
     store::{
         clip_chars, is_page_id, note_delivery, read_record, store_answers, StoreAnswersError,
         VISUAL_PAGE_TITLE_MAX_CHARS,
@@ -45,6 +43,10 @@ pub(crate) const EXPORTED_ANSWERS_MAX_BYTES: usize = 2 * ANSWERS_BODY_MAX_BYTES;
 /// two bytes, plus the call's other params.
 pub(crate) const IMPORT_VISUAL_PAGE_ANSWERS_BODY_LIMIT_BYTES: usize =
     2 * EXPORTED_ANSWERS_MAX_BYTES + 64 * 1024;
+
+/// What someone importing answers is told when the message they make is longer than a send can
+/// type into the agent: unlike on the page, they have no notes to shorten here.
+const ANSWERS_TOO_LONG_TO_IMPORT: &str = "These answers are too long to send to the agent at once.";
 
 /// What an exported page's JSON says.
 struct Imported {
@@ -172,7 +174,7 @@ pub(crate) async fn handle_import_http(
         return domain_error_response(
             endpoint_path,
             request_id,
-            DomainStateError::bad_request(ANSWERS_TOO_LONG),
+            DomainStateError::bad_request(ANSWERS_TOO_LONG_TO_IMPORT),
         );
     }
     let mut already_answered = false;
