@@ -30,6 +30,10 @@ pub const COLLAPSE_ALL_ICON: &str = "arrows-diagonal-minimize-2";
 /// The outward arrows Expand All and Expand Previous show (see [`COLLAPSE_ALL_ICON`]).
 pub const EXPAND_ALL_ICON: &str = "arrows-diagonal";
 
+/// The Sort & Filter page's last row, the submenu of tag filters (CDXC:Sidebar 2026-12-05 in
+/// `more_menu`). The renderer keeps its tick current while the menu is open by this label.
+pub const SHOW_ONLY_TAGGED_LABEL: &str = "Show only tagged";
+
 /// The menu's Commands row, which opens Quick Access on its Commands tab; the host adds the
 /// hotkey's current binding as the row's hint.
 pub const COMMANDS_ACTION: &str = "commands";
@@ -251,10 +255,13 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             );
             sort.push(MenuItem::separator());
         }
-        // CDXC:Sidebar 2026-10-31 DECISION: User (Q853): a heading says what the tag rows do. The reporter ticked one expecting it to tag something.
-        let tag_rows_start = sort.len();
+        /*
+        CDXC:Sidebar 2026-12-05 DECISION:
+        User, of the page's "Show only sessions tagged" section: "remove these rows from here and move them to a new sub menu at the bottom pls". The tag rows (Favorite, the status tags, the other tags and No tag, with their lines) open from one row at the end of the page, "Show only tagged", beside the menu like Tools and Keep Awake, in the same order with the same icons and ticks, and the row is ticked while one of them filters the list. Its name says what the rows do, so the submenu has no heading of its own (supersedes the 2026-10-31 heading over the rows on the page, User Q853). The Cloud Box Sessions row stays on the page.
+        */
+        let mut tag_rows: Vec<MenuItem> = Vec::new();
         // CDXC:SessionTags 2026-11-27 DECISION: User: "also dont show it here by default": the
-        // whole Show only sessions tagged section is left out while Session Tags is off.
+        // whole Show only tagged submenu is left out while Session Tags is off.
         let tag_list_items = if input.settings.session_tags_enabled {
             normalize_tag_list_items(&input.settings.tag_list_items, Some(input.filter_catalog))
         } else {
@@ -268,17 +275,19 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             }
             if item.kind == TagListItemKind::Separator {
                 if item.enabled {
-                    sort.push(MenuItem::separator());
+                    tag_rows.push(MenuItem::separator());
                 }
                 continue;
             }
             let Some(tag) = tag_list_item_filter(&item).map(str::to_string) else {
                 continue;
             };
-            sort.push(
+            tag_rows.push(
                 MenuItem {
                     label: Some(tag_list_item_label(&item, input.catalog)),
                     command: Some(MenuCommand::toggle_tag_filter(&tag)),
+                    // Ticking a tag keeps the submenu open, as the rows did on the page.
+                    keep_open: true,
                     ..MenuItem::default()
                 }
                 .with_tag_presentation(tag_presentation(Some(&tag), input.catalog).as_ref())
@@ -286,10 +295,19 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 .with_disabled(!item.enabled),
             );
         }
-        if sort[tag_rows_start..].iter().any(|item| !item.separator) {
-            sort.insert(
-                tag_rows_start,
-                MenuItem::heading("Show only sessions tagged"),
+        while tag_rows.first().is_some_and(|item| item.separator) {
+            tag_rows.remove(0);
+        }
+        while tag_rows.last().is_some_and(|item| item.separator) {
+            tag_rows.pop();
+        }
+        if !tag_rows.is_empty() {
+            // The page already ends on a line here (after Pinned order or Cloud Box Sessions).
+            let filtering = tag_rows.iter().any(|item| item.checked);
+            sort.push(
+                MenuItem::submenu(SHOW_ONLY_TAGGED_LABEL, "tag", tag_rows)
+                    .with_beside()
+                    .with_checked(filtering),
             );
         }
     }
@@ -566,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn the_project_sidebars_page_has_the_hide_switch_and_a_heading_over_its_tags() {
+    fn the_project_sidebars_page_has_the_hide_switch_and_its_tags_in_a_submenu() {
         // The tag rows show while Session Tags is on (off by default since 2026-11-27).
         let settings = SidebarSettings {
             session_tags_enabled: true,
@@ -587,8 +605,9 @@ mod tests {
         assert_eq!(sort[9], "Pinned order");
         assert_eq!(sort[10], "Manual (drag to rearrange)");
         assert_eq!(sort[11], "Most recently updated");
-        assert_eq!(sort[12], "Show only sessions tagged");
-        assert!(sort.len() > 13, "the tag rows follow the heading: {sort:?}");
+        // The tag rows are one submenu at the end (CDXC:Sidebar 2026-12-05 above).
+        assert_eq!(sort[12], SHOW_ONLY_TAGGED_LABEL);
+        assert_eq!(sort.len(), 13, "the tag rows are in the submenu: {sort:?}");
     }
 
     #[test]

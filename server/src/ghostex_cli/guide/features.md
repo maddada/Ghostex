@@ -1272,9 +1272,11 @@ again. A project whose sessions run in its worktrees (or in a merged copy of the
 repository) counts as having sessions. The phone follows the same switch, synced
 with your computers: Hide Projects Without Sessions in its computer menu (hold
 the title), in Sort & Filter in its ⋯ menu and in its Settings > Sidebar &
-Sessions changes it on your computers too. On the same Sort & Filter page, while Session Tags is on, the tag rows sit under the heading "Show only
-sessions tagged"; when nothing matches, the list says "No sessions tagged X.
-Right-click a session > Tag As" with a Clear filter button.
+Sessions changes it on your computers too. On the same Sort & Filter page, while Session Tags is on, its last row,
+Show only tagged, opens the tag filters (Favorite, the status tags, your other
+tags and No tag); the row is ticked while one of them filters the list. When
+nothing matches, the list says "No sessions tagged X. Right-click a session >
+Tag As" with a Clear filter button.
 
 Workspaces keep different parts of your work apart, for example one per company
 you work for and a Personal one. Workspaces is an experimental built-in
@@ -1829,8 +1831,8 @@ dragging its row onto a pane's edge opens it in a new split beside that pane.
 Tagging is the Session Tags built-in extension, off by default (Settings >
 Extensions > Staff picks, `sessionTagsEnabled`); it stays on for anyone who
 already used tags. While it is off there is no Tag As, no tag prompt when
-parking or snoozing, no tag icon on a card, no Show only sessions tagged in
-the sidebar's menu, no All tags filter in Quick Access and no Session Tags
+parking or snoozing, no tag icon on a card, no Show only tagged in the
+sidebar's Sort & Filter menu, no All tags filter in Quick Access and no Session Tags
 section in Settings, on the computer and the phone; the tags you set are kept.
 Favorites keep working: a session's menu has Add to Favorites (or Remove from
 Favorites) in Tag As's place, and a favourite keeps its star.

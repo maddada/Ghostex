@@ -188,7 +188,6 @@ pub use crate::sidebar_actions::{
 pub use crate::sidebar_actions::{
     close_confirmation, close_source, sidebar_close_targets, CloseConfirmation,
 };
-pub use crate::sidebar_actions::{plan_sidebar_undo, sidebar_undo_title, SidebarUndoStep};
 pub use crate::sidebar_actions::{
     delayed_send_seed, group_sessions_by_tags_list, normalize_remote_machine_settings,
     owns_agent_run_command, owns_delayed_send_command, owns_group_working_sessions_command,
@@ -208,6 +207,7 @@ pub use crate::sidebar_actions::{
     plan_remote_project_open, session_history_id, session_is_restorable_on_close,
     RecentlyClosedSessions, RemoteProjectOpen, ToastButton, REMOTE_SSH_OPEN_TARGET_IDS,
 };
+pub use crate::sidebar_actions::{plan_sidebar_undo, sidebar_undo_title, SidebarUndoStep};
 pub use crate::sidebar_actions::{
     remote_focus_group, RuntimeActiveGroup, RUNTIME_GROUP_SENT_TRUST_MS,
 };
@@ -233,12 +233,13 @@ pub use crate::sidebar_menu::{
     agent_logo_svg, colored_agent_logo, hover_slots, hover_strip, machine_workspace_menu,
     menu_to_json, more_menu_row_rail_key, project_header_actions, unified_default_hover_buttons,
     unified_delete_worktree_menu, unified_hover_buttons, without_project_rename, workspace_menu,
-    workspace_switch_target, HeaderCommand, HoverAction, HoverSlot, HoverStrip, LauncherAgent,
-    MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary, MenuSplit,
-    FocusedSessionMenuAction, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON,
-    COMMANDS_ACTION, EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS,
-    MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION,
-    NEW_ORCHESTRATOR_BENEFITS, SNOOZE_PICK_TIME_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
+    workspace_switch_target, FocusedSessionMenuAction, HeaderCommand, HoverAction, HoverSlot,
+    HoverStrip, LauncherAgent, MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget,
+    MenuSecondary, MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION,
+    CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON,
+    MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE,
+    MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS,
+    SHOW_ONLY_TAGGED_LABEL, SNOOZE_PICK_TIME_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).
@@ -282,11 +283,11 @@ pub use crate::sidebar_view::{
     session_slot_plan, space_for_focused_row, space_landing_project_ids, ArmedAction,
     BrowserTabInput, CleanupKept, CloseAfterDoneInput, Collection, CollectionView,
     CollectionsState, CoordinatorBadge, CoordinatorBadgeTone, CoordinatorMergedWorktree,
-    CoordinatorMergedWorktrees, DelayedSendInput, DelayedSendView,
-    DropLanding, DropWrites, EmptyState, FocusedRowSpace, FoldedStatus, FoldedWorktree,
-    GroupActionTarget, GroupCore, GroupSummary, GroupView, LabelDeadline, MachineChip, MachineFold,
-    MachineNotice, MachineSummary, MachineTabInput, MachineTabLayout, MachineTabView, NeedsYou,
-    OrderItem, OrderKind, PinnedSessionOrder, ProjectContextView, ProjectCopy, ProjectDiffStats,
+    CoordinatorMergedWorktrees, DelayedSendInput, DelayedSendView, DropLanding, DropWrites,
+    EmptyState, FocusedRowSpace, FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore,
+    GroupSummary, GroupView, LabelDeadline, MachineChip, MachineFold, MachineNotice,
+    MachineSummary, MachineTabInput, MachineTabLayout, MachineTabView, NeedsYou, OrderItem,
+    OrderKind, PinnedSessionOrder, ProjectContextView, ProjectCopy, ProjectDiffStats,
     ProjectDropLanding, ProjectDropRow, ProjectSlotPlan, RemoteMachineView, RowNesting,
     RowWorktree, SectionCollapse, SectionId, SectionView, SessionLink, SessionLinkGlyph,
     SessionLinkKind, SessionLinkTone, SessionLinks, SessionLinksBadge, SessionLinksChatPill,
