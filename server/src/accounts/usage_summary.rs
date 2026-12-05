@@ -447,9 +447,13 @@ fn aggregate(
                 row.cost_output += parts.output as f64 * rates.output;
                 row.savings += parts.cache_read as f64 * (rates.input - rates.cache_read).max(0.0);
             }
+            // CDXC:AgentProviders 2026-12-05 WHY: the coordinator's call (easy to change back): a
+            // recorded cost of 0 is the agent saying the model is free (OpenCode's free models), so
+            // it counts as $0, not Unpriced. A reader leaves `own_cost` empty when the agent could
+            // not price an answer.
             None => match entry
                 .own_cost
-                .filter(|cost| cost.is_finite() && *cost > 0.0)
+                .filter(|cost| cost.is_finite() && *cost >= 0.0)
             {
                 Some(cost) => {
                     let [input, cache_read, cache_write, output] = split_own_cost(cost, &parts);

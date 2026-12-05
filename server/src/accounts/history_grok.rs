@@ -76,8 +76,13 @@ fn push(
         model: model.to_owned(),
         session: session.to_owned(),
         parts,
+        // Grok marks a cost it could not work out for every call (`costIsPartial`); that one is
+        // not the agent's price, so the tokens count as unpriced instead.
         own_cost: summary["costUsdTicks"]
             .as_f64()
+            .filter(|_| {
+                summary["costIsPartial"] != true && number(summary, "costMissingCalls") == 0
+            })
             .map(|ticks| ticks / 10_000_000_000.0),
     });
 }

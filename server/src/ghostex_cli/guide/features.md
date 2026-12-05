@@ -9234,7 +9234,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Antigravity, OpenCode, Grok Build, OpenClaude, Pi and OMP, each listed once a
   computer has its records. Cost is the public API price for every agent; for a
   model with no public price, the cost the agent recorded itself is used (Grok
-  Build, OpenCode, Pi and OMP record one), and a model with neither shows as Unpriced. A computer
+  Build, OpenCode, Pi and OMP record one; a recorded cost of 0, such as
+  OpenCode's free models, counts as $0), and a model with neither shows as Unpriced. A computer
   with an older Ghostex says to update it. On the phone, the Usage button in the
   bottom bar opens Usage full screen, and a usage pane (and its full screen) has Limits, Cost and Tokens at the top: Limits is the accounts'
   limits, and Cost and Tokens show the same numbers as the computer's Usage, for
