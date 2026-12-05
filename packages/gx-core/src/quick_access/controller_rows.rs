@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use super::commands::{command_groups, run_command_row, CommandRun};
+use super::commands::{command_groups, confirms_in_place, run_command_row, CommandRun};
 use super::controller::{
     QuickAccessContext, QuickAccessController, QuickAccessEffect, QuickAccessTab,
 };
@@ -78,10 +78,19 @@ impl QuickAccessController {
     ) {
         match self.tab {
             QuickAccessTab::Commands => {
+                let confirmed = confirms_in_place(key);
+                if confirmed && !self.confirm_command_press(key, context, effects) {
+                    return;
+                }
                 for step in run_command_row(key, context.data) {
                     match step {
                         CommandRun::Close => self.close(effects),
-                        CommandRun::Post(message) => effects.push(QuickAccessEffect::Post(message)),
+                        CommandRun::Post(mut message) => {
+                            if confirmed {
+                                message[crate::confirm_in_place::CONFIRMED_IN_PLACE] = json!(true);
+                            }
+                            effects.push(QuickAccessEffect::Post(message))
+                        }
                         CommandRun::OpenModal(message) => {
                             effects.push(QuickAccessEffect::OpenModal(message))
                         }
@@ -646,6 +655,47 @@ impl QuickAccessController {
         false
     }
 
+    /// A press on a Commands row that confirms in place (CDXC:ContextMenus 2026-12-06 in
+    /// commands.rs): true when this is the press that runs it. The first press arms the row and
+    /// asks for a republish once its wait is over; a second too soon does nothing.
+    fn confirm_command_press(
+        &mut self,
+        key: &str,
+        context: &QuickAccessContext<'_>,
+        effects: &mut Vec<QuickAccessEffect>,
+    ) -> bool {
+        use crate::confirm_in_place::{confirm_press, ConfirmPress, CONFIRM_IN_PLACE_TIMEOUT};
+        let now = context.clock.now_ms();
+        let since = self
+            .armed_command
+            .as_ref()
+            .filter(|(armed, _)| armed == key)
+            .map(|(_, at)| std::time::Duration::from_millis(now.saturating_sub(*at).max(0) as u64));
+        match confirm_press(since) {
+            ConfirmPress::Arm => {
+                self.armed_command = Some((key.to_string(), now));
+                effects.push(QuickAccessEffect::RepublishAfter {
+                    delay_ms: CONFIRM_IN_PLACE_TIMEOUT.as_millis() as u64,
+                });
+                false
+            }
+            ConfirmPress::Ignore => false,
+            ConfirmPress::Run => {
+                self.armed_command = None;
+                true
+            }
+        }
+    }
+
+    /// The Commands row that reads "Are you sure?" now: the armed one, until its wait is over.
+    fn armed_command_key(&self, clock: &dyn QuickAccessClock) -> Option<&str> {
+        let timeout = crate::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT.as_millis() as i64;
+        self.armed_command
+            .as_ref()
+            .filter(|(_, at)| clock.now_ms().saturating_sub(*at) < timeout)
+            .map(|(key, _)| key.as_str())
+    }
+
     /// The snapshot the window paints now. Also moves the selection to the first row when the
     /// selected one is gone, which is what the TypeScript did while building it.
     pub(crate) fn snapshot(&mut self, context: &mut QuickAccessContext<'_>) -> QuickAccessSnapshot {
@@ -653,7 +703,9 @@ impl QuickAccessController {
         let clock = context.clock;
         let platform = data.platform();
         let groups: Vec<QuickAccessGroup> = match self.tab {
-            QuickAccessTab::Commands => command_groups(&self.query, data),
+            QuickAccessTab::Commands => {
+                command_groups(&self.query, data, self.armed_command_key(clock))
+            }
             QuickAccessTab::RecentProjects => {
                 let hidden = context.storage.hidden_items();
                 let collections = context.storage.project_collections();
