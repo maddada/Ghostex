@@ -14,7 +14,7 @@
 use std::{
     collections::HashMap,
     io::{ErrorKind, Read, Write},
-    net::{SocketAddr, TcpStream},
+    net::SocketAddr,
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicU8, Ordering},
@@ -361,18 +361,19 @@ fn post_gpui_client_event_body(body: &str) -> bool {
             return false;
         }
         let timeout = remaining.min(GPUI_CLIENT_EVENT_TIMEOUT);
-        let mut stream = match TcpStream::connect_timeout(&socket_address, timeout) {
-            Ok(stream) => stream,
-            Err(error) => {
-                if !is_retryable_loopback_error(&error) {
-                    return false;
+        let mut stream =
+            match ghostex_paths::loopback_connect::connect_timeout(&socket_address, timeout) {
+                Ok(stream) => stream,
+                Err(error) => {
+                    if !is_retryable_loopback_error(&error) {
+                        return false;
+                    }
+                    if !sleep_before_retry(attempt, deadline, None) {
+                        return false;
+                    }
+                    continue;
                 }
-                if !sleep_before_retry(attempt, deadline, None) {
-                    return false;
-                }
-                continue;
-            }
-        };
+            };
         // Check loopback listener ownership after connect and before sending the token
         // (matching `typed_operations.rs`). A foreign listener always fails closed with no retry.
         if ghostex_paths::loopback_owner::check_host_port(

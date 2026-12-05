@@ -992,6 +992,11 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
             tone: Some("error"),
         });
     }
+    if message.role == ChatRole::User {
+        if let Some(label) = crate::transcript::pr_watch::pr_watch_label(&text) {
+            return Some(SuppressedTurn::Status { label, tone: None });
+        }
+    }
     if let Some(notice) = crate::transcript::delivery_notice::parse_delivery_notice(&text) {
         return Some(SuppressedTurn::Status {
             label: crate::transcript::delivery_notice::delivery_notice_label(&notice),
@@ -1226,6 +1231,12 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
     }
     if let Some(blocked) = crate::transcript::hook_blocked::parse_hook_blocked_prompt(message) {
         return hook_blocked_note(&label, &blocked.reason);
+    }
+    if message.role == ChatRole::User {
+        let text = joined_text(&message.blocks);
+        if crate::transcript::pr_watch::pr_watch_label(&text).is_some() {
+            return crate::transcript::pr_watch::pr_watch_note(&label, &text);
+        }
     }
     if let Some(notice) = crate::transcript::delivery_notice::parse_delivery_notice(js_trim(
         &joined_text(&message.blocks),

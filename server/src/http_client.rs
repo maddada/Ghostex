@@ -1,6 +1,5 @@
 use std::{
     io::{Read, Write},
-    net::TcpStream,
     time::Duration,
 };
 
@@ -238,7 +237,8 @@ fn fetch_local_response(
             socket_address.port(),
         )?;
     }
-    let Ok(mut stream) = TcpStream::connect_timeout(&socket_address, timeout) else {
+    let Ok(mut stream) = ghostex_paths::loopback_connect::connect_timeout(&socket_address, timeout)
+    else {
         return Ok(None);
     };
     stream.set_read_timeout(Some(timeout))?;

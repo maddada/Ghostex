@@ -9,6 +9,7 @@ pub mod agent_homes;
 pub mod computer_ssh_key;
 pub mod durable_file;
 pub mod folder_below;
+pub mod loopback_connect;
 pub mod loopback_owner;
 #[cfg(target_os = "macos")]
 pub mod macos_launch_agent;

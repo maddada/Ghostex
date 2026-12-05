@@ -161,17 +161,31 @@ impl GhostexGpuiApp {
     ) -> impl IntoElement {
         let tooltip_placement = ManagedTooltipPlacement::Left;
         let link_page = pane_id == crate::app::custom_links::CUSTOM_LINK_PAGE_PANE;
-        let profile_number = if matches!(action, BrowserToolbarAction::ProfileMenu) {
+        let profile = if matches!(action, BrowserToolbarAction::ProfileMenu) {
             if link_page {
                 crate::app::custom_links::custom_link_page_profile()
-                    .and_then(BrowserProfileId::display_number)
+                    .filter(|profile| self.browser_profiles.contains_profile(*profile))
             } else {
                 self.browser_tabs
                     .active_tab_for_pane(pane_id)
-                    .and_then(|tab| tab.profile_id.display_number())
+                    .map(|tab| tab.profile_id)
             }
         } else {
             None
+        };
+        // A profile with an icon picked on Settings > Browser Profiles shows it instead of its
+        // number, and the tooltip names the profile (CDXC:Browser 2026-12-06 at
+        // `BrowserProfileModel`).
+        let profile_icon = profile.and_then(|profile| self.browser_profiles.icon_glyph(profile));
+        let profile_number = profile
+            .filter(|_| profile_icon.is_none())
+            .and_then(BrowserProfileId::display_number);
+        let icon_path = profile_icon.unwrap_or(icon_path);
+        let tooltip = match profile {
+            Some(profile) if profile != BrowserProfileId::default_profile() => {
+                Some(format!("Browser Profile: {}", self.browser_profiles.label(profile)).into())
+            }
+            _ => tooltip,
         };
         let trigger_bounds = std::rc::Rc::new(std::cell::Cell::new(None));
         div()
