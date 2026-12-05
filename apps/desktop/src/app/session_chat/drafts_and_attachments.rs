@@ -198,7 +198,7 @@ impl GhostexGpuiApp {
     }
 
     /// The store's key for the gxserver session behind this tab, on its own machine.
-    fn agents_session_store_key(
+    pub(crate) fn agents_session_store_key(
         &self,
         session_id: TerminalSessionId,
     ) -> Option<ghostex_gx_core::SessionKey> {
