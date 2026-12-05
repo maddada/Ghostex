@@ -12,6 +12,8 @@
 
 ### 🩹 Fixes and polish
 
+- **Rail tooltips read on one line again with the sidebar collapsed beside a web page:** they showed one letter a line; now they open beside the icon over the page.
+- **Queued messages show their pictures:** opening a queued message shows each picture you pasted into it as a thumbnail, as your sent messages do, instead of an "Image #1" link, on the computer and the phone. Click a thumbnail to see it full size.
 - **Queued messages no longer show picture paths:** a queued message's row above the chat box, and the text it shows on hover, now say "Image #1" for a pasted picture instead of the picture's whole file path, on the computer and the phone.
 - **Pick how long a secret is kept:** the private secret card now has a Keep menu. Secrets you give an agent are kept with no expiry by default, or for 1 week or 1 month if you pick it, instead of being deleted after 24 hours.
 - **No project no longer ends with a New Chat row:** the sidebar's No project list shows only its chats, on the computer and the phone. Start a chat there from its header's New Chat, the New session button or the sidebar menu.
@@ -29,8 +31,6 @@
 
 ### 🩹 Fixes and polish
 
-- **Rail tooltips read on one line again with the sidebar collapsed beside a web page:** they showed one letter a line; now they open beside the icon over the page.
-- **Queued messages show their pictures:** opening a queued message shows each picture you pasted into it as a thumbnail, as your sent messages do, instead of an "Image #1" link, on the computer and the phone. Click a thumbnail to see it full size.
 - **No "finished" notice after `/compact`:** compacting or clearing a chat, or running a Claude Code command that gets no model reply (such as `/context`), no longer marks it as finished with a dot, sound or notification. Real replies notify as before.
 
 ## 12.10.0 - 2026-12-05
