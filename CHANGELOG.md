@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### 💬 Chat
+
+- **Show a line of your own in a Claude chat's status line:** turn on Run a status line command in Settings > Agents > Claude Code > Chat (with Experience > Advanced and the Chat Status Line extension on), type the command and press Save, then pin Status command in Customize session details. It runs beside Claude's own status, at most every 5 seconds per chat, and only you can turn it on. Thanks to @roypadina ([#1047](https://github.com/maddada/Ghostex/issues/1047)).
 ### 🩹 Fixes and polish
 
 - **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update` there, and only switches an older build to the unified channel.

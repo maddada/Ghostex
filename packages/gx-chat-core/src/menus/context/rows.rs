@@ -413,6 +413,10 @@ fn value_output_style(input: &RowInput) -> Option<String> {
     input.status.output_style.clone()
 }
 
+fn value_status_command(input: &RowInput) -> Option<String> {
+    input.status.status_command.clone()
+}
+
 /// CDXC:SessionChatDetectedOptions 2026-11-06 DECISION:
 /// User: the Session group gets an Agent row with the name of the agent the session runs as
 /// (Claude Code's `--agent`, the status line's `agent.name`), off until turned on and starrable
@@ -898,6 +902,19 @@ pub fn claude_rows() -> Vec<RowDefinition> {
             description: "Claude's active output style",
             recommended: false,
             value: value_output_style,
+            copy: None,
+        },
+        // CDXC:SessionChat 2026-12-03 WHY: GitHub #1047: one line of the user's own, as their
+        // Claude Code `statusLine` shows in the terminal (an account, a badge), for the Chat Status
+        // Line. Not recommended and not pinned by default: it is empty until the command is set.
+        // SEE-ALSO: server/src/agent_hooks/statusline_command.rs (runs the command).
+        RowDefinition {
+            id: "statusCommand",
+            group: GroupId::Session,
+            label: "Status command",
+            description: "What your command in Settings > Agents > Claude Code > Chat > Status line command prints",
+            recommended: false,
+            value: value_status_command,
             copy: None,
         },
         RowDefinition {

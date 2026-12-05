@@ -17,8 +17,8 @@ use super::ProcessTree;
 /// How much of one output stream `run_bounded` keeps.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Keep {
-    /// The first `n` bytes, give or take one read past them; the rest is read and dropped without
-    /// a word, so a runaway printer is never kept whole and never blocks.
+    /// The first `n` bytes exactly; the rest is read and dropped without a word, so a runaway
+    /// printer is never kept whole and never blocks.
     Head(usize),
     /// The last `n` bytes.
     Tail(usize),
@@ -79,12 +79,36 @@ pub(crate) fn run_bounded(command: Command, limits: RunLimits) -> Result<RunOutp
     run_bounded_after_spawn(command, limits, || {})
 }
 
+/// [`run_bounded`] for a command that must not outlive this process: on Windows its job also ends
+/// everything in it when this process ends first, however it ends
+/// (`ProcessTree::spawn_ending_with_server`). On Unix it is [`run_bounded`].
+pub(crate) fn run_bounded_ending_with_this_process(
+    command: Command,
+    limits: RunLimits,
+) -> Result<RunOutput, Unfinished> {
+    run_bounded_in(
+        command,
+        limits,
+        ProcessTree::spawn_ending_with_server,
+        || {},
+    )
+}
+
 /// `run_bounded`, calling `after_spawn` as soon as `ProcessTree::spawn` returns, whether the
 /// command started or not, and before anything is written to it or read from it. A caller that
 /// must hold a lock until the command starts, and never while it runs, releases it there.
 pub(crate) fn run_bounded_after_spawn(
+    command: Command,
+    limits: RunLimits,
+    after_spawn: impl FnOnce(),
+) -> Result<RunOutput, Unfinished> {
+    run_bounded_in(command, limits, ProcessTree::spawn, after_spawn)
+}
+
+fn run_bounded_in(
     mut command: Command,
     limits: RunLimits,
+    spawn: fn(&mut Command) -> std::io::Result<ProcessTree>,
     after_spawn: impl FnOnce(),
 ) -> Result<RunOutput, Unfinished> {
     command
@@ -95,7 +119,7 @@ pub(crate) fn run_bounded_after_spawn(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let spawned = ProcessTree::spawn(&mut command);
+    let spawned = spawn(&mut command);
     after_spawn();
     let mut tree = spawned.map_err(Unfinished::Start)?;
     // On a thread of its own: a command that fills its stdout before it reads its input would
@@ -173,9 +197,8 @@ impl Collected {
                 let Ok(mut bytes) = sink.lock() else { break };
                 match keep {
                     Keep::Head(cap) => {
-                        if bytes.len() < cap {
-                            bytes.extend_from_slice(&chunk[..read]);
-                        }
+                        let room = cap.saturating_sub(bytes.len()).min(read);
+                        bytes.extend_from_slice(&chunk[..room]);
                     }
                     Keep::Tail(cap) => {
                         bytes.extend_from_slice(&chunk[..read]);

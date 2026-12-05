@@ -3318,6 +3318,20 @@ Reset to recommended returns to the pins above.
 Items without a value are hidden until their data is available again;
 your starred selections stay saved. Wrapped rows are centered and balanced where
 space allows, with separators only between items on the same row.
+To show something of your own in a Claude chat's status line (the account
+you run on, a badge your terminal status line prints), turn on Advanced in
+Settings > Experience, turn on Settings > Agents > Claude Code > Chat > Run a
+status line command, type the command in Status line command and press Save (or
+Enter; Escape puts back the saved one), then pin Status command in Customize
+session details. The command runs like a Claude Code statusLine command, in the
+agent's own environment with Claude's status JSON on stdin, after Claude updates
+its status line, at most once every 5 seconds per chat; its first line shows,
+without colors, up to 120 characters. It gets 1.5 seconds: a command still
+running then is stopped, with everything it started, and shows nothing, as does
+one that fails or prints nothing. Only you can turn the
+switch on or change the command, in Ghostex's Settings window; an agent or the
+phone can turn it off. Settings keys: `chatStatusLineCommandEnabled`,
+`chatStatusLineCommand`.
 
 Codex can ask questions while it keeps working. These appear above the composer,
 so you can keep writing your next message. Choose a suggested answer or write
