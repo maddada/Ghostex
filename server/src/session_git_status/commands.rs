@@ -596,17 +596,18 @@ fn probe_one_git_folder(cwd: &str) -> Option<SessionGitProbe> {
     };
     #[cfg(any(windows, target_os = "macos"))]
     {
-        use crate::platform::folder_watch::{ChangeGatedCache, GitFolders};
+        use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Lookup};
         use std::sync::OnceLock;
         static CACHE: OnceLock<ChangeGatedCache<SessionGitProbe>> = OnceLock::new();
         let cache = CACHE.get_or_init(ChangeGatedCache::new);
         let folder = std::path::Path::new(cwd);
-        if let Some(answer) = cache.unchanged(cwd, folder, GitFolders::WithSharedRefs) {
-            return Some(answer);
-        }
+        let ticket = match cache.lookup(cwd, folder, GitFolders::WithSharedRefs) {
+            Lookup::Kept(answer) => return Some(answer),
+            Lookup::Read(ticket) => ticket,
+        };
         let answer = probe();
-        if let Some(answer) = &answer {
-            cache.remember(cwd, answer.clone());
+        if let (Some(answer), Some(ticket)) = (&answer, ticket) {
+            cache.remember(cwd, ticket, answer.clone());
         }
         answer
     }

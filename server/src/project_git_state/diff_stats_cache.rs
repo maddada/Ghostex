@@ -75,7 +75,7 @@ where
 {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        use crate::platform::folder_watch::{ChangeGatedCache, GitFolders};
+        use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Look};
         let path = projects
             .first()
             .and_then(|project| project.get("path"))
@@ -98,13 +98,17 @@ where
                 Some(lock) => Some(lock.lock().await),
                 None => None,
             };
-            let Some(looked) = look_up(cache, &key, path, folders).await else {
-                // The watch did not start in time: this read is not kept.
+            // A read made while the watch was starting is not kept: the watch did not see the
+            // changes made before it started.
+            let ticket = match cache.look(&key, std::path::Path::new(path), folders) {
+                Look::Kept(answer) => return Ok(answer),
+                Look::Read(ticket) => Some(ticket),
+                Look::Start(claim) => start_watch(claim).await,
+                Look::Starting => None,
+            };
+            let Some(ticket) = ticket else {
                 return capped(read).await;
             };
-            if let Some(answer) = looked {
-                return Ok(answer);
-            }
             // A read whose git just timed out answers the requests that waited behind it for a
             // few seconds, instead of each running its own read that times out the same way.
             if let Some(failure) = recent_timeout(&key) {
@@ -112,7 +116,7 @@ where
             }
             let result = capped(read).await;
             match &result {
-                Ok(answer) => cache.remember(&key, answer.clone()),
+                Ok(answer) => cache.remember(&key, ticket, answer.clone()),
                 Err(error) if super::is_git_timeout(error) => note_timeout(&key, error),
                 Err(_) => {}
             }
@@ -169,37 +173,33 @@ where
     read.await
 }
 
-/// The longest a request waits for its cache lookup, which starts the project's folder watch on
-/// the first look (`look_up`).
+/// The longest a request waits for its project's folder watch to start (`start_watch`).
 #[cfg(any(windows, target_os = "macos"))]
-const MAX_LOOKUP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const MAX_WATCH_START_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// `cache.unchanged(...)` on a blocking thread: `Some(answer or None)`, or `None` when it did not
-/// finish within `MAX_LOOKUP_WAIT` (it goes on there, and the watch it starts serves later reads).
+/// Starts the project's folder watch on a blocking thread and waits at most
+/// `MAX_WATCH_START_WAIT`: the ticket for a read that keeps its answer, or `None` when the watch
+/// was not started in time (it goes on there, holding the claim, and serves later reads).
 ///
 /// CDXC:Git 2026-12-05 WHY:
-/// The lookup ran on gxserver's async threads, and its first call for a project starts a folder
-/// watch (`folder_watch::ChangeGatedCache::unchanged`), which waits on the disk and the system's
-/// file-event service. On a MacBook short on memory, gxserver stopped answering for 30 s and more
-/// about 45 s after a start, its stall watch naming two project Git reads that had run 73 s (past
-/// `MAX_GIT_READ_TIME`, which only times the git part): every chat and terminal open failed
-/// meanwhile. Off the async threads a slow watch holds up only the read that asked, and only for
-/// `MAX_LOOKUP_WAIT`; that read then runs git without keeping its answer.
+/// The first look at a project started its folder watch on gxserver's async threads, and a watch
+/// start waits on the disk and the system's file-event service. On a MacBook short on memory,
+/// gxserver stopped answering for 30 s and more about 45 s after a start, its stall watch naming
+/// two project Git reads that had run 73 s (past `MAX_GIT_READ_TIME`, which only times the git
+/// part): every chat and terminal open failed meanwhile. Off the async threads a slow start holds
+/// up only the read that claimed it, and only for `MAX_WATCH_START_WAIT`; that read and every read
+/// of the project while the start goes on run git without keeping their answers
+/// (`folder_watch::Look::Starting`), and no second start is begun.
 #[cfg(any(windows, target_os = "macos"))]
-async fn look_up<V: Clone + Send + 'static>(
-    cache: &'static crate::platform::folder_watch::ChangeGatedCache<V>,
-    key: &str,
-    path: &str,
-    folders: crate::platform::folder_watch::GitFolders,
-) -> Option<Option<V>> {
-    let (key, path) = (key.to_string(), path.to_string());
-    let lookup = tokio::task::spawn_blocking(move || {
-        cache.unchanged(&key, std::path::Path::new(&path), folders)
-    });
-    tokio::time::timeout(MAX_LOOKUP_WAIT, lookup)
+async fn start_watch<V: Clone + Send + 'static>(
+    claim: crate::platform::folder_watch::WatchClaim<'static, V>,
+) -> Option<crate::platform::folder_watch::ReadTicket> {
+    let start = tokio::task::spawn_blocking(move || claim.start());
+    tokio::time::timeout(MAX_WATCH_START_WAIT, start)
         .await
         .ok()
         .and_then(Result::ok)
+        .flatten()
 }
 
 /// How long a read whose git timed out answers the next requests for the same project.
