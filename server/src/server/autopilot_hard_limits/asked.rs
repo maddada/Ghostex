@@ -506,10 +506,8 @@ pub(in crate::server) fn asked(
         }
     }
     let raw_text = text;
-    let text = text.to_ascii_lowercase();
-    let text = text.as_str();
-    let limit_text_owned = connector_call.then(|| limit_raw.to_ascii_lowercase());
-    let limit_text = limit_text_owned.as_deref().unwrap_or(text);
+    let limit_text = limit_raw.to_ascii_lowercase();
+    let limit_text = limit_text.as_str();
     // The same text with its quotes dropped and nothing else understood: what a shell with
     // other rules (PowerShell, cmd) may make of it, and what a comment or an open quote hides
     // from the reader. Backslashes dropped, and kept for a Windows path.
@@ -528,15 +526,13 @@ pub(in crate::server) fn asked(
             }
         }
     }
-    let all = format!("{tool} {text}");
-    let limit_all_owned = connector_call.then(|| format!("{tool} {limit_text}"));
-    let limit_all = limit_all_owned.as_deref().unwrap_or(all.as_str());
+    let limit_all = format!("{tool} {limit_text}");
     // The sign-in, payment and posting words. A shell command is judged by its words
     // (autopilot_command_phrases.rs); a tool whose text is a path or a pattern names none; an
-    // MCP or connector call's free-text JSON arguments are not searched for NEVER words or
-    // shell/git/GitHub hard-limit phrases (CDXC:Autopilot 2026-12-05 DECISION in connector.rs:
-    // "fix auto pilot blocking u from sending pls i think its wrong"); any other tool's name
-    // and text are searched as they always were.
+    // MCP or connector call's free-text JSON arguments are not searched for NEVER words, POSTS
+    // or shell/git/GitHub hard-limit phrases (CDXC:Autopilot 2026-12-05 DECISION in
+    // connector.rs: "fix auto pilot blocking u from sending pls i think its wrong"); any other
+    // tool's name and text are searched as they always were.
     let shell_tool = tool.is_empty() || matches!(tool, "bash" | "shell" | "exec");
     let names_files = PATH_TOOLS.contains(&tool) || changes_files(tool);
     let floor = MAIN_TEXT_CHECKS_ARE_A_FLOOR && shell_tool;
@@ -553,11 +549,8 @@ pub(in crate::server) fn asked(
             }
         }
     };
-    named(limit_all, &mut found.limits);
-    if connector_call && searched && contains_any(&all, &POSTS) {
-        found.limits.add(Limit::PostPublicly);
-    }
-    written_limits(limit_all, limit_text, project, &mut found.limits);
+    named(&limit_all, &mut found.limits);
+    written_limits(&limit_all, limit_text, project, &mut found.limits);
     // The words joined by one space, for what a second space, a quote or a new line split.
     // No space before the first word: the text as written was just tested with one, and a
     // command read out of a quoted word may come first here.

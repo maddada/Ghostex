@@ -600,6 +600,8 @@ impl ChangesView {
         let path = file.path.clone();
         let header = hunk.header.clone();
         let confirming = self.confirm == Some(Confirm::RevertHunk(path.clone(), hunk_index));
+        // One commit is shown as it was: nothing in it can be reverted from here.
+        let can_revert = self.scope != super::model::ChangesScope::Commit;
         let on_cursor = self.cursor == Some(row);
         let group: SharedString = format!("changes-hunk-{row}").into();
         let revert_path = path.clone();
@@ -669,7 +671,7 @@ impl ChangesView {
                             }),
                         ))
                     })
-                    .when(!confirming, |this| {
+                    .when(!confirming && can_revert, |this| {
                         this.opacity(0.0)
                             .group_hover(group.clone(), |this| this.opacity(1.0))
                             .child(small_button(

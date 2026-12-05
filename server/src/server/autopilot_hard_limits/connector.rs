@@ -3,7 +3,7 @@
 //! its JSON arguments before hard-limit checks run.
 //!
 //! CDXC:Autopilot 2026-12-05 DECISION:
-//! User, after Autopilot declined posting the 12.10.1 Discord release announcement through `DISCORDBOT_CREATE_MESSAGE` because its body said "holds the port after login": "fix auto pilot blocking u from sending pls i think its wrong". Free-text values inside an MCP or connector call's JSON arguments (`content`, `body`, `text`, `title`, `description` and similar prose fields) are not searched for `NEVER` sign-in/identity/payment words or shell/git/GitHub hard-limit phrases (`written_limits`, `word_limits`, `named_limits`). The tool's name, slugs, actions, URLs, non-prose values and every argument key are still checked (so a sign-in, OAuth/connection setup, payment or checkout tool stays `Never`, and merge/release slugs still hit their limits), `POSTS` still maps public-posting calls to `Limit::PostPublicly`, and shell commands are unchanged.
+//! User, after Autopilot declined posting the 12.10.1 Discord release announcement through `DISCORDBOT_CREATE_MESSAGE` because its body said "holds the port after login": "fix auto pilot blocking u from sending pls i think its wrong". Free-text values inside an MCP or connector call's JSON arguments (`content`, `body`, `text`, `title`, `description` and similar prose fields) are not searched for `NEVER` sign-in/identity/payment words, `POSTS` public-posting words, or shell/git/GitHub hard-limit phrases (`written_limits`, `word_limits`, `named_limits`). The tool's name, slugs, actions, URLs, non-prose values and every argument key are still checked (so a sign-in, OAuth/connection setup, payment or checkout tool stays `Never`, merge/release slugs still hit their limits, and Discord/Slack/email/X tools still hit `Limit::PostPublicly`), and shell commands are unchanged.
 //!
 //! SEE-ALSO: server/src/server/autopilot_hard_limits/asked.rs (`asked`, `NEVER`), server/src/server/autopilot_command_phrases.rs (`PERSON_WORDS`, `parts`), server/src/connectors/agent/calls.rs (`card_question`, `card_input`).
 
@@ -128,8 +128,8 @@ pub(super) fn is_connector_or_mcp(tool: &str) -> bool {
 }
 
 /// Returns `raw_text` with free-text prose string values inside parsed JSON arguments blanked out
-/// so hard-limit checks (`written_limits`, `word_limits`, `named_limits`) do not trigger on
-/// commands or phrases quoted inside a Discord, Slack, email, issue or doc message body.
+/// so hard-limit checks (`POSTS`, `written_limits`, `word_limits`, `named_limits`) do not trigger
+/// on commands or service names quoted inside a Discord, Slack, email, issue or doc message body.
 /// Tool names, slugs, actions, URLs, non-prose values, argument keys, non-JSON blocks (such as
 /// Connectors card headers and Executor programs) and cut/invalid JSON stay intact.
 pub(super) fn strip_free_text<'a>(tool: &str, raw_text: &'a str) -> Cow<'a, str> {
