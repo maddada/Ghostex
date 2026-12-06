@@ -8736,7 +8736,7 @@ Start at login, Restart server (your agents keep running) and Stop server,
 which asks first. On macOS it replaces the menu bar item the app showed
 before; remove it from the menu bar itself (hold Cmd and drag it off). Windows
 may tuck a new tray icon into the hidden icons behind the ^ arrow: to keep the
-flower on the taskbar, turn on ghostex-tray in Settings > Personalization >
+flower on the taskbar, turn on Ghostex in Settings > Personalization >
 Taskbar > Other system tray icons (or drag the flower out of the ^ list). On
 Linux the Stop question needs zenity or kdialog; without them Stop server opens
 a small submenu to confirm. A Linux computer without a desktop (a server
