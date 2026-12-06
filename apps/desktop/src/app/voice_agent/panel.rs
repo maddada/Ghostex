@@ -166,7 +166,7 @@ struct PanelSnapshot {
     talking: bool,
     /// The hold button's look and tooltip (`hold_to_talk.rs`).
     hold_look: HoldLook,
-    hold_tooltip: SharedString,
+    hold_tooltip: controls::HoldTip,
     /// The header's Space keycap: `Some(lit)` while Space would hold Talk (lit while it does).
     space_key: Option<bool>,
     /// What the strip above the buttons shows: Stop talking while the agent speaks, else a hint.

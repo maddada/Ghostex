@@ -9,7 +9,7 @@
 use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, SharedString, Window};
 
 use super::conversation::VoicePhase;
-use super::panel::controls::HoldLook;
+use super::panel::controls::{HoldLook, HoldTip};
 use crate::*;
 
 /// How long a hint stays in the strip above the panel's buttons.
@@ -93,19 +93,20 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The hold button's tooltip: what holding does, then its keys.
-    pub(super) fn voice_agent_hold_tooltip(&self) -> SharedString {
+    /// The hold button's tooltip: what holding does, Space, and the Hold to Talk hotkey if set.
+    pub(super) fn voice_agent_hold_tooltip(&self) -> HoldTip {
         let what = match self.voice_agent_hold_mode() {
             HoldMode::Talk | HoldMode::None => "Hold to talk",
             HoldMode::Unmute => "Hold to unmute",
             HoldMode::MutedLock => HINT_UNMUTE,
             HoldMode::AlreadyHeard => "Hold to talk while muted",
         };
-        let keys = match gpui_configured_hotkey_label(HOLD_TO_TALK_HOTKEY) {
-            Some(hotkey) if !hotkey.is_empty() => format!(" (Space or {hotkey})"),
-            _ => " (or hold Space)".to_string(),
-        };
-        format!("{what}{keys}").into()
+        HoldTip {
+            label: what.into(),
+            hotkey: gpui_configured_hotkey_label(HOLD_TO_TALK_HOTKEY)
+                .filter(|hotkey| !hotkey.is_empty())
+                .map(SharedString::from),
+        }
     }
 
     /// The header's Space keycap: shown while Space would hold Talk now, lit while a keyboard hold
