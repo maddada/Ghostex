@@ -203,6 +203,9 @@ what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has ever
 - `item link W<n> --from R<m>`: attaches another user request row to an existing item.
 - `item step W<n> --request R<m> --done` (or `--undone`): ticks a linked user request row; `item done`
   refuses while any linked request row is still unticked (`--force` overrides).
+- `item ready`: prints one "what can move now" list of unblocked items with zero open waits, zero open
+  asks and no running thread (delivered waits first, then Not being worked on, then ready Later items
+  and parents whose children are all done).
 - `item list --search "<words>"` (or `item search "<words>"`): searches open, recent, and archived
   finished items (after 14 days finished items are compacted to one-line archive rows instead of deleted;
   `item restore W<n>` reopens a dropped, finished, or archived item to Later).

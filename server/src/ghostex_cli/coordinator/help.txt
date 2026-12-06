@@ -35,6 +35,7 @@ USAGE
   ghostex coordinator sleep-inactive-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator acknowledge-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator item list [<W7>] [--all | --check] [--json] [--coordinator <ref>]
+  ghostex coordinator item ready [--json] [--coordinator <ref>]
   ghostex coordinator item add "<line of work>" [--from <R12|last>]... [--thread <thread-ref>]... [--now "<line>"]
                               [--later next|held|parked|backlog] [--link <url|path>]...
                               [--parent <W10>] [--release <name>] [--json]
