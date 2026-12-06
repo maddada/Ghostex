@@ -102,6 +102,8 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
             .into_iter()
             .map(|answers| answers.page_id)
             .collect(),
+        resource_index_stamp: state.session.resource_index.stamp(),
+        answered_page_ids: state.extras.panels.answered_page_ids.clone(),
         line_breaks: presentation::line_breaks(state),
         live_side_question: crate::transcript::side_question::live_side_question(state),
         approval_wait: crate::transcript::approval_wait::approval_wait(state),

@@ -44,6 +44,8 @@ pub mod peek;
 pub mod plain_ask;
 pub mod plural;
 pub mod presentation;
+/// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.
+pub mod remote_screen;
 pub mod rpc;
 pub mod session_chat_agents;
 pub mod session_ref;

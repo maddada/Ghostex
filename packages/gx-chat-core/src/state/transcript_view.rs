@@ -306,6 +306,11 @@ pub struct ProjectionInputs {
     /// The forms and pages whose answers are sending or queued, which turn their Q-tags answered
     /// (or skipped) before the transcript carries the answers.
     pub answers_on_the_way: Vec<String>,
+    /// Stamp of `SessionState::resource_index`: a state frame marking a page answered or adding a
+    /// linked/unpasted page must rebuild `transcript_view.askers` even when no new row arrived.
+    pub resource_index_stamp: u64,
+    /// Pages reported `answered: true` by `readVisualPageSource` (`PanelsState::answered_page_ids`).
+    pub answered_page_ids: std::collections::BTreeSet<String>,
 }
 
 impl Default for TranscriptViewState {

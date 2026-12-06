@@ -142,7 +142,9 @@ Rules for every question:
   already settled.
 - Check a form's block with `ghostex visual check <file>` before sending it; a page gets
   `ghostex visual check <page.html> --out <file.png>` before the user sees it (put that in the brief of
-  a thread that builds one).
+  a thread that builds one). `ghostex show` (including `--computer <name>`) repairs safe mechanical
+  slips and runs the full six-size layout check, generic-title check and question-placement check
+  before publishing, refusing broken pages before printing a card (`--no-check` is refused).
 
 The user never has to open a thread: ask a thread's questions yourself, renumbered into your count and
 rewritten so the title names the subject and the description says what it is about and why.

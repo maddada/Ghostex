@@ -145,10 +145,7 @@ fn explain(args: &[String]) -> CliResult<()> {
             CliError::Other(format!("Could not write {}: {error}", path.display()))
         })?;
     }
-    let mut show_args = vec![
-        path.to_string_lossy().into_owned(),
-        "--no-check".to_string(),
-    ];
+    let mut show_args = vec![path.to_string_lossy().into_owned()];
     show_args.extend(args.iter().cloned());
-    crate::ghostex_cli::show::show_command(&show_args)
+    crate::ghostex_cli::show::show_shipped_page(&show_args)
 }

@@ -1,0 +1,77 @@
+//! Remote screen's status: what `/api/remoteScreenStatus` answers and what the
+//! `remoteScreenStateChanged` frame carries (server/src/remote_screen/endpoint.rs `status_json`).
+//!
+//! CDXC:RemoteScreen 2026-12-06 SEE-ALSO: server/src/remote_screen/endpoint.rs (`status_json`,
+//! the frame), apps/desktop/src/app/remote_screen_state.rs (the shared-screen bar, the ask-once
+//! prompt and the Open screen entries), apps/mobile/app/src/remoteScreen/ (the phone).
+
+use serde::{Deserialize, Serialize};
+
+use crate::event::EventHeader;
+
+pub const REMOTE_SCREEN_STATE_CHANGED_EVENT_TYPE: &str = "remoteScreenStateChanged";
+
+/// A device that asked to see this computer's screen and waits for the ask-once answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RemoteScreenPendingApproval {
+    pub approval_id: String,
+    pub device_id: String,
+    pub device_name: String,
+    #[serde(deserialize_with = "crate::de::lenient_u64")]
+    pub requested_at_ms: u64,
+    #[serde(deserialize_with = "crate::de::lenient_u64")]
+    pub expires_at_ms: u64,
+}
+
+/// A device answered with Always allow.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RemoteScreenApprovedDevice {
+    pub device_id: String,
+    pub device_name: String,
+    #[serde(deserialize_with = "crate::de::lenient_u64")]
+    pub approved_at_ms: u64,
+}
+
+/// One computer's Remote screen status. Every field is optional on the wire, so an older or newer
+/// gxserver's answer still reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RemoteScreenStatus {
+    /// The computer's `remoteScreenEnabled` switch (off by default).
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub enabled: bool,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub helper_installed: bool,
+    /// Someone sees the screen right now.
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub running: bool,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub locked: bool,
+    pub viewer_device_id: Option<String>,
+    pub viewer_name: Option<String>,
+    /// `macos`, `windows`, `linux-wayland-wlroots`, `linux-wayland-portal` or `linux-x11`.
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub platform: String,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub portal_token_saved: bool,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub file_transfer_enabled: bool,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub agent_access_enabled: bool,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub approved_devices: Vec<RemoteScreenApprovedDevice>,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub pending_approvals: Vec<RemoteScreenPendingApproval>,
+}
+
+/// `remoteScreenStateChanged`: the status after a start, a stop, an answer, a switch or a lock.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteScreenStateChangedFrame {
+    #[serde(flatten)]
+    pub header: EventHeader,
+    #[serde(flatten)]
+    pub status: RemoteScreenStatus,
+}

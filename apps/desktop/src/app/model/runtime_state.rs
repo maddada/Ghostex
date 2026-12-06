@@ -62,6 +62,9 @@ pub(crate) struct GpuiRemoteGxserverCapabilities {
     /// The daemon keeps a handed-off orchestrator's staged draft for its Chat box instead of typing
     /// it into the terminal while `/ghostex-coordinator` starts (`coordinatorHandoffDraft`).
     pub(crate) coordinator_handoff_draft: bool,
+    /// The daemon has Remote screen's calls (`remoteScreen`); whether it is turned on there is
+    /// its `/api/remoteScreenStatus` (app/remote_screen_state.rs).
+    pub(crate) remote_screen: bool,
     /// The `protocolVersion` the daemon answers health with, `None` when it does not say.
     pub(crate) protocol_version: Option<u64>,
     /// The running daemon (server id, process id and start time), `None` when the answer does not

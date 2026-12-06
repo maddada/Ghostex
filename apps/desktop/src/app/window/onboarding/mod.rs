@@ -110,6 +110,8 @@ pub(crate) type ArtPreviewSource =
 pub(crate) enum FinishTarget {
     /// Close only.
     None,
+    /// Close and open a new Native Chat with this agent, its composer focused (Start chatting).
+    Chat(String),
     /// Settings, optionally on one of its pages (`theme`).
     Settings(Option<&'static str>),
 }
@@ -442,8 +444,11 @@ impl GpuiOnboardingWindow {
         this.send(OnboardingCommand::TelemetryStep("started"), cx);
         this.send(OnboardingCommand::RescanAgents, cx);
         this.send(OnboardingCommand::RequestCliStatus, cx);
-        // Whether step 2 (Import chats) shows depends on what gxserver finds on this computer.
-        this.count_import_chats(true, cx);
+        // Whether step 2 (Import chats) shows depends on what gxserver finds on this computer; the
+        // first run never shows it, so it asks nothing.
+        if !this.first_run {
+            this.count_import_chats(true, cx);
+        }
         this.mount_panel(now, cx);
         this.start_backdrop(cx);
         if intro_video {
@@ -473,7 +478,7 @@ impl GpuiOnboardingWindow {
     fn go(&mut self, next: usize, cx: &mut Context<Self>) {
         let mut next = next.clamp(1, PANEL_COUNT);
         // Import chats is skipped, both ways, where no app with chats was found.
-        if next == IMPORT_PANEL && !self.import_step.available() {
+        if next == IMPORT_PANEL && !self.import_shown() {
             next = if self.panel > IMPORT_PANEL {
                 AGENTS_PANEL
             } else {
@@ -498,11 +503,18 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
-    /// The panels this onboarding shows, in order: Import chats only where an app has chats.
+    /// The panels this onboarding shows, in order: Import chats only where an app has chats, and
+    /// never on the automatic first run (CDXC:ChatImport 2026-12-06 in stage.rs).
     fn visible_panels(&self) -> Vec<usize> {
         (1..=PANEL_COUNT)
-            .filter(|panel| *panel != IMPORT_PANEL || self.import_step.available())
+            .filter(|panel| *panel != IMPORT_PANEL || self.import_shown())
             .collect()
+    }
+
+    /// Whether Import chats is one of the steps: a reopen from Tips > Setup on a computer where an
+    /// app has chats. The first run leaves it to the sidebar's import card and ☰ Import Chats.
+    fn import_shown(&self) -> bool {
+        !self.first_run && self.import_step.available()
     }
 
     /// `panel`'s place among the panels shown, from 1: the "Step N" and "0N / 0M" numbers.

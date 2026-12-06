@@ -195,6 +195,7 @@ fn build_after(
         seen_pictures: std::cell::OnceCell::new(),
         quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
         coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
+        server_answered_pages: Some(&state.extras.panels.answered_page_ids),
     };
 
     // Turns a newer accepted prompt has closed since the prefix was settled join it, one chunk
@@ -486,16 +487,31 @@ fn build_after(
         prune_cache(cache, &scope, &all_used);
     }
 
-    let answered_pages: Vec<String> = page_answers
+    let mut answered_pages: Vec<String> = page_answers
         .iter()
         .map(|answers| answers.page_id.clone())
         .collect();
+    if let Some(server_answered) = scope.server_answered_pages {
+        for id in server_answered {
+            if !answered_pages
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(id))
+            {
+                answered_pages.push(id.clone());
+            }
+        }
+    }
     let askers = scope
         .askers
         .iter()
         .cloned()
         .map(|mut asker| {
-            asker.answered = answered_pages.contains(&asker.id) || asker.answered_in_words();
+            let server_answered = asker.kind == crate::transcript::open_questions::AskerKind::Page
+                && scope
+                    .server_answered_pages
+                    .is_some_and(|ids| ids.contains(&asker.id.to_ascii_lowercase()));
+            asker.answered =
+                answered_pages.contains(&asker.id) || asker.answered_in_words() || server_answered;
             asker
         })
         .collect();

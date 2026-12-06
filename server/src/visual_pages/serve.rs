@@ -14,7 +14,7 @@ use super::{
     prepare::PAGE_CONTENT_SECURITY_POLICY,
     store::{is_page_id, read_page, read_record},
     theme::PAGE_STATE_MARKER,
-    version::is_current_layout,
+    version::is_modern_page,
 };
 
 pub(crate) const VISUAL_PAGE_ROUTE_PREFIX: &str = "/visual/";
@@ -22,6 +22,11 @@ pub(crate) const VISUAL_PAGE_ROUTE_PREFIX: &str = "/visual/";
 /// The query that asks for [`PAGE_SCRIPT`] in the page: `/visual/<id>?gx-page-script=1`.
 pub(crate) const PAGE_SCRIPT_QUERY: &str = "gx-page-script=1";
 
+/// The query a viewer that holds the reader's Dark / Light choice in its own ⋯ menu loads a page
+/// with: `/visual/<id>?gx-theme-menu=1` (the desktop's page window and Files view, the phone's page
+/// sheet). The page then draws no Dark / Light switch of its own (kit.rs `addThemeSwitch`); a
+/// viewer that does not ask (a browser, an older app or phone) keeps the switch on the page.
+pub(crate) const THEME_MENU_QUERY: &str = "gx-theme-menu=1";
 /// The query that opens a page read-only: `/visual/<id>?gx-readonly=1`. The Resources list of a
 /// coordinator opens the pages its threads posted this way (gx-chat-core `READ_ONLY_QUERY`).
 pub(crate) const READ_ONLY_QUERY: &str = "gx-readonly=1";
@@ -294,7 +299,7 @@ pub(super) fn with_page_state(
     }
     // A page written without the v2 marker shows the page API's old-layout notice until the
     // reader closes it (version.rs, notice.rs).
-    if !is_current_layout(&html) {
+    if !is_modern_page(&html) {
         state["oldLayout"] = serde_json::Value::Bool(true);
         state["noticeDismissed"] = serde_json::Value::Bool(
             record
