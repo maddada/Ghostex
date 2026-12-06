@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Tidier phone menus:** a chat's More sheet shows its actions as tiles in Write, Files and code, and Chat groups with Kill Session alone at the bottom; the ☰ menu keeps the everyday rows and puts the rest under More; Move to project picks the computer first; and the Prompt Editor is gone from the phone.
+
 ## 12.11.0 - 2026-12-06
 
 **Ghostex 12.11.0 is out.** Coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.

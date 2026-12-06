@@ -290,8 +290,9 @@ impl NativeChatView {
                         }));
                     }
                 }
-                // Only the project menu's layout has named submenus.
-                LayoutNode::Submenu(..) => {}
+                // Only the project menu's layout has named submenus, and only the phone chat's More
+                // has groups.
+                LayoutNode::Submenu(..) | LayoutNode::Group(..) => {}
             }
         }
         let rows = tidy_separators(rows, is_separator);
