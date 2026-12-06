@@ -50,8 +50,10 @@ pub(crate) use exported::{
 };
 pub(crate) use file_page::{linked_page_summary, page_for_file};
 pub(crate) use forward::{
-    forward_thread_pages, forwarded_note, handle_read_http as handle_read_visual_page_http,
-    has_page_blocks, page_question_tags, stored_page, ForwardPage, READ_VISUAL_PAGE_ENDPOINT,
+    forward_unpasted_thread_pages, forwarded_note,
+    handle_read_http as handle_read_visual_page_http, has_page_blocks, note_forwarded_thread_pages,
+    page_blocks, page_question_tags, read_forwarded_thread_pages, stored_page, ForwardPage,
+    READ_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use guest::{
     guest_file_page, guest_page, guest_page_answers_message, save_guest_answers,
@@ -68,8 +70,8 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub(crate) use prepare::{page_too_large, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, published_page_summary, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
-    PUBLISH_VISUAL_PAGE_ENDPOINT,
+    handle_publish_visual_page_http, published_page_summary, visual_block_for_published_page,
+    PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, written_questions,

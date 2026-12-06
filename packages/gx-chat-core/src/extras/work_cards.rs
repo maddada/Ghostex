@@ -2873,15 +2873,28 @@ pub fn settle_page_counts(
         .remove(&request_id)?;
     state.core.claim_refusal();
     if let Ok(result) = answer {
+        let mut changed = false;
         if let (Some(answered), Some(total)) = (
             result["questionsAnswered"].as_u64(),
             result["questionsTotal"].as_u64(),
         ) {
-            state
+            if state
                 .extras
                 .panels
                 .page_question_counts
-                .insert(page_id, (answered, total));
+                .insert(page_id.clone(), (answered, total))
+                != Some((answered, total))
+            {
+                changed = true;
+            }
+        }
+        if result["answered"].as_bool() == Some(true)
+            && state.extras.panels.answered_page_ids.insert(page_id)
+        {
+            changed = true;
+        }
+        if changed {
+            state.core.request_render();
         }
     }
     Some(Vec::new())

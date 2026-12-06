@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🧭 Coordinators
+
+- **Live pages never vanish before reaching you, and answered pages always clear from remote Inboxes:** unpasted pages now surface and notify reliably even when a queued turn starts right away or a hook is missed, Ghostex nudges every few turns to paste missing cards and flags replies naming Q tags missing from Needs you, threads' unpasted pages forward to their coordinator automatically, `ghostex show` keeps stdout to the clean card block, `coordinator status` and `needs-you list` show open and unpasted pages with their titles and tags, and viewing another computer's chat clears fully answered Live pages from its Inbox right away.
+
 ## 12.11.0 - 2026-12-06
 
 **Ghostex 12.11.0 is out.** Coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.
