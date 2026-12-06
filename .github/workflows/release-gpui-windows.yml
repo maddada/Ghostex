@@ -504,12 +504,14 @@ jobs:
             server/target/release/gxserver.exe \
             server/target/release/ghostex.exe \
             .dependencies/wmx/target/release/wmx.exe \
+            apps/tray-helper/target/release/ghostex-tray.exe \
             apps/editor/desktop/target/release/ghostex-editor.exe \
             apps/editor/dist/web/index.html; do
             [[ -s "$output" ]] || { echo "::error::The native runtime artifact is missing $output" >&2; exit 1; }
           done
           sha256sum server/target/release/gxserver.exe server/target/release/ghostex.exe \
-            .dependencies/wmx/target/release/wmx.exe apps/editor/desktop/target/release/ghostex-editor.exe
+            .dependencies/wmx/target/release/wmx.exe apps/tray-helper/target/release/ghostex-tray.exe \
+            apps/editor/desktop/target/release/ghostex-editor.exe
       - name: Stage the app
         shell: pwsh
         env:
@@ -822,7 +824,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-reg-windows-${{ inputs.arch }}-runtime-${{ hashFiles('server/Cargo.lock', 'apps/editor/desktop/Cargo.lock') }}
+          key: cargo-reg-windows-${{ inputs.arch }}-runtime-${{ hashFiles('server/Cargo.lock', 'apps/editor/desktop/Cargo.lock', 'apps/tray-helper/Cargo.lock') }}
           restore-keys: cargo-reg-windows-${{ inputs.arch }}-runtime-
       # The kache store this job compiles through: the newest one warm-rust-build-cache.yml saved for this set.
       - name: Restore the kache store
@@ -855,7 +857,7 @@ jobs:
       - name: Install JavaScript dependencies
         shell: bash
         run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
-      - name: Compile the native runtime (gxserver, wmx, prompt editor)
+      - name: Compile the native runtime (gxserver, wmx, tray helper, prompt editor)
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -871,7 +873,8 @@ jobs:
             echo "### Native runtime (${{ inputs.arch }})"
             echo '```'
             sha256sum server/target/release/gxserver.exe server/target/release/ghostex.exe \
-              .dependencies/wmx/target/release/wmx.exe apps/editor/desktop/target/release/ghostex-editor.exe
+              .dependencies/wmx/target/release/wmx.exe apps/tray-helper/target/release/ghostex-tray.exe \
+              apps/editor/desktop/target/release/ghostex-editor.exe
             echo '```'
             echo "- Cargo registry cache: ${{ steps.cargo_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -885,6 +888,7 @@ jobs:
             server/target/release/gxserver.exe
             server/target/release/ghostex.exe
             .dependencies/wmx/target/release/wmx.exe
+            apps/tray-helper/target/release/ghostex-tray.exe
             apps/editor/desktop/target/release/ghostex-editor.exe
             apps/editor/dist/web/
           include-hidden-files: true
