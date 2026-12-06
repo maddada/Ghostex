@@ -402,7 +402,8 @@ scope toggle" or "Cloud sessions: where the terminal switch goes". Ghostex
 uses it as the page's name everywhere: the card in the chat and the list of
 open questions and pages under the chat's "?" pill. Never a generic title
 ("Questions", "Mockups", "Report", "Options", "Page"), which can't be told
-apart from the others in that list. Repeat it in the `<h1>` (the eyebrow can
+apart from the others in that list (`ghostex show` and `ghostex visual check`
+refuse generic titles). Repeat it in the `<h1>` (the eyebrow can
 carry the area, as in the skeleton). `ghostex show --title "…"` overrides
 `<title>` and follows the same rule.
 
@@ -475,10 +476,14 @@ buttons" warning that a question sits under mockups with no Pick button tied
 question with no `<gx-choice>` of its own, a card tied to a question or choice
 that does not exist, and an option card (one marked Recommended, or one in a
 `.gx-options` row of lettered or Recommended options) with no Pick button; each
-line says the markup that fixes it. `ghostex show` runs the narrow sizes
-again after publishing and lists anything left: fix it, run `ghostex show`
-again and reply with the new block. If `visual check` can't read an `.html`
-file, this Ghostex is older than the check: skip it.
+line says the markup that fixes it. `ghostex show` repairs safe mechanical slips
+first, then runs the same full six-size check (plus generic-title and
+question-placement checks) before publishing, for both local files and
+`--computer` remote pages, and refuses before printing a chat card while
+overflow, overlap, unpickable cards or repeated lists remain. `--no-check` is
+refused; for a rare emergency pass `--allow-broken --reason "<why>"`. If
+`visual check` can't read an `.html` file, this Ghostex is older than the check:
+skip it.
 
 ### No page chrome of your own
 
@@ -817,7 +822,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   `.gx-options` row (inside `<gx-wide>`), so they stack on a phone; see
   Make it look good. Draw each variant once, in the
   page's theme; the reader checks the other theme with the switch. Never
-  collect all the mockups first and all the questions at the end.
+  collect all the mockups first and all the questions at the end (or all the
+  questions at the top): `ghostex visual check` and `ghostex show` refuse pages
+  that group all visuals together away from their questions.
 - `<gx-question>`: `title`; `tag`, an optional short label such as an issue
   id; `name`, the answer's key (the title when there is none); `multiple`
   for several picks; `type="text"` for a text box instead of choices;

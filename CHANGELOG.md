@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Live page publish gate and long-reply guard:** `ghostex show` now repairs safe mechanical slips, runs the full six-size layout and pick check plus generic-title and question-placement guards before publishing (including `--computer` remote pages), and refuses broken pages before printing a chat card (`--no-check` is refused; `--allow-broken --reason` is the rare emergency override). Long replies from coordinators and their threads are blocked at Stop on hook-capable agents (Claude, Codex) so they publish a Live page, or wrapped into a plain report Live page in the Inbox as a fallback.
+
 ## 12.11.0 - 2026-12-06
 
 **Ghostex 12.11.0 is out.** Coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.
