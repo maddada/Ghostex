@@ -62,10 +62,10 @@ impl AcpApprovalLevel {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Ask => "Ask",
+            Self::Ask => "Ask for everything",
             Self::AutoEdits => "Auto-edits",
-            Self::Auto => "Auto",
-            Self::FullAccess => "Full permissions",
+            Self::Auto => "Ask for risky things",
+            Self::FullAccess => "Skip permissions",
         }
     }
 
@@ -96,9 +96,11 @@ impl AcpApprovalLevel {
         matches!(self, Self::FullAccess)
     }
 
+    /// Shift+Tab's next level: the three permission levels (CDXC:Permissions 2026-12-06 in
+    /// gx-chat-core `acp_approval_mode`); a chat still on Auto-edits steps to Ask for risky things.
     pub const fn next_in_cycle(self) -> Self {
         match self {
-            Self::Ask => Self::AutoEdits,
+            Self::Ask => Self::Auto,
             Self::AutoEdits => Self::Auto,
             Self::Auto => Self::FullAccess,
             Self::FullAccess => Self::Ask,
