@@ -78,6 +78,14 @@ pub(crate) async fn handle_settings_sync_exchange(
         );
     }
     let name = text("name").unwrap_or_else(|| caller.clone());
+    // Optional active-computer presence from a connected peer (CDXC:Notifications 2026-12-06 in
+    // server/src/client_presence.rs). Older computers omit it and never mute this computer; phones
+    // are not computers and never send it.
+    if !to_phone {
+        if let Some(age_ms) = params.get("activeAgeMs").and_then(Value::as_u64) {
+            state.client_presence.record_peer_activity(&caller, age_ms);
+        }
+    }
     // A computer asks first with the fingerprint of what it holds (`probe`); the same fingerprint
     // here means there is nothing to trade, and only a different one is followed by the entries.
     let probe = !to_phone && params.get("probe").and_then(Value::as_bool) == Some(true);
@@ -104,22 +112,26 @@ pub(crate) async fn handle_settings_sync_exchange(
             }
             if probe {
                 engine.export()?;
-                let same = their_digest.as_deref() == Some(engine.digest_with(&their_categories).as_str());
+                let same =
+                    their_digest.as_deref() == Some(engine.digest_with(&their_categories).as_str());
                 let record = engine.store.peers.entry(caller.clone()).or_default();
                 record.name = name.clone();
                 if same {
                     record.last_sync_ms = now_ms();
                 }
-                return Ok(Ok((
-                    json!({
-                        "serverId": engine.server_id,
-                        "name": engine.name,
-                        "same": same,
-                        "categories": engine.enabled_categories(),
-                    }),
-                    Vec::new(),
-                    false,
-                )));
+                let mut answer = json!({
+                    "serverId": engine.server_id,
+                    "name": engine.name,
+                    "same": same,
+                    "categories": engine.enabled_categories(),
+                });
+                if let Some(age_ms) = step_state
+                    .client_presence
+                    .active_age_ms_excluding(Some(&caller))
+                {
+                    answer["activeAgeMs"] = json!(age_ms);
+                }
+                return Ok(Ok((answer, Vec::new(), false)));
             }
             engine.export()?;
             let first = !engine.store.peers.get(&caller).is_some_and(|peer| peer.met);
@@ -131,22 +143,27 @@ pub(crate) async fn handle_settings_sync_exchange(
             record.last_sync_ms = now_ms();
             record.met = true;
             record.refused = None;
-            Ok(Ok((
-                json!({
-                    "serverId": engine.server_id,
-                    "name": engine.name,
-                    "digest": engine.digest(),
-                    "entries": if to_phone { engine.outgoing_to_phone() } else { engine.outgoing() },
-                    // What this computer took and sends; a phone keeps its other entries as they are.
-                    "categories": engine
-                        .enabled_categories()
-                        .into_iter()
-                        .filter(|prefix| !to_phone || *prefix != super::engine::PHONE_LEFT_OUT)
-                        .collect::<Vec<_>>(),
-                }),
-                notes,
-                engine.spaces_named_apart,
-            )))
+            let mut answer = json!({
+                "serverId": engine.server_id,
+                "name": engine.name,
+                "digest": engine.digest(),
+                "entries": if to_phone { engine.outgoing_to_phone() } else { engine.outgoing() },
+                // What this computer took and sends; a phone keeps its other entries as they are.
+                "categories": engine
+                    .enabled_categories()
+                    .into_iter()
+                    .filter(|prefix| !to_phone || *prefix != super::engine::PHONE_LEFT_OUT)
+                    .collect::<Vec<_>>(),
+            });
+            if !to_phone {
+                if let Some(age_ms) = step_state
+                    .client_presence
+                    .active_age_ms_excluding(Some(&caller))
+                {
+                    answer["activeAgeMs"] = json!(age_ms);
+                }
+            }
+            Ok(Ok((answer, notes, engine.spaces_named_apart)))
         })
     })
     .await;

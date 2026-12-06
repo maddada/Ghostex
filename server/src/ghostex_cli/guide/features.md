@@ -8809,8 +8809,21 @@ needs you, until you look at it: turn on Finished-work border under Settings >
 Notifications (off by default) and pick its colour from the swatch beside the
 switch (`showFinishedWorkBorder`, `finishedWorkBorderColor`).
 
+Phone push notifications pause automatically while you are actively using
+Ghostex on this or any connected computer (`quietPhoneWhileActive`, on by
+default under Settings > Notifications on computer and phone). Typing, clicking
+or focusing Ghostex (the desktop app or the GPUI web build) counts as active,
+and connected computers share that activity over their peer link so computer B
+stays quiet while you work on computer A. After 2 minutes with no Ghostex
+interaction, new events resume pushing to the phone with no backfill for what
+happened meanwhile. Security alerts and the Lock Screen Live Activity still go
+through, and your computer's own desktop notifications and the phone's Inbox
+are unchanged. Two computers paired to your phone that are not connected to
+each other cannot see each other's activity until they are linked.
+
 Related settings: `completionSound`, `needsYouSound`, `actionCompletionSound`, `copySound`,
-`showMacOSAttentionNotifications`, `attentionAlertsFor`, `resetExpirySystemNotifications`,
+`showMacOSAttentionNotifications`, `attentionAlertsFor`, `workerNotifications`,
+`quietPhoneWhileActive`, `resetExpirySystemNotifications`,
 `showFinishedWorkBorder`, `finishedWorkBorderColor`,
 `showNotificationOnTerminalBell` (Settings > Notifications),
 `notificationsTitlebarButtonHidden`.

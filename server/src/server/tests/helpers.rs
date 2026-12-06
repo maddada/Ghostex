@@ -124,6 +124,7 @@ fn test_app_state_on_with_push(
         paths,
         presentation_event_sequence,
         push,
+        client_presence: Arc::new(crate::client_presence::ClientPresence::new()),
         live_activity,
         remote_pairing_runtime: crate::remote_access::RemotePairingRuntime::new(),
         repository_clone_jobs: RepositoryCloneJobManager::default(),

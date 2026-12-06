@@ -250,6 +250,7 @@ pub(crate) fn open_workspace_window(
         }
         if activate {
             note_workspace_window_activated(window, false, cx);
+            crate::app::gx_store::client_presence::note_user_interaction(cx);
         } else {
             cx.defer(refresh_ghostex_gpui_main_menus);
         }
@@ -353,6 +354,7 @@ pub(crate) fn open_workspace_window(
             crate::app::helpers::follow_window_minimize_place(window, cx);
             cx.observe_window_activation(window, |app, window, cx| {
                 if window.is_window_active() {
+                    crate::app::gx_store::client_presence::note_user_interaction(cx);
                     // Scrollbars' System choice follows a system setting changed while away.
                     crate::app::scrollbar_system::refresh_system_scrollbars(cx);
                 }
@@ -424,6 +426,7 @@ pub(crate) fn open_workspace_window(
             cx.observe_global_in::<crate::app::window::popup_dismissal::PagePointerPress>(
                 window,
                 |app, window, cx| {
+                    crate::app::gx_store::client_presence::note_user_interaction(cx);
                     let press =
                         *cx.global::<crate::app::window::popup_dismissal::PagePointerPress>();
                     let own_window = gpui::Window::window_handle(window).window_id();

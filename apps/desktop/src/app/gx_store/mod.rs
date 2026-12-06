@@ -61,6 +61,7 @@ mod autopilot;
 mod burst;
 mod capture_targets;
 mod client_document;
+pub(crate) mod client_presence;
 mod client_storage_init;
 mod cloud_boxes;
 mod collection_menu;
