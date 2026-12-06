@@ -3,10 +3,10 @@
 //! `menus/limits_cards.rs`, which has the user's decisions), so the phone's Limits tab matches.
 //! Q445: an account whose limits could not be read gets Try again, which reads that account again.
 
-use ghostex_gx_chat_core::menus::limits_cards::{LimitBar, limits_cards};
+use ghostex_gx_chat_core::menus::limits_cards::{LimitBar, LimitsCard, limits_cards};
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{h_flex, v_flex};
@@ -16,8 +16,105 @@ use super::UsageWindowRoot;
 use super::render::{Ink, agent_logo, card, label, text};
 use crate::app::helpers::titlebar_svg_icon;
 
-/// Cards across, as on the Live page the user picked from.
-const COLUMNS: u16 = 3;
+/// Cards across at most, as on the Live page the user picked from; fewer when a card that narrow
+/// would leave its bars shorter than `MIN_BAR`.
+const MAX_COLUMNS: usize = 3;
+/// The space between cards, across and down.
+const GAP: f32 = 12.0;
+/// The shortest a limit's bar may get before Limits drops a column.
+const MIN_BAR: f32 = 44.0;
+
+/// What the Limits view measured when it was last drawn: its width, and the widest limit name,
+/// value and reset time on any card (the reset with its icon), so every card's columns fit the
+/// longest text and still line up.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct LimitsFit {
+    width: f32,
+    name: f32,
+    value: f32,
+    reset: f32,
+}
+
+impl LimitsFit {
+    /// The name, value and reset columns, today's fixed widths until the view has been measured.
+    fn columns(self) -> (f32, f32, f32) {
+        if self.width <= 0.0 {
+            return (NAME_WIDTH, VALUE_WIDTH, RESET_WIDTH);
+        }
+        (self.name, self.value, self.reset)
+    }
+
+    /// How many cards across: as many as fit with a bar at least `MIN_BAR` long, up to
+    /// `MAX_COLUMNS`.
+    fn card_columns(self) -> usize {
+        if self.width <= 0.0 {
+            return MAX_COLUMNS;
+        }
+        let (name, value, reset) = self.columns();
+        // The card's border and padding, the row's three gaps, its columns and the shortest bar.
+        let card = 2.0 + 32.0 + 3.0 * ROW_GAP + name + value + reset + MIN_BAR;
+        (((self.width + GAP) / (card + GAP)).floor() as usize).clamp(1, MAX_COLUMNS)
+    }
+}
+
+/// CDXC:AgentProviders 2026-12-07 DECISION:
+/// User, of Limits laying its cards in a grid whose rows took the tallest card's height, leaving
+/// holes, with "Claude/GPT…" cut off ("wtf is this.. very bad man ... pls fix"): the cards pack in
+/// columns with no holes and every name shows in full. Each card goes into the shortest column in
+/// the order the chat core gives (so the first row still reads left to right), counted by its
+/// folded height so opening a card's resets never moves cards between columns; the name, value
+/// and reset columns take the widest text on any card, so they still line up across cards (Q687),
+/// and a narrow window drops to two or one column rather than squeeze the bars.
+fn masonry(cards: &[LimitsCard], columns: usize) -> Vec<Vec<usize>> {
+    let mut lanes: Vec<(f32, Vec<usize>)> = vec![(0.0, Vec::new()); columns.max(1)];
+    for (index, limits) in cards.iter().enumerate() {
+        let Some(lane) = lanes
+            .iter_mut()
+            .enumerate()
+            .min_by(|(a, x), (b, y)| x.0.total_cmp(&y.0).then(a.cmp(b)))
+            .map(|(_, lane)| lane)
+        else {
+            break;
+        };
+        lane.0 += folded_height(limits) + GAP;
+        lane.1.push(index);
+    }
+    lanes.into_iter().map(|(_, cards)| cards).collect()
+}
+
+/// A card's height with its resets folded, from the same sizes `limits_card` draws with.
+fn folded_height(limits: &LimitsCard) -> f32 {
+    const LINE: f32 = 20.0;
+    let mut height = 2.0 + 28.0 + LINE;
+    if limits.limits.is_empty() {
+        height += 14.0 + LINE;
+        if limits.try_again {
+            height += 12.0 + 26.0;
+        }
+    } else {
+        let rows = limits.limits.len() as f32;
+        height += 12.0 + rows * LINE + (rows - 1.0) * 10.0;
+    }
+    if limits.resets_left.is_some() {
+        height += 10.0 + 8.0 + 1.0 + LINE;
+    }
+    height
+}
+
+/// The width `text` draws at in the text style around the Limits view (read while it is laid out,
+/// so it is the font the cards draw with).
+fn text_width(window: &Window, text: &str, size: f32, weight: FontWeight) -> f32 {
+    let mut style = window.text_style();
+    style.font_weight = weight;
+    let text = SharedString::from(text.to_string());
+    let run = style.to_run(text.len());
+    f32::from(
+        window
+            .text_system()
+            .shape_line(text, px(size), &[run], None)
+            .width,
+    )
+}
 
 impl UsageWindowRoot {
     /// The Limits view: every account the sidebar's usage strip shows, once across every
@@ -55,24 +152,100 @@ impl UsageWindowRoot {
                 )
                 .into_any_element();
         }
-        div()
+        let cards = limits_cards(&accounts, now);
+        let fit = self.limits_fit.get();
+        let columns = fit.card_columns();
+        let lanes = masonry(&cards, columns);
+        let probe = self.limits_probe(&cards, columns, cx);
+        let mut cards: Vec<Option<LimitsCard>> = cards.into_iter().map(Some).collect();
+        h_flex()
+            .relative()
             .mt(px(14.0))
-            .grid()
-            .grid_cols(COLUMNS)
+            .w_full()
             .items_start()
-            .gap(px(12.0))
-            .children(
-                limits_cards(&accounts, now)
-                    .into_iter()
-                    .map(|limits| self.limits_card(&accounts[limits.index], limits, p, cx)),
-            )
+            .gap(px(GAP))
+            .child(probe)
+            .children(lanes.into_iter().map(|lane| {
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(GAP))
+                    .children(lane.into_iter().filter_map(|index| {
+                        let limits = cards[index].take()?;
+                        Some(self.limits_card(&accounts[limits.index], limits, fit, p, cx))
+                    }))
+            }))
             .into_any_element()
+    }
+
+    /// Draws nothing: while the view is laid out it measures the view's width and the widest
+    /// name, value and reset on any card, and draws Limits again when they changed.
+    fn limits_probe(
+        &self,
+        cards: &[LimitsCard],
+        columns: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bars: Vec<LimitBar> = cards
+            .iter()
+            .flat_map(|card| card.limits.iter().cloned())
+            .collect();
+        let cell = self.limits_fit.clone();
+        let view = cx.entity().downgrade();
+        gpui::canvas(
+            move |bounds, window, cx| {
+                let widest = |texts: &mut dyn Iterator<Item = String>, size, weight| {
+                    texts
+                        .map(|text| text_width(window, &text, size, weight))
+                        .fold(0.0_f32, f32::max)
+                        .ceil()
+                        + 1.0
+                };
+                let fit = LimitsFit {
+                    width: f32::from(bounds.size.width).round(),
+                    name: widest(
+                        &mut bars.iter().map(|bar| bar.name.clone()),
+                        ROW_TEXT,
+                        FontWeight::SEMIBOLD,
+                    ),
+                    value: widest(
+                        &mut bars.iter().map(|bar| bar.value.clone()),
+                        ROW_TEXT,
+                        FontWeight::SEMIBOLD,
+                    )
+                    .max(VALUE_MIN_WIDTH),
+                    reset: widest(
+                        &mut bars
+                            .iter()
+                            .filter_map(|bar| bar.reset_in.as_deref().map(reset_words)),
+                        RESET_TEXT,
+                        FontWeight::NORMAL,
+                    ) + RESET_ICON
+                        + RESET_ICON_GAP,
+                };
+                let drawn_with = cell.replace(fit);
+                // Only a change in what the cards are drawn with (their columns, or how many cards
+                // across) draws them again, so this settles on the next frame.
+                if drawn_with.columns() != fit.columns() || fit.card_columns() != columns {
+                    if let Some(view) = view.upgrade() {
+                        cx.defer(move |cx| view.update(cx, |_, cx| cx.notify()));
+                    }
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
     }
 
     fn limits_card(
         &self,
         account: &Value,
-        limits: ghostex_gx_chat_core::menus::limits_cards::LimitsCard,
+        limits: LimitsCard,
+        fit: LimitsFit,
         p: Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -119,7 +292,7 @@ impl UsageWindowRoot {
             v_flex()
                 .mt(px(12.0))
                 .gap(px(10.0))
-                .children(limits.limits.iter().map(|bar| limit_row(bar, p)))
+                .children(limits.limits.iter().map(|bar| limit_row(bar, fit, p)))
                 .into_any_element()
         };
         let footer = self.resets_footer(account, &limits, p, cx);
@@ -196,23 +369,41 @@ impl UsageWindowRoot {
     }
 }
 
-/// Column widths shared by every limit row, so the bars, the numbers and the reset times line up
-/// on every card (Q687).
+/// Column widths every limit row used before the view is first measured (`LimitsFit`), so the
+/// bars, the numbers and the reset times line up on every card (Q687).
 const NAME_WIDTH: f32 = 84.0;
 const VALUE_WIDTH: f32 = 64.0;
 const RESET_WIDTH: f32 = 78.0;
+/// The value column is never narrower than this, so "8%" and "100%" cards keep one bar length.
+const VALUE_MIN_WIDTH: f32 = 36.0;
+const ROW_TEXT: f32 = 12.5;
+const ROW_GAP: f32 = 10.0;
+const RESET_TEXT: f32 = 12.0;
+const RESET_ICON: f32 = 11.0;
+const RESET_ICON_GAP: f32 = 4.0;
+
+/// A reset countdown as the row writes it.
+fn reset_words(reset: &str) -> String {
+    if reset == "due" {
+        "now".to_string()
+    } else {
+        reset.to_string()
+    }
+}
 
 /// One limit: its name, a bar filled with what is used, the % used (or "Used up") right-aligned,
-/// and when it resets. A nearly used-up limit has a full-strength bar and a bold number; a used-up
-/// one also has a bold name. No colour (Q687).
-fn limit_row(bar: &LimitBar, p: Ink) -> AnyElement {
+/// and when it resets. A nearly used-up limit has a full-strength bar and a semibold number; a
+/// used-up one also has a semibold name in full ink. No colour (Q687). The name column is as wide
+/// as the longest name on any card, so names show in full.
+fn limit_row(bar: &LimitBar, fit: LimitsFit, p: Ink) -> AnyElement {
+    let (name, value, reset) = fit.columns();
     h_flex()
-        .gap(px(10.0))
-        .text_size(px(12.5))
+        .gap(px(ROW_GAP))
+        .text_size(px(ROW_TEXT))
         .child(
             div()
-                .w(px(NAME_WIDTH))
-                .flex_shrink_0()
+                .w(px(name))
+                .min_w_0()
                 .truncate()
                 .text_color(if bar.used_up { p.ink } else { p.muted })
                 .when(bar.used_up, |this| this.font_weight(FontWeight::SEMIBOLD))
@@ -221,32 +412,28 @@ fn limit_row(bar: &LimitBar, p: Ink) -> AnyElement {
         .child(meter(bar, p).flex_1().min_w_0())
         .child(
             div()
-                .w(px(VALUE_WIDTH))
+                .w(px(value))
                 .flex_shrink_0()
                 .flex()
                 .justify_end()
                 .whitespace_nowrap()
                 .text_color(p.ink)
                 .when(bar.nearly_used_up, |this| {
-                    this.font_weight(FontWeight::BOLD)
+                    this.font_weight(FontWeight::SEMIBOLD)
                 })
                 .child(bar.value.clone()),
         )
         .child(
             h_flex()
-                .w(px(RESET_WIDTH))
+                .w(px(reset))
                 .flex_shrink_0()
-                .gap(px(4.0))
-                .text_size(px(12.0))
+                .gap(px(RESET_ICON_GAP))
+                .text_size(px(RESET_TEXT))
                 .text_color(p.dim)
                 .whitespace_nowrap()
-                .when_some(bar.reset_in.as_ref(), |this, reset| {
-                    this.child(titlebar_svg_icon("titlebar/refresh.svg", 11.0, p.dim))
-                        .child(if reset == "due" {
-                            "now".to_string()
-                        } else {
-                            reset.clone()
-                        })
+                .when_some(bar.reset_in.as_deref(), |this, reset| {
+                    this.child(titlebar_svg_icon("titlebar/refresh.svg", RESET_ICON, p.dim))
+                        .child(reset_words(reset))
                 }),
         )
         .into_any_element()

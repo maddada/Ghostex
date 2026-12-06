@@ -100,6 +100,8 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) retrying: BTreeSet<String>,
     /// Limits' reset lists: which are open, the one asking "Use this reset now?" and the claims.
     pub(crate) resets: limits_resets::ResetState,
+    /// Limits' width and widest texts as last measured (limits.rs `LimitsFit`).
+    pub(crate) limits_fit: std::rc::Rc<std::cell::Cell<limits::LimitsFit>>,
     /// The pointer is over the top bar's reading status, or over the list of computers that floats
     /// under it (render/computers_card.rs); either keeps the list open.
     pub(crate) reading_status_hovered: bool,
@@ -130,6 +132,7 @@ impl UsageWindowRoot {
             accounts: Vec::new(),
             retrying: BTreeSet::new(),
             resets: limits_resets::ResetState::default(),
+            limits_fit: Default::default(),
             reading_status_hovered: false,
             reading_list_hovered: false,
             last_answers: BTreeMap::new(),

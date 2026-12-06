@@ -4,7 +4,8 @@
 //! answered and nothing is saved), `some` (Macbook 16 counted, M7-Desktop still read and showing
 //! its figures saved 3 hours ago, m7-arch too old to count), `problem` (M7-Desktop didn't answer,
 //! m7-arch too old), `stuck` (no computer could be counted), `all` (every computer counted) or
-//! `limits` (the Limits view with three made-up accounts, from the app's limits.rs). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
+//! `limits` (the Limits view with three made-up accounts, from the app's limits.rs) or
+//! `limits-mixed` (seven accounts of mixed heights). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
 //! opens the top bar's list of computers as if the pointer were over its reading status. Clicks
 //! print what the app would run.
 use std::collections::BTreeSet;
@@ -66,6 +67,7 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) accounts: Vec<Value>,
     pub(crate) retrying: BTreeSet<String>,
     pub(crate) resets: limits_resets::ResetState,
+    pub(crate) limits_fit: std::rc::Rc<std::cell::Cell<limits::LimitsFit>>,
     pub(crate) reading_status_hovered: bool,
     pub(crate) reading_list_hovered: bool,
 }
@@ -228,6 +230,126 @@ fn limits_accounts_fixture() -> Vec<Value> {
     ]
 }
 
+/// Seven made-up accounts of mixed heights for `limits-mixed`: two limits used up and no resets,
+/// one Cursor month, an Antigravity account with long model names, and a three-limit card.
+fn mixed_limits_fixture() -> Vec<Value> {
+    let now = saved::now_ms();
+    let at = |minutes: i64| {
+        chrono::DateTime::from_timestamp_millis(now + minutes * 60_000)
+            .map(|date| date.to_rfc3339())
+            .unwrap_or_default()
+    };
+    let window = |id: &str, used: f64, seconds: u64, minutes: Option<i64>| {
+        let mut window = json!({"id": id, "usedPercent": used, "limitWindowSeconds": seconds});
+        if let Some(minutes) = minutes {
+            window["resetsAt"] = json!(at(minutes));
+        }
+        window
+    };
+    let model = |model: &str, used: f64, seconds: u64, minutes: Option<i64>| {
+        let mut window = window(&format!("{model}-{seconds}"), used, seconds, minutes);
+        window["model"] = json!(model);
+        window
+    };
+    let account = |key: &str,
+                   provider: &str,
+                   name: &str,
+                   plan: &str,
+                   resets: Option<u64>,
+                   usage: Value| {
+        let mut account = json!({"id": key, "titlebarKey": key, "titlebarMachine": "local",
+            "provider": provider, "name": name,
+            "email": format!("{}@example.com", name.to_lowercase()), "plan": plan,
+            "status": "ready", "registered": true, "usage": usage});
+        if let Some(resets) = resets {
+            account["resetCredits"] = json!(resets);
+            account["resetCreditDetails"] = json!((0..resets)
+                .map(|n| json!({"id": format!("grant_{key}_{n}"), "expiresAt": at((n as i64 + 3) * 1_440)}))
+                .collect::<Vec<_>>());
+        }
+        account
+    };
+    vec![
+        account(
+            "ivy",
+            "claude",
+            "Ivy",
+            "",
+            Some(0),
+            json!([
+                window("sevenDay", 100.0, 604_800, Some(558)),
+                model("Fable", 100.0, 604_800, Some(558)),
+            ]),
+        ),
+        account(
+            "juno",
+            "codex",
+            "Juno",
+            "",
+            Some(2),
+            json!([
+                window("fiveHour", 11.0, 18_000, Some(233)),
+                window("sevenDay", 49.0, 604_800, Some(5_340)),
+            ]),
+        ),
+        account(
+            "kai",
+            "claude",
+            "Kai",
+            "",
+            Some(3),
+            json!([
+                window("sevenDay", 36.0, 604_800, Some(1_098)),
+                model("Fable", 1.0, 604_800, Some(1_098)),
+            ]),
+        ),
+        account(
+            "studio",
+            "cursor",
+            "Studio",
+            "Premium",
+            None,
+            json!([window("month", 15.0, 2_592_000, Some(1_740)),]),
+        ),
+        account(
+            "lark",
+            "claude",
+            "Lark",
+            "",
+            Some(0),
+            json!([
+                window("sevenDay", 8.0, 604_800, Some(9_300)),
+                model("Fable", 0.0, 604_800, Some(9_300)),
+            ]),
+        ),
+        account(
+            "moss",
+            "antigravity",
+            "Moss",
+            "",
+            None,
+            json!([
+                window("fiveHour", 0.0, 18_000, Some(215)),
+                window("sevenDay", 8.0, 604_800, Some(8_580)),
+                model("Claude/GPT", 0.0, 18_000, None),
+                model("Claude/GPT", 0.0, 604_800, None),
+            ]),
+        ),
+        account(
+            "sp",
+            "claude",
+            "SP",
+            "",
+            Some(3),
+            json!([
+                window("fiveHour", 0.0, 18_000, None),
+                window("sevenDay", 2.0, 604_800, Some(7_560)),
+                model("Fable", 0.0, 604_800, Some(7_560)),
+            ]),
+        ),
+    ]
+}
+
 fn computers(state: &str) -> Vec<Computer> {
     let computer = |id: &str, name: &str, this_computer: bool, state: ComputerState| Computer {
         id: id.into(),
@@ -288,7 +410,7 @@ impl UsageWindowRoot {
         Self {
             focus: cx.focus_handle(),
             period: Period::Month,
-            metric: if state == "limits" {
+            metric: if state.starts_with("limits") {
                 Metric::Limits
             } else {
                 Metric::Cost
@@ -302,13 +424,14 @@ impl UsageWindowRoot {
             model_detail: None,
             prices: None,
             hovered_bucket: None,
-            accounts: if state == "limits" {
-                limits_accounts_fixture()
-            } else {
-                Vec::new()
+            accounts: match state {
+                "limits" => limits_accounts_fixture(),
+                "limits-mixed" => mixed_limits_fixture(),
+                _ => Vec::new(),
             },
             retrying: BTreeSet::new(),
             resets: limits_resets::ResetState::default(),
+            limits_fit: Default::default(),
             reading_status_hovered: std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST").is_ok(),
             reading_list_hovered: false,
         }
@@ -417,12 +540,17 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let snapshot = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT").unwrap_or_default();
     // `limits` takes the shared snapshot, which also runs GHOSTEX_NATIVE_MODAL_DEMO_CLICKS (the
     // reset list's chevron, Use and Reset).
-    if !snapshot.trim().is_empty() && state != "limits" {
+    if !snapshot.trim().is_empty() && !state.starts_with("limits") {
         open_snapshot(state, snapshot.trim().to_string(), cx);
         return;
     }
+    // GHOSTEX_NATIVE_MODAL_DEMO_USAGE_WIDTH=<points> draws it narrower, for Limits' fewer columns.
+    let width = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_USAGE_WIDTH")
+        .ok()
+        .and_then(|width| width.trim().parse().ok())
+        .unwrap_or(WIDTH);
     super::open_modal_window(
-        WIDTH,
+        width,
         HEIGHT,
         move |_, cx| cx.new(|cx| UsageWindowRoot::demo(&state, cx)),
         cx,
