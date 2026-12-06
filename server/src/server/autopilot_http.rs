@@ -836,6 +836,11 @@ async fn decide_flagged(
         let note = decline.unwrap_or_default();
         let mut params = check.approve.clone();
         params["approvalSend"] = json!("");
+        // An explicit decision outranks `approvalSend` for a Native chat (answer_http.rs), so a
+        // decline must never carry the approve answer's.
+        if let Some(object) = params.as_object_mut() {
+            object.remove("decision");
+        }
         super::autopilot_runtime::answer(state, key, &params)
             .await
             .map_err(failed)?;

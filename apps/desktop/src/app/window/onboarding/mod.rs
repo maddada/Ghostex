@@ -494,6 +494,9 @@ impl GpuiOnboardingWindow {
         if changed && self.panel == AGENTS_PANEL {
             self.save_shown_default_agent(cx);
         }
+        if changed && self.panel == PERMISSIONS_PANEL {
+            self.save_shown_permission_level(cx);
+        }
         if changed && self.panel == PREFERENCES_PANEL {
             self.keep_experience(cx);
             self.persist_analytics_choice(cx);
@@ -920,9 +923,11 @@ impl GpuiOnboardingWindow {
                 }
                 let spent = frame_started.elapsed();
                 let interval = Duration::from_millis(1000 / 12);
-                if spent < interval {
-                    cx.background_executor().timer(interval - spent).await;
-                }
+                // At least 1 ms, so a frame that overran still yields: the headless preview's
+                // test clock parks only between timers.
+                cx.background_executor()
+                    .timer(interval.saturating_sub(spent).max(Duration::from_millis(1)))
+                    .await;
             }
         })
         .detach();

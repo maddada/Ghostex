@@ -35,6 +35,8 @@ pub(crate) struct PermissionsStepState {
     pub(crate) asking: bool,
     /// Why the system's prompt did not pass, shown under the notice.
     pub(crate) error: Option<String>,
+    /// The pick shown was saved since the step mounted.
+    pub(crate) saved: bool,
 }
 
 impl GpuiOnboardingWindow {
@@ -44,6 +46,7 @@ impl GpuiOnboardingWindow {
         state.notice_open = false;
         state.asking = false;
         state.error = None;
+        state.saved = false;
         if state.picked.is_none() {
             state.picked = Some(if self.first_run {
                 PermissionLevel::AskRisky
@@ -61,6 +64,7 @@ impl GpuiOnboardingWindow {
             self.permissions_step.error = None;
         } else {
             self.permissions_step.picked = Some(level);
+            self.permissions_step.saved = false;
         }
         cx.notify();
     }
@@ -94,6 +98,7 @@ impl GpuiOnboardingWindow {
                 match result {
                     Ok(_) => {
                         state.picked = Some(PermissionLevel::SkipPermissions);
+                        state.saved = false;
                         state.confirmed_at = Some(chrono::Utc::now().to_rfc3339());
                         state.notice_open = false;
                     }
@@ -108,26 +113,36 @@ impl GpuiOnboardingWindow {
     }
 
     /// Continue: saves the picked level with the switches it sets, then goes on.
-    fn save_permission_level(&mut self, cx: &mut Context<Self>) {
-        let level = self
-            .permissions_step
-            .picked
-            .unwrap_or(PermissionLevel::AskRisky);
-        let confirmed_at = self
-            .permissions_step
+    fn continue_from_permissions(&mut self, cx: &mut Context<Self>) {
+        self.save_shown_permission_level(cx);
+        self.go(super::stage::PREFERENCES_PANEL, cx);
+    }
+
+    /// Saves the level the step shows when it is left (by Continue, Back or the step dots): on
+    /// the first run always, since a new user's switches start from the level; on a reopen only
+    /// when the pick differs from the saved level, so a Custom mix is kept unless a card was
+    /// picked.
+    pub(super) fn save_shown_permission_level(&mut self, cx: &mut Context<Self>) {
+        let state = &self.permissions_step;
+        let Some(level) = state.picked else {
+            return;
+        };
+        if state.saved || (!self.first_run && level == self.settings.permission_level) {
+            return;
+        }
+        let confirmed_at = state
             .confirmed_at
             .clone()
             .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
         let mut patch = level.preset_patch(&confirmed_at);
-        if level == PermissionLevel::SkipPermissions && self.permissions_step.confirmed_at.is_none()
-        {
+        if level == PermissionLevel::SkipPermissions && state.confirmed_at.is_none() {
             // Already on Skip permissions from before: keep its confirmation.
             patch.remove(
                 ghostex_settings_catalog::permission_level::PERMISSION_LEVEL_CONFIRMED_SETTING,
             );
         }
+        self.permissions_step.saved = true;
         self.update_settings(patch, cx);
-        self.go(super::stage::PREFERENCES_PANEL, cx);
     }
 
     pub(super) fn render_permissions_step(
@@ -260,7 +275,7 @@ impl GpuiOnboardingWindow {
             interact::Ring::new(10.0, 1.0),
             interact::Keys::EnterSpace,
             cx,
-            |this, _, cx| this.save_permission_level(cx),
+            |this, _, cx| this.continue_from_permissions(cx),
         ));
         out.push(foot.into_any_element());
         if self.permissions_step.notice_open {

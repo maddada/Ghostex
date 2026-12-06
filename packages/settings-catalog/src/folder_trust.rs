@@ -14,7 +14,7 @@ pub const TRUST_PROJECT_FOLDERS_SETTING: &str = "trustProjectFoldersAutomaticall
 pub const TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING: &str = "trustProjectFoldersConfirmedAt";
 
 /// What a write through gxserver's API that would turn the switch on is told.
-pub const TURN_ON_REFUSAL: &str = "\"Trust project folders automatically\" turns on only in Settings > Agents in Ghostex on that computer, after Touch ID, Windows Hello or your password there. It can be turned off from anywhere.";
+pub const TURN_ON_REFUSAL: &str = "\"Trust project and worktree folders\" turns on only in Settings > Permissions or onboarding in Ghostex on that computer. It can be turned off from anywhere.";
 
 /// Whether Ghostex trusts project folders for agents on its own: the switch is on and was
 /// confirmed on this computer.

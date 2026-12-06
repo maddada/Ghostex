@@ -51,7 +51,6 @@ pub(super) fn hand_over(
     );
     let approve = json!({
         "kind": "approval",
-        "decision": "allow",
         "approvalSend": "1",
         "promptTool": tool,
         "promptSummary": command,
