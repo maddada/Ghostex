@@ -7,6 +7,7 @@
 **Ghostex 12.11.0 is out.** A faster first run that ends in a live chat, coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.
 
 ### 🚀 Getting started
+
 - **A faster first run that ends in a live chat:** setup goes straight from Agents to Preferences to Start chatting, which opens a chat with your default agent and three starter tasks to pick from. The intro video and chat import are still in the sidebar card, the menu and Tips > Setup.
 - **Continue without an agent that won't connect:** when an agent fails to connect during setup, you can try again or go on without it and connect it later in Settings > Agents.
 - **Your phone, when it helps:** the sidebar shows one card at a time: update the Ghostex app on your phone when it is too old, follow an agent on your phone after one waited for you while you were away, or a slim Connect a Phone entry you can hide.
