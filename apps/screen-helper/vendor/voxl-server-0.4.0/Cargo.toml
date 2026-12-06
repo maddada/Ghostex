@@ -144,8 +144,8 @@ version = "7"
 features = ["deflate-flate2-zlib-rs"]
 default-features = false
 
-[build-dependencies.bindgen]
-version = "0.72"
+[build-dependencies.cc]
+version = "1"
 
 [build-dependencies.pkg-config]
 version = "0.3"
@@ -164,6 +164,30 @@ features = [
     "xinput",
     "randr",
 ]
+
+[target.'cfg(target_os = "linux")'.dependencies.wayland-client]
+version = "0.31"
+
+[target.'cfg(target_os = "linux")'.dependencies.wayland-protocols]
+version = "0.32"
+features = [
+    "client",
+    "staging",
+    "unstable",
+]
+
+[target.'cfg(target_os = "linux")'.dependencies.wayland-protocols-wlr]
+version = "0.3"
+features = ["client"]
+
+[target.'cfg(target_os = "linux")'.dependencies.wayland-protocols-misc]
+version = "0.3"
+features = ["client"]
+
+[target.'cfg(target_os = "linux")'.dependencies.zbus]
+version = "5"
+default-features = false
+features = ["blocking-api", "tokio"]
 
 [target.'cfg(target_os = "macos")'.dependencies.block2]
 version = "0.6"

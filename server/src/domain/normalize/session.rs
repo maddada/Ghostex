@@ -372,7 +372,11 @@ pub(crate) fn normalize_create_agent_session_params(
     input: &Map<String, Value>,
 ) -> Map<String, Value> {
     let mut params = input.clone();
-    let agent_id = read_optional_text(input.get("agentId")).unwrap_or_else(|| "codex".to_string());
+    // CDXC:AgentLauncher 2026-12-06 WHY: a create request that names no agent starts the default
+    // agent (Claude), not Codex. Only new sessions pass through here; their resolved `agentId` is
+    // stored, so sessions saved earlier keep the agent they were created with.
+    let agent_id = read_optional_text(input.get("agentId"))
+        .unwrap_or_else(|| crate::agents::DEFAULT_PROMPT_AGENT_ID.to_string());
     let mut launch_settings = normalize_object(input.get("launchSettings"));
     let mut runtime_settings = normalize_object(input.get("runtimeSettings"));
     let base_command = read_optional_text(launch_settings.get("agentCommand"))

@@ -79,6 +79,14 @@ pub struct QuickAccessExtension {
     pub kind: String,
 }
 
+/// A connected computer with Remote screen turned on: Quick Access offers "Open <name> Screen".
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickAccessRemoteScreen {
+    pub machine_id: String,
+    pub name: String,
+}
+
 /// Everything the model reads that the host owns, read at the moment the model asks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -95,6 +103,8 @@ pub struct QuickAccessData {
     pub open_targets: Vec<QuickAccessOpenTarget>,
     /// The enabled extensions the active project shows, in title order.
     pub extensions: Vec<QuickAccessExtension>,
+    /// The connected computers whose screen can be opened, by name.
+    pub remote_screens: Vec<QuickAccessRemoteScreen>,
     pub platform: HotkeyPlatformWire,
     /// The host is the desktop app, which can check for updates, restart and quit.
     pub app_lifecycle: bool,

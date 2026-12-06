@@ -1261,6 +1261,12 @@ pub(super) fn machine_dialog(
     {
         body = body.child(panel);
     }
+    // Open screen while that computer has Remote screen on (remote_screen.rs).
+    if let Some(machine_id) = machine_id.as_deref()
+        && let Some(panel) = super::remote_screen::open_screen_panel(tab, t, machine_id, cx)
+    {
+        body = body.child(panel);
+    }
     // The computers it keeps a server link with (server_links.rs).
     if let Some(machine_id) = machine_id.as_deref()
         && let Some(panel) = super::server_links::server_links_panel(

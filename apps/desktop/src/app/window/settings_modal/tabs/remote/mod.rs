@@ -40,6 +40,7 @@ mod pair_again;
 mod paired_devices;
 mod reach;
 mod relay;
+mod remote_screen;
 mod server_links;
 mod ssh_form;
 mod ssh_row;
@@ -117,17 +118,24 @@ impl PathCard {
 pub(super) enum RemoteFold {
     ThisComputer,
     Tailscale,
+    RemoteScreen,
     Advanced,
 }
 
 impl RemoteFold {
-    const ALL: [Self; 3] = [Self::ThisComputer, Self::Tailscale, Self::Advanced];
+    const ALL: [Self; 4] = [
+        Self::ThisComputer,
+        Self::Tailscale,
+        Self::RemoteScreen,
+        Self::Advanced,
+    ];
 
     /// The row's Settings search section, also what an open row is remembered as.
     fn anchor(self) -> &'static str {
         match self {
             Self::ThisComputer => "currentMachine",
             Self::Tailscale => "tailscale",
+            Self::RemoteScreen => "remoteScreen",
             Self::Advanced => "remoteAdvanced",
         }
     }
@@ -140,6 +148,7 @@ impl RemoteFold {
         match self {
             Self::ThisComputer => "The computer you're on",
             Self::Tailscale => "Tailscale",
+            Self::RemoteScreen => "Remote screen",
             Self::Advanced => ghostex_settings_catalog::power_user_flags::SECTION_TITLE,
         }
     }
@@ -180,7 +189,7 @@ pub(crate) struct RemoteTab {
     clock: Option<Task<()>>,
     pub(super) now: i64,
     // ---- page state -----------------------------------------------------------------------------
-    /// The bottom row that is open (This computer, Tailscale or Advanced), if any.
+    /// The bottom row that is open (This computer, Tailscale, Remote screen or Advanced), if any.
     pub(super) open_fold: Option<RemoteFold>,
     /// The Show QR dialog open, and which card's pairing code it shows.
     pub(super) qr_preview: Option<PathCard>,
@@ -231,6 +240,10 @@ pub(crate) struct RemoteTab {
     pair_again_waiting: usize,
     /// Each computer's server links (Paired computers, server_links.rs): `""` is this computer.
     server_links: HashMap<String, server_links::LinksView>,
+    /// This computer's Remote screen (remote_screen.rs).
+    pub(super) remote_screen: remote_screen::RemoteScreenView,
+    /// The connected computers with Remote screen on, whose dialog shows Open screen.
+    pub(super) remote_screen_machines: HashSet<String>,
 }
 
 impl super::HoldsUnsavedInput for RemoteTab {
@@ -334,6 +347,7 @@ impl RemoteTab {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    tab.remote_screen_machines = remote_screen::read_open_machines(&message);
                     cx.notify();
                 }
             },
@@ -374,6 +388,8 @@ impl RemoteTab {
             relay: relay::RelayState::default(),
             machine_dialog: None,
             server_links: HashMap::new(),
+            remote_screen: Default::default(),
+            remote_screen_machines: HashSet::new(),
             computer_icons: Default::default(),
             kept_machine_form: None,
             machines_bounds: Rc::new(Cell::new(None)),
@@ -676,6 +692,7 @@ impl RemoteTab {
         }
         self.slow_in_flight = true;
         self.refresh_server_links(None, cx);
+        self.refresh_remote_screen(cx);
         self.rpc(
             "/api/securityUpgradeNotice",
             json!({ "op": "read" }),
@@ -1136,6 +1153,10 @@ impl RemoteTab {
                 self.open_fold = Some(RemoteFold::ThisComputer);
             }
             "remote-tailscale" => self.open_fold = Some(RemoteFold::Tailscale),
+            "remote-screen" | "remote-screen-off" => {
+                self.open_fold = Some(RemoteFold::RemoteScreen);
+                self.pending_scroll = Some(ScrollTarget::Folds);
+            }
             "remote-tailscale-qr" => {
                 self.open_fold = Some(RemoteFold::Tailscale);
                 self.qr_preview = Some(PathCard::Tailscale);
@@ -1321,7 +1342,7 @@ impl RemoteTab {
         (connected, machines.len())
     }
 
-    /// The three bottom rows (This computer, Tailscale, Advanced), each with its line and a
+    /// The bottom rows (This computer, Tailscale, Remote screen, Advanced), each with its line and a
     /// chevron, the open ones followed by what they hold, under hairlines in one frame.
     fn folds_frame(
         &mut self,
@@ -1336,6 +1357,7 @@ impl RemoteTab {
             let line = match fold {
                 RemoteFold::ThisComputer => current_machine::this_computer_summary(self, cx),
                 RemoteFold::Tailscale => tailscale::tailscale_summary(self, cx),
+                RemoteFold::RemoteScreen => remote_screen::remote_screen_summary(self, cx),
                 RemoteFold::Advanced => {
                     "Relay, ports, allowed keys, the pairing address, raw status".to_string()
                 }
@@ -1352,6 +1374,7 @@ impl RemoteTab {
             let leading = Some(match fold {
                 RemoteFold::ThisComputer => current_machine::this_computer_icon_tile(self, t, cx),
                 RemoteFold::Tailscale => machines::tile_icon(t, style::ICON_TAILSCALE),
+                RemoteFold::RemoteScreen => machines::tile_icon(t, style::ICON_DEVICE_DESKTOP),
                 RemoteFold::Advanced => machines::tile_icon(t, style::ICON_ADJUSTMENTS),
             });
             let header = style::fold_row(
@@ -1381,6 +1404,7 @@ impl RemoteTab {
                         .child(tailscale::tailscale_panel(self, t, cx))
                         .into_any_element(),
                 ],
+                RemoteFold::RemoteScreen => remote_screen::remote_screen_rows(self, t, cx),
                 RemoteFold::Advanced => vec![
                     div()
                         .w_full()
@@ -1396,6 +1420,12 @@ impl RemoteTab {
             rows.push(style::fold_group(t, header, body));
         }
         paired_devices::rows_frame(t, rows)
+    }
+
+    /// Scrolls to the bottom rows after the next layout (the bounds of this frame are stale).
+    pub(super) fn scroll_to_folds_after_layout(&mut self) {
+        self.folds_bounds.set(None);
+        self.pending_scroll = Some(ScrollTarget::Folds);
     }
 
     /// Scrolls a deep link's card or tiles into view once the page shows them, the way React ran

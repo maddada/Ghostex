@@ -25,6 +25,9 @@ pub(crate) fn handle_record_client_event_http(
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
+    // A phone's hello also tells the desktop which app it runs (remote_access/phone_apps.rs);
+    // that stays on this computer.
+    crate::remote_access::phone_apps::note_client_event(body);
     crate::telemetry::record_client_event(body);
     routed_json(
         Some(endpoint_path),

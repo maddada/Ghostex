@@ -316,6 +316,7 @@ pub(crate) fn gpui_remote_gxserver_capabilities_from_health_response(
         code_server_prompt_editor: advertises(GPUI_GXSERVER_CODE_SERVER_PROMPT_EDITOR_CAPABILITY),
         browser_tcp_websocket_v1: advertises("browserTcpWebSocketV1"),
         coordinator_handoff_draft: advertises("coordinatorHandoffDraft"),
+        remote_screen: advertises("remoteScreen"),
         protocol_version: value
             .get("protocolVersion")
             .and_then(serde_json::Value::as_u64),

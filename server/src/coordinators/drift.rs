@@ -232,39 +232,10 @@ fn asks_in_text(reply: &str) -> bool {
     line.trim_end_matches(['*', '_', '`', ' ']).ends_with('?') && !names_ask_tag(last)
 }
 
-/// Minimum prose length (outside fenced code blocks) that triggers the "Answers as Live pages"
-/// drift reminder when the reply attaches no Live page or question form (work-items review Q639).
-const LONG_REPLY_CHARS: usize = 600;
-
-/// Whether `reply` is a long text wall (or carries a multi-row Markdown table) with no Live page
-/// or question form attached.
+/// Whether `reply` is a long text wall (over a few lines or carrying a multi-row Markdown table)
+/// with no Live page or question form attached. Shared with `stop_guard.rs`.
 fn is_long_reply_without_page(reply: &str) -> bool {
-    let lower = reply.to_ascii_lowercase();
-    if lower.contains("```visual")
-        || lower.contains("```html")
-        || lower.contains("<html")
-        || lower.contains("```questions")
-    {
-        return false;
-    }
-    let prose = without_code(reply);
-    if prose.trim().chars().count() > LONG_REPLY_CHARS {
-        return true;
-    }
-    // Multi-row Markdown table: at least 3 pipe-delimited rows including a separator (`|---`).
-    let mut table_rows = 0usize;
-    let mut has_sep = false;
-    for line in prose.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('|') && trimmed.ends_with('|') && trimmed.len() >= 4 {
-            table_rows += 1;
-            let body = trimmed.trim_matches('|');
-            if body.chars().all(|c| matches!(c, '-' | ':' | '|' | ' ')) && body.contains("---") {
-                has_sep = true;
-            }
-        }
-    }
-    has_sep && table_rows >= 3
+    super::stop_guard::is_long_reply_without_page(reply, super::stop_guard::StopRole::Coordinator)
 }
 
 /// The reply goes without the marked sections it owes.

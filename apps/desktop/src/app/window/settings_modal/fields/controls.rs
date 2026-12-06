@@ -228,11 +228,10 @@ pub(crate) enum ButtonVariant {
     /// Neutral filled primary button across Settings and dialogs, one step brighter than the
     /// neutral fill with medium text and 10px corners.
     Primary,
-    /// `variant='destructive'` on a Settings page: the destructive colour on a 20% (dark) or 10%
-    /// (light) tint of itself, one step stronger on hover.
+    /// `variant='destructive'` on a Settings page: the destructive colour on the neutral fill.
     Destructive,
-    /// `variant='destructive'` in a dialog portaled out of Settings (no `.dark` ancestor): the
-    /// 10% tint in both appearances.
+    /// `variant='destructive'` in a dialog portaled out of Settings: the same as `Destructive`
+    /// since Danger buttons lost their tint (`destructive_button_fills`).
     DestructiveDialog,
     /// `variant='secondary'`: the neutral fill.
     Secondary,
@@ -288,9 +287,9 @@ fn button_colors(p: &SettingsPalette, variant: ButtonVariant) -> ButtonFills {
         }
         // Shared neutral primary button across all modals and Settings dialogs.
         ButtonVariant::Primary => p.modal.primary_button_fills(),
-        ButtonVariant::Destructive => destructive_button_fills(p.destructive, p.light),
-        // A dialog portaled out of Settings keeps the light tint in both appearances.
-        ButtonVariant::DestructiveDialog => destructive_button_fills(p.destructive, true),
+        ButtonVariant::Destructive | ButtonVariant::DestructiveDialog => {
+            destructive_button_fills(p.light)
+        }
     }
 }
 

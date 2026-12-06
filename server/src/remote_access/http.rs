@@ -199,12 +199,14 @@ pub(crate) async fn handle_remote_access_http(
             .await
         }
         // `pending`: phones waiting for approval, with the words to compare (pairing v2).
+        // `phoneApps`: the phone app versions heard since gxserver started (phone_apps.rs).
         "/api/pairedDevices" => {
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
                 Ok(json!({
                     "devices": list_paired_devices_json(&db)?,
                     "pending": waiting_devices(&pairing_runtime, &security),
+                    "phoneApps": super::phone_apps::phone_apps_json(),
                 }))
             })
             .await

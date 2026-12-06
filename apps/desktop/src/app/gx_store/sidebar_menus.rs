@@ -164,6 +164,9 @@ impl GhostexGpuiApp {
             .any(|machine| machine.machine_id == selected && machine.is_connected());
         MenuHost {
             agents: hud.map(|hud| agents(&hud["agents"])).unwrap_or_default(),
+            default_agent_id: hud
+                .and_then(|hud| hud["defaultAgentId"].as_str())
+                .map(str::to_string),
             agent_choices: self.gx_store.menu_host.agent_choices.clone(),
             global_commands: hud
                 .map(|hud| commands(&hud["globalCommands"]))
@@ -296,6 +299,7 @@ fn agents(value: &Value) -> Vec<LauncherAgent> {
                         .map(str::to_string),
                     uses_own_login: agent.get("usesOwnLogin").and_then(Value::as_bool)
                         == Some(true),
+                    cli_missing: agent.get("cliMissing").and_then(Value::as_bool) == Some(true),
                 })
                 .collect()
         })

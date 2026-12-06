@@ -5,6 +5,9 @@
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
 //! User (plan 3.2, Q2104 A): the GBot Settings window has a Routines tab, "list with Pause/Edit/Run now". Changing what a routine does or when happens in the Automate view (the routine card's Edit) or by asking the GBot, so this tab only lists, pauses, resumes, runs and removes.
+//!
+//! CDXC:GBots 2026-12-06 DECISION:
+//! User (Q662): a routine's Remove asks "Are you sure?" in its own button, the menus' confirm-in-place (gx-core confirm_in_place.rs), as Remove Department does: the first press arms it in the same spot, a second under 200 ms counts for nothing, and it goes back after 4 s, on any other press in the tab, or when the tab changes. Replaces the "Remove?" second press, which waited forever and took any second press.
 //! SEE-ALSO: server/src/gbots/routines.rs (`routines`, `routinePause`, `routineResume`, `routineRunNow`, `routineRemove`), apps/mobile/app/src/screens/sessions-screen/GbotRoutinesView.tsx (the phone's list).
 use super::super::native_modal_kit::*;
 use super::parts::page_header;
@@ -27,8 +30,8 @@ pub(crate) struct GbotRoutinesTab {
     /// The routine an op is on its way for (`""` for a read).
     pub(super) busy: Option<String>,
     pub(super) error: Option<String>,
-    /// A removal waiting for its second press.
-    pub(super) confirm_remove: Option<String>,
+    /// The routine whose Remove took its first press and reads "Are you sure?", and when.
+    pub(super) remove_armed: Option<(String, web_time::Instant)>,
 }
 
 /// Where a routine op's answer goes: the window that asked.
@@ -84,6 +87,7 @@ impl GpuiGbotSettingsModalWindow {
     ) {
         self.routines.busy = Some(routine_id);
         self.routines.error = None;
+        self.routines.remove_armed = None;
         cx.notify();
         let reply = GbotRoutinesReply {
             view: cx.entity().downgrade(),
@@ -101,7 +105,7 @@ impl GpuiGbotSettingsModalWindow {
 
     fn finish_routines(&mut self, result: Result<Value, String>, cx: &mut Context<Self>) {
         self.routines.busy = None;
-        self.routines.confirm_remove = None;
+        self.routines.remove_armed = None;
         match result {
             Ok(answer) => {
                 self.routines.list =
@@ -134,11 +138,7 @@ impl GpuiGbotSettingsModalWindow {
             },
             disabled,
             move |this: &mut Self, window, cx| {
-                if op == "routineRemove"
-                    && this.routines.confirm_remove.as_deref() != Some(routine_id.as_str())
-                {
-                    this.routines.confirm_remove = Some(routine_id.clone());
-                    cx.notify();
+                if op == "routineRemove" && !this.confirm_routine_remove(&routine_id, cx) {
                     return;
                 }
                 this.routine_op(
@@ -150,11 +150,55 @@ impl GpuiGbotSettingsModalWindow {
             },
             cx,
         );
+        // Remove is wide enough for "Are you sure?", so arming it moves nothing.
         h_flex()
             .flex_shrink_0()
-            .w(px(96.0))
+            .w(px(if op == "routineRemove" { 120.0 } else { 96.0 }))
             .child(button)
             .into_any_element()
+    }
+
+    /// Whether `routine_id`'s Remove reads "Are you sure?" now.
+    fn routine_remove_is_armed(&self, routine_id: &str) -> bool {
+        self.routines
+            .remove_armed
+            .as_ref()
+            .is_some_and(|(armed, at)| {
+                armed == routine_id
+                    && at.elapsed() < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
+            })
+    }
+
+    /// A press on `routine_id`'s Remove: arms it, ignores a second press too soon, and answers
+    /// true when the routine should go.
+    fn confirm_routine_remove(&mut self, routine_id: &str, cx: &mut Context<Self>) -> bool {
+        use ghostex_gx_core::confirm_in_place::{
+            CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
+        };
+        let since_armed = self
+            .routines
+            .remove_armed
+            .as_ref()
+            .filter(|(armed, _)| armed == routine_id)
+            .map(|(_, at)| at.elapsed());
+        match confirm_press(since_armed) {
+            ConfirmPress::Arm => {
+                self.routines.remove_armed =
+                    Some((routine_id.to_string(), web_time::Instant::now()));
+                // Back to its label once the wait is over.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(CONFIRM_IN_PLACE_TIMEOUT)
+                        .await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+                cx.notify();
+                false
+            }
+            ConfirmPress::Ignore => false,
+            ConfirmPress::Run => true,
+        }
     }
 
     fn routine_row(&self, routine: &Value, cx: &mut Context<Self>) -> AnyElement {
@@ -198,7 +242,7 @@ impl GpuiGbotSettingsModalWindow {
                 format!("Last run: {status}. {summary}")
             });
         }
-        let removing = self.routines.confirm_remove.as_deref() == Some(id);
+        let removing = self.routine_remove_is_armed(id);
         let buttons = h_flex()
             .flex_shrink_0()
             .gap(px(8.0))
@@ -224,7 +268,11 @@ impl GpuiGbotSettingsModalWindow {
             ))
             .child(self.routine_button(
                 "gbot-routine-remove",
-                if removing { "Remove?" } else { "Remove" },
+                if removing {
+                    ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
+                } else {
+                    "Remove"
+                },
                 "routineRemove",
                 id,
                 busy,

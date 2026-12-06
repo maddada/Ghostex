@@ -7,7 +7,7 @@
 //! [`RECONNECT_DELAYS_MS`](crate::RECONNECT_DELAYS_MS) ladder while the daemon is away.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
@@ -61,6 +61,20 @@ const HELD_READ_TIMEOUT: Duration = Duration::from_millis(5);
 /// A snapshot of a long conversation is several megabytes; tungstenite's 16 MiB default would turn
 /// a larger one into a reconnect loop.
 const MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
+/// How often the socket to another computer sends a ping.
+const PING_EVERY: Duration = Duration::from_secs(15);
+/// How long the socket to another computer may receive no byte at all before it counts as lost.
+///
+/// CDXC:RemoteMachines 2026-12-06 DECISION:
+/// User: the desktop chat client pings every 15 s and a silent link counts as lost after about
+/// 45 s, then reconnects. A chat on another computer read "Idle" while it worked and its model pill
+/// read "Model" for minutes: the SSH forward's local end stayed open while nothing crossed it,
+/// gxserver pings only phone sockets, and the chat's stall watchdog re-reads only while it believes
+/// the agent works. gxserver's WebSocket answers a ping with a pong on every version, so older
+/// computers need nothing new. Silence is counted in bytes, not messages: a snapshot of several
+/// megabytes through a slow link takes longer than this to finish and is not a dead link. This
+/// computer's own daemon is on loopback, which cannot go quiet while open, so it is not pinged.
+const SILENT_AFTER: Duration = Duration::from_secs(45);
 
 enum Command {
     Endpoint(Endpoint),
@@ -294,7 +308,7 @@ impl Link {
         }
     }
 
-    fn serve(&mut self, socket: &mut WebSocket<TcpStream>) -> End {
+    fn serve(&mut self, socket: &mut WebSocket<Counted>) -> End {
         let end = self.serve_reading(socket);
         // What was read before the socket ended still reaches the host in order, as it did when
         // every frame went straight over; a stopping host gets nothing more.
@@ -342,13 +356,19 @@ impl Link {
         }
     }
 
-    fn serve_reading(&mut self, socket: &mut WebSocket<TcpStream>) -> End {
+    fn serve_reading(&mut self, socket: &mut WebSocket<Counted>) -> End {
         for (key, limit) in &self.followers {
             if send(socket, wire::subscribe_message(key, *limit)).is_err() {
                 return End::Lost;
             }
         }
+        let mut liveness = (self.machine_id != LOCAL_MACHINE_ID).then(|| Liveness::new(socket));
         loop {
+            if let Some(liveness) = liveness.as_mut() {
+                if liveness.check(socket).is_err() {
+                    return End::Lost;
+                }
+            }
             loop {
                 let command = match self.commands.try_recv() {
                     Ok(command) => command,
@@ -392,7 +412,12 @@ impl Link {
             }
             // Every pass, including one after a read that timed out, offers the host what is held;
             // this waits only when the read-ahead is full (`READ_AHEAD_BYTES`).
+            let handing = Instant::now();
             self.hand_over(false);
+            // Time spent waiting for the host to take frames is this side's silence, not the link's.
+            if let Some(liveness) = liveness.as_mut() {
+                liveness.heard_at += handing.elapsed();
+            }
             // While frames are held the reads come back quickly, so a held frame goes over soon
             // after the host makes room even if the socket is quiet.
             let holding = self.ahead.holding();
@@ -402,7 +427,12 @@ impl Link {
                 } else {
                     READ_TIMEOUT
                 };
-                if socket.get_ref().set_read_timeout(Some(timeout)).is_err() {
+                if socket
+                    .get_ref()
+                    .stream
+                    .set_read_timeout(Some(timeout))
+                    .is_err()
+                {
                     return End::Lost;
                 }
                 self.ahead.short_reads = holding;
@@ -434,14 +464,77 @@ impl Link {
     }
 }
 
-fn send(socket: &mut WebSocket<TcpStream>, text: String) -> Result<(), ()> {
+/// Whether the socket to another computer still hears its daemon (see [`SILENT_AFTER`]).
+struct Liveness {
+    /// Bytes read when the link was last heard.
+    heard_bytes: u64,
+    heard_at: Instant,
+    pinged_at: Instant,
+}
+
+impl Liveness {
+    fn new(socket: &WebSocket<Counted>) -> Self {
+        let now = Instant::now();
+        Self {
+            heard_bytes: socket.get_ref().read_bytes,
+            heard_at: now,
+            pinged_at: now,
+        }
+    }
+
+    /// Pings when one is due; `Err` when the link has been silent too long or the ping failed.
+    fn check(&mut self, socket: &mut WebSocket<Counted>) -> Result<(), ()> {
+        let now = Instant::now();
+        let read_bytes = socket.get_ref().read_bytes;
+        if read_bytes != self.heard_bytes {
+            self.heard_bytes = read_bytes;
+            self.heard_at = now;
+        } else if now.saturating_duration_since(self.heard_at) >= SILENT_AFTER {
+            return Err(());
+        }
+        if now.saturating_duration_since(self.pinged_at) >= PING_EVERY {
+            self.pinged_at = now;
+            socket
+                .send(Message::Ping(Default::default()))
+                .map_err(|_| ())?;
+        }
+        Ok(())
+    }
+}
+
+/// The socket's stream, counting the bytes it reads: part of a large frame proves the link is
+/// alive even though no whole message has arrived yet.
+struct Counted {
+    stream: TcpStream,
+    read_bytes: u64,
+}
+
+impl Read for Counted {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.stream.read(buffer)?;
+        self.read_bytes += read as u64;
+        Ok(read)
+    }
+}
+
+impl Write for Counted {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.stream.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+fn send(socket: &mut WebSocket<Counted>, text: String) -> Result<(), ()> {
     socket.send(Message::Text(text.into())).map_err(|_| ())
 }
 
 /// Opens the chat-only event stream. The token travels in the `Authorization` header, never in the
 /// URL. Only `http://` endpoints are served: every native endpoint is a loopback daemon or the
 /// loopback end of a remote machine's SSH forward.
-fn connect(endpoint: &Endpoint, handshake_timeout: Duration) -> Result<WebSocket<TcpStream>, ()> {
+fn connect(endpoint: &Endpoint, handshake_timeout: Duration) -> Result<WebSocket<Counted>, ()> {
     let url = wire::events_url(&endpoint.base_url).ok_or(())?;
     let authority = endpoint
         .base_url
@@ -480,9 +573,14 @@ fn connect(endpoint: &Endpoint, handshake_timeout: Duration) -> Result<WebSocket
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));
+    let stream = Counted {
+        stream,
+        read_bytes: 0,
+    };
     let (socket, _response) = client_with_config(request, stream, Some(config)).map_err(|_| ())?;
     socket
         .get_ref()
+        .stream
         .set_read_timeout(Some(READ_TIMEOUT))
         .map_err(|_| ())?;
     Ok(socket)

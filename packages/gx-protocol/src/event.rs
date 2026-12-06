@@ -268,6 +268,9 @@ pub enum ServerEvent {
     ApprovalRequestsChanged(Box<ApprovalRequestsChangedFrame>),
     SwitchRequest(Box<SwitchRequestFrame>),
     CloudBoxesChanged(Box<crate::cloud_box::CloudBoxesChangedFrame>),
+    /// This computer's Remote screen status moved (a start, a stop, an ask-once request or
+    /// answer, a switch, the screen locking).
+    RemoteScreenStateChanged(Box<crate::remote_screen::RemoteScreenStateChangedFrame>),
     RendererCommand(RendererCommandFrame),
     SessionChatSnapshot(Box<ChatSnapshotFrame>),
     SessionChatReplaced(Box<ChatSnapshotFrame>),
@@ -346,6 +349,9 @@ impl ServerEvent {
             Self::ApprovalRequestsChanged(_) => "approvalRequestsChanged",
             Self::SwitchRequest(_) => SWITCH_REQUEST_EVENT_TYPE,
             Self::CloudBoxesChanged(_) => crate::cloud_box::CLOUD_BOXES_CHANGED_EVENT_TYPE,
+            Self::RemoteScreenStateChanged(_) => {
+                crate::remote_screen::REMOTE_SCREEN_STATE_CHANGED_EVENT_TYPE
+            }
             Self::RendererCommand(_) => "rendererCommand",
             Self::SessionChatSnapshot(_) => "sessionChatSnapshot",
             Self::SessionChatReplaced(_) => "sessionChatReplaced",
@@ -380,6 +386,7 @@ impl ServerEvent {
             Self::ApprovalRequestsChanged(frame) => &frame.header,
             Self::SwitchRequest(frame) => &frame.header,
             Self::CloudBoxesChanged(frame) => &frame.header,
+            Self::RemoteScreenStateChanged(frame) => &frame.header,
             Self::RendererCommand(frame) => &frame.header,
             Self::SessionChatSnapshot(frame) | Self::SessionChatReplaced(frame) => {
                 return Some(frame.base.protocol_version)
@@ -441,6 +448,9 @@ impl ServerEvent {
             SWITCH_REQUEST_EVENT_TYPE => source.read().map(Self::SwitchRequest),
             crate::cloud_box::CLOUD_BOXES_CHANGED_EVENT_TYPE => {
                 source.read().map(Self::CloudBoxesChanged)
+            }
+            crate::remote_screen::REMOTE_SCREEN_STATE_CHANGED_EVENT_TYPE => {
+                source.read().map(Self::RemoteScreenStateChanged)
             }
             "rendererCommand" => source.read().map(Self::RendererCommand),
             "sessionChatSnapshot" => source.read().map(Self::SessionChatSnapshot),
