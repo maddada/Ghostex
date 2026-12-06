@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **No computer icons on the phone unless a computer has a problem:** the row of computer icons above the tabs on the phone's Sessions screen is gone. While every computer is connected nothing shows there; when one can't connect, turns slow or keeps connecting, one line names it ("Can't reach Work laptop", "2 computers aren't connected") and a tap opens Connections.
 - **The phone's bottom bar floats over your theme:** on the Sessions screen the bar with Voice, Search, Web, Usage and Devices is now a rounded bar floating just above the gesture handle or home indicator, showing your theme's artwork softly blurred (or the theme's own colour without artwork) instead of a black strip, and the artwork runs on to the bottom edge with no strip of it under the bar. Computers now reads Devices so every label fits, also with large text.
 - **The security log folds open instead of being a switch:** Settings > Security's Log is one "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log. A changed log's warning shows even while it is folded, and a security row in the bell opens the log unfolded.
 - **The Windows tray menu stays open while you read it:** it no longer closes by itself when an agent starts or finishes. Changes that arrive while it is open show the next time you open it.
