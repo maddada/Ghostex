@@ -163,14 +163,10 @@ impl GhostexGpuiApp {
                     .to_string();
                 self.ask_ghostex_help(question, cx);
             }
-            // Settings > Themes' "Design a theme with Ask Ghostex AI" (settings_modal/tabs/theme/prompt_gallery.rs).
+            // Settings > Themes' AI card, Design a theme (settings_modal/tabs/theme/ai_card.rs):
+            // gxserver writes the request for the agent this computer has (server/src/chief/theme_design.rs).
             "designThemeWithChief" => {
-                let prompt = command
-                    .get("prompt")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                self.open_chief_with_prompt(prompt, cx);
+                self.open_chief_design_theme(cx);
             }
             "openWorkspaceWelcome" | "runGhostexHotkeyAction" => {
                 self.handle_gpui_app_modal_hotkey_action_command(command_type, command, window, cx);

@@ -12,7 +12,10 @@
 //! - [`presentation`]: `chiefEarlier` on the earlier chats, and the folder-trust answer for
 //!   Chief's own sessions at the home folder.
 //! - [`sweep`]: one-time startup migration for Chief's older default titles.
-//! - [`endpoint`]: `/api/chief` (`status`, `open`, `newChat`, `setAgent`, `guide`, `prompt`).
+//! - [`theme_design`]: the theme-design request Settings > Themes' AI card sends, its artwork
+//!   step written for the agent this computer has.
+//! - [`endpoint`]: `/api/chief` (`status`, `open`, `newChat`, `setAgent`, `guide`, `prompt`,
+//!   `designTheme`, `themeArtist`).
 //!
 //! The user's decisions: CDXC:Chief in packages/settings-catalog/src/data/official_extensions.rs
 //! and server/src/security/capability.rs.
@@ -25,6 +28,7 @@ mod presentation;
 mod record;
 mod session;
 mod sweep;
+mod theme_design;
 mod welcome;
 
 pub(crate) use endpoint::{handle_chief_http, CHIEF_ENDPOINT};

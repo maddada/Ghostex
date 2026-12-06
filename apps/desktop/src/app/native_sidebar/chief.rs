@@ -1055,17 +1055,15 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Opens Ask Ghostex AI (creating its chat on the default agent if needed), focuses it, and
-    /// sends `prompt` right away (used by Settings > Themes' "Design a theme with Ask Ghostex AI").
-    pub(crate) fn open_chief_with_prompt(&mut self, prompt: String, cx: &mut gpui::Context<Self>) {
-        if prompt.trim().is_empty() {
-            return;
-        }
+    /// Opens Ask Ghostex AI with the theme-design request Settings > Themes' AI card sends; gxserver
+    /// writes it for the agent this computer has (server/src/chief/theme_design.rs).
+    pub(crate) fn open_chief_design_theme(&mut self, cx: &mut gpui::Context<Self>) {
         let machine = ghostex_gx_core::LOCAL_MACHINE_ID.to_string();
-        self.change_native_sidebar_chief(&machine, json!({ "op": "prompt", "prompt": prompt }), cx);
+        self.change_native_sidebar_chief(&machine, json!({ "op": "designTheme" }), cx);
     }
 
-    /// `open` (first open with the picked agent), `newChat`, `setAgent` or `prompt`, then opens the chat.
+    /// `open` (first open with the picked agent), `newChat`, `setAgent`, `prompt` or `designTheme`,
+    /// then opens the chat.
     fn change_native_sidebar_chief(
         &mut self,
         machine_id: &str,

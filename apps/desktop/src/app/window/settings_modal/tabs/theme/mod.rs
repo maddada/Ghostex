@@ -6,6 +6,7 @@
 //!
 //! CDXC:Theming 2026-10-16 DECISION:
 //! User: "doesn't look so good … can we please make this look nicer? … don't copy everything", then picked direction A (Calm rows) of the mockups in docs/2026-10-16/theme-page. Supersedes the 2026-09-25 layout. The Theme page's rows carry an icon tile (this page only; other pages keep their rows). Appearance is three preview cards (System, Light, Dark). Each group is one card whose rare rows fold under a More row: Colours (Dark mode colour and Light mode colour as two rows of squares, Colourfulness; More: the sidebar and work area set apart, the active pane outline), Transparency (one Off / Dark only / Always control replacing Enable transparency and Use transparency, Strength, Blur, Behind the glass with its pictures or Live gallery; More: picture position, Live speed and brightness, play only when plugged in, the four tints, menu blur) and Chat and terminal (the two themes; More: the terminal palettes), then Related on General. The three-way choices keep the existing row control ("same as what we have now dont change this") and Blur stays as it was ("dont change this"). Custom colour is a "+" square after the squares that opens the Pick Color dialog right at it; no rows open under the colour row (2026-10-17, User: "very bad to have the same colors twice here why??? pls fix no need for these 2 rows that appear when i click on the + option in the colors pls"). The custom colour's depth has no control of its own: Colourfulness sets it (2026-10-17, the user's pick: "Remove it: Colourfulness alone sets how deep the custom colour is"). The squares are "smaller and simpler": 20px, one flat colour, today's ring drawn thinner. A search hit inside a group's More opens it. The page itself is split into four since 2026-11-18 (CDXC:Settings in model.rs): Appearance and the presets lead Themes, the active pane outline moved to Window & Layout, the terminal palettes show without a More row, Theme colours is Fine-tune colours with every row under its More row, and Related on General is gone (its two links sat in Size & Zoom and Terminal colours until 2026-11-19, when the settings they opened moved onto these pages: CDXC:Settings in the settings catalog's general/theme.rs).
+mod ai_card;
 pub(crate) mod art;
 pub(crate) mod artwork;
 mod chat_colours;
@@ -13,6 +14,7 @@ mod chat_preview;
 pub(crate) mod colours;
 mod community;
 mod controls;
+mod customize;
 mod font;
 pub(crate) mod gallery;
 mod interface_scale;
@@ -157,6 +159,8 @@ pub(crate) struct ThemeTab {
     /// `splitAreas`: More colour options sets the sidebar and work area apart.
     split_areas: bool,
     more_open: [bool; 4],
+    /// Customize this look's groups that are open (customize.rs).
+    folds: [bool; 5],
     /// Why the last picked glass video was refused, and for which appearance.
     pub(super) video_error: Option<(bool, String)>,
     pub(super) images: HashMap<String, Arc<RenderImage>>,
@@ -176,8 +180,10 @@ pub(crate) struct ThemeTab {
     /// The agent-made looks: the one being applied or undone, and the last one applied
     /// (prompt_gallery.rs).
     prompt_gallery: prompt_gallery::PromptGallery,
-    /// Your themes: naming, the … actions and Undo of the last switch (user_themes.rs).
+    /// Your themes: naming and the ⋯ menu open (user_themes.rs).
     user_themes: user_themes::UserThemes,
+    /// The AI card's line about who draws the artwork (ai_card.rs).
+    ai_card: ai_card::AiCard,
     /// The Colours card's width at the last paint, so rows too narrow for their label and control
     /// side by side put the control under the label (`stacks`).
     row_width: Rc<Cell<f32>>,
@@ -246,6 +252,7 @@ impl ThemeTab {
             scheme_dark,
             split_areas,
             more_open: REMEMBERED_MORE_OPEN.with(Cell::get),
+            folds: Self::remembered_folds(),
             video_error: None,
             images: HashMap::new(),
             posters: HashMap::new(),
@@ -261,6 +268,7 @@ impl ThemeTab {
             submit: submit::SubmitForm::default(),
             prompt_gallery: prompt_gallery::PromptGallery::default(),
             user_themes: user_themes::UserThemes::default(),
+            ai_card: ai_card::AiCard::default(),
             row_width: Rc::new(Cell::new(f32::INFINITY)),
         };
         // More size options opens by itself while the areas are sized apart, so their sliders show.
@@ -268,7 +276,11 @@ impl ThemeTab {
             page.more_open[MoreGroup::Size.index()] = true;
         }
         if page.page == SettingsTabId::Theme {
-            page.load_codex_account(cx);
+            page.load_theme_artist(cx);
+            // A deep link to one of Customize this look's groups opens it (customize.rs).
+            if let Some(section) = page.store.read(cx).request().initial_section.clone() {
+                page.open_fold_for(&section);
+            }
             // From gxserver's copy: the applied line and Applied need it before the tab opens.
             page.load_community(false, cx);
         }
@@ -291,6 +303,7 @@ impl ThemeTab {
             || state == "theme-colours"
         {
             self.more_open = [true; 4];
+            self.folds = [true; 5];
         }
         // The preview binary's `theme-role-picker` opens Your messages' Pick Color dialog.
         if state == "theme-role-picker" {
@@ -487,7 +500,7 @@ impl ThemeTab {
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<customize::GroupBody> {
         let p = t.p;
         let values = &t.values;
         let visible_fn = t.visible.clone();
@@ -594,7 +607,7 @@ impl ThemeTab {
         if shown {
             rows.extend(self.more_colour_rows(t, window, cx));
         }
-        settings_section(&p, "Colours", None, None, rows).map(IntoElement::into_any_element)
+        customize::GroupBody::of(None, rows)
     }
 
     /// The window frame rows of the Advanced fold: the window buttons the sidebar's collapse keeps,
@@ -704,8 +717,11 @@ impl ThemeTab {
         )
     }
 
-    /// The Themes group's heading: the setup this page edits, and in Auto the round sun or moon
-    /// button that flips to the other one.
+    /// The Themes group's heading: the setup this page edits, Theme editor, and in Auto the round
+    /// sun or moon button that flips to the other one.
+    ///
+    /// CDXC:Theming 2026-12-06 DECISION:
+    /// User, on the Themes page redesign, picked the Theme editor button by the Dark setup title (Q694): "A Theme editor button next to the light and dark switch, on the setup it edits." It replaces the Theme editor row at the top of Themes; pressed, Settings closes and the small floating editor opens over the app (Q4386).
     ///
     /// CDXC:Theming 2026-12-03 DECISION:
     /// User, of the Live page's Q5954 (B. One sun or moon button by the title): "We only need to show this switching between dark setup and light setup and all of this only when the user selects auto in the above... There's no reason for him to be selecting dark as his display mode and then have see the light setup." With Dark or Light the page is that setup only and has no button; in Auto it opens on the setup the computer wants and the button flips. Q5956: the setup Ghostex is not using shows while you edit it (`SettingsStore::flip_setup` previews it live) and goes back when you flip back or leave Themes.
@@ -737,7 +753,23 @@ impl ThemeTab {
                 if light { "light" } else { "dark" },
             )
         };
-        let button = auto.then(|| {
+        let editor = super::super::fields::settings_sized_button(
+            p,
+            "theme-open-floating-editor",
+            "Theme editor",
+            Some(ICON_COLOURFULNESS),
+            None,
+            super::super::fields::SizedButtonVariant::Secondary,
+            super::super::fields::SizedButtonSize::Sm,
+            false,
+            None,
+            |page: &mut Self, _window, cx| {
+                let store = page.store.clone();
+                store.update(cx, |store, cx| store.open_theme_editor(cx));
+            },
+            cx,
+        );
+        let flip = auto.then(|| {
             settings_icon_button(
                 p,
                 "theme-setup-flip",
@@ -761,7 +793,13 @@ impl ThemeTab {
                 cx,
             )
         });
-        (title.to_string(), Some(description.into()), button)
+        let buttons = h_flex()
+            .gap(px(8.0))
+            .items_center()
+            .child(editor)
+            .children(flip)
+            .into_any_element();
+        (title.to_string(), Some(description.into()), Some(buttons))
     }
 
     /// Dark mode colour or Light mode colour: the sixteen squares and the "+" Custom square. The
@@ -1010,90 +1048,34 @@ impl ThemeTab {
         settings_section(&p, "Panes", None, None, rows).map(IntoElement::into_any_element)
     }
 
-    /// The Theme editor launcher row at the top of Themes: closes Settings and opens the compact
-    /// floating theme editor over the app so the user can see changes live (Q4386).
-    fn theme_editor_row(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        let open_button = super::super::fields::settings_sized_button(
-            p,
-            "theme-open-floating-editor",
-            "Open",
-            None,
-            None,
-            super::super::fields::SizedButtonVariant::Primary,
-            super::super::fields::SizedButtonSize::Sm,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                let store = page.store.clone();
-                store.update(cx, |store, cx| store.open_theme_editor(cx));
-            },
-            cx,
-        );
-        setting_row(
-            p,
-            "themeFloatingEditor",
-            RowSpec::new("Theme editor")
-                .description("Change the look in a small window while you see the app.")
-                .icon(ICON_COLOURFULNESS),
-            None,
-            open_button,
-            cx,
-        )
-    }
-
-    /// Themes, titled as the setup on show (Dark setup or Light setup, `setup_heading`): Theme
-    /// editor launcher, the themes library (library.rs), the applied look's line, Your themes,
-    /// Artwork and Describe a look (prompt_gallery.rs).
+    /// Themes, titled as the setup on show (Dark setup or Light setup, `setup_heading`, with
+    /// Theme editor): the themes library (library.rs: the toolbar, a page of cards, the trial bar).
+    /// A search hit on Your themes shows that tab alone.
     fn themes_section(
         &mut self,
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if !t.searching {
-            rows.push(self.theme_editor_row(&t.p, cx));
+        if t.searching && !t.visible("savedThemes") {
+            return None;
         }
         let p = t.p;
-        if !t.searching {
-            rows.extend(self.theme_library(&p, &t.values, window, cx));
-            rows.extend(self.library_applied_row(&p, &t.values, cx));
+        let rows: Vec<AnyElement> = self
+            .theme_library(&p, &t.values, t.searching, window, cx)
+            .into_iter()
+            .collect();
+        let (title, description, buttons) = self.setup_heading(&p, cx);
+        settings_section(&p, title, description, buttons, rows).map(IntoElement::into_any_element)
+    }
+
+    /// The AI card at the top of Themes (ai_card.rs), in a card of its own; not while searching.
+    fn ai_section(&mut self, t: &ThemeCx, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if t.searching {
+            return None;
         }
-        // Your themes and Artwork (CDXC:Theming 2026-11-22 in artwork.rs and user_themes.rs).
-        if !t.searching || t.visible("savedThemes") {
-            let values = t.values.clone();
-            rows.extend(self.user_themes_rows(&p, &values, window, cx));
-        }
-        if !t.searching
-            || [
-                "windowArt",
-                "windowArtLight",
-                "windowArtDim",
-                "windowArtBlur",
-                "windowArtMonochrome",
-                "windowArtStyle",
-                "windowArtImage",
-                "windowArtImageLight",
-                "windowGlassLiveStyleDark",
-                "windowGlassLiveStyleLight",
-                "windowGlassLiveSpeed",
-                "windowGlassLiveBrightness",
-                "windowGlassVideoOnlyOnPower",
-                "windowGlassVideoDark",
-                "windowGlassVideoLight",
-                "windowGlassImagePlacement",
-            ]
-            .iter()
-            .any(|key| t.visible(key))
-        {
-            rows.extend(self.artwork_rows(t, window, cx));
-        }
-        if !t.searching {
-            rows.push(self.design_theme_with_ai_row(&p, cx));
-            rows.push(self.describe_look_row(&p, cx));
-        }
-        let (title, description, button) = self.setup_heading(&p, cx);
-        settings_section(&t.p, title, description, button, rows).map(IntoElement::into_any_element)
+        let card = self.ai_card(&t.p, cx);
+        settings_section(&t.p, "", None, None, vec![card]).map(IntoElement::into_any_element)
     }
 
     /// Above Themes: Ghostex uses Dark, Light or Auto on its own (`appearance_row`).
@@ -1166,7 +1148,7 @@ impl ThemeTab {
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<customize::GroupBody> {
         let p = t.p;
         let values = t.values.clone();
         let visible_fn = t.visible.clone();
@@ -1250,8 +1232,7 @@ impl ThemeTab {
             ));
         }
         rows.extend(self.terminal_background_rows(t, window, cx));
-        settings_section(&p, "Terminal colours", None, None, rows)
-            .map(IntoElement::into_any_element)
+        customize::GroupBody::of(None, rows)
     }
 }
 
@@ -1369,9 +1350,13 @@ impl Render for ThemeTab {
                 );
             }
             _ => {
-                // Q4153's order: Ghostex uses (CDXC:Theming 2026-12-03), Themes (the setup on
-                // show: the looks, Describe a look), Colours, Glass, Chat colours, Fine-tune
-                // colours, Terminal colours.
+                // The 2026-12-06 redesign's order: the AI card, Ghostex uses (CDXC:Theming
+                // 2026-12-03), Themes (the setup on show: the library), Artwork, then Customize
+                // this look's folded groups (customize.rs).
+                blocks.extend(
+                    self.ai_section(&t, cx)
+                        .map(|section| PageBlock::section("designTheme", section)),
+                );
                 blocks.extend(
                     self.appearance_section(&t, cx)
                         .map(|section| PageBlock::section("appearance", section)),
@@ -1381,25 +1366,10 @@ impl Render for ThemeTab {
                         .map(|section| PageBlock::section("themes", section)),
                 );
                 blocks.extend(
-                    self.colours_section(&t, window, cx)
-                        .map(|section| PageBlock::section("theming", section)),
+                    self.artwork_section(&t, window, cx)
+                        .map(|section| PageBlock::section("artwork", section)),
                 );
-                blocks.extend(
-                    self.transparency_section(&t, window, cx)
-                        .map(|section| PageBlock::section("transparency", section)),
-                );
-                blocks.extend(
-                    self.chat_colours_section(&t, window, cx)
-                        .map(|section| PageBlock::section("chatColours", section)),
-                );
-                blocks.extend(
-                    self.theme_colours_section(&t, window, cx)
-                        .map(|section| PageBlock::section("themeColours", section)),
-                );
-                blocks.extend(
-                    self.terminal_colours_section(&t, window, cx)
-                        .map(|section| PageBlock::section("terminalColours", section)),
-                );
+                blocks.extend(self.customize_blocks(&t, window, cx));
             }
         }
         // The Power User Flags of this page, in the fold at its bottom (CDXC:Settings 2026-11-27 in
