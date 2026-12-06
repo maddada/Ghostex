@@ -17,6 +17,7 @@ USAGE
   ghostex agents send --main-coordinator (--project-id <id> | --path <folder>)
                      [--computer <name>] [--if-none create | session] [--title <name>]
                      (<text> | --body-file <path|->) [--interrupt | --queue | --with-next]
+  --request-id is remembered for 24 hours (newest 500 per session).
   ghostex agents held [<session-ref>]
   ghostex agents unhold <session-ref> (<request-id>... | --all)
   ghostex agents close <session-ref>
@@ -236,11 +237,13 @@ DELIVERY
   Every send has a request id: req in the short result
   (sendRequestId in the full receipt), and in the error
   text when a send fails. To retry that same message, pass the id back with
-  --request-id <id>. Ghostex delivers one request id at most once: a retry of
-  a message that already went out answers from the first attempt (duplicate:
+  --request-id <id>. Ghostex remembers a request id for 24 hours (up to the
+  newest 500 per session) and delivers it at most once in that window: a retry
+  of a message that already went out answers from the first attempt (duplicate:
   true) instead of typing it again, a retry of one that was refused before
-  anything was submitted sends it now, and --interrupt is not repeated. A
-  send without --request-id is always a new message.
+  anything was submitted sends it now, and --interrupt is not repeated. After
+  24 hours (or once pruned), the same id sends a new message. A send without
+  --request-id is always a new message.
   A coordinator's message to its own thread is also watched by Ghostex: if
   the thread goes idle without it, the coordinator gets a thread report
   saying the message did not reach it.
@@ -373,7 +376,8 @@ TROUBLESHOOTING
   Unknown or ambiguous target: refresh list and use its global reference.
   Missing identity: run whoami inside your Ghostex session.
   Delivery uncertain: inspect chat and queue before sending again, and resend
-  with the first attempt's --request-id so it cannot arrive twice.
+  with the first attempt's --request-id (remembered for 24 hours) so it cannot
+  arrive twice.
   Session idle: check its reply and work; idle alone does not prove completion.
   Can't start or stuck: ghostex accounts, then switch-account to an account
   with room, or reload it.
