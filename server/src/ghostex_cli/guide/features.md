@@ -5770,7 +5770,12 @@ version of the Projects features in Cursor and Claude Code.
   queue (`item ready`) listing unblocked items with no open waits, asks or
   running threads, and a Playbook switch
   in Settings > Coordinators (**Answers as Live pages**) that reminds
-  coordinators when a reply is long with no Live page.
+  coordinators when a reply is long with no Live page. Coordinators can build a
+  v2 Live page directly from work items with `item page` (one card per item with
+  your words, what changed, links and questions); items that finish quietly while
+  other threads run pile up and prompt the coordinator once threads settle to
+  deliver one "Finished since you looked" Live page and one ping (`item page
+  --unseen`).
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as

@@ -2893,12 +2893,23 @@ fn problems_fingerprint(problems: &[WorkProblem]) -> String {
     keys.join("|")
 }
 
-/// The next free `Q<n>` number for `key` across its work items, chat transcript and to-dos.
+/// The next free `Q<n>` number for `key` across its work items, chat transcript, published pages
+/// and to-dos.
 pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkItem]) -> u64 {
+    let published_max =
+        crate::session_chat_open_questions::cached_published_page_tags(&key.0, &key.1)
+            .keys()
+            .filter_map(|tag| {
+                tag.strip_prefix('Q')
+                    .and_then(|digits| digits.parse::<u64>().ok())
+            })
+            .max()
+            .unwrap_or(0);
     highest_ask_tag(items)
         .max(crate::session_chat_open_questions::highest_question_tag(
             &key.0, &key.1,
         ))
+        .max(published_max)
         .max(crate::session_needs_you::highest_tag(db, key))
         + 1
 }
@@ -2969,6 +2980,52 @@ pub fn work_problems_note(
     let note = format!(
         "Work items check ({} to fix): {summary}. Run `ghostex coordinator item list --check` for exact commands.",
         problems.len()
+    );
+    Some((digest, note))
+}
+
+/// A compact `<ghostex-system>` reminder for the "Finished since you looked" pile (work-items
+/// review Card 3): when items finished quietly while other threads worked and all running threads
+/// have now settled, prompt the coordinator to put them into one Live page and one ping instead of
+/// leaving them buried or dumping them in chat. Returns `(digest, note)` or `None` while threads
+/// are still working or no unseen finished items exist.
+pub fn unseen_finished_note(db: &Connection, key: &SessionKey) -> Option<(String, String)> {
+    let threads = super::panel::cached_thread_rows(key);
+    if threads.iter().any(|row| row["state"] == "working") {
+        return None;
+    }
+    let (_, work) = cached_coordinator_work(db, key)?;
+    let rows = work["unseenFinished"].as_array()?;
+    if rows.is_empty() {
+        return None;
+    }
+    let mut refs: Vec<String> = rows
+        .iter()
+        .map(|row| text(row, "ref"))
+        .filter(|r| !r.is_empty())
+        .collect();
+    if refs.is_empty() {
+        return None;
+    }
+    refs.sort();
+    let digest = refs.join("|");
+    let max_named = 6usize;
+    let mut named: Vec<String> = rows
+        .iter()
+        .take(max_named)
+        .map(|row| {
+            let iref = text(row, "ref");
+            let title = short_work_title(&text(row, "title"), 44);
+            format!("{iref} {title}")
+        })
+        .collect();
+    if rows.len() > max_named {
+        named.push(format!("and {} more", rows.len() - max_named));
+    }
+    let note = format!(
+        "Finished since you looked ({}): {}. Build one Live page and one ping with `ghostex coordinator item page --unseen`, publish it with `ghostex show <file.html>`, then run `ghostex coordinator item mark-seen --all`.",
+        rows.len(),
+        named.join(", ")
     );
     Some((digest, note))
 }
@@ -3400,6 +3457,8 @@ pub fn handle_work_request(
         let now = Utc::now();
         let floor = coordinator_idle_floor(db, key, now);
         let mut work = work_value(threads, &items, all, now, floor, Some(key));
+        let next_tag = next_free_question_tag(db, key, &items);
+        work["nextFreeTag"] = json!(format!("Q{next_tag}"));
         // The notice is worded for a coordinator; an ordinary session's agent is not told it.
         if floor.is_some() {
             if let Some(notice) = idle_notice(&work) {

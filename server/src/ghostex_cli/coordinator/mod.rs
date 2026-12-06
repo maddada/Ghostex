@@ -4,6 +4,7 @@ mod coming_pages;
 mod command;
 mod delivery;
 mod item;
+mod item_page;
 mod playbook;
 mod read_grants;
 mod setup;

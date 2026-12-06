@@ -275,7 +275,7 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
     let lines = prose_line_count(&without_code(ctx.reply));
     Some(match ctx.role {
         StopRole::Coordinator => format!(
-            "Your reply is long ({lines} lines) with no Live page. Put reports, findings, options, or explanations on a Live page with `ghostex show <file.html>`, then reply with its ```visual block and a 1-2 line summary."
+            "Your reply is long ({lines} lines) with no Live page. Build a page from your items with `ghostex coordinator item page` (or write one and run `ghostex show <file.html>`), then reply with its ```visual block and a 1-2 line summary."
         ),
         StopRole::Thread => format!(
             "Your reply is long ({lines} lines) with no Live page. Put long reports, findings, or comparisons in a Live page HTML file (checked with `ghostex visual check <file.html>`) and report its full file path in a short handover reply so your coordinator can publish it."

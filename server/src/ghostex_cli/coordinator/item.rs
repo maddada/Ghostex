@@ -97,9 +97,12 @@ pub(super) fn thread_ids(reference: &str, flags: &Flags) -> CliResult<Value> {
 }
 
 pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
-    let (coordinator, flags) = target_coordinator(parsed)?;
     let verb = parsed.rest.first().map(String::as_str).unwrap_or("list");
     let mut words: Vec<String> = parsed.rest.iter().skip(1).cloned().collect();
+    if verb == "page" {
+        return super::item_page::run_item_page(parsed, &words);
+    }
+    let (coordinator, flags) = target_coordinator(parsed)?;
     let mut params = Map::new();
     params.insert("projectId".into(), coordinator["projectId"].clone());
     params.insert("sessionId".into(), coordinator["sessionId"].clone());

@@ -16,6 +16,7 @@
 
 ### 🧭 Coordinators
 
+- **Build Live pages directly from work items, and bundle quietly finished work into one page and one ping:** `ghostex coordinator item page` (and `ghostex work item page`) builds a Live page with one card per item showing your words, what changed, links and questions; when items finish quietly while other threads are working, Ghostex prompts the coordinator once threads settle to turn the "Finished since you looked" pile into one Live page and one ping (`item page --unseen`), and long-reply reminders point to `item page`.
 - **One "what can move now" list for coordinators (`item ready`):** `ghostex coordinator item ready` (and `ghostex work item ready`) lists unblocked open items with zero open waits, zero open asks and no running thread (delivered waits and Not being worked on items first, then ready Later items and parents whose children are all done).
 - **Crashed threads drop their work item to Not being worked on right away:** when a thread's agent exits, its session closes, or self-heal gives up while its work item is In progress, the item now drops immediately to Not being worked on instead of staying In progress, and the crash report tells the coordinator which items dropped.
 
