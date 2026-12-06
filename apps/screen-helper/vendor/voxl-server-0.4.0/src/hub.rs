@@ -234,11 +234,16 @@ pub struct Stats {
     pub send_lat_us: AtomicU64,
 }
 
+#[cfg(target_os = "macos")]
+pub type PlatformDisplayRequest = crate::mac::DisplayRequest;
+#[cfg(target_os = "linux")]
+pub type PlatformDisplayRequest = crate::linux::DisplayRequest;
+
 pub struct Hub {
-    #[cfg(target_os = "macos")]
-    pub display_req: Mutex<Option<crate::mac::DisplayRequest>>,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub display_req: Mutex<Option<PlatformDisplayRequest>>,
     /// Connections older than this may no longer inject input after a display switch.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub input_floor: AtomicU64,
     pub clients: Mutex<Vec<Arc<Client>>>,
     pub next_id: AtomicU64,
@@ -270,9 +275,9 @@ pub struct Hub {
 impl Hub {
     pub fn new() -> Arc<Self> {
         Arc::new(Hub {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             display_req: Mutex::new(None),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             input_floor: AtomicU64::new(0),
             clients: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
@@ -369,8 +374,8 @@ impl Hub {
     }
 
     /// Share the admission lock with input senders, so the barrier cannot overtake input.
-    #[cfg(target_os = "macos")]
-    pub fn pause_display_input(&self, id: u32, client: u64) -> Option<crate::mac::DisplayRequest> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn pause_display_input(&self, id: u32, client: u64) -> Option<PlatformDisplayRequest> {
         let mut input = self.input.lock();
         if client < self.input_floor.load(Ordering::Relaxed) {
             return None;
@@ -391,6 +396,6 @@ impl Hub {
         for client in self.clients.lock().drain(..) {
             client.send(Out::Text("{\"t\":\"close\"}".into()));
         }
-        Some(crate::mac::DisplayRequest { id, sender, ready })
+        Some(PlatformDisplayRequest { id, sender, ready })
     }
 }

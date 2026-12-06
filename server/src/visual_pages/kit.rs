@@ -196,6 +196,7 @@ gx-wide>.gx-options{width:100%}
 .gx-theme-switch{grid-column:2!important;grid-row:1;justify-self:end;align-self:start}
 gx-page>.gx-theme-switch,gx-questions>.gx-theme-switch{grid-column:2!important;grid-row:auto}
 body>.gx-theme-switch{position:absolute;top:12px;right:12px}
+html[data-gx-theme-menu] .gx-theme-switch{display:none!important}
 html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>.gx-theme-switch{position:static;grid-column:2!important;grid-row:auto}
 @media (max-width:560px){:where(gx-page>header,gx-questions>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide)>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:not(.gx-card,.gx-callout,.gx-frame,.gx-figure,figure,nav,aside)>header:has(h1,.gx-theme-switch)){grid-template-columns:minmax(0,1fr)}.gx-theme-switch{grid-column:1!important;grid-row:auto;justify-self:start}}
 gx-tabs{display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -894,8 +895,12 @@ function autoTie(questions,explicit){
     /* Variants to pick from: at least two mockup-sized blocks above the question (counted innermost, so a band holding two frames counts as two). An icon, a logo or one picture is not a choice between variants. */
     var shown=Array.prototype.filter.call(document.querySelectorAll(MOCKUP),function(n){if(n.closest("gx-question,gx-questions>.gx-send,.gx-seg,.gx-theme-switch,#gx-tip,gx-pick,[data-pick]")||!above(n))return false;var r=n.getBoundingClientRect();return r.width>=MOCKUP_MIN_WIDTH&&r.height>=MOCKUP_MIN_HEIGHT;});
     var inner=shown.filter(function(n){return !shown.some(function(o){return o!==n&&n.contains(o);});});
-    var under=lettered||inner.length>=2;
-    if(under)report.untied.push({question:q.key,tag:q.tag,title:q.title});
+    /* 2026-12-06 (Q641): choices lettered like variants ("A. Tabs", "Option B") under one combined picture are variants too, drawn together with no card to pick each from. */
+    /* The kit runs before pictures load, so a picture still loading counts as one here (an `<img>` that is not complete has no size yet). */
+    var pictures=inner.length||Array.prototype.filter.call(document.querySelectorAll("img"),function(n){return !n.complete&&above(n)&&!n.closest("gx-question,gx-pick,[data-pick]");}).length;
+    var combined=!lettered&&inner.length<2&&pictures>=1&&real.filter(function(c){var m=(c.label||"").replace(/\s+/g," ").trim().match(LETTERED);return !!m&&m[1].toLowerCase()===c.letter;}).length>=2;
+    var under=lettered||inner.length>=2||combined;
+    if(under)report.untied.push({question:q.key,tag:q.tag,title:q.title,combined:combined});
   });
   return{options:options,report:report};
 }
@@ -1554,10 +1559,13 @@ function followPaint(){
 }
 function markSwitch(){if(!themeSwitch)return;var t=html.getAttribute("data-gx-theme");Array.prototype.forEach.call(themeSwitch.children,function(b){b.setAttribute("aria-pressed",b.getAttribute("data-gx-set-theme")===t?"true":"false");});}
 function isV2(){var m=document.querySelector('meta[name="ghostex-page" i]');return!!m&&(m.getAttribute("content")||"").trim().toLowerCase()==="v2";}
+/* CDXC:SessionChat 2026-12-06 DECISION: user (Q643): "move the light/dark buttons to be inside the 3 dots (more options) in the top right of the live page". A viewer whose ⋯ menu holds Dark and Light loads the page with `?gx-theme-menu=1` (serve.rs `THEME_MENU_QUERY`, `data-gx-theme-menu`), and the page then draws no switch; the menu reads and sets the theme through `window.__ghostexTheme`. A browser, an older app or an older phone does not ask, so it keeps the switch beside the title. */
+function themeSwitchable(){return isV2()&&html.getAttribute("data-gx-theme-from")!=="page";}
+window.__ghostexTheme={state:function(){return{theme:html.getAttribute("data-gx-theme")==="light"?"light":"dark",switchable:themeSwitchable()};},set:function(name){if((name!=="dark"&&name!=="light")||!themeSwitchable())return false;picked=true;html.setAttribute("data-gx-theme",name);html.setAttribute("data-gx-theme-from","reader");markSwitch();return true;}};
 function addThemeSwitch(){
-  if(!isV2()||html.getAttribute("data-gx-theme-from")==="page"||document.querySelector(".gx-theme-switch"))return;
+  if(!isV2()||html.hasAttribute("data-gx-theme-menu")||html.getAttribute("data-gx-theme-from")==="page"||document.querySelector(".gx-theme-switch"))return;
   var sw=el("div","gx-seg gx-theme-switch");sw.setAttribute("role","group");sw.setAttribute("aria-label","Theme");
-  ["Dark","Light"].forEach(function(name){var b=el("button",null,name);b.type="button";b.setAttribute("data-gx-set-theme",name.toLowerCase());b.addEventListener("click",function(){picked=true;html.setAttribute("data-gx-theme",name.toLowerCase());html.setAttribute("data-gx-theme-from","reader");markSwitch();});sw.append(b);});
+  ["Dark","Light"].forEach(function(name){var b=el("button",null,name);b.type="button";b.setAttribute("data-gx-set-theme",name.toLowerCase());b.addEventListener("click",function(){window.__ghostexTheme.set(name.toLowerCase());});sw.append(b);});
   /* Beside the page's title: in the container's header, else at the top of the container, else the page's top right corner. */
   var slot=document.querySelector("[data-gx-theme-switch]"),container=document.querySelector("gx-page,gx-questions:not([data-gx-seen])"),header=container&&Array.prototype.filter.call(container.children,function(c){return c.tagName==="HEADER";})[0];
   if(!container&&!html.hasAttribute("data-gx-app")&&document.body){

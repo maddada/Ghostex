@@ -32,6 +32,8 @@ pub(crate) struct MenuRow {
     pub(crate) label: &'static str,
     pub(crate) icon: Option<&'static str>,
     pub(crate) submenu: bool,
+    /// A check at its right: the choice in force (the page's theme).
+    pub(crate) checked: bool,
 }
 
 /// What a panel shows, top to bottom: the page's title, section headings, lines between the
@@ -60,7 +62,8 @@ impl MenuLine {
 
 /// The menu's lines: the page's title and age, then "This page" (Snooze, shown only while the page
 /// waits for answers, and Star page), "Share" (Share link, Export page, Import answers) and Open in
-/// browser. `star`: whether the page is starred (Unstar page) or not (Star page), `None` when the
+/// browser, with "Theme" (Dark, Light) between them while the page's theme can be switched.
+/// `star`: whether the page is starred (Unstar page) or not (Star page), `None` when the
 /// page's session is not known, which leaves the row out. `age`: how long ago the page was
 /// published ("2h ago"), `None` when its gxserver does not say.
 pub(crate) fn menu_lines(
@@ -69,12 +72,14 @@ pub(crate) fn menu_lines(
     snooze: bool,
     star: Option<bool>,
     reference: (bool, bool),
+    theme: Option<&str>,
 ) -> Vec<MenuLine> {
     let row = |label, icon| {
         MenuLine::Row(MenuRow {
             label,
             icon: Some(icon),
             submenu: false,
+            checked: false,
         })
     };
     let title = title.trim();
@@ -99,6 +104,7 @@ pub(crate) fn menu_lines(
             label: "Snooze",
             icon: Some("modals/settings/moon.svg"),
             submenu: true,
+            checked: false,
         }));
     }
     // CDXC:SessionChat 2026-11-16 DECISION: the user picked the ⋯ menu for the page window's
@@ -119,6 +125,23 @@ pub(crate) fn menu_lines(
     if !this_page.is_empty() {
         lines.push(MenuLine::Heading("This page"));
         lines.extend(this_page);
+        lines.push(MenuLine::Separator);
+    }
+    // The page's Dark / Light switch lives here, not on the page (CDXC:SessionChat 2026-12-06
+    // DECISION in server/src/visual_pages/kit.rs), shown while the page can be switched.
+    if let Some(theme) = theme {
+        lines.push(MenuLine::Heading("Theme"));
+        for (label, icon, value) in [
+            ("Dark", "modals/settings/moon.svg", "dark"),
+            ("Light", "modals/settings/sun.svg", "light"),
+        ] {
+            lines.push(MenuLine::Row(MenuRow {
+                label,
+                icon: Some(icon),
+                submenu: false,
+                checked: theme == value,
+            }));
+        }
         lines.push(MenuLine::Separator);
     }
     lines.extend([
@@ -148,6 +171,7 @@ pub(crate) fn snooze_lines() -> Vec<MenuLine> {
                 label,
                 icon: None,
                 submenu: false,
+                checked: false,
             })
         })
         .collect()
@@ -297,6 +321,15 @@ pub(crate) fn panel(
                         );
                     }
                     item = item.child(div().flex_1().min_w_0().truncate().child(row.label));
+                    if row.checked {
+                        item = item.child(
+                            svg()
+                                .path("titlebar/check.svg")
+                                .size(px(14.0))
+                                .flex_shrink_0()
+                                .text_color(ink.foreground),
+                        );
+                    }
                     if row.submenu {
                         item = item.child(
                             svg()

@@ -191,6 +191,7 @@ impl GhostexGpuiApp {
                 self.native_docs_open_with_app(&path, text("app").into(), cx);
             }
             "refresh" => self.native_docs_refresh(cx),
+            "pageTheme" => self.native_docs_set_page_theme(&text("theme"), cx),
             "annotate" => self.native_docs_annotate_menu_action(
                 command["command"].as_str().unwrap_or_default(),
                 &command["value"],

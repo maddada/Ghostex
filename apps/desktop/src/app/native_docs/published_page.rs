@@ -185,6 +185,20 @@ impl GhostexGpuiApp {
         )
     }
 
+    /// The address the Files view's own browser loads the open page from: the reader's address
+    /// asking the page for no Dark / Light switch, which the header's ⋯ menu holds instead
+    /// (`native_docs_show_page_theme_menu`). Open in browser keeps the switch on the page.
+    pub(crate) fn native_docs_page_surface_url(&self) -> Option<String> {
+        let url = self.native_docs_page_browser_area_url()?;
+        let (base, fragment) = url.split_once('#').unwrap_or((url.as_str(), ""));
+        let base = crate::app::window::visual_page_modal::with_theme_menu_query(base);
+        Some(if fragment.is_empty() {
+            base
+        } else {
+            format!("{base}#{fragment}")
+        })
+    }
+
     /// The browser that shows the open page in the Files view's browser area: the page and
     /// nothing of the app, in the floating page window's own browser profile. A link the page
     /// opens goes where a chat link opens (`open_visual_page_link`), routed by the machine the page came from.
@@ -243,6 +257,7 @@ impl GhostexGpuiApp {
             cx,
         )?;
         surface.update(cx, |surface, _| surface.show_when_placed());
+        self.native_docs.page_surface = Some(surface.downgrade());
         self.native_docs_watch_page_drafts(&surface, cx);
         // Dictate starts only while this browser shows a page in the Files view, in a Ghostex
         // window the reader is using (app/page_dictation.rs).

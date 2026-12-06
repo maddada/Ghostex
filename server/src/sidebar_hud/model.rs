@@ -105,20 +105,23 @@ Sidebar HUD action commands must resolve from normal project rows only: explicit
 CDXC:Projects 2026-06-25-21:36:
 When an explicit active project ID resolves only to a parked recent row, the HUD must show default actions and action mutations must fail as no-normal-project behavior instead of borrowing parked commands. Worktree parent ownership also skips parked rows and falls back to the active normal project.
 */
+/// CDXC:AgentLauncher 2026-12-06 WHY: Claude comes first, as it is the default agent
+/// (`DEFAULT_PROMPT_AGENT_ID`): a launcher with nothing picked and an older client starts the
+/// first row, and with Codex first new users' first chats asked for a Codex they never installed.
 pub(super) const DEFAULT_SIDEBAR_AGENTS: &[DefaultSidebarAgent] = &[
-    DefaultSidebarAgent {
-        agent_id: "codex",
-        command: "codex",
-        hidden_by_default: false,
-        icon: "codex",
-        name: "Codex",
-    },
     DefaultSidebarAgent {
         agent_id: "claude",
         command: "claude",
         hidden_by_default: false,
         icon: "claude",
         name: "Claude",
+    },
+    DefaultSidebarAgent {
+        agent_id: "codex",
+        command: "codex",
+        hidden_by_default: false,
+        icon: "codex",
+        name: "Codex",
     },
     // CDXC:ClaudeCloud 2026-10-23 SEE-ALSO: the user's decision on the "Claude (cloud)" agent is in packages/gx-core/src/claude_cloud.rs; its sessions are server/src/claude_cloud/.
     DefaultSidebarAgent {

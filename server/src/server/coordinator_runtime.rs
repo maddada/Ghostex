@@ -1966,23 +1966,67 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     );
                     continue;
                 }
-                // A Live page the thread showed becomes the coordinator's own page, so the user
-                // answers it in the coordinator's Inbox (visual_pages/forward.rs,
+                // A Live page the thread showed (pasted in its reply OR published with
+                // `ghostex show` without pasting the block, Q676) becomes the coordinator's own
+                // page, so the user answers it in the coordinator's Inbox (visual_pages/forward.rs,
                 // CDXC:Coordinators 2026-11-29).
-                let (message, page_note) = match message {
-                    Some(text) if crate::visual_pages::has_page_blocks(&text) => {
-                        let forward_state = state.clone();
-                        let coordinator_ref = crate::ids::create_global_session_ref(
-                            state.metadata.server_id.as_str(),
-                            &coordinator.0,
-                            &coordinator.1,
-                        );
-                        let original = text.clone();
-                        tokio::task::spawn_blocking(move || {
-                            let forwarded = crate::visual_pages::forward_thread_pages(
+                let (message, page_note) = {
+                    let forward_state = state.clone();
+                    let coordinator_ref = crate::ids::create_global_session_ref(
+                        state.metadata.server_id.as_str(),
+                        &coordinator.0,
+                        &coordinator.1,
+                    );
+                    let thread_project = report.thread.project_id.clone();
+                    let thread_session = report.thread.session_id.clone();
+                    let original = message.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let text = original.as_deref().unwrap_or_default();
+                        let thread_key = format!("{thread_project}:{thread_session}");
+                        let extra_ids: Vec<String> =
+                            crate::storage::open_gxserver_database(&forward_state.paths)
+                                .ok()
+                                .map(|db| {
+                                    let already = crate::visual_pages::read_forwarded_thread_pages(
+                                        &db,
+                                        &thread_key,
+                                    );
+                                    crate::session_chat_open_questions::read_published_page_ids(
+                                        &db,
+                                        &thread_project,
+                                        &thread_session,
+                                    )
+                                    .into_iter()
+                                    .filter(|id| !already.contains(&id.to_ascii_lowercase()))
+                                    .filter(|id| {
+                                        crate::visual_pages::published_page_summary(
+                                            &forward_state.paths.root_dir,
+                                            id,
+                                            &thread_project,
+                                            &thread_session,
+                                        )
+                                        .is_some_and(
+                                            |summary| !summary.retired && !summary.answered,
+                                        )
+                                    })
+                                    .collect()
+                                })
+                                .unwrap_or_default();
+                        if !crate::visual_pages::has_page_blocks(text) && extra_ids.is_empty() {
+                            return (original, None);
+                        }
+                        let (forwarded, handled) =
+                            crate::visual_pages::forward_unpasted_thread_pages(
                                 &forward_state,
                                 &coordinator_ref,
-                                &original,
+                                text,
+                                &extra_ids,
+                                |id| {
+                                    crate::visual_pages::stored_page(
+                                        &forward_state.paths.root_dir,
+                                        id,
+                                    )
+                                },
                                 |id| {
                                     crate::visual_pages::stored_page(
                                         &forward_state.paths.root_dir,
@@ -1990,13 +2034,27 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     )
                                 },
                             );
-                            let note = crate::visual_pages::forwarded_note(&forwarded);
-                            (Some(forwarded.message), note)
-                        })
-                        .await
-                        .unwrap_or((Some(text), None))
-                    }
-                    message => (message, None),
+                        if !handled.is_empty() {
+                            if let Ok(db) =
+                                crate::storage::open_gxserver_database(&forward_state.paths)
+                            {
+                                crate::visual_pages::note_forwarded_thread_pages(
+                                    &db,
+                                    &thread_key,
+                                    &handled,
+                                );
+                            }
+                        }
+                        let note = crate::visual_pages::forwarded_note(&forwarded);
+                        let next_message = if forwarded.message.is_empty() {
+                            original
+                        } else {
+                            Some(forwarded.message)
+                        };
+                        (next_message, note)
+                    })
+                    .await
+                    .unwrap_or((message, None))
                 };
                 let body = report_body(
                     &if *cut_off {

@@ -9,6 +9,7 @@ use super::{
     media::MEDIA_SCRIPT,
     prepare::{read_prologue, PAGE_CONTENT_SECURITY_POLICY},
     theme::{PAGE_API, PAGE_BOOTSTRAP, PAGE_STATE_MARKER, THEME_STYLE},
+    version::{is_current_layout, uses_standard_layout, PAGE_VERSION_META_TAG},
 };
 
 /// Where the built-in block starts and ends in a page published since 2026-10-26.
@@ -70,6 +71,12 @@ pub(super) fn with_current_block(html: String, policy: &str) -> String {
     let mut out = String::with_capacity(html.len() + 64 * 1024);
     out.push_str(&html[..range.start]);
     out.push_str(&block_with_policy(policy));
+    // A page laid out with the template's containers that forgot the v2 marker is served as a v2
+    // page (CDXC:SessionChat 2026-12-06 DECISION in version.rs): the theme's CSS and the kit read
+    // the marker from the document, so it goes in with the block.
+    if !is_current_layout(&html) && uses_standard_layout(&html) {
+        out.push_str(PAGE_VERSION_META_TAG);
+    }
     out.push_str(&html[range.end..]);
     out
 }

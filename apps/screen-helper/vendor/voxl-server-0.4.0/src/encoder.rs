@@ -1,17 +1,52 @@
-//! Thin safe wrapper around libx264 tuned for low-latency desktop streaming.
+//! Thin safe wrapper around libx264 tuned for low-latency desktop streaming (via `x264_shim.c`,
+//! avoiding libclang/bindgen and keeping ABI compatibility across x264 builds).
 
-#![allow(
-    non_camel_case_types,
-    non_upper_case_globals,
-    non_snake_case,
-    dead_code
-)]
-mod ffi {
-    include!(concat!(env!("OUT_DIR"), "/x264.rs"));
+use std::ffi::{c_char, c_int, CString};
+use std::ptr;
+
+#[repr(C)]
+struct VoxlX264 {
+    _private: [u8; 0],
 }
 
-use std::ffi::CString;
-use std::ptr;
+const X264_LOG_WARNING: c_int = 1;
+const X264_LOG_INFO: c_int = 2;
+const X264_LOG_DEBUG: c_int = 3;
+
+extern "C" {
+    fn voxl_x264_open(
+        width: c_int,
+        height: c_int,
+        fps: u32,
+        preset: *const c_char,
+        threads: c_int,
+        crf: f32,
+        max_kbps: u32,
+        vbv_buf_kbit: u32,
+        log_level: c_int,
+        use_mb_info: c_int,
+    ) -> *mut VoxlX264;
+    fn voxl_x264_set_rate_buf(enc: *mut VoxlX264, crf: f32, max_kbps: u32, buf_kbit: u32);
+    fn voxl_x264_encode(
+        enc: *mut VoxlX264,
+        y: *const u8,
+        u: *const u8,
+        v: *const u8,
+        stride_y: c_int,
+        stride_uv: c_int,
+        ts_ms: i64,
+        force_idr: c_int,
+        qpplus1: c_int,
+        mb_info: *mut u8,
+        out_payload: *mut *const u8,
+        out_keyframe: *mut c_int,
+        out_qpplus1: *mut c_int,
+        out_crf_avg: *mut f64,
+        out_delayed: *mut c_int,
+        out_pts: *mut i64,
+    ) -> c_int;
+    fn voxl_x264_close(enc: *mut VoxlX264);
+}
 
 #[derive(Clone)]
 pub struct EncoderConfig {
@@ -26,11 +61,11 @@ pub struct EncoderConfig {
 }
 
 pub struct Encoder {
-    h: *mut ffi::x264_t,
-    param: ffi::x264_param_t,
-    pic: ffi::x264_picture_t,
-    pts: i64,
+    h: *mut VoxlX264,
+    fps: u32,
+    #[allow(dead_code)]
     pub width: u32,
+    #[allow(dead_code)]
     pub height: u32,
 }
 
@@ -46,111 +81,57 @@ pub struct Planes<'a> {
 
 impl Encoder {
     pub fn new(cfg: &EncoderConfig) -> Result<Self, String> {
-        unsafe {
-            let mut param: ffi::x264_param_t = std::mem::zeroed();
-            let preset = CString::new(cfg.preset.as_str()).unwrap();
-            let tune = c"zerolatency";
-            if ffi::x264_param_default_preset(&mut param, preset.as_ptr(), tune.as_ptr()) < 0 {
-                return Err(format!("bad x264 preset {}", cfg.preset));
-            }
-            param.i_width = cfg.width as i32;
-            param.i_height = cfg.height as i32;
-            param.i_csp = ffi::X264_CSP_I420 as i32;
-            param.i_fps_num = cfg.fps;
-            param.i_fps_den = 1;
-            param.i_timebase_num = 1;
-            param.i_timebase_den = 1000;
-            // VFR input costs a frame of encoder delay (duration estimation).
-            param.b_vfr_input = 0;
-            param.i_threads = cfg.threads as i32;
-            param.b_sliced_threads = (cfg.threads > 1) as i32;
-            param.i_slice_count = cfg.threads as i32;
-            param.i_keyint_max = ffi::X264_KEYINT_MAX_INFINITE as i32;
-            param.i_keyint_min = 1;
-            param.i_scenecut_threshold = 0;
-            param.b_intra_refresh = 0;
-            param.i_bframe = 0;
-            param.b_annexb = 1;
-            param.b_repeat_headers = 1;
-            param.b_aud = 0;
-            param.i_log_level = if std::env::var("VOXL_X264_INFO").as_deref() == Ok("debug") {
-                // Per-frame QP, macroblock types and size.
-                ffi::X264_LOG_DEBUG
-            } else if std::env::var("VOXL_X264_INFO").is_ok() {
-                ffi::X264_LOG_INFO
-            } else {
-                ffi::X264_LOG_WARNING
-            } as i32;
-            param.rc.i_rc_method = ffi::X264_RC_CRF as i32;
-            param.rc.f_rf_constant = cfg.crf;
-            param.rc.i_lookahead = 0;
-            // ultrafast's diamond search only follows motion of a few pixels, so a dragged
-            // window or a fast scroll would be coded as new pixels every frame. UMH finds
-            // those shifts (a third of the bits for a window drag) for about the same CPU.
-            param.analyse.i_me_method = ffi::X264_ME_UMH as i32;
-            param.analyse.i_me_range = 64;
-            // Per-macroblock "unchanged" hints from X damage let x264 skip analysis.
-            param.analyse.b_mb_info = (std::env::var("VOXL_NO_MBINFO").is_err()) as i32;
-            param.i_sync_lookahead = 0;
-            param.rc.b_mb_tree = 0;
-            if cfg.max_kbps > 0 {
-                param.rc.i_vbv_max_bitrate = cfg.max_kbps as i32;
-                // ~1.25 frames of buffer keeps single-frame spikes bounded.
-                param.rc.i_vbv_buffer_size = vbv_buffer_kbit(cfg.max_kbps, cfg.fps) as i32;
-            }
-            // sRGB content (BT.709 primaries, sRGB transfer) in BT.601 limited range,
-            // matching libyuv ARGBToI420 and the macOS NV12 capture.
-            param.vui.i_colorprim = 1;
-            param.vui.i_transfer = 13; // IEC 61966-2-1: every capture path delivers sRGB
-            param.vui.i_colmatrix = 6;
-            param.vui.b_fullrange = 0;
-            let profile = c"high";
-            ffi::x264_param_apply_profile(&mut param, profile.as_ptr());
-
-            let h = ffi::x264_encoder_open(&mut param);
-            if h.is_null() {
-                return Err("x264_encoder_open failed".into());
-            }
-            let mut pic: ffi::x264_picture_t = std::mem::zeroed();
-            ffi::x264_picture_init(&mut pic);
-            pic.img.i_csp = ffi::X264_CSP_I420 as i32;
-            pic.img.i_plane = 3;
-            Ok(Encoder {
-                h,
-                param,
-                pic,
-                pts: 0,
-                width: cfg.width,
-                height: cfg.height,
-            })
+        let preset = CString::new(cfg.preset.as_str()).map_err(|_| "bad x264 preset")?;
+        let log_level = if std::env::var("VOXL_X264_INFO").as_deref() == Ok("debug") {
+            X264_LOG_DEBUG
+        } else if std::env::var("VOXL_X264_INFO").is_ok() {
+            X264_LOG_INFO
+        } else {
+            X264_LOG_WARNING
+        };
+        let use_mb_info = c_int::from(std::env::var("VOXL_NO_MBINFO").is_err());
+        let vbv_buf = if cfg.max_kbps > 0 {
+            vbv_buffer_kbit(cfg.max_kbps, cfg.fps)
+        } else {
+            0
+        };
+        let h = unsafe {
+            voxl_x264_open(
+                cfg.width as c_int,
+                cfg.height as c_int,
+                cfg.fps,
+                preset.as_ptr(),
+                cfg.threads as c_int,
+                cfg.crf,
+                cfg.max_kbps,
+                vbv_buf,
+                log_level,
+                use_mb_info,
+            )
+        };
+        if h.is_null() {
+            return Err(format!("x264_encoder_open failed (preset {})", cfg.preset));
         }
+        Ok(Encoder {
+            h,
+            fps: cfg.fps,
+            width: cfg.width,
+            height: cfg.height,
+        })
     }
 
     /// Reconfigure rate control on the fly (buffer of ~1.25 frames at `max_kbps`).
     pub fn set_rate(&mut self, crf: f32, max_kbps: u32) {
-        self.set_rate_buf(
-            crf,
-            max_kbps,
-            vbv_buffer_kbit(max_kbps, self.param.i_fps_num),
-        );
+        self.set_rate_buf(crf, max_kbps, vbv_buffer_kbit(max_kbps, self.fps));
     }
 
     /// Reconfigure rate control with an explicit VBV buffer (kbit).
     pub fn set_rate_buf(&mut self, crf: f32, max_kbps: u32, buf_kbit: u32) {
-        unsafe {
-            self.param.rc.f_rf_constant = crf;
-            if max_kbps > 0 {
-                self.param.rc.i_vbv_max_bitrate = max_kbps as i32;
-                self.param.rc.i_vbv_buffer_size = buf_kbit.max(1) as i32;
-            }
-            ffi::x264_encoder_reconfig(self.h, &mut self.param);
-        }
+        unsafe { voxl_x264_set_rate_buf(self.h, crf, max_kbps, buf_kbit.max(1)) };
     }
 
     /// Encode one picture. `force_idr` requests a keyframe, `qp` (if set) forces the frame QP.
     /// Appends Annex-B output to `out`.
-    /// `mb_info` (one byte per macroblock, X264_MBINFO_CONSTANT for unchanged ones) lets
-    /// x264 skip analysis of static areas; it is consumed before this returns.
     pub fn encode(
         &mut self,
         p: &Planes,
@@ -161,59 +142,54 @@ impl Encoder {
         out: &mut Vec<u8>,
     ) -> Result<Encoded, String> {
         unsafe {
-            self.pic.img.plane[0] = p.y.as_ptr() as *mut u8;
-            self.pic.img.plane[1] = p.u.as_ptr() as *mut u8;
-            self.pic.img.plane[2] = p.v.as_ptr() as *mut u8;
-            self.pic.img.i_stride[0] = p.stride_y as i32;
-            self.pic.img.i_stride[1] = p.stride_uv as i32;
-            self.pic.img.i_stride[2] = p.stride_uv as i32;
-            self.pic.i_type = if force_idr {
-                ffi::X264_TYPE_IDR as i32
-            } else {
-                ffi::X264_TYPE_AUTO as i32
-            };
-            self.pic.i_qpplus1 = qp.map(|q| q + 1).unwrap_or(0);
-            self.pic.prop.mb_info = mb_info.map(|m| m.as_mut_ptr()).unwrap_or(ptr::null_mut());
-            self.pic.prop.mb_info_free = None;
-            // Strictly increasing pts even if the wall clock stalls.
-            self.pts = ts_ms.max(self.pts + 1);
-            self.pic.i_pts = self.pts;
-            let mut nals: *mut ffi::x264_nal_t = ptr::null_mut();
-            let mut n: i32 = 0;
-            let mut pic_out: ffi::x264_picture_t = std::mem::zeroed();
-            let size =
-                ffi::x264_encoder_encode(self.h, &mut nals, &mut n, &mut self.pic, &mut pic_out);
+            let mut payload: *const u8 = ptr::null();
+            let mut keyframe: c_int = 0;
+            let mut qpplus1_out: c_int = 0;
+            let mut crf_avg: f64 = 0.0;
+            let mut delayed: c_int = 0;
+            let mut pts_out: i64 = 0;
+            let size = voxl_x264_encode(
+                self.h,
+                p.y.as_ptr(),
+                p.u.as_ptr(),
+                p.v.as_ptr(),
+                p.stride_y as c_int,
+                p.stride_uv as c_int,
+                ts_ms,
+                c_int::from(force_idr),
+                qp.map(|q| q + 1).unwrap_or(0) as c_int,
+                mb_info.map(|m| m.as_mut_ptr()).unwrap_or(ptr::null_mut()),
+                &mut payload,
+                &mut keyframe,
+                &mut qpplus1_out,
+                &mut crf_avg,
+                &mut delayed,
+                &mut pts_out,
+            );
             if size < 0 {
                 return Err("x264_encoder_encode failed".into());
             }
-            if size > 0 && !nals.is_null() {
-                // NAL payloads are contiguous in memory.
-                let first = &*nals;
-                out.extend_from_slice(std::slice::from_raw_parts(first.p_payload, size as usize));
+            if size > 0 && !payload.is_null() {
+                out.extend_from_slice(std::slice::from_raw_parts(payload, size as usize));
             }
             if std::env::var("VOXL_DEBUG_MARKER").is_ok() {
                 log::info!(
-                    "x264 out {} bytes, delayed {}, pts in {} out {}",
+                    "x264 out {} bytes, delayed {}, pts out {}",
                     size,
-                    ffi::x264_encoder_delayed_frames(self.h),
-                    self.pts,
-                    pic_out.i_pts
+                    delayed,
+                    pts_out
                 );
             }
             Ok(Encoded {
-                keyframe: pic_out.b_keyframe != 0,
-                // Undocumented as an output, but x264 has filled it in for years and
-                // FFmpeg's libx264 wrapper reads it the same way.
-                qp: (pic_out.i_qpplus1 > 0).then(|| (pic_out.i_qpplus1 - 1) as f32),
-                crf_avg: pic_out.prop.f_crf_avg as f32,
+                keyframe: keyframe != 0,
+                qp: (qpplus1_out > 0).then(|| (qpplus1_out - 1) as f32),
+                crf_avg: crf_avg as f32,
             })
         }
     }
 }
 
-/// A VBV buffer of 1.25 frames at `max_kbps`, rounded up: x264 treats a buffer under
-/// 1.1 frames as a single-frame VBV, which may lower rows of a frame below its starting
-/// QP (video.rs's MotionQuality relies on it not doing that).
+/// A VBV buffer of 1.25 frames at `max_kbps`, rounded up.
 fn vbv_buffer_kbit(max_kbps: u32, fps: u32) -> u32 {
     (max_kbps * 5).div_ceil(4 * fps.max(1))
 }
@@ -221,17 +197,13 @@ fn vbv_buffer_kbit(max_kbps: u32, fps: u32) -> u32 {
 /// What x264 made of one picture.
 pub struct Encoded {
     pub keyframe: bool,
-    /// The QP x264 started the frame at, rounded (None if x264 didn't say). VBV may
-    /// have raised rows of the frame above it; x264 doesn't report the average.
     pub qp: Option<f32>,
-    /// x264's "average effective CRF": the CRF the frame was encoded with plus what VBV
-    /// added to its average QP, before the frame and within it.
     pub crf_avg: f32,
 }
 
 impl Drop for Encoder {
     fn drop(&mut self) {
-        unsafe { ffi::x264_encoder_close(self.h) }
+        unsafe { voxl_x264_close(self.h) }
     }
 }
 

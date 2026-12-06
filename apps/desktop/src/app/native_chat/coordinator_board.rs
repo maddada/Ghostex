@@ -638,6 +638,11 @@ pub(crate) struct CoordinatorBoardView {
     /// (dock_ask_modal.rs `closes_panel`): a drag that only ends on one selected text, and
     /// leaves the panel open.
     pub(super) dock_modal_press: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The Catch up ask last opened full size (inbox_catch_up.rs `sync_inbox_catch_up`), so each
+    /// ask opens once.
+    pub(super) catch_up_seq: Option<String>,
+    /// Catch up's end card has its close after `closeAfterMs` on the way.
+    pub(super) catch_up_closing: bool,
     /// Clears the panel when its window is closed from outside (the main window going away).
     pub(super) dock_modal_closed: Option<gpui::Subscription>,
     /// When each page row last asked its gxserver for its counts (work_cards.rs

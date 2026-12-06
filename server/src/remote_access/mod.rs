@@ -11,6 +11,7 @@ mod macos_administrator;
 pub mod pair_device;
 pub mod paired_devices;
 pub mod pairing_code;
+pub mod phone_apps;
 pub mod probe_cache;
 pub mod repository;
 pub mod server_link_back;

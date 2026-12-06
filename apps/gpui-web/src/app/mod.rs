@@ -67,6 +67,8 @@ mod quick_access_modal_lifecycle;
 /// Read aloud's speaker: the page's `speechSynthesis` (the desktop's `app/read_aloud/` twin).
 pub(crate) mod read_aloud;
 pub(crate) mod remote_conn;
+/// A stand-in: the page draws no Remote screen entries (the desktop's `remote_screen_state.rs`).
+pub(crate) mod remote_screen_state;
 mod rename_session_modal_lifecycle;
 mod rename_worktree_modal_lifecycle;
 pub(crate) mod render;

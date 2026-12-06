@@ -98,6 +98,16 @@ impl GhostexGpuiApp {
             remote_custom_tags,
             open_targets,
             extensions,
+            remote_screens: self
+                .remote_screen_open_machines()
+                .into_iter()
+                .map(
+                    |(machine_id, name)| ghostex_gx_core::QuickAccessRemoteScreen {
+                        machine_id,
+                        name,
+                    },
+                )
+                .collect(),
             platform: if cfg!(target_os = "macos") {
                 HotkeyPlatformWire::Mac
             } else if cfg!(target_os = "windows") {

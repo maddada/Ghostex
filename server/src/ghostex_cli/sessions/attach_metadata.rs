@@ -238,13 +238,7 @@ pub fn resolve_gxserver_inventory_session(
         .get("sessions")
         .and_then(Value::as_array)
         .unwrap_or(&empty);
-    let matches: Vec<&Value> = sessions
-        .iter()
-        .filter(|session| {
-            session.get("sessionId").and_then(Value::as_str) == Some(selector)
-                || session.get("globalRef").and_then(Value::as_str) == Some(selector)
-        })
-        .collect();
+    let matches = exact_inventory_matches(selector, sessions, flags);
     if matches.len() == 1 {
         return Ok(Some(matches[0].clone()));
     }
@@ -264,7 +258,7 @@ pub fn resolve_gxserver_inventory_session(
     // a selector only a closed session matches still reads that one.
     let open: Vec<Value> = sessions
         .iter()
-        .filter(|session| !is_stopped_inventory_session(session))
+        .filter(|session| !super::selector::is_stopped_session(session))
         .cloned()
         .collect();
     for pool in [open.as_slice(), sessions.as_slice()] {
@@ -315,13 +309,7 @@ pub fn resolve_gxserver_inventory_session(
 /// pick what they pick over the whole list; the title rules, which come last, need the whole list.
 fn resolve_from_id_candidates(selector: &str, list_flags: &Flags, flags: &Flags) -> Option<Value> {
     let candidates = super::selector::id_selector_candidates(selector, list_flags)?;
-    let exact: Vec<&Value> = candidates
-        .iter()
-        .filter(|session| {
-            session.get("sessionId").and_then(Value::as_str) == Some(selector)
-                || session.get("globalRef").and_then(Value::as_str) == Some(selector)
-        })
-        .collect();
+    let exact = exact_inventory_matches(selector, &candidates, flags);
     match exact.len() {
         1 => return Some(exact[0].clone()),
         0 => {}
@@ -329,15 +317,25 @@ fn resolve_from_id_candidates(selector: &str, list_flags: &Flags, flags: &Flags)
     }
     let open: Vec<Value> = candidates
         .iter()
-        .filter(|session| !is_stopped_inventory_session(session))
+        .filter(|session| !super::selector::is_stopped_session(session))
         .cloned()
         .collect();
     let matches = super::selector::id_rule_matches_in(selector, &open, flags)?;
     (matches.len() == 1).then(|| matches[0].clone())
 }
 
-fn is_stopped_inventory_session(session: &Value) -> bool {
-    ["status", "lifecycleState"]
-        .iter()
-        .any(|key| session.get(*key).and_then(Value::as_str) == Some("stopped"))
+fn exact_inventory_matches<'a>(
+    selector: &str,
+    sessions: &'a [Value],
+    flags: &Flags,
+) -> Vec<&'a Value> {
+    let scoped = super::selector::project_scoped_sessions(sessions, flags);
+    let matches: Vec<&Value> = scoped
+        .into_iter()
+        .filter(|session| {
+            session.get("sessionId").and_then(Value::as_str) == Some(selector)
+                || session.get("globalRef").and_then(Value::as_str) == Some(selector)
+        })
+        .collect();
+    super::selector::narrow_short_ref_matches(matches, flags)
 }

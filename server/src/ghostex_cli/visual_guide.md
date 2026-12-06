@@ -356,6 +356,47 @@ mentions `ghostex-answer:`; older versions show plain links.
 
 ## Live pages: HTML published with `ghostex show`
 
+### Build the page from a spec (options and reports)
+
+For options compared side by side and for reports, don't write the HTML:
+give Ghostex a short JSON spec and let it build the page. It writes the cards
+with their Pick buttons, the Recommended ribbon, each question right under
+its cards with a matching choice per card, and the column, so none of it can
+come out wrong.
+
+```bash
+ghostex visual build --example > page.json   # a spec to start from
+ghostex visual build page.json               # writes page.html next to it
+ghostex visual check page.html
+ghostex show page.html
+```
+
+The spec: `title` (the page's name, see Title below), `area` (the eyebrow),
+`summary` (the lede), `facts` (small chips), `submit` (the send button's
+label) and `sections`, in reading order. Each section can have a `heading`,
+`text` (a string, or a list of paragraphs), a `picture` with a `caption`,
+`bullets` and `cards` (`label`, `title`, `text`; a report's status cards).
+A section that asks something adds `question` (its text; `tag`, `name`,
+`note` and `multiple` are optional) and either:
+
+- `options`: two to four options, each with `title`, a `picture` (an image
+  path, relative to the spec or absolute) or `html` (a small mockup of your
+  own), `summary` (one line on how it works), `pros` and `cons` (a string or
+  a list), `stats` (`[["Work", "S"], ["Old phones", "Safe"]]`, in order),
+  `recommended: true` on the one you recommend, and an optional `value`
+  (the answer you get back; the title's words by default) and `choice` (the
+  short line under the choice). Each option gets its own card and its own
+  picture: never draw two options in one picture.
+- `choices`: the same fields without pictures, for a plain choice.
+- `"type": "text"` for a text box.
+
+A page with no question is a report (`<gx-page>`, Mark as read). Letters
+(A., B., C.) are added for you. Write the HTML yourself only for what the
+spec can't hold (an interactive tool, a full-window mockup), from the
+skeleton below.
+
+### Writing the HTML yourself
+
 For a mockup or a small interactive tool, write **one self-contained HTML file**
 from this skeleton, and keep its `<meta name="ghostex-page" content="v2">`:
 
@@ -390,9 +431,11 @@ from this skeleton, and keep its `<meta name="ghostex-page" content="v2">`:
 </html>
 ```
 
-The marker tells Ghostex the page was written for this layout. Without it the
-reader sees a notice that an older version of this skill made the page, and
-`ghostex show` says so when you publish.
+The marker tells Ghostex the page was written for this layout. A page laid
+out with `<gx-page>` or `<gx-questions>` counts as this layout even without
+it; any other page without it shows the reader a notice that an older
+version of this guide made the page, and `ghostex show` says so when you
+publish.
 
 ### Title
 
@@ -402,7 +445,8 @@ scope toggle" or "Cloud sessions: where the terminal switch goes". Ghostex
 uses it as the page's name everywhere: the card in the chat and the list of
 open questions and pages under the chat's "?" pill. Never a generic title
 ("Questions", "Mockups", "Report", "Options", "Page"), which can't be told
-apart from the others in that list. Repeat it in the `<h1>` (the eyebrow can
+apart from the others in that list (`ghostex show` and `ghostex visual check`
+refuse generic titles). Repeat it in the `<h1>` (the eyebrow can
 carry the area, as in the skeleton). `ghostex show --title "…"` overrides
 `<title>` and follows the same rule.
 
@@ -469,16 +513,22 @@ ghostex visual check page.html   # 360, 600, 900 and 1280px, then 360 and 900px 
 It saves a screenshot of each size and lists, by CSS selector, every box
 whose content overflows it or is cut off, content a sideways scroller can't
 reach, and text drawn over other text; it ends with an error while any are
-left. Look at the screenshots and fix everything it lists, including a "Pick
-buttons" warning that a question sits under mockups with no Pick button tied
-(see Live pages with questions). It also fails, under "Nothing to pick", on a
+left. Look at the screenshots and fix everything it lists. It also fails,
+under "Pick buttons", on a question that sits under mockups with no Pick
+button tied, and on lettered choices ("A. …", "B. …") asked under one
+combined picture: give each option its own card (see Live pages with
+questions), or build the page from a spec. It also fails, under "Nothing to pick", on a
 question with no `<gx-choice>` of its own, a card tied to a question or choice
 that does not exist, and an option card (one marked Recommended, or one in a
 `.gx-options` row of lettered or Recommended options) with no Pick button; each
-line says the markup that fixes it. `ghostex show` runs the narrow sizes
-again after publishing and lists anything left: fix it, run `ghostex show`
-again and reply with the new block. If `visual check` can't read an `.html`
-file, this Ghostex is older than the check: skip it.
+line says the markup that fixes it. `ghostex show` repairs safe mechanical slips
+first, then runs the same full six-size check (plus generic-title and
+question-placement checks) before publishing, for both local files and
+`--computer` remote pages, and refuses before printing a chat card while
+overflow, overlap, unpickable cards or repeated lists remain. `--no-check` is
+refused; for a rare emergency pass `--allow-broken --reason "<why>"`. If
+`visual check` can't read an `.html` file, this Ghostex is older than the check:
+skip it.
 
 ### No page chrome of your own
 
@@ -487,8 +537,9 @@ Ghostex injects the page's look, so a page that styles itself fights it:
 - No colours, backgrounds or fonts on `html`, `body` or `:root`, no
   `color-scheme`, no padding or margins on `body`, and no container or
   `max-width` wrapper of your own.
-- No Dark / Light switch: Ghostex adds one beside the title. A page follows
-  Ghostex's theme, and the reader flips the whole page with the switch.
+- No Dark / Light switch: Ghostex gives the reader one (in the page window's
+  ⋯ menu, or beside the title in a browser). A page follows Ghostex's theme,
+  and the reader flips the whole page with it.
 - No toolbars, buttons, tabs, callouts or cards of your own: use these.
   - `<span class="gx-eyebrow">`, `<h1>`, `<p class="gx-lede">` in the
     `<header>`; `<h2>` for sections, `<h3>` for parts.
@@ -659,7 +710,9 @@ works.
 
    If it says the page has no `ghostex-page` marker, you wrote it from an
    older copy of this skill: load the skill again and use the skeleton above.
-4. Paste the ```visual block it prints into your reply exactly as printed.
+4. Paste the ```visual block it prints into your reply exactly as printed
+   (`ghostex show` prints only that 3-line block on stdout and writes notes and
+   warnings to stderr, so never pipe it through `tail` or `grep`).
    The chat shows it as a card for your page. Clicking the card opens the page
    where the reader chose under Settings > Chat > Open Live pages in: a
    floating window over the chat (the default), the Files view or their
@@ -799,8 +852,8 @@ and `data-choice` (first bullet below), which gives it a Pick button:
     it: a heading that matches nothing, or two choices, or the same choice as
     another heading, gets no button, because a wrong Pick is worse than none.
   - When a question sits under mockups and no Pick could be tied,
-    `ghostex visual check` and `ghostex show` say so, naming the question
-    (a warning; the page still works). Add the attributes and check again.
+    `ghostex visual check` fails and `ghostex show` says so, naming the
+    question. Add the attributes and check again.
 - **A list you ask about carries its picks on its rows** (see "Lists you
   ask about" below): never list the items above a question and then again
   as its choices.
@@ -817,7 +870,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   `.gx-options` row (inside `<gx-wide>`), so they stack on a phone; see
   Make it look good. Draw each variant once, in the
   page's theme; the reader checks the other theme with the switch. Never
-  collect all the mockups first and all the questions at the end.
+  collect all the mockups first and all the questions at the end (or all the
+  questions at the top): `ghostex visual check` and `ghostex show` refuse pages
+  that group all visuals together away from their questions.
 - `<gx-question>`: `title`; `tag`, an optional short label such as an issue
   id; `name`, the answer's key (the title when there is none); `multiple`
   for several picks; `type="text"` for a text box instead of choices;

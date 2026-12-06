@@ -49,7 +49,7 @@ use super::{
         cover_of, page_for_cover_link, page_for_linked_file, page_show_published, LinkedSession,
     },
     prepare::anchor_hrefs,
-    serve::{PAGE_SCRIPT_QUERY, READ_ONLY_QUERY, VISUAL_PAGE_ROUTE_PREFIX},
+    serve::{PAGE_SCRIPT_QUERY, READ_ONLY_QUERY, THEME_MENU_QUERY, VISUAL_PAGE_ROUTE_PREFIX},
     store::{is_page_id, page_source_path, read_page},
 };
 
@@ -81,7 +81,9 @@ pub(crate) async fn follow(
     };
     let flags: Vec<&str> = query
         .split('&')
-        .filter(|pair| *pair == PAGE_SCRIPT_QUERY || *pair == READ_ONLY_QUERY)
+        .filter(|pair| {
+            *pair == PAGE_SCRIPT_QUERY || *pair == READ_ONLY_QUERY || *pair == THEME_MENU_QUERY
+        })
         .collect();
     let linked = tokio::task::spawn_blocking(move || {
         let (linked, made_for) = linked_page(&gxserver_state_dir, &id, &href)?;

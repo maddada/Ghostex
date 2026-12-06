@@ -156,6 +156,21 @@ pub(crate) fn publish_page(
                 let _ = crate::session_needs_you::hold_tags(&db, key, highest);
             }
         }
+        // Q673: trigger an early background refresh just past idle grace so an idle or hook-free
+        // publisher surfaces into Needs you in ~2s instead of waiting for the 10-second sweep.
+        let refresh_state = Arc::clone(state);
+        let (project_id, session_id) = key.clone();
+        std::thread::spawn(move || {
+            let delay = (crate::session_chat_open_questions::UNPASTED_IDLE_GRACE_MS.max(0) as u64)
+                .saturating_add(150);
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            crate::session_chat_open_questions::refresh(
+                &refresh_state,
+                &project_id,
+                &session_id,
+                None,
+            );
+        });
     }
     // A page the user was waiting for leaves their Being built list now that it is shown
     // (coordinators/coming_pages.rs).
@@ -165,6 +180,37 @@ pub(crate) fn publish_page(
         }
     }
     Ok(id)
+}
+
+/// Canonical ```visual block for a published page summary, matching `ghostex show` output (Q674).
+pub(crate) fn visual_block_for_published_page(port: u16, summary: &PublishedPageSummary) -> String {
+    let url = format!(
+        "http://127.0.0.1:{port}{VISUAL_PAGE_ROUTE_PREFIX}{}",
+        summary.id
+    );
+    let mut page = json!({
+        "title": summary.title,
+        "url": url,
+        "open": "popup",
+    });
+    if let Some(source_path) = summary.source_path.as_deref() {
+        let path = std::path::Path::new(source_path);
+        if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
+            page["file"] = json!(file_name);
+        }
+        let hash = source_path
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        page["source"] = json!(format!("{hash:016x}"));
+    }
+    if !summary.tags.is_empty() {
+        page["questions"] = json!(summary.tags);
+    } else if summary.awaits_seen {
+        page["awaitsSeen"] = json!(true);
+    }
+    format!("```visual\n{}\n```", json!({ "page": page }))
 }
 
 /// Metadata read back from `<id>.json` and `<id>.html` for a page published via `ghostex show`.
