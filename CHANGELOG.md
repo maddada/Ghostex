@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Remote screen works on Linux Wayland (host and viewer):** computers running Hyprland, Sway, GNOME, KDE Plasma or X11 can now share their screen (with saved desktop-portal permissions on GNOME and KDE so the system prompt asks only once) and open another computer's screen in a native window on Linux (still behind the `remoteScreenEnabled` test switch).
 - **CLI `--no-open` and `--no-wait` flags work again:** `ghostex` flag lookups now match both kebab-case and camelCase keys, fixing `--no-open` in `ghostex connectors` and `--no-wait` in RPC approval calls and `ghostex agent-cli`.
 - **The model pill keeps its model when you open a chat again:** going back to a chat, most often one on another computer, no longer shows just "Model" in the chat box until the chat finishes loading, and asks again until it knows the model. On the computer, the web and the phone. A chat on another computer also notices within about 45 seconds when the link to it has gone silent and reconnects, instead of showing "Idle" while the agent works.
 - **Short session refs prefer open sessions in the current project:** passing a short session ref (like `G…`) to `ghostex` commands such as `read-session-chat` now picks an open session over a stopped one in another project and prefers the current project first instead of failing with a multiple-match error, and `--request-id` help notes the 24-hour memory window ([#985](https://github.com/maddada/Ghostex/issues/985)).

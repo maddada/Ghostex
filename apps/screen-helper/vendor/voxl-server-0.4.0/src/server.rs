@@ -214,9 +214,9 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
     let (tx, mut rx) = mpsc::unbounded_channel::<Out>();
     let client = {
         // New connections must not receive the old geometry during a display change.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let input = s.hub.input.lock();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if input.is_none() && s.hub.input_floor.load(Ordering::Relaxed) != 0 {
             return;
         }
@@ -306,11 +306,11 @@ fn num<T: std::str::FromStr>(it: &mut std::str::Split<'_, char>) -> Option<T> {
 
 fn send_input(hub: &Hub, client: &Client, event: InputEvent) {
     let input = hub.input.lock();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if client.id < hub.input_floor.load(Ordering::Relaxed) {
         return;
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = client;
     if let Some(tx) = input.as_ref() {
         let _ = tx.send(event);
@@ -333,10 +333,14 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
     let input = |ev| send_input(&s.hub, c, ev);
     let mut it = rest.split(',');
     match cmd {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         "ds" => {
             if let Ok(id) = rest.parse() {
-                match crate::mac::request_display(&s.hub, id, c.id) {
+                #[cfg(target_os = "macos")]
+                let res = crate::mac::request_display(&s.hub, id, c.id);
+                #[cfg(target_os = "linux")]
+                let res = crate::linux::request_display(&s.hub, id, c.id);
+                match res {
                     Ok(true) => {}
                     result => {
                         if let Err(e) = result {
@@ -413,9 +417,9 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
         // sz,w,h: the desktop size this client's window wants (dynamic resolution).
         // The latest request wins; the video thread clamps it and applies it.
         "sz" if s.resize => {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             let input = s.hub.input.lock();
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if input.is_none() || c.id < s.hub.input_floor.load(Ordering::Relaxed) {
                 return;
             }
