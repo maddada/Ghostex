@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A shorter project menu on the phone:** the big New Terminal button at the top of a project's menu is gone, since the project's own terminal button next to the agent picker does the same. The menu starts straight at its rows, and a project's pinned Actions open from an Actions… row.
 - **No demo offer once you have a computer:** on the phone, Devices no longer shows Try demo experience under Add a computer once you have added a computer, connected right now or not. A phone with no computer still offers it.
 - **The phone's bottom bar floats over your theme:** on the Sessions screen the bar with Voice, Search, Web, Usage and Devices is now a rounded bar floating just above the gesture handle or home indicator, showing your theme's artwork softly blurred (or the theme's own colour without artwork) instead of a black strip, and the artwork runs on to the bottom edge with no strip of it under the bar. Computers now reads Devices so every label fits, also with large text.
 - **The security log folds open instead of being a switch:** Settings > Security's Log is one "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log. A changed log's warning shows even while it is folded, and a security row in the bell opens the log unfolded.
