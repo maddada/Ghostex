@@ -107,7 +107,10 @@ impl PermissionLevel {
         };
         put(PERMISSION_LEVEL_SETTING, Value::from(self.as_str()));
         if skip {
-            put(PERMISSION_LEVEL_CONFIRMED_SETTING, Value::from(confirmed_at));
+            put(
+                PERMISSION_LEVEL_CONFIRMED_SETTING,
+                Value::from(confirmed_at),
+            );
         }
         put(ACCEPT_ALL_SETTING, Value::Bool(skip));
         put(NEVER_STOP_SETTING, Value::Bool(skip));
@@ -274,7 +277,10 @@ pub fn preset_matching(settings: &Map<String, Value>) -> Option<PermissionLevel>
         TRUST_PROJECT_FOLDERS_SETTING => {
             crate::folder_trust::trust_project_folders_on(settings) == (want == &Value::Bool(true))
         }
-        _ => settings.get(key).and_then(Value::as_bool).unwrap_or(false) == (want == &Value::Bool(true)),
+        _ => {
+            settings.get(key).and_then(Value::as_bool).unwrap_or(false)
+                == (want == &Value::Bool(true))
+        }
     });
     matches.then_some(level)
 }
@@ -297,8 +303,8 @@ pub fn api_write_raises_level(key: &str, value: &Value, settings: &Map<String, V
                 let Some(level) = level.as_str().and_then(PermissionLevel::parse) else {
                     return true;
                 };
-                let now = project_override(settings, project)
-                    .unwrap_or_else(|| computer_level(settings));
+                let now =
+                    project_override(settings, project).unwrap_or_else(|| computer_level(settings));
                 level > now
             })
         }

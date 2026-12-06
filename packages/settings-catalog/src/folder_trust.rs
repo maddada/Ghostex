@@ -1,13 +1,13 @@
 //! Trust project folders automatically: whether Ghostex marks a session's folder trusted for its
 //! agent before it starts, and who may turn that on.
 //!
-//! CDXC:AgentProviders 2026-11-14 DECISION:
-//! User: "can we make it so we show the interface to trust a folder when the agent shows it to us? should be easy to trust folders too. we can have toggle in settings to auto trust folders (can't be enabled without confirmation with pin/fingerprint etc on the machine i'm on when i change that setting (like we did for the collab feature for ex))". So the switch is off by default, for existing installs too: it counts as on only while `trustProjectFoldersConfirmedAt` is set beside it, and only the Settings window of the desktop app on that computer sets it, after the system's own prompt there (Touch ID or the password, Windows Hello or the Windows password, polkit). A saved `true` without it (the old default, a sync, a hand edit) is off. Every write through gxserver's API (the CLI, the phone, another computer, an agent) may turn it off but never on. Supersedes the 2026-10-17 decision that trusted every project folder by default.
-//! SEE-ALSO: server/src/agent_folder_trust/launch.rs (what "on" does), server/src/settings_agent_writable.rs (the API refusal), apps/desktop/src/app/window/settings_modal/tabs/agents/folder_trust_switch.rs (the switch and its prompt).
+//! CDXC:Permissions 2026-12-06 DECISION:
+//! User: "for all stuff like trusting a folder, allow copying a file, switching from plan mode to edit mode, etc we just approve those automatically". The switch is part of the permission level (permission_level.rs): on with Ask for risky things and Skip permissions, off with Ask for everything, and shown as Trust project and worktree folders under Settings > Permissions > Everyday auto-approvals. Picking a level or flipping the switch in the desktop app's own Settings or onboarding sets it with `trustProjectFoldersConfirmedAt`, without the system's prompt; only Skip permissions asks for that. It still counts as on only while the confirmed time is set beside it, and gxserver's API (the CLI, the phone, another computer, an agent) may turn it off but never on. Supersedes the 2026-11-14 decision that turning it on needed Touch ID, Windows Hello or the password.
+//! SEE-ALSO: server/src/agent_folder_trust/launch.rs (what "on" does), server/src/settings_agent_writable.rs (the API refusal), apps/desktop/src/app/window/settings_modal/tabs/permissions.rs (the switch).
 
 use serde_json::{Map, Value};
 
-/// The Settings > Agents switch.
+/// The Settings > Permissions switch.
 pub const TRUST_PROJECT_FOLDERS_SETTING: &str = "trustProjectFoldersAutomatically";
 /// When the switch was last turned on after the system's prompt on this computer (an RFC 3339
 /// time); empty or missing means it was never confirmed here.

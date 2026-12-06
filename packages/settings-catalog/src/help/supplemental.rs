@@ -57,7 +57,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "config",
         section_title: "Config",
         title: "Agent approvals: Full permissions",
-        subtitle: "Start supported agents in Full permissions by default. The agent won't ask for permission before edits or commands. At your own risk. Off keeps each agent CLI default approval mode. Projects can override it. Only your own devices can turn this on; agents can only turn it off.",
+        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
         options: &[],
         user_only: false,
     },

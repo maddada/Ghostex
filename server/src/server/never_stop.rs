@@ -62,15 +62,17 @@ fn act_on(host: &Value, settings: &Map<String, Value>, folder: &str) -> Option<A
     if tool.eq_ignore_ascii_case("ExitPlanMode") || tool.eq_ignore_ascii_case("exit_plan_mode") {
         return permission_level::plan_exit_on(settings).then_some(Act::Allow(tool_use_id));
     }
-    if crate::acp::is_claude_flagged_removal(reason) {
-        return None;
-    }
     let command = request
         .get("summary")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let deletes = crate::acp::delete_check::is_delete_check_card(reason)
-        || crate::acp::delete_check::is_delete_command(command);
+    // A card held for the delete check (a removal Claude flagged included) goes to the
+    // supervisor; any other removal Claude flagged stays with the user.
+    let held_for_check = crate::acp::delete_check::is_delete_check_card(reason);
+    if !held_for_check && crate::acp::is_claude_flagged_removal(reason) {
+        return None;
+    }
+    let deletes = held_for_check || crate::acp::delete_check::is_delete_command(command);
     if deletes && permission_level::delete_check_on(settings) {
         if crate::acp::delete_check::wipes_whole_folder(command, std::path::Path::new(folder)) {
             return Some(Act::RefuseWipe(tool_use_id));
@@ -156,7 +158,8 @@ pub(crate) fn card_stored(state: &AppState, project_id: &str, session_id: &str) 
             Err("The chat's request changed before it was answered.".to_string())
         };
         if let (Ok(()), Some(message)) = (&result, told) {
-            result = super::autopilot_runtime::send_after_prompt_closes(&state, &key, message).await;
+            result =
+                super::autopilot_runtime::send_after_prompt_closes(&state, &key, message).await;
         }
         crate::audit::record(
             crate::audit::Action::new(

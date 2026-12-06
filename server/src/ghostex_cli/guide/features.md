@@ -2786,8 +2786,8 @@ or Shift+Tab in the terminal) stays on. When Claude proposes a plan, the plan st
 chat as a one-line Plan card: click it to read the whole plan, or use its Copy
 and Save to Markdown buttons to keep it. While Claude waits for your answer, the
 Ready to code? card below it shows only the choices. In Terminal-based sessions, Claude can
-only use Full permissions when it was started with it allowed (Settings > Agents >
-Agent approvals > Full permissions does that for new chats). For a chat started
+only use Full permissions when it was started with it allowed (Skip permissions in
+Settings > Permissions does that for new chats). For a chat started
 without it, the Mode menu greys Full permissions out and shows a Restart in Full
 permissions when idle switch under it: turn it on and Ghostex restarts Claude in
 Full permissions as soon as it has finished what it is doing (at once if it is
@@ -2814,8 +2814,9 @@ unsafe ones come to you), Full permissions (the agent won't ask for permission
 before edits or commands, at your own risk) or Read Only. The check follows the
 mode Codex is in, also when you change it with `/permissions` in the terminal,
 and a pick applies to the running session as soon as Codex finishes what it is
-doing (at once if it is idle). A session started with Agent approvals set to
-Full permissions starts in Full permissions. Plan mode stays in the options menu.
+doing (at once if it is idle). A session started while the permission level is
+Skip permissions starts in Full permissions, and one at Ask for risky things in
+Approve for me. Plan mode stays in the options menu.
 From the CLI:
 `ghostex select-session-chat-model <session> --permissions ask-for-approval|approve-for-me|full-access|read-only --defer`.
 `/resume` works from the chat. In Claude Code and Codex chats it opens a Resume a
@@ -2991,7 +2992,7 @@ menu lists your Copilot skills and Copilot's own commands; skills run as
 `/skill-name`. Sleeping and waking a Copilot session, Full Reload and Fork
 keep the same conversation.
 Grok Build chats show the same cards. When Grok asks for permission (any mode
-but Full permissions, which Grok starts in while Agent approvals is set to Full
+but Full permissions, which Grok starts in while the permission level is Skip
 permissions), the request appears as a card naming the
 command, with Grok's own choices: Yes, proceed (Cmd+Enter), always approve, No
 (Esc) and never allow. Its questions appear as a question card: pick one or more
@@ -3563,17 +3564,17 @@ folder the way it does when you answer in its own prompt, which Terminal view
 still shows as it is. Older Claude Code builds' "Do you trust the files in this
 folder?" screen has no safe automatic answer, so that card asks you to answer in
 the terminal.
-**Trust project folders automatically** in Settings > Agents > Defaults
-(`trustProjectFoldersAutomatically`) is off by default. Turned on, Ghostex marks
+**Trust project and worktree folders** in Settings > Permissions > Everyday
+auto-approvals (`trustProjectFoldersAutomatically`) is on with the Ask for risky
+things and Skip permissions levels and off with Ask for everything. Turned on, Ghostex marks
 each project and worktree folder trusted the way the agent would if you answered
 yes before it starts an agent there, and answers the question for you when a
 session runs in a project you added, a folder inside it or a worktree Ghostex
 made for it, so sessions never stop at it. Only the folder the session runs in
 is trusted, never your home folder or a folder above it, and the agent's own
-approvals of commands and edits still ask you. Turning it on asks for Touch ID
-or your Mac password (Windows Hello or your Windows password, or your system
-password on Linux) on that computer, in its own Settings window; the phone,
-another computer, the `ghostex` CLI and agents can turn it off but not on.
+approvals of commands and edits still ask you. Only the setup flow or Settings
+on that computer turn it on; the phone, another computer, the `ghostex` CLI and
+agents can turn it off but not on.
 Folders remembered earlier with Trust and Remember are still answered for you,
 whichever agent asks; they are kept per computer in `workspace-trust.json`
 inside Ghostex's gxserver state folder, and deleting a folder's entry there
@@ -4939,11 +4940,13 @@ A running Terminal-based chat that switches to Native keeps the mode it was in: 
 Code's Auto, Accept edits or Bypass permissions, or Codex's Approve for me or Full
 permissions, become the Native chat's Auto, Auto-edits or Full permissions. A chat in
 Manual or Plan starts in its usual Native mode.
-A Native chat with no mode picked in its Mode menu follows Settings > Agents: Agent
-approvals, the agent's Permission mode, and a bypass flag in the agent's command
+A Native chat with no mode picked in its Mode menu follows the permission level
+(Settings > Permissions, or its project's own level): Ask for everything is Ask, Ask
+for risky things is Auto, Skip permissions is Full permissions. The agent's
+Permission mode in Settings > Agents and a bypass flag in the agent's command
 (Claude's `--dangerously-skip-permissions`, Codex's
-`--dangerously-bypass-approvals-and-sandbox`) count as Full permissions, as in
-Terminal-based mode. 12.0 saved Ask on every Native chat by itself; the first start of
+`--dangerously-bypass-approvals-and-sandbox`, which count as Full permissions) win
+over it, as in Terminal-based mode. 12.0 saved Ask on every Native chat by itself; the first start of
 12.1.1 drops that saved Ask so those chats follow settings again (an Ask picked in the
 Mode menu from 12.1.1 on is kept).
 A Native Claude Code chat shows a card for what Claude Code itself flags and sends to
@@ -4964,21 +4967,20 @@ command that one of your Claude ask rules matches is asked, also when the rule m
 only one part of a longer command (such as `cd app && git push`), and the card names the
 rule and the part. A part Ghostex can't read (a program taken from a variable, `eval`, a
 script fed to a shell) is asked too, with the reason on the card; other longer commands
-run without a card. Autopilot answers these cards like any other, except one: a card
+run without a card. On Skip permissions with **Check delete commands with the
+supervisor** on, a removal Claude flags goes to the supervisor instead of being
+refused (a whole home, system or project folder stays refused). Autopilot answers these cards like any other, except one: a card
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
 with "This removal was flagged as dangerous.") is never approved by its rules; it waits
-for you, or goes to Autopilot's supervisor first (Settings > Autopilot, **Removals
-Claude flags as dangerous**).
-To have Native chats in Full permissions never stop for a card, turn on **Never stop for
-approvals** in Settings > Agents > Defaults (below Agent approvals), or on your phone's
-page for that computer. Every command and edit then runs right away, as in Terminal-based
-chats: your Claude ask rules, Claude's own safety checks and Codex's network asks no
-longer show a card. Removing a whole home, system or project folder is still refused,
-and the chat goes on without it. Questions, a plan's "Ready to code?", sign-in and
-folder trust still show. Use it at your own risk. Turning it on asks you to confirm, then
-for Touch ID, Windows Hello or your password on that computer (Face ID or your
-fingerprint on the phone); an agent or the CLI can only turn it off. Setting:
-`nativeNeverStopApprovals`.
+for you, or goes to Autopilot's supervisor first.
+Skip permissions (Settings > Permissions) also makes Native chats in Full permissions
+never stop for a card (**Never stop for approvals** on your phone's page for that
+computer is the same switch). Every command and edit then runs right away, as in
+Terminal-based chats: your Claude ask rules, Claude's own safety checks and Codex's
+network asks no longer show a card, and a plan's "Ready to code?" is approved. Delete
+commands go to the supervisor first (above), and removing a whole home, system or
+project folder is still refused, and the chat goes on without it. Questions and sign-in
+still show. Use it at your own risk. Setting: `nativeNeverStopApprovals`.
 Kiro CLI runs Native too (`kiro-cli acp`): the model picker shows Kiro's own models and
 efforts, its Agent button picks the Kiro agent the chat runs (Default, Spec, Plan and the
 ones in `~/.kiro/agents`), Full permissions turns on Kiro's autopilot, and a
@@ -5096,9 +5098,9 @@ Agents with that computer picked. From a terminal, `ghostex agent-hooks status`,
 `ghostex agent-hooks install <agent>` (or `--all`) and `ghostex agent-hooks
 uninstall <agent>` (or `--all`) do what the Session resume hooks card does; add
 `--computer <name>` to run them on a connected computer.
-Agent approvals (Keep default or Full permissions) is a
-per-machine default with per-agent (including Auto for Claude Code, Codex and
-Antigravity) and per-project overrides. Actions (Settings > Actions)
+The permission level (Settings > Permissions) is a
+per-machine default with per-agent (an agent's Permission mode, including Auto for
+Claude Code, Codex and Antigravity) and per-project overrides. Actions (Settings > Actions)
 are saved terminal commands or browser URLs shown on project headers and in
 the header’s Quick Actions button, which shows the name and icon of the Action
 you used last and runs it again on click (its caret opens the full list; it
@@ -6120,6 +6122,50 @@ start-thread --no-project` an agent or a coordinator's thread there, and
 `ghostex move-session-to-project <session> --to <project id, name or folder>`
 moves a chat out of No project.
 
+## Permissions (how agents ask before acting)
+
+Every agent on a computer asks before acting at one **permission level**, picked
+in the setup flow's Permissions step and changed anytime in **Settings >
+Permissions** (under Agents & accounts):
+
+- **Ask for everything**: agents ask before edits, commands and leaving plan mode.
+- **Ask for risky things** (the default for new users): agents edit, build and
+  test in the project and its project and worktree folders are trusted; risky
+  commands still ask. Claude starts in its auto mode, Codex in Approve for me,
+  Antigravity in its auto mode, and Native chats in Auto.
+- **Skip permissions**: agents do everything without asking (Claude with
+  `--dangerously-skip-permissions`, Codex with `--yolo`, Native chats in Full
+  permissions with no approval cards, a plan's "Ready to code?" approved).
+  Picking it shows a notice (back up your data, run agents in a sandbox or Cloud
+  Box for untrusted code) and asks for Touch ID, Windows Hello or your password
+  once. **Check delete commands with the supervisor** (on with it) hands every
+  delete command a Native chat runs (`rm`, `git clean`, `find -delete`, dropping
+  a database, a removal Claude flags) to Autopilot's supervisor model first, even
+  while Autopilot is off: it runs if the supervisor approves, otherwise it is
+  blocked and the agent is told to try another way; if the supervisor doesn't
+  answer in 10 minutes, the card waits for you. Removing your home, system or
+  project folder is always blocked. Terminal-based chats started with an
+  agent's own skip flag have no delete check.
+
+Pairing a phone or computer, Easy Connect, Collab shares and private secret
+cards always ask, whatever the level (Settings > Security). Under the level
+cards are **Delete commands** (the switch and the supervisor model, changed in
+Settings > Autopilot > Advanced), **Everyday auto-approvals** (Trust project and
+worktree folders, Switch from plan mode to edit mode, Open preview pages in the
+Browser, Let read-only helper threads leave plan mode) and two folds:
+**Overrides** gives a project its own level (its worktrees follow it; an agent's
+own Permission mode in Settings > Agents wins for that agent) and **Protected
+folders and extra guardrails** links to the folders agents can't read in your
+home folder and to Connectors, and holds Autopilot's hard-limit switches and
+GitHub commands. Changing one of these switches so it no longer matches the level
+shows **Custom** beside the heading. A computer updated from before levels gets
+the level its Agent approvals switch meant (Full permissions is Skip
+permissions, Keep default is Ask for everything) and keeps every other switch as
+it was. An agent, the CLI, a phone or another computer can lower the level but
+never raise it. Settings: `agentPermissionLevel`, `agentPermissionLevelProjects`,
+`agentCheckDeletesWithSupervisor`, `agentApprovePlanExit`,
+`trustProjectFoldersAutomatically`.
+
 ## Autopilot (keep sessions going while you are away)
 
 Autopilot keeps your agent sessions moving while you are away, until you turn it
@@ -6127,11 +6173,10 @@ off. Turn it on in **Settings > Autopilot** (on the phone too: Settings ›
 Autopilot, per computer), from the **Autopilot** pill in any coordinator's chat
 (above its chat box, beside Board), or with `ghostex autopilot on` in your own
 terminal outside Ghostex. Only you turn it on or put a project or a session in
-it; an agent that tries is refused, and can only turn it off or take one out. The top of
-the page picks how much it does: **Off**, **Careful** (answers questions after
-15 minutes and approves safe steps), **Full** (answers questions after 10
-minutes and approves anything that is not a hard limit), or **Custom** (your own
-mix of the rows below; changing a row makes it Custom). While it is on, Ghostex
+it; an agent that tries is refused, and can only turn it off or take one out. The
+page is an On/Off switch for when you go to sleep or step away, Which sessions,
+When it asks a question, the limit resets, the supervisor and What it did; what
+agents may do without asking is on Settings > Permissions. While it is on, Ghostex
 looks at every session it covers as soon as an agent finishes a turn, and sweeps
 all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 
@@ -6156,8 +6201,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   unanswered for 5, 10 or 15 minutes it picks each question's recommended
   choice, for an agent's own question and for a question form in its chat
   alike.
-- **Answers approval cards** (permission prompts, Connectors cards and folder
-  trust), as **When it asks permission** says: **Wait for me** (only your click
+- **Answers approval cards** only where it was set to on an older Ghostex or
+  on the phone's Autopilot page (the computer's Settings > Permissions now sets
+  what agents may do without asking), as **When it asks permission** says: **Wait for me** (only your click
   answers them), **Safe steps** (approves reads, builds, tests, edits and local
   commits inside the project, and a chained or piped command only when every
   part of it is one; anything else waits for you and every hard limit is
@@ -6178,8 +6224,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   the plan with **Yes, manually approve edits** (or auto-accept edits on **All
   but limits** when Claude offers it, never auto mode) and judges the thread's
   edits and commands like any other session's.
-- **Removals Claude flags as dangerous** (shown on All but limits; on Safe
-  steps these always wait for you): a command like `rm -rf .` that Claude's own safety check
+- **Removals Claude flags as dangerous** (on the phone's Autopilot page, on
+  All but limits; the computer's Skip permissions has its own delete check,
+  above): a command like `rm -rf .` that Claude's own safety check
   stops is never approved by Autopilot's rules. **Leave for me** (the default)
   leaves the card for you. **Approve dangerous commands after checking with
   supervisor model** hands it to the supervisor with
@@ -6217,7 +6264,8 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   in the security log and the bell. Only you turn it on (here, on the phone or in
   your own terminal outside Ghostex); an agent that tries is refused.
 
-**Hard limits it may cross** show with **All but limits** only, each a switch
+**Hard limits it may cross** (on the computer in Settings > Permissions >
+Protected folders and extra guardrails; on the phone with **All but limits**), each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
 main, merge pull requests, delete outside the project, change files outside the
 project, post publicly. A prompt that would cross one you

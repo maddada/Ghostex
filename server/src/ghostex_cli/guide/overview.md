@@ -91,7 +91,7 @@ hotkeys Every shortcut and its default binding
   beside it. The groups are **Interface** (Themes, Text & Fonts, Size & Zoom, Window & Layout),
   **Working** (Chat, Boosts, Sidebar & Sessions, Terminal, Files & Links, Browser, Projects),
   **Input** (Hotkeys, Dictation, Voice Agent), **Agents** / **Agents & accounts** (Agents, Accounts,
-  Autopilot, Secrets, Integrations, Grok Bot), **Connect** / **Connections** (Remote, Sync,
+  Coordinators, Permissions, Autopilot, Secrets, Integrations, Grok Bot), **Connect** / **Connections** (Remote, Sync,
   Collab, Sharing), **System** (Notifications, Power & Sleep, Security) and **Extensions** (the
   Extensions catalog first, followed by each enabled extension's page: Workspaces, Cloud Boxes,
   Connectors, Actions, Open In, Beads, OS Integration and Debugging while each is turned on). A

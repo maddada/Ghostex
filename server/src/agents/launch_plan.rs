@@ -525,7 +525,9 @@ pub(crate) fn create_agent_session_params_for_project(
                             super::permission_level::mode_or_level(
                                 read_text_from_map(&agent_config, "acceptAllMode")
                                     .filter(|mode| mode != "inherit")
-                                    .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode")),
+                                    .or_else(|| {
+                                        read_text_from_map(&launch_settings, "acceptAllMode")
+                                    }),
                                 launch_level,
                             )
                         }),

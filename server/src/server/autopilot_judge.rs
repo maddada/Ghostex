@@ -614,7 +614,9 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
         // With Autopilot off only Skip permissions' delete checks wake the supervisor
         // (delete_check.rs).
         if !config.enabled {
-            judge.queue.retain(|item| item.why == super::delete_check::WHY);
+            judge
+                .queue
+                .retain(|item| item.why == super::delete_check::WHY);
             if judge.queue.is_empty() {
                 return;
             }
@@ -642,7 +644,9 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
         // With Autopilot off only Skip permissions' delete checks wake the supervisor
         // (delete_check.rs).
         if !config.enabled {
-            judge.queue.retain(|item| item.why == super::delete_check::WHY);
+            judge
+                .queue
+                .retain(|item| item.why == super::delete_check::WHY);
             if judge.queue.is_empty() {
                 return;
             }
@@ -1190,7 +1194,10 @@ fn wake_body(config: &AutopilotConfig, items: &[JudgmentItem], n: u64) -> String
     {
         body.push_str(super::autopilot_github_check::WAKE_NOTE);
     }
-    if items.iter().any(|item| item.why == super::delete_check::WHY) {
+    if items
+        .iter()
+        .any(|item| item.why == super::delete_check::WHY)
+    {
         body.push_str(super::delete_check::WAKE_NOTE);
     }
     if items.iter().any(|item| item.why.starts_with("Check-up:")) {

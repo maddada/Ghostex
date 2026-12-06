@@ -18,7 +18,16 @@ pub(crate) const DELETE_CHECK_NOTE: &str =
     "Skip permissions checks delete commands with the supervisor model first.";
 
 /// Programs that delete files or data whatever their arguments.
-const DELETERS: &[&str] = &["rm", "rmdir", "unlink", "shred", "srm", "dropdb", "trash", "trash-put"];
+const DELETERS: &[&str] = &[
+    "rm",
+    "rmdir",
+    "unlink",
+    "shred",
+    "srm",
+    "dropdb",
+    "trash",
+    "trash-put",
+];
 
 /// The words a script runs, split into simple commands (quotes kept out, wrappers skipped).
 fn simple_commands(script: &str) -> Vec<Vec<String>> {
@@ -50,7 +59,12 @@ fn deletes(words: &[String]) -> bool {
                 _ => false,
             }
         }
-        "find" => has("-delete") || lower.windows(2).any(|pair| pair[0] == "-exec" && pair[1] == "rm"),
+        "find" => {
+            has("-delete")
+                || lower
+                    .windows(2)
+                    .any(|pair| pair[0] == "-exec" && pair[1] == "rm")
+        }
         "redis-cli" => has("flushall") || has("flushdb"),
         _ => {
             // A database shell or any program given SQL that drops or empties data.
@@ -112,7 +126,9 @@ pub(crate) fn wipes_whole_folder(command: &str, cwd: &Path) -> bool {
 /// at most once a second.
 pub(crate) fn delete_check_active() -> bool {
     static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((at, on)) = *cache {
         if at.elapsed() < Duration::from_secs(1) {
             return on;

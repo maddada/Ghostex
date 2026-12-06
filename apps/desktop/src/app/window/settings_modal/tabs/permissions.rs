@@ -48,7 +48,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Settings > Browser's switch (CDXC:Settings 2026-11-26 in settings_modal/model.rs).
 const OPEN_PAGES: &str = "agentPagesOpenWithoutAsking";
 /// What the system prompt says Ghostex is trying to do ("Ghostex is trying to …" on macOS).
-const PRESENCE_REASON: &str = "turn on Skip permissions, so agents run commands and edits without asking you";
+const PRESENCE_REASON: &str =
+    "turn on Skip permissions, so agents run commands and edits without asking you";
 
 pub(crate) fn permissions_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
     cx.new(|cx| PermissionsTab::new(store.clone(), cx)).into()
@@ -188,8 +189,9 @@ impl PermissionsTab {
     }
 
     fn apply(&self, patch: Map<String, Value>, cx: &mut Context<Self>) {
-        self.store
-            .update(cx, |store, cx| store.apply_patch(patch, "settings:control", cx));
+        self.store.update(cx, |store, cx| {
+            store.apply_patch(patch, "settings:control", cx)
+        });
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -672,7 +674,10 @@ impl PermissionsTab {
             ));
         }
         if rows.is_empty() {
-            rows.push(note_line(p, "Your projects show here once Ghostex's background service answers."));
+            rows.push(note_line(
+                p,
+                "Your projects show here once Ghostex's background service answers.",
+            ));
         }
         rows.push(note_line(
             p,
@@ -790,7 +795,13 @@ impl PermissionsTab {
                 cx,
             ));
         }
-        settings_section(p, "Protected folders and extra guardrails", None, None, rows)
+        settings_section(
+            p,
+            "Protected folders and extra guardrails",
+            None,
+            None,
+            rows,
+        )
     }
 
     /// The Skip permissions notice, from the design page's words.
@@ -847,8 +858,12 @@ impl PermissionsTab {
                 .child(rest)
         };
         let lead = match target {
-            SkipFor::Computer => "Agents will edit and copy files, trust your project folders, leave plan mode, and run commands without asking you first.",
-            SkipFor::Project(_) => "Agents in this project will edit and copy files, trust its folders, leave plan mode, and run commands without asking you first.",
+            SkipFor::Computer => {
+                "Agents will edit and copy files, trust your project folders, leave plan mode, and run commands without asking you first."
+            }
+            SkipFor::Project(_) => {
+                "Agents in this project will edit and copy files, trust its folders, leave plan mode, and run commands without asking you first."
+            }
         };
         let focus = self.confirm_focus.clone();
         Some(settings_dialog(

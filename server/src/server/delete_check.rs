@@ -87,8 +87,9 @@ pub(super) fn hand_over(
                 CheckKind::Delete.saw(),
                 command.chars().take(160).collect::<String>()
             ),
-            did: "Asked the supervisor to check it before it runs. Until it answers, the card waits."
-                .to_string(),
+            did:
+                "Asked the supervisor to check it before it runs. Until it answers, the card waits."
+                    .to_string(),
             rule: CheckKind::Delete.rule().to_string(),
             why: String::new(),
             outcome: crate::autopilot::Outcome::Waited,
@@ -101,8 +102,7 @@ fn names(state: &AppState, key: &SessionKey) -> (String, String, String, String)
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return Default::default();
     };
-    let repository =
-        crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
     let session = repository.get_session(&key.0, &key.1).ok().flatten();
     let project = repository.get_project(&key.0).ok().flatten();
     let text = |value: Option<&Value>, field: &str| {

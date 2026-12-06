@@ -175,9 +175,10 @@ fn refused_words(keys: &[String]) -> String {
     {
         return ghostex_settings_catalog::help::STATUS_LINE_COMMAND_TURN_ON_REFUSAL.to_string();
     }
-    if keys.iter().any(|key| {
-        ghostex_settings_catalog::permission_level::LEVEL_KEYS.contains(&key.as_str())
-    }) {
+    if keys
+        .iter()
+        .any(|key| ghostex_settings_catalog::permission_level::LEVEL_KEYS.contains(&key.as_str()))
+    {
         return ghostex_settings_catalog::permission_level::RAISE_REFUSAL.to_string();
     }
     use ghostex_settings_catalog::never_stop::{
