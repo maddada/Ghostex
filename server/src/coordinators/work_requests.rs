@@ -15,8 +15,12 @@ use super::work::{
 };
 use crate::domain::DomainStateError;
 
-/// Maximum characters stored verbatim for one recorded user request line.
+/// Maximum characters of the user's words stored for one recorded request line; picture links
+/// (`[Image #N](path)`, `![alt](path)`) do not count toward it (`clip_request_words`).
 const MAX_REQUEST_CHARS: usize = 300;
+/// Hard ceiling on a stored request line, words and picture links together, so a message with a
+/// pile of pasted pictures still stores a bounded row.
+const MAX_REQUEST_STORED_CHARS: usize = 2_000;
 /// Requests older than this stop nagging in `item list --check` once archived/aged out.
 const UNLINKED_WINDOW_DAYS: i64 = 30;
 /// Maximum unlinked requests embedded on the live `work` payload.
@@ -184,14 +188,83 @@ pub fn extract_recordable_request_text(text: &str) -> Option<String> {
     if collapsed.is_empty() {
         return None;
     }
-    let count = collapsed.chars().count();
-    if count <= MAX_REQUEST_CHARS {
-        Some(collapsed)
-    } else {
-        let head: String = collapsed.chars().take(MAX_REQUEST_CHARS - 1).collect();
-        let head = head.rsplit_once(' ').map_or(head.as_str(), |(h, _)| h);
-        Some(format!("{head}…"))
+    Some(clip_request_words(&collapsed))
+}
+
+/// `text` (one line) with its words cut at `MAX_REQUEST_CHARS`, at a whole word with `…`, while
+/// every picture link in it is kept whole and counts nothing toward that limit.
+///
+/// CDXC:Coordinators 2026-12-06 WHY:
+/// The limit counted a pasted picture's `[Image #N](/home/…/i/1796567440936.jpg)` (about 60 characters) as words, so a request with a few pictures kept only half its words, and the last link could be cut in the middle. Pictures now ride along whole and only the words are limited (`MAX_REQUEST_STORED_CHARS` still bounds the row). Rows stored before keep their cut-off text; the finished-items page drops a cut-off picture link (server/src/ghostex_cli/coordinator/request_rows.rs).
+fn clip_request_words(text: &str) -> String {
+    let mut out = String::with_capacity(text.len().min(MAX_REQUEST_STORED_CHARS));
+    let mut words_used = 0usize;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (before, link) = match next_picture_link(rest) {
+            Some((start, end)) => (&rest[..start], Some(&rest[start..end])),
+            None => (rest, None),
+        };
+        let room = MAX_REQUEST_CHARS - words_used;
+        let before_chars = before.chars().count();
+        if before_chars > room {
+            // The words run past the limit here: cut at the last whole word that fits.
+            let fit: String = before.chars().take(room.saturating_sub(1)).collect();
+            let head = match fit.rsplit_once(' ') {
+                Some((head, _)) => head,
+                None if out.is_empty() => fit.as_str(),
+                None => "",
+            };
+            out.push_str(head.trim_end());
+            out.push('…');
+            // Pictures pasted after the cut are kept too, after the `…`.
+            let mut tail = &rest[before.len()..];
+            while let Some((start, end)) = next_picture_link(tail) {
+                let link = &tail[start..end];
+                if out.chars().count() + 1 + link.chars().count() <= MAX_REQUEST_STORED_CHARS {
+                    out.push(' ');
+                    out.push_str(link);
+                }
+                tail = &tail[end..];
+            }
+            return out;
+        }
+        out.push_str(before);
+        words_used += before_chars;
+        let Some(link) = link else {
+            break;
+        };
+        if out.chars().count() + link.chars().count() <= MAX_REQUEST_STORED_CHARS {
+            out.push_str(link);
+        }
+        rest = &rest[before.len() + link.len()..];
     }
+    out
+}
+
+/// The byte range of the first picture link in `text`: `[Image #N](target)` or a Markdown image
+/// `![alt](target)`.
+fn next_picture_link(text: &str) -> Option<(usize, usize)> {
+    let mut from = 0;
+    while let Some(offset) = text[from..].find('[') {
+        let open = from + offset;
+        let image_markdown = open > 0 && text.as_bytes()[open - 1] == b'!';
+        let found = text[open..].find("](").and_then(|close| {
+            let label = &text[open + 1..open + close];
+            let target_start = open + close + 2;
+            let end = target_start + text[target_start..].find(')')? + 1;
+            let image_label = label
+                .strip_prefix("Image #")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            (!label.contains('[') && (image_label || image_markdown)).then_some(end)
+        });
+        if let Some(end) = found {
+            let start = if image_markdown { open - 1 } else { open };
+            return Some((start, end));
+        }
+        from = open + 1;
+    }
+    None
 }
 
 /// Records a real user message sent to a coordinator as `R<n>` (`coordinator_user_requests`).
