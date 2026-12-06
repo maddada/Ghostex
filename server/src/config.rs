@@ -104,6 +104,29 @@ pub fn write_default_config_if_missing(paths: &GxserverPaths) -> Result<()> {
     }
 }
 
+/// The local API port this platform's installed gxserver listens on when neither
+/// `GHOSTEX_GXSERVER_DEV_PORT` nor a portable copy overrides it: 58744 on macOS, Linux and WSL,
+/// and 58746 (or its recorded fallback while Windows reserves 58746) on native Windows.
+pub fn default_local_api_port() -> u16 {
+    if cfg!(windows) {
+        ghostex_paths::windows_gxserver_port::current()
+    } else {
+        GXSERVER_LOCAL_API_PORT
+    }
+}
+
+/// Whether this gxserver runs as an isolated profile rather than the user's installed server:
+/// an explicit `GHOSTEX_HOME`, a Windows portable copy, or a non-default local API port (such as
+/// `GHOSTEX_GXSERVER_DEV_PORT`).
+///
+/// CDXC:ServerDaemon 2026-12-06 WHY: `tray/supervisor.rs` and `computer_startup/login_entry.rs`
+/// each checked `port != GXSERVER_LOCAL_API_PORT` (58744), which matched native Windows's default
+/// port (58746, or its reserved-port fallback) as isolated so the tray helper never spawned and
+/// Start at login never wrote the system Run entry. All isolation checks share this helper.
+pub fn is_isolated_profile(port: u16) -> bool {
+    ghostex_paths::uses_separate_profile() || port != default_local_api_port()
+}
+
 pub fn read_selected_local_api_port() -> Result<u16> {
     let Some(raw_port) = env::var(GXSERVER_DEV_LOCAL_API_PORT_ENV)
         .ok()
@@ -113,11 +136,7 @@ pub fn read_selected_local_api_port() -> Result<u16> {
         if let Some(ports) = ghostex_paths::portable::ports() {
             return Ok(ports.gxserver);
         }
-        return Ok(if cfg!(windows) {
-            ghostex_paths::windows_gxserver_port::current()
-        } else {
-            GXSERVER_LOCAL_API_PORT
-        });
+        return Ok(default_local_api_port());
     };
     let port = raw_port.parse::<u16>().map_err(|_| {
         anyhow!("{GXSERVER_DEV_LOCAL_API_PORT_ENV} must be an integer from 1 to 65535.")

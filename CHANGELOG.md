@@ -27,6 +27,7 @@
 
 ### 🩹 Fixes and polish
 
+- **Windows tray icon and Start at login recognise Windows's default server port:** `gxserver` now checks against the platform's default port (58746 or its reserved-port fallback on native Windows, 58744 elsewhere) instead of hardcoded 58744, so native Windows starts the tray helper and registers Start at login in the user's Run key while keeping test and dev-port servers isolated.
 - **No "Finished" notifications from worker threads:** coordinator threads (including threads started on another computer and resolved local threads) no longer create Finished notification rows, pushes, sounds, or Live Activity Finished entries when a turn ends; their Needs input waits, approvals, errors, coordinators' own Finished notifications, and plain sessions are unchanged.
 - **A Live page's ⋯ menu opens again on the phone:** tapping ⋯ on a Live page showed only a gray screen on Android and iPhone since Dark and Light moved into that menu. The menu now opens with all its rows, including Dark and Light.
 - **Claude chats wait for Windows Claude Swap updates instead of failing with "program not found":** on Windows, Native Claude sessions (`ghostex acp-host`) now wait on a shared cross-process lock while Ghostex switches or installs `cswap.exe` instead of racing the rename-and-reinstall window and failing with a bare `cswap` not-found error.

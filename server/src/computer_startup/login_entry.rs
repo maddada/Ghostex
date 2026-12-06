@@ -24,15 +24,11 @@ pub(crate) enum LoginEntryPlace {
 impl LoginEntryPlace {
     pub(crate) fn for_profile(paths: &GxserverPaths) -> Result<Self> {
         let port = crate::config::read_selected_local_api_port()?;
-        Ok(
-            if ghostex_paths::uses_separate_profile()
-                || port != crate::constants::GXSERVER_LOCAL_API_PORT
-            {
-                Self::Profile(paths.app_state_dir.join("login-items"))
-            } else {
-                Self::System
-            },
-        )
+        Ok(if crate::config::is_isolated_profile(port) {
+            Self::Profile(paths.app_state_dir.join("login-items"))
+        } else {
+            Self::System
+        })
     }
 }
 

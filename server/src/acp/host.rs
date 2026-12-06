@@ -362,7 +362,8 @@ impl GxserverEndpoint {
             .ok()
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| {
-                let port = crate::config::read_selected_local_api_port().unwrap_or(58744);
+                let port = crate::config::read_selected_local_api_port()
+                    .unwrap_or_else(|_| crate::config::default_local_api_port());
                 format!("http://{GXSERVER_LOCAL_API_HOST}:{port}")
             })
             .trim_end_matches('/')
