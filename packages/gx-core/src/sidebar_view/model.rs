@@ -38,6 +38,8 @@ struct GroupKey {
     storage_id: String,
     /// Identity of the project facts; a changed project gives a new one.
     project: Option<usize>,
+    /// The project tooltip writes paths under it as `~`.
+    home_folder: Option<String>,
     is_active: bool,
     /// Focus only matters for the active group; every other group draws no focused row.
     focused_session_id: Option<String>,
@@ -880,6 +882,7 @@ impl SidebarViewModel {
                         &effective.settings,
                         &thread_tallies,
                         &coordinator_titles,
+                        effective.host.home_folder.as_deref(),
                         now_ms,
                     )
                 }
@@ -1416,6 +1419,7 @@ fn group_key(
             .project
             .as_ref()
             .map(|project| Arc::as_ptr(project) as usize),
+        home_folder: inputs.host.home_folder.clone(),
         is_active,
         focused_session_id: is_active
             .then(|| focus.focused_session_id.clone())

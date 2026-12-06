@@ -298,8 +298,8 @@ pub struct GroupCore {
     /// user-made group.
     pub storage_id: String,
     pub title: String,
-    /// The multi-line project header tooltip; absent for a user-made group.
-    pub title_tooltip: Option<String>,
+    /// The project header's tooltip (project_tooltip.rs); absent for a user-made group.
+    pub title_tooltip: Option<super::project_tooltip::ProjectTooltip>,
     pub is_active: bool,
     pub project_context: Option<ProjectContextView>,
     pub summary: GroupSummary,
