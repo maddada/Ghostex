@@ -8734,7 +8734,10 @@ connected to under that computer's name while the app is open (they count in
 the number too), Update to a new version when there is one,
 Start at login, Restart server (your agents keep running) and Stop server,
 which asks first. On macOS it replaces the menu bar item the app showed
-before; remove it from the menu bar itself (hold Cmd and drag it off). On
+before; remove it from the menu bar itself (hold Cmd and drag it off). Windows
+may tuck a new tray icon into the hidden icons behind the ^ arrow: to keep the
+flower on the taskbar, turn on ghostex-tray in Settings > Personalization >
+Taskbar > Other system tray icons (or drag the flower out of the ^ list). On
 Linux the Stop question needs zenity or kdialog; without them Stop server opens
 a small submenu to confirm. A Linux computer without a desktop (a server
 reached over SSH) shows no icon. `ghostex server restart` does what Restart server

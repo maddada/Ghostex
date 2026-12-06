@@ -23,6 +23,7 @@ pub mod tailcat;
 pub mod tailcat_forward;
 pub mod tool_path;
 pub mod windows_gxserver_port;
+pub mod windows_tray_pause;
 
 #[cfg(not(target_os = "windows"))]
 const PRODUCT_DIR_UNIX: &str = "ghostex";

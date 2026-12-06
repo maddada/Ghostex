@@ -20,14 +20,21 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 ureq = { version = "3", default-features = false, features = ["json"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-rfd = { version = "0.18", default-features = false }
 tao = { version = "0.38", default-features = false }
 tray-icon = "0.28"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.18", default-features = false }
+
 [target.'cfg(target_os = "windows")'.dependencies]
-# Task dialogs with the Stop server window's own button names; build.rs embeds the manifest they need.
-rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
-windows-sys = { version = "0.59", features = ["Win32_System_Registry", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+# Win32_UI_Controls: the Stop server task dialog; build.rs embeds the manifest it needs.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_UI_Controls",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }

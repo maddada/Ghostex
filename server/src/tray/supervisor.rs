@@ -40,12 +40,15 @@ struct Supervisor {
     running: Option<Running>,
     retry_at: Option<Instant>,
     retry_wait: Option<Duration>,
+    /// An update, Setup or Go back holds the helper off (`swap_in_progress`).
+    held_for_swap: bool,
 }
 
 static SUPERVISOR: Mutex<Supervisor> = Mutex::new(Supervisor {
     running: None,
     retry_at: None,
     retry_wait: None,
+    held_for_swap: false,
 });
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -110,6 +113,14 @@ fn helper_binary() -> Option<PathBuf> {
 /// install (the order code_server_prompt_editor_command in ghostex_cli/editors/prompt.rs uses).
 #[cfg(windows)]
 fn windows_installed_helper() -> Option<PathBuf> {
+    windows_helper_places()
+        .into_iter()
+        .find(|helper| helper.is_file())
+}
+
+/// Where the installed app's helper is or will be, whether or not it is there right now.
+#[cfg(windows)]
+fn windows_helper_places() -> Vec<PathBuf> {
     let recorded =
         std::fs::read_to_string(crate::ghostex_cli::rpc::storage_paths().windows_app_dir_file())
             .ok()
@@ -122,17 +133,31 @@ fn windows_installed_helper() -> Option<PathBuf> {
     [recorded, per_user]
         .into_iter()
         .flatten()
-        .map(|app| {
-            app.join("resources")
-                .join("native")
-                .join("ghostex-tray.exe")
-        })
-        .find(|helper| helper.is_file())
+        .map(|app| ghostex_paths::windows_tray_pause::helper_in(&app))
+        .collect()
 }
 
 #[cfg(not(windows))]
 fn windows_installed_helper() -> Option<PathBuf> {
     None
+}
+
+/// An update, Setup or Go back is swapping the Windows app folder the helper runs from
+/// (`ghostex_paths::windows_tray_pause`): no helper may run from it until that is over. The places
+/// are checked whether or not the helper is there, since mid-swap it may not be.
+#[cfg(windows)]
+fn swap_in_progress() -> bool {
+    let chosen = std::env::var_os(HELPER_PATH_VARIABLE).map(PathBuf::from);
+    chosen
+        .into_iter()
+        .chain(helper_binary())
+        .chain(windows_helper_places())
+        .any(|helper| ghostex_paths::windows_tray_pause::is_paused(&helper))
+}
+
+#[cfg(not(windows))]
+fn swap_in_progress() -> bool {
+    false
 }
 
 /// Starts the supervisor thread, which runs for the life of gxserver, and stops the helper the
@@ -161,6 +186,27 @@ fn supervise_once(state: &AppState) {
     if !wanted(state) {
         stop_now();
         return;
+    }
+    if swap_in_progress() {
+        stop_now();
+        // Start it again as soon as the swap is over, not after the backoff its stop began.
+        let mut guard = supervisor();
+        guard.retry_at = None;
+        guard.retry_wait = None;
+        if !guard.held_for_swap {
+            guard.held_for_swap = true;
+            eprintln!(
+                "[tray] the app folder is being replaced; the tray helper waits until that is done"
+            );
+        }
+        return;
+    }
+    {
+        let mut guard = supervisor();
+        if guard.held_for_swap {
+            guard.held_for_swap = false;
+            eprintln!("[tray] the app folder is in place again; starting the tray helper");
+        }
     }
     let start = {
         let mut guard = supervisor();

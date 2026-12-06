@@ -1,5 +1,5 @@
-//! On Windows, a manifest asking for Common Controls 6, so the Stop server window's buttons read
-//! "Stop server" and "Cancel" (rfd's task dialog) instead of a plain message box's OK and Cancel.
+//! On Windows, a manifest asking for Common Controls 6, which has the task dialog the Stop server
+//! window is (TaskDialogIndirect is not in the older comctl32 Windows loads without it).
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
