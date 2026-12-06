@@ -1,5 +1,6 @@
 Usage:
   ghostex work list [<W7>] [--all] [--search "<words>"] [--json] [--session <ref>]
+  ghostex work item ready [--json] [--session <ref>]
   ghostex work item add "<line of work>" [--from <R12|last>]... [--now "<line>"] [--later next|held|parked|backlog]
                         [--thread <session-ref>]... [--link <url|path>]... [--parent <W10>] [--release <name>] [--json]
   ghostex work item requests [--all] [--json]

@@ -33,6 +33,11 @@ pub struct SshAccessStatus {
     /// computer's package manager (`ssh_install.rs`); `None` when Ghostex doesn't know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_command: Option<String>,
+    /// Native Windows: approving a phone sets SSH up in the same administrator prompt, so this
+    /// computer's code shows while SSH is off (CDXC:RemotePairing 2026-12-06 DECISION in
+    /// windows_phone_ssh.rs). Absent elsewhere and from older gxservers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone_approval_sets_up: bool,
 }
 
 /// What the per-OS service query tells beside the port probe.
@@ -107,6 +112,7 @@ fn probe_ssh_access_status(port: u16) -> SshAccessStatus {
         detail: Some(facts.detail),
         installed: facts.installed,
         install_command: facts.install_command,
+        phone_approval_sets_up: super::windows_phone_ssh::phone_approval_sets_up_ssh_here(),
     }
 }
 

@@ -3142,15 +3142,16 @@ any project and on your other computers. Your answers reach the agent the same w
 from all three, and the picture viewer and the remembered scroll position below work in all three.
 A page that links to other pages the agent wrote beside it (a cover page and its decks) opens
 each one in place when you click it, also for an agent on another computer. A page opened
-that way answers to the agent that sent the cover: your answers and Archive reach it,
+that way answers to the agent that sent the cover: your answers and replies reach it,
 and the page waits in the list above the chat box once you opened it, until you answer it or
 archive it. Opened from Files instead, a page no agent published stays read-only. A
 page with no questions (a report or a mockup to look at) waits for you too: it
 ends with a "Reply about this page" box and an Archive button (which switches
 to Send to agent once you type a reply), and until you
 press it the page sits under **Statuses** in the list above the chat box (with a
-small gray count, never in the pink "need you" count). Pressing it tells the agent
-you saw the page, with your reply if you wrote one, and the page's card then
+small gray count, never in the pink "need you" count). Pressing Archive with no reply
+marks the page read and clears it from the dock without sending a message to the
+agent; typing a reply sends your reply and archives it, and the page's card then
 says Seen. Pages an agent showed before this came in don't wait. In that list,
 a page's row has **Seen** in its ⋯ menu (on the phone, swipe the row), which does
 the same without opening it, and **Clear Inbox** in the Inbox header's ⋯ marks
@@ -5765,7 +5766,9 @@ version of the Projects features in Cursor and Claude Code.
   rebuild" until rebuilt), compact ask cards that expand to reveal your quoted
   request and per-ask checklist rows, a single top "N finished since you looked"
   bar with Mark seen (`item mark-seen`), optional one-level parent grouping
-  (`--parent W<n>`) nested inside expanded parent cards, and a Playbook switch
+  (`--parent W<n>`) nested inside expanded parent cards, one "what can move now"
+  queue (`item ready`) listing unblocked items with no open waits, asks or
+  running threads, and a Playbook switch
   in Settings > Coordinators (**Answers as Live pages**) that reminds
   coordinators when a reply is long with no Live page. Coordinators can build a
   v2 Live page directly from work items with `item page` (one card per item with
@@ -8136,11 +8139,16 @@ Install Ghostex on Windows, enable SSH, and add the Windows address with your
 Windows username and the Windows account password (a Microsoft account's
 password when you sign in with one; SSH never accepts the Windows Hello PIN).
 Turning SSH on in Windows Ghostex installs and starts Windows' OpenSSH Server
-feature after one administrator prompt; if Windows needs a restart to finish,
+feature after one administrator prompt (the first install downloads it from
+Windows Update and can take a few minutes); if Windows needs a restart to finish,
 or another SSH server is already installed, the message under the button says
-what to do. On a Windows administrator account, pairing a phone with Easy
-Connect (and removing it from Paired devices) shows one more administrator
-prompt on the computer, because Windows' SSH reads administrators' keys from
+what to do. Connecting a phone doesn't need that step first: the phone's code
+shows right away, and while SSH is off the approval says that Approve also
+installs and starts OpenSSH Server, allows it in the firewall and adds the
+phone's key, all after one administrator prompt on the computer. When SSH is
+already on, a Windows administrator account still sees one administrator
+prompt when a phone is approved (and when it is removed from Paired devices),
+because Windows' SSH reads administrators' keys from
 `C:\ProgramData\ssh\administrators_authorized_keys`; choose Yes. If the prompt
 is declined the phone says so: scan the new code and choose Yes. A phone can't
 pair with a Windows computer signed in with a work or school account
