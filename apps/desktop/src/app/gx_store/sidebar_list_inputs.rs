@@ -87,10 +87,23 @@ pub(super) fn refresh_inputs(
         cache.rows_generation = Some(facts.rows_generation);
         refresh_row_facts(&mut inputs.host, facts);
     }
+    if inputs.host.home_folder.is_none() {
+        inputs.host.home_folder = this_computer_home_folder();
+    }
     // This is the Project sidebar's own list: one list for every machine unless Separate by
     // machine (gx-core `sidebar_view/merged.rs`), and while Active projects is selected
     // (`project_list_merges_machines`).
     inputs.host.merge_machines = ghostex_gx_core::project_list_merges_machines(inputs);
+}
+
+/// This computer's home folder, which the project tooltip writes as `~`. The web build has its own
+/// inputs (apps/gpui-web gx_store/sidebar_list.rs) and leaves it unset: a page does not know the
+/// home folder of the computer it shows, so it spells paths out.
+fn this_computer_home_folder() -> Option<String> {
+    std::env::var("HOME")
+        .ok()
+        .or_else(|| std::env::var("USERPROFILE").ok())
+        .filter(|home| !home.is_empty())
 }
 
 /// The parked projects, from the HUD (composed in gx_store/hud/; the runtime posted it until 2026-09-25).

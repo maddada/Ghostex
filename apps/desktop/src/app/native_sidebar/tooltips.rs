@@ -229,6 +229,40 @@ pub(crate) fn frosted_element_tooltip<E: IntoElement>(
         .build(window, cx)
 }
 
+/// The session tooltip's bubble, `card_width` wide, around rows of its own (the project header's,
+/// project_tooltip.rs): the same fill, border, corners and padding as [`sidebar_tooltip`], over the
+/// theme's blurred artwork like every tooltip. `content` gets the bubble's text colour.
+pub(super) fn sidebar_rows_tooltip<E: IntoElement>(
+    content: impl Fn(Hsla) -> E + 'static,
+    card_width: f32,
+    scale: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let menu = titlebar_popup_menu_background();
+    let frosted =
+        crate::app::window::frosted_host::host_windows_blur() && window.tooltip_presenter_active();
+    let in_window = in_window_bubble(window_glass_active_in(window));
+    let background = if frosted {
+        crate::app::helpers::frosted_tooltip_fill(menu)
+    } else {
+        in_window.fill
+    };
+    let foreground = titlebar_popup_menu_foreground();
+    let content_width = px((card_width - 18.0 * scale - 2.0).max(0.0));
+    Tooltip::element(move |_, _| div().w(content_width).child(content(foreground)))
+        .w(px(card_width))
+        .mx_0()
+        .mt(px(2.0 * scale))
+        .mb_0()
+        .py(px(7.0 * scale))
+        .px(px(9.0 * scale))
+        .rounded(px(gpui_component::tooltip::TOOLTIP_RADIUS))
+        .bg(background)
+        .border_color(in_window.border)
+        .build(window, cx)
+}
+
 /// The card's padding (9px a side) and border, around its text.
 const CARD_CHROME: f32 = 2.0 * 9.0 + 2.0;
 
