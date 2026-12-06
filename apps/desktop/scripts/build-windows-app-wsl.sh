@@ -287,6 +287,8 @@ printf '%s\r\n' \
 	'if errorlevel 1 exit /b %errorlevel%' \
 	"\"$WINDOWS_CARGO_WIN\" build --release --locked --manifest-path \"$REPO_ROOT_WIN\\.dependencies\\wmx\\Cargo.toml\" --target $RUST_TARGET" \
 	'if errorlevel 1 exit /b %errorlevel%' \
+	"\"$WINDOWS_CARGO_WIN\" build --release --locked --manifest-path \"$REPO_ROOT_WIN\\apps\\tray-helper\\Cargo.toml\" --target $RUST_TARGET" \
+	'if errorlevel 1 exit /b %errorlevel%' \
 	"\"$WINDOWS_CARGO_WIN\" build --release --manifest-path \"$REPO_ROOT_WIN\\apps\\editor\\desktop\\Cargo.toml\" --target $RUST_TARGET" \
 	'if errorlevel 1 exit /b %errorlevel%' \
 	${CODE_GRAMMARS_BATCH[@]+"${CODE_GRAMMARS_BATCH[@]}"} \
@@ -467,6 +469,8 @@ mkdir -p "$APP_DIR/resources/native"
 for native_binary in gxserver.exe wmx.exe; do
 	cp "$RUST_RELEASE_DIR/$native_binary" "$APP_DIR/resources/native/$native_binary"
 done
+# The tray icon's helper, which gxserver starts from beside itself (CDXC:Tray in server/src/tray/supervisor.rs).
+cp "$RUST_RELEASE_DIR/ghostex-tray.exe" "$APP_DIR/resources/native/ghostex-tray.exe"
 # Keep this seal identical to build-windows-app.ps1; gxserver reads the identity one directory above its native binaries.
 NATIVE_FINGERPRINT="sha256:$(for native_binary in gxserver.exe wmx.exe; do sha256sum "$APP_DIR/resources/native/$native_binary" | awk '{print $1}'; done | sha256sum | awk '{print $1}')"
 printf '{"buildIdentity":"gxserver:0.1.0:%s","fingerprint":"%s","packageVersion":"0.1.0"}\n' "$NATIVE_FINGERPRINT" "$NATIVE_FINGERPRINT" >"$APP_DIR/resources/build-identity.json"

@@ -360,6 +360,10 @@ pub fn server_usage() -> String {
             "Stop only the gxserver control plane",
         ),
         format_help_command(
+            "server restart [--json]",
+            "Stop the control plane and start it again (sessions keep running)",
+        ),
+        format_help_command(
             "server stop-all [--json]",
             "Stop gxserver and kill tracked zmx sessions",
         ),

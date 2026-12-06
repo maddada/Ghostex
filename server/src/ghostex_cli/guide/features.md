@@ -8512,8 +8512,8 @@ Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 Ghostex tells you when an agent needs you: a completion sound when a session
 finishes, an attention state on the session card, system notifications
 (macOS banners, Windows toasts, and Linux desktop notifications; clicking one on
-macOS or Windows opens the session), menu bar badges with running and done counts (click one to jump to the
-session), and terminal bell detection. On iPhone, paired computers can also send
+macOS or Windows opens the session), the tray icon with the number of agents
+working (see Tray icon below), and terminal bell detection. On iPhone, paired computers can also send
 push notifications through the Expo Push Service while Ghostex is in the
 background or closed (see the phone notification settings below); on Android,
 push notifications are not available yet, and an ongoing notification lists your
@@ -8804,6 +8804,30 @@ Related settings: `completionSound`, `needsYouSound`, `actionCompletionSound`, `
 `showNotificationOnTerminalBell` (Settings > Notifications),
 `notificationsTitlebarButtonHidden`.
 
+### Tray icon (menu bar, taskbar, Omarchy bar)
+
+While the Ghostex server runs, the Ghostex flower sits in the menu bar on
+macOS and in the taskbar's tray on Windows and Linux, even with the app
+closed, with the number of agents working right now: beside the flower on
+macOS, as a badge on it on Windows and in a Linux tray, and on Omarchy as a
+Ghostex widget on the bar with the number as text (it puts itself on the right
+of the bar the first time; take it off like any other widget). Click it for its
+menu: whether Ghostex is running and how many agents are working or need you,
+Open Ghostex, your projects with their working, needs-you and done sessions
+(pick one to open it in Ghostex), then the sessions of each computer you are
+connected to under that computer's name while the app is open (they count in
+the number too), Update to a new version when there is one,
+Start at login, Restart server (your agents keep running) and Stop server,
+which asks first. On macOS it replaces the menu bar item the app showed
+before; remove it from the menu bar itself (hold Cmd and drag it off). Windows
+may tuck a new tray icon into the hidden icons behind the ^ arrow: to keep the
+flower on the taskbar, turn on Ghostex in Settings > Personalization >
+Taskbar > Other system tray icons (or drag the flower out of the ^ list). On
+Linux the Stop question needs zenity or kdialog; without them Stop server opens
+a small submenu to confirm. A Linux computer without a desktop (a server
+reached over SSH) shows no icon. `ghostex server restart` does what Restart server
+does from a terminal.
+
 ### Floating Capture (floating button, screenshots, quick prompts)
 
 Floating Capture puts a small Ghostex button over every app, so you can check
@@ -8822,8 +8846,8 @@ screen.
 
 Click the button, or press Cmd+Ctrl+Shift+S (Alt+Ctrl+Shift+S on Windows and
 Linux), to open its panel: Capture Area (A), Capture App (Space), Capture Screen (F)
-and Write Prompt (T), over the same
-Running Agents list as the menu bar dropdown, with Open Ghostex, Hide button,
+and Write Prompt (T), over the
+Running Agents list, with Open Ghostex, Hide button,
 Restart and Quit. The first three projects in the list start open: click a
 project to open or close it (click a session to open it in Ghostex), or type in
 the filter above the list to find a project, session or remote machine by name.
@@ -10919,7 +10943,7 @@ terminalViewWidthMode match-chat`.
   (any value except `off`), `needsYouSound` (optional separate sound when an
   agent needs you; `same` by default to match `completionSound`),
   `showMacOSAttentionNotifications true`, the
-  menu bar badges (always on; remove the item from the menu bar itself), and the
+  tray icon (always on; remove it from the menu bar itself), and the
   sidebar bell (kept visible with `notificationsTitlebarButtonHidden false`)
   lists every finished turn with what the agent said.
 - "What does the Beads view do, and how do I start work on a bead?" (also asked as "What does the Kanban board do"): see Beads view (was Kanban); on the Board, a card's Send to coordinator or Start new session button sends it to the project's coordinator or starts a new session for it (the arrow beside it picks the other way and makes it the project's default), and from the command line `ghostex board start-work <bead-id>` (add `--coordinator --project-id <id>` to send it to the coordinator).

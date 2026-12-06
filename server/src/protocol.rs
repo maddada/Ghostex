@@ -441,6 +441,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/moveProjectFolder" => remote_blocked(path),
         // The GPUI web build's settings (server/shared_settings_watch.rs): this computer's own clients.
         "/api/readSharedSettings" => full_local(path),
+        // The tray icon's status and its rows for connected computers' sessions (server/src/tray/):
+        // only this computer's tray helper.
+        crate::tray::TRAY_STATUS_ENDPOINT | crate::tray::TRAY_SHOW_SESSION_ENDPOINT => {
+            remote_blocked(path)
+        }
         // The app's language files (server/src/languages.rs): the desktop and the web page read
         // their Language's file and its download from this computer.
         crate::languages::LANGUAGES_ENDPOINT => full_local(path),

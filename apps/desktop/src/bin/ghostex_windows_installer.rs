@@ -85,6 +85,7 @@ fn run() -> Result<(), SetupFailure> {
         return run_setup(&extracted_setup, &original_args, false, &log)
             .map_err(|error| error.into_failure(INSTALL_FAILED_TITLE, &install_root, &log));
     }
+    let _tray_paused = pause_tray_helper(&install_root, &log);
     if is_velopack_install(&install_root) {
         log.line(&format!(
             "Updating the install in {} to {INSTALLER_VERSION}",
@@ -109,6 +110,25 @@ fn run() -> Result<(), SetupFailure> {
         explicitly_silent,
         &log,
     )
+}
+
+/// Stops the tray helper running from the install's app folder and holds gxserver off starting it
+/// again until Setup is done: a program running from the folder is what makes Update.exe and Setup
+/// fail (CDXC:Tray 2026-12-06 in packages/paths/src/windows_tray_pause.rs).
+fn pause_tray_helper(
+    install_root: &Path,
+    log: &SetupLog,
+) -> ghostex_paths::windows_tray_pause::PauseGuard {
+    let (guard, paused, stopped) = ghostex_paths::windows_tray_pause::PauseGuard::pause_and_stop(
+        &install_root.join("current"),
+    );
+    if let Err(error) = paused {
+        log.line(&format!("Pausing the tray icon failed: {error}"));
+    }
+    for pid in stopped {
+        log.line(&format!("Stopped the tray icon ({pid})"));
+    }
+    guard
 }
 
 /// A release install: Velopack's Update.exe beside the app folder and the app's manifest inside it.
