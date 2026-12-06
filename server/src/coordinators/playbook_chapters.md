@@ -210,8 +210,12 @@ what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has ever
   links, user requests, threads) during a coordinator handover and retires the copies on the old one.
 - `item add --parent W<n>` / `item edit W<m> --parent W<n>` (`--clear-parent` removes it): optional
   one-level grouping so a release or multi-part item nests its children under one card.
+- `item page [W1 ... | --turn | --unseen] [--title "<title>"] [--out <file.html>]`: builds a v2 Live page
+  directly from items (one card per item: the user's words, status and where it landed, what changed,
+  links, and open asks right under each card). With `--unseen`, turns the "Finished since you looked" pile
+  into one page and one ping so you can publish it with `ghostex show` instead of writing walls of chat.
 - `item mark-seen [W1 ... | --all]`: marks finished items as seen to clear the Work panel's "N finished
-  since you looked" summary bar.
+  since you looked" summary bar (and the unseen-finished reminder once you publish the `--unseen` page).
 - `item now W<n> "<where it stands>"`: one line that replaces the last, only for work a thread or you
   are doing right now. Never park the user's part of a task in a `now` or `wait` line ("waiting on
   your try" is refused): use `item ask`.

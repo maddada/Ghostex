@@ -14,6 +14,10 @@
 - **The model pill keeps its model when you open a chat again:** going back to a chat, most often one on another computer, no longer shows just "Model" in the chat box until the chat finishes loading, and asks again until it knows the model. On the computer, the web and the phone. A chat on another computer also notices within about 45 seconds when the link to it has gone silent and reconnects, instead of showing "Idle" while the agent works.
 - **Short session refs prefer open sessions in the current project:** passing a short session ref (like `G…`) to `ghostex` commands such as `read-session-chat` now picks an open session over a stopped one in another project and prefers the current project first instead of failing with a multiple-match error, and `--request-id` help notes the 24-hour memory window ([#985](https://github.com/maddada/Ghostex/issues/985)).
 
+### 🧭 Coordinators
+
+- **Build Live pages directly from work items, and bundle quietly finished work into one page and one ping:** `ghostex coordinator item page` (and `ghostex work item page`) builds a Live page with one card per item showing your words, what changed, links and questions; when items finish quietly while other threads are working, Ghostex prompts the coordinator once threads settle to turn the "Finished since you looked" pile into one Live page and one ping (`item page --unseen`), and long-reply reminders point to `item page`.
+
 ### 🩹 Fixes and polish
 
 - **More removes ask "Are you sure?" in place:** a routine's Remove in GBot Settings > Routines and Remove project in a missing folder's popover now read "Are you sure?" on the first click and act on the second, like the menus. Two quick clicks in a row don't count, and the button goes back after a few seconds instead of waiting forever.

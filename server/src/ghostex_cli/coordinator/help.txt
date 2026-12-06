@@ -43,6 +43,8 @@ USAGE
   ghostex coordinator item link <W7> --from <R12|last>... [--json]
   ghostex coordinator item search "<words>" [--json]
   ghostex coordinator item transfer <from-coordinator-ref> (<W1>... | --all-open) [--json]
+  ghostex coordinator item page [<W1>... | --turn | --unseen] [--title "<title>"] [--out <file.html>]
+                              [--ping | --no-ping] [--json]
   ghostex coordinator item mark-seen [<W1>... | --all] [--json]
   ghostex coordinator item now <W7> "<where it stands>" [--thread <thread-ref>]... [--json]
   ghostex coordinator item step <W7> ("<step>" [--done] [--chore] | --request <R12> [--done | --undone]) [--json]
