@@ -544,6 +544,13 @@ pub fn tidy_separators<T>(items: Vec<T>, is_separator: impl Fn(&T) -> bool) -> V
 /// The project menu a spot shows (CDXC:ContextMenus 2026-11-20, Q4313 A): its tiles, Copy ›,
 /// Organise ›, Hide, More ›, then the two Close rows. The phone has no Rename Project, Add
 /// Worktree, Hide or Close Project of its own, and adds its own rows to More.
+///
+/// CDXC:ContextMenus 2026-12-06 DECISION:
+/// User, about the phone's project menu opening on a big New Terminal tile: "Wtf is this very ugly
+/// man. Remove terminal button from here please". The phone's project header already has its own
+/// terminal button, so the phone's project menu has no tiles: New Terminal is gone and Actions… is
+/// a plain row. Supersedes Q4313's New Terminal tile for the phone only; the desktop sidebar keeps
+/// its tiles, since its project header has no terminal button of its own.
 pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
     use LayoutNode::{More, Row, Separator, Submenu, Tiles};
     match spot {
@@ -573,7 +580,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
             Row("deleteWorktree"),
         ],
         ProjectMenuSpot::Phone => vec![
-            Tiles(vec!["newTerminal", "projectActions"]),
+            Row("projectActions"),
             Submenu("copy", nodes(&["copyPath"])),
             Submenu("organise", nodes(&["projectGroup"])),
             Row("files"),
@@ -885,7 +892,7 @@ mod project_layout_tests {
         assert_eq!(
             filled(ProjectMenuSpot::Phone, &every),
             [
-                "[New Terminal, Actions…]",
+                "Actions…",
                 "Copy Path",
                 "Project Group",
                 "Files",
