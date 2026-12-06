@@ -52,6 +52,15 @@ impl GhostexGpuiApp {
             gpui_component::Root::hide_tooltip(window, cx);
         }
         self.native_sidebar.row_tooltips_attached = row_tooltips_attached;
+        // The Main Hub card beside the sidebar follows the same rule: the pointer left the
+        // sidebar (or a menu or a drag took over), so it closes and its pending open is dropped
+        // (CDXC:Chief 2026-12-06 in window/main_hub_card.rs).
+        if !row_tooltips_attached {
+            self.native_sidebar.main_hub_card_pending = None;
+            self.native_sidebar.main_hub_card_open = None;
+        }
+        // Its row reports itself again as it lays out this frame.
+        self.native_sidebar.main_hub_card_row.set(false);
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return div().size_full().into_any_element();
         };
@@ -618,7 +627,7 @@ impl GhostexGpuiApp {
             // The floating links card, where a build draws it in the page (the desktop's is a window).
             .children(self.render_session_links_page_card(cx))
             // The Main Hub card, where a build draws it in the page (the desktop's is a window).
-            .children(self.render_main_hub_page_card(cx))
+            .children(self.render_main_hub_page_card(window, cx))
             // A merged PR's Clean up / Keep popup, where a build draws it in the page (the
             // desktop's is a window, work_chips.rs).
             .children(self.render_merged_pr_page_popup(cx))

@@ -276,11 +276,12 @@ impl GhostexGpuiApp {
             .when(home.is_some(), |row| {
                 let header_bounds = header_bounds.clone();
                 let card_key = id.clone();
-                row.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
-                    let top = header_bounds.get().map(|bounds| bounds.top().as_f32());
-                    app.hover_main_hub_row(card_key.clone(), top, *hovered, cx);
-                }))
-                .on_any_mouse_down(cx.listener(|app, _, _, cx| app.dismiss_main_hub_card(cx)))
+                row.on_prepaint(self.main_hub_card_row_probe(&card_key))
+                    .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                        let top = header_bounds.get().map(|bounds| bounds.top().as_f32());
+                        app.hover_main_hub_row(card_key.clone(), top, *hovered, cx);
+                    }))
+                    .on_any_mouse_down(cx.listener(|app, _, _, cx| app.dismiss_main_hub_card(cx)))
             })
             .child(self.native_sidebar.header_hover.probe(hover_id))
             // Its popover hangs under the list's header, not the pinned copy (folder_mark.rs).

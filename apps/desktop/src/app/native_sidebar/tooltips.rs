@@ -353,23 +353,35 @@ fn sidebar_tooltip_bubble(
     .build(window, cx)
 }
 
-/// The Main Hub card (chief_row_view.rs `main_hub_tooltip_content`) beside the sidebar: the
-/// frosted menus' fill where its window is frosted (`frosted`), else the tooltip bubble's.
-pub(crate) fn main_hub_card(scale: f32, frosted: bool, glass: bool) -> gpui::Div {
-    let menu = titlebar_popup_menu_background();
+/// The Main Hub card (chief_row_view.rs `main_hub_tooltip_content`) beside the sidebar, drawn
+/// inside the window over the work area: the tooltip bubble's fill (`glass` under window glass),
+/// over the theme's blurred artwork when `art` and one shows (helpers/floating_glass.rs).
+pub(crate) fn main_hub_card(scale: f32, glass: bool, art: bool) -> gpui::Div {
     let in_window = in_window_bubble(glass);
-    let background = if frosted {
-        crate::app::helpers::frosted_tooltip_fill(menu)
+    let radius = px(8.0 * scale);
+    let backdrop = art
+        .then(|| {
+            crate::app::helpers::floating_glass_backdrop(
+                gpui::Corners::all(radius),
+                in_window.fill,
+                crate::app::helpers::chrome_uses_light_appearance(),
+            )
+        })
+        .flatten();
+    let background = if backdrop.is_some() {
+        gpui::transparent_black()
     } else {
         in_window.fill
     };
     div()
+        .relative()
         .py(px(10.0 * scale))
         .px(px(12.0 * scale))
-        .rounded(px(8.0 * scale))
+        .rounded(radius)
         .border_1()
         .border_color(in_window.border)
         .bg(background)
+        .children(backdrop)
         .child(super::chief_row_view::main_hub_tooltip_content(
             scale,
             titlebar_popup_menu_foreground(),
