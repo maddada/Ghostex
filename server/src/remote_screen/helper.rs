@@ -31,6 +31,8 @@ pub(crate) struct ScreenSessionInfo {
     pub(crate) started_at_ms: u64,
     pub(crate) display: Option<String>,
     pub(crate) max_pixels: Option<u64>,
+    pub(crate) viewer_device_id: Option<String>,
+    pub(crate) viewer_name: Option<String>,
 }
 
 /// Where the proxy sends a request that carried the right ticket.
@@ -62,6 +64,8 @@ pub(crate) struct StartOptions {
     /// Stream a smaller copy of a display with more pixels than this (a phone asks for about
     /// 1080p); `None` streams the display's own size.
     pub(crate) max_pixels: Option<u64>,
+    pub(crate) viewer_device_id: Option<String>,
+    pub(crate) viewer_name: Option<String>,
 }
 
 fn running() -> std::sync::MutexGuard<'static, Option<RunningHelper>> {
@@ -157,7 +161,7 @@ pub(crate) async fn start(
     }
     #[cfg(target_os = "linux")]
     {
-        let token_path = paths.app_state_dir.join("remote-screen-portal-token");
+        let token_path = super::gate::portal_token_path(paths);
         command.arg(format!("--portal-token-file={}", token_path.display()));
     }
     let mut child = command.spawn().map_err(|error| {
@@ -204,6 +208,8 @@ pub(crate) async fn start(
             .unwrap_or(0),
         display: options.display,
         max_pixels: options.max_pixels,
+        viewer_device_id: options.viewer_device_id,
+        viewer_name: options.viewer_name,
     };
     *running() = Some(RunningHelper {
         child,
