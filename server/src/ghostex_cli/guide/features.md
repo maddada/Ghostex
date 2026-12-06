@@ -6161,8 +6161,12 @@ GitHub commands. Changing one of these switches so it no longer matches the leve
 shows **Custom** beside the heading. A computer updated from before levels gets
 the level its Agent approvals switch meant (Full permissions is Skip
 permissions, Keep default is Ask for everything) and keeps every other switch as
-it was. An agent, the CLI, a phone or another computer can lower the level but
-never raise it. Settings: `agentPermissionLevel`, `agentPermissionLevelProjects`,
+it was. On the phone, **Settings › Permissions** shows the same three levels for
+the computer picked at the top: lowering takes one tap, and Skip permissions
+shows the same notice and then asks for Face ID or your fingerprint. Pairing a
+computer that has no level yet asks for one once. An agent, the CLI or another
+computer can lower the level but never raise it. Settings:
+`agentPermissionLevel`, `agentPermissionLevelProjects`,
 `agentCheckDeletesWithSupervisor`, `agentApprovePlanExit`,
 `trustProjectFoldersAutomatically`.
 

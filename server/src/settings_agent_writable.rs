@@ -74,12 +74,24 @@ pub(crate) fn refused_keys_for_caller(
     caller_is_owner_device: bool,
     caller_is_paired_phone: bool,
 ) -> Vec<String> {
+    use ghostex_settings_catalog::folder_trust::{
+        TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING, TRUST_PROJECT_FOLDERS_SETTING,
+    };
     use ghostex_settings_catalog::never_stop::{
         api_write_turns_on_never_stop, NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING,
     };
+    use ghostex_settings_catalog::permission_level::{api_write_raises_level, LEVEL_KEYS};
     let allowed = agent_writable_keys();
     // The permission level may be lowered from anywhere but raised only in Ghostex's Settings
-    // window (CDXC:Permissions 2026-12-06 in the settings catalog `permission_level`).
+    // window or by a paired phone, which shows Skip permissions' notice and asks for its Face ID
+    // or fingerprint first (CDXC:Permissions 2026-12-06 in the settings catalog
+    // `permission_level`). A level sets folder trust too, so the phone may turn that on with it.
+    let phone_level_key = |key: &str| {
+        caller_is_paired_phone
+            && (LEVEL_KEYS.contains(&key)
+                || key == TRUST_PROJECT_FOLDERS_SETTING
+                || key == TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING)
+    };
     let current = std::cell::OnceCell::new();
     let current = || {
         current.get_or_init(|| {
@@ -95,20 +107,20 @@ pub(crate) fn refused_keys_for_caller(
         .filter(|(key, value)| {
             let never_stop_key =
                 key.as_str() == NEVER_STOP_SETTING || key.as_str() == NEVER_STOP_CONFIRMED_SETTING;
+            let phone_level_key = phone_level_key(key);
             let key_allowed = allowed.contains(key.as_str())
                 || (caller_is_owner_device && OWNER_DEVICE_ONLY_API_KEYS.contains(&key.as_str()))
-                || never_stop_key;
+                || never_stop_key
+                || phone_level_key;
             !key_allowed
-                || ghostex_settings_catalog::folder_trust::api_write_turns_on_folder_trust(
-                    key, value,
-                )
-                || api_write_turns_on_never_stop(key, value, caller_is_paired_phone)
-                || (ghostex_settings_catalog::permission_level::LEVEL_KEYS.contains(&key.as_str())
-                    && ghostex_settings_catalog::permission_level::api_write_raises_level(
-                        key,
-                        value,
-                        current(),
+                || (!phone_level_key
+                    && ghostex_settings_catalog::folder_trust::api_write_turns_on_folder_trust(
+                        key, value,
                     ))
+                || api_write_turns_on_never_stop(key, value, caller_is_paired_phone)
+                || (!phone_level_key
+                    && LEVEL_KEYS.contains(&key.as_str())
+                    && api_write_raises_level(key, value, current()))
                 || ghostex_settings_catalog::help::api_write_turns_on_status_line_command(
                     key, value,
                 )
