@@ -934,6 +934,8 @@ pub struct ProjectionScope<'a> {
     pub quiet_expand_last: bool,
     /// The chat is a coordinator's: a quiet line counts "reports", else "messages received".
     pub coordinator: bool,
+    /// Pages reported `answered: true` by `readVisualPageSource` (`PanelsState::answered_page_ids`).
+    pub server_answered_pages: Option<&'a std::collections::BTreeSet<String>>,
 }
 
 impl<'a> ProjectionScope<'a> {
@@ -981,6 +983,19 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         &mut found,
         state.session.resource_index.view(),
     );
+    if !state.extras.panels.answered_page_ids.is_empty() {
+        for asker in found.iter_mut() {
+            if asker.kind == crate::transcript::open_questions::AskerKind::Page
+                && state
+                    .extras
+                    .panels
+                    .answered_page_ids
+                    .contains(&asker.id.to_ascii_lowercase())
+            {
+                asker.answered = true;
+            }
+        }
+    }
     crate::transcript::open_questions::share_answers(&mut found);
     crate::transcript::open_questions::mark_inherited(
         &mut found,
@@ -1016,6 +1031,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         seen_pictures: std::cell::OnceCell::new(),
         quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
         coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
+        server_answered_pages: Some(&state.extras.panels.answered_page_ids),
     }
 }
 
@@ -1435,16 +1451,31 @@ pub fn build_scope(
     let minimap = crate::extras::minimap::project_minimap_turns(&turns, &item_index);
     prune_cache(cache, scope, &used);
     let page_answers = page_answers_in(crate::state::messages_of(scope.messages));
-    let answered_pages: Vec<String> = page_answers
+    let mut answered_pages: Vec<String> = page_answers
         .iter()
         .map(|answers| answers.page_id.clone())
         .collect();
+    if let Some(server_answered) = scope.server_answered_pages {
+        for id in server_answered {
+            if !answered_pages
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(id))
+            {
+                answered_pages.push(id.clone());
+            }
+        }
+    }
     let askers = scope
         .askers
         .iter()
         .cloned()
         .map(|mut asker| {
-            asker.answered = answered_pages.contains(&asker.id) || asker.answered_in_words();
+            let server_answered = asker.kind == crate::transcript::open_questions::AskerKind::Page
+                && scope
+                    .server_answered_pages
+                    .is_some_and(|ids| ids.contains(&asker.id.to_ascii_lowercase()));
+            asker.answered =
+                answered_pages.contains(&asker.id) || asker.answered_in_words() || server_answered;
             asker
         })
         .collect();

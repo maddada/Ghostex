@@ -1315,18 +1315,29 @@ pub fn coordinator_board_with(
                     question.dock = dock_row_of(question, &Value::Null, dock_rows);
                 }
             }
+            // A page that asks nothing is a status: it waits under the Inbox's Statuses
+            // (`inbox_statuses`, the user's Q645 to Q648), never among the pings.
+            //
+            // CDXC:Coordinators 2026-12-06 DECISION:
+            // User, of a thread's report pages listed pink under Pings in the Work panel: "the
+            // pages are just giving basic status but they're so long and not appearing in
+            // statuses appearing in pings". A page with no question is left out of the Work
+            // panel's Pings group (it kept a card there that only went uncounted); the Inbox's
+            // Statuses section is where it waits. Supersedes the "keeps its card" rule of Q648.
+            let statuses: std::collections::BTreeSet<String> =
+                crate::questions::open_questions::all_unanswered_at(state, now_ms)
+                    .into_iter()
+                    .filter(|asker| asker.seen_only)
+                    .map(|asker| asker.id.to_ascii_lowercase())
+                    .collect();
+            questions.retain(|question| {
+                !question
+                    .key
+                    .strip_prefix("question:")
+                    .is_some_and(|id| statuses.contains(&id.to_ascii_lowercase()))
+            });
             asked = questions.len();
-            // A page that waits only to be looked at and was opened keeps its card but leaves the
-            // count (`questions::later::seen_on_open`).
-            total += questions
-                .iter()
-                .filter(|question| {
-                    !question
-                        .key
-                        .strip_prefix("question:")
-                        .is_some_and(|id| crate::questions::later::page_opened(state, id))
-                })
-                .count();
+            total += questions.len();
             rows.splice(0..0, questions);
         }
         for row in &mut rows {
@@ -1342,8 +1353,6 @@ pub fn coordinator_board_with(
         // User: "lets not show the empty statuses in the list (to make it less crowded and not have
         // bunch of Blocked 0 Moving 0 etc." A group with nothing in it is left out of every view and
         // comes back when something lands in it.
-        // A Needs you group holding only opened pages counts none of them but still shows its
-        // cards (`questions::later::seen_on_open`); its header then has no number.
         if total == 0 && rows.is_empty() {
             continue;
         }

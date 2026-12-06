@@ -201,6 +201,13 @@ impl GhostexGpuiApp {
             self.clone_project_on_machine(&command, cx);
             return;
         }
+        // A machine tab's Open Screen item (app/remote_screen_state.rs).
+        if command["type"] == "openRemoteScreen" {
+            if let Some(machine_id) = command["machineId"].as_str() {
+                self.remote_screen_open(machine_id.to_string(), cx);
+            }
+            return;
+        }
         // A machine tab's Update item (remote_conn/app_update.rs).
         if command["type"] == "remoteAppUpdate" {
             if let Some(command) = command.as_object() {

@@ -281,6 +281,12 @@ impl GhostexGpuiApp {
                 "states": states,
                 "thisComputer": this_computer,
                 "messages": self.remote_machine_status_messages,
+                // The connected computers with Remote screen on: their dialog shows Open screen.
+                "remoteScreen": self
+                    .remote_screen_open_machines()
+                    .into_iter()
+                    .map(|(machine_id, _)| machine_id)
+                    .collect::<Vec<_>>(),
             }),
             cx,
         );

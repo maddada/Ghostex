@@ -205,6 +205,17 @@ impl NativeChatView {
             window.prevent_default();
             return;
         }
+        // Catch up's card takes ←, →, Enter, Z and Escape while it shows and the chat box is empty
+        // (inbox_catch_up.rs), so typing is never taken.
+        let draft_typed = self
+            .input
+            .as_ref()
+            .is_some_and(|input| !input.read(cx).value().is_empty());
+        if !draft_typed && self.inbox_catch_up_key_down(event, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // Session Inbox keyboard triage (Cmd+Shift+I / Up / Down / Enter / E / S / Escape; all
         // rebindable in Settings > Hotkeys).
         if self.inbox_key_down(event, window, cx) {
@@ -828,13 +839,7 @@ impl NativeChatView {
         let row = &rows[index];
         if action_id == "inboxOpenItem" {
             let key = row["key"].as_str().unwrap_or_default().to_string();
-            if row["kind"] == "pageBundle" {
-                let fold_key = format!("dock-bundle:{key}");
-                if !self.expanded.remove(&fold_key) {
-                    self.expanded.insert(fold_key);
-                }
-                cx.notify();
-            } else if row["open"].is_object() {
+            if row["open"].is_object() {
                 self.open_work_target(row["open"].clone(), window, cx);
             } else if row["settled"] != true && !key.is_empty() {
                 self.open_dock_ask_modal(&key, window, cx);

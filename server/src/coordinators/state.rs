@@ -167,6 +167,19 @@ pub fn classify_thread_session(
         "sleeping" => return ThreadState::Sleeping,
         _ => return ThreadState::Closed,
     }
+    // CDXC:Coordinators 2026-12-06 FIX (work-items review Card 9):
+    // When a thread's terminal/host died and self-heal gave up, `lifecycleState` stays `"running"`
+    // and its stale `agentActivity` hook may still say `"working"`. Never classify a gave-up
+    // crashed thread as `Working` — return `Waiting` (classified as `AgentExited` in
+    // `thread_wait_info`) so its work item drops to Not being worked on at once.
+    if let (Some(pid), Some(sid)) = (
+        session.get("projectId").and_then(Value::as_str),
+        session.get("sessionId").and_then(Value::as_str),
+    ) {
+        if crate::session_self_heal::attention_detail(pid, sid).is_some() {
+            return ThreadState::Waiting;
+        }
+    }
     // CDXC:Coordinators 2026-10-15 DECISION: User: "report to the orchestrator once the fast stage gives up". A thread whose turn ended on a connection or server error is still working while one of Ghostex's quick tries is ahead; it is reported, with the slow schedule noted, only after they all failed (accounts/api_errors.rs).
     if crate::accounts::api_errors::quick_retry_pending(session) {
         return ThreadState::Working;
@@ -305,6 +318,20 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
     }
     if state != ThreadState::Waiting {
         return session_usage_limit_info(session, None, false);
+    }
+    if let (Some(pid), Some(sid)) = (
+        session.get("projectId").and_then(Value::as_str),
+        session.get("sessionId").and_then(Value::as_str),
+    ) {
+        if let Some(detail) = crate::session_self_heal::attention_detail(pid, sid) {
+            return Some(ThreadWaitInfo {
+                kind: ThreadWaitKind::AgentExited,
+                summary: detail.to_string(),
+                resets_at: None,
+                auto_recover: false,
+                needs_user: false,
+            });
+        }
     }
     let screen = recorded_screen_wait(session);
     if let Some(wait) = screen

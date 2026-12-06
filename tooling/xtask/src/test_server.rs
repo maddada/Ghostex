@@ -1701,7 +1701,23 @@ fn stop(server: &Server) -> Res {
             .ok()
             .and_then(|value| value["sessions"].as_array().cloned())
             .unwrap_or_default();
-        let failed = results.iter().filter(|r| r["ok"] != true).count();
+        let failed_rows: Vec<String> = results
+            .iter()
+            .filter(|r| r["ok"] != true)
+            .map(|r| {
+                let id = r["sessionId"]
+                    .as_str()
+                    .or_else(|| r["globalRef"].as_str())
+                    .unwrap_or("?");
+                let title = r["title"].as_str().unwrap_or("");
+                if title.is_empty() {
+                    id.to_string()
+                } else {
+                    format!("{id} (\"{title}\")")
+                }
+            })
+            .collect();
+        let failed = failed_rows.len();
         if closed.status.success() {
             println!(
                 "Closed {} session(s){}.",
@@ -1712,6 +1728,13 @@ fn stop(server: &Server) -> Res {
                     String::new()
                 }
             );
+            if !failed_rows.is_empty() {
+                eprintln!(
+                    "Sessions left open on {}: {}",
+                    server.name,
+                    failed_rows.join(", ")
+                );
+            }
         } else {
             eprintln!(
                 "ghostex kill all failed (stop-all still kills the daemons): {}{}",

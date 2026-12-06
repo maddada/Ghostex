@@ -81,6 +81,7 @@ fn ssh_server_of(state: &str) -> SshServer {
         return SshServer {
             installed: Some(true),
             install_command: None,
+            phone_approval_sets_up: false,
         };
     }
     if state.contains("ssh-missing") || state.contains("ssh-installing") {
@@ -88,6 +89,7 @@ fn ssh_server_of(state: &str) -> SshServer {
             installed: Some(false),
             install_command: (!state.contains("nopm"))
                 .then(|| "sudo apt install openssh-server".to_string()),
+            phone_approval_sets_up: false,
         };
     }
     SshServer::default()
@@ -108,6 +110,7 @@ fn poll_answer(state: &str) -> ConnectPoll {
             phone: true,
             words: vec!["harbor".into(), "koala".into(), "angle".into()],
             approval_id: "approval-1".to_string(),
+            sets_up_ssh: false,
         }]
     } else {
         Vec::new()

@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use crate::domain::DomainStateError;
 
 mod buttons;
+mod launch_defaults;
 mod model;
 mod mutations;
 mod normalize;
@@ -19,6 +20,7 @@ mod roster;
 mod tests;
 
 pub use buttons::*;
+pub(crate) use launch_defaults::*;
 pub use model::*;
 pub use mutations::*;
 pub(crate) use normalize::*;

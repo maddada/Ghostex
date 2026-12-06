@@ -25,6 +25,8 @@ pub mod coordinator_threads;
 pub mod dock_approvals;
 pub mod dock_stack;
 pub mod document;
+pub mod inbox_catch_up;
+pub mod inbox_statuses;
 pub mod minimap;
 pub mod minimap_rail;
 pub mod native_switch;

@@ -572,6 +572,49 @@ pub(super) fn session_sender(
     }
 }
 
+/// Names any open In progress work items attached to a dead/crashed thread so its report tells
+/// the coordinator right away that they dropped to Not being worked on (work-items review Card 9).
+async fn dropped_items_note_for_dead_thread(
+    state: &Arc<AppState>,
+    coordinator: &SessionKey,
+    thread_key: &SessionKey,
+) -> Option<String> {
+    let paths = state.paths.clone();
+    let coordinator = coordinator.clone();
+    let thread_key = thread_key.clone();
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).ok()?;
+        let items = coordinators::list_work_items(&db, &coordinator).ok()?;
+        let affected: Vec<String> = items
+            .iter()
+            .filter(|item| {
+                item.dropped_at.is_none()
+                    && item.finished_at.is_none()
+                    && matches!(item.status.as_str(), "moving" | "blocked")
+                    && item.has_thread(&thread_key.0, &thread_key.1)
+            })
+            .map(|item| {
+                format!(
+                    "{} {}",
+                    item.reference(),
+                    coordinators::short_work_title(&item.title, 60)
+                )
+            })
+            .collect();
+        if affected.is_empty() {
+            return None;
+        }
+        let first_ref = affected[0].split(' ').next().unwrap_or("W1");
+        Some(format!(
+            "Work item(s) dropped to Not being worked on: {}. Attach a replacement thread (`ghostex coordinator item edit {first_ref} --thread <new-ref>`), ask the user (`item ask`), or drop it (`item drop {first_ref}`).",
+            affected.join("; ")
+        ))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 fn closed_sender(state: &AppState, thread: &ThreadRecord) -> MessageSender {
     MessageSender {
         title: thread
@@ -1966,23 +2009,67 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     );
                     continue;
                 }
-                // A Live page the thread showed becomes the coordinator's own page, so the user
-                // answers it in the coordinator's Inbox (visual_pages/forward.rs,
+                // A Live page the thread showed (pasted in its reply OR published with
+                // `ghostex show` without pasting the block, Q676) becomes the coordinator's own
+                // page, so the user answers it in the coordinator's Inbox (visual_pages/forward.rs,
                 // CDXC:Coordinators 2026-11-29).
-                let (message, page_note) = match message {
-                    Some(text) if crate::visual_pages::has_page_blocks(&text) => {
-                        let forward_state = state.clone();
-                        let coordinator_ref = crate::ids::create_global_session_ref(
-                            state.metadata.server_id.as_str(),
-                            &coordinator.0,
-                            &coordinator.1,
-                        );
-                        let original = text.clone();
-                        tokio::task::spawn_blocking(move || {
-                            let forwarded = crate::visual_pages::forward_thread_pages(
+                let (message, page_note) = {
+                    let forward_state = state.clone();
+                    let coordinator_ref = crate::ids::create_global_session_ref(
+                        state.metadata.server_id.as_str(),
+                        &coordinator.0,
+                        &coordinator.1,
+                    );
+                    let thread_project = report.thread.project_id.clone();
+                    let thread_session = report.thread.session_id.clone();
+                    let original = message.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let text = original.as_deref().unwrap_or_default();
+                        let thread_key = format!("{thread_project}:{thread_session}");
+                        let extra_ids: Vec<String> =
+                            crate::storage::open_gxserver_database(&forward_state.paths)
+                                .ok()
+                                .map(|db| {
+                                    let already = crate::visual_pages::read_forwarded_thread_pages(
+                                        &db,
+                                        &thread_key,
+                                    );
+                                    crate::session_chat_open_questions::read_published_page_ids(
+                                        &db,
+                                        &thread_project,
+                                        &thread_session,
+                                    )
+                                    .into_iter()
+                                    .filter(|id| !already.contains(&id.to_ascii_lowercase()))
+                                    .filter(|id| {
+                                        crate::visual_pages::published_page_summary(
+                                            &forward_state.paths.root_dir,
+                                            id,
+                                            &thread_project,
+                                            &thread_session,
+                                        )
+                                        .is_some_and(
+                                            |summary| !summary.retired && !summary.answered,
+                                        )
+                                    })
+                                    .collect()
+                                })
+                                .unwrap_or_default();
+                        if !crate::visual_pages::has_page_blocks(text) && extra_ids.is_empty() {
+                            return (original, None);
+                        }
+                        let (forwarded, handled) =
+                            crate::visual_pages::forward_unpasted_thread_pages(
                                 &forward_state,
                                 &coordinator_ref,
-                                &original,
+                                text,
+                                &extra_ids,
+                                |id| {
+                                    crate::visual_pages::stored_page(
+                                        &forward_state.paths.root_dir,
+                                        id,
+                                    )
+                                },
                                 |id| {
                                     crate::visual_pages::stored_page(
                                         &forward_state.paths.root_dir,
@@ -1990,13 +2077,27 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     )
                                 },
                             );
-                            let note = crate::visual_pages::forwarded_note(&forwarded);
-                            (Some(forwarded.message), note)
-                        })
-                        .await
-                        .unwrap_or((Some(text), None))
-                    }
-                    message => (message, None),
+                        if !handled.is_empty() {
+                            if let Ok(db) =
+                                crate::storage::open_gxserver_database(&forward_state.paths)
+                            {
+                                crate::visual_pages::note_forwarded_thread_pages(
+                                    &db,
+                                    &thread_key,
+                                    &handled,
+                                );
+                            }
+                        }
+                        let note = crate::visual_pages::forwarded_note(&forwarded);
+                        let next_message = if forwarded.message.is_empty() {
+                            original
+                        } else {
+                            Some(forwarded.message)
+                        };
+                        (next_message, note)
+                    })
+                    .await
+                    .unwrap_or((message, None))
                 };
                 let body = report_body(
                     &if *cut_off {
@@ -2018,17 +2119,64 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     Some(note) => format!("{body}\n\n{note}"),
                     None => body,
                 };
+                let smoke_leftovers = if coordinators::is_smoke_or_test_text(&report.sender.title)
+                    || coordinators::is_smoke_or_test_text(&report.thread.task)
+                {
+                    let leftover_state = state.clone();
+                    let exclude = vec![coordinator.clone(), report.thread.key()];
+                    let since = report.thread.created_at.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let db = open_gxserver_database(&leftover_state.paths).ok()?;
+                        let repo =
+                            DomainRepository::new(&db, leftover_state.metadata.server_id.as_str());
+                        coordinators::leftover_sessions_note(&repo, &exclude, Some(&since))
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
+                let body = match smoke_leftovers {
+                    Some(note) => format!("{body}\n\n{note}"),
+                    None => body,
+                };
                 let body = match heading {
                     Some(heading) => format!("{heading}\n\n{body}"),
                     None => body,
                 };
                 (body, Some(message.unwrap_or_default()))
             }
-            ReportKind::Waiting { summary, .. } => (
-                report_body(&ThreadReport::Waiting { prompt: summary }, &thread_ref),
-                None,
-            ),
-            ReportKind::Closed => (report_body(&ThreadReport::Closed, &thread_ref), None),
+            ReportKind::Waiting { summary, .. } => {
+                let mut body = report_body(&ThreadReport::Waiting { prompt: summary }, &thread_ref);
+                if report
+                    .session
+                    .as_ref()
+                    .and_then(|s| coordinators::thread_wait_info(s, ThreadState::Waiting))
+                    .is_some_and(|info| info.kind == coordinators::ThreadWaitKind::AgentExited)
+                {
+                    if let Some(note) = dropped_items_note_for_dead_thread(
+                        &state,
+                        &coordinator,
+                        &report.thread.key(),
+                    )
+                    .await
+                    {
+                        body = format!("{body}\n\n{note}");
+                    }
+                }
+                (body, None)
+            }
+            ReportKind::Closed => {
+                let mut body = report_body(&ThreadReport::Closed, &thread_ref);
+                if let Some(note) =
+                    dropped_items_note_for_dead_thread(&state, &coordinator, &report.thread.key())
+                        .await
+                {
+                    body = format!("{body}\n\n{note}");
+                }
+                (body, None)
+            }
             ReportKind::Undelivered {
                 excerpt, evidence, ..
             } => (
@@ -2061,10 +2209,26 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 ),
                 None,
             ),
-            ReportKind::SelfHeal { report } => (
-                crate::session_self_heal::report_text(report, &thread_ref),
-                None,
-            ),
+            ReportKind::SelfHeal {
+                report: heal_report,
+            } => {
+                let mut body = crate::session_self_heal::report_text(heal_report, &thread_ref);
+                if matches!(
+                    heal_report.kind,
+                    crate::session_self_heal::HealReportKind::GaveUp { .. }
+                ) {
+                    if let Some(note) = dropped_items_note_for_dead_thread(
+                        &state,
+                        &coordinator,
+                        &report.thread.key(),
+                    )
+                    .await
+                    {
+                        body = format!("{body}\n\n{note}");
+                    }
+                }
+                (body, None)
+            }
             ReportKind::Stalled { due } => (
                 report_body(
                     &ThreadReport::Stalled {

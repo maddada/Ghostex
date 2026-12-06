@@ -357,6 +357,25 @@ pub enum PendingState {
         answer: Value,
         at_ms: u64,
     },
+    /// Writing the pairing failed off the phone's ask (a Windows SSH setup, windows_phone_ssh.rs):
+    /// the phone's next ask hears why, as it would have from the ask itself.
+    Failed {
+        failure: FinishFailure,
+        at_ms: u64,
+    },
+}
+
+/// Why a pairing finished off the phone's ask failed, kept until the phone asks again.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FinishFailure {
+    /// The Windows administrator prompt was declined.
+    Declined,
+    KeyHeld {
+        name: String,
+        paired: String,
+    },
+    BadRequest(String),
+    Internal(String),
 }
 
 /// The kind of data a waiting pairing keeps with its approval request (`ApprovalStore::attach`).
@@ -455,12 +474,13 @@ impl PendingPairing {
             requested_at_ms: self.requested_at_ms,
             expires_at_ms: self.expires_at_ms,
             over_ssh: self.over_ssh,
+            sets_up_ssh: super::windows_phone_ssh::approval_sets_up_ssh(&self.action.params),
         }
     }
 
     fn is_live(&self, now_ms: u64) -> bool {
         match &self.state {
-            PendingState::Finished { at_ms, .. } => {
+            PendingState::Finished { at_ms, .. } | PendingState::Failed { at_ms, .. } => {
                 now_ms < at_ms + super::pair_device::FINISHED_PAIRING_RETENTION_MS
             }
             PendingState::Finalizing => true,
@@ -619,6 +639,16 @@ impl RemotePairingRuntime {
         if let Some(pending) = self.pending_map().get_mut(id) {
             pending.state = PendingState::Finished {
                 answer,
+                at_ms: now_ms,
+            };
+        }
+    }
+
+    /// Writing `id` failed off the phone's ask; its next ask hears `failure`.
+    pub fn fail_pending(&self, id: &str, failure: FinishFailure, now_ms: u64) {
+        if let Some(pending) = self.pending_map().get_mut(id) {
+            pending.state = PendingState::Failed {
+                failure,
                 at_ms: now_ms,
             };
         }

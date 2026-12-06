@@ -1765,6 +1765,7 @@ impl NativeChatView {
             self.adopt_board_focus(&before, cx);
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
+            self.sync_inbox_catch_up(cx);
             self.sync_inbox_undo_toast(&before, cx);
             self.sync_announcement();
             drop_off_main_thread(before, cx);

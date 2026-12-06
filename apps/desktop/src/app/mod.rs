@@ -24,6 +24,8 @@ pub(crate) mod helpers;
 pub(crate) mod hotkeys;
 pub(crate) mod model;
 pub(crate) mod remote_browser;
+/// Remote screen on every computer: the shared-screen bar, the ask-once prompt, Open screen.
+pub(crate) mod remote_screen_state;
 pub(crate) mod screenshot_mode;
 pub(crate) mod shell_hotkeys;
 pub(crate) mod switch_requests;

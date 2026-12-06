@@ -23,6 +23,7 @@ use crate::app::gx_store::gx_rpc;
 use crate::app::window::frosted_host::{
     FrostedHostKind, hide_frosted_host, host_windows_blur, show_frosted_host,
 };
+use futures::FutureExt as _;
 use gpui::{Bounds, Context, Pixels, Window, point, px, size};
 use serde_json::json;
 use std::rc::Rc;
@@ -44,11 +45,17 @@ enum MoreAction {
     Star,
     CopyReference,
     ReferenceInChat,
+    Theme(&'static str),
 }
 
 /// The menu's actions, in the order of the panel's rows (`more_menu_panel::menu_lines`): Snooze
 /// first while the page waits for answers.
-fn actions(snooze: bool, star: Option<bool>, reference: (bool, bool)) -> Vec<MoreAction> {
+fn actions(
+    snooze: bool,
+    star: Option<bool>,
+    reference: (bool, bool),
+    theme: Option<&str>,
+) -> Vec<MoreAction> {
     let mut actions = Vec::with_capacity(8);
     if snooze {
         actions.push(MoreAction::Snooze);
@@ -61,6 +68,9 @@ fn actions(snooze: bool, star: Option<bool>, reference: (bool, bool)) -> Vec<Mor
     }
     if reference.1 {
         actions.push(MoreAction::ReferenceInChat);
+    }
+    if theme.is_some() {
+        actions.extend([MoreAction::Theme("dark"), MoreAction::Theme("light")]);
     }
     actions.extend([
         MoreAction::ShareLink,
@@ -126,7 +136,43 @@ impl GpuiVisualPageModalWindow {
             self.can_snooze(),
             self.star_state(),
             self.reference_rows(),
+            self.page_theme,
         )
+    }
+
+    /// Asks the page for its theme and whether the reader may switch it (`page::READ_PAGE_THEME`),
+    /// then draws the open menu again with Dark and Light, or without them.
+    pub(super) fn read_page_theme(&mut self, cx: &mut Context<Self>) {
+        let Some(surface) = self.surface.as_ref().map(|surface| surface.downgrade()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Some(mut pending) = surface
+                .update(cx, |surface, _| {
+                    surface.evaluate_page_script(super::page::READ_PAGE_THEME)
+                })
+                .ok()
+                .flatten()
+            else {
+                return;
+            };
+            let timeout = cx
+                .background_executor()
+                .timer(std::time::Duration::from_secs(1));
+            let answer = futures::select! {
+                answer = (&mut pending.settled).fuse() => answer.ok().flatten(),
+                _ = timeout.fuse() => None,
+            };
+            drop(pending);
+            let theme = answer.as_deref().and_then(super::page::switchable_theme);
+            let _ = this.update(cx, |this, cx| {
+                if this.page_theme != theme {
+                    this.page_theme = theme;
+                    this.refresh_more_menu(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Draws the open menu again at the height of its rows (Snooze, Star page or the page's age
@@ -163,6 +209,7 @@ impl GpuiVisualPageModalWindow {
             snooze: false,
         });
         self.show_more_menu(cx);
+        self.read_page_theme(cx);
         cx.notify();
     }
 
@@ -174,6 +221,7 @@ impl GpuiVisualPageModalWindow {
         let snooze = self.can_snooze();
         let star = self.star_state();
         let reference = self.reference_rows();
+        let theme = self.page_theme;
         let lines = self.more_menu_lines();
         let snooze_top = first_row_top(&lines);
         let light = self.glass.light;
@@ -191,7 +239,8 @@ impl GpuiVisualPageModalWindow {
                     lines.clone(),
                     (menu.snooze && snooze).then_some(0),
                     Rc::new(move |index, cx| {
-                        let Some(action) = actions(snooze, star, reference).get(index).copied()
+                        let Some(action) =
+                            actions(snooze, star, reference, theme).get(index).copied()
                         else {
                             return;
                         };
@@ -320,6 +369,13 @@ impl GpuiVisualPageModalWindow {
                 }
             }
             MoreAction::Import => self.import_answers(cx),
+            MoreAction::Theme(theme) => {
+                if let Some(surface) = &self.surface {
+                    let script = super::page::set_page_theme_script(theme);
+                    surface.update(cx, |surface, _| surface.execute_app_owned_script(&script));
+                }
+                self.page_theme = Some(theme);
+            }
             MoreAction::Star => self.star_page(cx),
             MoreAction::Snooze => {}
         }

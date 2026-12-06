@@ -195,6 +195,7 @@ pub(crate) fn waiting_devices_of(answer: &Value) -> Vec<WaitingDevice> {
                     .filter_map(|word| word.as_str().map(str::to_string))
                     .collect(),
                 approval_id: text(device, "approvalId").filter(|id| !id.is_empty())?,
+                sets_up_ssh: device.get("setsUpSsh").and_then(Value::as_bool) == Some(true),
             })
         })
         .collect()

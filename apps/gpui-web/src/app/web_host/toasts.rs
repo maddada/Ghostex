@@ -218,6 +218,9 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::ProjectFileTrust { ask_id } => {
                 crate::app::project_file_trust::answer(ask_id, true);
             }
+            // Raised only by the desktop app, for its own computer's screen
+            // (app/remote_screen_state.rs).
+            GpuiAppToastAction::RemoteScreenApproval { .. } => {}
         }
     }
 

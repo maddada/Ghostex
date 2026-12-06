@@ -91,6 +91,8 @@ action_kinds! {
     SetWorkTopic => "setWorkTopic",
     UnsnoozeWorkAsk => "unsnoozeWorkAsk",
     BeingBuilt => "beingBuilt",
+    InboxStatuses => "inboxStatuses",
+    InboxCatchUp => "inboxCatchUp",
     RunNeedsYouCommand => "runNeedsYouCommand",
     StopNeedsYouCommand => "stopNeedsYouCommand",
     ShowInChat => "showInChat",

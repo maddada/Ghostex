@@ -215,15 +215,27 @@ fn short_hash(text: &str) -> String {
         .collect()
 }
 
-/// The thread's reply with each Live page it shows published here as its coordinator's page (read
-/// from its computer by page id), and the note the report adds about them
-/// (visual_pages/forward.rs).
+/// The thread's reply with each Live page it shows (pasted OR published with `ghostex show`
+/// without pasting the block, Q676) published here as its coordinator's page (read from its
+/// computer by page id), and the note the report adds about them (visual_pages/forward.rs).
 async fn forward_remote_pages(
     state: &Arc<AppState>,
     report: &PendingRemoteReport,
     text: String,
 ) -> (String, Option<String>) {
-    if !crate::visual_pages::has_page_blocks(&text) {
+    let remote_published_ids: Vec<String> = report
+        .session
+        .as_ref()
+        .and_then(|session| session.pointer("/runtimeSettings/sessionChatPublishedPages"))
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !crate::visual_pages::has_page_blocks(&text) && remote_published_ids.is_empty() {
         return (text, None);
     }
     let (forward_state, computer) = (state.clone(), report.computer.clone());
@@ -233,12 +245,32 @@ async fn forward_remote_pages(
         &project_id,
         &session_id,
     );
+    let thread_key = format!(
+        "{}:{}:{}",
+        report.thread.server_id, report.thread.project_id, report.thread.session_id
+    );
     let original = text.clone();
     tokio::task::spawn_blocking(move || {
-        let forwarded = crate::visual_pages::forward_thread_pages(
+        let extra_ids: Vec<String> = if remote_published_ids.is_empty() {
+            Vec::new()
+        } else {
+            let already = crate::storage::open_gxserver_database(&forward_state.paths)
+                .ok()
+                .map(|db| crate::visual_pages::read_forwarded_thread_pages(&db, &thread_key))
+                .unwrap_or_default();
+            remote_published_ids
+                .into_iter()
+                .filter(|id| !already.contains(&id.to_ascii_lowercase()))
+                .collect()
+        };
+        if !crate::visual_pages::has_page_blocks(&original) && extra_ids.is_empty() {
+            return (original, None);
+        }
+        let (forwarded, handled) = crate::visual_pages::forward_unpasted_thread_pages(
             &forward_state,
             &coordinator_ref,
             &original,
+            &extra_ids,
             |id| {
                 remote_rpc(
                     &computer,
@@ -247,7 +279,20 @@ async fn forward_remote_pages(
                 )
                 .and_then(|answer| crate::visual_pages::ForwardPage::from_answer(&answer))
             },
+            |id| {
+                remote_rpc(
+                    &computer,
+                    crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT,
+                    json!({ "pageId": id }),
+                )
+                .and_then(|answer| crate::visual_pages::ForwardPage::from_unpasted_answer(&answer))
+            },
         );
+        if !handled.is_empty() {
+            if let Ok(db) = crate::storage::open_gxserver_database(&forward_state.paths) {
+                crate::visual_pages::note_forwarded_thread_pages(&db, &thread_key, &handled);
+            }
+        }
         let note = crate::visual_pages::forwarded_note(&forwarded);
         (forwarded.message, note)
     })

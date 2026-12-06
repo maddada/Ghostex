@@ -11,6 +11,12 @@
 //! it needs this computer's folder picker), Ask AI to fix and Remove project, which asks once. A
 //! fix says so in the popover, which closes about 3 seconds later; the project's next snapshot has
 //! no mark. A click outside or on the mark again closes it, and nothing opens it by itself.
+//!
+//! CDXC:Projects 2026-12-06 DECISION: User (Q662): Remove project asks "Are you sure?" in its own
+//! row, the menus' confirm-in-place (gx-core confirm_in_place.rs): the first press arms it in the
+//! same spot with its icon kept, a second under 200 ms counts for nothing, and it goes back after
+//! 4 s, on any other press in the popover, or when the popover closes. Replaces the "Remove <name>
+//! from Ghostex" second press, which waited forever and took any second press.
 //! SEE-ALSO: packages/gx-core/src/sidebar_view/folder_problem.rs (the words),
 //! server/src/project_folder_problem.rs (the diagnosis), gx_store/create/folder_pick.rs (Locate's
 //! relocation, which reports back here).
@@ -49,8 +55,8 @@ pub(crate) struct FolderPopover {
     /// The fix that worked: the two lines the popover shows until it closes.
     pub(crate) done: Option<(String, String)>,
     pub(crate) error: Option<String>,
-    /// Remove project was clicked once and asks again.
-    pub(crate) confirm_remove: bool,
+    /// When Remove project took its first press and read "Are you sure?".
+    pub(crate) remove_armed: Option<Instant>,
 }
 
 /// The mark's amber, apart from an offline computer's soft red (0xff9494).
@@ -297,19 +303,41 @@ impl GhostexGpuiApp {
     fn folder_popover_ask_ai(&mut self, _prompt: String, _cx: &mut gpui::Context<Self>) {}
 
     fn folder_popover_remove(&mut self, group_id: &str, cx: &mut gpui::Context<Self>) {
+        use ghostex_gx_core::confirm_in_place::{
+            CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
+        };
         let Some(popover) = self.native_sidebar.folder_popover.as_mut() else {
             return;
         };
-        if !popover.confirm_remove {
-            popover.confirm_remove = true;
-            cx.notify();
-            return;
+        match confirm_press(popover.remove_armed.map(|at| at.elapsed())) {
+            ConfirmPress::Arm => {
+                popover.remove_armed = Some(Instant::now());
+                // Back to its label once the wait is over.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(CONFIRM_IN_PLACE_TIMEOUT)
+                        .await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+                cx.notify();
+            }
+            ConfirmPress::Ignore => {}
+            ConfirmPress::Run => {
+                self.close_folder_popover(cx);
+                self.dispatch_native_sidebar_command(
+                    json!({ "type": "removeWorkspaceProjectForGroup", "groupId": group_id }),
+                    cx,
+                );
+            }
         }
-        self.close_folder_popover(cx);
-        self.dispatch_native_sidebar_command(
-            json!({ "type": "removeWorkspaceProjectForGroup", "groupId": group_id }),
-            cx,
-        );
+    }
+
+    /// Another press in the popover stands an armed Remove project down.
+    fn folder_popover_disarm_remove(&mut self) {
+        if let Some(popover) = self.native_sidebar.folder_popover.as_mut() {
+            popover.remove_armed = None;
+        }
     }
 
     /// The slashed computer after the project's name, when its folder is missing.
@@ -533,6 +561,7 @@ impl GhostexGpuiApp {
                         label
                     }))
                     .on_click(cx.listener(move |app, _, _, cx| {
+                        app.folder_popover_disarm_remove();
                         if app
                             .native_sidebar
                             .folder_popover
@@ -575,6 +604,8 @@ impl GhostexGpuiApp {
                     fg,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
+                    app.folder_popover_disarm_remove();
+                    cx.notify();
                     app.folder_popover_locate(raw_id.clone(), cx);
                 })),
             );
@@ -607,8 +638,10 @@ impl GhostexGpuiApp {
                 row(
                     "folder-popover-remove",
                     "titlebar/trash.svg",
-                    if popover.confirm_remove {
-                        format!("Remove {} from Ghostex", group.title)
+                    if popover.remove_armed.is_some_and(|at| {
+                        at.elapsed() < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
+                    }) {
+                        ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL.to_string()
                     } else {
                         "Remove project".to_string()
                     },

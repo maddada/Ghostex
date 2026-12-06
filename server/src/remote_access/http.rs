@@ -199,12 +199,14 @@ pub(crate) async fn handle_remote_access_http(
             .await
         }
         // `pending`: phones waiting for approval, with the words to compare (pairing v2).
+        // `phoneApps`: the phone app versions heard since gxserver started (phone_apps.rs).
         "/api/pairedDevices" => {
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
                 Ok(json!({
                     "devices": list_paired_devices_json(&db)?,
                     "pending": waiting_devices(&pairing_runtime, &security),
+                    "phoneApps": super::phone_apps::phone_apps_json(),
                 }))
             })
             .await
@@ -613,6 +615,55 @@ pub(crate) async fn handle_remote_access_http(
             };
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
+                // A pairing whose finish can outlast the phone's ask (a Windows SSH setup) finishes
+                // on its own thread, with its own database connection (`pairing_status`).
+                let finish_in_background = |pending: PendingPairing| {
+                    let paths = paths.clone();
+                    let tailcat_runtime = tailcat_runtime.clone();
+                    let pairing_runtime = pairing_runtime.clone();
+                    let device_tokens = device_tokens.clone();
+                    let security = security.clone();
+                    let logger = logger.clone();
+                    let id = pending.id.clone();
+                    let failed_runtime = pairing_runtime.clone();
+                    let started = std::thread::Builder::new()
+                        .name("ghostex-pairing-finish".to_string())
+                        .spawn(move || {
+                            let db = match open_gxserver_database(&paths) {
+                                Ok(db) => db,
+                                Err(error) => {
+                                    pairing_runtime.fail_pending(
+                                        &pending.id,
+                                        FinishFailure::Internal(format!("{error:#}")),
+                                        crate::security::now_ms(),
+                                    );
+                                    return;
+                                }
+                            };
+                            let context = PairingContext {
+                                paths: &paths,
+                                db: &db,
+                                tailcat_runtime: &tailcat_runtime,
+                                pairing_runtime: &pairing_runtime,
+                                device_tokens: &device_tokens,
+                                security: &security,
+                                logger: &logger,
+                                append_key: &append_authorized_key,
+                                remove_key: &remove_authorized_key,
+                                finish_in_background: None,
+                            };
+                            finish_pairing_in_background(&context, &pending);
+                        });
+                    if let Err(error) = started {
+                        failed_runtime.fail_pending(
+                            &id,
+                            FinishFailure::Internal(format!(
+                                "Could not start finishing the pairing: {error}"
+                            )),
+                            crate::security::now_ms(),
+                        );
+                    }
+                };
                 let context = PairingContext {
                     paths: &paths,
                     db: &db,
@@ -623,6 +674,7 @@ pub(crate) async fn handle_remote_access_http(
                     logger: &logger,
                     append_key: &append_authorized_key,
                     remove_key: &remove_authorized_key,
+                    finish_in_background: Some(&finish_in_background),
                 };
                 /*
                 CDXC:RemotePairing 2026-11-09 WHY:

@@ -804,6 +804,19 @@ impl SettledPrefix {
             &mut found,
             state.session.resource_index.view(),
         );
+        if !state.extras.panels.answered_page_ids.is_empty() {
+            for asker in found.iter_mut() {
+                if asker.kind == crate::transcript::open_questions::AskerKind::Page
+                    && state
+                        .extras
+                        .panels
+                        .answered_page_ids
+                        .contains(&asker.id.to_ascii_lowercase())
+                {
+                    asker.answered = true;
+                }
+            }
+        }
         crate::transcript::open_questions::share_answers(&mut found);
         // `mark_inherited`, with the prefix's times kept rather than searched for.
         if let Some(forked_at) = state.session.forked_at {
@@ -1274,5 +1287,6 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         seen_pictures: std::cell::OnceCell::new(),
         quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
         coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
+        server_answered_pages: Some(&state.extras.panels.answered_page_ids),
     }
 }

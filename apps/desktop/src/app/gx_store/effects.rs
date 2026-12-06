@@ -91,6 +91,8 @@ impl GxStoreHost {
                 effect @ (Effect::MachineLive { .. }
                 | Effect::RefetchSidebarHud { .. }
                 | Effect::DomainProjectChanged { .. }) => self.app_effects.push(effect),
+                // Every computer's Remote screen status (app/remote_screen_state.rs).
+                effect @ Effect::RemoteScreenChanged { .. } => self.app_effects.push(effect),
                 // Home gxserver's box registry is read again (gx_store/cloud_boxes.rs).
                 effect @ Effect::RefetchCloudBoxes => self.app_effects.push(effect),
                 // Attention: the acknowledgement timer, the report to the session's daemon and the
@@ -163,6 +165,7 @@ impl GhostexGpuiApp {
                     machine.remote_id().map(str::to_string),
                     cx,
                 );
+                self.remote_screen_refresh_status(machine.clone(), cx);
                 if machine.is_local() {
                     self.navigation_history_refresh(cx);
                     self.gx_store_refresh_cloud_boxes(cx);
@@ -175,6 +178,9 @@ impl GhostexGpuiApp {
                 self.gx_store_perform_hud_effect(effect, cx)
             }
             Effect::RefetchCloudBoxes => self.gx_store_refresh_cloud_boxes(cx),
+            Effect::RemoteScreenChanged { machine, status } => {
+                self.remote_screen_apply_status(machine, *status, cx)
+            }
             Effect::SettingsSyncNote { note } => self.gx_store_show_settings_sync_note(&note, cx),
             Effect::SwitchRequest { machine, request } => {
                 self.show_gpui_switch_request_toast(machine, *request, cx)
