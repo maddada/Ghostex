@@ -66,7 +66,8 @@ pub(crate) struct NativeSidebarSnapshot {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeSidebarGroup {
-    pub(crate) title_tooltip: Option<String>,
+    #[serde(skip)]
+    pub(crate) title_tooltip: Option<ghostex_gx_core::ProjectTooltip>,
     pub(crate) group_id: String,
     pub(crate) storage_id: String,
     pub(crate) summary: Value,

@@ -381,7 +381,7 @@ pub fn panel_ref_hover_texts(
     let mut sessions = BTreeMap::new();
     for group in &view.groups {
         if let Some(tooltip) = &group.core.title_tooltip {
-            projects.insert(group.core.group_id.clone(), tooltip.clone());
+            projects.insert(group.core.group_id.clone(), tooltip.text());
         }
         for session in &group.core.sessions {
             sessions.insert(
