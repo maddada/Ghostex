@@ -505,6 +505,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             json!({ "initialSearchQuery": if query.is_empty() { "font".to_string() } else { query } })
         }
         "search-other" => json!({ "initialSearchQuery": "tailscale" }),
+        // Settings > Permissions searched for its project levels, so the Overrides fold shows.
+        "permissions-overrides" => {
+            json!({ "initialTab": "permissions", "initialSearchQuery": "project levels" })
+        }
         // Settings > Coordinators (with `GHOSTEX_NATIVE_MODAL_DEMO_COORDINATORS_ENV`, a test
         // server's coordinators, settings_coordinators.rs).
         "coordinators" => json!({ "initialTab": "coordinators" }),

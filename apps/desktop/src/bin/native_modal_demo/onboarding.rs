@@ -253,6 +253,9 @@ fn cli_state(host: &DemoHost, agent_id: &str) -> Value {
 }
 
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
+    if super::env("GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS") == "1" {
+        set_still_frames();
+    }
     let state = demo.state.as_str();
     let (
         initial_panel,

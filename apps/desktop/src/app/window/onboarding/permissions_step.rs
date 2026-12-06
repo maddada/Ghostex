@@ -289,10 +289,12 @@ impl GpuiOnboardingWindow {
         let asking = self.permissions_step.asking;
         let line = |bold: &'static str, rest: &'static str| {
             div()
+                .w_full()
                 .flex()
-                .flex_wrap()
+                .flex_col()
+                .gap(s.px(2.0))
                 .child(nm(s, 13.5, 600.0).child(bold))
-                .child(ss(s, 13.5).child(rest))
+                .child(ss(s, 13.5).w_full().child(rest))
         };
         let cancel = self.control(
             s,
@@ -336,7 +338,10 @@ impl GpuiOnboardingWindow {
             cx,
             |this, _, cx| this.confirm_skip_permissions(cx),
         );
+        // Solid, so the step's own text never shows through the notice (AGENTS.md: floating pieces
+        // without artwork take their solid colour).
         let dialog = glass(s)
+            .bg(gpui::rgb(0x15_18_21))
             .w(s.px(520.0))
             .p(s.px(22.0))
             .flex()
@@ -348,25 +353,26 @@ impl GpuiOnboardingWindow {
             ))
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .flex_col()
-                    .gap(s.px(8.0))
+                    .gap(s.px(10.0))
                     .p(s.px(12.0))
                     .rounded(s.px(10.0))
                     .border_1()
                     .border_color(white(0.08))
                     .bg(white(0.03))
                     .child(line(
-                        "Your responsibility: ",
-                        "back up your data and run agents in a sandbox or Cloud Box when working with untrusted code.",
+                        "Your responsibility",
+                        "Back up your data and run agents in a sandbox or Cloud Box when working with untrusted code.",
                     ))
                     .child(line(
-                        "Still checked: ",
-                        "delete commands go to the supervisor model first. Removing your home, system, or project folder is always blocked.",
+                        "Still checked",
+                        "Delete commands go to the supervisor model first. Removing your home, system, or project folder is always blocked.",
                     ))
                     .child(line(
-                        "Still asks you: ",
-                        "pairing a phone or computer, Easy Connect, Collab shares, and private secret cards.",
+                        "Still asks you",
+                        "Pairing a phone or computer, Easy Connect, Collab shares, and private secret cards.",
                     )),
             )
             .child(ss(s, 12.5).child(

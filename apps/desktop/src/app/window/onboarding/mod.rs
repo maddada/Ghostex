@@ -55,6 +55,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+static STILL_FRAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// WHY: the headless preview (native_modal_demo, `GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1`) runs on
+/// gpui's test clock, which never goes idle while every frame asks for the next one and the
+/// backdrop keeps painting, so its snapshot never came. It turns both off and draws one still frame.
+pub(crate) fn set_still_frames() {
+    STILL_FRAMES.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn still_frames() -> bool {
+    STILL_FRAMES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// CDXC:Onboarding 2026-09-11 WHY:
 /// The onboarding renders a 1672x941 stage scaled to fit its window, so the frame keeps that aspect ratio at a size that still fits a 1440x900 screen with the menu bar and Dock.
 pub(crate) const ONBOARDING_MODAL_WIDTH: f32 = 1400.0;
@@ -918,16 +931,14 @@ impl GpuiOnboardingWindow {
                     }
                     true
                 });
-                if !matches!(alive, Ok(true)) {
+                if !matches!(alive, Ok(true)) || still_frames() {
                     return;
                 }
                 let spent = frame_started.elapsed();
                 let interval = Duration::from_millis(1000 / 12);
-                // At least 1 ms, so a frame that overran still yields: the headless preview's
-                // test clock parks only between timers.
-                cx.background_executor()
-                    .timer(interval.saturating_sub(spent).max(Duration::from_millis(1)))
-                    .await;
+                if spent < interval {
+                    cx.background_executor().timer(interval - spent).await;
+                }
             }
         })
         .detach();
@@ -1400,7 +1411,9 @@ impl Render for GpuiOnboardingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         self.tick(now, cx);
-        window.request_animation_frame();
+        if !still_frames() {
+            window.request_animation_frame();
+        }
         interact::begin_frame();
         self.begin_focus_frame(window);
         let viewport = window.viewport_size();
