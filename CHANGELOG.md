@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **CLI `--no-open` and `--no-wait` flags work again:** `ghostex` flag lookups now match both kebab-case and camelCase keys, fixing `--no-open` in `ghostex connectors` and `--no-wait` in RPC approval calls and `ghostex agent-cli`.
+- **The model pill keeps its model when you open a chat again:** going back to a chat, most often one on another computer, no longer shows just "Model" in the chat box until the chat finishes loading, and asks again until it knows the model. On the computer, the web and the phone. A chat on another computer also notices within about 45 seconds when the link to it has gone silent and reconnects, instead of showing "Idle" while the agent works.
+- **Short session refs prefer open sessions in the current project:** passing a short session ref (like `G…`) to `ghostex` commands such as `read-session-chat` now picks an open session over a stopped one in another project and prefers the current project first instead of failing with a multiple-match error, and `--request-id` help notes the 24-hour memory window ([#985](https://github.com/maddada/Ghostex/issues/985)).
+
 ### 🩹 Fixes and polish
 
 - **More removes ask "Are you sure?" in place:** a routine's Remove in GBot Settings > Routines and Remove project in a missing folder's popover now read "Are you sure?" on the first click and act on the second, like the menus. Two quick clicks in a row don't count, and the button goes back after a few seconds instead of waiting forever.
@@ -9,7 +13,14 @@
 
 ## 12.11.0 - 2026-12-06
 
-**Ghostex 12.11.0 is out.** Coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.
+**Ghostex 12.11.0 is out.** A faster first run that ends in a live chat, coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.
+
+### 🚀 Getting started
+
+- **A faster first run that ends in a live chat:** setup goes straight from Agents to Preferences to Start chatting, which opens a chat with your default agent and three starter tasks to pick from. The intro video and chat import are still in the sidebar card, the menu and Tips > Setup.
+- **Continue without an agent that won't connect:** when an agent fails to connect during setup, you can try again or go on without it and connect it later in Settings > Agents.
+- **Your phone, when it helps:** the sidebar shows one card at a time: update the Ghostex app on your phone when it is too old, follow an agent on your phone after one waited for you while you were away, or a slim Connect a Phone entry you can hide.
+- **New chats start on an agent you have:** with no agent picked yet, a new chat starts on your default agent, or the first one installed, instead of Codex, so a first chat no longer fails on a computer without Codex.
 
 ### 🧭 Coordinators
 

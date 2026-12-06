@@ -47,9 +47,10 @@ fn acknowledge_session_attention(
             message: format!("SQLite gxserver state error: {error}"),
         })?;
     // The row keeps the project it was written under; the session may have moved since.
+    // Prefer an open session when a bare sessionId collides with an older stopped row.
     let Some(project_id) = db
         .query_row(
-            "SELECT projectId FROM sessions WHERE sessionId = ?1 LIMIT 1",
+            "SELECT projectId FROM sessions WHERE sessionId = ?1 ORDER BY (lifecycleState = 'stopped') ASC, updatedAt DESC LIMIT 1",
             params![session_id],
             |row| row.get::<_, String>(0),
         )
