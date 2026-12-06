@@ -37,6 +37,17 @@ pub struct Project {
     pub sessions: Vec<Session>,
 }
 
+/// Another computer this one is connected to, listed below this computer's sessions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Computer {
+    pub server_id: String,
+    pub name: String,
+    pub projects: Vec<Project>,
+    /// Why its sessions could not be read, when they could not.
+    pub unavailable: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -46,6 +57,7 @@ pub struct Snapshot {
     pub working: u32,
     pub needs_you: u32,
     pub projects: Vec<Project>,
+    pub computers: Vec<Computer>,
     pub start_at_login: Option<bool>,
     /// The newer version an update would install, when there is one.
     pub update: Option<String>,
@@ -57,6 +69,12 @@ pub struct Snapshot {
 pub enum Action {
     Open,
     OpenSession {
+        project_id: String,
+        session_id: String,
+    },
+    /// A session on a connected computer, by that computer's server id.
+    OpenComputerSession {
+        server_id: String,
         project_id: String,
         session_id: String,
     },
@@ -74,6 +92,11 @@ impl Action {
                 project_id,
                 session_id,
             } => format!("session:{project_id}:{session_id}"),
+            Action::OpenComputerSession {
+                server_id,
+                project_id,
+                session_id,
+            } => format!("computer:{server_id}:{project_id}:{session_id}"),
             Action::Update => "update".into(),
             Action::StartAtLogin(true) => "login:on".into(),
             Action::StartAtLogin(false) => "login:off".into(),
@@ -90,6 +113,19 @@ impl Action {
             "login:off" => Action::StartAtLogin(false),
             "restart" => Action::Restart,
             "stop" => Action::Stop,
+            other if other.starts_with("computer:") => {
+                let mut parts = other["computer:".len()..].splitn(3, ':');
+                let (server_id, project_id, session_id) =
+                    (parts.next()?, parts.next()?, parts.next()?);
+                if server_id.is_empty() || project_id.is_empty() || session_id.is_empty() {
+                    return None;
+                }
+                Action::OpenComputerSession {
+                    server_id: server_id.to_string(),
+                    project_id: project_id.to_string(),
+                    session_id: session_id.to_string(),
+                }
+            }
             other => {
                 let rest = other.strip_prefix("session:")?;
                 let (project_id, session_id) = rest.split_once(':')?;
@@ -156,8 +192,33 @@ fn project_text(project: &Project) -> String {
     }
 }
 
+fn open_projects(projects: &[Project]) -> Vec<&Project> {
+    projects
+        .iter()
+        .filter(|project| !project.sessions.is_empty())
+        .collect()
+}
+
+/// One submenu per project, a row per session that `open` opens.
+fn project_entries(projects: &[&Project], open: impl Fn(&Session) -> Action) -> Vec<Entry> {
+    projects
+        .iter()
+        .map(|project| Entry::Submenu {
+            text: project_text(project),
+            entries: project
+                .sessions
+                .iter()
+                .map(|session| Entry::Item {
+                    text: format!("{} ({})", session.title, session.state.words()),
+                    action: open(session).id(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// The menu, in the order the user picked (2026-12-06 tray page): status, Open Ghostex, sessions
-/// by project, the update row only when there is one, Start at login, Restart, Stop.
+/// by project (then each connected computer's, under its name), the update row only when there is one, Start at login, Restart, Stop.
 pub fn menu(snapshot: &Snapshot) -> Vec<Entry> {
     let mut entries = Vec::new();
     if snapshot.reachable {
@@ -180,30 +241,41 @@ pub fn menu(snapshot: &Snapshot) -> Vec<Entry> {
         text: "Open Ghostex".into(),
         action: Action::Open.id(),
     });
-    let projects: Vec<&Project> = snapshot
-        .projects
-        .iter()
-        .filter(|project| !project.sessions.is_empty())
-        .collect();
+    let projects = open_projects(&snapshot.projects);
     if !projects.is_empty() {
         entries.push(Entry::Separator);
-        for project in projects {
-            let sessions = project
-                .sessions
-                .iter()
-                .map(|session| Entry::Item {
-                    text: format!("{} ({})", session.title, session.state.words()),
-                    action: Action::OpenSession {
-                        project_id: session.project_id.clone(),
-                        session_id: session.session_id.clone(),
-                    }
-                    .id(),
-                })
-                .collect();
-            entries.push(Entry::Submenu {
-                text: project_text(project),
-                entries: sessions,
+        if !snapshot.computers.is_empty() {
+            entries.push(Entry::Label {
+                text: "This computer".into(),
             });
+        }
+        entries.extend(project_entries(&projects, |session| Action::OpenSession {
+            project_id: session.project_id.clone(),
+            session_id: session.session_id.clone(),
+        }));
+    }
+    for computer in &snapshot.computers {
+        entries.push(Entry::Separator);
+        entries.push(Entry::Label {
+            text: computer.name.clone(),
+        });
+        let projects = open_projects(&computer.projects);
+        if let Some(reason) = &computer.unavailable {
+            entries.push(Entry::Label {
+                text: reason.clone(),
+            });
+        } else if projects.is_empty() {
+            entries.push(Entry::Label {
+                text: "No sessions open".into(),
+            });
+        } else {
+            entries.extend(project_entries(&projects, |session| {
+                Action::OpenComputerSession {
+                    server_id: computer.server_id.clone(),
+                    project_id: session.project_id.clone(),
+                    session_id: session.session_id.clone(),
+                }
+            }));
         }
     }
     if let Some(version) = &snapshot.update {

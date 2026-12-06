@@ -5,7 +5,7 @@ use std::{path::PathBuf, time::Duration};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::model::{Project, Session, SessionState, Snapshot};
+use crate::model::{Computer, Project, Session, SessionState, Snapshot};
 
 /// What gxserver writes on the helper's stdin when it starts it (server/src/tray/supervisor.rs).
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -103,16 +103,8 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
-/// gxserver's `/api/trayStatus` as a snapshot; one that is not reachable when it does not answer.
-pub fn fetch(hello: &Hello) -> Snapshot {
-    let Ok(status) = call(hello, "/api/trayStatus", json!({})) else {
-        return Snapshot {
-            reachable: false,
-            version: hello.version.clone(),
-            ..Snapshot::default()
-        };
-    };
-    let projects = status
+fn projects(value: &Value) -> Vec<Project> {
+    value
         .get("projects")
         .and_then(Value::as_array)
         .map(|projects| {
@@ -141,6 +133,39 @@ pub fn fetch(hello: &Hello) -> Snapshot {
                 })
                 .collect()
         })
+        .unwrap_or_default()
+}
+
+/// gxserver's `/api/trayStatus` as a snapshot; one that is not reachable when it does not answer.
+pub fn fetch(hello: &Hello) -> Snapshot {
+    let Ok(status) = call(hello, "/api/trayStatus", json!({})) else {
+        return Snapshot {
+            reachable: false,
+            version: hello.version.clone(),
+            ..Snapshot::default()
+        };
+    };
+    let computers = status
+        .get("computers")
+        .and_then(Value::as_array)
+        .map(|computers| {
+            computers
+                .iter()
+                .filter_map(|computer| {
+                    let server_id = text(computer, "serverId");
+                    let name = text(computer, "name");
+                    (!server_id.is_empty() && !name.is_empty()).then(|| Computer {
+                        server_id,
+                        name,
+                        projects: projects(computer),
+                        unavailable: computer
+                            .get("unavailable")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                    })
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let count = |key: &str| status.get(key).and_then(Value::as_u64).unwrap_or(0) as u32;
     Snapshot {
@@ -148,7 +173,8 @@ pub fn fetch(hello: &Hello) -> Snapshot {
         version: text(&status, "version"),
         working: count("working"),
         needs_you: count("needsYou"),
-        projects,
+        projects: projects(&status),
+        computers,
         start_at_login: status.get("startServerAtLogin").and_then(Value::as_bool),
         update: status
             .get("update")

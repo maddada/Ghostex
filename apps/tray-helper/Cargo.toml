@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 description = "The Ghostex tray icon: the number of working agents and a menu, shown while Ghostex's server runs"
 license = "MIT"
+build = "build.rs"
 
 [[bin]]
 name = "ghostex-tray"
@@ -24,6 +25,8 @@ tao = { version = "0.38", default-features = false }
 tray-icon = "0.28"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Task dialogs with the Stop server window's own button names; build.rs embeds the manifest they need.
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
 windows-sys = { version = "0.59", features = ["Win32_System_Registry", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -1,6 +1,7 @@
 //! `/api/trayStatus`: what the tray icon and its menu show, in one answer the helper reads every
-//! few seconds: the number of working agents, the ones waiting for you, their sessions by project,
-//! Start at login, and a newer version when the app knows of one.
+//! few seconds: the number of working agents, the ones waiting for you, their sessions by project
+//! on this computer and on each connected computer, Start at login, and a newer version when the
+//! app knows of one.
 
 use std::{
     sync::Mutex,
@@ -74,23 +75,21 @@ fn tray_state(row: &Value) -> Option<TrayState> {
     }
 }
 
-/// The status as JSON, from this computer's sessions and settings.
-pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
-    let rows = {
-        let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let projects = repository.list_projects().map_err(|error| error.message)?;
-        let sessions = repository
-            .list_sessions_excluding_stopped(None)
-            .map_err(|error| error.message)?;
-        let now = chrono::Utc::now().timestamp_millis();
-        crate::live_activity::runtime::rows_of(&projects, &sessions, now).0
-    };
+/// Sessions counted and grouped for the menu.
+struct Grouped {
+    working: u32,
+    needs_you: u32,
+    projects: Vec<Value>,
+}
+
+/// Phone summary rows (`live_activity::runtime::rows_of`) as counts and the menu's projects:
+/// projects in the order their first session appears in the summary, which is the sidebar's,
+/// and within each the sessions waiting first, then working, then done.
+fn grouped(rows: &[Value]) -> Grouped {
     let mut working = 0_u32;
     let mut needs_you = 0_u32;
-    // Projects in the order their first session appears in the summary, which is the sidebar's.
     let mut projects: Vec<(String, String, Vec<(TrayState, Value)>)> = Vec::new();
-    for row in &rows {
+    for row in rows {
         let Some(row_state) = tray_state(row) else {
             continue;
         };
@@ -127,11 +126,10 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
             }
         }
     }
-    let projects: Vec<Value> = projects
+    let projects = projects
         .into_iter()
         .take(MAX_PROJECTS)
         .map(|(id, name, mut sessions)| {
-            // Waiting first, then working, then done; the summary's order within each.
             sessions.sort_by_key(|(row_state, _)| match row_state {
                 TrayState::NeedsYou => 0,
                 TrayState::Working => 1,
@@ -145,13 +143,72 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
             json!({ "id": id, "name": name, "sessions": sessions })
         })
         .collect();
+    Grouped {
+        working,
+        needs_you,
+        projects,
+    }
+}
+
+/// The connected computers' sessions, each grouped like this computer's, and their counts.
+///
+/// CDXC:Tray 2026-12-06 DECISION: the coordinator, for the user, kept the connected computers in
+/// the tray menu ("The old macOS menu bar list showed them, and dropping them would take something
+/// away. List them under this computer's sessions, the way the old menu did.").
+///
+/// Their working agents count in the icon's number too, as they did in the old menu bar item.
+fn connected_computers(now: i64) -> (Vec<Value>, u32, u32) {
+    let mut working = 0;
+    let mut needs_you = 0;
+    let computers = super::computers::connected()
+        .into_iter()
+        .map(|(computer, read)| match read {
+            super::computers::Read::Rows { projects, sessions } => {
+                let rows = crate::live_activity::runtime::rows_of(&projects, &sessions, now).0;
+                let grouped = grouped(&rows);
+                working += grouped.working;
+                needs_you += grouped.needs_you;
+                json!({
+                    "serverId": computer.server_id,
+                    "name": computer.name,
+                    "working": grouped.working,
+                    "needsYou": grouped.needs_you,
+                    "projects": grouped.projects,
+                })
+            }
+            super::computers::Read::Unavailable(reason) => json!({
+                "serverId": computer.server_id,
+                "name": computer.name,
+                "unavailable": reason,
+            }),
+        })
+        .collect();
+    (computers, working, needs_you)
+}
+
+/// The status as JSON, from this computer's sessions and settings and the connected computers'
+/// sessions.
+pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let rows = {
+        let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let projects = repository.list_projects().map_err(|error| error.message)?;
+        let sessions = repository
+            .list_sessions_excluding_stopped(None)
+            .map_err(|error| error.message)?;
+        crate::live_activity::runtime::rows_of(&projects, &sessions, now).0
+    };
+    let here = grouped(&rows);
+    let (computers, working_elsewhere, needs_you_elsewhere) = connected_computers(now);
     let start_at_login =
         crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server;
     Ok(json!({
         "version": GXSERVER_VERSION,
-        "working": working,
-        "needsYou": needs_you,
-        "projects": projects,
+        "working": here.working + working_elsewhere,
+        "needsYou": here.needs_you + needs_you_elsewhere,
+        "projects": here.projects,
+        "computers": computers,
         "startServerAtLogin": start_at_login,
         "update": available_update(state).await,
     }))

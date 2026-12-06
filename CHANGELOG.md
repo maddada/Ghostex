@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A Ghostex icon in the menu bar or tray, even with the app closed:** it shows how many agents are working (beside the flower on macOS, as a badge on Windows and in a Linux tray, as a bar widget on Omarchy), and its menu has the sessions by project, Open Ghostex, Start at login, updates, Restart server and Stop server.
+- **A Ghostex icon in the menu bar or tray, even with the app closed:** it shows how many agents are working (beside the flower on macOS, as a badge on Windows and in a Linux tray, as a bar widget on Omarchy), and its menu has the sessions by project (and those of the computers you are connected to), Open Ghostex, Start at login, updates, Restart server and Stop server.
 
 ## 12.11.0 - 2026-12-06
 

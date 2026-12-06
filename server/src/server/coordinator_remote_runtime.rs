@@ -322,7 +322,7 @@ pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
     });
 }
 
-pub(super) fn remote_rpc(computer: &ConnectedComputer, path: &str, params: Value) -> Option<Value> {
+pub(crate) fn remote_rpc(computer: &ConnectedComputer, path: &str, params: Value) -> Option<Value> {
     remote_rpc_response(computer, path, params, false)
         .filter(|(status, _)| status.is_success())
         .and_then(|(_, envelope)| envelope.get("result").cloned())

@@ -98,6 +98,18 @@ pub fn run(hello: &Hello, action: &Action) {
         } => with_app_open(hello, Duration::from_secs(30), || {
             focus_session(hello, project_id, session_id)
         }),
+        Action::OpenComputerSession {
+            server_id,
+            project_id,
+            session_id,
+        } => with_app_open(hello, Duration::from_secs(30), || {
+            call(
+                hello,
+                "/api/trayShowSession",
+                json!({ "serverId": server_id, "projectId": project_id, "sessionId": session_id }),
+            )
+            .is_ok_and(|result| result.get("shown").and_then(Value::as_bool) != Some(false))
+        }),
         Action::Update => call(hello, "/api/appUpdateInstall", json!({})).is_ok(),
         Action::StartAtLogin(on) => with_app_open(hello, Duration::from_secs(30), || {
             quiet_command(&hello.ghostex)

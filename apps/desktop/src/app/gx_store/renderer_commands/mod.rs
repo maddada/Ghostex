@@ -3,6 +3,7 @@
 //! verb gx-core validated (`ghostex_gx_core::plan_renderer_command`).
 
 mod answer;
+mod connected_computer_focus;
 mod open_paths;
 mod perform;
 mod project_path;

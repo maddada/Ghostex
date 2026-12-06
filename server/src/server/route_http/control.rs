@@ -57,6 +57,31 @@ pub(super) async fn route_control_http(
                 ),
             }
         }
+        crate::tray::TRAY_SHOW_SESSION_ENDPOINT => {
+            if !caller.is_owner_device() {
+                return Ok(domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request("Only this computer's own apps can ask for it."),
+                ));
+            }
+            let params = match crate::domain::read_domain_rpc_params(&body_json) {
+                Ok(params) => serde_json::Value::Object(params),
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            match crate::tray::tray_show_session(&state, &params).await {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(message) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request(message),
+                ),
+            }
+        }
         super::shared_settings_watch::READ_SHARED_SETTINGS_ENDPOINT => {
             super::shared_settings_watch::handle_read_shared_settings_http(
                 &state,

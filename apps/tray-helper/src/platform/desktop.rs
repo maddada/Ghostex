@@ -133,8 +133,9 @@ fn apply(tray: &TrayIcon, snapshot: &Snapshot) {
     tray.set_menu(Some(Box::new(build_menu(snapshot))));
 }
 
-/// Stop server asks in a small window first (the user's pick). Windows draws it as a plain
-/// message box, whose buttons read OK and Cancel.
+/// Stop server asks in a small window first (the user's pick), with buttons that read "Stop server"
+/// and "Cancel" (on Windows a task dialog, which needs the Common Controls 6 manifest build.rs
+/// embeds; macOS answers with the button's name, Windows without the manifest with OK).
 fn confirm_stop(working: u32) -> bool {
     let (title, detail) = actions::stop_question(working);
     let confirm = "Stop server".to_string();
