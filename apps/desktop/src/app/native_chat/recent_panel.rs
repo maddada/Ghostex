@@ -167,11 +167,7 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .max_w(px(200.0 * s))
                         .truncate()
-                        .px(px(6.0 * s))
-                        .py(px(1.0 * s))
-                        .rounded(px(5.0 * s))
-                        .bg(p.foreground.opacity(0.05))
-                        .text_size(px(PROSE_SIZE * 0.88 * s))
+                        .text_size(px(PROSE_SIZE * 0.93 * s))
                         .text_color(p.muted)
                         .child(outcome),
                 )

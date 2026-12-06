@@ -1343,20 +1343,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                                 text(item, "ref"),
                                 text(ask, "tag")
                             );
-                            // Q4784 A: omit generic "Answered"/"Handled"/"Done" outcome pills
-                            // under the Handled drawer; keep only specific choices that differ
-                            // from the header.
-                            let outcome = match text(ask, "answered").trim() {
-                                "" => "",
-                                words
-                                    if words.eq_ignore_ascii_case("answered")
-                                        || words.eq_ignore_ascii_case("handled")
-                                        || words.eq_ignore_ascii_case("done") =>
-                                {
-                                    ""
-                                }
-                                words => words,
-                            };
+                            let outcome = super::recent_answers::outcome(text(ask, "answered"));
                             let mut row = json!({
                                 "key": key,
                                 "kind": "answered",
@@ -1659,17 +1646,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             (title, "") => title.to_string(),
             (title, code) => format!("{title} \u{b7} {code}"),
         };
-        let outcome = match answer {
-            "" => "",
-            words
-                if words.eq_ignore_ascii_case("answered")
-                    || words.eq_ignore_ascii_case("handled")
-                    || words.eq_ignore_ascii_case("done") =>
-            {
-                ""
-            }
-            words => words,
-        };
+        let outcome = super::recent_answers::outcome(answer);
         let mut row = json!({
             "key": key,
             "kind": "answered",
