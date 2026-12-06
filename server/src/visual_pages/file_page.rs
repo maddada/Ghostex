@@ -19,7 +19,7 @@ use super::{
         read_record, replace_page_html, source_modified_ms, visual_pages_dir, write_page,
         VISUAL_PAGE_MAX_BYTES,
     },
-    version::is_current_layout,
+    version::is_modern_page,
 };
 
 /// The record mark of a page made here rather than by `ghostex show`.
@@ -107,7 +107,7 @@ fn read_page_file(file: &Path) -> Option<(PathBuf, String, Option<u64>)> {
     }
     let modified = source_modified_ms(&file);
     let source = fs::read_to_string(&file).ok()?;
-    is_current_layout(&source).then_some((file, source, modified))
+    is_modern_page(&source).then_some((file, source, modified))
 }
 
 /// The page a link in another page opens for `file` (linked.rs): the one [`page_for_file`] gives

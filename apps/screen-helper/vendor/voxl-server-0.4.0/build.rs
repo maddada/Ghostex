@@ -1,34 +1,20 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(has_libyuv)");
     let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let include_paths = if target == "windows" {
         windows_libs()
     } else {
         unix_libs(&target)
     };
-    let mut b = bindgen::Builder::default()
-        .header_contents("wrap.h", "#include <stdint.h>\n#include <x264.h>\n")
-        .allowlist_function("x264_.*")
-        .allowlist_type("x264_.*")
-        .allowlist_var("X264_.*")
-        .layout_tests(false);
+    let mut cc = cc::Build::new();
+    cc.file("src/x264_shim.c");
     for p in &include_paths {
-        b = b.clang_arg(format!("-I{}", p.display()));
+        cc.include(p);
     }
+    cc.compile("voxl_x264_shim");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let mut code = b.generate().expect("bindgen x264").to_string();
-    // x264.h renames x264_encoder_open after the library's build number (a macro
-    // bindgen can't follow); alias whichever version this x264 has.
-    let open = code
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .find(|w| {
-            w.strip_prefix("x264_encoder_open_")
-                .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
-        })
-        .expect("x264_encoder_open_<build> in x264.h")
-        .to_string();
-    code.push_str(&format!("\npub use {open} as x264_encoder_open;\n"));
-    std::fs::write(out.join("x264.rs"), code).unwrap();
     bundle_web(&out);
+    println!("cargo:rerun-if-changed=src/x264_shim.c");
     println!("cargo:rerun-if-changed=build.rs");
 }
 
@@ -48,12 +34,22 @@ fn unix_libs(target: &str) -> Vec<std::path::PathBuf> {
         .iter()
         .filter_map(|&l| match pkg_config::probe_library(l) {
             // libyuv's CMake install writes no libyuv.pc, so Arch's and Debian's packages
-            // have none: link it from the default library path.
+            // have none: link it when present on the library search path, otherwise use the
+            // pure-Rust BT.601 converter in src/convert.rs.
             Err(_) if l == "libyuv" => {
-                println!("cargo:rustc-link-lib=yuv");
+                if has_system_libyuv() {
+                    println!("cargo:rustc-cfg=has_libyuv");
+                    println!("cargo:rustc-link-lib=yuv");
+                }
                 None
             }
-            lib => Some(lib.expect(l)),
+            Ok(lib) => {
+                if l == "libyuv" {
+                    println!("cargo:rustc-cfg=has_libyuv");
+                }
+                Some(lib)
+            }
+            Err(e) => panic!("{l}: {e}"),
         })
         .collect();
     // Embed library dirs so the binary runs outside the build shell. The link args only
@@ -82,6 +78,7 @@ fn windows_libs() -> Vec<std::path::PathBuf> {
             .find_package(lib)
             .unwrap_or_else(|e| panic!("{lib} from vcpkg: {e}"));
     }
+    println!("cargo:rustc-cfg=has_libyuv");
     println!("cargo:rerun-if-env-changed=VCPKGRS_TRIPLET");
     x264.include_paths
 }
@@ -95,7 +92,16 @@ fn bundle_web(out: &std::path::Path) {
     } else {
         "esbuild"
     };
-    let esbuild = std::env::var("ESBUILD").unwrap_or_else(|_| default.into());
+    let esbuild = std::env::var("ESBUILD").unwrap_or_else(|_| {
+        // Also find the workspace's local esbuild when building from the Ghostex repo.
+        for prefix in ["../../../../node_modules/.bin", "../../../node_modules/.bin"] {
+            let repo_esbuild = std::path::Path::new(prefix).join(default);
+            if repo_esbuild.is_file() {
+                return repo_esbuild.to_string_lossy().into_owned();
+            }
+        }
+        default.into()
+    });
     let status = std::process::Command::new(&esbuild)
         .args([
             "client=web/src/client/main.ts",
@@ -118,4 +124,18 @@ fn bundle_web(out: &std::path::Path) {
     assert!(status.success(), "esbuild failed to bundle web/src");
     println!("cargo:rerun-if-changed=web/src");
     println!("cargo:rerun-if-env-changed=ESBUILD");
+}
+
+fn has_system_libyuv() -> bool {
+    const DIRS: &[&str] = &[
+        "/usr/lib",
+        "/usr/lib64",
+        "/usr/local/lib",
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib/aarch64-linux-gnu",
+    ];
+    DIRS.iter().any(|dir| {
+        let base = std::path::Path::new(dir);
+        base.join("libyuv.so").exists() || base.join("libyuv.a").exists()
+    })
 }

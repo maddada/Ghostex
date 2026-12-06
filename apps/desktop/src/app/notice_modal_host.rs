@@ -24,7 +24,8 @@ use crate::app::window::notice_modal::{
     NoticeModalPairing, NoticeModalTone,
 };
 use crate::app::window::toast::{
-    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, gpui_app_toast_without_repeats,
+    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, RemoteScreenDecision,
+    gpui_app_toast_without_repeats,
 };
 
 /// The notices waiting for an answer and the modal that shows them.
@@ -57,7 +58,10 @@ impl GpuiAppToast {
     fn is_approval(&self) -> bool {
         matches!(
             self.action,
-            Some(GpuiAppToastAction::SecurityApproval { .. })
+            Some(
+                GpuiAppToastAction::SecurityApproval { .. }
+                    | GpuiAppToastAction::RemoteScreenApproval { .. }
+            )
         )
     }
 }
@@ -99,6 +103,24 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             deny_label: Some("Not now".to_string()),
             copy_text: None,
             hint: None,
+            middle_label: None,
+            pairing: None,
+        };
+    }
+    // "Allow screen control?" (app/remote_screen_state.rs): Decline, Allow once, Always allow,
+    // the words and choices the user approved (Q666).
+    if let Some(GpuiAppToastAction::RemoteScreenApproval { .. }) = &toast.action {
+        return NoticeModalItem {
+            id: toast.id.clone(),
+            tone: NoticeModalTone::Approval,
+            title: toast.title.clone(),
+            message: toast.description.clone(),
+            source: Vec::new(),
+            action_label: Some("Always allow".to_string()),
+            deny_label: Some("Decline".to_string()),
+            copy_text: None,
+            hint: None,
+            middle_label: Some("Allow once".to_string()),
             pairing: None,
         };
     }
@@ -126,6 +148,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 deny_label: None,
                 copy_text: None,
                 hint: Some("Approve only if that is the computer you expect.".to_string()),
+                middle_label: None,
                 pairing: None,
             };
         }
@@ -141,6 +164,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 deny_label: None,
                 copy_text: None,
                 hint: None,
+                middle_label: None,
                 pairing: (!ask.words.is_empty()).then(|| NoticeModalPairing {
                     name: String::new(),
                     kind_label: String::new(),
@@ -180,6 +204,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             deny_label: None,
             copy_text: None,
             hint,
+            middle_label: None,
             pairing: None,
         };
     }
@@ -201,6 +226,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
         deny_label: None,
         copy_text: toast.copy_text.clone(),
         hint: None,
+        middle_label: None,
         pairing: None,
     }
 }
@@ -349,7 +375,10 @@ impl GhostexGpuiApp {
             NoticeModalCommand::Act { id } => (id.clone(), false, false),
             NoticeModalCommand::Deny { id } => (id.clone(), true, false),
             NoticeModalCommand::Close { id } => (id.clone(), false, true),
+            // Only the Remote screen ask has a third button (Allow once).
+            NoticeModalCommand::Middle { id } => (id.clone(), false, false),
         };
+        let middle = matches!(command, NoticeModalCommand::Middle { .. });
         let Some(index) = self.app_notices.queue.iter().position(|n| n.id == id) else {
             return;
         };
@@ -380,7 +409,15 @@ impl GhostexGpuiApp {
         };
         if let GpuiAppToastAction::SecurityApproval { deny: denied, .. } = &mut action {
             *denied = deny;
-        } else if deny {
+        } else if let GpuiAppToastAction::RemoteScreenApproval { decision, .. } = &mut action {
+            *decision = if deny {
+                RemoteScreenDecision::Decline
+            } else if middle {
+                RemoteScreenDecision::Once
+            } else {
+                RemoteScreenDecision::Always
+            };
+        } else if deny || middle {
             return;
         }
         self.run_gpui_app_toast_action(&action, cx);

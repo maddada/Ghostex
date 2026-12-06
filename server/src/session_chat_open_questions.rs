@@ -2326,6 +2326,9 @@ pub(crate) fn observe_activity(state: &AppState, params: &Map<String, Value>, re
     let state = state.clone();
     std::thread::spawn(move || {
         std::thread::sleep(SETTLE_DELAY);
+        if turn_end.is_some() {
+            crate::coordinators::maybe_auto_convert_long_reply(&state, &project_id, &session_id);
+        }
         refresh(&state, &project_id, &session_id, turn_end);
         if let Some(ended_idle) = turn_end {
             crate::session_needs_you::turn_ended(&state, &project_id, &session_id, ended_idle);

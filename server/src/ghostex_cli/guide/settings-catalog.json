@@ -15183,6 +15183,64 @@
       "agentWritable": false
     },
     {
+      "key": "remoteScreenEnabled",
+      "title": "Allow remote screen",
+      "subtitle": "Let your other computers and phone view and control this screen. Off by default; each new device asks first.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenCapture",
+      "title": "Screen capture permission",
+      "subtitle": "Whether this computer can share its screen, and the permission it needs.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenFileTransfer",
+      "title": "File transfers",
+      "subtitle": "Allow viewers to send and download files while connected.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenAgentAccess",
+      "title": "Allow agents to use this screen",
+      "subtitle": "Off by default. Lets agents take screenshots and click when you ask.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenApprovedDevices",
+      "title": "Always allowed devices",
+      "subtitle": "The devices you answered Always allow. Remove one and it asks again next time.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "easyConnectRelay",
       "title": "Relay",
       "subtitle": "Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.",

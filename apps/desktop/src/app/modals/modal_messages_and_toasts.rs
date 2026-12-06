@@ -302,6 +302,12 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::ProjectFileTrust { ask_id } => {
                 crate::app::project_file_trust::answer(ask_id, true);
             }
+            GpuiAppToastAction::RemoteScreenApproval {
+                approval_id,
+                decision,
+            } => {
+                self.remote_screen_answer(approval_id.clone(), *decision, cx);
+            }
         }
     }
 

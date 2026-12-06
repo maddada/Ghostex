@@ -24,7 +24,7 @@ pub(crate) fn page_warnings(path: &Path) -> Vec<String> {
 }
 
 /// One warning per media element whose file Ghostex's viewer can't play.
-fn media_warnings(html: &str) -> Vec<String> {
+pub(crate) fn media_warnings(html: &str) -> Vec<String> {
     let mut warnings = Vec::new();
     let mut parent: Option<String> = None;
     for tag in media_tags(html) {

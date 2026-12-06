@@ -20,11 +20,13 @@ use crate::{
 };
 
 use super::{
+    autofix::autofix_page,
+    guards::{generic_title_refusal, question_placement_refusal},
     prepare::{page_too_large, prepare_page},
     publish::{publish_page, PublishError},
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{is_page_id, read_page, read_record, VISUAL_PAGE_MAX_BYTES},
-    version::is_current_layout,
+    version::is_modern_page,
 };
 
 /// `/api/readVisualPage` `{pageId}` or `{file}`: a page stored here, or an HTML file on this
@@ -174,8 +176,9 @@ fn read_file(file: &Path) -> Result<Value, String> {
     let source = fs::read_to_string(file).map_err(|_| {
         "The page is not UTF-8 text. Save it as UTF-8 and run ghostex show again.".to_string()
     })?;
-    let prepared = prepare_page(&source, file.parent().unwrap_or(Path::new("/")))?;
-    let questions = page_question_tags(&source);
+    let fixed = autofix_page(&source);
+    let prepared = prepare_page(&fixed.html, file.parent().unwrap_or(Path::new("/")))?;
+    let questions = page_question_tags(&fixed.html);
     let title = prepared.title.unwrap_or_else(|| {
         file.file_stem()
             .map(|stem| stem.to_string_lossy().trim().to_string())
@@ -187,7 +190,8 @@ fn read_file(file: &Path) -> Result<Value, String> {
         "html": prepared.html,
         "awaitsSeen": questions.is_none(),
         "questions": questions,
-        "currentLayout": is_current_layout(&source),
+        "currentLayout": is_modern_page(&fixed.html),
+        "repairs": fixed.repairs,
     }))
 }
 
@@ -314,6 +318,24 @@ fn publish_for_coordinator(
     page: &ForwardPage,
     original: &Value,
 ) -> Result<String, String> {
+    if let Some(refusal) = generic_title_refusal(&page.title) {
+        return Err(refusal);
+    }
+    if let Some(refusal) = question_placement_refusal(&page.html) {
+        return Err(refusal);
+    }
+    if crate::ghostex_cli::visual_page_check::has_chrome() {
+        if let Ok(report) = crate::ghostex_cli::visual_page_check::check_for_show(&page.html) {
+            if !report.blocking.is_empty() {
+                return Err(format!(
+                    "failed layout/pick check ({} issue{}): {}",
+                    report.blocking.len(),
+                    if report.blocking.len() == 1 { "" } else { "s" },
+                    report.blocking[0]
+                ));
+            }
+        }
+    }
     match publish_page(
         state,
         &page.title,

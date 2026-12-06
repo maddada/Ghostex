@@ -203,6 +203,9 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/signOutExecutorCli"
         | "/api/removeOldExecutor"
         | "/api/setConnectorRule" => true,
+        // Remote screen's "Allow screen control?" answer, which gxserver takes from the owner
+        // session only (`may_answer_screen_request` in server/src/remote_screen/endpoint.rs).
+        "/api/remoteScreenApprove" => true,
         _ => false,
     }
 }

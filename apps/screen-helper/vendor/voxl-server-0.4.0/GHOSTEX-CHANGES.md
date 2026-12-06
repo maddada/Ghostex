@@ -17,5 +17,6 @@ stream (level 5.2), which many phones decode slowly or refuse. The same option n
   latency marker then read. Changed areas are mapped to streamed pixels (grown by one for the filter).
 - `src/win/input.rs`: pointer positions arrive in streamed pixels and are scaled back to the display.
 - `src/help.rs`: the option in the Windows help.
+- `src/linux/` + `build.rs` + `src/convert.rs` + `src/{lib,hub,server,video}.rs`: Linux Wayland host support (`wayland_wlroots` for Hyprland/Sway/wlroots via `zwlr_screencopy_manager_v1`, `zwlr_virtual_pointer_manager_v1`, `zwp_virtual_keyboard_manager_v1`, `zwlr_data_control_manager_v1`; `wayland_portal` for GNOME/KDE via `RemoteDesktop` + `ScreenCast` + PipeWire + persisted `restore_token`; runtime fallback to X11), pure-Rust BT.601 fallback when `libyuv` is not installed, Linux `--max-capture-pixels` downscaling, multi-monitor display switching, and HTTP `/displays` + `POST /input` endpoints for gated agent access.
 
 `.cargo-ok` was removed (a registry marker); nothing else differs from the crate.

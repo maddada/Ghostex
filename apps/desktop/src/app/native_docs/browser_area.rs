@@ -50,7 +50,7 @@ impl GhostexGpuiApp {
                 return None;
             }
             return ProjectWorkareaRealRuntimeUrl::from_authorized_runtime_url(
-                self.native_docs_page_browser_area_url()?,
+                self.native_docs_page_surface_url()?,
             );
         }
         let media = match document.kind {

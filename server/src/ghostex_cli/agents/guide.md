@@ -157,7 +157,8 @@ step 7 below). Do not poll or sleep to watch it; end your turn and wait.
    The short receipt calls its request id `req` (`sendRequestId` in the full receipt).
    Newer CLIs print a request id with every send (and in a failed send's
    error); to retry that same message, add `--request-id <that id>` and Ghostex
-   delivers it at most once. Older CLIs reject the flag; read the chat instead.
+   delivers it at most once while it is remembered (24 hours, newest 500 per
+   session). Older CLIs reject the flag; read the chat instead.
    Send text that holds code, backticks, `$` or quotes through a quoted heredoc,
    `ghostex agents send <ref> --body-file - <<'EOF'` (an older CLI needs a file
    path), never inside double quotes: in bash and zsh a backtick-quoted command

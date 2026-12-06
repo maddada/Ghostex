@@ -1,10 +1,14 @@
 //! Which page layout a published page was written for. A page written from today's
 //! ghostex-visuals skeleton carries `<meta name="ghostex-page" content="v2">`; a page without it was
-//! written for the first layout (an older copy of the skill, or none).
+//! written for the first layout (an older copy of the skill, or none), unless it is laid out with
+//! the template's own containers (`<gx-page>` or `<gx-questions>`), which only today's guide teaches.
 //!
 //! CDXC:SessionChat 2026-10-27 DECISION:
 //! User, on pages made before the v2 template: "i dont care about old pages … i dont want code to fix old ones just need future created ones to be good", but tell the reader when an opened page is missing "something that indicates whether if this inline html is v2", and "mention it again to his sessions". So nothing repairs a v1 page: serve.rs hands the page `oldLayout` and the page API (theme.rs) shows a one-line notice above it until the reader dismisses it (notice.rs), and `ghostex show` tells the publishing agent when the file it publishes lacks the marker (ghostex_cli/show.rs).
-//! SEE-ALSO: server/src/ghostex_cli/visual_guide.md (the skeleton that writes the marker), kit.rs (the theme switch only v2 pages get).
+//!
+//! CDXC:SessionChat 2026-12-06 DECISION:
+//! User picked "Apply modern theme rules when the page marker is forgotten" (Q644): a page that already uses Ghostex's standard page layout but forgot the marker is treated as modern (artwork shows through, the theme works) instead of showing the "older guide" notice. [`is_modern_page`] counts `<gx-page>` / `<gx-questions>` as the marker, and builtin.rs `with_current_block` adds the marker to such a page as it is served, so the theme's CSS, the kit and every reader (old phones included) see a v2 page. Narrows the 2026-10-27 decision above to pages with neither the marker nor the template's containers.
+//! SEE-ALSO: server/src/ghostex_cli/visual_guide.md (the skeleton that writes the marker), kit.rs (the theme rules only v2 pages get).
 
 /// The marker's `name`.
 pub(crate) const PAGE_VERSION_META_NAME: &str = "ghostex-page";
@@ -35,6 +39,27 @@ pub(crate) fn is_current_layout(html: &str) -> bool {
         }
     }
     false
+}
+
+/// Whether the page is laid out with the template's own containers: a `<gx-page>` or
+/// `<gx-questions>` start tag (any letter case). Escaped markup in the text (`&lt;gx-page&gt;`) is
+/// not one.
+pub(crate) fn uses_standard_layout(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    ["<gx-page", "<gx-questions"].iter().any(|tag| {
+        lower.match_indices(tag).any(|(at, _)| {
+            lower[at + tag.len()..]
+                .chars()
+                .next()
+                .is_some_and(|next| next == '>' || next == '/' || next.is_ascii_whitespace())
+        })
+    })
+}
+
+/// Whether the page gets today's layout rules: it carries the v2 marker, or it uses the template's
+/// containers and only forgot the marker (CDXC:SessionChat 2026-12-06 DECISION above).
+pub(crate) fn is_modern_page(html: &str) -> bool {
+    is_current_layout(html) || uses_standard_layout(html)
 }
 
 /// An attribute's trimmed value in a start tag's text (already lowercased).

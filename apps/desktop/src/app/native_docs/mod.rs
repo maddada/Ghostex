@@ -42,6 +42,7 @@ pub(crate) mod open_externally;
 pub(crate) mod open_file;
 pub(crate) mod open_file_tabs;
 pub(crate) mod page_kept_draft;
+pub(crate) mod page_theme_menu;
 pub(crate) mod palette;
 pub(crate) mod picture_viewer;
 pub(crate) mod picture_zoom;
