@@ -1285,10 +1285,18 @@ pub(super) fn thread_wait_needs_user(row: &Value) -> bool {
     }
 }
 
+/// Whether an attached thread row is dead or crashed (session closed/deleted, agent exited back to
+/// shell, or self-heal gave up restarting it; work-items review Card 9).
+fn thread_is_dead(row: &Value) -> bool {
+    row["state"] == "closed" || row["waitKind"] == "agentExited"
+}
+
 /// Whether a thread row is paused on a usage limit or waiting on something the coordinator handles
 /// (not promoted to Needs you, and kept in In progress instead of dropping to Not being worked on).
+/// An exited/crashed agent (`agentExited`) is dead, never paused, and must drop to Not being worked
+/// on at once (work-items review Card 9).
 fn thread_has_paused_wait(row: &Value) -> bool {
-    if thread_wait_needs_user(row) {
+    if thread_wait_needs_user(row) || row["waitKind"] == "agentExited" {
         return false;
     }
     row["waitKind"] == "usageLimit" || row["state"] == "waiting"
@@ -1664,6 +1672,16 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
         {
             return ("moving", thread_owner(row));
         }
+        // CDXC:Coordinators 2026-12-06 FIX (work-items review Card 9):
+        // If an attached thread died (session closed, agent exited, or self-heal gave up) while
+        // the item was In progress and no live thread remains on it, drop to Not being worked on
+        // immediately rather than keeping it In progress until the coordinator's next turn.
+        if threads.iter().any(|row| thread_is_dead(row)) {
+            if item.asks.iter().any(WorkAsk::is_open) {
+                return ("needs", you());
+            }
+            return ("idle", nobody());
+        }
         return context.coordinator_on(item);
     }
     if item.asks.iter().any(WorkAsk::is_open) {
@@ -1943,6 +1961,31 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     }
     if let Some(hint) = quiet_hint(&item.threads, status, context) {
         out["quiet"] = json!(hint);
+    }
+    if status == "idle" {
+        let dead: Vec<String> = item
+            .threads
+            .iter()
+            .filter_map(|thread| context.thread(thread))
+            .filter(|row| thread_is_dead(row))
+            .map(|row| {
+                let sid = text(row, "sessionId");
+                let reason = if row["waitKind"] == "agentExited" {
+                    let summary = text(row, "waitSummary");
+                    if summary.is_empty() {
+                        "agent stopped".to_string()
+                    } else {
+                        summary
+                    }
+                } else {
+                    "thread closed".to_string()
+                };
+                format!("{sid} ({reason})")
+            })
+            .collect();
+        if !dead.is_empty() {
+            out["deadThread"] = json!(dead.join(", "));
+        }
     }
     // A Later kind says only what kind of Later it is.
     if status == "later" && !item.reason.is_empty() {
@@ -2630,7 +2673,11 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
         if !delivered.is_empty() {
             add("delivered", delivered);
         } else if status == "idle" {
-            add("idle", "");
+            let dead = item
+                .get("deadThread")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            add("idle", dead);
         } else if status == "moving" && item["owner"]["kind"] == "coordinator" {
             add("mine", "");
         }

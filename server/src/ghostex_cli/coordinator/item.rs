@@ -983,6 +983,10 @@ fn print_item(item: &Value, full: bool) {
     if !quiet.is_empty() {
         println!("      thread quiet (heal it, the user is not told to act): {quiet}");
     }
+    let dead = agents::text(item, "deadThread");
+    if !dead.is_empty() {
+        println!("      thread stopped: {dead} (dropped to Not being worked on)");
+    }
     if item["kind"] == "item" {
         for thread in item["threads"].as_array().into_iter().flatten() {
             let state = agents::text(thread, "state");
