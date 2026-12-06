@@ -112,6 +112,33 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
         .then(|| crate::ghostex_cli::rpc::resolve_gxserver_server_target(&flags, &json!({})))
         .transpose()?
         .and_then(|target| target.server_id);
+    // A coordinator starting a session on another computer through `agents create --computer`
+    // stamps the same thread markers as `coordinator start-thread --computer`, so that computer
+    // suppresses finished-turn notifications and keeps the thread out of user session lists
+    // (CDXC:Notifications 2026-12-06 in server/src/worker_alerts.rs).
+    if remote_server_id.is_some() && !args.standalone && lead.is_none() {
+        let remote_caller = caller.clone().or_else(|| identity::caller().ok());
+        if let Some(coordinator) = remote_caller
+            .as_ref()
+            .filter(|caller| text(caller, "coordinatorRole") == "coordinator")
+        {
+            let coordinator_ref = text(coordinator, "globalRef");
+            if !coordinator_ref.is_empty() {
+                payload[crate::agents::codex_lean::COORDINATOR_THREAD_KEY] = json!(true);
+                if let Some(runtime) = payload.as_object_mut().and_then(|object| {
+                    object
+                        .entry("runtimeSettings")
+                        .or_insert_with(|| json!({}))
+                        .as_object_mut()
+                }) {
+                    runtime.insert(
+                        crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY.to_string(),
+                        json!(coordinator_ref),
+                    );
+                }
+            }
+        }
+    }
     let computer_name = flags.text("computer").unwrap_or_default();
     let late_start = remote_server_id.as_deref().map(|server_id| {
         let coordinator = caller.clone().or_else(|| identity::caller().ok());

@@ -8757,8 +8757,10 @@ With Show debug UI controls on, the Program status mismatches log on the
 Debugging page records each time detection and a program's report disagree.
 
 Ghostex plays a sound and shows a notification (on the computer and, with push on,
-on the phone) only when something needs you. A coordinator's thread finishing its
-work never alerts: it reports to its coordinator. A coordinator that finishes a turn
+on the phone) only when something needs you. A coordinator's thread (on this computer
+or a connected computer) finishing its work never alerts and leaves no Finished row in
+Notifications while Workers (`workerNotifications`, Off by default) is Off: it reports
+to its coordinator. A coordinator that finishes a turn
 while any of its threads is still working gets no blue dot and stays quiet; the turn
 that ends with no thread working gets the dot and one notification. While threads
 work, a coordinator still alerts when it needs you: it asks you something, opens an
@@ -8772,7 +8774,8 @@ once Autopilot leaves it for you, and an approval it answers (Everything, with
 approvals on) never alerts; an automatic switch to an account with room or a quick
 retry that gets through never makes the session blocked at all. Other sessions
 still alert when they finish, as set by Alert me for. The Notifications bell keeps
-a row for every finished session; one that did not alert is already marked read.
+a row for every finished non-worker session; one that did not alert is already marked
+read.
 
 To hear and see alerts only when you are needed, set Alert me for under Settings >
 Notifications to Needs you only (`attentionAlertsFor`, `all` by default). The

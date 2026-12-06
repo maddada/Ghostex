@@ -53,7 +53,8 @@ pub(crate) fn quiet_turn_end(
         || quiet_thread_turn_end(repository, session, update)
 }
 
-/// Stores a thread's finished turn `update` enters as already seen while Workers is Off. A turn
+/// Stores a thread's finished turn `update` enters as already seen while Workers is Off (local
+/// open or resolved threads, and threads started by a coordinator on another computer). A turn
 /// that ends on a question or approval is not a finished turn and is left alone.
 pub(crate) fn quiet_thread_turn_end(
     repository: &DomainRepository<'_>,
@@ -68,12 +69,7 @@ pub(crate) fn quiet_thread_turn_end(
     {
         return false;
     }
-    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
-    if !crate::worker_alerts::is_worker(
-        repository.connection(),
-        text("projectId"),
-        text("sessionId"),
-    ) {
+    if !crate::worker_alerts::is_worker_session(repository.connection(), session) {
         return false;
     }
     settle_entered_turn_end_as_seen(update);

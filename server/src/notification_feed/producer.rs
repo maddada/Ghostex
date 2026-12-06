@@ -184,15 +184,20 @@ fn record_attention_row(
     // news (its finished turn, Q3241; its question card, Q3244) is the coordinator's: no row while
     // Workers is Off, and its push follows the phone's Workers choice. What only the user can do
     // in it (an approval, a permission, a bell) is the user's, and opens the coordinator (Q3243).
+    // CDXC:Notifications 2026-12-06 DECISION (server/src/worker_alerts.rs `is_worker_session`):
+    // Finished rows are suppressed for every worker thread (local open, local resolved, and
+    // threads started by a coordinator on another computer via `remoteCoordinatorThreadOf` /
+    // `coordinatorThread`).
     let coordinator = crate::worker_alerts::worker_coordinator(&db, project_id, session_id);
-    let worker_news = coordinator.is_some()
-        && (kind == NOTIFICATION_FEED_KIND_FINISHED
-            || (kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT
-                && crate::session_approval::session_has_question(session)
-                && !crate::session_approval::session_awaits_reported_approval(
-                    session,
-                    &crate::presentation::now_iso(),
-                )));
+    let is_thread = coordinator.is_some() || crate::worker_alerts::is_worker_session(&db, session);
+    let worker_news = (is_thread && kind == NOTIFICATION_FEED_KIND_FINISHED)
+        || (coordinator.is_some()
+            && kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT
+            && crate::session_approval::session_has_question(session)
+            && !crate::session_approval::session_awaits_reported_approval(
+                session,
+                &crate::presentation::now_iso(),
+            ));
     let worker_alert_kind = if kind == NOTIFICATION_FEED_KIND_FINISHED {
         crate::push::message::AlertKind::ThreadReport
     } else {
@@ -278,12 +283,11 @@ fn record_attention_row(
 /// The phone's thread report for a thread's finished turn stored as already seen, which writes no
 /// row (CDXC:Notifications 2026-11-14, Q3241 in server/src/worker_alerts.rs).
 fn announce_quiet_thread_report(state: &AppState, session: &Value) {
-    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let Ok(db) = open_gxserver_database_with_busy_timeout(&state.paths, OBSERVER_BUSY_TIMEOUT)
     else {
         return;
     };
-    if !crate::worker_alerts::is_worker(&db, text("projectId"), text("sessionId")) {
+    if !crate::worker_alerts::is_worker_session(&db, session) {
         return;
     }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -316,7 +320,7 @@ fn attention_row_alert_verdict(
 ) -> RowAlertVerdict {
     let now = crate::presentation::now_iso();
     let mut attention = crate::presentation::attention_state(session, &now);
-    let role = crate::presentation::recorded_alert_role(db, project_id, session_id);
+    let role = crate::presentation::recorded_alert_role(db, session, project_id, session_id);
     // For a coordinator, Needs you only reads whether the turn put something new on its board for
     // the user (CDXC:Notifications 2026-11-13 in coordinators/work.rs `raised_for_user_since`); a
     // turn that ended while its threads work never gets here (2026-11-14, quiet_turn_end.rs).
