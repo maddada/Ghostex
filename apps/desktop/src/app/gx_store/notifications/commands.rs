@@ -512,7 +512,8 @@ impl GhostexGpuiApp {
     /// hotkeys outside the bell panel), the row is marked read first and attention is acknowledged;
     /// when `mark_read` is false (clicking a row inside the bell panel), the row stays unread and
     /// highlighted until the user marks it read manually or closes the bell popup. An account row
-    /// on this computer opens its account instead, and a security row opens Settings > Security.
+    /// on this computer opens its account instead, and a security row opens Settings > Security
+    /// on its log, unfolded.
     fn gx_store_open_notification(
         &mut self,
         target: OpenTarget,
@@ -522,7 +523,7 @@ impl GhostexGpuiApp {
         if !mark_read {
             if target.security {
                 if target.machine.is_local() {
-                    self.open_gpui_settings_tab("security", None, cx);
+                    self.open_gpui_settings_security_log(cx);
                 }
                 return;
             }
@@ -564,7 +565,7 @@ impl GhostexGpuiApp {
                         this.gx_store_store_notification_feed(machine.clone(), message, cx);
                     }
                     if machine.is_local() {
-                        this.open_gpui_settings_tab("security", None, cx);
+                        this.open_gpui_settings_security_log(cx);
                     }
                 });
             })

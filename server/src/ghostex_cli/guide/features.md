@@ -8441,7 +8441,7 @@ Ghostex Apps lets you ask an agent for an app, a dashboard, a tracker or a prese
 
 Ghostex keeps a security log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Security.
 
-Settings > Security has three parts. Approvals: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Log: "Show the security log" (it was under Settings > Extensions > Experimental as Security logs) with Open log beside it; while it is on, the log shows under it, newest first, and the log is kept and its alerts arrive either way. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The security log was changed" and where. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
+Settings > Security has three parts. Approvals: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Log: a "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log, newest first, and again to fold it. It starts folded, and a security row in the bell opens it unfolded. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The security log was changed" and where, even while the log is folded. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
 
 Settings that are account or pairing state, or hold a key or token (the Remote and Accounts pages), aren't written through `ghostex settings` or `ghostex actions`: change them in Settings. Easy Connect serves only SSH and Ghostex itself, never other ports. Private file links never open keys (such as `~/.ssh`), Ghostex's own data, or a project's hidden files like `.env`.
 
@@ -9396,8 +9396,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   removed when it updates.
   Experimental holds features that are still early, each off until you turn it
   on: GBots (beta), Read aloud, Connectors, OS Integration, Keep Awake
-  (macOS), All Automations, Terminal shaders (macOS), Faster rendering, Tool call lines and
-  Security logs. They replace the single
+  (macOS), All Automations, Terminal shaders (macOS), Faster rendering and Tool call
+  lines. They replace the single
   Enable Experimental Features switch; anyone who had it on keeps each of these
   as it was.
   Built-in holds whole parts of Ghostex you can switch off to keep the app
@@ -9410,7 +9410,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `openInTitlebarButtonHidden`, `sidebarSpacesEnabled`, `cloudBoxesEnabled`,
   `delayedSendEnabled`, `closeAfterDoneEnabled`, `workspacesHidden`; Experimental: `gbotsEnabled`, `readAloudHidden`, `connectorsHidden`, `osIntegrationHidden`,
   `keepAwakeEnabled`, `allAutomationsEnabled`, `terminalShadersEnabled`, `fasterRendering`,
-  `chatToolCallLines`, `securityLogsEnabled`.
+  `chatToolCallLines`.
   **Sidebar extensions** (such as Workbench) put their own content in the
   sidebar, drawn by Ghostex with its own rows and menus. One can add a button to
   the sidebar's top row that shows its panel instead of your projects (press it

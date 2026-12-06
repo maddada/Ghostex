@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The security log folds open instead of being a switch:** Settings > Security's Log is one "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log. A changed log's warning shows even while it is folded, and a security row in the bell opens the log unfolded.
 - **The Windows tray menu stays open while you read it:** it no longer closes by itself when an agent starts or finishes. Changes that arrive while it is open show the next time you open it.
 - **Status pages no longer show up as pings:** a page that asks nothing now waits under Statuses even when it reached the Inbox without being pasted in the chat and without its status mark (for example one forwarded from a thread on a computer running an older Ghostex), instead of counting as an unanswered question. On the computer, the web and the phone.
 - **A tidier project tooltip:** resting on a project's name in the sidebar shows its name with a quiet "3 repos" or "Worktree" beside it, then short labelled rows: Folder (starting with `~`, shortened in the middle), Sessions and Changes with their numbers lined up, and On, each computer with its own icon. Rows with nothing to say, like Changes when nothing changed, are left out. On the computer and the web.

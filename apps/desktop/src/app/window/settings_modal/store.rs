@@ -1036,12 +1036,6 @@ impl SettingsStore {
         self.built_in_extension_on(ghostex_settings_catalog::built_in_extensions::CONNECTORS)
     }
 
-    /// CDXC:Security 2026-11-10 DECISION:
-    /// User (Q2140 = B): "add a toggle to require touch id/pin etc for access but disabled by default, add it to security". The Security page now holds that switch, so it is always listed; only its security log shows while Settings > Extensions > Experimental > Security logs is on. This narrows the 9 Nov "show it only if experimental -> security logs is enabled", which hid the whole page.
-    pub(crate) fn security_logs_on(&self) -> bool {
-        self.bool("securityLogsEnabled")
-    }
-
     /// A page a whole-feature built-in extension owns (Actions, Open In) leaves the rail and the
     /// search while that extension is off (`built_in_extensions::page_shown_with`).
     pub(crate) fn built_in_extension_allows_page(&self, tab: SettingsTabId) -> bool {

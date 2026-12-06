@@ -375,15 +375,28 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                     .retain(|device| device.get("id").and_then(Value::as_str) != Some(id));
                 Ok(json!({ "devices": fixture.devices }))
             }
-            // Settings > Security's log with the Security logs switch on (tabs/security.rs).
-            "/api/securityLog" => Ok(json!({
-                "check": { "intact": true, "entries": 3 },
-                "entries": [
-                    { "summary": "Pair an iPhone that calls itself \"Mo's iPhone\"", "outcome": "approved", "atMs": 1794268800000_i64, "actor": { "kind": "device", "label": "Mo's iPhone" } },
-                    { "summary": "Turn on Easy Connect", "outcome": "approved", "atMs": 1794265200000_i64, "actor": { "kind": "session", "label": "Fix login bug" } },
-                    { "summary": "Let one more device connect through Easy Connect", "outcome": "denied", "atMs": 1794261600000_i64, "actor": { "kind": "session", "label": "Release checks" } },
-                ],
-            })),
+            // Settings > Security's log (tabs/security.rs): 2,110 entries, the newest three listed
+            // once it is unfolded (`limit` above 0). `GHOSTEX_NATIVE_MODAL_DEMO_SECURITY_LOG_BROKEN=1`
+            // answers with a broken chain.
+            "/api/securityLog" => {
+                let check = if std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SECURITY_LOG_BROKEN")
+                    .is_ok_and(|value| value == "1")
+                {
+                    json!({ "intact": false, "entries": 2110, "problem": { "message": "Entry 1,482 no longer matches the one after it." } })
+                } else {
+                    json!({ "intact": true, "entries": 2110 })
+                };
+                let entries = if params.get("limit").and_then(Value::as_u64).unwrap_or(100) == 0 {
+                    json!([])
+                } else {
+                    json!([
+                        { "summary": "Pair an iPhone that calls itself \"Mo's iPhone\"", "outcome": "approved", "atMs": 1794268800000_i64, "actor": { "kind": "device", "label": "Mo's iPhone" } },
+                        { "summary": "Turn on Easy Connect", "outcome": "approved", "atMs": 1794265200000_i64, "actor": { "kind": "session", "label": "Fix login bug" } },
+                        { "summary": "Let one more device connect through Easy Connect", "outcome": "denied", "atMs": 1794261600000_i64, "actor": { "kind": "session", "label": "Release checks" } },
+                    ])
+                };
+                Ok(json!({ "check": check, "entries": entries }))
+            }
             other => Err(format!("Story gxserver has no handler for {other}.")),
         }
     })
