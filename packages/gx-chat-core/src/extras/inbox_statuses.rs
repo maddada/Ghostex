@@ -18,6 +18,17 @@
 //! Recent (Q647); a small gray number beside the pink pings, no sound, no notification, the pink
 //! count staying asks only (Q648). Supersedes the 2026-11-19 rule that an opened page keeps its row
 //! (questions/later.rs `seen_on_open`) and Q4683 A's "N pages from last turn" bundle.
+//!
+//! A status is either such a page or a to-do style status (`ghostex needs-you status`, the
+//! session's `needsYou.statuses`, [`note_rows`]): the to-do's row and floating card with Seen in
+//! place of Done, for a short report without pictures.
+//!
+//! CDXC:Coordinators 2026-12-06 DECISION:
+//! User: "allow me to mark 'statuses' pages as seen please", then on the Inbox options page (Q706
+//! "Check on hover"): "Remove right click and swipe no need". Every status row carries its Seen
+//! (`seen`): the computer shows a check in place of the row's time under the pointer, tooltip
+//! "Seen"; the phone a small check at the row's end. Status rows have no right-click menu and no
+//! swipe; asks keep theirs (Q4917, work_cards.rs).
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_statuses.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx (the phone),
 //! server/src/session_chat_open_questions.rs (statuses leave the pink dot and never notify).
@@ -80,8 +91,8 @@ pub fn sent_label(at: i64, context: &ChatContext) -> String {
     }
 }
 
-/// A status's row: the dock's own row for the page (its Open, Seen, Snooze and Show in chat stay),
-/// with the thread that sent it and when.
+/// A status's row: the dock's own row for the page, with the thread that sent it, when, and its
+/// Seen.
 fn status_row(state: &ChatState, context: &ChatContext, at: i64, mut row: Value) -> Value {
     let id = text(&row, "pageId").to_string();
     row["kind"] = json!("status");
@@ -94,7 +105,151 @@ fn status_row(state: &ChatState, context: &ChatContext, at: i64, mut row: Value)
     row["unread"] = json!(true);
     // A status asks for nothing: it never counts among the pings.
     row["needs"] = json!(false);
+    // The row's own Seen (its check), with the Inbox's Undo toast.
+    row["seen"] = json!({ "type": "markAllInboxRead", "pageIds": [id], "todoTags": [] });
+    row["seenLabel"] = json!("Seen");
     row
+}
+
+/// The optimistic mark of a to-do style status marked seen here, until gxserver's frame says so
+/// (the to-dos' `board_answers`, keyed `status-note:S3`).
+fn note_key(id: &str) -> String {
+    format!("status-note:{id}")
+}
+
+/// Marks to-do style status `id` seen (`seen`) or unseen again (the Undo toast): hidden or shown
+/// at once, and gxserver told (`/api/coordinatorBoard {op: seen | restore, item: "S3"}`,
+/// server/src/session_needs_you/api.rs `status_seen`), which tells the agent with its next
+/// message. `None` when the session holds no such status.
+pub fn mark_note_seen(
+    state: &mut ChatState,
+    id: &str,
+    seen: bool,
+    request_id: u64,
+) -> Option<crate::effect::Effect> {
+    let known = notes(state)
+        .iter()
+        .any(|note| text(note, "id").eq_ignore_ascii_case(id));
+    if !known {
+        return None;
+    }
+    let key = note_key(id);
+    if seen {
+        state
+            .extras
+            .panels
+            .board_answers
+            .insert(key, "Seen".to_string());
+    } else {
+        state.extras.panels.board_answers.remove(&key);
+    }
+    state.core.request_publish();
+    state.extras.panels.board_change_requests.insert(request_id);
+    Some(crate::effect::Effect::SendRpc {
+        request_id,
+        method: crate::wire::ChatRpcMethod::CoordinatorBoard,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "op": if seen { "seen" } else { "restore" },
+            "item": id,
+        })),
+    })
+}
+
+/// The session's to-do style statuses as gxserver's frame carries them (`needsYou.statuses`).
+fn notes(state: &ChatState) -> Vec<Value> {
+    state
+        .session
+        .needs_you
+        .as_ref()
+        .and_then(|value| value["statuses"].as_array())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The to-do style statuses: the unread ones as Statuses rows, in a to-do's shape (its row and
+/// floating card: title, Markdown details, Seen in place of Done, no Reply), and the ones seen
+/// within Recent's day as Recent rows with their read-only view.
+pub fn note_rows(
+    state: &ChatState,
+    context: &ChatContext,
+) -> (Vec<(i64, Value)>, Vec<(i64, Value)>) {
+    let now_ms = context.now_millis();
+    let mut unread = Vec::new();
+    let mut seen = Vec::new();
+    for note in notes(state) {
+        let id = text(&note, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let sent_at = super::work_cards::at_ms(text(&note, "sentAt")).unwrap_or(now_ms);
+        let title = text(&note, "title");
+        let detail = text(&note, "detail");
+        let key = note_key(id);
+        let seen_here = state.extras.panels.board_answers.contains_key(&key);
+        let seen_at = super::work_cards::at_ms(text(&note, "seenAt"));
+        if seen_at.is_some() || seen_here {
+            let at = seen_at.unwrap_or(now_ms);
+            if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+                continue;
+            }
+            seen.push((
+                at,
+                json!({
+                    "key": format!("answered:{key}"),
+                    "kind": "answered",
+                    "askKind": "todo",
+                    // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
+                    "settledWord": "Seen",
+                    "title": title,
+                    "titleRuns": crate::questions::form_links::word_runs(title),
+                    "outcome": "",
+                    "age": crate::transcript::message_time::age_label(now_ms, at),
+                    "at": at,
+                    "body": crate::transcript::native_markdown::ask_markdown(detail),
+                    "readOnly": super::recent_answers::read_only(&[], ""),
+                    "showInChat": Value::Null,
+                }),
+            ));
+            continue;
+        }
+        let seen_command = json!({
+            "type": "markAllInboxRead",
+            "pageIds": [],
+            "todoTags": [],
+            "statusIds": [id],
+        });
+        let row = json!({
+            "key": key,
+            "kind": "status",
+            "status": "status",
+            // A to-do style status: no page; a click opens its floating card.
+            "note": true,
+            "statusId": id,
+            "title": title,
+            "titleRuns": crate::questions::form_links::word_runs(title),
+            "body": crate::transcript::native_markdown::ask_markdown(detail),
+            "hasDetail": !detail.trim().is_empty(),
+            "detail": [],
+            "thread": text(&note, "thread"),
+            "sent": sent_label(sent_at, context),
+            "sentTitle": crate::transcript::message_time::message_time(Some(sent_at), context)["title"].clone(),
+            "age": sent_label(sent_at, context),
+            "at": sent_at,
+            "unread": true,
+            "needs": false,
+            "seen": seen_command,
+            "seenLabel": "Seen",
+            // Its card's one button, where a to-do's Done stands.
+            "buttons": [{ "label": "Seen", "command": seen_command }],
+            "showInChat": Value::Null,
+            "mention": "",
+            "reference": "",
+        });
+        unread.push((sent_at, row));
+    }
+    (unread, seen)
 }
 
 /// An opened status as a Recent row, as an answered page's row reads (`work_cards::dock_with`).
@@ -191,6 +346,9 @@ pub fn split(
             unread.push((at, status_row(state, context, at, row)));
         }
     }
+    let (notes_unread, notes_seen) = note_rows(state, context);
+    unread.extend(notes_unread);
+    opened.extend(notes_seen);
     unread.sort_by(|left, right| right.0.cmp(&left.0));
     (asks, unread, opened)
 }
@@ -206,7 +364,16 @@ pub fn section(state: &ChatState, statuses: &[Value]) -> Value {
     let count = statuses.len();
     let hidden = count.saturating_sub(SHOWN);
     let all = panel.all && hidden > 0;
-    let page_ids: Vec<&str> = statuses.iter().map(|row| text(row, "pageId")).collect();
+    let page_ids: Vec<&str> = statuses
+        .iter()
+        .map(|row| text(row, "pageId"))
+        .filter(|id| !id.is_empty())
+        .collect();
+    let status_ids: Vec<&str> = statuses
+        .iter()
+        .map(|row| text(row, "statusId"))
+        .filter(|id| !id.is_empty())
+        .collect();
     json!({
         "label": "Statuses",
         "count": count,
@@ -229,7 +396,7 @@ pub fn section(state: &ChatState, statuses: &[Value]) -> Value {
         },
         "markAllRead": {
             "label": "Mark all read",
-            "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [] },
+            "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids },
         },
     })
 }

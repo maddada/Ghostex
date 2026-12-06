@@ -63,21 +63,36 @@
 //! usage and a sign-in that stopped working still alert. gxserver applies it
 //! (server/src/worker_alerts.rs); clients read its stamps (`attention.alerts`, `stuckHandledBy`,
 //! `blockedAlertedBy` `coordinator`), so this rule's fallback for an older daemon is unchanged.
+//! CDXC:Notifications 2026-12-06 DECISION:
+//! User (W282, showing a phone Notifications list full of Autopilot supervisor "Finished" rows):
+//! "How can I get rid of the unnecessary notifications here please...". Ghostex's own background
+//! sessions (the Autopilot supervisor and agent-started `ghostex help ask` helpers) are not the
+//! user's chats: their finished turns never alert (`AlertRole::Background`), leave no dot or
+//! Notifications row (settled as seen in server/src/coordinators/quiet_turn_end.rs), and send no
+//! sound, system notification, phone push or Live Activity finished row, regardless of Alert me
+//! for or Workers. What the supervisor decides already reaches the user through the asks it
+//! answers or leaves, and if a background session ever needs the user (an ask/Needs input,
+//! approval, stuck or blocked), that is not `Finished` and still alerts.
 //! SEE-ALSO: server/src/presentation/attention_alerts.rs (the stamps), server/src/notification_feed/producer.rs
-//! (rows and pushes), apps/desktop/src/app/gx_store/attention/host.rs (sound and banner),
+//! (rows and pushes), server/src/worker_alerts.rs (`is_background_session`),
+//! apps/desktop/src/app/gx_store/attention/host.rs (sound and banner),
 //! apps/mobile/app/src/notifications/attentionAlerts.ts (the phone).
 
 use ghostex_gx_protocol::{AttentionKind, PresentationSession, SessionActivity};
 
 use crate::attention::AttentionAlerts;
 
-/// What the session is to its coordinator, if anything.
+/// What the session is to its coordinator, or whether it is Ghostex's own background session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlertRole {
     /// A session under a coordinator (`coordinatorRole` `thread`, or a coordinator link).
     Thread,
     /// A coordinator that is not itself a thread.
     Coordinator,
+    /// Ghostex's own background session (such as the Autopilot supervisor or an agent-started
+    /// `ghostex help ask` helper): finished turns never alert, while waits that need the user
+    /// still alert.
+    Background,
     /// Anything else.
     Session,
 }
@@ -125,7 +140,7 @@ pub fn should_alert(
         AlertTrigger::Blocked | AlertTrigger::NeedsInput => true,
         AlertTrigger::Approval | AlertTrigger::Stuck => !handling.autopilot_handles,
         AlertTrigger::Finished { handover_needs_you } => match role {
-            AlertRole::Thread => false,
+            AlertRole::Thread | AlertRole::Background => false,
             AlertRole::Coordinator | AlertRole::Session => match alerts_for {
                 AttentionAlerts::All => true,
                 AttentionAlerts::NeedsYou => handover_needs_you,

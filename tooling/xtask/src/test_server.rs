@@ -1011,6 +1011,10 @@ fn is_inherited_variable(key: &str) -> bool {
     if key == "GHOSTEX_COMMUNITY_THEMES_CATALOG_URL" {
         return false;
     }
+    // Test-only active-presence window for phone-quiet-at-pc checks (server/src/client_presence.rs).
+    if key == "GHOSTEX_PUSH_TEST_ACTIVE_WINDOW_MS" {
+        return false;
+    }
     // The memory guard's test pressure level and thresholds, read only by a debug gxserver
     // (server/src/memory_guard/pressure.rs and usage.rs).
     if key.starts_with("GHOSTEX_MEMORY_GUARD_TEST_") {

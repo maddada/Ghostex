@@ -31,6 +31,7 @@ const LONG_POLL_WAIT_MS: u64 = 20_000;
 const LONG_POLL_TIMEOUT_MS: u64 = 40_000;
 const READ_LIMIT: usize = 40;
 const SESSION_TITLE: &str = "Ghostex Help";
+use crate::worker_alerts::HELP_ASK_SESSION_KEY;
 
 /// `ghostex help` prints the CLI help; `ghostex help ask …` asks Ghostex Help.
 /// How Ghostex Help answers and changes settings for the user (help_guide.md), which
@@ -465,7 +466,12 @@ fn create(
         .ok_or_else(|| CliError::Other("Ghostex couldn't open its Ghostex project.".into()))?;
     let created = call_gxserver_rpc(
         "/api/createAgentSession",
-        &json!({"projectId": project_id, "agentId": agent_id, "title": SESSION_TITLE}),
+        &json!({
+            "projectId": project_id,
+            "agentId": agent_id,
+            "title": SESSION_TITLE,
+            "runtimeSettings": { HELP_ASK_SESSION_KEY: true },
+        }),
         flags,
     )?;
     let session = created

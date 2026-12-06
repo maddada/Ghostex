@@ -582,17 +582,27 @@ impl Render for GhostexGpuiApp {
                     app.handle_native_sidebar_action(action, window, cx)
                 }),
             )
-            .on_action(
-                cx.listener(|app, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, window, cx| {
+            .on_action(cx.listener(
+                |app, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, window, cx| {
                     if !app.run_configured_ghostex_hotkey(&action.action_id, window, cx) {
                         cx.propagate();
                     }
-                }),
-            )
+                },
+            ))
             .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, window, cx| {
                 if app.handle_web_switch_request_key_down(event, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
+                }
+            }))
+            .capture_any_mouse_down(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
+                if crate::app::collab_guest::guest().is_none() {
+                    crate::app::gx_store::client_presence::note_user_interaction(cx);
+                }
+            }))
+            .capture_key_down(cx.listener(|_, _: &gpui::KeyDownEvent, _, cx| {
+                if crate::app::collab_guest::guest().is_none() {
+                    crate::app::gx_store::client_presence::note_user_interaction(cx);
                 }
             }))
             .children(rail)

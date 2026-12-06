@@ -2,6 +2,7 @@
 // The desktop's executor files are compiled here for the paths a page takes; their remote-machine, board and pane paths stay unused.
 #![allow(dead_code, unused_imports)]
 mod client_document;
+pub(crate) mod client_presence;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;

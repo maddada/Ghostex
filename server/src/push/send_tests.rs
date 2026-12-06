@@ -89,6 +89,7 @@ impl Harness {
             session_names: false,
             hide_project_names: false,
             alerts: None,
+            quiet_while_active: None,
             registered_at: "2026-10-31T10:00:00.000Z".to_string(),
         });
         store.write(&data).expect("write store");

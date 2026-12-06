@@ -178,6 +178,67 @@ pub(crate) fn is_worker_session(db: &Connection, session: &Value) -> bool {
     false
 }
 
+/// Marks a Ghostex Help session started by `ghostex help ask` (another agent asking for help), so
+/// its finished turns stay quiet like other Ghostex background sessions.
+pub(crate) const HELP_ASK_SESSION_KEY: &str = "ghostexHelpAsk";
+
+fn is_help_ask_session(session: &Value) -> bool {
+    session
+        .pointer(&format!("/runtimeSettings/{HELP_ASK_SESSION_KEY}"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// Whether `session` is Ghostex's own background session whose finished turns never notify on any
+/// computer (no dot, Notifications row, sound, system banner, phone push or Live Activity finished
+/// row), regardless of `Alert me for` or `Workers`:
+/// - Autopilot's supervisor (`autopilot-supervisor.json`, the Autopilot system project, or its
+///   launch mark),
+/// - An agent-started `ghostex help ask` helper (`runtimeSettings.ghostexHelpAsk`).
+///
+/// Waits that need the user (asks/Needs input, approvals, stuck, blocked) are not finished turns
+/// and still notify.
+///
+/// CDXC:Notifications 2026-12-06 DECISION:
+/// User (W282, showing a phone Notifications list full of Autopilot supervisor "Finished" rows):
+/// "How can I get rid of the unnecessary notifications here please...". Ghostex's own background
+/// sessions (the Autopilot supervisor and agent-started `ghostex help ask` helpers) are not the
+/// user's chats: their finished turns never notify anywhere. What the supervisor decides already
+/// reaches the user through the asks it answers or leaves, and if it ever needs the user, that
+/// stays an ask/Needs input which still notifies.
+/// SEE-ALSO: packages/gx-core/src/alert_rule.rs (`AlertRole::Background`, `should_alert`),
+/// server/src/coordinators/quiet_turn_end.rs (`quiet_background_turn_end`),
+/// server/src/notification_feed/producer.rs (`record_attention_row`),
+/// server/src/presentation/attention_alerts.rs (`recorded_alert_role`, `insert_attention_alerts`),
+/// server/src/push/events.rs (`announce_feed_row`),
+/// server/src/live_activity/content.rs (`candidate_for`).
+pub(crate) fn is_background_session_for_paths(
+    paths: &crate::paths::GxserverPaths,
+    repository: &crate::domain::DomainRepository<'_>,
+    session: &Value,
+) -> bool {
+    is_help_ask_session(session)
+        || crate::autopilot::is_supervisor_session_for_paths(paths, repository, session)
+}
+
+/// [`is_background_session_for_paths`] resolved against this gxserver's own paths.
+pub(crate) fn is_background_session(
+    repository: &crate::domain::DomainRepository<'_>,
+    session: &Value,
+) -> bool {
+    is_help_ask_session(session) || crate::autopilot::is_supervisor_session(repository, session)
+}
+
+/// [`is_background_session`] when the caller already knows whether the session's project is the
+/// Autopilot system project (for presentation snapshots and deltas without extra DB reads).
+pub(crate) fn is_background_session_in_project(
+    in_supervisor_project: bool,
+    session: &Value,
+) -> bool {
+    is_help_ask_session(session)
+        || crate::autopilot::is_supervisor_session_in_project(in_supervisor_project, session)
+}
+
 /// Whether a worker's event that is the coordinator's to handle (Q3242, Q3244, Q3245) gets a
 /// Notifications row: only when the Workers choice brings them back.
 pub(crate) fn worker_event_gets_row(db: &Connection, project_id: &str, session_id: &str) -> bool {

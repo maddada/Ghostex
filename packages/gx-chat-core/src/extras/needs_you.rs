@@ -37,6 +37,9 @@ pub fn has_items(state: &ChatState) -> bool {
         || value["settled"]
             .as_array()
             .is_some_and(|items| !items.is_empty())
+        || value["statuses"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
 }
 
 /// The description an opened row shows: the agent's detail (the command itself is rendered in its

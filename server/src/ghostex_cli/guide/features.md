@@ -5554,13 +5554,20 @@ version of the Projects features in Cursor and Claude Code.
   below them, blocked work, plus collapsible **Snoozed** and **Recent**
   (recently handled questions, asks, approvals, to-dos, and work finished in the
   latest turn, newest first; it clears itself) drawers at the bottom. Right under
-  the questions, **Statuses** lists the Live pages that ask nothing (reports of
-  what was done, answers to something you asked) apart from your asks, newest
-  first, each with a gray page icon, the thread that sent it and when ("2:14 PM",
-  "Yesterday"). It shows the three newest, then **N more**; **Mark all read**
-  marks them all seen. Click its header (tap it on the phone) to fold it away;
-  it stays folded while the app runs. Opening a status counts as reading it, so
-  it moves to Recent, as one read with Read, Catch up or Mark all read does. Statuses never count in the pink number, make a sound or
+  the questions, **Statuses** lists the reports that ask nothing (what was
+  done, answers to something you asked) apart from your asks, newest first, each
+  with a gray icon, the thread that sent it and when ("2:14 PM", "Yesterday"). A
+  status is a Live page (page icon) or, for a short one without pictures, a
+  to-do style status (checkbox icon) that opens like a to-do, its details in a
+  floating card with **Seen** where a to-do has Done. Point at a status on the
+  computer and its time turns into a check: click it to mark it **Seen**; the
+  phone shows that check at the end of every status. Statuses have no
+  right-click menu or swipe. It shows the three newest, then **N more**; **Mark
+  all read** marks them all seen. Click its header (tap it on the phone) to fold
+  it away; it stays folded while the app runs. Opening a status page counts as
+  reading it, so it moves to Recent, as one marked Seen or read with Read, Catch
+  up or Mark all read does. Agents send a to-do style status with `ghostex
+  needs-you status "<outcome>" --detail "<markdown>"`. Statuses never count in the pink number, make a sound or
   send a notification: the Inbox header shows them as a small gray number of
   their own. **Catch up** in the Inbox header (there even while the Inbox is
   folded) goes through everything one at a time: each status as a card with its
@@ -8826,8 +8833,11 @@ itself: while Autopilot covers the session, a session that is not moving alerts 
 once Autopilot leaves it for you, and an approval it answers (Everything, with
 approvals on) never alerts; an automatic switch to an account with room or a quick
 retry that gets through never makes the session blocked at all. Other sessions
-still alert when they finish, as set by Alert me for. The Notifications bell keeps
-a row for every finished non-worker session; one that did not alert is already marked
+still alert when they finish, as set by Alert me for, except Ghostex's own background
+sessions (the Autopilot supervisor and agent-started `ghostex help ask` helpers), whose
+finished turns never alert or leave a Finished row in Notifications on any computer
+while waits that need you still notify. The Notifications bell keeps
+a row for every other finished non-worker session; one that did not alert is already marked
 read.
 
 To hear and see alerts only when you are needed, set Alert me for under Settings >
@@ -8835,8 +8845,8 @@ Notifications to Needs you only (`attentionAlertsFor`, `all` by default). The
 sound, the system notification, and phone push notifications from this computer
 then come only when an agent asks you something, waits for your permission or
 approval, shows a connector card, or ends its message with a 🛑 Blocked or ❓
-Needs you section. Routine turn ends from Autopilot's supervisor session never
-push even under All. You can also
+Needs you section. Finished turns from Ghostex's own background sessions (such as
+Autopilot's supervisor) never notify, push or leave a Finished row even under All. You can also
 set a separate sound for when an agent needs you under Settings > Notifications >
 Agent needs you sound (`needsYouSound`, `same` by default to match Agent finished
 sound). The Notifications
@@ -8851,8 +8861,21 @@ needs you, until you look at it: turn on Finished-work border under Settings >
 Notifications (off by default) and pick its colour from the swatch beside the
 switch (`showFinishedWorkBorder`, `finishedWorkBorderColor`).
 
+Phone push notifications pause automatically while you are actively using
+Ghostex on this or any connected computer (`quietPhoneWhileActive`, on by
+default under Settings > Notifications on computer and phone). Typing, clicking
+or focusing Ghostex (the desktop app or the GPUI web build) counts as active,
+and connected computers share that activity over their peer link so computer B
+stays quiet while you work on computer A. After 2 minutes with no Ghostex
+interaction, new events resume pushing to the phone with no backfill for what
+happened meanwhile. Security alerts and the Lock Screen Live Activity still go
+through, and your computer's own desktop notifications and the phone's Inbox
+are unchanged. Two computers paired to your phone that are not connected to
+each other cannot see each other's activity until they are linked.
+
 Related settings: `completionSound`, `needsYouSound`, `actionCompletionSound`, `copySound`,
-`showMacOSAttentionNotifications`, `attentionAlertsFor`, `resetExpirySystemNotifications`,
+`showMacOSAttentionNotifications`, `attentionAlertsFor`, `workerNotifications`,
+`quietPhoneWhileActive`, `resetExpirySystemNotifications`,
 `showFinishedWorkBorder`, `finishedWorkBorderColor`,
 `showNotificationOnTerminalBell` (Settings > Notifications),
 `notificationsTitlebarButtonHidden`.

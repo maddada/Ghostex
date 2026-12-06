@@ -343,6 +343,7 @@ pub async fn run_gxserver_foreground(
             security.set_first_key_secret(&secret);
         }
     }
+    let client_presence = Arc::new(crate::client_presence::ClientPresence::new());
     let state = Arc::new(AppState {
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: auth.token,
@@ -367,7 +368,9 @@ pub async fn run_gxserver_foreground(
         push: Arc::new(crate::push::PushRuntime::start(
             paths.clone(),
             logger.clone(),
+            client_presence.clone(),
         )),
+        client_presence,
         live_activity: Arc::new(crate::live_activity::LiveActivityRuntime::start(
             paths.clone(),
             metadata.server_id.clone(),

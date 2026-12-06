@@ -82,6 +82,39 @@ pub(crate) struct SettledItem {
     pub(crate) asked_at: String,
 }
 
+/// A to-do style status (`ghostex needs-you status`): a short report that asks nothing, shown under
+/// the Inbox's Statuses with a Seen button instead of Done. It never pings, plays no sound and
+/// never counts as Needs you, so it lives in its own list: an older client, which reads only
+/// `items`, never shows it as an ask.
+///
+/// CDXC:Coordinators 2026-12-06 DECISION:
+/// User: "not all status needs to be a full live page i think sending it as a smaller one can
+/// work?", then on the Inbox options page (Q707 "Status card"): "Must look like the ghostex forms/
+/// todo when expanded … I would prefer we just reuse the todo mostly with some changes since that
+/// one has all my requirements already. So if it's a simple one without images can just be a todo
+/// style status not a page you know?". A status without pictures is a to-do's row and floating
+/// card under Statuses, with Seen in place of Done; a Live page stays for long reports, mockups,
+/// pictures and anything that asks.
+/// SEE-ALSO: packages/gx-chat-core/src/extras/inbox_statuses.rs (its rows),
+/// server/src/ghostex_cli/needs_you.rs (`needs-you status`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct StatusNote {
+    /// `S3`: its own numbering, never a question tag, since it asks nothing.
+    pub(crate) id: String,
+    pub(crate) title: String,
+    /// Markdown (text, bullets, links, code blocks); pictures are refused.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) detail: String,
+    pub(crate) sent_at: String,
+    /// The coordinator's thread that sent it, by name, when it came from one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) thread: String,
+    /// When the user marked it seen; it stays a day in Recent after that.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) seen_at: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct NeedsYouRecord {
@@ -89,6 +122,124 @@ pub(crate) struct NeedsYouRecord {
     pub(crate) last: u64,
     pub(crate) open: Vec<NeedsYouItem>,
     pub(crate) settled: Vec<SettledItem>,
+    /// To-do style statuses, unseen and recently seen. Additive: an older gxserver ignores it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) statuses: Vec<StatusNote>,
+    /// The highest status number given (`S3` is 3).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(crate) status_last: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+/// Unseen statuses one session may hold (a guard against a looping agent).
+const MAX_UNSEEN_STATUSES: usize = 50;
+/// Seen statuses kept for Recent, newest last.
+const SEEN_STATUSES_KEEP: usize = 20;
+const MAX_STATUS_DETAIL_CHARS: usize = 4_000;
+
+/// Whether `reference` names a to-do style status (`S3`).
+pub(crate) fn is_status_reference(reference: &str) -> bool {
+    reference
+        .strip_prefix(['S', 's'])
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+impl NeedsYouRecord {
+    /// Adds a status, checked: a short title, a Markdown detail with no pictures.
+    pub(crate) fn add_status(
+        &mut self,
+        title: &str,
+        detail: &str,
+        thread: &str,
+        at: &str,
+    ) -> Result<StatusNote, DomainStateError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(DomainStateError::bad_request(
+                "Say what the status is about, as a short title.",
+            ));
+        }
+        if title.chars().count() > MAX_TITLE_CHARS {
+            return Err(DomainStateError::bad_request(format!(
+                "Keep the title under {MAX_TITLE_CHARS} characters and put the rest in --detail."
+            )));
+        }
+        let detail = detail.trim();
+        if detail.contains("![") || detail.contains("<img") {
+            return Err(DomainStateError::bad_request(
+                "A status holds no pictures. Publish a Live page (`ghostex visual guide`) for a report with pictures or mockups.",
+            ));
+        }
+        if detail.chars().count() > MAX_STATUS_DETAIL_CHARS {
+            return Err(DomainStateError::bad_request(format!(
+                "Keep --detail under {MAX_STATUS_DETAIL_CHARS} characters. A longer report belongs on a Live page (`ghostex visual guide`)."
+            )));
+        }
+        let unseen = self
+            .statuses
+            .iter()
+            .filter(|note| note.seen_at.is_empty())
+            .count();
+        if unseen >= MAX_UNSEEN_STATUSES {
+            return Err(DomainStateError::bad_request(format!(
+                "This session already has {MAX_UNSEEN_STATUSES} unseen statuses. Wait for the user to read them."
+            )));
+        }
+        self.status_last += 1;
+        let note = StatusNote {
+            id: format!("S{}", self.status_last),
+            title: title.to_string(),
+            detail: detail.to_string(),
+            sent_at: at.to_string(),
+            thread: thread.trim().to_string(),
+            seen_at: String::new(),
+        };
+        self.statuses.push(note.clone());
+        Ok(note)
+    }
+
+    /// Marks status `id` seen at `at` (`Some`) or unseen again (`None`, the Inbox's Undo). Returns
+    /// whether it changed.
+    pub(crate) fn set_status_seen(&mut self, id: &str, at: Option<&str>) -> bool {
+        let Some(note) = self
+            .statuses
+            .iter_mut()
+            .find(|note| note.id.eq_ignore_ascii_case(id))
+        else {
+            return false;
+        };
+        let now = at.unwrap_or_default().to_string();
+        if note.seen_at.is_empty() == now.is_empty() {
+            return false;
+        }
+        note.seen_at = now;
+        // The seen ones beyond what Recent keeps go, oldest first.
+        let seen = self
+            .statuses
+            .iter()
+            .filter(|note| !note.seen_at.is_empty())
+            .count();
+        let mut extra = seen.saturating_sub(SEEN_STATUSES_KEEP);
+        self.statuses.retain(|note| {
+            if extra > 0 && !note.seen_at.is_empty() {
+                extra -= 1;
+                return false;
+            }
+            true
+        });
+        true
+    }
+
+    /// Takes status `id` away (the agent's `needs-you drop S3`). Returns whether one was there.
+    pub(crate) fn drop_status(&mut self, id: &str) -> bool {
+        let before = self.statuses.len();
+        self.statuses
+            .retain(|note| !note.id.eq_ignore_ascii_case(id));
+        self.statuses.len() != before
+    }
 }
 
 impl NeedsYouRecord {
@@ -478,6 +629,22 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             if !item.answers.is_empty() {
                 value["answers"] = json!(item.answers);
+            }
+            value
+        }).collect::<Vec<_>>(),
+        // To-do style statuses (`StatusNote`), unseen and recently seen: the Inbox's Statuses
+        // section and Recent (gx-chat-core extras/inbox_statuses.rs). A key of its own, so an
+        // older client, which reads `items` only, never shows one as an ask.
+        "statuses": record.statuses.iter().map(|note| {
+            let mut value = json!({
+                "id": note.id,
+                "title": note.title,
+                "sentAt": note.sent_at,
+            });
+            for (key, words) in [("detail", &note.detail), ("thread", &note.thread), ("seenAt", &note.seen_at)] {
+                if !words.is_empty() {
+                    value[key] = json!(words);
+                }
             }
             value
         }).collect::<Vec<_>>(),
