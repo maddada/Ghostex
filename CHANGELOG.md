@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **No computer icons on the phone unless a computer has a problem:** the row of computer icons above the tabs on the phone's Sessions screen is gone. While every computer is connected nothing shows there; when one can't connect, turns slow or keeps connecting, one line names it ("Can't reach Work laptop", "2 computers aren't connected") and a tap opens Connections.
 - **Mark a status Seen in one click, and short statuses without a page:** point at a status in the Inbox and its time turns into a check that marks it Seen (on the phone the check is always at the row's end); statuses no longer have a right-click menu or swipe. An agent can now send a short status without pictures as a to-do style row under Statuses, which opens its details in the to-do's floating card with Seen in place of Done and never pings. On the computer, the web and the phone.
 - **A shorter project menu on the phone:** the big New Terminal button at the top of a project's menu is gone, since the project's own terminal button next to the agent picker does the same. The menu starts straight at its rows, and a project's pinned Actions open from an Actions… row.
 - **No demo offer once you have a computer:** on the phone, Devices no longer shows Try demo experience under Add a computer once you have added a computer, connected right now or not. A phone with no computer still offers it.
