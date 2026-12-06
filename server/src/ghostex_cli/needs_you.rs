@@ -60,15 +60,29 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 params.insert("answers".into(), json!(answers));
             }
         }
+        "status" => {
+            let title = parsed
+                .rest
+                .first()
+                .cloned()
+                .or_else(|| flag(&parsed, "title"))
+                .ok_or_else(|| usage_error("status needs what it reports, as a short title."))?;
+            params.insert("op".into(), json!("status"));
+            params.insert("title".into(), json!(title));
+            if let Some(detail) = flag(&parsed, "detail") {
+                params.insert("detail".into(), json!(detail));
+            }
+        }
         "list" => {
             params.insert("op".into(), json!("list"));
             params.insert("all".into(), json!(parsed.flags.truthy("all")));
         }
         "done" | "drop" => {
-            let tag =
-                parsed.rest.first().cloned().ok_or_else(|| {
-                    usage_error(&format!("{subcommand} needs the to-do's tag: Q61."))
-                })?;
+            let tag = parsed.rest.first().cloned().ok_or_else(|| {
+                usage_error(&format!(
+                    "{subcommand} needs the to-do's tag (Q61) or a status's id (S3)."
+                ))
+            })?;
             params.insert("op".into(), json!(subcommand));
             params.insert("tag".into(), json!(tag));
         }
@@ -106,11 +120,20 @@ fn print_answer(subcommand: &str, answer: &Value) {
             text("tag"),
             text("tag"),
         ),
+        "status" if answer["coordinator"] == true => println!(
+            "{} added under Statuses in your coordinator's Inbox. It never pings; the user marks it Seen.",
+            text("id"),
+        ),
+        "status" => println!(
+            "{} added under Statuses in the Inbox above the chat box. It never pings; the user marks it Seen.",
+            text("id"),
+        ),
         "list" => {
             let items = answer["items"].as_array().cloned().unwrap_or_default();
             let asks = answer["asks"].as_array().cloned().unwrap_or_default();
             let pages = answer["pages"].as_array().cloned().unwrap_or_default();
             let forms = answer["forms"].as_array().cloned().unwrap_or_default();
+            let statuses = answer["statuses"].as_array().cloned().unwrap_or_default();
             if items.is_empty() && asks.is_empty() && pages.is_empty() && forms.is_empty() {
                 println!("No open items in Needs you.");
             }
@@ -190,6 +213,14 @@ fn print_answer(subcommand: &str, answer: &Value) {
                         )
                     };
                     println!("  \"{}\"{tag_label}", field("title"));
+                }
+            }
+            if !statuses.is_empty() {
+                println!("Statuses not seen yet:");
+                for note in &statuses {
+                    let field =
+                        |key: &str| note.get(key).and_then(Value::as_str).unwrap_or_default();
+                    println!("  {} {}", field("id"), field("title"));
                 }
             }
             for settled in answer["settled"].as_array().into_iter().flatten() {

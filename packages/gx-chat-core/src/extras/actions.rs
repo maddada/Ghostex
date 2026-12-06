@@ -264,7 +264,9 @@ pub fn handle_with_ids(
             };
             let page_ids = list("pageIds");
             let todo_tags = list("todoTags");
-            if page_ids.is_empty() && todo_tags.is_empty() {
+            // To-do style statuses (`S3`, extras/inbox_statuses.rs); an older renderer sends none.
+            let status_ids = list("statusIds");
+            if page_ids.is_empty() && todo_tags.is_empty() && status_ids.is_empty() {
                 return Vec::new();
             }
             let refs: Vec<&str> = page_ids.iter().map(String::as_str).collect();
@@ -283,14 +285,27 @@ pub fn handle_with_ids(
                     cleared_tags.push(tag.clone());
                 }
             }
-            if pages.is_empty() && cleared_tags.is_empty() {
+            let mut seen_statuses = Vec::new();
+            for id in &status_ids {
+                if let Some(effect) = crate::extras::inbox_statuses::mark_note_seen(
+                    state,
+                    id,
+                    true,
+                    next_request_id(),
+                ) {
+                    effects.push(effect);
+                    seen_statuses.push(id.clone());
+                }
+            }
+            if pages.is_empty() && cleared_tags.is_empty() && seen_statuses.is_empty() {
                 return effects;
             }
-            let label = undo_label(pages.len(), cleared_tags.len());
+            let label = undo_label(pages.len() + seen_statuses.len(), cleared_tags.len());
             state.extras.panels.last_mark_all_read = Some(crate::state::MarkAllReadUndo {
                 id: next_request_id(),
                 pages,
                 todo_tags: cleared_tags,
+                status_ids: seen_statuses,
                 label,
                 expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
             });
@@ -320,6 +335,14 @@ pub fn handle_with_ids(
             let mut effects = Vec::new();
             for (id, name) in &undo.pages {
                 effects.extend(crate::questions::later::restore(state, id, Some(name)));
+            }
+            for id in &undo.status_ids {
+                effects.extend(crate::extras::inbox_statuses::mark_note_seen(
+                    state,
+                    id,
+                    false,
+                    next_request_id(),
+                ));
             }
             for tag in &undo.todo_tags {
                 let key = format!("needs-you:{tag}");
@@ -552,8 +575,9 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
 /// for the time that is left (work_cards.rs `undoToast`).
 pub(crate) const UNDO_TOAST_MS: i64 = 6_000;
 
-/// What the Undo toast says for a press that cleared `pages` pages and `todos` to-dos: "Marked 1
-/// page seen", "Marked 2 to-dos not needed", "Marked 2 pages seen and 1 to-do not needed".
+/// What the Undo toast says for a press that cleared `pages` statuses (pages that ask nothing and
+/// to-do style statuses) and `todos` to-dos: "Marked 1 status seen", "Marked 2 to-dos not needed",
+/// "Marked 2 statuses seen and 1 to-do not needed".
 fn undo_label(pages: usize, todos: usize) -> String {
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
@@ -562,7 +586,7 @@ fn undo_label(pages: usize, todos: usize) -> String {
             format!("{n} {many}")
         }
     };
-    let pages = (pages > 0).then(|| format!("{} seen", count(pages, "page", "pages")));
+    let pages = (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses")));
     let todos = (todos > 0).then(|| format!("{} not needed", count(todos, "to-do", "to-dos")));
     match (pages, todos) {
         (Some(pages), Some(todos)) => format!("Marked {pages} and {todos}"),

@@ -416,6 +416,13 @@ Leave out commit hashes, file paths, function names, internal ids and the
 steps you took everywhere but `details`. When something is the reader's to
 decide, ask it as a question, and the page waits among their asks instead.
 
+A short status without pictures needs no page at all: send it with
+`ghostex needs-you status "<outcome>" --detail "<markdown>"`. It shows under
+Statuses like a to-do (its row, and its card with the details when opened)
+with a Seen button, and never pings. The detail is Markdown (text, bullets,
+links, ``` blocks), up to 4000 characters, no pictures. Keep a Live page for a
+long report, a mockup, pictures or anything that asks.
+
 ### Writing the HTML yourself
 
 For a mockup or a small interactive tool, write **one self-contained HTML file**

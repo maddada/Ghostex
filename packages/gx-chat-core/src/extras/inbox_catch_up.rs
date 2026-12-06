@@ -20,7 +20,7 @@
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_catch_up.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxCatchUp.tsx (the phone).
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
@@ -288,13 +288,11 @@ pub fn value(
 }
 
 fn chips(counts: &[(usize, &str)]) -> Value {
-    json!(
-        counts
-            .iter()
-            .filter(|(count, _)| *count > 0)
-            .map(|(count, label)| json!({ "count": count, "label": label }))
-            .collect::<Vec<_>>()
-    )
+    json!(counts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, label)| json!({ "count": count, "label": label }))
+        .collect::<Vec<_>>())
 }
 
 /// `inboxCatchUp {op}`: `start`, `read`, `later`, `undo`, `asks` (Go to the asks), `askLater {key}`,
@@ -319,6 +317,8 @@ pub fn handle(
             .as_array()
             .into_iter()
             .flatten()
+            // The statuses that are pages; a to-do style one (no page) is read in place.
+            .filter(|row| !text(row, "pageId").is_empty())
             .map(|row| {
                 (
                     text(row, "pageId").to_string(),
