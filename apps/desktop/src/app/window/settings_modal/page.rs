@@ -168,7 +168,10 @@ pub(crate) fn settings_page(
             .w_full()
             .max_w(px(CONTENT_MAX_WIDTH))
             .flex_shrink_0()
-            .when(block.margin_top > 0.0, |this| this.mt(px(block.margin_top)))
+            // A negative margin joins a block to the one above it (Themes' Customize this look).
+            .when(block.margin_top != 0.0, |this| {
+                this.mt(px(block.margin_top))
+            })
             .child(block.element)
     });
     let column = v_flex()

@@ -21,7 +21,9 @@
 //! `theme-yours` opens Themes with four saved themes (Your themes) and Your image behind the window
 //! (`GHOSTEX_NATIVE_MODAL_DEMO_YOUR_IMAGE=<file>` is the picture), `theme-yours-live` with Live picked
 //! in Artwork, `theme-yours-naming` with Save current theme's name field open and
-//! `theme-yours-managing` with the first saved theme's … actions open.
+//! `theme-yours-managing` with the first saved theme's ⋯ menu open. `theme-trying` is the same
+//! look while trying the built-in Orchid Dusk (the trial bar under the cards), and
+//! `theme-trying-yours` while trying Glasshouse night from Your themes.
 use serde_json::{Map, Value, json};
 
 /// `GHOSTEX_NATIVE_MODAL_DEMO_STATE`.
@@ -121,6 +123,7 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
         state if state.starts_with("theme-yours") || state == "theme-submit" => {
             your_themes_settings(state, settings)
         }
+        state if state.starts_with("theme-trying") => trying_settings(state, settings),
         "theme-community-applied" => community_theme_settings(settings),
         _ => {}
     }
@@ -247,6 +250,71 @@ fn your_themes_settings(state: &str, settings: &mut Map<String, Value>) {
     );
 }
 
+/// `theme-trying*`: Your themes' look kept from before trying, while a built-in theme (Orchid
+/// Dusk) or a saved one (Glasshouse night) is on.
+fn trying_settings(state: &str, settings: &mut Map<String, Value>) {
+    your_themes_settings("theme-yours", settings);
+    let kept: Map<String, Value> = settings
+        .get("savedThemes")
+        .and_then(|themes| themes.get(0))
+        .and_then(|coast| coast.get("settings"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let trying: Map<String, Value> = if state == "theme-trying-yours" {
+        settings
+            .get("savedThemes")
+            .and_then(|themes| themes.get(1))
+            .and_then(|theme| theme.get("settings"))
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        let gallery =
+            ghostex_settings_catalog::theme_gallery(ghostex_settings_catalog::Platform::current())
+                .to_value();
+        let theme = gallery
+            .as_array()
+            .and_then(|themes| themes.iter().find(|theme| theme["id"] == "orchid-dusk"))
+            .cloned()
+            .unwrap_or_default();
+        let mut changes = theme["changes"].as_object().cloned().unwrap_or_default();
+        let background = theme["defaultBackground"].as_str().unwrap_or_default();
+        changes.extend(
+            theme["backgroundChanges"][background]
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        );
+        changes
+    };
+    // Role colours ("dark.accent") go into `themeRoles`, as the theme op saves them.
+    let mut roles = Map::new();
+    for (key, value) in trying {
+        match key.split_once('.') {
+            // "default" clears a role, so it is left out.
+            Some((_, _)) if value == "default" => {}
+            Some((appearance @ ("dark" | "light"), role)) => {
+                roles
+                    .entry(appearance.to_string())
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .map(|roles| roles.insert(role.to_string(), value));
+            }
+            _ => {
+                settings.insert(key, value);
+            }
+        }
+    }
+    if !roles.is_empty() {
+        settings.insert("themeRoles".into(), Value::Object(roles));
+    }
+    settings.insert(
+        "themeBeforeTrying".into(),
+        json!({ "savedAt": "2026-12-06T09:00:00Z", "settings": kept }),
+    );
+}
+
 /// Adds the hud fields these pages read to a `sidebarState` hydrate.
 pub(super) fn extend_sidebar_state(message: &mut Value) {
     let state = demo_state();
@@ -280,19 +348,22 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
         state if state.starts_with("theme") => "theme",
         _ => return None,
     };
+    // `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` filters the page, e.g. "permissions" for the grant rows.
+    let query = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_QUERY");
+    if !query.is_empty() {
+        return Some(json!({ "initialTab": tab, "initialSearchQuery": query }));
+    }
     if state == "theme-colours" {
         return Some(json!({ "initialTab": "theme", "initialSection": "theming" }));
     }
     if let Some(section) = state.strip_prefix("theme-at-") {
         return Some(json!({ "initialTab": "theme", "initialSection": section }));
     }
-    if state.starts_with("theme-presets") || state.starts_with("theme-yours") {
+    if state.starts_with("theme-presets")
+        || state.starts_with("theme-yours")
+        || state.starts_with("theme-trying")
+    {
         return Some(json!({ "initialTab": "theme", "initialSection": "themes" }));
-    }
-    // `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` filters the page, e.g. "permissions" for the grant rows.
-    let query = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_QUERY");
-    if !query.is_empty() {
-        return Some(json!({ "initialTab": tab, "initialSearchQuery": query }));
     }
     Some(json!({ "initialTab": tab }))
 }
