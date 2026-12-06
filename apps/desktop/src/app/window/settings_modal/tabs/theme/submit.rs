@@ -121,7 +121,7 @@ impl ThemeTab {
 
     /// The preview binary's `theme-submit`: the form for the first saved theme, as on screen.
     pub(super) fn preview_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         if let Some(theme) = super::user_themes::saved_themes(&values).into_iter().next() {
             self.user_themes_manage(&theme.id);
             self.start_submit(&theme, true, window, cx);
@@ -268,12 +268,7 @@ impl ThemeTab {
         } else {
             self.submit_form(p, theme, current, window, cx)
         };
-        div()
-            .w_full()
-            .px(px(16.0))
-            .pb(px(12.0))
-            .child(panel.child(title).child(body))
-            .into_any_element()
+        panel.child(title).child(body).into_any_element()
     }
 
     fn submit_form(

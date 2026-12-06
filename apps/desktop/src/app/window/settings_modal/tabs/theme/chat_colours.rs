@@ -9,8 +9,8 @@
 //! User: "please hide these under more theme colors, they're advanced" (Your messages, Chat box, Cards and Accent). The four rows moved into More theme colours (Fine-tune colours, roles.rs), first in the fold, so they stay hidden until it is opened; Chat theme and the live preview stay here. Supersedes the four rows' place in this group from 2026-11-18; the rest of that decision holds.
 //! SEE-ALSO: packages/settings-catalog/src/theme_roles.rs (the roles and the rest of the decision), roles.rs (the editor and the four rows).
 
-use super::super::super::fields::settings_section;
 use super::chat_preview::chat_colours_preview;
+use super::customize::GroupBody;
 use super::{ThemeCx, ThemeTab};
 use ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING;
 use gpui::{
@@ -24,7 +24,7 @@ impl ThemeTab {
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<GroupBody> {
         // Chat theme leads the group (Q4153: "Chat colours: Chat theme, Chat colours preview, …").
         let chat_theme = self.appearance_override_row(t, "sessionChatTheme", window, cx);
         let p = t.p;
@@ -39,17 +39,13 @@ impl ThemeTab {
                     .into_any_element(),
             );
         }
-        settings_section(
-            &p,
-            "Chat colours",
+        GroupBody::of(
             t.visible(THEME_ROLES_SETTING).then(|| {
                 SharedString::from(
-                    "How the chat looks. Your messages, the box you type in, cards and the accent are under More theme colours.",
+                    "How the chat looks. Your messages, the box you type in, cards and the accent are in Fine-tune colours, under More theme colours.",
                 )
             }),
-            None,
             rows,
         )
-        .map(IntoElement::into_any_element)
     }
 }

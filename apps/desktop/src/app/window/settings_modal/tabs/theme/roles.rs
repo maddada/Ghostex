@@ -564,7 +564,7 @@ impl ThemeTab {
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<super::customize::GroupBody> {
         if !t.visible(THEME_ROLES_SETTING) {
             return None;
         }
@@ -612,15 +612,11 @@ impl ThemeTab {
                 ));
             }
         }
-        super::super::super::fields::settings_section(
-            &p,
-            "Fine-tune colours",
+        super::customize::GroupBody::of(
             Some(SharedString::from(
                 "Pick a colour, or drag its opacity so the glass shows through. A value can also be an opacity of the text colour (4%), a step off the window colour (base+4% or base+4%/80%) or a colour (#7dd3fc). Empty keeps the theme's own.",
             )),
-            None,
             rows,
         )
-        .map(IntoElement::into_any_element)
     }
 }
