@@ -68,9 +68,7 @@ fn wanted(state: &AppState) -> bool {
         _ => {}
     }
     let port = state.config.listeners.local.port;
-    let isolated =
-        ghostex_paths::uses_separate_profile() || port != crate::constants::GXSERVER_LOCAL_API_PORT;
-    !isolated && has_desktop_session()
+    !crate::config::is_isolated_profile(port) && has_desktop_session()
 }
 
 /// A Linux server with no display (a headless box, or one reached only over SSH) has no tray.

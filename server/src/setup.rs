@@ -164,7 +164,8 @@ fn run_setup_unix(options: &SetupOptions) -> Result<()> {
     let app_job_pid = app_job.as_ref().map(|job| job.pid);
     #[cfg(not(target_os = "macos"))]
     let app_job_pid: Option<Option<u32>> = None;
-    let port = read_selected_local_api_port().unwrap_or(crate::constants::GXSERVER_LOCAL_API_PORT);
+    let port =
+        read_selected_local_api_port().unwrap_or_else(|_| crate::config::default_local_api_port());
     let handoff = server_handoff(app_job_pid, &listener_pids(port));
     if handoff != ServerHandoff::KeepAppServer {
         stop_existing_gxserver(&package_link, port);
