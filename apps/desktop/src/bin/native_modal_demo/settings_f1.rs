@@ -268,6 +268,23 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
             Answer::Reply(Ok(json!({ "extension": extension })))
         }
         "/api/agentAccounts" => accounts_rpc(state, params),
+        // Themes' AI card: who draws a designed theme's artwork (server/src/chief/theme_design.rs),
+        // `GHOSTEX_NATIVE_MODAL_DEMO_ARTIST` = codex (the default), gemini or code.
+        "/api/chief" if params["op"] == "themeArtist" => {
+            let artist = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_ARTIST");
+            let (artist, note) = match artist.as_str() {
+                "gemini" => (
+                    "gemini",
+                    "Gemini draws the artwork with your Antigravity sign-in.",
+                ),
+                "code" => (
+                    "code",
+                    "Ghostex AI draws the artwork in code. Add a Codex account or sign in to Antigravity for painted artwork.",
+                ),
+                _ => ("codex", "Codex draws the artwork with your Codex account."),
+            };
+            Answer::Reply(Ok(json!({ "artist": artist, "note": note })))
+        }
         _ => Answer::NotMine,
     }
 }

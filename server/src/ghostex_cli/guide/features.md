@@ -6080,7 +6080,8 @@ drawn with its computer icon, this computer first.
 
 `ghostex chief status`, `ghostex chief guide`, `ghostex chief new-chat`,
 `ghostex chief set-agent <agent-id>`, `ghostex chief send [--computer <name>]
-"<text>"`. Settings: `chiefShowOnAllSpaces`, `chiefConfirmNewChat`,
+"<text>"`, `ghostex chief design-theme` (Settings > Themes' Design a theme),
+`ghostex chief theme-artist`. Settings: `chiefShowOnAllSpaces`, `chiefConfirmNewChat`,
 `homeSecretFolders`.
 
 ## No project (chats without a project)
@@ -10360,16 +10361,17 @@ brightness, the blurs and the outline colour) are copied into both setups once, 
 Dark only and Always become off or on in each. The light setup's copies are the same settings with
 `Light` at the end (`windowArtDimLight`, `windowGlassBlurRadiusLight`,
 `workspaceActivePaneBorderColorLight` and so on), and `windowGlass` gains `lightOnly`.
-Settings > Themes shows this in the Themes group, under Ghostex uses, in two tabs: **Built-in
-themes** (Ghostex's own) and **Community themes** (themes people made and shared). Both list only
-the setup's own themes (dark themes in the Dark setup, light themes in the Light setup), one row of
-cards at a time with search and, beside it, arrows and "1 / 5" to turn the page; it opens on the
-page with the applied theme, and a new search starts at page 1. A card shows the theme's picture
-and name, and **Applied** on the one that setup uses. One click
-on a card applies it. Before the first one, Ghostex keeps the look you have, all of it, and a
-**Your theme** card, first in the grid, puts it back; trying more themes never replaces it. **Keep
-this theme** on the line under the cards (or switching to or saving one of Your themes) forgets it
-once you have settled. The Built-in themes start with
+Settings > Themes shows this in the Themes group, under Ghostex uses, in three tabs: **Built-in**
+(Ghostex's own themes), **Community** (themes people made and shared) and **Your themes** (looks you
+saved). Built-in and Community list only the setup's own themes (dark themes in the Dark setup,
+light themes in the Light setup), four cards a page, with the tabs, search and the arrows with
+"1 / 4" to turn the page on one line; it opens on the page with the applied theme, and a new search
+starts at page 1. A card shows the theme's picture and name, and **Applied** on the one that setup
+uses. One click on a card applies it. Before the first one, Ghostex keeps the look you have, all of
+it, and while you try themes a bar under the cards says **Trying <theme>** and "Your look, <its
+name>, is kept until you choose.", with **Go back** (puts your look back) and **Keep <theme>**;
+trying more themes never replaces the kept look, saving the look under Your themes settles it too,
+and nothing shows once you have settled. The Built-in themes start with
 **Default**, Ghostex's own look (it puts the shipped colours, glass and Animated background back),
 then the seven **Art** themes, Ghostex's main themes: Moonwater (a quiet mountain night in ink and
 silver), Polar (Polar Night, a frozen sea of pack ice under a faint aurora, in cold graphite with
@@ -10395,7 +10397,7 @@ downloads the theme, checks it and applies it as one theme change. A community t
 page (never a font, a size, a file on your computer or anything outside Themes), and a dark
 theme leaves light mode alone. Its artwork is kept as this computer's **Your image** picture, so
 Artwork below shows Your image picked, and like any Your image picture it stays on this computer
-when settings sync. To share one of yours, save it under Your themes, open its … menu and choose
+when settings sync. To share one of yours, save it under Your themes, open its ⋯ menu and choose
 **Submit to Community themes…**: give it a name, your name as the card should show it and one
 line about it, and Ghostex opens a filled-in "Community theme" issue in the Ghostex extensions
 repository on GitHub with the theme's values. Ghostex copies a picture of your window when it
@@ -10403,22 +10405,26 @@ can: paste it into the issue's Screenshot box (or add one yourself) and press Cr
 see it, and once the theme is accepted it appears under Community themes for everyone. From a
 terminal: `ghostex theme community` lists them, `ghostex theme community apply <theme>` applies
 one, and `ghostex theme submit "<saved theme>" --name <name> --author <you>` prints the link.
-The phone's Settings > Themes has the same two tabs (Community themes once a computer is
-connected), tap a card to apply it to the phone's own look, with Your theme and Keep this theme
-as on the computer; a community theme's artwork doesn't show on the phone.
+The phone's Settings > Themes has the same three tabs (Community themes once a computer is
+connected; the phone keeps its own Your themes, with Rename, Update to current look and Delete),
+tap a card to apply it to the phone's own look, with the same trial bar (Go back and Keep) as on
+the computer; a community theme's artwork doesn't show on the phone. Its Design a theme card asks
+Ghostex AI on the connected computer, and **Use <computer>'s look** brings the result to the phone.
 A theme starts with its own backdrop: its still artwork for Default, every Art theme and every Agent-made look
-(you can still switch any of them to Animated in Artwork below). **Your themes**, under the cards, keeps
-looks you save: **Save current theme** names the look on screen (its colours, artwork and
-transparency) and adds it as a tile showing a small Ghostex window in its colours, with its
-artwork behind; clicking one switches to it (with **Undo** until the next switch), and its …
-button renames it, updates it to the current look, deletes it or submits it to Community themes. Saved themes sync with
-Appearance (`savedThemes`). **Artwork**, under it, is what is painted behind the sidebar and the
-work area in the setup on show, with any theme: None, every theme's artwork, **Your
+(you can still switch any of them to Animated in Artwork below). **Your themes**, the third tab, keeps
+looks you save: the **Save this look** card, first while the look on screen isn't saved, names it
+(its colours, artwork and transparency) and adds it as a card showing a small Ghostex window in its
+colours, with its artwork behind; clicking one switches to it (the trial bar's Go back puts your
+look back), and the ⋯ on its picture opens **Rename**, **Update to current look**, **Submit to
+Community themes…** and **Delete**. Saved themes sync with Appearance (`savedThemes`). **Artwork**,
+its own card under the themes, is what is painted behind the sidebar and the work area in the
+setup on show, with any theme, in one row of tiles with arrows and "1 / 3" in its header: None,
+every theme's artwork, **Your
 image…** (any picture you choose; Ghostex keeps a copy on this computer, and it stays on this
 computer when settings sync) and **Animated** (a calm animation in your theme's colours, or your
 own video, behind the glass), with Animated's previews and controls (Strength, Speed, Brightness,
 and Play only when plugged in; or Strength, Blur, Video position and Play only when plugged in for
-Your video) right under the strip while it is picked. No artwork
+Your video) right under the row while it is picked. No artwork
 ships inside Ghostex: each downloads from GitHub the first time it shows (0.2 to 0.5 MB) and is
 kept, so it shows at once after that. A theme applies its colours at once and its artwork fades
 in when it arrives; offline the window stays solid in the theme's colour until it can download.
@@ -10428,17 +10434,18 @@ window is solid and **Strength** (how much of it shows through the sidebar and t
 characters over a soft blurred copy of it, or **Dither**, as halftone dots, both rising from the
 bottom of the window and fading out toward the top, with a chat's text on a soft panel of the
 theme's colour; `windowArtStyle`), **Black and white** (off by default; on draws ASCII or Dither in
-the theme's own text colour and a Picture in greys; `windowArtMonochrome`), **Dimming** and **Blur** sit right under the strip; the Window transparency card below then says
+the theme's own text colour and a Picture in greys; `windowArtMonochrome`), **Dimming** and **Blur** sit right under the row; Window transparency, under Customize this look, then says
 transparency is paused, with **Use transparency** to take the artwork off. Clicking a tile sets the whole look as one theme change, the same as
-`ghostex theme apply <theme> [--background art|live|transparent|solid]` (`ghostex theme list` lists them in the row's order, with their backgrounds; `ghostex theme background list` and `ghostex theme background set <image|art|live|transparent|solid>` pick a background); the line under the cards then names it, with Change them (`ghostex theme undo`
+`ghostex theme apply <theme> [--background art|live|transparent|solid]` (`ghostex theme list` lists them in the row's order, with their backgrounds; `ghostex theme background list` and `ghostex theme background set <image|art|live|transparent|solid>` pick a background); the trial bar then names it (`ghostex theme undo`
 undoes it from a terminal). Hovering a look shows **Make it your own**, which opens a Help chat
-with the prompt that describes it as the draft, to change and send. **Design a theme with Ask
-Ghostex AI**, under Artwork, opens Ghostex AI's chat and starts a guided custom-theme flow (available
-when a Codex account is added in Settings > Accounts): it asks what mood, colours and artwork you
-want, generates a custom artwork image with Codex, applies it with
+with the prompt that describes it as the draft, to change and send. **Design any theme with AI**,
+the card at the top of Themes, has **Design a theme**: it opens Ghostex AI's chat with a guided
+custom-theme flow (`ghostex chief design-theme` from a terminal). It asks what mood, colours and
+artwork you want, has the artwork made by the agent you have (Codex when a Codex account is added
+in Settings > Accounts, else Gemini when Antigravity is signed in on this computer, else Ghostex AI
+draws it in code; the card says which, as `ghostex chief theme-artist` does), applies it with
 `ghostex theme background image <path>` together with matching theme colours, and offers to tweak
-it or save it to **Your themes** (`ghostex theme save <name>`). **Describe a look**, under
-that, has **Ask an agent**, which opens a Help chat with a starter prompt as its draft. In
+it, save it to **Your themes** (`ghostex theme save <name>`) or submit it to Community themes. In
 Settings a theme fills the setup on show and never changes Ghostex uses; from a terminal,
 `ghostex theme apply` still switches an app showing light mode to Dark for a dark theme. No theme
 changes your fonts. The looks share Inkstone's calm way:
@@ -10446,6 +10453,11 @@ a deep, muted colour, paper-white text, a muted accent, faint borders and an Ani
 background, each in its own hue. Inkstone is also how dark mode looks out of the box: the
 custom colour #46506a, Inkstone's theme colours (a cinnabar accent) and the Ink Animated background
 behind the glass; a computer that already had Ghostex set up keeps the look it had.
+Under the themes and Artwork, **Customize this look** folds the rest into one card of rows:
+**Colours**, **Window transparency**, **Chat colours**, **Fine-tune colours** and **Terminal
+colours**, each with a summary of what it is set to ("Midnight, soft", "Paused while artwork is
+on"); click one to open it in place. They start closed each time the app starts and stay as you
+leave them until you quit, and a Settings search opens the ones that match.
 Theme colours go further than the colour squares: borders, dividers, text, grey text, the
 accent, links, cards, controls, menus, the selected and hovered rows, the focus ring, your
 messages, the chat box, code blocks and the success, warning and danger colours, each set apart
@@ -10460,16 +10472,16 @@ set. Agents set them with `ghostex theme set` ("the borders are too bright" beco
 Text, Grey text and the others. It is closed each time the app starts; opened or closed, it stays that
 way until you quit, and its summary says how many of them are set. Every colour
 has a swatch that opens the colour picker, a box for an exact value, an opacity slider once it is
-set and Reset, with one line per appearance the app shows. After an agent-made look is applied, the
-line under the themes row says which one and how many colours it set, and Change them opens them. They change the
+set and Reset, with one line per appearance the app shows. The **Theme editor** button by the
+setup's title changes them in a small window over the app, so you see every change live. They change the
 computer's own window and the web app; the phone keeps its own look. When a colour makes text hard
 to read (under 4.5:1 for text, 3:1 for grey text, the accent, links and status colours, the text
 on a fill) or a border or divider all but vanish, the change is saved and the card says so.
-Commands: `ghostex theme list`, `ghostex theme apply <theme> [--background ...]`, `ghostex theme background list|set|image`, `ghostex theme read`, `ghostex theme set <key>=<value> ...`, `ghostex theme save <name>`, `ghostex theme undo`, `ghostex theme redo`, `ghostex theme history`. Settings: `themeRoles`, `windowArt`, `windowArtLight`, `windowArtDim`, `windowArtBlur`, `windowArtImage`, `windowArtImageLight`, `savedThemes`.
+Commands: `ghostex theme list`, `ghostex theme apply <theme> [--background ...]`, `ghostex theme background list|set|image`, `ghostex theme read`, `ghostex theme set <key>=<value> ...`, `ghostex theme save <name>`, `ghostex theme undo`, `ghostex theme redo`, `ghostex theme history`, `ghostex chief design-theme`. Settings: `themeRoles`, `windowArt`, `windowArtLight`, `windowArtDim`, `windowArtBlur`, `windowArtImage`, `windowArtImageLight`, `savedThemes`.
 
 Settings has an **Interface** group in its sidebar, right under Experience, with four pages
 (`ghostex settings open --tab interface` lists their settings):
-**Themes** (`--tab theme`): Theme editor (Open closes Settings and opens a compact draggable floating window over the app so you see every change live), Themes (Appearance, Default, the art themes, the agent-made looks and presets, Your themes, Artwork, Describe a look), Colours,
+**Themes** (`--tab theme`): the Design any theme with AI card, Ghostex uses, the setup's themes (Built-in, Community and Your themes; the **Theme editor** button by its title closes Settings and opens a compact draggable floating window over the app so you see every change live), Artwork, then Customize this look's folded Colours,
 Window transparency, Chat colours (with Chat theme), Fine-tune colours and Terminal colours (Terminal theme,
 the palettes, Terminal background and its colour, Terminal background opacity, and the
 background image); **Text & Fonts** (`--tab textFonts`): Fonts, Terminal text (the terminal's

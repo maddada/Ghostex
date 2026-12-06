@@ -1,4 +1,4 @@
-//! `/api/chief`: `{ op: "status" | "guide" | "open" | "newChat" | "setAgent" | "prompt", agentId?, prompt? }`.
+//! `/api/chief`: `{ op: "status" | "guide" | "open" | "newChat" | "setAgent" | "prompt" | "designTheme" | "themeArtist", agentId?, prompt? }`.
 //!
 //! - `status` (any caller): whether Chief is on, its record, the agents it can run on, and the
 //!   one its first open starts on (`defaultAgentId`, the user's default agent).
@@ -7,6 +7,11 @@
 //!   `prompt { prompt, agentId? }` (opens Chief if needed and sends `prompt`): only the owner's
 //!   devices and the user's own terminal (the token file). No session may create or move Chief,
 //!   Chief included, and none of them while Chief is turned off.
+//! - `designTheme { agentId? }`: `prompt` with the theme-design request (theme_design.rs), its
+//!   artwork step written for the agent this computer has; the answer adds `artist`. The same
+//!   callers as `prompt`.
+//! - `themeArtist` (any caller): who would draw that artwork (`codex`, `gemini` or `code`) and the
+//!   line Settings > Themes' AI card shows.
 
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
@@ -45,7 +50,10 @@ pub(crate) async fn handle_chief_http(
         .and_then(Value::as_str)
         .unwrap_or("status")
         .to_string();
-    let changes = matches!(op.as_str(), "open" | "newChat" | "setAgent" | "prompt");
+    let changes = matches!(
+        op.as_str(),
+        "open" | "newChat" | "setAgent" | "prompt" | "designTheme"
+    );
     if changes && !may_change_chief(caller) {
         return error_response(
             endpoint_path,
@@ -56,8 +64,28 @@ pub(crate) async fn handle_chief_http(
             },
         );
     }
-    if op == "prompt" {
-        return match prompt_chief(state, &params).await {
+    if op == "prompt" || op == "designTheme" {
+        let mut params = params;
+        let artist = if op == "designTheme" {
+            let worker = state.clone();
+            tokio::task::spawn_blocking(move || super::theme_design::theme_artist(&worker))
+                .await
+                .ok()
+        } else {
+            None
+        };
+        if let Some(artist) = artist {
+            params.insert(
+                "prompt".to_string(),
+                json!(super::theme_design::design_prompt(artist)),
+            );
+        }
+        return match prompt_chief(state, &params).await.map(|mut result| {
+            if let Some(artist) = artist {
+                result["artist"] = json!(artist.id());
+            }
+            result
+        }) {
             Ok(result) => routed_json(
                 Some(endpoint_path),
                 StatusCode::OK,
@@ -113,6 +141,9 @@ fn run(state: &AppState, op: &str, params: &Map<String, Value>) -> Result<Value,
             "guide": super::chief_playbook(crate::gbots::gbots_on(&state.paths))
         })),
         "open" => open_chief(state, agent_id),
+        "themeArtist" => Ok(super::theme_design::artist_value(
+            super::theme_design::theme_artist(state),
+        )),
         "newChat" => replace_chief(state, None),
         "setAgent" => {
             if agent_id.is_none_or(|id| id.trim().is_empty()) {
@@ -123,7 +154,7 @@ fn run(state: &AppState, op: &str, params: &Map<String, Value>) -> Result<Value,
             replace_chief(state, agent_id)
         }
         other => Err(DomainStateError::bad_request(format!(
-            "Unknown Ghostex AI op {other}: use status, guide, open, newChat, setAgent or prompt."
+            "Unknown Ghostex AI op {other}: use status, guide, open, newChat, setAgent, prompt, designTheme or themeArtist."
         ))),
     }
 }

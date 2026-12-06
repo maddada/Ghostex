@@ -6,6 +6,8 @@
 //!   token is refused (gxserver checks it).
 //! - `send [--computer <name>] "<text>"`: a message to this computer's Chief, or another
 //!   computer's, the way `ghostex agents send` delivers it.
+//! - `design-theme [--json]`: opens Chief with the theme-design request (Settings > Themes' AI
+//!   card); `theme-artist [--json]`: who would draw its artwork (server/src/chief/theme_design.rs).
 
 use serde_json::{json, Value};
 
@@ -25,6 +27,8 @@ USAGE
   ghostex chief new-chat [--json]
   ghostex chief set-agent <agent-id> [--json]
   ghostex chief send [--computer <name>] \"<text>\"
+  ghostex chief design-theme [--json]
+  ghostex chief theme-artist [--json]
 
 status shows which session Ghostex AI is and which agent runs it.
 guide prints the playbook Ghostex AI follows. open starts Ghostex AI (the first time
@@ -33,7 +37,10 @@ model picked for it; its first message waits for Start in its chat; new-chat sta
 threads; set-agent moves it to another agent the same way. Only you can run
 those three, from your own terminal or Ghostex AI's menu in the sidebar. send
 messages Ghostex AI (another computer's with --computer), which is how Ghostex AI on one
-computer hands work to Ghostex AI on another.
+computer hands work to Ghostex AI on another. design-theme opens Ghostex AI to
+design a theme with you, as the card at the top of Settings > Themes does: it
+asks what you want, draws the artwork with Codex or Gemini when you have one
+(otherwise in code) and applies matching colours. theme-artist says which.
 ";
 
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
@@ -70,6 +77,22 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             json_output,
         ),
         "new-chat" => change("newChat", json!({}), &flags, json_output),
+        "design-theme" => {
+            // Its first open creates Chief's session, which can take longer than the usual 15 s
+            // wait; gxserver drops a request whose caller stopped waiting, so the prompt was lost.
+            let mut flags = flags;
+            flags.insert_text("timeout", "60000");
+            change("designTheme", json!({}), &flags, json_output)
+        }
+        "theme-artist" => {
+            let artist = call_chief("themeArtist", json!({}), &flags)?;
+            if json_output {
+                print_json(&artist);
+            } else {
+                println!("{}", artist["note"].as_str().unwrap_or_default());
+            }
+            Ok(())
+        }
         "set-agent" => {
             let agent = parsed
                 .rest
