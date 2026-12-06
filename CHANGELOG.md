@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The phone's bottom bar floats over your theme:** on the Sessions screen the bar with Voice, Search, Web, Usage and Devices is now a rounded bar floating just above the gesture handle or home indicator, showing your theme's artwork softly blurred (or the theme's own colour without artwork) instead of a black strip, and the artwork runs on to the bottom edge with no strip of it under the bar. Computers now reads Devices so every label fits, also with large text.
 - **Inbox rows stay on one line:** a Recent row whose answer was typed over several lines no longer grows into a tall box; the answer shows as one quiet line cut with an ellipsis, with no box behind it, on the computer, the web and the phone.
 - **The Ghostex AI card no longer gets stuck on screen:** the card that opens when you rest on the Ghostex AI header is now drawn inside the Ghostex window, and it closes when the pointer leaves the sidebar, when you switch to another app, or when the list scrolls, so it can no longer float over other apps. Sidebar tooltips also close when you switch away.
 - **A Ghostex icon in the menu bar or tray, even with the app closed:** it shows how many agents are working (beside the flower on macOS, as a badge on Windows and in a Linux tray, as a bar widget on Omarchy), and its menu has the sessions by project (and those of the computers you are connected to), Open Ghostex, Start at login, updates, Restart server and Stop server. On Windows the menu turns dark with a dark taskbar, and Stop server asks first with Cancel as the default.
