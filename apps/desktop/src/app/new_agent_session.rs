@@ -14,6 +14,34 @@ struct LaunchableAgent {
     icon: Option<String>,
 }
 
+/// The agent a new session starts on when none was picked: the HUD's `defaultAgentId` while it is
+/// offered, else the first offered agent whose CLI is not missing (`cliMissing`). `None` leaves
+/// the HUD order, whose first row the launch then refuses with its Install notice.
+/// SEE-ALSO: `MenuHost::fallback_agent` in packages/gx-core/src/sidebar_menu/host.rs (the same
+/// rule for the sidebar's header button, and why).
+fn fallback_launcher_agent_id(
+    hud_agents: &[Value],
+    default_agent_id: Option<&str>,
+) -> Option<String> {
+    let offered = |agent: &&Value| launchable_agent_from_hud(agent).is_some();
+    default_agent_id
+        .filter(|default| {
+            hud_agents
+                .iter()
+                .filter(offered)
+                .any(|agent| agent["agentId"].as_str() == Some(*default))
+        })
+        .map(str::to_string)
+        .or_else(|| {
+            hud_agents
+                .iter()
+                .filter(offered)
+                .find(|agent| agent["cliMissing"].as_bool() != Some(true))
+                .and_then(|agent| agent["agentId"].as_str())
+                .map(str::to_string)
+        })
+}
+
 /// Registered account entry extracted from `/api/agentAccounts` for Claude Cloud controls.
 #[derive(Clone, Debug)]
 pub(crate) struct CachedAgentAccount {
@@ -329,7 +357,16 @@ impl GhostexGpuiApp {
                 self.gx_store_launch_hud()
                     .and_then(|hud| hud["agents"].as_array().cloned())
             })?;
-        let primary = self.project_agent_id_for_group(&hud_agents, group_id);
+        let default_agent_id = self
+            .gx_store
+            .runtime_facts
+            .hud()
+            .and_then(|hud| hud.get("defaultAgentId"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let primary = self
+            .project_agent_id_for_group(&hud_agents, group_id)
+            .or_else(|| fallback_launcher_agent_id(&hud_agents, default_agent_id.as_deref()));
         order_launcher_agents(&hud_agents, primary.as_deref())
             .into_iter()
             .next()

@@ -2087,8 +2087,9 @@ first, and repeats send only turns added since the last Bring back:
   one window lists each app with its new chats and the ones already in Ghostex,
   a date range (Last 7 days, Last 30 days, All time), Skip duplicates, Active
   folders and the projects to bring in, then imports with live progress.
-  Onboarding offers the same as its Import chats step (right after Agents, only
-  when one of those apps has chats on this computer), and while you have fewer
+  Setup reopened from Quick Access > Commands > Setup offers the same as its
+  Import chats step (right after Agents, only when one of those apps has chats
+  on this computer; the first run leaves it out), and while you have fewer
   than three chats a "Bring your chats over" card under Add Project offers it
   until you import or dismiss it. Imported chats sit in their project like any
   other chat, with no tag. On the phone, Import from computer in the ☰ menu (after
@@ -7320,7 +7321,13 @@ agents, a connection from either side is enough.
 
 ### Connecting a phone, another computer, the web app
 
-- **From a phone**: sidebar More Options > Connect a Phone. One window,
+- **From a phone**: sidebar More Options > Connect a Phone, or the Connect a
+  Phone line at the bottom of the sidebar, shown while no phone is paired (its
+  × hides it; the menu row stays). If an agent waited for you while you were
+  in another app and no phone is paired, a "Follow this on your phone" card
+  offers the same window (twice at most). When a connected phone runs a
+  Ghostex app too old to get updates (before 12.5.0), an "Update Ghostex on
+  your phone" card there opens the App Store or the Android download. One window,
   Connect a device, opens with three ways listed at its left (Phone, Computer,
   Tailscale) and turns Easy Connect on by itself (if SSH access is off, it asks
   for an admin password once), then shows the code under Phone. The code there
@@ -9853,58 +9860,43 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   in the menu. Settings at the end of the menu reaches that page too. There is
   no ⋯ button above the chat.
 - Welcome to Ghostex is the onboarding that opens the first time Ghostex
-  runs. Its six panels cover: Welcome, with three things Ghostex does (agents
-  that work together, coordinators, desktop and mobile); Make it yours, where
-  you pick a theme, background (Art, Live, Glass or Solid), accent and subtle
-  window colour (or an uncapped custom colour) with a live preview of Ghostex
-  beside it, plus All options to open the compact Theme editor right after
-  setup; the agents found on
-  this computer, with Install buttons for Claude Code, Codex, Antigravity,
-  Cursor Agent and Grok Build (an Add to PATH button when an installed CLI is not on PATH; a
-  command that is only a launcher installing the agent the first time it runs,
-  like Omarchy's, shows as not installed yet), an Install guide that installs
-  any other supported agent, and how Ghostex follows each agent: Built in for
-  Claude Code, Codex and OpenCode (read from their own transcripts), and a
-  small Ghostex helper for agents that need one, like Cursor Agent, which setup
-  adds when you go on (the button names it, "Connect Cursor Agent & continue";
-  it says Next when nothing needs a helper). A line checks the chosen agent is
+  runs. It has three steps. Agents: the agents found on this computer, with
+  Install buttons for Claude Code, Codex, Antigravity, Cursor Agent and Grok
+  Build (an Add to PATH button when an installed CLI is not on PATH; a command
+  that is only a launcher installing the agent the first time it runs, like
+  Omarchy's, shows as not installed yet), an Install guide that installs any
+  other supported agent, the default agent (click a row), and how Ghostex
+  follows each agent: Built in for Claude Code, Codex and OpenCode (read from
+  their own transcripts), and a small Ghostex helper for agents that need one,
+  like Cursor Agent, which setup adds when you go on (the button names it,
+  "Connect Cursor Agent & continue"; it says Next when nothing needs a
+  helper). If an agent can't be connected (an outdated CLI, for example), the
+  button becomes "Continue without <agent>" next to Try again, and you can
+  connect it later in Settings > Agents. A line checks the chosen agent is
   signed in (Claude Code, Codex, Antigravity and Cursor; a saved account in
   Settings > Accounts counts) with a Sign in button that opens the agent's own
-  sign-in in your browser (Google's for Antigravity; an Antigravity CLI older than 1.5.1,
-  or one whose version can't be read, asks you to update it to 1.5.1 or newer and
-  try again instead; Antigravity's sign-in is checked when the panel opens, when
-  its sign-in ends and on Check again, and at most every 30 seconds meanwhile) (starting an agent that needs a helper and was installed after
-  setup asks once to connect it, and Not now there is remembered for that
-  agent). Then the workspace: Files and VS Code, Spaces (on for a first run,
-  the same switch as Settings > Sidebar & Sessions > Spaces), the Unified
-  sidebar (the same choice as Settings > Sidebar) and Fast Computer & Browser
-  use (Computer Use: off until you turn it on, it also gives agents the
-  Browser's skill, and on a Mac it then asks for Accessibility and Screen
-  Recording), with a pointer to the other extensions in Settings > Extensions;
-  the Browser is always there. Then your devices: your phone, your other
-  computers and Cloud Boxes, how they connect (Easy Connect by default,
-  Tailscale for devices already on a tailnet), and two switches, both off
-  until you turn them on: Pair my phone after setup (opens Connect a Phone)
-  and Add another computer after setup (opens Connect a Computer), each after
-  your first agent reply. Last, the default session view
-  and Agent approvals (Keep default or Full permissions, the same setting as
-  Settings > Agents, `agentAcceptAllEnabled`), with a small preview window
-  that shows your picks at once, next to the look: Appearance, the theme
-  colour squares (Dark and Light tabs), Colourfulness and one Transparency row
-  (the simple choices from Settings > Themes), with a "More theme options
-  in Settings → Themes" link that opens the Themes page. Turning
-  transparency on there also switches Appearance to Dark. Step 2 also includes
-  the anonymous usage analytics toggle (see "Usage analytics" below for how it
-  works and how to stop all events completely). Setup asks for no project
-  folder: Open Ghostex ends it and goes straight to the app, and when there is
-  no project yet, Add Project opens. Closing the window instead (with no
-  project yet) leaves setup unfinished and opens Add Project; it comes back on
-  the next launch only if there is still no project. The very first run opens
-  on a short intro video before the panels: press Play to watch it there (on
-  Linux it opens in your web browser, and says so), it shows once, and
-  Continue (or Enter) skips it and goes on to setup at any time; the video is
-  also at https://youtu.be/QzjFB4J6-8E. Reopen the setup any time from Quick
-  Access > Commands > Setup.
+  sign-in in your browser (Google's for Antigravity; an Antigravity CLI older
+  than 1.5.1, or one whose version can't be read, asks you to update it to
+  1.5.1 or newer and try again instead) (starting an agent that needs a helper
+  and was installed after setup asks once to connect it, and Not now there is
+  remembered for that agent). Preferences: the chat experience, Agent
+  approvals (Keep default or Full permissions, the same setting as Settings >
+  Agents, `agentAcceptAllEnabled`), Pair my phone after my first reply (on by
+  default; it opens Connect a Phone once an agent first replies), a small
+  Native Chat preview, and the look: Appearance, the theme colour squares
+  (Dark and Light tabs), Colourfulness, one Transparency row and Window art,
+  with a "More theme options in Settings → Themes" link (turning transparency
+  on also switches Appearance to Dark), plus the anonymous usage analytics
+  switch (see "Usage analytics" below). Start chatting: Start chatting closes
+  setup and opens a new chat with your default agent (in Main Hub on a new
+  computer), ready to type in, with three starter tasks under its headline (Explore this folder,
+  Plan something new, Fix a bug) that fill in the message box; with no project
+  yet the button is Add a project and Add Project opens. Closing the window
+  instead (with no project yet) leaves setup unfinished and opens Add Project;
+  it comes back on the next launch only if there is still no project. Reopen
+  the setup any time from Quick Access > Commands > Setup; there it also shows
+  Import chats as step 2 when Claude Code or T3 Code has chats on this
+  computer.
 - The `ghostex` and `gx` commands are linked into a folder on your PATH, or
   into `~/.local/bin` when no other folder is writable (the usual case on
   Linux; never into a mise, asdf or other version-manager shims folder,

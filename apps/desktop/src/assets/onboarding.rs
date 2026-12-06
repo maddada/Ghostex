@@ -55,6 +55,11 @@ const ICON_PATHS: &[(&str, &str)] = &[
         r#"<path d="M19.5 11.5A7.5 7.5 0 0 0 6 7.3M5 4v4h4M4.5 12.5A7.5 7.5 0 0 0 18 16.7M19 20v-4h-4"/>"#,
     ),
     ("check", r#"<path d="M5 12.5l4.5 4.5L19 7.5"/>"#),
+    // The Agents step's "didn't connect" note (window/onboarding/agents.rs).
+    (
+        "warn",
+        r#"<path d="M12 4 21 19.5H3z"/><path d="M12 10v4.2M12 17h.01"/>"#,
+    ),
     (
         "checkCircle",
         r#"<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8 5.5-5.6"/>"#,

@@ -440,6 +440,19 @@ impl GhostexGpuiApp {
                 // for the first reply (os_integration/first_run_onboarding.rs).
                 self.queue_after_setup_devices(after);
                 match target {
+                    // CDXC:Onboarding 2026-12-06 (DECISION in window/onboarding/first_chat.rs):
+                    // Start chatting lands in a live Native Chat even when Main Hub already
+                    // exists. It opens once the main window has focus again, so the composer the
+                    // launch focuses is the one the user types into.
+                    FinishTarget::Chat(agent_id) if has_projects => {
+                        let open_theme_editor = after.open_theme_editor;
+                        self.defer_in_main_window(cx, move |app, _window, cx| {
+                            app.launch_agent_in_group(agent_id, None, None, None, cx);
+                            if open_theme_editor {
+                                app.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
+                            }
+                        });
+                    }
                     FinishTarget::Settings(tab) => {
                         let mut message =
                             serde_json::json!({ "modal": "settings", "type": "open" });
@@ -452,7 +465,7 @@ impl GhostexGpuiApp {
                             self.queue_add_project_after_settings();
                         }
                     }
-                    FinishTarget::None => {
+                    FinishTarget::None | FinishTarget::Chat(_) => {
                         // CDXC:Onboarding 2026-11-11 WHY: setup no longer asks for a folder (DECISION in window/onboarding/get_started.rs), so it can end with no project; Add Project opens then, so the app is never an empty shell.
                         if !has_projects {
                             if after.open_theme_editor {
