@@ -8774,8 +8774,11 @@ itself: while Autopilot covers the session, a session that is not moving alerts 
 once Autopilot leaves it for you, and an approval it answers (Everything, with
 approvals on) never alerts; an automatic switch to an account with room or a quick
 retry that gets through never makes the session blocked at all. Other sessions
-still alert when they finish, as set by Alert me for. The Notifications bell keeps
-a row for every finished non-worker session; one that did not alert is already marked
+still alert when they finish, as set by Alert me for, except Ghostex's own background
+sessions (the Autopilot supervisor and agent-started `ghostex help ask` helpers), whose
+finished turns never alert or leave a Finished row in Notifications on any computer
+while waits that need you still notify. The Notifications bell keeps
+a row for every other finished non-worker session; one that did not alert is already marked
 read.
 
 To hear and see alerts only when you are needed, set Alert me for under Settings >
@@ -8783,8 +8786,8 @@ Notifications to Needs you only (`attentionAlertsFor`, `all` by default). The
 sound, the system notification, and phone push notifications from this computer
 then come only when an agent asks you something, waits for your permission or
 approval, shows a connector card, or ends its message with a 🛑 Blocked or ❓
-Needs you section. Routine turn ends from Autopilot's supervisor session never
-push even under All. You can also
+Needs you section. Finished turns from Ghostex's own background sessions (such as
+Autopilot's supervisor) never notify, push or leave a Finished row even under All. You can also
 set a separate sound for when an agent needs you under Settings > Notifications >
 Agent needs you sound (`needsYouSound`, `same` by default to match Agent finished
 sound). The Notifications
