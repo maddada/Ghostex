@@ -167,10 +167,15 @@ pub fn attention_trigger(
 
 /// The role a presentation row gives its session.
 pub fn presentation_role(session: &PresentationSession) -> AlertRole {
-    alert_role(
+    let role = alert_role(
         session.coordinator_role.as_deref(),
         session.coordinator_session_id.as_deref(),
-    )
+    );
+    if role == AlertRole::Session && session.started_by_coordinator {
+        AlertRole::Thread
+    } else {
+        role
+    }
 }
 
 /// The trigger a row in attention stands for, or `None` outside attention.

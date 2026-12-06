@@ -30,18 +30,16 @@ pub(crate) fn computer_attention_alerts_for(
     )
 }
 
-/// The session's role from the coordinator records (for a raw row, which has no presentation
-/// fields yet).
+/// The session's role from the coordinator records and session thread markers (for a raw row,
+/// which has no presentation fields yet).
 pub(crate) fn recorded_alert_role(
     db: &Connection,
+    session: &Value,
     project_id: &str,
     session_id: &str,
 ) -> AlertRole {
-    let thread = crate::coordinators::read_thread(db, project_id, session_id)
-        .ok()
-        .flatten();
-    if let Some(thread) = thread {
-        return alert_role(Some("thread"), Some(&thread.coordinator_session_id));
+    if crate::worker_alerts::is_worker_session(db, session) {
+        return AlertRole::Thread;
     }
     let coordinator = crate::coordinators::read_coordinator(db, project_id, session_id)
         .ok()
@@ -120,10 +118,15 @@ pub(crate) fn attention_state_alerts_for(
 /// Stamps `attention.alerts` on one presentation session, once its coordinator fields are in.
 pub(crate) fn insert_attention_alerts(session: &mut Value) {
     let text = |key: &str| session.get(key).and_then(Value::as_str).map(str::to_string);
-    let role = alert_role(
+    let mut role = alert_role(
         text("coordinatorRole").as_deref(),
         text("coordinatorSessionId").as_deref(),
     );
+    if role == AlertRole::Session
+        && session.get("startedByCoordinator").and_then(Value::as_bool) == Some(true)
+    {
+        role = AlertRole::Thread;
+    }
     let (project_id, session_id) = (
         text("projectId").unwrap_or_default(),
         text("sessionId").unwrap_or_default(),
