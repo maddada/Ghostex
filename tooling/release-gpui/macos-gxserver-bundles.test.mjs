@@ -133,10 +133,14 @@ describe('the macOS signing recipe', () => {
     const outer = recipe.lastIndexOf('"$APP_PATH"\n');
     expect(bundles).toBeGreaterThan(0);
     expect(outer).toBeGreaterThan(bundles);
-    expect(recipe).toMatch(/for bundle in "\$package_dir\/GhostexSessions\.app" "\$package_dir\/GhostexTray\.app" "\$package_dir\/GhostexServer\.app"/);
+    expect(recipe).toMatch(
+      /for bundle in "\$package_dir\/GhostexSessions\.app" "\$package_dir\/GhostexTray\.app" "\$package_dir\/GhostexServer\.app"/
+    );
   });
 
   test('leaves the programs inside the bundles out of the loose Mach-O pass', () => {
-    expect(recipe).toContain('\\( -name GhostexServer.app -o -name GhostexSessions.app -o -name GhostexTray.app \\) -prune -o');
+    expect(recipe).toContain(
+      '\\( -name GhostexServer.app -o -name GhostexSessions.app -o -name GhostexTray.app \\) -prune -o'
+    );
   });
 });
