@@ -248,8 +248,9 @@ Statuses, worked out by Ghostex:
 - **Waiting:** on something outside that hasn't happened (a store review, a vendor, CI, another item,
   the rebuild): `item wait`. Never Blocked, never the user.
 - **Blocked:** the user must act now: an ask with `--holds`, nothing else.
-- **Not being worked on:** nobody is on it; `item list` and `status` name it until you finish it, ask,
-  say what it waits on or work on it again.
+- **Not being worked on:** nobody is on it (including when an attached thread crashes, exits or closes
+  while the item was In progress); `item list` and `status` name it until you finish it, ask, say what
+  it waits on, or attach a replacement thread.
 
 `item list --check` names what was delivered, In progress with nobody on it (yours too: it is nobody's
 once your turn ends), Waiting items due a recheck, Later items whose threads finished, went to sleep,
