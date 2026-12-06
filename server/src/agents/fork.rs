@@ -819,7 +819,9 @@ pub(crate) fn create_agent_fork_session_params(
         .get("agentId")
         .and_then(Value::as_str)
         .or_else(|| source_session.get("agentId").and_then(Value::as_str))
-        .unwrap_or("codex");
+        // Unreached in practice: a fork plan always names its agent (`build_agent_fork_plan`
+        // builds a command only for a known agent), so this is only the default-agent fallback.
+        .unwrap_or(super::DEFAULT_PROMPT_AGENT_ID);
     let source_session_id = source_session
         .get("sessionId")
         .and_then(Value::as_str)
