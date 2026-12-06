@@ -839,13 +839,7 @@ impl NativeChatView {
         let row = &rows[index];
         if action_id == "inboxOpenItem" {
             let key = row["key"].as_str().unwrap_or_default().to_string();
-            if row["kind"] == "pageBundle" {
-                let fold_key = format!("dock-bundle:{key}");
-                if !self.expanded.remove(&fold_key) {
-                    self.expanded.insert(fold_key);
-                }
-                cx.notify();
-            } else if row["open"].is_object() {
+            if row["open"].is_object() {
                 self.open_work_target(row["open"].clone(), window, cx);
             } else if row["settled"] != true && !key.is_empty() {
                 self.open_dock_ask_modal(&key, window, cx);

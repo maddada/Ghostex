@@ -2,7 +2,8 @@
 //! with no `<gx-questions>`), which only report what was done or answer something the user asked.
 //! The dock lists them in their own section under the asks (`work_cards::dock_with`), newest
 //! first, each with the thread that sent it and when it was sent. Opening one counts as reading
-//! it: its row moves to Recent. They never count among the pings, sound or notify: the dock's
+//! it: its row moves to Recent, and so does one read through Read, Catch up or Mark all read
+//! ([`read_rows`]), so a status can be found again for a day. They never count among the pings, sound or notify: the dock's
 //! header shows them as a small gray number of their own (`statusCount`).
 //!
 //! CDXC:Coordinators 2026-12-06 DECISION:
@@ -109,6 +110,58 @@ fn recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
         "open": row["open"],
         "showInChat": row["showInChat"],
     })
+}
+
+/// The statuses marked read (Read, Catch up, Mark all read, or the page's own Mark as read) within
+/// Recent's day, as Recent rows: the session's resource index keeps every page with its title, the
+/// time it was sent and whether it was seen, after its row leaves the Inbox. `shown` holds the
+/// Recent keys already listed (an opened status still waiting), which are skipped.
+///
+/// CDXC:Coordinators 2026-12-06 DECISION:
+/// The user (through the coordinator, after the first build): statuses read through Read, Catch up
+/// or Mark all read also go to Recent, "so they can be found again", as opened ones do.
+pub fn read_rows(
+    state: &ChatState,
+    context: &ChatContext,
+    shown: &[(i64, Value)],
+) -> Vec<(i64, Value)> {
+    let now_ms = context.now_millis();
+    let removed: std::collections::BTreeSet<String> = crate::questions::later::removed_ids(state)
+        .into_iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
+    let mut out: Vec<(i64, Value)> = Vec::new();
+    for entry in state.session.resource_index.view().records().iter() {
+        let seen_only = entry.kind == "page" && (entry.awaits_seen || entry.tags.is_empty());
+        let read = removed.contains(&entry.id.to_ascii_lowercase()) || entry.status == "answered";
+        let Some(at) = entry.at_ms else {
+            continue;
+        };
+        if !seen_only || !read || now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+            continue;
+        }
+        let key = format!("answered:status:{}", entry.id);
+        if shown
+            .iter()
+            .chain(out.iter())
+            .any(|(_, row)| text(row, "key") == key)
+        {
+            continue;
+        }
+        let open = match crate::questions::open_questions::page_url(state, &entry.id)
+            .or_else(|| entry.url.clone())
+        {
+            Some(url) => json!({
+                "type": "openResource",
+                "id": entry.id,
+                "page": { "url": url, "title": entry.title, "pageId": entry.id },
+            }),
+            None => json!({ "type": "openResource", "id": entry.id }),
+        };
+        let row = json!({ "pageId": entry.id, "title": entry.title, "open": open, "showInChat": Value::Null });
+        out.push((at, recent_row(at, &row, now_ms)));
+    }
+    out
 }
 
 /// Takes the statuses out of the dock's rows: what is left (the asks), the unread statuses as the

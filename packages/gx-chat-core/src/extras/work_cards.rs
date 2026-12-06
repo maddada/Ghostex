@@ -1731,7 +1731,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // goes to Recent (`inbox_statuses`, which holds the user's decision).
     let (mut needs, statuses, opened_statuses) =
         super::inbox_statuses::split(state, context, needs);
+    let read_statuses = super::inbox_statuses::read_rows(state, context, &opened_statuses);
     answered_rows.extend(opened_statuses);
+    answered_rows.extend(read_statuses);
     needs.sort_by(|left, right| left.0.cmp(&right.0).then(right.1.cmp(&left.1)));
     later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
@@ -1814,7 +1816,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .is_some_and(|keys| rows.iter().all(|row| keys.contains(text(row, "key"))))
         && !rows.iter().any(|row| text(row, "kind") == "approval");
     // Clear Inbox, in the Inbox header's ⋯ menu: every row that asks nothing in the main list
-    // (pages that only wait to be seen, bundled ones included, and plain to-dos with only Done)
+    // (pages that only wait to be seen and plain to-dos with only Done)
     // marked Seen and Not needed at once, with the same Undo toast. Rows with questions stay. The
     // Recent drawer clears itself (answered rows after `recent_answers::RECENT_KEPT_MS`, finished work after the
     // next turn) and has no archive of its own.
@@ -1827,18 +1829,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     let mut clear_page_ids: Vec<String> = Vec::new();
     let mut clear_todo_tags: Vec<String> = Vec::new();
     for row in &rows {
-        if text(row, "kind") == "pageBundle" {
-            for id in row["pageIds"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                if !id.is_empty() {
-                    clear_page_ids.push(id.to_string());
-                }
-            }
-        } else if row["seenOnly"] == true {
+        if row["seenOnly"] == true {
             let id = text(row, "pageId");
             if !id.is_empty() {
                 clear_page_ids.push(id.to_string());

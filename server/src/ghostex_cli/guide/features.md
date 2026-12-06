@@ -5544,7 +5544,7 @@ version of the Projects features in Cursor and Claude Code.
   "Yesterday"). It shows the three newest, then **N more**; **Mark all read**
   marks them all seen. Click its header (tap it on the phone) to fold it away;
   it stays folded while the app runs. Opening a status counts as reading it, so
-  it moves to Recent. Statuses never count in the pink number, make a sound or
+  it moves to Recent, as one read with Read, Catch up or Mark all read does. Statuses never count in the pink number, make a sound or
   send a notification: the Inbox header shows them as a small gray number of
   their own. **Catch up** in the Inbox header (there even while the Inbox is
   folded) goes through everything one at a time: each status as a card with its
