@@ -348,10 +348,11 @@ mod tests {
         // The page API's submit (every page `ghostex show` publishes carries it) checks the flag
         // before it posts anything.
         let api = super::super::theme::PAGE_API;
-        let check = api
+        let submit = &api[api.find("submit:").expect("PAGE_API defines submit")..];
+        let check = submit
             .find("if(window.__gxReadOnly){reject(")
             .expect("submit checks the flag");
-        let post = api
+        let post = submit
             .find("fetch(base+\"/answers\"")
             .expect("submit posts the answers");
         assert!(

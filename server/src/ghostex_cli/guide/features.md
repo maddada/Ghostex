@@ -3142,15 +3142,16 @@ any project and on your other computers. Your answers reach the agent the same w
 from all three, and the picture viewer and the remembered scroll position below work in all three.
 A page that links to other pages the agent wrote beside it (a cover page and its decks) opens
 each one in place when you click it, also for an agent on another computer. A page opened
-that way answers to the agent that sent the cover: your answers and Archive reach it,
+that way answers to the agent that sent the cover: your answers and replies reach it,
 and the page waits in the list above the chat box once you opened it, until you answer it or
 archive it. Opened from Files instead, a page no agent published stays read-only. A
 page with no questions (a report or a mockup to look at) waits for you too: it
 ends with a "Reply about this page" box and an Archive button (which switches
 to Send to agent once you type a reply), and until you
 press it the page sits under **Statuses** in the list above the chat box (with a
-small gray count, never in the pink "need you" count). Pressing it tells the agent
-you saw the page, with your reply if you wrote one, and the page's card then
+small gray count, never in the pink "need you" count). Pressing Archive with no reply
+marks the page read and clears it from the dock without sending a message to the
+agent; typing a reply sends your reply and archives it, and the page's card then
 says Seen. Pages an agent showed before this came in don't wait. In that list,
 a page's row has **Seen** in its ⋯ menu (on the phone, swipe the row), which does
 the same without opening it, and **Clear Inbox** in the Inbox header's ⋯ marks
