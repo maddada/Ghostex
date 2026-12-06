@@ -1,12 +1,13 @@
-//! Native GPUI Onboarding: the streamlined 3-step Day-0 flow (Agents, Preferences, Start chatting)
+//! Native GPUI Onboarding: the streamlined Day-0 flow (Agents, Permissions, Preferences, Start chatting)
 //! with Native Chat as the default for all new users and zero terminal-based chat choices.
 //!
 //! CDXC:Onboarding 2026-11-24 DECISION:
 //! User: "pls make native chat default for all new useres and dont even offerthem anything about
 //! terminal based chat which we're taking out soon". Streamlined from 5 panels to 3 Day-0 steps:
 //! 1. Agents (auto-detect CLIs, 1-click pick/install, live account sign-in check)
-//! 2. Preferences (inline Experience preset, Agent approvals, optional phone pairing, Appearance/Theme + Native Chat preview)
-//! 3. Start chatting (open or add a project and preview Native Chat + Prompt Queueing)
+//! 2. Permissions (added 2026-12-06: the three permission levels, permissions_step.rs)
+//! 3. Preferences (inline Experience preset, optional phone pairing, Appearance/Theme + Native Chat preview)
+//! 4. Start chatting (open or add a project and preview Native Chat + Prompt Queueing)
 //!
 //! Telemetry (`onboarding.step`): emits `started` in `new()`, `cli_detected` once in
 //! `receive_agent_hook_status()` after a completed scan finds an installed CLI, `completed` in
@@ -25,6 +26,7 @@ mod interact;
 mod intro_video;
 mod intro_web_view;
 pub(crate) mod model;
+mod permissions_step;
 mod primitives;
 mod scan_log;
 mod sign_in;
@@ -297,6 +299,8 @@ pub(crate) struct GpuiOnboardingWindow {
     first_chat: FirstChatState,
     /// Step 2, Import chats, and whether it shows (import_chats.rs).
     import_step: import_chats::ImportStepState,
+    /// The Permissions step (permissions_step.rs).
+    permissions_step: permissions_step::PermissionsStepState,
     /// `MoreMenu` open on the Workspace preview.
     menu_open: bool,
     workspace_menu_opened: Instant,
@@ -380,6 +384,7 @@ impl GpuiOnboardingWindow {
             get_started: GetStartedState::default(),
             first_chat: FirstChatState::new(now),
             import_step: import_chats::ImportStepState::new(),
+            permissions_step: Default::default(),
             menu_open: false,
             workspace_menu_opened: now,
             workspace_menu_dismissed: None,
@@ -482,7 +487,7 @@ impl GpuiOnboardingWindow {
             next = if self.panel > IMPORT_PANEL {
                 AGENTS_PANEL
             } else {
-                PREFERENCES_PANEL
+                PERMISSIONS_PANEL
             };
         }
         let changed = next != self.panel;
@@ -531,6 +536,7 @@ impl GpuiOnboardingWindow {
         match self.panel {
             AGENTS_PANEL => self.mount_agents_panel(now, cx),
             IMPORT_PANEL => {}
+            PERMISSIONS_PANEL => self.mount_permissions_step(),
             PREFERENCES_PANEL => self.get_started.reset(&self.settings, self.system_light),
             _ => self.first_chat = FirstChatState::new(now),
         }
@@ -1346,6 +1352,7 @@ impl GpuiOnboardingWindow {
             match self.panel {
                 AGENTS_PANEL => self.render_agents(s, now, window, cx),
                 IMPORT_PANEL => self.render_import_chats(s, now, cx),
+                PERMISSIONS_PANEL => self.render_permissions_step(s, now, cx),
                 PREFERENCES_PANEL => self.render_get_started(s, now, cx),
                 _ => self.render_first_chat(s, now, cx),
             }

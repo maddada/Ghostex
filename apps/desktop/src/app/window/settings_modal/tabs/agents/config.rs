@@ -1,14 +1,12 @@
 //! The Defaults card of Settings > Agents: Remember the agent you pick, Default Prompt Agent, Title Generation Agent (the exact
-//! command in its info tooltip), Custom Title Command, Agent approvals
-//! (`AgentApprovalPolicyControl`, packages/core-ui/agent-approval-policy-control.tsx (deleted 2026-10-01)) with its
-//! Skip permissions? confirmation, Never stop for approvals (never_stop_switch.rs) and Trust
-//! project folders automatically (folder_trust_switch.rs).
+//! command in its info tooltip) and Custom Title Command. Agent approvals, Never stop for approvals
+//! and Trust project folders automatically moved to Settings > Permissions on 2026-12-06
+//! (CDXC:Permissions in packages/settings-catalog/src/permission_level.rs).
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    ButtonVariant, PageAction, RowSpec, SELECT_WIDTH, SettingsDialogSpec, dialog_footer,
-    home_secret_folders_field, reset_key, select_field, setting_row, settings_button,
-    settings_dialog, settings_section, settings_segmented, settings_select, static_note,
-    text_field, toggle_field, toggle_field_with,
+    PageAction, RowSpec, SELECT_WIDTH, home_secret_folders_field, reset_key, select_field,
+    setting_row, settings_section, settings_select, static_note, text_field, toggle_field,
+    toggle_field_with,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
@@ -37,16 +35,13 @@ const HOOKS_SETTLE_READS: [std::time::Duration; 2] = [
     std::time::Duration::from_secs(6),
     std::time::Duration::from_secs(9),
 ];
-use gpui::{AnyElement, Context, Div, IntoElement, Window};
+use gpui::{AnyElement, Context, Div, Window};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
 const DEFAULT_PROMPT_AGENT: &str = "defaultPromptAgentId";
 const TITLE_AGENT: &str = "sessionTitleGenerationAgent";
 const CUSTOM_TITLE_COMMAND: &str = "customSessionTitleGenerationCommand";
-const ACCEPT_ALL: &str = "agentAcceptAllEnabled";
-const TRUST_PROJECT_FOLDERS: &str = "trustProjectFoldersAutomatically";
-const NEVER_STOP: &str = ghostex_settings_catalog::never_stop::NEVER_STOP_SETTING;
 const SHOW_ON_ALL_SPACES: &str = "chiefShowOnAllSpaces";
 const CONFIRM_NEW_CHAT: &str = "chiefConfirmNewChat";
 /// Whether Chief of Staff adds GBots without asking (server/src/server/security_gates.rs).
@@ -297,51 +292,6 @@ impl AgentsTab {
                 window,
                 cx,
             ));
-        }
-        if should_show_setting(&section, "acceptAll", None) {
-            let enabled = values.bool(ACCEPT_ALL);
-            let options = [
-                SettingOption {
-                    label: "Keep default".to_string(),
-                    value: "ask".to_string(),
-                },
-                SettingOption {
-                    label: "Full permissions".to_string(),
-                    value: "bypass".to_string(),
-                },
-            ];
-            let control = settings_segmented(
-                p,
-                "agent-approvals",
-                &options,
-                Some(if enabled { "bypass" } else { "ask" }),
-                |page: &mut Self, value, window, cx| {
-                    if value == "bypass" {
-                        page.confirming_bypass = true;
-                        page.confirm_focus.focus(window, cx);
-                        cx.notify();
-                    } else {
-                        page.save(ACCEPT_ALL, json!(false), cx);
-                    }
-                },
-                cx,
-            );
-            rows.push(setting_row(
-                p,
-                "agentApprovals",
-                RowSpec::new("Agent approvals").description(
-                    "Choose whether supported agents ask before editing files or running commands. Full permissions: the agent won't ask for permission before edits or commands. At your own risk. Per-agent settings can override this default.",
-                ),
-                None,
-                control,
-                cx,
-            ));
-        }
-        if should_show_setting(&section, NEVER_STOP, None) {
-            rows.push(self.never_stop_row(p, &values, cx));
-        }
-        if should_show_setting(&section, TRUST_PROJECT_FOLDERS, None) {
-            rows.push(self.folder_trust_row(p, &values, cx));
         }
         if should_show_setting(&section, LEAN_CODEX_WORKERS, None) {
             rows.push(toggle_field(
@@ -599,67 +549,5 @@ impl AgentsTab {
             }
         })
         .detach();
-    }
-
-    /// The Skip permissions? confirmation (`w-[25rem] gap-4 p-5`, nested).
-    pub(super) fn render_bypass_dialog(
-        &mut self,
-        p: &SettingsPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let p = &p.nested_dialog();
-        if !self.confirming_bypass {
-            return None;
-        }
-        let cancel = settings_button(
-            p,
-            "agents-skip-permissions-cancel",
-            "Cancel",
-            None,
-            ButtonVariant::Outline,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.confirming_bypass = false;
-                cx.notify();
-            },
-            cx,
-        );
-        let confirm = settings_button(
-            p,
-            "agents-skip-permissions-confirm",
-            "Full permissions",
-            None,
-            ButtonVariant::DestructiveDialog,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.confirming_bypass = false;
-                page.save(ACCEPT_ALL, json!(true), cx);
-                cx.notify();
-            },
-            cx,
-        );
-        let focus = self.confirm_focus.clone();
-        Some(settings_dialog(
-            p,
-            SettingsDialogSpec::new("agents-skip-permissions", "Full permissions?")
-                .width(400.0)
-                .spacing(20.0, 16.0)
-                .description(
-                    "The agent won't ask for permission before edits or commands. At your own risk. Only enable this for agents and projects you trust."
-                        .into_any_element(),
-                ),
-            Vec::new(),
-            Some(dialog_footer(vec![cancel, confirm])),
-            Some(&focus),
-            |page: &mut Self, _window, cx| {
-                page.confirming_bypass = false;
-                cx.notify();
-            },
-            window,
-            cx,
-        ))
     }
 }

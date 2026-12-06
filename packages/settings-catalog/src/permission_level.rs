@@ -202,7 +202,12 @@ pub fn level_for_project(
         .and_then(|id| project_override(settings, id))
         .or_else(|| main_project_id.and_then(|id| project_override(settings, id)));
     match own {
-        Some(level) => counted(level, settings),
+        // A project's Skip permissions counts once its notice was confirmed on this computer; the
+        // computer's own Agent approvals switch says nothing about a project.
+        Some(PermissionLevel::SkipPermissions) if !skip_confirmed(settings) => {
+            PermissionLevel::AskRisky
+        }
+        Some(level) => level,
         None => computer_level(settings),
     }
 }

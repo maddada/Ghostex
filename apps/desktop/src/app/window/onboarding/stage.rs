@@ -18,16 +18,19 @@ pub(crate) const STAGE_HEIGHT: f32 = 941.0;
 /// still shows it as step 2, right after Agents, on a computer where Claude Code, the Claude
 /// desktop app or T3 Code has chats (`GpuiOnboardingWindow::import_shown`, `step_number`).
 /// Supersedes the 2026-12-03 placement for the first run only.
-pub(crate) const PANEL_COUNT: usize = 4;
+/// CDXC:Onboarding 2026-12-06 WHY: Permissions sits right after Import chats (after Agents on the first run), so the levels are picked before Preferences; see permissions_step.rs for the decision.
+pub(crate) const PANEL_COUNT: usize = 5;
 pub(crate) const AGENTS_PANEL: usize = 1;
 pub(crate) const IMPORT_PANEL: usize = 2;
-pub(crate) const PREFERENCES_PANEL: usize = 3;
-pub(crate) const START_PANEL: usize = 4;
+pub(crate) const PERMISSIONS_PANEL: usize = 3;
+pub(crate) const PREFERENCES_PANEL: usize = 4;
+pub(crate) const START_PANEL: usize = 5;
 /// x of the hairline between the copy column and the preview column, per panel.
-/// Agents and Start chatting use a split stage; Import chats and Preferences span full width.
-pub(crate) const PANEL_DIVIDER_X: [f32; PANEL_COUNT] = [796.0, STAGE_WIDTH, STAGE_WIDTH, 756.0];
+/// Agents and Start chatting use a split stage; Import chats, Permissions and Preferences span full width.
+pub(crate) const PANEL_DIVIDER_X: [f32; PANEL_COUNT] =
+    [796.0, STAGE_WIDTH, STAGE_WIDTH, STAGE_WIDTH, 756.0];
 /// x of the Ghostex lockup and the footer, per panel.
-pub(crate) const PANEL_LOCKUP_X: [f32; PANEL_COUNT] = [48.0, 44.0, 44.0, 46.0];
+pub(crate) const PANEL_LOCKUP_X: [f32; PANEL_COUNT] = [48.0, 44.0, 44.0, 44.0, 46.0];
 pub(crate) const VEIL_LEFT: f32 = 727.0;
 /// Footer row: the Back button and the panel's forward action share this top edge and height.
 pub(crate) const FOOT_TOP: f32 = 848.0;

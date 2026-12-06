@@ -7,6 +7,7 @@
 //! stored default is Codex, which isn't installed; Claude and Cursor are), `agents-signed-out` (the chosen
 //! agent is not signed in), `agents-signing-in` (presses Sign in
 //! after 1.5s; the browser sign-in finishes 4s later),
+//! `permissions`, `permissions-notice` (the Permissions step with the Skip permissions notice open),
 //! `workspace`, `workspace-no-browser-skill`, `workspace-agents`, `workspace-docs`,
 //! `workspace-code`, `workspace-kanban`, `workspace-automate`, the Workspace panel's Fast Computer &
 //! Browser use preview `computer-use` (off), `computer-use-installing`, `computer-use-permissions`,
@@ -377,9 +378,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 false,
                 false,
             ),
-            "get-started" | "preferences" | "get-started-light" | "get-started-glass"
-            | "get-started-ascii" | "get-started-dither" | "get-started-light-ascii"
-            | "get-started-light-dither" | "get-started-mono-tint" => (
+            "permissions" | "permissions-notice" => (
                 InitialPanel::Panel(3),
                 three,
                 false,
@@ -389,8 +388,20 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 false,
                 false,
             ),
+            "get-started" | "preferences" | "get-started-light" | "get-started-glass"
+            | "get-started-ascii" | "get-started-dither" | "get-started-light-ascii"
+            | "get-started-light-dither" | "get-started-mono-tint" => (
+                InitialPanel::Panel(4),
+                three,
+                false,
+                "none",
+                "off",
+                true,
+                false,
+                false,
+            ),
             "get-started-with-projects" => (
-                InitialPanel::Panel(3),
+                InitialPanel::Panel(4),
                 three,
                 false,
                 "none",
@@ -411,7 +422,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 false,
             ),
             "first-chat" => (
-                InitialPanel::Panel(4),
+                InitialPanel::Panel(5),
                 three,
                 false,
                 "none",
@@ -421,7 +432,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 false,
             ),
             "first-chat-with-projects" => (
-                InitialPanel::Panel(4),
+                InitialPanel::Panel(5),
                 three,
                 false,
                 "none",
@@ -854,6 +865,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let host = host_for_window;
     match state {
         "agents-guide" => with_view(&host, cx, |view, cx| view.preview_open_install_guide(cx)),
+        "permissions-notice" => with_view(&host, cx, |view, cx| view.preview_open_skip_notice(cx)),
         "get-started-light" => with_view(&host, cx, |view, cx| {
             let mut patch = serde_json::Map::new();
             patch.insert("sidebarTheme".into(), json!("plain-light"));
