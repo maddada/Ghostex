@@ -42,7 +42,7 @@ How to use this file:
 - **While scrolling, the chat box** `sessionChatKeepComposerExpanded` (boolean, default false) [power user flag]: Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll.
 - **Interrupt with** `sessionChatConfirmEscapeInterrupt` (boolean, default true) [power user flag]: While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.
 - **Tab to queue** `chatTabQueues` (boolean, default true) [power user flag]: Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.
-- **Send with** `chatEnterSends` (boolean, default true): Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.
+- **Send with** `chatEnterSends` (boolean, default true): Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.
 - **Tips on new chats** `newChatTips` (boolean, default true): Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off.
 - **Show tips again** `newChatTipsReset` (Settings UI row without a settings key; use `ghostex settings open`): Bring back every tip you marked Got it, so the new chat card shows them again.
 - **Send when you pick an answer** `chatSendOnPick` (boolean, default false) [power user flag]: When a question card asks one question, picking an answer sends it right away, without Send answers. Cards with several questions, multiple-choice questions, Other and text answers still wait for Send.
@@ -486,6 +486,7 @@ How to use this file:
 - **Every effort level in coordinator pickers** `orchestratorAllEfforts` (boolean, default false): Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers and in Thread models, where the agent has them. Coordinators work best on High or XHigh.
 - **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
 - **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true): A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
+- **Answers as Live pages** `coordinatorAnswersAsLivePages` (boolean, default false): Remind coordinators to put long replies and status reports on a Live page instead of writing walls of text in chat.
 ### Your coordinators
 
 - **Your coordinators** `coordinatorRules` (Settings UI row without a settings key; use `ghostex settings open`): Each coordinator with its project and whether it follows the newest rules. Tell it to re-read sends one that is behind a message to read them again.
@@ -619,6 +620,12 @@ How to use this file:
 ### Notes
 
 - **Send to Grok Bot** `grokBotSends` (one of asks | asksAndBlockers | everything; default asksAndBlockers): Which of your agents' notes reach Grok Bot: Asks only (questions and approvals), Asks and blockers (also a blocker only you can clear; the default) or Everything (finished-work notes too). The rest stay in Ghostex: the agent's chat, Needs you and the Work panel. Notes sent within a minute of each other arrive as one summary. Option labels: asks = Asks only, asksAndBlockers = Asks and blockers, everything = Everything.
+## Browser Profiles (tab `browserProfiles`)
+
+### Profiles
+
+- **Browser profiles** `browserProfilesList` (Settings UI row without a settings key; use `ghostex settings open`): Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.
+- **Delete a profile** `browserProfileDelete` (Settings UI row without a settings key; use `ghostex settings open`): Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.
 ## Cloud Boxes (tab `cloudBoxes`)
 
 ### Providers
@@ -878,6 +885,13 @@ How to use this file:
 - **Reuse an existing SSH connection** `reuseSshConnection` (Settings UI row without a settings key; use `ghostex settings open`): Use the SSH connection you already signed in to, for computers that ask for a verification code each time.
 - **Password** `password` (Settings UI row without a settings key; use `ghostex settings open`): SSH passwords are stored in the system keychain.
 - **Install / Connect gxserver** `installGxserver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, or connect gxserver on a saved remote machine.
+### Remote screen
+
+- **Allow remote screen** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Let your other computers and phone view and control this screen. Off by default; each new device asks first.
+- **Screen capture permission** `remoteScreenCapture` (Settings UI row without a settings key; use `ghostex settings open`): Whether this computer can share its screen, and the permission it needs.
+- **File transfers** `remoteScreenFileTransfer` (boolean, default true) [not agent-writable]: Allow viewers to send and download files while connected.
+- **Allow agents to use this screen** `remoteScreenAgentAccess` (boolean, default false) [not agent-writable]: Off by default. Lets agents take screenshots and click when you ask.
+- **Always allowed devices** `remoteScreenApprovedDevices` (Settings UI row without a settings key; use `ghostex settings open`): The devices you answered Always allow. Remove one and it asks again next time.
 ### Power User Flags
 
 - **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.

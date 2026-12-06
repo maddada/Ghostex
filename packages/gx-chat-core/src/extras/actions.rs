@@ -190,6 +190,19 @@ pub fn handle_with_ids(
                 })),
             }]
         }
+        // The Inbox's Being built list: open it, close it, Drop or Restart a page (being_built.rs).
+        ActionKind::BeingBuilt => {
+            crate::extras::being_built::handle(state, &action.params, &mut next_request_id)
+        }
+        // The Inbox's Statuses section: fold it, unfold it, show all or the first few.
+        ActionKind::InboxStatuses => {
+            crate::extras::inbox_statuses::handle(state, &action.params);
+            Vec::new()
+        }
+        // Catch up: one status at a time, then each ask (inbox_catch_up.rs).
+        ActionKind::InboxCatchUp => {
+            crate::extras::inbox_catch_up::handle(state, context, &action.params)
+        }
         ActionKind::RunNeedsYouCommand => {
             crate::extras::needs_you_command::handle_run(state, action, next_request_id())
         }

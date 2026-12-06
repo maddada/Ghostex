@@ -32,7 +32,7 @@ use super::authorized_keys::{
 };
 use super::identity::read_remote_access_identity;
 use super::pairing_code::{
-    hash_remote_pairing_secret, PendingPairing, PendingState, RemotePairingRuntime,
+    hash_remote_pairing_secret, FinishFailure, PendingPairing, PendingState, RemotePairingRuntime,
 };
 use super::repository::{
     now_iso, PairedDeviceStatus, RemotePairedDeviceRecord, RemotePairingRepository, StoredDeviceKey,
@@ -174,6 +174,10 @@ pub struct PairingStarted {
     /// For a computer that asked for a server link: what this computer pins it to and tells it
     /// back (`serverLink`, `serverId`, `deviceKey`), so the asking computer pins this one too.
     pub server_link: Option<Value>,
+    /// The link back of a server link this computer's owner already approved with the same click
+    /// as the link's first card (`/api/approveServerLinkBack`): approved as it was made, so its ask
+    /// is no waiting request (no `pairing.request` entry, no "waiting for your approval" push).
+    pub approved_now: bool,
 }
 
 #[derive(Debug)]
@@ -427,8 +431,9 @@ fn approval_action(
                 params.platform, params.device_name
             ),
             format!(
-                "Approve only if that computer shows the same three words: {}. Approving lets it reach this computer through Easy Connect and lets the agents on it start, message and read agents here (a server link), and the two computers keep your synced settings the same (Settings › Sync); it gets no sign-in to this computer. It says it is Ghostex server {}. It stays until you remove it in Settings › Remote.",
+                "Approve only if that computer shows the same three words: {}. Approving lets it reach this computer through Easy Connect and lets the agents on it start, message and read agents here (a server link), and the two computers keep your synced settings the same (Settings › Sync); it gets no sign-in to this computer. {}{}. It stays until you remove it in Settings › Remote.",
                 words.join(" · "),
+                ghostex_gx_protocol::plain_ask::SERVER_LINK_SERVER_ID,
                 params.server_link.as_ref().map(|link| link.server_id.as_str()).unwrap_or_default()
             ),
         ),
@@ -470,7 +475,7 @@ fn approval_action(
             "words": words,
             "overSsh": over_ssh,
             // What the owner approves includes the link and the server id it is pinned to
-            // (CDXC:ServerLinks 2026-11-19 in server_links.rs), so a plain pairing can't become one.
+            // (CDXC:ServerLinks 2026-12-05 in server_links.rs), so a plain pairing can't become one.
             "serverLink": params.server_link.as_ref().map(|link| link.server_id.clone()),
         }))
 }
@@ -550,16 +555,18 @@ pub fn begin_pairing(
     }
     // A code made for one server's device key only (CDXC:ServerLinks 2026-11-19 DECISION in
     // pairing_code.rs): spent here by that key; any other key hears what an unknown code hears.
-    match pairing_runtime.take_bound_secret(&secret_hash, &device_key.public_key, now_ms()) {
-        super::pairing_code::BoundSecret::Spent => {}
-        super::pairing_code::BoundSecret::OtherKey => return Err(PairDeviceError::CodeExpired),
-        super::pairing_code::BoundSecret::NotBound => {
-            if !repository.consume_valid_secret(&secret_hash, &now_iso())? {
-                return Err(PairDeviceError::CodeExpired);
+    let spent_bound_code =
+        match pairing_runtime.take_bound_secret(&secret_hash, &device_key.public_key, now_ms()) {
+            super::pairing_code::BoundSecret::Spent => true,
+            super::pairing_code::BoundSecret::OtherKey => return Err(PairDeviceError::CodeExpired),
+            super::pairing_code::BoundSecret::NotBound => {
+                if !repository.consume_valid_secret(&secret_hash, &now_iso())? {
+                    return Err(PairDeviceError::CodeExpired);
+                }
+                pairing_runtime.forget_secret();
+                false
             }
-            pairing_runtime.forget_secret();
-        }
-    }
+        };
     // A phone can't sign in to an Entra ID account with its key, so it hears why before anyone is
     // asked to approve it (CDXC:RemotePairing 2026-11-23 in windows_account.rs). Checked once the
     // code is spent, so it tells nobody without a code what kind of account this is.
@@ -620,6 +627,46 @@ pub fn begin_pairing(
             ghostex_gx_protocol::plain_ask::SERVER_LINK_KNOWN_AS
         ));
     }
+    // The link back of a server link this computer started: it spent the code this computer made
+    // for the device key it pinned for that link, and names that link's server id. Marked in what
+    // the owner approves, so this computer's owner may approve it with the same click as the
+    // link's first card (CDXC:ServerLinks 2026-12-05 DECISION in server_links.rs).
+    let link_back_of = params
+        .server_link
+        .as_ref()
+        .filter(|_| spent_bound_code)
+        .map(|link| link.server_id.clone())
+        .filter(|server_id| {
+            super::server_links::read(paths)
+                .outgoing_for_server(server_id)
+                .is_some_and(|link| {
+                    link.connect_back
+                        && link.peer_device_key.as_deref() == Some(device_key.public_key.as_str())
+                })
+        });
+    if let Some(server_id) = &link_back_of {
+        let mut marked = action.params.clone();
+        marked[super::server_link_back::LINK_BACK_OF] = json!(server_id);
+        action = action.params(marked);
+    }
+    // A phone on a Windows computer whose SSH is off: Approve also sets SSH up, in one
+    // administrator prompt (CDXC:RemotePairing 2026-12-06 DECISION in windows_phone_ssh.rs). Kept
+    // in the approval's params, so what Approve does is what this card said.
+    if params.kind == PairingDeviceKind::Phone
+        && super::windows_phone_ssh::phone_approval_should_set_up_ssh()
+    {
+        let detail = action.detail.clone().unwrap_or_default();
+        action = action.detail(format!(
+            "{detail} {}",
+            super::windows_phone_ssh::APPROVAL_DETAIL
+        ));
+        if let Some(params) = action.params.as_object_mut() {
+            params.insert(
+                super::windows_phone_ssh::SETS_UP_SSH_PARAM.to_string(),
+                json!(true),
+            );
+        }
+    }
     let now = now_ms();
     let requester = ApprovalRequester {
         kind: "newDevice".to_string(),
@@ -662,6 +709,18 @@ pub fn begin_pairing(
             state: PendingState::Waiting,
         },
     );
+    // This computer's owner already approved this link back in the click that approved the link's
+    // first card on the other computer (`/api/approveServerLinkBack`).
+    let approved_now = link_back_of.as_ref().is_some_and(|server_id| {
+        super::server_link_back::approve_if_owner_approved(
+            security,
+            paths,
+            db,
+            &request.id,
+            server_id,
+            now,
+        )
+    });
 
     let identity = read_remote_access_identity()?;
     Ok(PairingStarted {
@@ -671,6 +730,7 @@ pub fn begin_pairing(
         user: identity.username,
         computer_name: identity.computer_name,
         server_link: server_link.map(|offer| offer.answer),
+        approved_now,
     })
 }
 
@@ -779,6 +839,7 @@ pub fn begin_ssh_pairing(
                         user: identity.username,
                         computer_name: identity.computer_name,
                         server_link: None,
+                        approved_now: false,
                     },
                     nonce: pending.nonce,
                     reused: true,
@@ -891,6 +952,7 @@ pub fn begin_ssh_pairing(
                 user: identity.username,
                 computer_name: identity.computer_name,
                 server_link: None,
+                approved_now: false,
             },
             nonce,
             reused: false,
@@ -945,6 +1007,7 @@ pub fn begin_ssh_pairing(
             user: identity.username,
             computer_name: identity.computer_name,
             server_link: None,
+            approved_now: false,
         },
         nonce,
         reused: false,
@@ -980,6 +1043,10 @@ pub struct PairingContext<'a> {
     pub append_key: &'a dyn Fn(&ParsedSshPublicKey, &str, &str) -> Result<()>,
     /// Removes a device's SSH key line ([`remove_authorized_key`] outside tests).
     pub remove_key: &'a dyn Fn(&str) -> Result<bool>,
+    /// Runs [`finish_pairing_in_background`] for a pairing on a thread of its own, for an approval
+    /// whose finish can outlast the phone's ask (a Windows SSH setup, windows_phone_ssh.rs).
+    /// `None` finishes every pairing on the ask, as before (tests, and that thread itself).
+    pub finish_in_background: Option<&'a dyn Fn(PendingPairing)>,
 }
 
 /// `/api/pairingStatus`'s answer.
@@ -1031,6 +1098,10 @@ pub fn pairing_status(
                 approved: None,
             })
         }
+        PendingState::Failed { failure, .. } => {
+            runtime.remove_pending(&ask.id);
+            return Err(failure_error(failure));
+        }
         PendingState::Waiting => {}
     }
     if pending.auto_approved.is_some() {
@@ -1042,7 +1113,7 @@ pub fn pairing_status(
         }
         return match finish_pairing(context, &pending) {
             Ok(answer) => {
-                runtime.finish_pending(&ask.id, answer.clone(), now);
+                runtime.finish_pending(&ask.id, answer.clone(), now_ms());
                 Ok(PairingStatusAnswer {
                     status: PairingStatus::Approved,
                     approved: Some(answer),
@@ -1067,7 +1138,7 @@ pub fn pairing_status(
         .and_then(|request| request.decided_by.as_deref())
         == Some(Principal::LocalAgent.kind());
     // Whether a server link may come in through this approval: one of the owner's own devices,
-    // whose card worded it as a link (CDXC:ServerLinks 2026-11-19 in server_links.rs).
+    // whose card worded it as a link (CDXC:ServerLinks 2026-12-05 in server_links.rs).
     let here = super::probe_cache::cached_remote_access_identity()
         .map(|identity| identity.computer_name)
         .unwrap_or_else(|_| crate::connected_computers::this_computer_name());
@@ -1134,6 +1205,21 @@ pub fn pairing_status(
                     approval_id: approval.id.clone(),
                     caller: Principal::Anonymous,
                 });
+            // A phone whose card promised the Windows SSH setup: the setup (an OpenSSH install can
+            // take minutes) runs off this ask, which an 11.2.1 phone gives up on after 180 seconds;
+            // its asks hear "pending" meanwhile, then the answer (CDXC:RemotePairing 2026-12-06
+            // DECISION in windows_phone_ssh.rs).
+            if pending.kind == PairingDeviceKind::Phone
+                && super::windows_phone_ssh::approval_sets_up_ssh(&pending.action.params)
+            {
+                if let Some(finish_in_background) = context.finish_in_background {
+                    finish_in_background(pending);
+                    return Ok(PairingStatusAnswer {
+                        status: PairingStatus::Pending,
+                        approved: None,
+                    });
+                }
+            }
             // A computer the terminal let in while this computer has an owner gets the Easy
             // Connect tunnel only: no SSH key line, so it signs in with the user's own SSH login
             // (the user's Q1 "Tunnel only" on the review of 8abb0a8db).
@@ -1211,7 +1297,7 @@ pub fn pairing_status(
                             answer["handover"] = serde_json::json!(secret);
                         }
                     }
-                    runtime.finish_pending(&ask.id, answer.clone(), now);
+                    runtime.finish_pending(&ask.id, answer.clone(), now_ms());
                     Ok(PairingStatusAnswer {
                         status: PairingStatus::Approved,
                         approved: Some(answer),
@@ -1231,6 +1317,48 @@ pub fn pairing_status(
                 approved: None,
             })
         }
+    }
+}
+
+/// [`finish_pairing`] for an approved phone off its ask ([`PairingContext::finish_in_background`]):
+/// the answer, or why it failed, waits for the phone's next ask.
+pub fn finish_pairing_in_background(context: &PairingContext<'_>, pending: &PendingPairing) {
+    match finish_pairing(context, pending) {
+        Ok(answer) => context
+            .pairing_runtime
+            .finish_pending(&pending.id, answer, now_ms()),
+        Err(error) => {
+            context
+                .pairing_runtime
+                .fail_pending(&pending.id, finish_failure(error), now_ms())
+        }
+    }
+}
+
+/// `error` kept for the phone's next ask.
+pub fn finish_failure(error: PairDeviceError) -> FinishFailure {
+    match error {
+        PairDeviceError::ApprovalDeclined => FinishFailure::Declined,
+        PairDeviceError::KeyHeldByAnotherDevice { name, paired } => {
+            FinishFailure::KeyHeld { name, paired }
+        }
+        PairDeviceError::BadRequest(message) | PairDeviceError::BadSignature(message) => {
+            FinishFailure::BadRequest(message)
+        }
+        PairDeviceError::Internal(error) => FinishFailure::Internal(format!("{error:#}")),
+        other => FinishFailure::Internal(format!("{other:?}")),
+    }
+}
+
+fn failure_error(failure: &FinishFailure) -> PairDeviceError {
+    match failure {
+        FinishFailure::Declined => PairDeviceError::ApprovalDeclined,
+        FinishFailure::KeyHeld { name, paired } => PairDeviceError::KeyHeldByAnotherDevice {
+            name: name.clone(),
+            paired: paired.clone(),
+        },
+        FinishFailure::BadRequest(message) => PairDeviceError::BadRequest(message.clone()),
+        FinishFailure::Internal(message) => PairDeviceError::Internal(anyhow::anyhow!("{message}")),
     }
 }
 
@@ -1376,7 +1504,18 @@ fn finish_pairing(
         }
     };
     if let Some(key) = &key {
-        if let Err(error) = (context.append_key)(key, &device_id, &pending.name) {
+        // A card that promised it sets SSH up in the same administrator prompt as the key
+        // (CDXC:RemotePairing 2026-12-06 DECISION in windows_phone_ssh.rs).
+        #[cfg(windows)]
+        let appended =
+            if phone && super::windows_phone_ssh::approval_sets_up_ssh(&pending.action.params) {
+                super::windows_phone_ssh::append_key_setting_up_ssh(key, &device_id, &pending.name)
+            } else {
+                (context.append_key)(key, &device_id, &pending.name)
+            };
+        #[cfg(not(windows))]
+        let appended = (context.append_key)(key, &device_id, &pending.name);
+        if let Err(error) = appended {
             // No key line, no entry, and no allow-list line for it.
             let _ = repository.remove_device(&device_id);
             if let Some(client_key) = pending.tailcat_client_key.as_deref() {

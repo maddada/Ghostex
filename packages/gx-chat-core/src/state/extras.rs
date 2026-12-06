@@ -114,6 +114,12 @@ pub struct PanelsState {
     /// The coordinator board's groups the reader folded or unfolded against their default (Done and
     /// Ideas start folded), per chat (`extras::coordinator_board`).
     pub board_toggled: std::collections::BTreeSet<String>,
+    /// What this chat did to the Inbox's Being built list (`extras::being_built`).
+    pub being_built: crate::extras::being_built::BeingBuiltState,
+    /// What this chat did to the Inbox's Statuses section (`extras::inbox_statuses`).
+    pub inbox_statuses: crate::extras::inbox_statuses::StatusesState,
+    /// The Inbox's Catch up run, while open (`extras::inbox_catch_up`).
+    pub inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     /// Work asks snoozed here, by card key, until when (epoch ms): shown at once, before gxserver's
     /// `snoozedUntil` comes back. A negative value is an Unsnooze sent from here, held until the
     /// minus of it (`extras::work_cards::snoozed`).
@@ -148,6 +154,9 @@ pub struct PanelsState {
     /// Each page's questions answered in the reader's draft and asked, `(answered, total)`, by page
     /// id, as its gxserver last said (`extras::work_cards::load_page_counts`).
     pub page_question_counts: std::collections::BTreeMap<String, (u64, u64)>,
+    /// Pages whose gxserver explicitly reported `answered: true` on `readVisualPageSource`,
+    /// lowercased by page id, so a remote or compacted chat clears them from Needs you right away.
+    pub answered_page_ids: std::collections::BTreeSet<String>,
     /// The page count reads in flight, by request id.
     pub page_count_requests: std::collections::BTreeMap<u64, String>,
     /// The row a board pill in the chat asked the board to show (`board:B4`), and how many times
@@ -194,6 +203,9 @@ impl Default for PanelsState {
             composer_cards: Default::default(),
             background_tasks_open: false,
             board_toggled: Default::default(),
+            being_built: Default::default(),
+            inbox_statuses: Default::default(),
+            inbox_catch_up: Default::default(),
             work_snoozed: Default::default(),
             work_dock_hidden: None,
             board_expanded: Default::default(),
@@ -205,6 +217,7 @@ impl Default for PanelsState {
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
             page_question_counts: Default::default(),
+            answered_page_ids: Default::default(),
             page_count_requests: Default::default(),
             board_focus: None,
             board_focus_group: None,

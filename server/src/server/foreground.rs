@@ -408,6 +408,10 @@ pub async fn run_gxserver_foreground(
         .route("/api/browserTcp", any(browser_tcp::handle_browser_tcp))
         .route("/api/voice", any(crate::voice_agent::handle_voice))
         .route(
+            "/api/remoteScreen/{*rest}",
+            any(crate::remote_screen::handle_remote_screen_proxy),
+        )
+        .route(
             "/api/cefDevtools/host",
             any(cef_devtools::handle_cef_devtools_host),
         )
@@ -603,6 +607,7 @@ pub async fn run_gxserver_foreground(
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
     sidebar_spaces_switch::start_sidebar_spaces_switch_watch(state.clone());
     shared_settings_watch::start_shared_settings_watch(state.clone());
+    crate::remote_screen::start_remote_screen_watch(state.clone());
     crate::settings_sync::start_settings_sync(state.clone());
     crate::connected_computers::start_held_send_delivery(state.clone());
     crate::remote_access::server_link_dialer::start(state.clone());

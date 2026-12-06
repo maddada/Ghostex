@@ -234,12 +234,25 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            // Settings > Remote's Open screen on a connected computer's dialog
+            // (tabs/remote/remote_screen.rs).
+            "openRemoteScreen" => {
+                if let Some(machine_id) =
+                    command.get("machineId").and_then(serde_json::Value::as_str)
+                {
+                    self.remote_screen_open(machine_id.to_string(), cx);
+                }
+            }
             // Settings > Remote's Pair again line (tabs/remote/pair_again.rs).
             "openSecurityUpgradeNotice" => {
                 self.reopen_gpui_security_upgrade_modal(cx);
             }
             "searchPreviousSessionsByText" => {
                 self.handle_gpui_app_modal_previous_sessions_command(command_type, command, cx);
+            }
+            // Settings > Browser Profiles (app/browser_profile_settings.rs).
+            "browserProfiles" => {
+                self.handle_browser_profiles_command(command, cx);
             }
             // The Workspaces settings page's "Sign out of all sites" (workspace_browser.rs).
             "clearWorkspaceBrowserSignins" => {

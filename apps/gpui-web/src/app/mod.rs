@@ -5,6 +5,8 @@ pub(crate) mod chat_host;
 pub(crate) mod claude_web;
 /// Ghostex Collab's guest mode: one shared chat, nothing else.
 pub(crate) mod collab_guest;
+/// The slow computer warning chip's reading (the desktop's file).
+pub(crate) mod computer_load_warning;
 /// The desktop's constants, of which the page reads a subset.
 #[allow(dead_code)]
 pub(crate) mod consts;
@@ -65,6 +67,8 @@ mod quick_access_modal_lifecycle;
 /// Read aloud's speaker: the page's `speechSynthesis` (the desktop's `app/read_aloud/` twin).
 pub(crate) mod read_aloud;
 pub(crate) mod remote_conn;
+/// A stand-in: the page draws no Remote screen entries (the desktop's `remote_screen_state.rs`).
+pub(crate) mod remote_screen_state;
 mod rename_session_modal_lifecycle;
 mod rename_worktree_modal_lifecycle;
 pub(crate) mod render;

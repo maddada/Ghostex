@@ -319,7 +319,7 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
             id: entry.id.clone(),
             kind: AskerKind::Page,
             message_id,
-            tags: Vec::new(),
+            tags: entry.tags.clone(),
             answered: false,
             obsolete: false,
             withdrawn: Vec::new(),
@@ -339,6 +339,14 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
             outside_answered_at: None,
         });
     }
+}
+
+/// Whether `id` is a published Live page auto-surfaced into Needs you because its card was never
+/// pasted into the chat (`linkedFrom: "published"`, work-items review Card 2 & Q637).
+pub fn is_unpasted_published(index: &ResourceIndex, id: &str) -> bool {
+    index.view().records.iter().any(|entry| {
+        entry.kind == "page" && entry.id == id && entry.linked_from.as_deref() == Some("published")
+    })
 }
 
 /// Whether the index records the form's answers in the transcript itself (where its answers

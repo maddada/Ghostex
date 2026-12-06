@@ -23,6 +23,9 @@ fn named_row(place: &str, mut row: Value) -> Value {
         if entry.danger {
             row["danger"] = json!(true);
         }
+        if entry.confirm {
+            row["confirm"] = json!(true);
+        }
     }
     row
 }
@@ -45,7 +48,7 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
     if let Some(hotkey) = item["hotkey"].as_str() {
         row["hotkeyAction"] = json!(hotkey);
     }
-    for flag in ["checked", "disabled", "danger"] {
+    for flag in ["checked", "disabled", "danger", "confirm"] {
         if item[flag] == true {
             row[flag] = json!(true);
         }
@@ -287,8 +290,9 @@ impl NativeChatView {
                         }));
                     }
                 }
-                // Only the project menu's layout has named submenus.
-                LayoutNode::Submenu(..) => {}
+                // Only the project menu's layout has named submenus, and only the phone chat's More
+                // has groups.
+                LayoutNode::Submenu(..) | LayoutNode::Group(..) => {}
             }
         }
         let rows = tidy_separators(rows, is_separator);

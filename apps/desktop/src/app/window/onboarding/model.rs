@@ -830,10 +830,14 @@ pub(crate) struct FlowState {
 }
 
 impl Default for FlowState {
+    /// CDXC:Onboarding 2026-12-06 DECISION:
+    /// User (approved phone push, Q5 `phone_pairing_push`): "Pair my phone after my first reply"
+    /// is on by default. Almost every pairing happens on the first day, and the switch stayed off
+    /// for most new users; it still opens only after the first reply and can be turned off here.
     fn default() -> Self {
         Self {
             hooks_requested: false,
-            phone_queued: false,
+            phone_queued: true,
             computer_queued: false,
             theme_editor_queued: false,
         }
@@ -860,6 +864,15 @@ pub(crate) fn default_agent_id(
 pub(crate) fn all_installed_have_hooks(agents: &[DetectedAgent]) -> bool {
     let installed = installed_agents(agents);
     !installed.is_empty() && installed.iter().all(|agent| agent.hooks_installed)
+}
+
+/// The installed agents still without Ghostex's helper, in list order: after a connect attempt,
+/// the ones setup goes on without.
+pub(crate) fn agents_without_helper(agents: &[DetectedAgent]) -> Vec<&DetectedAgent> {
+    installed_agents(agents)
+        .into_iter()
+        .filter(|agent| !agent.hooks_installed)
+        .collect()
 }
 
 /// Display name for any catalog agent: the host's detection name when it reported one, else the catalog.

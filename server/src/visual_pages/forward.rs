@@ -20,11 +20,13 @@ use crate::{
 };
 
 use super::{
+    autofix::autofix_page,
+    guards::{generic_title_refusal, question_placement_refusal},
     prepare::{page_too_large, prepare_page},
     publish::{publish_page, PublishError},
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{is_page_id, read_page, read_record, VISUAL_PAGE_MAX_BYTES},
-    version::is_current_layout,
+    version::is_modern_page,
 };
 
 /// `/api/readVisualPage` `{pageId}` or `{file}`: a page stored here, or an HTML file on this
@@ -56,6 +58,16 @@ impl ForwardPage {
             html: html.to_string(),
             awaits_seen: answer.get("awaitsSeen").and_then(Value::as_bool) == Some(true),
         })
+    }
+    /// From a `/api/readVisualPage` answer for an unpasted thread page: skips pages already
+    /// answered or retired on the remote computer (Q676). Older peers omit those booleans.
+    pub(crate) fn from_unpasted_answer(answer: &Value) -> Option<Self> {
+        if answer.get("answered") == Some(&Value::Bool(true))
+            || answer.get("retired") == Some(&Value::Bool(true))
+        {
+            return None;
+        }
+        Self::from_answer(answer)
     }
 }
 
@@ -102,11 +114,22 @@ pub(crate) fn handle_read_http(
         } else {
             stored_page(state_dir, &id)
                 .map(|page| {
+                    let record = read_record(state_dir, &id);
+                    let answered = record
+                        .as_ref()
+                        .and_then(|r| r.get("answeredAt"))
+                        .is_some_and(|at| !at.is_null());
+                    let retired = record
+                        .as_ref()
+                        .and_then(|r| r.get("retiredAt"))
+                        .is_some_and(|at| !at.is_null());
                     json!({
                         "pageId": id,
                         "title": page.title,
                         "html": page.html,
                         "awaitsSeen": page.awaits_seen,
+                        "answered": answered,
+                        "retired": retired,
                     })
                 })
                 .ok_or_else(|| DomainStateError::not_found("No such page."))
@@ -153,8 +176,9 @@ fn read_file(file: &Path) -> Result<Value, String> {
     let source = fs::read_to_string(file).map_err(|_| {
         "The page is not UTF-8 text. Save it as UTF-8 and run ghostex show again.".to_string()
     })?;
-    let prepared = prepare_page(&source, file.parent().unwrap_or(Path::new("/")))?;
-    let questions = page_question_tags(&source);
+    let fixed = autofix_page(&source);
+    let prepared = prepare_page(&fixed.html, file.parent().unwrap_or(Path::new("/")))?;
+    let questions = page_question_tags(&fixed.html);
     let title = prepared.title.unwrap_or_else(|| {
         file.file_stem()
             .map(|stem| stem.to_string_lossy().trim().to_string())
@@ -166,7 +190,8 @@ fn read_file(file: &Path) -> Result<Value, String> {
         "html": prepared.html,
         "awaitsSeen": questions.is_none(),
         "questions": questions,
-        "currentLayout": is_current_layout(&source),
+        "currentLayout": is_modern_page(&fixed.html),
+        "repairs": fixed.repairs,
     }))
 }
 
@@ -200,6 +225,22 @@ pub(crate) struct PageBlock {
     pub(crate) id: String,
     /// The block's `page` object.
     page: Value,
+}
+
+impl PageBlock {
+    /// Question tags listed in this page block (`"questions": ["Q1", ...]`), if any.
+    pub(crate) fn questions(&self) -> Vec<String> {
+        self.page
+            .get("questions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
 }
 
 /// Whether `text` shows a Live page.
@@ -277,6 +318,24 @@ fn publish_for_coordinator(
     page: &ForwardPage,
     original: &Value,
 ) -> Result<String, String> {
+    if let Some(refusal) = generic_title_refusal(&page.title) {
+        return Err(refusal);
+    }
+    if let Some(refusal) = question_placement_refusal(&page.html) {
+        return Err(refusal);
+    }
+    if crate::ghostex_cli::visual_page_check::has_chrome() {
+        if let Ok(report) = crate::ghostex_cli::visual_page_check::check_for_show(&page.html) {
+            if !report.blocking.is_empty() {
+                return Err(format!(
+                    "failed layout/pick check ({} issue{}): {}",
+                    report.blocking.len(),
+                    if report.blocking.len() == 1 { "" } else { "s" },
+                    report.blocking[0]
+                ));
+            }
+        }
+    }
     match publish_page(
         state,
         &page.title,
@@ -352,6 +411,140 @@ pub(crate) fn forward_thread_pages(
         moved,
         failures,
     }
+}
+
+/// Metadata key recording thread-published page IDs already forwarded to their coordinator (Q676).
+fn forwarded_thread_pages_key(thread_key: &str) -> String {
+    format!("threadForwardedPages:{thread_key}")
+}
+
+/// Page IDs already forwarded from `thread_key` to its coordinator, lowercased.
+pub(crate) fn read_forwarded_thread_pages(
+    db: &rusqlite::Connection,
+    thread_key: &str,
+) -> std::collections::HashSet<String> {
+    use rusqlite::OptionalExtension;
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = ?1",
+            [forwarded_thread_pages_key(thread_key)],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    stored
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect()
+}
+
+/// Records `ids` as forwarded from `thread_key` so later turns of that thread do not re-forward them.
+pub(crate) fn note_forwarded_thread_pages(
+    db: &rusqlite::Connection,
+    thread_key: &str,
+    ids: &[String],
+) {
+    if ids.is_empty() {
+        return;
+    }
+    use rusqlite::OptionalExtension;
+    let mut known: Vec<String> = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = ?1",
+            [forwarded_thread_pages_key(thread_key)],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .unwrap_or_default();
+    let mut changed = false;
+    for id in ids {
+        let lower = id.to_ascii_lowercase();
+        if !known.iter().any(|k| k.eq_ignore_ascii_case(&lower)) {
+            known.push(lower);
+            changed = true;
+        }
+    }
+    if !changed {
+        return;
+    }
+    if known.len() > 80 {
+        known.drain(..known.len() - 80);
+    }
+    if let Ok(text) = serde_json::to_string(&known) {
+        let _ = db.execute(
+            "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+            rusqlite::params![
+                forwarded_thread_pages_key(thread_key),
+                text,
+                chrono::Utc::now().to_rfc3339()
+            ],
+        );
+    }
+}
+
+/// Forwards every pasted page block in `message` AND any unpasted `ghostex show` pages in
+/// `extra_page_ids` (republishing each for `coordinator_ref` and appending its block) (Q676).
+pub(crate) fn forward_unpasted_thread_pages(
+    state: &Arc<AppState>,
+    coordinator_ref: &str,
+    message: &str,
+    extra_page_ids: &[String],
+    mut read_pasted: impl FnMut(&str) -> Option<ForwardPage>,
+    mut read_unpasted: impl FnMut(&str) -> Option<ForwardPage>,
+) -> (ForwardedPages, Vec<String>) {
+    let mut seen: std::collections::HashSet<String> = page_blocks(message)
+        .into_iter()
+        .map(|block| block.id.to_ascii_lowercase())
+        .collect();
+    let mut forwarded = forward_thread_pages(state, coordinator_ref, message, &mut read_pasted);
+    let mut handled: Vec<String> = seen.iter().cloned().collect();
+    for id in extra_page_ids {
+        let lower = id.to_ascii_lowercase();
+        if !seen.insert(lower.clone()) {
+            continue;
+        }
+        let already_coordinators = stored_page_session_ref(&state.paths.root_dir, &lower)
+            .is_some_and(|owner| owner == coordinator_ref);
+        if already_coordinators {
+            handled.push(lower);
+            continue;
+        }
+        let Some(page) = read_unpasted(&lower) else {
+            continue;
+        };
+        let mut original = json!({
+            "title": page.title,
+            "open": "popup",
+        });
+        if let Some(tags) = page_question_tags(&page.html) {
+            original["questions"] = json!(tags);
+        } else if page.awaits_seen {
+            original["awaitsSeen"] = json!(true);
+        }
+        match publish_for_coordinator(state, coordinator_ref, &page, &original) {
+            Ok(block) => {
+                forwarded.moved += 1;
+                if !forwarded.message.trim().is_empty() {
+                    forwarded.message.push_str("\n\n");
+                }
+                forwarded.message.push_str(&block);
+                handled.push(lower);
+            }
+            Err(reason) => {
+                forwarded
+                    .failures
+                    .push(format!("\"{}\": {reason}", page.title));
+            }
+        }
+    }
+    (forwarded, handled)
 }
 
 /// The lines a thread report ends with when its pages were moved here, or could not be.

@@ -78,6 +78,40 @@ pub(super) fn parse_client_view(flags: &Flags) -> CliResult<Value> {
     }))
 }
 
+/*
+CDXC:Telemetry 2026-12-06:
+A phone's connection failure, reported once the phone reaches the computer
+again (it cannot report while it can't connect). Same flat
+`/api/recordClientEvent` body as the view ping; the daemon keeps only a known
+`category` and, for `mobile_connect_failed`, a `reason` from its closed table.
+*/
+pub(super) fn parse_client_error(flags: &Flags) -> CliResult<Value> {
+    if flags.text("client").unwrap_or_default().trim() != "mobile" {
+        return Err(CliError::Other(
+            "client-error requires --client mobile.".to_string(),
+        ));
+    }
+    let category = flags.text("category").unwrap_or_default();
+    if category.trim().is_empty() {
+        return Err(CliError::Other(
+            "client-error requires --category <name>.".to_string(),
+        ));
+    }
+    let mut properties = Map::new();
+    properties.insert(
+        "category".to_string(),
+        Value::String(category.trim().to_string()),
+    );
+    if let Some(reason) = flags
+        .text("reason")
+        .map(|reason| reason.trim().to_string())
+        .filter(|reason| !reason.is_empty())
+    {
+        properties.insert("reason".to_string(), Value::String(reason));
+    }
+    Ok(json!({ "event": "reliability.error", "properties": properties }))
+}
+
 pub(super) fn parse_keep_sessions_awake(flags: &Flags) -> CliResult<Value> {
     let sessions_text = flags.text("sessionsJson").unwrap_or_default();
     if sessions_text.trim().is_empty() {

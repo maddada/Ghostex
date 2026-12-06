@@ -13,14 +13,15 @@ use crate::socket::Endpoint;
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
-        // The envelope's `ok` and `error` decide, not the status.
-        .http_status_as_error(false)
-        // A loopback request must never be sent to a proxy from the environment.
-        .proxy(None)
-        .build()
-        .into()
+    crate::ureq_loopback::loopback_safe_agent(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            // The envelope's `ok` and `error` decide, not the status.
+            .http_status_as_error(false)
+            // A loopback request must never be sent to a proxy from the environment.
+            .proxy(None)
+            .build(),
+    )
 }
 
 /// `POST /api/listProjects`: the full domain project rows, which carry the fields (recent, worktree,

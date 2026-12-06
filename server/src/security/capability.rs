@@ -226,7 +226,12 @@ pub fn route_access(path: &str) -> RouteAccess {
         | super::APPROVALS_APPROVE_ENDPOINT
         | super::APPROVALS_DENY_ENDPOINT
         | super::APPROVER_KEYS_LIST_ENDPOINT
-        | super::APPROVER_KEYS_REMOVE_ENDPOINT => RouteAccess::Needs(Capability::DecideApprovals),
+        | super::APPROVER_KEYS_REMOVE_ENDPOINT
+        // The owner's same-click Approve of a server link's way back; the handler takes only the
+        // owner session or a paired phone (remote_access/server_link_back.rs).
+        | crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT => {
+            RouteAccess::Needs(Capability::DecideApprovals)
+        }
         // The asking caller polls its own request; the handler checks it is the requester.
         super::APPROVALS_READ_ENDPOINT => RouteAccess::Needs(Capability::RequestSensitiveAction),
         // The handler takes the first key on the owner's word and gates every later one

@@ -31,7 +31,9 @@ mod question_steps;
 mod source;
 
 pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT};
-pub(crate) use page::page_id;
+pub(crate) use page::{
+    READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
+};
 
 use super::native_modal_kit::*;
 use crate::app::helpers::web_runtime::{
@@ -197,6 +199,9 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// When the page was published, in milliseconds since the epoch (`readVisualPageSource`'s
     /// `createdAtMs`, a gxserver from 2026-11-25 on), for the ⋯ menu's age; `None` until it says.
     page_created_ms: Option<i64>,
+    /// The page's theme while the reader may switch it, as the page last said (`more_menu.rs`
+    /// reads it when the menu opens), for the menu's Dark and Light; `None` hides them.
+    page_theme: Option<&'static str>,
     /// The press in another window counted last, so the same press is never counted twice.
     counted_press: Option<Instant>,
     /// The page's right-click menu, while it may still be open (`open_page_context_menu`).
@@ -252,7 +257,7 @@ impl GpuiVisualPageModalWindow {
         let controls = controls_side_attr(super::round_close_button::close_buttons_on_left());
         let page_url = format!(
             "{}#gx-theme={theme}&gx-floating=1&gx-controls={controls}&gx-controls-inset={}",
-            url.split('#').next().unwrap_or(&url),
+            page::with_theme_menu_query(&url),
             CONTROL_INSET,
         );
         // Creating the page's browser holds the app until Chromium has made it, so it waits for
@@ -315,6 +320,7 @@ impl GpuiVisualPageModalWindow {
             page_session: None,
             page_starred: None,
             page_created_ms: None,
+            page_theme: None,
             more_button: Rc::default(),
             refreshing: false,
             counted_press: None,
@@ -561,6 +567,8 @@ impl GpuiVisualPageModalWindow {
                                 cx.notify();
                             }
                             this.send_question_step_keys(cx);
+                            // The ⋯ menu shows Dark and Light only for a page that can switch.
+                            this.read_page_theme(cx);
                             (this.host)(
                                 VisualPageModalCommand::PictureStalePage { url: page, remote },
                                 cx,

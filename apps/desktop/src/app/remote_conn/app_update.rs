@@ -225,7 +225,7 @@ fn remote_app_update_request(
         .unwrap_or_else(|| "The machine did not accept the update request.".to_string()))
 }
 
-fn remote_machine_name(machine_id: &str) -> String {
+pub(crate) fn remote_machine_name(machine_id: &str) -> String {
     let settings = shared_settings::shared_sidebar_settings_snapshot();
     settings
         .object()
@@ -281,6 +281,12 @@ impl GhostexGpuiApp {
                 "states": states,
                 "thisComputer": this_computer,
                 "messages": self.remote_machine_status_messages,
+                // The connected computers with Remote screen on: their dialog shows Open screen.
+                "remoteScreen": self
+                    .remote_screen_open_machines()
+                    .into_iter()
+                    .map(|(machine_id, _)| machine_id)
+                    .collect::<Vec<_>>(),
             }),
             cx,
         );

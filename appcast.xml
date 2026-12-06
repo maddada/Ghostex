@@ -8,6 +8,99 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/maddada/Ghostex/releases</link>
         <description>Sparkle appcast for Ghostex macOS releases.</description>
         <item>
+            <title>12.11.0</title>
+            <pubDate>Sun, 06 Dec 2026 06:46:44 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.11.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>121100</sparkle:version>
+            <sparkle:shortVersionString>12.11.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Ghostex 12.11.0
+
+## 12.11.0 - 2026-12-06
+
+**Ghostex 12.11.0 is out.** A faster first run that ends in a live chat, coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.
+
+### 🚀 Getting started
+
+- **A faster first run that ends in a live chat:** setup goes straight from Agents to Preferences to Start chatting, which opens a chat with your default agent and three starter tasks to pick from. The intro video and chat import are still in the sidebar card, the menu and Tips > Setup.
+- **Continue without an agent that won't connect:** when an agent fails to connect during setup, you can try again or go on without it and connect it later in Settings > Agents.
+- **Your phone, when it helps:** the sidebar shows one card at a time: update the Ghostex app on your phone when it is too old, follow an agent on your phone after one waited for you while you were away, or a slim Connect a Phone entry you can hide.
+- **New chats start on an agent you have:** with no agent picked yet, a new chat starts on your default agent, or the first one installed, instead of Codex, so a first chat no longer fails on a computer without Codex.
+
+### 🧭 Coordinators
+
+- **A clearer Work panel:** waiting items show plain pills (Overdue 1d, Due today, Every 7d, Phone update), finished items say where they landed ("In your app after the next rebuild", "On the phone"), and a bar at the top counts what finished since you looked, with Mark seen. An item you asked for before says so, and opening it shows your own words with a checklist per ask. A big item can hold smaller ones and shows "2 of 3 items done".
+- **Answers as Live pages:** a new switch in Settings > Coordinators > Playbook (off by default) reminds a coordinator to put a long answer or table on a Live page instead of in the chat.
+- **Coordinators keep track of every ask:** each thing you ask a coordinator is kept until it becomes work or is set aside with a reason, so nothing you ask gets lost. Finished items older than two weeks move to a searchable archive instead of being deleted, and work can move to another coordinator.
+- **Work is marked done only once it has landed:** a finished item says where it went (on main, in your app, in a release, on the phone), and a coordinator can't finish one while its thread is still working or its pull request is still open.
+- **See which Live pages are still coming:** the coordinator's Inbox has a Being built row beside Snoozed and Recent that lists every page you asked for that isn't ready yet, in your own words, with who is making it, when you asked and how far along it is (Stopped ones have Restart and Drop). A page leaves the list when it is shown. On the computer, the web and the phone.
+- **Waits you can trust:** a coordinator waits on something real: a question, another item, the next release, phone update or rebuild, or a date. A question left unanswered for a day moves to Needs you, due dates come up on the day, weekly chores come back on their own, and dropped items stay dropped.
+- **Live pages always reach Needs you:** a page a coordinator shows lands in Needs you even when it forgets to mention it, and two pages can't use the same question number.
+- **Coordinators hear about loose ends on their own:** Ghostex tells a coordinator about work that needs attention as soon as it changes, gives it a short summary of open work after a /clear or a compaction, and finished threads no longer hide under Later.
+- **Shorter built-in rules for coordinator threads:** threads start with trimmed reporting and handover rules while keeping every rule.
+- **Every enabled OpenCode model shows in Settings > Coordinators:** thread models and the coordinator setup list now include every model you enabled in OpenCode, including ones named Flash and older generations next to newer ones ([#1268](https://github.com/maddada/Ghostex/issues/1268)).
+
+### 🔗 Links and changes
+
+- **Act on a chat's pull request from its link row, and compare Changes with any branch or one commit:** a PR link row now has Fix (puts a task for the failing checks in the chat box), Resolve (the files that conflict with the base), Merge (Ready on a draft) and a menu with Watch this PR and Close PR; a watched PR tells the chat's agent when its checks, reviews or conflicts change. Changes can now show a branch against any branch you pick, or what a single commit changed. On the computer and the phone.
+
+### 💬 Chat
+
+- **/clear waits for your next message, with undo:** in a Claude Code or Codex chat, /clear now puts "Your next message starts a fresh session." on top of the chat box with Keep this session, and your next message clears and sends. A sent /clear shows as a "New session" divider.
+- **See a new worktree's setup as it runs:** a new chat moving into a worktree shows its steps (create the worktree, the project's setup command, start the agent), with the setup command's last lines behind a chevron; afterwards a "Worktree ready from main in 27 s" line stays at the top of the chat and shows the steps again when clicked.
+- **Show a line of your own in a Claude chat's status line:** turn on Run a status line command in Settings > Agents > Claude Code > Chat (with Experience > Advanced and the Chat Status Line extension on), type the command and press Save, then pin Status command in Customize session details. It runs beside Claude's own status, at most every 5 seconds per chat, and only you can turn it on. Thanks to @roypadina ([#1047](https://github.com/maddada/Ghostex/issues/1047)).
+- **Return sends from a hardware keyboard on the phone:** with a keyboard attached to your phone or tablet, the chat box follows the same Settings > Chat > Send with as the computer: Return sends and Shift+Return adds a new line, or Cmd+Return (Ctrl+Return on Android) sends and Return adds a new line. It comes with the next phone app build.
+
+### 📌 Sidebar
+
+- **Autopilot gets its own button on the rail, and computers get short names:** Autopilot's chats leave the Ghostex AI section for a new Autopilot button on the rail (shown while any computer has one, with a dot when one needs you), on the computer and the phone. Ghostex AI and Autopilot rows show a short name for each computer, which you can set in Settings > Remote, with the full name on hover.
+- **A warning when your computer is slowing the agents down:** a chip in the sidebar's top row says "Memory low" or "Disk almost full" (under 20 GB free), with the reason on hover; clicking it opens Resources, and it goes away by itself once there is room again.
+
+### 🌐 Browser
+
+- **Rename, give an icon to and delete Browser profiles:** the Browser toolbar's Profile menu has a new Modify... row that opens Settings > Browser Profiles, next to Settings > Browser. There you can rename a profile, pick an icon for it (shown on the Profile button and on its pages' tabs), or delete one you no longer need: Ghostex asks first, names the projects and links still using it, moves their pages to the Default profile and removes the profile's cookies, sign-ins and history. Thanks to @AntonEriksson978 ([#1261](https://github.com/maddada/Ghostex/issues/1261)).
+
+### 🔒 Security
+
+- **Approval cards work from the keyboard:** Tab and Shift+Tab move between Deny and Approve with a visible ring, Enter or Space on Deny denies, and Cmd+Enter (Ctrl+Enter on Windows and Linux) approves, shown as a small "⌘ ↩ to approve" key cap at the left of the buttons; plain Enter or Space never approves.
+- **Your phones hear about a device or computer waiting to pair or link:** when a phone or computer asks to pair with a computer, or another computer asks to link its agents with it, that computer's paired phones get a notification ("A device asks to pair with <computer>" or "A computer asks to link with <computer>"); tapping it opens that computer's Approvals, where you compare the words and approve.
+- **One approval links two of your computers both ways:** with `ghostex computers add`, when the Ghostex app you approve the first ask in also owns the computer you ran it on, the same Approve links back too; when that computer requires Touch ID or your password to approve, Ghostex asks for it first.
+
+### 🐧 Linux
+
+- **Ghostex no longer crashes on Linux when no X11 display answers:** starting Ghostex with an unreachable `DISPLAY` (such as a stale `:0` after XWayland stopped) now prints a clear message and exits cleanly instead of crashing on startup ([#1246](https://github.com/maddada/Ghostex/issues/1246), [#1262](https://github.com/maddada/Ghostex/issues/1262)).
+- **Clients no longer hold port 58744 by connecting to themselves:** while Ghostex's background service is stopped, clients retrying the local port on Linux could be given port 58744 as their own and connect to themselves, blocking the service from starting until a reboot. Every Ghostex client now notices and resets such a connection before retrying, and the background service explains that case plainly if another program holds the port that way ([#1243](https://github.com/maddada/Ghostex/issues/1243)).
+
+### 📊 Usage and accounts
+
+- **Usage's chart fills its column:** in Cost and Tokens the chart now reaches down to the last agent beside it instead of leaving an empty area under it, and "Reading 2 computers…" moved to the top bar after the dates, where hovering it shows each computer's progress without moving anything else.
+
+### 🩹 Fixes and polish
+
+- **The Windows installer updates an existing install again, and keeps your data:** running Ghostex Setup from the website over Ghostex you already had could stop with "The bundled installer exited with code 1" when another program had a file open in Ghostex's folder, and when it worked it deleted the data Ghostex keeps in that folder, such as browser history and installed extensions. Now it updates the app in place and keeps that data, and if something still blocks it the message says what to close and where the log is.
+- **Menus ask "Are you sure?" right in the row:** in the computer's right-click and ⋯ menus, a row that closes, deletes or removes something (a session's Close, Close Below, Close Inactive, Close Project, a group's Close, Close All, Delete in the Files list and on a Kanban card, Close Other Tabs, Delete in Quick Access, a department's Remove Department, and Restart, Quit and Quit & BG Service in the sidebar's menu, and more) now changes to "Are you sure?" in the same spot on the first click, with the menu still open, and acts on the second click. Two quick clicks in a row don't count, and the row goes back after a few seconds. This replaces the Close group and Remove Department dialogs; once a department is removed, a message says its GBots stay, in no department. Quick Access's Session: Close, Restart Ghostex, Quit Ghostex and Quit Ghostex & BG Service ask the same way (the row goes back when you move to another row or type), and so does the Remove Department button in GBot Settings.
+- **Connecting a computer to a Windows PC running Ghostex in WSL finishes again:** after you approved the code on the PC, the Mac or iPad could wait on "Waiting for you to approve" forever, because WSL's network dropped Easy Connect's larger packets. Easy Connect now uses its relay on such a network, and if the other computer stops answering after approval the dialog says so and offers Use SSH details instead of waiting ([#1271](https://github.com/maddada/Ghostex/issues/1271)).
+- **Use SSH details straight from a failed connect:** when connecting a computer was approved but couldn't finish ("Can't reach" or "Lost touch"), the message now has a Use SSH details button that opens the SSH details form directly. On the computer and the phone.
+- **Pick how long a secret is kept:** the private secret card now has a Keep menu. Secrets you give an agent are kept with no expiry by default, or for 1 week or 1 month if you pick it, instead of being deleted after 24 hours.
+- **Live pages keep the reading column:** a Live page an agent wrote without Ghostex's page layout no longer stretches across the whole window; it gets the same centred column, including pages already sent and on older phone apps.
+- **Icon and project dropdowns in Settings open downward, on your current choice:** the Icon list of a Browser profile or an action, and the Projects page's project list, now open below the field whenever they fit there, scrolled to the current icon or project with it highlighted.
+- **Rail tooltips read on one line again with the sidebar collapsed beside a web page:** they showed one letter a line; now they open beside the icon over the page.
+- **Queued messages show their pictures:** a queued message's row above the chat box says "Image #1" for a pasted picture instead of its whole file path, and opening the message shows each picture as a thumbnail you can click to see full size, on the computer and the phone.
+- **No project no longer ends with a New Chat row:** the sidebar's No project list shows only its chats, on the computer and the phone. Start a chat there from its header's New Chat, the New session button or the sidebar menu.
+- **Slimmer cards in the chat:** the one-line cards (edited files, tool call groups, messages to other agents, the "Worked for" fold and the like) are as compact as the tool calls inside them, with no background; an opened card's contents sit indented under a thin line. The phone matches.
+- **Grok Build updates again when it is signed out:** Updates no longer fails with `unknown channel "unified"` for a Grok Build already on the unified build; it runs `grok update` there, and only switches an older build to the unified channel.
+- **A put-aside Live page shows only in its own chat:** a page you put aside left its pill above the chat box of a chat in another project too; now its pill shows only in the chat the page came from.
+- **Text for a chat no longer lands in another project's chat:** a chat's starting text, or Files view notes sent to an agent, could end up in a chat of another project if you switched projects at that moment; now it only goes to its own chat.
+- **Reference in chat reaches a side chat:** using Reference in chat on a Live page opened from a chat in the side panel now puts the reference in that side chat's box, instead of leaving it waiting for the same chat to open in a tab.
+- **Live page answers send without the wait:** Ghostex saves your answers right away and keeps trying in the background. If the answers still cannot reach the chat, Ghostex tells you why and lets you send the saved answers again.
+- **Autopilot no longer blocks a connector message for its wording:** a Discord, Slack, email, issue or doc message that mentions "login", "billing", "checkout", "discord" or "slack", or quotes a command like `git push origin main` or `gh pr merge`, is no longer declined as a sign-in, payment, push, merge or public post. Actual sign-ins, payments, pushes, merges and releases still follow your hard limits, and posting through Discord, Slack, email or X still follows your Post publicly switch.
+
+If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
+]]></description>
+            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v12.11.0/ghostex-12.11.0-arm64.dmg" length="74474740" type="application/octet-stream" sparkle:edSignature="XLVt3FOdDz8xCpG5RL5ZrzZGOsAbwYa3IWOUIBbnt2bx8ix5r04zqn5xTJ2SOpKhUCBnFPbzMPvQFK71tqsFCw=="/>
+        </item>
+        <item>
             <title>12.10.1</title>
             <pubDate>Sat, 05 Dec 2026 15:50:54 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.10.1</sparkle:fullReleaseNotesLink>
@@ -378,81 +471,6 @@ If anything goes wrong after updating, you can go back to the version you have n
 If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
 ]]></description>
             <enclosure url="https://github.com/maddada/Ghostex/releases/download/v12.7.0/ghostex-12.7.0-arm64.dmg" length="74110448" type="application/octet-stream" sparkle:edSignature="aS8qHjeFv8r0RndD9i1EpmLpsul8bbcMKCg6ISqpWDEiqzIK1jhLsJW+CU9XHr0Eb9EuNo/LLPa5hqVNcvKLBg=="/>
-        </item>
-        <item>
-            <title>12.6.0</title>
-            <pubDate>Sun, 29 Nov 2026 07:16:59 +0000</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.6.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>120600</sparkle:version>
-            <sparkle:shortVersionString>12.6.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Ghostex 12.6.0
-
-## 12.6.0 - 2026-11-29
-
-**Ghostex 12.6.0 is out.** Chats pick up again when a usage limit resets, busy coordinators stop getting woken for nothing, voice answers only the approval it read out, Antigravity, Cursor and Hermes chats show their sub-agents, Send gets one popup, and the themes are reworked with four new light ones.
-
-### 💬 Chat
-
-- **Send has one popup with Send, Queue, Interrupt & Send and Compact & Send.** Point at Send with words in the box and it opens after a moment; right-click keeps it open until you pick. A row that can't run right now is dimmed.
-- **Tab to queue can be turned off** in Settings > Chat. Off, Tab never queues a message; the Queue row in the Send popup then says Hold.
-- **A message's right-click menu shows only what fits:** the selection rows (Copy, Reply, Add to Chat, Save as Boost) when text is selected, and the message's own rows when nothing is. On the phone the long-press menu does the same.
-- **Antigravity, Cursor and Hermes chats show their sub-agents** with the Subagents pill, and a sub-agent's chip on its tool row opens its own chat. OpenCode and Grok chips now open the right sub-agent too.
-- **A chat opened in the middle of a turn shows the text being written right now,** not the whole turn run together as one paragraph, and a tool's screenshot stays in its tool row (#791).
-- **Recommended choices start picked** in chat forms and Live pages, so Send with no change sends the recommendations.
-- **Ask Ghostex AI's chat is now called Ghostex AI** on the computer and the phone. Chats you renamed keep their names.
-
-### 🧭 Coordinators and Autopilot
-
-- **Chats with no saved account pick up again when a usage limit resets** under Autopilot. Ghostex reads the reset time from the agent's own limit message, and a "Do nothing" policy always wins (#812).
-- **Busy coordinators are no longer woken by thread turns with nothing new.** Those turns wait and arrive with the thread's next real result; a coordinator over its compaction limit compacts when idle, and thread reports that arrive meanwhile are delivered when it is done. Needs you, questions and Blocked still get through right away (#809, #810).
-- **The "Sign in to another account" usage warning stops repeating.** It comes once per step (70%, 85%, 95%) and updates in place (#794).
-- **A worktree thread gets its brief** in projects with several repos or submodules; before, it could start without its task.
-- **Every Needs you and Blocked item comes with a ping you can answer,** and choices go on the card.
-
-### 🔒 Security
-
-- **Voice answers only the approval it read out to you.** A late or repeated Allow or Deny can no longer land on the next approval, dialog or question card; it needs your reply after the read-out and works once (#806).
-- **Agents can no longer change your settings through settings sync,** on this computer or through a paired one. A refused attempt is written to the security log.
-- **Codex's network allowlist asks always reach you,** even at Full access and under Autopilot.
-- **Antigravity's Allow always warning now shows on the approval card,** so you see what always allowing would let the agent do.
-- **A Codex approval that Codex already dropped disappears,** so a later Allow can't answer the wrong request.
-
-### 🤖 Native chats
-
-- **Claude:** thinking rows show their text again, a resumed chat waits for its MCP servers, a slow start gets three minutes instead of failing, the context meter uses the chat's own model, and moving off Ultracode turns it off.
-- **Codex:** an archived Codex chat opens again, every model shows in the model picker, a turn Codex keeps retrying ends after 10 minutes instead of working forever, and long chats resume faster.
-- **Antigravity:** a project's `.gemini/skills` show in the skill menu, its question forms read like its own questions, pictures it can't take go as file paths, and a signed-out chat shows the sign-in notice. Settings > Agents warns with a yellow dot when an Antigravity command uses `--agent`, which costs about 4x the usual quota.
-
-### 🎨 Themes
-
-- **The 20 preset themes are gone, and four light themes join:** Morning Tide, Sage Hill, Lilac Hour and Rice Paper. Polar Night and Red Earth are reworked, and Glasshouse becomes Conservatory Dusk.
-- **Art changes are instant:** changing blur, style or colour keeps the artwork on screen and swaps in the new one, and a blurred Picture uses a quarter of the memory.
-
-### 📱 On the phone
-
-- **The phone's call screen is redesigned** like the computer's voice panel.
-- **Ghostex-made dialogs replace the system alerts** on Android and iOS.
-- **The chat box is full width and square,** with Expand in More actions and info icons on Dictate, and Dictate types where the caret is.
-- **A busy computer reads as busy** instead of telling you to check Ghostex there.
-
-### 🩹 Fixes and polish
-
-- **No more "database is locked" with many Native chats running,** and opening a chat on a busy computer says it was busy and to try again.
-- **Ghostex no longer jumps in front of the app you're using** when an agent answers; its popups wait until you come back (#792).
-- **Windows: Native Codex chats start with Connectors on,** and follow the Codex binary set in xswap (#825).
-- **The phone shows the real WSL error** when `wsl.exe` fails on a Windows computer (#720).
-- **GBot Settings and the theme editor are no longer see-through** over an art theme.
-- **Delayed Send and Close After Done are now Staff picks,** off unless you turn them on.
-- **No project's Files shows your drawings** from `~/.ghostex/drawings`.
-- **`ghostex browser open` says when the browser isn't installed** instead of opening the system browser, and a Native Codex chat in No project starts again.
-- **The browser build's title bar is readable on light themes.**
-- **The one-time Meet the rail pop-up is gone.**
-
-If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
-]]></description>
-            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v12.6.0/ghostex-12.6.0-arm64.dmg" length="72327187" type="application/octet-stream" sparkle:edSignature="uMxQz/ccpZMSCo8eM605jKk13VRtQZfcBQ1SPusdtuS3LyMiRHIqqEuOOoJpC52OVWfN9pOmZJYhfa7S58ZdDw=="/>
         </item>
         <item>
             <title>12.4.0</title>
@@ -897,6 +915,6 @@ If anything goes wrong after updating, you can go back to the version you have n
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: aoq0ZIADc/8KvWCBdj3d0X8ZXOvHphlHhLgQz0MuL+3q2nosaiSqMboCKrRClURoYPiqFPsambDWx/UYFmvpAQ==
-length: 97503
+edSignature: 5cjM+tNpkHihzublVWGDWY1vsINpGB4uKujWFbkHjzQ8DBtS5u2dH39UddnlCVOLhUcv4mbtNHloYOU4L194AQ==
+length: 106855
 -->

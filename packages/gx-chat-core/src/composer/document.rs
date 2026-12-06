@@ -186,6 +186,12 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     );
     into.compact_hint = crate::composer::compact_hint::compact_hint(state, context);
     into.compact_before_send = crate::composer::compact_prompt::compact_before_send(state, context);
+    into.clear_armed = composer
+        .clear_armed
+        .then(|| crate::document::ClearArmedLine {
+            text: crate::composer::clear_arm::ARMED_TEXT.to_string(),
+            keep_label: crate::composer::clear_arm::KEEP_LABEL.to_string(),
+        });
     into.interaction = Interaction {
         queue_long_press_ms: QUEUE_LONG_PRESS_MS,
         stop_button_cooldown_ms: STOP_BUTTON_COOLDOWN_MS,

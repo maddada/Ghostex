@@ -26,6 +26,7 @@ mod claude_cloud;
 pub mod cloud_boxes;
 pub mod computer_icons;
 pub mod computer_short_names;
+pub mod confirm_in_place;
 mod connection;
 mod core;
 pub mod custom_links;
@@ -143,8 +144,8 @@ pub use crate::quick_access::{
     quick_access_store_groups, FixedClock, HotkeyPlatform, HotkeyPlatformWire, QuickAccessClock,
     QuickAccessCollection, QuickAccessContext, QuickAccessController, QuickAccessData,
     QuickAccessEffect, QuickAccessExtension, QuickAccessHiddenItems, QuickAccessOpenTarget,
-    QuickAccessRecoveredDraft, QuickAccessRunState, QuickAccessSession, QuickAccessStorage,
-    QuickAccessStoreGroup, QuickAccessTab, QuickAccessUpdate,
+    QuickAccessRecoveredDraft, QuickAccessRemoteScreen, QuickAccessRunState, QuickAccessSession,
+    QuickAccessStorage, QuickAccessStoreGroup, QuickAccessTab, QuickAccessUpdate,
 };
 pub use crate::renderer_commands::*;
 pub use crate::selectors::{

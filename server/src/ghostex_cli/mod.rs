@@ -75,6 +75,7 @@ pub mod resources;
 pub mod rpc;
 mod run_in_terminal;
 pub mod saved_prompts;
+mod screen;
 mod secret;
 mod security;
 pub mod selector;
@@ -105,7 +106,8 @@ mod visual;
 mod visual_choice_mix;
 mod visual_export;
 mod visual_guide;
-mod visual_page_check;
+mod visual_page_build;
+pub(crate) mod visual_page_check;
 mod visual_page_fill;
 mod visual_page_media;
 mod voice;
@@ -419,6 +421,7 @@ fn is_known_command(name: &str) -> bool {
         "hold-session-chat-grid",
         "client-hello",
         "client-view",
+        "client-error",
         "wake",
         "focus",
         "floating-editor",
@@ -606,6 +609,7 @@ fn is_known_command(name: &str) -> bool {
         "page",
         "visual",
         "install-help-skill",
+        "screen",
         "settings",
         "toggle-sidebar",
         "assert-card",
@@ -898,6 +902,8 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "client-hello" => run_bridge_action("recordClientEvent", Parser::ClientHello, plain, args),
         // CDXC:Telemetry 2026-10-27: the phone's screen-opened ping, the hello's sibling.
         "client-view" => run_bridge_action("recordClientEvent", Parser::ClientView, plain, args),
+        // CDXC:Telemetry 2026-12-06: the phone's connection-failure ping, the view ping's sibling.
+        "client-error" => run_bridge_action("recordClientEvent", Parser::ClientError, plain, args),
         "sleep-session" => run_bridge_action(
             "sleepSession",
             Parser::SessionBoolean("sleeping"),
@@ -1257,6 +1263,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "agent-sync" => agent_sync::agent_sync_command(args),
         "install-help-skill" => skills::install_help_skill_command(args),
         "settings" => settings::settings_command(args),
+        "screen" => screen::screen_command(args),
         "theme" => theme_cli::run(args),
         "toggle-sidebar" => run_bridge_action("toggleSidebarCollapsed", Parser::None, plain, args),
         "assert-card" => {

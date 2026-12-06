@@ -102,17 +102,17 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
             "folder-open",
             MenuCommand::command(message::ungroup_group(group_id)),
         ));
-        menu.push(MenuItem {
-            label: Some("Close".to_string()),
-            icon: Some("x".to_string()),
-            danger: true,
-            command: Some(if input.sessions.len() > 1 {
-                MenuCommand::confirm_close_group(group_id)
-            } else {
-                MenuCommand::command(message::close_group(group_id))
-            }),
-            ..MenuItem::default()
-        });
+        // Asks "Are you sure?" in its own place (crate::confirm_in_place), which replaced the
+        // Close group? dialog a group of several sessions asked.
+        menu.push(
+            MenuItem::row(
+                "Close",
+                "x",
+                MenuCommand::command(message::close_group(group_id)),
+            )
+            .with_danger()
+            .with_confirm(),
+        );
         return menu;
     };
 

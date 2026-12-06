@@ -519,8 +519,9 @@ pub fn page_opened(state: &ChatState, id: &str) -> bool {
 
 /// Opening a page that waits only to be looked at marks it opened (`pageOpened`, kept by gxserver
 /// for every client): the dock, the Work panel, a Q-tag link, a chat link to it or its card, on the
-/// desktop or the phone. It keeps its dock row and card until the reader dismisses it or marks it
-/// seen (the page's own Mark as read, the dock's Mark all read), but leaves every unseen count.
+/// desktop or the phone. Its dock row moves to Recent and its Work panel card stays until the
+/// reader dismisses it or marks it seen (the page's own Mark as read, the dock's Mark all read); it
+/// leaves every unseen count.
 /// Nothing reaches the agent, and a call that fails is dropped without a word: the reader only
 /// opened a page. `target` is the page's id or any address that names it.
 ///
@@ -529,7 +530,9 @@ pub fn page_opened(state: &ChatState, id: &str) -> bool {
 /// "(not seen)" here but i actually opened and went thro this, just want to keep it here. we
 /// shouldn't show "(not seen)" like this". Only the page's own Mark as read (at its very end)
 /// counted, so a page read but not pressed at its end kept counting as not seen on the bell and
-/// badges. Opening it now counts as seen for the counts, and the row stays where he kept it.
+/// badges. Opening it now counts as seen for the counts. Since 2026-12-06 its row moves to the
+/// Inbox's Recent instead of staying (extras/inbox_statuses.rs, the user's Q647), which supersedes
+/// "the row stays where he kept it".
 pub fn seen_on_open(state: &mut ChatState, target: &str) -> Vec<Effect> {
     let target = target.trim();
     if target.is_empty() {

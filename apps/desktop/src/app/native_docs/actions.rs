@@ -178,15 +178,7 @@ impl GhostexGpuiApp {
             "newFolder" => self.native_docs_create_folder(&text("directory"), cx),
             "duplicate" => self.native_docs_duplicate(&path, cx),
             "rename" => self.native_docs_open_rename(&path, window, cx),
-            // The first Delete re-opens the menu with "Confirm delete" in its place.
-            "delete" => {
-                if let Some((menu_path, kind, position)) = self.native_docs.entry_menu.clone()
-                    && menu_path == path
-                {
-                    self.native_docs.delete_armed = Some(path.clone());
-                    self.show_native_docs_entry_menu(&path, kind, position, window, cx);
-                }
-            }
+            // Delete asks "Are you sure?" in its own row first (`confirm_in_place`).
             "confirmDelete" => self.native_docs_delete(&path, cx),
             "close" => self.native_docs_request_close(&path, window, cx),
             "closeAll" => self.native_docs_request_close_all(window, cx),
@@ -199,6 +191,7 @@ impl GhostexGpuiApp {
                 self.native_docs_open_with_app(&path, text("app").into(), cx);
             }
             "refresh" => self.native_docs_refresh(cx),
+            "pageTheme" => self.native_docs_set_page_theme(&text("theme"), cx),
             "annotate" => self.native_docs_annotate_menu_action(
                 command["command"].as_str().unwrap_or_default(),
                 &command["value"],
@@ -377,20 +370,7 @@ impl GhostexGpuiApp {
     ) {
         // The row menu, as the former React Docs page drew it: while a
         // file operation runs every row but Copy Relative Path is disabled and the running one
-        // reads "…ing"; Delete takes a second click ("Confirm delete"), with no dialog.
-        // CDXC:ContextMenus 2026-10-15 WHY: `position` is in the coordinates of the window that
-        // drew the row, which is the files drawer's child window when the list floats. The menu is
-        // hosted over the main window and "Delete" re-shows it from there, where no origin is
-        // added, so the remembered spot is kept in main-window coordinates; otherwise the armed
-        // "Confirm delete" menu jumped to the left edge of the app.
-        let main_position = self
-            .native_docs_child_window_origin(window)
-            .map_or(position, |origin| origin + position);
-        self.native_docs.entry_menu = Some((path.to_string(), kind, main_position));
-        let armed = self.native_docs.delete_armed.as_deref() == Some(path);
-        if !armed {
-            self.native_docs.delete_armed = None;
-        }
+        // reads "…ing"; Delete asks "Are you sure?" in its own row, with no dialog.
         let busy = self.native_docs.file_operation.is_some();
         let running = |action: &str| {
             self.native_docs
@@ -505,21 +485,18 @@ impl GhostexGpuiApp {
             menu = menu.menu_with_icon("Rename", "titlebar/edit.svg", busy, command("rename"));
         }
         if path != EXTRA_ROOT_MOUNT_PATH {
-            menu = menu.menu_with_icon(
-                if running("delete") {
-                    "Deleting"
-                } else if armed {
-                    "Confirm delete"
-                } else {
-                    "Delete"
-                },
-                "titlebar/trash.svg",
-                busy,
-                command(if armed { "confirmDelete" } else { "delete" }),
-            );
-            if armed && !running("delete") {
-                menu = menu.destructive();
-            }
+            menu = menu
+                .menu_with_icon(
+                    if running("delete") {
+                        "Deleting"
+                    } else {
+                        "Delete"
+                    },
+                    "titlebar/trash.svg",
+                    busy,
+                    command("confirmDelete"),
+                )
+                .confirm_in_place();
         }
         let trigger = Bounds::new(position, gpui::size(px(1.0), px(1.0)));
         self.native_docs_show_menu(menu, trigger, false, window, cx);
@@ -616,9 +593,8 @@ impl GhostexGpuiApp {
         });
     }
 
-    /// Deletes a file or folder (the menu's second Delete click).
+    /// Deletes a file or folder (the menu's confirmed Delete).
     fn native_docs_delete(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.native_docs.delete_armed = None;
         let folder_prefix = format!("{path}/");
         if self
             .native_docs

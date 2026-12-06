@@ -562,14 +562,12 @@ pub(crate) struct NativeDocsState {
     pub(crate) page_drafts_sending: std::collections::HashSet<String>,
     /// Reads what the page browser's page has not saved yet (page_kept_draft.rs).
     pub(crate) page_draft_watch: Option<gpui::Task<()>>,
+    /// The browser that shows pages, for the header ⋯ menu's Dark and Light (page_theme_menu.rs).
+    pub(crate) page_surface: Option<gpui::WeakEntity<crate::app::element::CefSurface>>,
     /// Open File was asked for before Files drew; its next draw shows the search box.
     pub(crate) open_file_prompt: bool,
     /// The Rename item dialog, while open.
     pub(crate) rename_dialog: Option<super::rename_dialog::DocsRenameDialog>,
-    /// The row menu last shown (item, kind, where), so Delete can re-open it armed.
-    pub(crate) entry_menu: Option<(String, DocsEntryKind, gpui::Point<gpui::Pixels>)>,
-    /// The item whose Delete was clicked once; the next click deletes it.
-    pub(crate) delete_armed: Option<String>,
     /// The file operation running (action, item), which the menus show and wait for.
     pub(crate) file_operation: Option<(String, String)>,
     /// Folders whose listing is on its way, and the ones that failed with why.

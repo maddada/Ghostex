@@ -189,6 +189,7 @@ impl Computer {
             logger: &self.state.logger,
             append_key: &append,
             remove_key: &remove,
+            finish_in_background: None,
         };
         pairing_status(&context, parse_signed_ask(&phone.ask(pending_id)).unwrap()).expect("status")
     }
@@ -280,6 +281,7 @@ fn another_device_cannot_finish_an_auto_approved_pairing() {
         logger: &computer.state.logger,
         append_key: &|_, _, _| panic!("no key line for a stranger"),
         remove_key: &|_| Ok(false),
+        finish_in_background: None,
     };
     let ask = parse_signed_ask(&stranger.ask(&started.started.pending_id)).unwrap();
     assert!(pairing_status(&context, ask).is_err());

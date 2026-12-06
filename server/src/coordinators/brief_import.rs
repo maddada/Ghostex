@@ -127,6 +127,7 @@ fn import_brief(db: &Connection, key: &SessionKey, brief: &Value) -> Result<usiz
                             on,
                             until: String::new(),
                             since: at.clone(),
+                            every: String::new(),
                         }]
                     })
                     .unwrap_or_default(),

@@ -450,6 +450,38 @@ impl GhostexGpuiApp {
                             )),
                         )
                     })
+                    // The page's Dark and Light, which the page no longer draws itself here
+                    // (CDXC:SessionChat 2026-12-06 DECISION in server/src/visual_pages/kit.rs).
+                    .when(published_page || page_file, |this| {
+                        this.child(
+                            header_tile(
+                                "native-docs-page-more",
+                                header_icon("titlebar/dots.svg", false, p),
+                                false,
+                                false,
+                                p,
+                            )
+                            .child(
+                                gpui::canvas(
+                                    |bounds, _, _| {
+                                        super::page_theme_menu::PAGE_MORE_MENU_ANCHOR
+                                            .with(|cell| cell.set(bounds))
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                            .tooltip(|window, cx| {
+                                titlebar_tooltip(ghostex_i18n::tr("More"), window, cx)
+                            })
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.native_docs_show_page_theme_menu(window, cx);
+                                },
+                            )),
+                        )
+                    })
                     // CDXC:SessionChat 2026-10-24 WHY: a page an agent published (Settings > Chat > Open Ghostex pages in: Files) has no file, so its header offers what the floating page window's does: open it in the browser, and close it.
                     .when(published_page, |this| {
                         let close_path = path.clone();

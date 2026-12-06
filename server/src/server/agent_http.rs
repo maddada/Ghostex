@@ -69,6 +69,26 @@ pub(crate) fn dispatch_agent_http_blocking(
             );
         }
     };
+    // A coordinator or thread Stop hook can block a turn before it finishes (e.g., long reply with
+    // no Live page, coordinators/stop_guard.rs). Short-circuit before activity transition so the
+    // session stays working and raises no premature notification or thread report.
+    if endpoint_path == "/api/ingestAgentHookEvent" {
+        if let Some(reason) = crate::coordinators::hook_stop_block(state, &db, &params) {
+            return routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(
+                    request_id,
+                    json!({
+                        "changed": false,
+                        "enteredAttention": false,
+                        "reason": "stop-blocked-by-guard",
+                        crate::coordinators::STOP_BLOCK_RESULT_KEY: reason,
+                    }),
+                ),
+            );
+        }
+    }
     // A coordinator's own question tool call becomes a Needs you ping, refused through the hook
     // with where it went, before any card is stored (coordinators/question_ping.rs).
     let question_ping = (endpoint_path == "/api/ingestAgentHookEvent")

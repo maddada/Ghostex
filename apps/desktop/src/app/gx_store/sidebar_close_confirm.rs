@@ -51,9 +51,11 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:ContextMenus 2026-11-18 DECISION:
     /// User, of the sidebar's Close Group question drawn as a macOS alert: "it should use a ghostex
-    /// one instead that looks like the other dialogs we have". The sidebar's confirmations (Close
-    /// Group, Remove GBot, Remove Department, Destroy Box) ask through the dialog a busy close
-    /// already uses, not `window.prompt`.
+    /// one instead that looks like the other dialogs we have". The sidebar's confirmations (Remove
+    /// GBot, Destroy Box) ask through the dialog a busy close already uses, not `window.prompt`.
+    /// Close Group and Remove Department ask "Are you sure?" in their menu row instead since
+    /// 2026-12-06 (CDXC:ContextMenus 2026-12-06 in gx-core confirm_in_place.rs, CDXC:GBots
+    /// 2026-12-06 in native_sidebar/gbots_departments.rs).
     pub(crate) fn gx_store_confirm_in_app(
         &mut self,
         confirmation: CloseConfirmation,
@@ -137,6 +139,11 @@ impl GhostexGpuiApp {
         command: &Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        // A menu row that already asked "Are you sure?" in its place (gx-core
+        // confirm_in_place.rs) does not ask again.
+        if command[ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE] == true {
+            return false;
+        }
         let sessions = sidebar_close_targets(&self.gx_store.core, command);
         if sessions.is_empty() {
             return false;

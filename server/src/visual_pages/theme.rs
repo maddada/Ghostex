@@ -137,6 +137,8 @@ pub(super) const THEME_STYLE: &str = concat!(
     // captures use the same compact top padding so card previews show content instead of a blank top band.
     "html[data-gx-floating] gx-page,html[data-gx-floating] gx-questions{padding-top:20px}",
     "html[data-gx-thumbnail] gx-page,html[data-gx-thumbnail] gx-questions{padding-top:20px}",
+    "html[data-gx-floating]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:20px}",
+    "html[data-gx-thumbnail]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:20px}",
     // macOS pulls a page past its ends with a rubber band, and what that shows is the browser's
     // own solid colour, never the page's picture (CDXC:SessionChat 2026-11-05 DECISION below).
     "html[data-gx-floating]{overscroll-behavior:none}",
@@ -174,6 +176,7 @@ pub(super) const PAGE_BOOTSTRAP: &str = concat!(
     "try{var h=location.hash,m=/[#&]gx-theme=(light|dark)/.exec(h),c=/[#&]gx-controls=(left|right)/.exec(h),ci=/[#&]gx-controls-inset=(\\d+(?:\\.\\d+)?)/.exec(h);",
     "d.setAttribute(\"data-gx-theme\",m?m[1]:d.getAttribute(\"data-gx-theme\")||(matchMedia(\"(prefers-color-scheme: light)\").matches?\"light\":\"dark\"));",
     "if(/[#&]gx-floating=1/.test(h))d.setAttribute(\"data-gx-floating\",\"\");",
+    "if(/[?&]gx-theme-menu=1(&|$)/.test(location.search))d.setAttribute(\"data-gx-theme-menu\",\"\");",
     "if(c)d.setAttribute(\"data-gx-controls\",c[1]);",
     "if(ci)d.style.setProperty(\"--gx-controls-inset\",ci[1]+\"px\");",
     "if(/[#&]gx-/.test(h))history.replaceState(history.state,\"\",location.pathname+location.search);}catch(e){}",
@@ -181,7 +184,7 @@ pub(super) const PAGE_BOOTSTRAP: &str = concat!(
     "if(!l)return;var r=(l.getAttribute(\"href\")||\"\").trim();",
     "if(/^\\/visual\\/[0-9a-f]{32}$/.test(location.pathname)&&/^https?:$/.test(location.protocol)",
     "&&!/^([a-z][a-z0-9+.-]*:|[\\/\\\\#?])/i.test(r)&&/\\.html?$/i.test(r.split(/[?#]/)[0])){",
-    "e.preventDefault();var q=location.search.slice(1).split(\"&\").filter(function(s){return s===\"gx-page-script=1\"||s===\"gx-readonly=1\";}),cs=d.getAttribute(\"data-gx-controls\"),cv=parseFloat(d.style.getPropertyValue(\"--gx-controls-inset\"));",
+    "e.preventDefault();var q=location.search.slice(1).split(\"&\").filter(function(s){return s===\"gx-page-script=1\"||s===\"gx-readonly=1\"||s===\"gx-theme-menu=1\";}),cs=d.getAttribute(\"data-gx-controls\"),cv=parseFloat(d.style.getPropertyValue(\"--gx-controls-inset\"));",
     "q.unshift(\"href=\"+encodeURIComponent(r));",
     "location.href=location.pathname+\"/link?\"+q.join(\"&\")+\"#gx-theme=\"+(d.getAttribute(\"data-gx-theme\")||\"dark\")+(d.hasAttribute(\"data-gx-floating\")?\"&gx-floating=1\":\"\")+(cs===\"left\"||cs===\"right\"?\"&gx-controls=\"+cs:\"\")+(isFinite(cv)&&cv>=0?\"&gx-controls-inset=\"+cv:\"\");return;}",
     "try{u=new URL(r,document.baseURI);}catch(x){return;}",

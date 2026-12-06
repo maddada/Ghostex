@@ -200,6 +200,10 @@ pub fn usage() -> String {
             "Report which phone screen was opened (the screen's fixed name only) to the machine's usage analytics",
         ),
         format_help_command(
+            "client-error --client mobile --category mobile_connect_failed [--reason <timeout|unreachable|auth_failed|ssh_failed|relay_failed|unknown>] [--json]",
+            "Report why a phone could not reach this computer (a fixed reason only) to the machine's usage analytics",
+        ),
+        format_help_command(
             "saved-prompts <action> --payload-json json --json",
             "Read and update the daemon-owned Saved Prompts library",
         ),
@@ -259,7 +263,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "computers add <code> | remove <name> [--force] | access <name> on|off",
-            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer, so a computer with no owner yet can't approve one (add says so at once and points to Connect a Computer); remove ends it on both, and leaves a link that still waits for your approval alone unless --force; run it in your own terminal, not in a Ghostex session",
+            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer (one Approve links both ways when the app you approve in owns both), so a computer with no owner yet can't approve one (add says so at once and points to Connect a Computer); remove ends it on both, and leaves a link that still waits for your approval alone unless --force; run it in your own terminal, not in a Ghostex session",
         ),
         format_help_command(
             "autopilot [status|on|off|log [--last n]|project <id> on|off|session <project-id> <session-id> on|off|read-only-plan on|off] [--json]",
@@ -330,8 +334,8 @@ pub fn usage() -> String {
             "Get a report folder and the steps Send Bug / Feedback's agent follows to file an issue (read only, private things kept out, the draft shown to the user before feedback send posts it); posts nothing",
         ),
         format_help_command(
-            "show <file.html> [--computer name] [--title text] [--json] [--no-check]",
-            "Publish a Live page (once called a Ghostex page or gx page): a self-contained HTML page, and print the ```visual block that shows it as a card in the chat; the card opens it where the reader's Open Live pages in setting says (a floating window over the chat by default). Questions written as <gx-questions> (or the page's own ghostex.submit(answers)) send the reader's answers back to you as a message; the block then lists the questions' tags, so the chat counts the page as unanswered until they arrive. When Chrome is installed it then opens the page at 360 and 600px and at 900px with large text and says what overflows, overlaps or did not fit (--no-check skips that). Ghostex paints the page's backdrop and glass cards itself; for a page that looks good at a glance (a strong header, options side by side in .gx-options with Pick buttons, one question under them, about one screen) follow `ghostex visual guide pages` and the page `ghostex visual guide example` prints. --computer <name> takes the file (its full path) from that connected computer, with the images beside it, and publishes it here, in this chat, as a coordinator does with a page its thread on that computer wrote",
+            "show <file.html> [--computer name] [--title text] [--json] [--allow-broken --reason text]",
+            "Publish a Live page (once called a Ghostex page or gx page): repairs safe mechanical slips, then runs the full six-size check (360, 600, 900 and 1280px, plus 360 and 900px at 130% text) along with generic-title and question-placement guards BEFORE publishing, and refuses before printing the ```visual card while overflow, overlap, unpickable cards, repeated lists, generic titles or bunched questions remain (--no-check is refused; for a rare emergency pass --allow-broken --reason \"<why>\"). The same checks run locally for --computer <name> pages too. Once published, prints the ```visual block that shows the page as a card in chat; questions written as <gx-questions> (or ghostex.submit(answers)) send the reader's answers back as a message. Ghostex paints the page's backdrop and glass cards itself; follow `ghostex visual guide pages` and `ghostex visual guide example`",
         ),
         format_help_command(
             "page retire <page>... [--json]",
@@ -702,8 +706,8 @@ pub fn usage() -> String {
             "Link a session to a PR, Linear, GitHub or Jira issues, a Linear project or a GitHub Project; --auto goes back to what its branch says; --candidates lists what the Link to picker suggests",
         ),
         format_help_command(
-            "link add|remove|restore|pin|unpin|refresh|list [<url|#123|owner/repo#123|ABC-123>] [--session <session>] [--issue] [--json]",
-            "Add, remove, restore, pin, unpin or list the PRs, GitHub issues and Linear tickets a session is linked to; restore brings back a link you removed, pin keeps one at the top of every list and in the sidebar, refresh reads them now; without --session it is the session the command runs in, so an agent can report the PR or issue it opened",
+            "link add|remove|restore|pin|unpin|watch|unwatch|merge|ready|close|task fix|resolve|refresh|list [<url|#123|owner/repo#123|ABC-123>] [--session <session>] [--issue] [--json]",
+            "Add, remove, restore, pin, unpin or list the PRs, GitHub issues and Linear tickets a session is linked to; restore brings back a link you removed, pin keeps one at the top of every list and in the sidebar, watch makes a PR's changes message the agent, merge, ready and close act on a PR, task fix|resolve prints the Fix or Resolve task for a PR, refresh reads them now; without --session it is the session the command runs in, so an agent can report the PR or issue it opened",
         ),
         format_help_command(
             "tag-session <id> <tag|none>",

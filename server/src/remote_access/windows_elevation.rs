@@ -1,6 +1,7 @@
 //! Runs a PowerShell script elevated through one UAC prompt, for the remote
 //! access steps that need administrator rights on Windows (turning SSH on,
 //! adding a paired phone's key to the administrators keys file).
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use std::{
     fs,

@@ -72,15 +72,20 @@ pub(super) fn resolve_listed_sessions(
             .map(|session| vec![(*session).clone()])
             .unwrap_or_default());
     }
-    let exact_id_matches: Vec<Value> = scoped_sessions
+    let exact_id_matches: Vec<&Value> = scoped_sessions
         .iter()
+        .copied()
         .filter(|session| {
             session.get("sessionId").and_then(Value::as_str) == Some(normalized_selector)
         })
-        .map(|session| (*session).clone())
         .collect();
     if !exact_id_matches.is_empty() {
-        return Ok(exact_id_matches);
+        return Ok(
+            crate::ghostex_cli::selector::narrow_short_ref_matches(exact_id_matches, flags)
+                .into_iter()
+                .cloned()
+                .collect(),
+        );
     }
     if let Some(exact_global_ref) = scoped_sessions.iter().find(|session| {
         session.get("globalRef").and_then(Value::as_str) == Some(normalized_selector)

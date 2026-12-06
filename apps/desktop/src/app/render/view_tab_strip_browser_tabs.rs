@@ -49,8 +49,13 @@ pub(crate) fn start_browser_page_drag(
     cx: &mut gpui::App,
 ) -> gpui::Entity<BrowserTabDragPreview> {
     view.update(cx, |this, cx| this.begin_browser_tab_drag(cx));
+    let profile_icon = view
+        .read(cx)
+        .browser_profiles
+        .icon_glyph(dragged.profile_id);
     cx.new(|_| BrowserTabDragPreview {
         profile_id: dragged.profile_id,
+        profile_icon,
         title: dragged.title.clone(),
         runtime_favicon_image: dragged.runtime_favicon_image.clone(),
         runtime_favicon_fetch: dragged.runtime_favicon_fetch.clone(),

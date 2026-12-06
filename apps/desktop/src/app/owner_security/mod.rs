@@ -24,6 +24,7 @@
 pub(crate) mod handover;
 pub(crate) mod plain;
 pub(crate) mod re_added;
+pub(crate) mod server_link_back;
 pub(crate) mod ui;
 
 use std::{
@@ -192,7 +193,8 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         "/api/remotePairingCode" => params.get("openTunnel").and_then(Value::as_bool) == Some(true),
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
-        | "/api/signComputerConnectBack" => true,
+        | "/api/signComputerConnectBack"
+        | server_link_back::APPROVE_SERVER_LINK_BACK => true,
         // Settings > Connectors: the Executor sign-in every workspace's agents use, its
         // installer, the old Executor's data, and what agents may run (`OWNER_ONLY` in
         // server/src/server/route_http/connectors.rs).
@@ -201,6 +203,9 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/signOutExecutorCli"
         | "/api/removeOldExecutor"
         | "/api/setConnectorRule" => true,
+        // Remote screen's "Allow screen control?" answer, which gxserver takes from the owner
+        // session only (`may_answer_screen_request` in server/src/remote_screen/endpoint.rs).
+        "/api/remoteScreenApprove" => true,
         _ => false,
     }
 }
@@ -2284,6 +2289,22 @@ pub(crate) fn card_request(transport: &Transport, id: &str) -> CardRequest {
 /// [`approve_request`] for request `id` of this computer's gxserver (a phone or computer waiting
 /// to pair, from Settings > Remote or the 11.0.1 notice): reads it, then prompts and signs.
 pub(crate) fn approve_local_request_id(id: &str) -> Result<(), String> {
+    approve_local_request(id).map(|_| ())
+}
+
+/// [`approve_local_request_id`], then a server link's link back with the same click on the
+/// computer that asked, when it is one of `candidates` and this app owns it
+/// (`server_link_back::approve_link_back_too`).
+pub(crate) fn approve_local_request_id_and_link_back(
+    id: &str,
+    candidates: Vec<Transport>,
+) -> Result<(), String> {
+    let request = approve_local_request(id)?;
+    server_link_back::approve_link_back_too_in_background(Transport::Local, request, candidates);
+    Ok(())
+}
+
+fn approve_local_request(id: &str) -> Result<ApprovalRequest, String> {
     let transport = Transport::Local;
     let plain = plain::is_plain(&transport);
     let request = in_security_flow(|| {
@@ -2297,7 +2318,8 @@ pub(crate) fn approve_local_request_id(id: &str) -> Result<(), String> {
         )
         .map_err(|_| "This request is no longer waiting.".to_string())
     })?;
-    approve_request(&transport, &request)
+    approve_request(&transport, &request)?;
+    Ok(request)
 }
 
 /// Denies a request; no prompt, saying no only closes a door.

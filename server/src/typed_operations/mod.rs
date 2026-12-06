@@ -5,6 +5,7 @@ pub mod beads_view_actions;
 pub mod git;
 pub mod git_changes;
 pub mod github;
+mod live_output;
 pub mod project_setup;
 #[cfg(test)]
 mod tests;

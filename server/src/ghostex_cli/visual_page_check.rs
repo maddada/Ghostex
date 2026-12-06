@@ -39,20 +39,14 @@ pub(crate) const DESKTOP_WIDTH: u32 = 1280;
 /// Android's large font size setting (and iOS's larger text) scales text, not boxes; 130% is a
 /// common large setting.
 pub(crate) const LARGE_TEXT_SCALE: f64 = 1.3;
-/// What `ghostex visual check page.html` opens a page at: each width at the normal text size, then
-/// the phone and the foldable with large text.
+/// What `ghostex visual check page.html` and `ghostex show` open a page at: each width at the
+/// normal text size, then the phone and the foldable with large text.
 pub(crate) const DEFAULT_CHECKS: [(u32, f64); 6] = [
     (PHONE_WIDTH, 1.0),
     (SMALL_TABLET_WIDTH, 1.0),
     (FOLDABLE_WIDTH, 1.0),
     (DESKTOP_WIDTH, 1.0),
     (PHONE_WIDTH, LARGE_TEXT_SCALE),
-    (FOLDABLE_WIDTH, LARGE_TEXT_SCALE),
-];
-/// What `ghostex show` checks after publishing: the narrow screens, where pages break.
-pub(crate) const SHOW_CHECKS: [(u32, f64); 3] = [
-    (PHONE_WIDTH, 1.0),
-    (SMALL_TABLET_WIDTH, 1.0),
     (FOLDABLE_WIDTH, LARGE_TEXT_SCALE),
 ];
 /// Widths at or below this are emulated as a phone or tablet (meta viewport, touch, a dense screen).
@@ -157,6 +151,14 @@ pub(crate) fn check_page_command(
             )),
         })
         .collect::<Vec<_>>();
+    let source = std::fs::read_to_string(&path)
+        .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
+    let title_refusal =
+        crate::visual_pages::prepare_page(&source, path.parent().unwrap_or(Path::new("/")))
+            .ok()
+            .and_then(|prepared| prepared.title)
+            .and_then(|title| crate::visual_pages::generic_title_refusal(&title));
+    let placement_refusal = crate::visual_pages::question_placement_refusal(&source);
     let results = check_page(&path, &checks)?;
     let mut broken = 0;
     for result in &results {
@@ -184,7 +186,7 @@ pub(crate) fn check_page_command(
         if problems.is_empty() && findings.is_empty() {
             println!("  Fits: nothing overflows or overlaps, and the kit had nothing to fix.");
         }
-        if !problems.is_empty() {
+        if !problems.is_empty() || !overflow_findings(result.width, &result.report).is_empty() {
             broken += 1;
         }
         for finding in problems.iter().chain(findings.iter()).chain(notes.iter()) {
@@ -194,8 +196,10 @@ pub(crate) fn check_page_command(
     // The Pick buttons do not depend on the width, so they are said once.
     let mut repeated = 0;
     let mut cards = 0;
+    let mut unpicked = 0;
     if let Some(result) = results.first() {
         let picks = pick_findings(&result.report);
+        unpicked = picks.len();
         if !picks.is_empty() {
             println!("Pick buttons:");
             for finding in picks {
@@ -240,12 +244,39 @@ pub(crate) fn check_page_command(
             println!("  - {warning}");
         }
     }
+    if results
+        .first()
+        .is_some_and(|result| auto_column(&result.report))
+    {
+        println!(
+            "Layout: no <gx-page> or <gx-questions>; Ghostex gave this page its 720px column automatically (wrap the page in <gx-page> or <gx-questions> next time)."
+        );
+    }
+    if let Some(refusal) = &title_refusal {
+        println!("Title:\n  - {refusal}");
+    }
+    if let Some(refusal) = &placement_refusal {
+        println!("Question placement:\n  - {refusal}");
+    }
     println!("Look at each screenshot before sending the page.");
+    if let Some(refusal) = title_refusal {
+        return Err(CliError::Other(refusal));
+    }
+    if let Some(refusal) = placement_refusal {
+        return Err(CliError::Other(refusal));
+    }
     if cards > 0 {
         return Err(CliError::Other(format!(
             "{cards} question{} or option card{} on this page cannot be picked; fix what is listed under \"Nothing to pick\" and check again.",
             if cards == 1 { "" } else { "s" },
             if cards == 1 { "" } else { "s" },
+        )));
+    }
+    if unpicked > 0 {
+        return Err(CliError::Other(format!(
+            "{unpicked} question{} {} under pictures with no Pick button; fix what is listed under \"Pick buttons\" (or build the page with `ghostex visual build`) and check again.",
+            if unpicked == 1 { "" } else { "s" },
+            if unpicked == 1 { "sits" } else { "sit" },
         )));
     }
     if repeated > 0 {
@@ -265,20 +296,32 @@ pub(crate) fn check_page_command(
     Ok(())
 }
 
-/// What the check `ghostex show` runs after publishing found: the phone fit and the questions left
-/// without Pick buttons.
+/// What the pre-publish gate (`ghostex show`, `forward.rs`) found at all six sizes.
 #[derive(Default)]
-pub(crate) struct ShowFindings {
+pub(crate) struct PublishGateReport {
+    /// Hard defects that refuse publishing before any card is printed (overflow, clipped text,
+    /// unreachable scrollers, text/fixed overlaps, unpickable cards, missing Pick buttons,
+    /// repeated lists).
+    pub(crate) blocking: Vec<String>,
+    /// Non-blocking layout adjustments the kit had to apply (stacked columns, nowrap pills,
+    /// sideways-scrolling blocks).
     pub(crate) phone: Vec<String>,
+    /// Non-blocking Pick button notes (empty now that `pick_findings` block publishing, Q641).
     pub(crate) picks: Vec<String>,
-    /// The page-wide colours of a v2 page, which Ghostex doesn't show (visual_page_fill.rs).
+    /// Page-wide colours on a v2 page, which Ghostex does not show (visual_page_fill.rs).
     pub(crate) fill: Vec<String>,
 }
 
-/// The narrow-screen check `ghostex show` runs after publishing: what to fix, each finding led by
-/// the screen it showed on, or nothing when the page fits or no Chrome is installed to look with.
-pub(crate) fn findings_for_show(path: &Path) -> ShowFindings {
-    let checks = SHOW_CHECKS
+/// Whether a headless Chrome/Chromium binary is available on this machine.
+pub(crate) fn has_chrome() -> bool {
+    chrome_binary().is_some()
+}
+
+/// Runs the full six-size check (`DEFAULT_CHECKS`, no screenshots) on already-prepared HTML,
+/// returning blocking defects separately from non-blocking warnings. Used by `ghostex show`
+/// (both local and `--computer` remote pages) and `forward_thread_pages`.
+pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport> {
+    let checks = DEFAULT_CHECKS
         .iter()
         .map(|&(width, text_scale)| PageCheck {
             width,
@@ -287,31 +330,34 @@ pub(crate) fn findings_for_show(path: &Path) -> ShowFindings {
             screenshot: None,
         })
         .collect::<Vec<_>>();
-    match check_page(path, &checks) {
-        Ok(results) => ShowFindings {
-            phone: results
-                .iter()
-                .flat_map(|result| {
-                    let label = screen_label(result.width, result.text_scale);
-                    problem_findings(&result.report)
-                        .into_iter()
-                        .chain(page_findings(result.width, &result.report))
-                        .map(move |finding| format!("{label}: {finding}"))
-                })
-                .collect(),
-            picks: results
-                .first()
-                .map(|result| {
-                    let mut picks = card_findings(&result.report);
-                    picks.extend(pick_findings(&result.report));
-                    picks.extend(repeated_findings(&result.report));
-                    picks
-                })
-                .unwrap_or_default(),
-            fill: super::visual_page_fill::findings_across(&results),
-        },
-        Err(_) => ShowFindings::default(),
+    let results = check_prepared_html(prepared_html, &checks)?;
+    let mut blocking = Vec::new();
+    let mut phone = Vec::new();
+    for result in &results {
+        let label = screen_label(result.width, result.text_scale);
+        for problem in problem_findings(&result.report) {
+            blocking.push(format!("{label}: {problem}"));
+        }
+        for overflow in overflow_findings(result.width, &result.report) {
+            blocking.push(format!("{label}: {overflow}"));
+        }
+        for note in fit_notes(result.width, &result.report) {
+            phone.push(format!("{label}: {note}"));
+        }
     }
+    let picks = Vec::new();
+    if let Some(result) = results.first() {
+        blocking.extend(card_findings(&result.report));
+        blocking.extend(repeated_findings(&result.report));
+        blocking.extend(pick_findings(&result.report));
+    }
+    let fill = super::visual_page_fill::findings_across(&results);
+    Ok(PublishGateReport {
+        blocking,
+        phone,
+        picks,
+        fill,
+    })
 }
 
 /// Prepares the page as `ghostex show` would and opens it once per width.
@@ -320,6 +366,14 @@ pub(crate) fn check_page(path: &Path, checks: &[PageCheck]) -> CliResult<Vec<Pag
         .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
     let base_dir = path.parent().unwrap_or(Path::new("/"));
     let prepared = prepare_page(&source, base_dir).map_err(CliError::Other)?;
+    check_prepared_html(&prepared.html, checks)
+}
+
+/// Opens already-prepared HTML in headless Chrome once per requested `(width, text_scale)`.
+pub(crate) fn check_prepared_html(
+    prepared_html: &str,
+    checks: &[PageCheck],
+) -> CliResult<Vec<PageCheckResult>> {
     let chrome = chrome_binary().ok_or_else(|| {
         CliError::Other(
             "Checking a page needs Google Chrome, Chromium, Edge or Brave; none was found. Set GHOSTEX_CHROME to the browser's program to use another one."
@@ -329,7 +383,7 @@ pub(crate) fn check_page(path: &Path, checks: &[PageCheck]) -> CliResult<Vec<Pag
     let _interrupt = InterruptGuard::install();
     let scratch = ScratchDir::new()?;
     let page = scratch.path().join("page.html");
-    std::fs::write(&page, prepared.html)
+    std::fs::write(&page, prepared_html)
         .map_err(|error| CliError::Other(format!("Could not write the page to check: {error}")))?;
     let profile = scratch.path().join("profile");
     let browser = Browser::start(&chrome, &profile)?;
@@ -618,8 +672,8 @@ function problems(){
 });
 }"###;
 
-/// What to tell the agent about one width, from the probe's answer.
-pub(crate) fn page_findings(width: u32, report: &Value) -> Vec<String> {
+/// Hard horizontal overflow past the screen edge at `width`.
+pub(crate) fn overflow_findings(width: u32, report: &Value) -> Vec<String> {
     let mut findings = Vec::new();
     let Some(fit) = report.get("fit").filter(|fit| !fit.is_null()) else {
         if report
@@ -632,12 +686,6 @@ pub(crate) fn page_findings(width: u32, report: &Value) -> Vec<String> {
             ));
         }
         return findings;
-    };
-    let entries = |key: &str| -> Vec<String> {
-        fit.get(key)
-            .and_then(Value::as_array)
-            .map(|items| items.iter().map(describe).collect())
-            .unwrap_or_default()
     };
     let overflow = fit
         .get("overflow")
@@ -657,6 +705,21 @@ pub(crate) fn page_findings(width: u32, report: &Value) -> Vec<String> {
             join(&list)
         ));
     }
+    findings
+}
+
+/// Non-blocking adjustments the kit made at `width` (stacked grids, nowrap pills, scrollers).
+fn fit_notes(_width: u32, report: &Value) -> Vec<String> {
+    let mut findings = Vec::new();
+    let Some(fit) = report.get("fit").filter(|fit| !fit.is_null()) else {
+        return findings;
+    };
+    let entries = |key: &str| -> Vec<String> {
+        fit.get(key)
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(describe).collect())
+            .unwrap_or_default()
+    };
     let stacked = entries("stacked");
     if !stacked.is_empty() {
         findings.push(format!(
@@ -679,6 +742,19 @@ pub(crate) fn page_findings(width: u32, report: &Value) -> Vec<String> {
         ));
     }
     findings
+}
+
+/// What to tell the agent about one width, from the probe's answer.
+pub(crate) fn page_findings(width: u32, report: &Value) -> Vec<String> {
+    let mut findings = overflow_findings(width, report);
+    findings.extend(fit_notes(width, report));
+    findings
+}
+
+/// Whether the page had no `<gx-page>` or `<gx-questions>`, so Ghostex gave it the 720px column
+/// itself (`window.__ghostexFit.autoColumn`, visual_pages/fit.rs).
+pub(crate) fn auto_column(report: &Value) -> bool {
+    report.pointer("/fit/autoColumn").and_then(Value::as_bool) == Some(true)
 }
 
 /// What the kit adjusted that needs no fix (`ghostex visual check` says it; `ghostex show` does
@@ -821,7 +897,10 @@ pub(crate) fn problem_findings(report: &Value) -> Vec<String> {
 /// before sending, since the reader would have to scroll down to the question to pick.
 ///
 /// CDXC:SessionChat 2026-10-30 DECISION:
-/// User: "PLEASE for inline htmls we must show the pick button on the top right so i can pick one easily instead of having to pick below". The kit ties untied variants itself where it can; when it cannot, `ghostex show` and `ghostex visual check` say so plainly (a warning, never a refusal), naming the question.
+/// User: "PLEASE for inline htmls we must show the pick button on the top right so i can pick one easily instead of having to pick below". The kit ties untied variants itself where it can; when it cannot, `ghostex show` and `ghostex visual check` say so plainly, naming the question.
+///
+/// CDXC:SessionChat 2026-12-06 DECISION:
+/// User picked "Built-in builder + stricter checker" (Q641) after a page asked A/B choices under one stacked picture: `ghostex visual check` now fails (no longer warns) on a question left without Pick buttons, including lettered choices under one combined picture (`combined` in the kit's report), and points at `ghostex visual build`, which writes option pages that always have them. Supersedes "a warning, never a refusal" above for the check.
 pub(crate) fn pick_findings(report: &Value) -> Vec<String> {
     report
         .pointer("/kit/untied")
@@ -847,6 +926,11 @@ pub(crate) fn pick_findings(report: &Value) -> Vec<String> {
                         (None, None) => format!("\"{key}\""),
                     };
                     let asked = tag.unwrap_or(key);
+                    if question.get("combined").and_then(Value::as_bool) == Some(true) {
+                        return format!(
+                            "{name} asks between lettered options under one combined picture, so the reader can't pick an option where it is drawn. Draw each option in its own card in a .gx-options row: <section data-question=\"{asked}\" data-choice=\"<the choice's value>\"> holding its heading and its own picture, a <span class=\"gx-ribbon\">Recommended</span> on the recommended one, and the <gx-question> right below the row. `ghostex visual build` writes this for you from a short spec."
+                        );
+                    }
                     format!(
                         "{name} sits under mockups but none of them got a Pick button, so the reader has to scroll down to the question to choose. Put data-question=\"{asked}\" and data-choice=\"<the choice's letter or label>\" on each variant's section (the element holding its heading and mockup), or start each variant's heading with its choice's letter (\"A. Tabs\") or exactly its label."
                     )

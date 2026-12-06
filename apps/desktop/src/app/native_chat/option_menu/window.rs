@@ -132,6 +132,9 @@ pub(super) struct ChatOptionMenuPanel {
     pub(super) card_radius: Pixels,
     /// It fades in and rises as it opens (`panel_opens_animated`).
     pub(super) opens_animated: bool,
+    /// The row that asks "Are you sure?" in its own place (`confirm`) after its first press, and
+    /// when (gx-core confirm_in_place.rs).
+    pub(super) armed: Option<(usize, web_time::Instant)>,
     was_active: bool,
     _activation: Subscription,
     _press: Subscription,
@@ -975,6 +978,7 @@ impl ChatOptionMenu {
                                 model_menu,
                                 card_radius,
                                 opens_animated: fade_in,
+                                armed: None,
                                 was_active: window.is_window_active(),
                                 _activation: activation,
                                 _press: press,

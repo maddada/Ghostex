@@ -199,12 +199,14 @@ pub(crate) async fn handle_remote_access_http(
             .await
         }
         // `pending`: phones waiting for approval, with the words to compare (pairing v2).
+        // `phoneApps`: the phone app versions heard since gxserver started (phone_apps.rs).
         "/api/pairedDevices" => {
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
                 Ok(json!({
                     "devices": list_paired_devices_json(&db)?,
                     "pending": waiting_devices(&pairing_runtime, &security),
+                    "phoneApps": super::phone_apps::phone_apps_json(),
                 }))
             })
             .await
@@ -282,7 +284,7 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
-                // A server link to it ends both ways (CDXC:ServerLinks 2026-11-19 in server_links.rs).
+                // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).
                 super::server_links::on_device_removed(&paths, &device.id, link_pin, true);
                 // A revoke never needs approval, so it has no SensitiveAction; the log still says it.
                 crate::audit::record(
@@ -349,7 +351,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(ask) => ask,
                 Err(error) => {
                     return RemoteAccessHttpError::bad_request(format!("Bad request: {error}"))
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -438,13 +440,23 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(params) => params,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             let own_server_id = state.metadata.server_id.clone();
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
                 let device_name = params.device_name.clone();
+                // What asks, in the log and in the push a waiting ask sends (CDXC:Security
+                // 2026-12-05 in audit/notify.rs): a computer used to read as "A new phone".
+                // The fixed summaries the push recognises (CDXC:Security 2026-12-06 in
+                // audit/notify.rs), never anything the asker sent.
+                let [phone_summary, computer_summary] = crate::audit::DEVICE_PAIRING_SUMMARIES;
+                let summary = match (params.kind, params.server_link.is_some()) {
+                    (_, true) => crate::audit::SERVER_LINK_SUMMARY,
+                    (super::pair_device::PairingDeviceKind::Computer, false) => computer_summary,
+                    (super::pair_device::PairingDeviceKind::Phone, false) => phone_summary,
+                };
                 let started = begin_pairing(
                     &db,
                     &pairing_runtime,
@@ -453,26 +465,28 @@ pub(crate) async fn handle_remote_access_http(
                     &paths,
                     &own_server_id,
                 );
-                // The phone asks with the code alone; the log names it.
-                crate::audit::record(
-                    crate::audit::Action::new(
-                        "pairing.request",
-                        "A new phone asked to pair with this computer",
-                    )
-                    .target(device_name.clone()),
-                    crate::audit::Actor::PairedDevice {
-                        id: None,
-                        name: device_name,
-                    },
-                    match &started {
-                        Ok(_) => crate::audit::Outcome::Pending,
-                        Err(error) => pair_device_error_outcome(error),
-                    },
-                    // The request's id, so how it ended reads against it (`approval.*` lines).
-                    started.as_ref().ok().and_then(|started| {
-                        pairing_request_ref(&pairing_runtime, &started.pending_id)
-                    }),
-                );
+                // The phone asks with the code alone; the log names it. A server link's way back
+                // that this computer's owner already approved with the same click is no waiting ask:
+                // its approval is logged as it was made (`approve_if_owner_approved` in
+                // server_link_back.rs), and it is paired when it asks for its status.
+                if !matches!(&started, Ok(started) if started.approved_now) {
+                    crate::audit::record(
+                        crate::audit::Action::new("pairing.request", summary)
+                            .target(device_name.clone()),
+                        crate::audit::Actor::PairedDevice {
+                            id: None,
+                            name: device_name,
+                        },
+                        match &started {
+                            Ok(_) => crate::audit::Outcome::Pending,
+                            Err(error) => pair_device_error_outcome(error),
+                        },
+                        // The request's id, so how it ended reads against it (`approval.*` lines).
+                        started.as_ref().ok().and_then(|started| {
+                            pairing_request_ref(&pairing_runtime, &started.pending_id)
+                        }),
+                    );
+                }
                 let started = started?;
                 // The phone waits through the tunnel; keep a locked Easy Connect open to it.
                 hold_tailcat_pairing_window_open(&paths, &tailcat_runtime);
@@ -519,7 +533,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(params) => params,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             // Read here: the address lives in this task, not on the blocking pool.
@@ -596,11 +610,60 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(ask) => ask,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
+                // A pairing whose finish can outlast the phone's ask (a Windows SSH setup) finishes
+                // on its own thread, with its own database connection (`pairing_status`).
+                let finish_in_background = |pending: PendingPairing| {
+                    let paths = paths.clone();
+                    let tailcat_runtime = tailcat_runtime.clone();
+                    let pairing_runtime = pairing_runtime.clone();
+                    let device_tokens = device_tokens.clone();
+                    let security = security.clone();
+                    let logger = logger.clone();
+                    let id = pending.id.clone();
+                    let failed_runtime = pairing_runtime.clone();
+                    let started = std::thread::Builder::new()
+                        .name("ghostex-pairing-finish".to_string())
+                        .spawn(move || {
+                            let db = match open_gxserver_database(&paths) {
+                                Ok(db) => db,
+                                Err(error) => {
+                                    pairing_runtime.fail_pending(
+                                        &pending.id,
+                                        FinishFailure::Internal(format!("{error:#}")),
+                                        crate::security::now_ms(),
+                                    );
+                                    return;
+                                }
+                            };
+                            let context = PairingContext {
+                                paths: &paths,
+                                db: &db,
+                                tailcat_runtime: &tailcat_runtime,
+                                pairing_runtime: &pairing_runtime,
+                                device_tokens: &device_tokens,
+                                security: &security,
+                                logger: &logger,
+                                append_key: &append_authorized_key,
+                                remove_key: &remove_authorized_key,
+                                finish_in_background: None,
+                            };
+                            finish_pairing_in_background(&context, &pending);
+                        });
+                    if let Err(error) = started {
+                        failed_runtime.fail_pending(
+                            &id,
+                            FinishFailure::Internal(format!(
+                                "Could not start finishing the pairing: {error}"
+                            )),
+                            crate::security::now_ms(),
+                        );
+                    }
+                };
                 let context = PairingContext {
                     paths: &paths,
                     db: &db,
@@ -611,6 +674,7 @@ pub(crate) async fn handle_remote_access_http(
                     logger: &logger,
                     append_key: &append_authorized_key,
                     remove_key: &remove_authorized_key,
+                    finish_in_background: Some(&finish_in_background),
                 };
                 /*
                 CDXC:RemotePairing 2026-11-09 WHY:
@@ -620,9 +684,21 @@ pub(crate) async fn handle_remote_access_http(
                 it waited and restarted the helpers, dropping paired phones' links twice. Only a
                 phone or computer pairing through Easy Connect lifts it now.
                 */
-                let over_ssh = pairing_runtime
-                    .pending(&ask.id, crate::security::now_ms())
-                    .is_some_and(|pending| pending.over_ssh);
+                let pending = pairing_runtime.pending(&ask.id, crate::security::now_ms());
+                let over_ssh = pending.as_ref().is_some_and(|pending| pending.over_ssh);
+                /*
+                CDXC:RemotePairing 2026-12-06 WHY:
+                GitHub #1271: a computer's approved answer carried the Easy Connect address list
+                (up to four full addresses, about a kilobyte, after waiting up to 15 s for the
+                helpers that just started again), which only phones read; no Ghostex computer did
+                (computer_pairing.rs). It was the one large answer of a computer's pairing, and
+                a link that drops full-size packets (a WSL2 network, CDXC:RemotePairing 2026-12-06
+                in packages/paths/src/tailcat_forward.rs) delivered every small "pending" answer
+                and never this one. A computer's approved answer is now as small as those.
+                */
+                let computer = pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.kind == PairingDeviceKind::Computer);
                 let answer = pairing_status(&context, ask)?;
                 if answer.status == PairingStatus::Pending && !over_ssh {
                     hold_tailcat_pairing_window_open(&paths, &tailcat_runtime);
@@ -632,6 +708,9 @@ pub(crate) async fn handle_remote_access_http(
                     (result.as_object_mut(), answer.approved)
                 {
                     object.extend(approved);
+                    if computer {
+                        return Ok(result);
+                    }
                     // The approval may just have started the helpers again with the new key.
                     tailcat_runtime.wait_for_main_addresses(MAIN_ADDRESSES_TIMEOUT);
                     let status = read_tailcat_status_payload_for_paths(&paths, &tailcat_runtime);
@@ -656,7 +735,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(code) => code,
                 Err(error) => {
                     return RemoteAccessHttpError::bad_request(format!("{error:#}"))
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -785,7 +864,7 @@ pub(crate) async fn handle_remote_access_http(
                     Ok(ask) => ask,
                     Err(error) => {
                         return RemoteAccessHttpError::bad_request(format!("Bad request: {error}"))
-                            .into_response(endpoint_path, request_id)
+                            .into_response(endpoint_path, request_id);
                     }
                 };
             let own_server_id = state.metadata.server_id.clone();
@@ -806,6 +885,24 @@ pub(crate) async fn handle_remote_access_http(
                         message: refusal.message,
                     }
                 })
+            })
+            .await
+        }
+        super::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT => {
+            let state = state.clone();
+            let caller = caller.clone();
+            tokio::task::spawn_blocking(move || {
+                super::server_link_back::answer(&state, &caller, &params).map_err(
+                    |(status, message)| RemoteAccessHttpError {
+                        status: StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+                        code: match status {
+                            403 => "forbidden",
+                            404 => "notFound",
+                            _ => "badRequest",
+                        },
+                        message,
+                    },
+                )
             })
             .await
         }
@@ -832,7 +929,7 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(ask) => ask,
                 Err(error) => {
                     return RemoteAccessHttpError::from(error)
-                        .into_response(endpoint_path, request_id)
+                        .into_response(endpoint_path, request_id);
                 }
             };
             tokio::task::spawn_blocking(move || {

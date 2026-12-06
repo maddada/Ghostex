@@ -6,15 +6,11 @@ use std::{
 
 use crate::platform::process::NoConsoleWindow;
 use serde_json::{json, Map, Value};
-use tokio::{
-    io::AsyncWriteExt,
-    process::Command,
-    time::{timeout, Instant},
-};
+use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
-const TYPED_OPERATION_TIMEOUT_MS: u64 = 120_000;
-const TYPED_OPERATION_STDOUT_LIMIT_BYTES: usize = 4 * 1024 * 1024;
-const TYPED_OPERATION_STDERR_LIMIT_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const TYPED_OPERATION_TIMEOUT_MS: u64 = 120_000;
+pub(super) const TYPED_OPERATION_STDOUT_LIMIT_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const TYPED_OPERATION_STDERR_LIMIT_BYTES: usize = 4 * 1024 * 1024;
 const COMMIT_MESSAGE_LIMIT_BYTES: usize = 64 * 1024;
 pub(crate) const SETUP_COMMAND_LIMIT_BYTES: usize = 16 * 1024;
 const FILE_PATH_LIMIT: usize = 500;
@@ -224,32 +220,7 @@ pub(crate) async fn run_process_command_with_timeout(
     limit: Duration,
 ) -> Result<CommandOutput, TypedOperationError> {
     let timeout_ms = limit.as_millis() as u64;
-    let mut process = Command::new(&command.executable);
-    process
-        .args(&command.args)
-        .current_dir(&command.cwd)
-        .envs(typed_operation_environment(
-            context.env_path.as_deref(),
-            &command.env,
-        ))
-        .kill_on_drop(true)
-        .stdin(if command.stdin.is_some() {
-            std::process::Stdio::piped()
-        } else {
-            std::process::Stdio::null()
-        })
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .no_console_window();
-    let mut child = process.spawn().map_err(|error| {
-        // A missing working directory also reports NotFound on Unix; only an existing one means the program is.
-        if error.kind() == std::io::ErrorKind::NotFound && Path::new(&command.cwd).is_dir() {
-            return TypedOperationError::command_not_found(&command.executable);
-        }
-        TypedOperationError::dependency_unavailable(format!(
-            "Could not start typed operation command: {error}"
-        ))
-    })?;
+    let mut child = spawn_process_command(command, context)?;
 
     if let Some(stdin) = command.stdin.as_deref() {
         if let Some(mut child_stdin) = child.stdin.take() {
@@ -269,7 +240,6 @@ pub(crate) async fn run_process_command_with_timeout(
         }
     }
 
-    let started = Instant::now();
     let result = timeout(limit, child.wait_with_output()).await;
     let output = match result {
         Ok(Ok(output)) => output,
@@ -278,19 +248,71 @@ pub(crate) async fn run_process_command_with_timeout(
                 "Typed operation command failed: {error}"
             )))
         }
-        Err(_) => {
-            return Ok(CommandOutput {
-                error: Some(json!({
-                    "code": "timeout",
-                    "message": format!("Typed operation timed out after {timeout_ms}ms."),
-                    "timeoutMs": timeout_ms,
-                })),
-                exit_code: 1,
-                stderr: String::new(),
-                stdout: String::new(),
-            })
-        }
+        Err(_) => return Ok(timed_out_output(timeout_ms)),
     };
+    Ok(finish_command_output(
+        command,
+        &output.stdout,
+        &output.stderr,
+        output.status.code(),
+    ))
+}
+
+/// What a command that ran past its time limit answers.
+pub(super) fn timed_out_output(timeout_ms: u64) -> CommandOutput {
+    CommandOutput {
+        error: Some(json!({
+            "code": "timeout",
+            "message": format!("Typed operation timed out after {timeout_ms}ms."),
+            "timeoutMs": timeout_ms,
+        })),
+        exit_code: 1,
+        stderr: String::new(),
+        stdout: String::new(),
+    }
+}
+
+/// The typed operation's command started with its environment, its output piped.
+pub(super) fn spawn_process_command(
+    command: &ProcessCommand,
+    context: &TypedOperationContext,
+) -> Result<tokio::process::Child, TypedOperationError> {
+    let mut process = Command::new(&command.executable);
+    process
+        .args(&command.args)
+        .current_dir(&command.cwd)
+        .envs(typed_operation_environment(
+            context.env_path.as_deref(),
+            &command.env,
+        ))
+        .kill_on_drop(true)
+        .stdin(if command.stdin.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .no_console_window();
+    process.spawn().map_err(|error| {
+        // A missing working directory also reports NotFound on Unix; only an existing one means the program is.
+        if error.kind() == std::io::ErrorKind::NotFound && Path::new(&command.cwd).is_dir() {
+            return TypedOperationError::command_not_found(&command.executable);
+        }
+        TypedOperationError::dependency_unavailable(format!(
+            "Could not start typed operation command: {error}"
+        ))
+    })
+}
+
+/// A finished command's output as the typed operations answer it: trimmed, and an error when a
+/// stream passed its limit.
+pub(super) fn finish_command_output(
+    command: &ProcessCommand,
+    stdout_bytes: &[u8],
+    stderr_bytes: &[u8],
+    exit_code: Option<i32>,
+) -> CommandOutput {
     /*
     CDXC:Git 2026-07-24-17:38:
     Git porcelain status uses the first two columns as data, including a
@@ -298,22 +320,22 @@ pub(crate) async fn run_process_command_with_timeout(
     commands so the first path is not shifted left and truncated before the
     reviewed-file staging boundary.
     */
-    let stdout_text = String::from_utf8_lossy(&output.stdout);
+    let stdout_text = String::from_utf8_lossy(stdout_bytes);
     let mut stdout = if command.preserve_stdout_whitespace {
         stdout_text.to_string()
     } else {
         stdout_text.trim().to_string()
     };
-    let mut stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if output.stdout.len() > TYPED_OPERATION_STDOUT_LIMIT_BYTES {
+    let mut stderr = String::from_utf8_lossy(stderr_bytes).trim().to_string();
+    if stdout_bytes.len() > TYPED_OPERATION_STDOUT_LIMIT_BYTES {
         let truncated_stdout =
-            String::from_utf8_lossy(&output.stdout[..TYPED_OPERATION_STDOUT_LIMIT_BYTES]);
+            String::from_utf8_lossy(&stdout_bytes[..TYPED_OPERATION_STDOUT_LIMIT_BYTES]);
         stdout = if command.preserve_stdout_whitespace {
             truncated_stdout.to_string()
         } else {
             truncated_stdout.trim().to_string()
         };
-        return Ok(CommandOutput {
+        return CommandOutput {
             error: Some(json!({
                 "capturedBytes": TYPED_OPERATION_STDOUT_LIMIT_BYTES,
                 "code": "stdoutLimitExceeded",
@@ -324,13 +346,13 @@ pub(crate) async fn run_process_command_with_timeout(
             exit_code: 1,
             stderr,
             stdout,
-        });
+        };
     }
-    if output.stderr.len() > TYPED_OPERATION_STDERR_LIMIT_BYTES {
-        stderr = String::from_utf8_lossy(&output.stderr[..TYPED_OPERATION_STDERR_LIMIT_BYTES])
+    if stderr_bytes.len() > TYPED_OPERATION_STDERR_LIMIT_BYTES {
+        stderr = String::from_utf8_lossy(&stderr_bytes[..TYPED_OPERATION_STDERR_LIMIT_BYTES])
             .trim()
             .to_string();
-        return Ok(CommandOutput {
+        return CommandOutput {
             error: Some(json!({
                 "capturedBytes": TYPED_OPERATION_STDERR_LIMIT_BYTES,
                 "code": "stderrLimitExceeded",
@@ -341,15 +363,14 @@ pub(crate) async fn run_process_command_with_timeout(
             exit_code: 1,
             stderr,
             stdout,
-        });
+        };
     }
-    let _duration_ms = started.elapsed().as_millis();
-    Ok(CommandOutput {
+    CommandOutput {
         error: None,
-        exit_code: output.status.code().unwrap_or(1),
+        exit_code: exit_code.unwrap_or(1),
         stderr,
         stdout,
-    })
+    }
 }
 
 /// CDXC:PlatformSupport 2026-09-28 WHY:

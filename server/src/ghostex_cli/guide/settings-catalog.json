@@ -472,7 +472,7 @@
     {
       "key": "chatEnterSends",
       "title": "Send with",
-      "subtitle": "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.",
+      "subtitle": "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -11452,6 +11452,18 @@
       "agentWritable": true
     },
     {
+      "key": "coordinatorAnswersAsLivePages",
+      "title": "Answers as Live pages",
+      "subtitle": "Remind coordinators to put long replies and status reports on a Live page instead of writing walls of text in chat.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "coordinatorRules",
       "title": "Your coordinators",
       "subtitle": "Each coordinator with its project and whether it follows the newest rules. Tell it to re-read sends one that is behind a message to read them again.",
@@ -12915,6 +12927,28 @@
         }
       ],
       "agentWritable": true
+    },
+    {
+      "key": "browserProfilesList",
+      "title": "Browser profiles",
+      "subtitle": "Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.",
+      "tab": "browserProfiles",
+      "tabTitle": "Browser Profiles",
+      "section": "profiles",
+      "sectionTitle": "Profiles",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "browserProfileDelete",
+      "title": "Delete a profile",
+      "subtitle": "Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.",
+      "tab": "browserProfiles",
+      "tabTitle": "Browser Profiles",
+      "section": "profiles",
+      "sectionTitle": "Profiles",
+      "type": "ui",
+      "agentWritable": false
     },
     {
       "key": "cloudBoxesInstabox",
@@ -15145,6 +15179,64 @@
       "tabTitle": "Remote",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenEnabled",
+      "title": "Allow remote screen",
+      "subtitle": "Let your other computers and phone view and control this screen. Off by default; each new device asks first.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenCapture",
+      "title": "Screen capture permission",
+      "subtitle": "Whether this computer can share its screen, and the permission it needs.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenFileTransfer",
+      "title": "File transfers",
+      "subtitle": "Allow viewers to send and download files while connected.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenAgentAccess",
+      "title": "Allow agents to use this screen",
+      "subtitle": "Off by default. Lets agents take screenshots and click when you ask.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenApprovedDevices",
+      "title": "Always allowed devices",
+      "subtitle": "The devices you answered Always allow. Remove one and it asks again next time.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
       "type": "ui",
       "agentWritable": false
     },

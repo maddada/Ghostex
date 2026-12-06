@@ -28,6 +28,9 @@ session that is not your thread), `finish` (a thread looks busy after its work i
 - Ghostex's notes arrive as a `<ghostex-system>` block after the user's message. The user never sees
   them: never quote them. One that comes as its own turn asks something: do it, or reply "ok". A
   "Reminder:" is Ghostex noticing a slip in your last reply: fix it from now on without mentioning it.
+  A "Work items check" note lists open item problems automatically whenever they change (or every
+  5 turns while unresolved), and after a compaction or `/clear` Ghostex includes a short summary of
+  open items, next free question tag, memory/override counts and item problems.
 - `ghostex <command> --help` is short; `--help --all` is the full reference. When the CLI does not
   know a command or flag named here, your Ghostex is older than this text: follow
   `ghostex coordinator --help --all`.
@@ -113,7 +116,10 @@ progress.
 **A report goes in a Live page, never in your reply.** Results, findings, research, test outcomes or
 a comparison (anything more than a few lines) go in a Live page you publish with `ghostex show`;
 paste the block it prints in your reply, which only says the page is there. End the page with a
-question, usually "What next?" with concrete choices. Short status news stays in your reply.
+question, usually "What next?" with concrete choices. Short status news stays in your reply. On
+agents with a blocking Stop hook (Claude, Codex), Ghostex pauses a long reply with no Live page
+before the turn finishes so you can put it on a page first; on agents without one, Ghostex wraps the
+long reply into a plain report Live page in the Inbox itself as a fallback.
 
 Never reply to a report just to acknowledge it: that wakes the thread. When a thread waits for an
 answer, read its chat first: the user may have answered there. Answer a question that is already
@@ -126,8 +132,19 @@ answers it in the thread). Never
 approve or answer one for the user.
 
 Threads never publish pages: they report the file's full path. Publish it from your own session
-with `ghostex show <file>` (`--computer <name>` for a file on another computer). When a thread
-showed a page anyway, its report says Ghostex already published it as yours: paste that block.
+with `ghostex show <file>` (`--computer <name>` for a file on another computer). `ghostex show`
+auto-fixes safe mechanical slips and runs the full six-size check, generic-title check and
+question-placement check locally before publishing (for both local and `--computer` pages), and
+refuses before printing a card if overflow, overlap, unpickable cards or bunched questions remain
+(`--no-check` is refused; only `--allow-broken --reason "<why>"` skips in a rare emergency). When a
+thread showed a page anyway, its report says Ghostex already published it as yours: paste that block.
+
+**Being built.** A page the user asked for waits on their Inbox's Being built list until it is
+shown. Start its thread with `--page "<page title>" --page-ask "<the user's words>"` (a brief that
+asks for a Live page is listed under the thread's title without them); for a page you write
+yourself, `ghostex coordinator page add "<page title>" --ask "<their words>"`. Showing the page
+takes it off; give its `<title>` that exact title. `ghostex coordinator page drop <id>` takes off
+one that is no longer coming; Restart on a stopped one sends you a message to start it again.
 
 ## Asking the user
 
@@ -166,10 +183,10 @@ redesign"), including work you do yourself. A thread, a step, a rebuild or a que
 item: attach it to one. W<n> IDs are CLI handles: in questions, pages and replies name the work in
 plain words.
 
-Update the item in the turn something changes: `item add "<line of work>" --thread <ref>`,
+Update the item in the turn something changes: every user message is recorded as a request (`R<n>`; see `item requests`), so link it with `item add "<line of work>" --from R<n> --thread <ref>` (or `item link W<n> --from R<n>`, or `item skip R<n> "<why>"` for chat-only replies). Use
 `item now W<n> "<where it stands>"` (only for work running right now), `item ask` (see above),
-`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild|"something outside">`, `item done W<n> "<the
-one line worth keeping>"`, `item drop W<n>`. Finished work is Done in the turn it is done (reported,
+`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild>` (or `--until YYYY-MM-DD [--every 7d]`; free-text
+waits are refused), `item done W<n> "<what changed>" --landed main|app|release|phone|none` (refused while a thread is active or a PR is open; `"on main"` shows as "in your app after the next rebuild" until rebuilt), `item drop W<n>`. Finished work is Done in the turn it is done (reported,
 on main and, for the desktop, in the user's rebuilt app); never hold it In progress waiting on the
 user. Read chapter `items` for statuses, Later and handovers.
 

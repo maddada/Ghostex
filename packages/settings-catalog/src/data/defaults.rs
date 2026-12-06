@@ -723,6 +723,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatMessageSpacing", J::Str("default")),
     // CDXC:SessionChat 2026-11-13 SEE-ALSO: Quiet View's user decisions are in packages/gx-chat-core/src/transcript/quiet_view.rs: coordinators on (2026-11-11), and since the chat modes page (Q2771, Q2776) every other chat and the expanded last turn on too, for new users and for anyone who never saved these.
     ("chatQuietViewCoordinators", J::Bool(true)),
+    // CDXC:Coordinators 2026-12-06 DECISION: User (Q639 Option A, work-items review Card 3): single switch under Settings > Coordinators > Playbook, off by default so other users keep normal chat replies; reminds coordinators when a reply is long (>600 chars prose or a multi-row table) with no Live page (server/src/coordinators/drift.rs).
+    ("coordinatorAnswersAsLivePages", J::Bool(false)),
     ("chatQuietViewChats", J::Bool(true)),
     ("chatQuietViewExpandLast", J::Bool(true)),
     // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board.rs in gx-chat-core).
@@ -1187,6 +1189,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("workspacePaneGap", J::Num(6.0)),
     ("remoteMachines", J::Arr(&[])),
     ("remoteTailscaleEnabled", J::Bool(true)),
+    // CDXC:RemoteScreen 2026-11-26: off until the person turns it on (server/src/remote_screen/gate.rs).
+    ("remoteScreenEnabled", J::Bool(false)),
+    ("remoteScreenFileTransfer", J::Bool(true)),
+    ("remoteScreenAgentAccess", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),
     ("commandsPanelAutoMinimize", J::Bool(true)),

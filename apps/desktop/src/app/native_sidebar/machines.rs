@@ -459,6 +459,12 @@ impl GhostexGpuiApp {
             items.push(json!({"label": label, "icon": "download", "command": {"type": "remoteAppUpdate", "op": "install", "remoteMachineId": machine_id}}));
             items.push(json!({"separator": true}));
         }
+        // CDXC:RemoteScreen 2026-12-06 DECISION: Open Screen leads a connected computer's menu
+        // while it has Remote screen turned on (Q665, app/remote_screen_state.rs).
+        if self.remote_screen_open_available(machine_id) {
+            items.push(json!({"label": "Open Screen", "icon": "device-desktop", "command": {"type": "openRemoteScreen", "machineId": machine_id}}));
+            items.push(json!({"separator": true}));
+        }
         items.push(json!({"label": "Hide Machine", "icon": "eye-off", "command": {"type": "machineAction", "action": "hide", "machineId": machine_id}}));
         // The tab's workspace on this computer (gx-core `machine_workspace_menu`).
         if let Some(workspace_menu) = self.gx_store_machine_workspace_menu(machine_id) {

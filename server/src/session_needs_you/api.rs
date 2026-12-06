@@ -138,6 +138,35 @@ pub(crate) fn todo_tags(
         .collect()
 }
 
+/// Whether `tag` (`Q12`) is a to-do of `key`: `Some(false)` when still open, `Some(true)` when
+/// settled, `None` when no to-do holds it.
+pub(crate) fn todo_tag_state(
+    db: &rusqlite::Connection,
+    key: &crate::coordinators::SessionKey,
+    tag: &str,
+) -> Option<bool> {
+    let session = DomainRepository::new(db, "")
+        .get_session(&key.0, &key.1)
+        .ok()
+        .flatten()?;
+    let record = NeedsYouRecord::of(&session);
+    if record
+        .open
+        .iter()
+        .any(|item| item.tag.eq_ignore_ascii_case(tag))
+    {
+        return Some(false);
+    }
+    if record
+        .settled
+        .iter()
+        .any(|item| item.tag.eq_ignore_ascii_case(tag))
+    {
+        return Some(true);
+    }
+    None
+}
+
 /// One of the session's to-dos, open or settled, as `ghostex question show` and the quote of a
 /// pointed-at question read it (server/src/chat_item_quotes/question.rs).
 pub(crate) struct TodoQuestion {
@@ -379,9 +408,100 @@ pub(crate) fn handle_needs_you_request(
                     "coordinator": true,
                 }));
             }
-            let record = NeedsYouRecord::of(&session_of(repository, &project_id, &session_id)?);
+            let session = session_of(repository, &project_id, &session_id)?;
+            let record = NeedsYouRecord::of(&session);
+            // Q678: also report open Live pages (marking unpasted ones), forms, and coordinator
+            // work-item asks as additive arrays so `ghostex needs-you list` matches Needs you.
+            let removed = crate::session_chat_open_questions::removed_ids(&session);
+            let later = crate::session_chat_open_questions::later_ids(&session);
+            let mut pages: Vec<Value> = Vec::new();
+            let mut forms: Vec<Value> = Vec::new();
+            for asker in
+                crate::session_chat_open_questions::open_askers(state, &project_id, &session_id)
+            {
+                if removed.iter().any(|id| id == &asker.id)
+                    || later.iter().any(|id| id == &asker.id)
+                {
+                    continue;
+                }
+                match asker.kind {
+                    ghostex_gx_chat_core::transcript::open_questions::AskerKind::Page => {
+                        let summary = crate::visual_pages::published_page_summary(
+                            &state.paths.root_dir,
+                            &asker.id,
+                            &project_id,
+                            &session_id,
+                        );
+                        if summary.as_ref().is_some_and(|s| s.retired || s.answered) {
+                            continue;
+                        }
+                        let title = summary
+                            .as_ref()
+                            .map(|s| s.title.clone())
+                            .or_else(|| {
+                                crate::visual_pages::page_questions(
+                                    &state.paths.root_dir,
+                                    &asker.id,
+                                )
+                                .map(|(title, _)| title)
+                            })
+                            .unwrap_or_else(|| "Live page".to_string());
+                        let awaits_seen = summary.as_ref().is_some_and(|s| s.awaits_seen);
+                        pages.push(json!({
+                            "id": asker.id,
+                            "title": title,
+                            "tags": asker.waiting_tags(),
+                            "questions": asker.count(),
+                            "unpasted": asker.unpasted_published,
+                            "awaitsSeen": awaits_seen,
+                        }));
+                    }
+                    ghostex_gx_chat_core::transcript::open_questions::AskerKind::Form => {
+                        let title = asker
+                            .form
+                            .as_ref()
+                            .map(|form| {
+                                if form.questions.len() == 1 {
+                                    form.questions[0].title.clone()
+                                } else {
+                                    form.title.clone()
+                                }
+                            })
+                            .filter(|title| !title.trim().is_empty())
+                            .unwrap_or_else(|| "Ghostex form".to_string());
+                        forms.push(json!({
+                            "id": asker.id,
+                            "title": title,
+                            "tags": asker.waiting_tags(),
+                            "questions": asker.count(),
+                        }));
+                    }
+                }
+            }
+            let asks: Vec<Value> = crate::coordinators::list_work_items(db, &key)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|item| item.dropped_at.is_none())
+                .flat_map(|item| {
+                    let item_ref = item.reference();
+                    item.asks
+                        .into_iter()
+                        .filter(|ask| ask.is_open())
+                        .map(move |ask| {
+                            json!({
+                                "item": item_ref,
+                                "tag": ask.tag,
+                                "title": ask.text,
+                                "holds": ask.holds,
+                            })
+                        })
+                })
+                .collect();
             let mut out = json!({
                 "items": record.open.iter().map(item_json).collect::<Vec<_>>(),
+                "pages": pages,
+                "forms": forms,
+                "asks": asks,
                 "coordinator": false,
             });
             if params.get("all").and_then(Value::as_bool) == Some(true) {

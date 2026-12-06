@@ -165,6 +165,16 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
         .ok_or_else(|| {
             CliError::Other("start-thread needs --task \"<brief>\" or --body-file <path>.".into())
         })?;
+    // `--page`: the thread's Live page is on the user's Being built list under that title, so the
+    // thread gives its page that <title> and the coordinator's show of it takes it off
+    // (coordinators/coming_pages.rs).
+    let task = match flag_text(&parsed.flags, "page") {
+        Some(page) => format!(
+            "{}\n\nThe Live page you make is on the user's Being built list as \"{page}\": give the page's <title> exactly that.",
+            task.trim_end()
+        ),
+        None => task,
+    };
     let (coordinator_row, flags) = target_coordinator(parsed)?;
     let view = read_view(&coordinator_row, &flags)?;
     let coordinator = &view["coordinator"];
@@ -446,6 +456,9 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
                 "sessionId": session_id,
                 "task": task.trim(),
                 "title": title,
+                // The Live page it makes, for the user's Being built list (coming_pages.rs).
+                "page": flag_text(&parsed.flags, "page"),
+                "pageAsk": flag_text(&parsed.flags, "pageAsk"),
             }),
             &local_flags,
         )?,
@@ -460,6 +473,11 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
                 "pendingMessage": task.trim(),
                 "sendRequestId": brief_send_id,
                 crate::coordinators::STARTED_BY_COORDINATOR_KEY: true,
+                // The Live page it makes, for the user's Being built list (coming_pages.rs): the
+                // title `--page` names, else gxserver finds it in the brief and uses `title`.
+                "title": title,
+                "page": flag_text(&parsed.flags, "page"),
+                "pageAsk": flag_text(&parsed.flags, "pageAsk"),
             }),
             &flags,
         )?,

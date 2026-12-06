@@ -21,6 +21,28 @@ use crate::approval::{ApprovalRequest, SensitiveAction};
 pub const SERVER_LINK_SUMMARY_TAIL: &str =
     "\" link its agents with this computer through Easy Connect";
 
+/// How gxserver's detail of a server link's ask names the server id the asking computer gives,
+/// followed by that id and a full stop: the app finds the computer whose link back the same click
+/// approves by it (CDXC:ServerLinks 2026-12-05 DECISION in server/src/remote_access/server_links.rs).
+pub const SERVER_LINK_SERVER_ID: &str = "It says it is Ghostex server ";
+
+/// The server id a server link's ask names in its detail ([`SERVER_LINK_SERVER_ID`]); `None` for
+/// any other request.
+pub fn server_link_asking_server_id(request: &ApprovalRequest) -> Option<String> {
+    if request.action != SensitiveAction::PairingApproveDevice
+        || !request.summary.ends_with(SERVER_LINK_SUMMARY_TAIL)
+    {
+        return None;
+    }
+    let (_, rest) = request
+        .detail
+        .as_deref()?
+        .split_once(SERVER_LINK_SERVER_ID)?;
+    let (id, _) = rest.split_once('.')?;
+    let id = id.trim();
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then(|| id.to_string())
+}
+
 /// How gxserver's detail of a server link's ask names what this computer already calls the
 /// server it claims to be, followed by that name and a closing quote.
 pub const SERVER_LINK_KNOWN_AS: &str = "already knows the server it names as \"";

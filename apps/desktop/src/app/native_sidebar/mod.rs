@@ -11,6 +11,7 @@ pub(crate) mod chief_row_view;
 mod claude_cloud;
 mod cloud_box;
 mod collections;
+mod computer_load_chip;
 pub(crate) mod computer_mark;
 mod decorations;
 mod disclosure;
@@ -42,6 +43,7 @@ pub(crate) mod menus;
 pub(crate) mod model;
 pub(crate) mod navigation;
 mod new_session_row;
+pub(crate) mod phone_card;
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
 mod pointer;
 mod project_header;

@@ -160,6 +160,10 @@ mod popup_dismissal;
 mod remote_gxserver_install_demo;
 #[path = "../app/window/remote_gxserver_install_modal.rs"]
 mod remote_gxserver_install_modal;
+#[path = "native_modal_demo/remote_screen_bar.rs"]
+mod remote_screen_bar_demo;
+#[path = "../app/window/remote_screen/shared_bar.rs"]
+mod remote_screen_shared_bar;
 #[path = "native_modal_demo/rename_session.rs"]
 mod rename_session_demo;
 #[path = "../app/window/rename_session_modal.rs"]
@@ -975,6 +979,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "crash-report" => crash_report_demo::open(&demo, cx),
         "update-available" => update_available_demo::open(&demo, cx),
         "notice-modal" => notice_modal_demo::open(&demo, cx),
+        "remote-screen-bar" => remote_screen_bar_demo::open(&demo, cx),
         "updates-menu" => updates_menu_demo::open(&demo, cx),
         "usage-loading" => usage_loading_demo::open(&demo, cx),
         "share-popover" => share_popover_demo::open(&demo, cx),
