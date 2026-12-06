@@ -210,17 +210,7 @@ pub fn answered_rows(
             }
             let tag = text(item, "tag");
             let key = format!("answered:needs-you:{tag}");
-            let outcome = match text(item, "answer").trim() {
-                "" => "",
-                answer
-                    if answer.eq_ignore_ascii_case("answered")
-                        || answer.eq_ignore_ascii_case("handled")
-                        || answer.eq_ignore_ascii_case("done") =>
-                {
-                    ""
-                }
-                answer => answer,
-            };
+            let outcome = super::recent_answers::outcome(text(item, "answer"));
             let mut row = json!({
                 "key": key,
                 "kind": "answered",

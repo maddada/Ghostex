@@ -23,6 +23,26 @@ pub const RECENT_SHOWN: usize = 5;
 /// A guard against a runaway agent: Recent never carries more rows than this, newest first.
 pub const RECENT_MAX: usize = 200;
 
+/// A Recent row's short answer (`outcome`), drawn as a quiet preview between its title and its
+/// time: the answer on one line (every run of spaces and line breaks one space), or "" for none
+/// and for a generic "Answered", "Handled" or "Done" the green mark already says (Q4784 A). The
+/// renderers cut it with an ellipsis at their width; the whole answer is in its read-only view.
+///
+/// CDXC:Coordinators 2026-12-06 DECISION:
+/// User, of a Recent row whose typed reply showed in a tall box over three lines: "ugly AF, should
+/// be only 1 line always". Every Inbox row is one line: the answer is a one-line muted preview
+/// with no box or fill behind it, on the desktop, the web build and the phone.
+pub fn outcome(answer: &str) -> String {
+    let answer = answer.trim();
+    if ["answered", "handled", "done"]
+        .iter()
+        .any(|word| answer.eq_ignore_ascii_case(word))
+    {
+        return String::new();
+    }
+    answer.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The read-only view of an answered question or to-do: its choices with the ones the reader
 /// picked marked, and the words they typed instead of a pick (`said`). `answer` is the answer as
 /// stored. A typed Reply is stored as the answer itself, so an answer that is not one of the

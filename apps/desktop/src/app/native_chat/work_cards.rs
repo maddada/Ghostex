@@ -1213,27 +1213,19 @@ impl NativeChatView {
                                 .text_color(p.card_muted.opacity(GROUP_ROW_TITLE_ALPHA))
                                 .child(title),
                         )
-                        .when(
-                            !outcome.is_empty()
-                                && !outcome.eq_ignore_ascii_case("answered")
-                                && !outcome.eq_ignore_ascii_case("handled")
-                                && !outcome.eq_ignore_ascii_case("done"),
-                            |el| {
-                                el.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .max_w(px(180.0 * s))
-                                        .truncate()
-                                        .px(px(6.0 * s))
-                                        .py(px(1.0 * s))
-                                        .rounded(px(5.0 * s))
-                                        .bg(p.foreground.opacity(0.05))
-                                        .text_size(px(PROSE_SIZE * 0.88 * s))
-                                        .text_color(p.muted)
-                                        .child(outcome),
-                                )
-                            },
-                        )
+                        // The answer as a quiet one-line preview, no box behind it (gx-chat-core
+                        // extras/recent_answers.rs `outcome`, where the user's decision lives).
+                        .when(!outcome.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(180.0 * s))
+                                    .truncate()
+                                    .text_size(px(PROSE_SIZE * 0.93 * s))
+                                    .text_color(p.muted)
+                                    .child(outcome),
+                            )
+                        })
                         .when(!age.is_empty(), |el| {
                             el.child(div().flex_shrink_0().text_color(p.muted).child(age))
                         })
