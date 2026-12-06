@@ -34,11 +34,12 @@ impl Scope {
     }
 
     /// The scope of another chat a link names by its session id (`G9jt7.Q4933`), when this
-    /// computer has that session.
+    /// computer has that session. Prefers an open session when a bare session id collides with an
+    /// older stopped row.
     pub(super) fn of_session(db: &Connection, session_id: &str) -> Option<Self> {
         let project_id: String = db
             .query_row(
-                "SELECT projectId FROM sessions WHERE sessionId = ?1 LIMIT 1",
+                "SELECT projectId FROM sessions WHERE sessionId = ?1 ORDER BY (lifecycleState = 'stopped') ASC, updatedAt DESC LIMIT 1",
                 [session_id],
                 |row| row.get(0),
             )
