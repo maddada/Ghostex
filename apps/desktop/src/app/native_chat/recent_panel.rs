@@ -399,12 +399,16 @@ impl NativeChatView {
         let read_only = &row["readOnly"];
         let age = text(row, "age");
         // The core's age is "now", "5m", "2h", "yesterday" or "3d": only a duration takes "ago".
+        // A seen status says "Seen" (gx-chat-core `settledWord`).
+        let word = Some(text(row, "settledWord"))
+            .filter(|word| !word.is_empty())
+            .unwrap_or_else(|| "Answered".to_string());
         let status = if age.is_empty() {
-            "Answered".to_string()
+            word
         } else if age.starts_with(|c: char| c.is_ascii_digit()) {
-            format!("Answered {age} ago")
+            format!("{word} {age} ago")
         } else {
-            format!("Answered {age}")
+            format!("{word} {age}")
         };
         let back = self.board.recent_back.then(|| {
             div()

@@ -30,14 +30,19 @@ pub(crate) fn computer_attention_alerts_for(
     )
 }
 
-/// The session's role from the coordinator records and session thread markers (for a raw row,
-/// which has no presentation fields yet).
+/// The session's role from background-session markers, coordinator records and session thread
+/// markers (for a raw row, which has no presentation fields yet).
 pub(crate) fn recorded_alert_role(
     db: &Connection,
+    repository: &crate::domain::DomainRepository<'_>,
+    paths: &crate::paths::GxserverPaths,
     session: &Value,
     project_id: &str,
     session_id: &str,
 ) -> AlertRole {
+    if crate::worker_alerts::is_background_session_for_paths(paths, repository, session) {
+        return AlertRole::Background;
+    }
     if crate::worker_alerts::is_worker_session(db, session) {
         return AlertRole::Thread;
     }
@@ -116,17 +121,22 @@ pub(crate) fn attention_state_alerts_for(
 }
 
 /// Stamps `attention.alerts` on one presentation session, once its coordinator fields are in.
-pub(crate) fn insert_attention_alerts(session: &mut Value) {
+pub(crate) fn insert_attention_alerts(session: &mut Value, is_background: bool) {
     let text = |key: &str| session.get(key).and_then(Value::as_str).map(str::to_string);
-    let mut role = alert_role(
-        text("coordinatorRole").as_deref(),
-        text("coordinatorSessionId").as_deref(),
-    );
-    if role == AlertRole::Session
-        && session.get("startedByCoordinator").and_then(Value::as_bool) == Some(true)
-    {
-        role = AlertRole::Thread;
-    }
+    let role = if is_background {
+        AlertRole::Background
+    } else {
+        let mut role = alert_role(
+            text("coordinatorRole").as_deref(),
+            text("coordinatorSessionId").as_deref(),
+        );
+        if role == AlertRole::Session
+            && session.get("startedByCoordinator").and_then(Value::as_bool) == Some(true)
+        {
+            role = AlertRole::Thread;
+        }
+        role
+    };
     let (project_id, session_id) = (
         text("projectId").unwrap_or_default(),
         text("sessionId").unwrap_or_default(),
@@ -196,10 +206,44 @@ pub(crate) const BLOCKED_ON_ERROR_REASON: &str =
     "Blocked: it stopped on an error Ghostex couldn't get past.";
 
 /// Stamps every session of a presentation snapshot.
-pub(crate) fn insert_attention_alerts_presentation_payload(snapshot: &mut Value) {
+pub(crate) fn insert_attention_alerts_presentation_payload(
+    snapshot: &mut Value,
+    background_sessions: &std::collections::HashSet<(String, String)>,
+) {
+    let supervisor_projects: std::collections::HashSet<String> = snapshot
+        .get("projects")
+        .and_then(Value::as_array)
+        .map(|projects| {
+            projects
+                .iter()
+                .filter(|project| {
+                    project
+                        .get("autopilotSupervisorProject")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                })
+                .filter_map(|project| {
+                    project
+                        .get("projectId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     if let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) {
         for session in sessions {
-            insert_attention_alerts(session);
+            let project_id = session
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let session_id = session
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let is_background = supervisor_projects.contains(project_id)
+                || background_sessions.contains(&(project_id.to_string(), session_id.to_string()));
+            insert_attention_alerts(session, is_background);
         }
     }
 }

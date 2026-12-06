@@ -7,7 +7,7 @@ use crate::server::AppState;
 use super::message::{AgentStartEvent, AlertEvent, AlertKind};
 
 /// CDXC:Notifications 2026-11-01 WHY:
-/// A phone hears of the feed rows the alert rule lets push: a finished, needs-input or failed row is queued for push with its own id once the row is stored, so the push and the row are one notice on the phone, and a row that was not stored (or that `Alert me for: Needs you only` or Autopilot's supervisor suppression kept quiet in `producer.rs`) sends nothing. Bell, custom and account rows stay on the computer. The title uses the same launcher display name as the mobile summary and the row's project name; the row's title (the session's title) and its text never go out.
+/// A phone hears of the feed rows the alert rule lets push: a finished, needs-input or failed row is queued for push with its own id once the row is stored, so the push and the row are one notice on the phone, and a row that was not stored (or that `Alert me for: Needs you only` or Ghostex background-session suppression kept quiet in `producer.rs`) sends nothing. Bell, custom and account rows stay on the computer. The title uses the same launcher display name as the mobile summary and the row's project name; the row's title (the session's title) and its text never go out.
 /// Finished rows keep the Finished switch and wording even while the session waits on the user; needs-input rows use the Waiting switch and its question wording.
 /// SEE-ALSO: server/src/notification_feed/producer.rs and failure.rs (where rows are committed).
 pub(crate) fn announce_feed_row(
@@ -17,7 +17,16 @@ pub(crate) fn announce_feed_row(
     row: &Value,
 ) {
     let kind = match row.get("kind").and_then(Value::as_str) {
-        Some("finished") => AlertKind::Finished,
+        Some("finished") => {
+            if crate::worker_alerts::is_background_session_for_paths(
+                &state.paths,
+                repository,
+                session,
+            ) {
+                return;
+            }
+            AlertKind::Finished
+        }
         Some("needsInput") => AlertKind::NeedsInput,
         Some("failed") => AlertKind::Failed,
         _ => return,

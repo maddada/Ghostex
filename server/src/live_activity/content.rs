@@ -408,9 +408,13 @@ pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Optio
     let is_worker_thread = !text(row, "coordinatorSessionId").is_empty()
         || text(row, "coordinatorRole") == "thread"
         || flag("startedByCoordinator");
+    let attention_suppressed = attention
+        .and_then(|value| value.get("alerts"))
+        .and_then(Value::as_bool)
+        == Some(false);
 
     if in_attention && attention_kind == "finished" && !waits_on_user {
-        if is_worker_thread {
+        if is_worker_thread || attention_suppressed {
             return None;
         }
         let finished_at = host_time(attention_text("enteredAt"))?;

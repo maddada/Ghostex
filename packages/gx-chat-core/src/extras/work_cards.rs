@@ -1773,6 +1773,11 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
     let statuses: Vec<Value> = statuses.into_iter().map(|(_, row)| row).collect();
+    let page_statuses: Vec<Value> = statuses
+        .iter()
+        .filter(|row| !text(row, "pageId").is_empty())
+        .cloned()
+        .collect();
     if rows.is_empty()
         && statuses.is_empty()
         && recent_rows.is_empty()
@@ -1821,24 +1826,33 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }
         }
     }
-    // Clear Inbox clears the statuses too.
+    // Clear Inbox clears the statuses too: the pages and the to-do style ones.
     clear_page_ids.extend(
         statuses
             .iter()
             .map(|row| text(row, "pageId").to_string())
             .filter(|id| !id.is_empty()),
     );
-    let clear_inbox = if clear_page_ids.is_empty() && clear_todo_tags.is_empty() {
+    let clear_status_ids: Vec<String> = statuses
+        .iter()
+        .map(|row| text(row, "statusId").to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    let clear_inbox = if clear_page_ids.is_empty()
+        && clear_todo_tags.is_empty()
+        && clear_status_ids.is_empty()
+    {
         Value::Null
     } else {
         json!({
             "label": "Clear Inbox",
-            "hint": clear_inbox_hint(clear_page_ids.len(), clear_todo_tags.len()),
-            "count": clear_page_ids.len() + clear_todo_tags.len(),
+            "hint": clear_inbox_hint(clear_page_ids.len() + clear_status_ids.len(), clear_todo_tags.len()),
+            "count": clear_page_ids.len() + clear_status_ids.len() + clear_todo_tags.len(),
             "command": {
                 "type": "markAllInboxRead",
                 "pageIds": clear_page_ids,
                 "todoTags": clear_todo_tags,
+                "statusIds": clear_status_ids,
             },
         })
     };
@@ -1860,8 +1874,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // renderer from before it draws nothing for it.
         "statuses": super::inbox_statuses::section(state, &statuses),
         // The header's Catch up button, and the run while it is open (`inbox_catch_up`).
-        "catchUpButton": super::inbox_catch_up::button(&rows, &statuses),
-        "catchUp": super::inbox_catch_up::value(state, context, &rows, &statuses),
+        // Catch up goes through the statuses that are pages; a to-do style one is read in place.
+        "catchUpButton": super::inbox_catch_up::button(&rows, &page_statuses),
+        "catchUp": super::inbox_catch_up::value(state, context, &rows, &page_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
         // The Being built row and the list it opens, `null` when nothing is coming
@@ -1884,10 +1899,10 @@ fn clear_inbox_hint(pages: usize, todos: usize) -> String {
     };
     let what = match (pages, todos) {
         (0, todos) => format!("Marks {} not needed.", count(todos, "to-do", "to-dos")),
-        (pages, 0) => format!("Marks {} seen.", count(pages, "page", "pages")),
+        (pages, 0) => format!("Marks {} seen.", count(pages, "status", "statuses")),
         (pages, todos) => format!(
             "Marks {} seen and {} not needed.",
-            count(pages, "page", "pages"),
+            count(pages, "status", "statuses"),
             count(todos, "to-do", "to-dos")
         ),
     };
@@ -2493,7 +2508,9 @@ fn question_rows_of(
                 // CDXC:Coordinators 2026-11-25 DECISION:
                 // User (Q4918): the Inbox's Archive says "Seen" on a page and "Not needed" on a
                 // to-do, lives only in the row's menu and the phone's swipe (Q4917), and shows a
-                // small Undo toast instead of the "Archived N · Undo" row.
+                // small Undo toast instead of the "Archived N · Undo" row. Statuses (pages that
+                // ask nothing) are the exception since 2026-12-06: their Seen is the row's own
+                // check and they have no menu or swipe (inbox_statuses.rs, Q706).
                 "dismiss": if asker.seen_only {
                     json!({ "type": "markAllInboxRead", "pageIds": [asker.id], "todoTags": [] })
                 } else {

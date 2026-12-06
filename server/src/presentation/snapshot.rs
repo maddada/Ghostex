@@ -37,7 +37,27 @@ pub fn read_presentation_snapshot(
     let families = read_session_fork_families(db, server_id)?;
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let revision = read_presentation_revision(db)?;
+    let mut background_sessions = std::collections::HashSet::new();
     let mut snapshot = repository.with_projects(|projects| {
+        let supervisor_projects: std::collections::HashSet<&str> = projects
+            .iter()
+            .filter(|project| crate::autopilot::is_supervisor_project(project))
+            .filter_map(|project| project.get("projectId").and_then(Value::as_str))
+            .collect();
+        for session in &sessions {
+            let project_id = session
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if crate::worker_alerts::is_background_session_in_project(
+                supervisor_projects.contains(project_id),
+                session,
+            ) {
+                if let Some(session_id) = session.get("sessionId").and_then(Value::as_str) {
+                    background_sessions.insert((project_id.to_string(), session_id.to_string()));
+                }
+            }
+        }
         project_snapshot_with_families(projects, sessions, &families, revision, sidebar_v2_selected)
     })?;
     insert_attention_notification_ids_presentation_payload(
@@ -51,7 +71,7 @@ pub fn read_presentation_snapshot(
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
     crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
     // After the coordinator fields: the verdict reads the session's role from them.
-    insert_attention_alerts_presentation_payload(&mut snapshot);
+    insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
     insert_session_chat_queue_presentation_payload(&mut snapshot, db);
     insert_session_chat_draft_presentation_payload(&mut snapshot, db);
     insert_session_agent_note_presentation_payload(&mut snapshot, db);
@@ -249,7 +269,11 @@ pub fn build_presentation_session_delta(
     );
     crate::agents::lead_links::insert_lead_session_projection(&mut presentation_session, db);
     crate::chief::insert_chief_session_projection(&mut presentation_session, db);
-    insert_attention_alerts(&mut presentation_session);
+    let is_background = crate::worker_alerts::is_background_session_in_project(
+        crate::autopilot::is_supervisor_project(&project),
+        &session,
+    );
+    insert_attention_alerts(&mut presentation_session, is_background);
     insert_session_chat_queue_session_projection(
         &mut presentation_session,
         db,
