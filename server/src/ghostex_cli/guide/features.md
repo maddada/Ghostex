@@ -3148,8 +3148,8 @@ archive it. Opened from Files instead, a page no agent published stays read-only
 page with no questions (a report or a mockup to look at) waits for you too: it
 ends with a "Reply about this page" box and an Archive button (which switches
 to Send to agent once you type a reply), and until you
-press it the page sits in the list above the chat box of things that need you
-("Page, not seen yet") and counts in its "need you". Pressing it tells the agent
+press it the page sits under **Statuses** in the list above the chat box (with a
+small gray count, never in the pink "need you" count). Pressing it tells the agent
 you saw the page, with your reply if you wrote one, and the page's card then
 says Seen. Pages an agent showed before this came in don't wait. In that list,
 a page's row has **Seen** in its ⋯ menu (on the phone, swipe the row), which does
@@ -5546,14 +5546,32 @@ version of the Projects features in Cursor and Claude Code.
   recommended one has a small star) or **Done**, and how long ago it was asked;
   below them, blocked work, plus collapsible **Snoozed** and **Recent**
   (recently handled questions, asks, approvals, to-dos, and work finished in the
-  latest turn, newest first; it clears itself) drawers at the bottom. Above them,
+  latest turn, newest first; it clears itself) drawers at the bottom. Right under
+  the questions, **Statuses** lists the Live pages that ask nothing (reports of
+  what was done, answers to something you asked) apart from your asks, newest
+  first, each with a gray page icon, the thread that sent it and when ("2:14 PM",
+  "Yesterday"). It shows the three newest, then **N more**; **Mark all read**
+  marks them all seen. Click its header (tap it on the phone) to fold it away;
+  it stays folded while the app runs. Opening a status counts as reading it, so
+  it moves to Recent, as one read with Read, Catch up or Mark all read does. Statuses never count in the pink number, make a sound or
+  send a notification: the Inbox header shows them as a small gray number of
+  their own. **Catch up** in the Inbox header (there even while the Inbox is
+  folded) goes through everything one at a time: each status as a card with its
+  thread, its picture, its title and when it was sent; press → or **Read** (swipe
+  right on the phone) to read it, ← or **Later** (swipe left) to keep it in the
+  Inbox, **Undo** (Z) takes back the last one, and Enter opens the page. After the
+  statuses a card says how many asks wait, with **Go to the asks** and **Stop
+  here**; each ask then opens full size with a thin Catch up strip (**Later**,
+  **Stop**), and answering it moves on to the next. **All caught up** lists what
+  you kept for later and closes itself after two seconds. Under Statuses,
   **Being built** with its count lists the Live pages you asked for that are not
   ready yet: click it (tap it on the phone) for each page's title, what you asked
   in your own words, which thread (or the coordinator itself) is making it, when
   you asked and how far along it is (Being built, Almost ready once its thread
   handed it in, or Stopped when its thread ended first, with **Restart**, which
   asks the coordinator to start it again on the same brief, and **Drop**). A page
-  leaves the list when it is shown and then waits in the Inbox like any Live page.
+  leaves the list when it is shown and then waits in the Inbox like any Live page
+  (under Statuses when it asks nothing).
   A coordinator adds a thread's page with `ghostex coordinator start-thread
   --page "<title>"` (a brief that asks for a Live page is listed too) and its own
   with `ghostex coordinator page add "<title>"`; `ghostex coordinator page list`
