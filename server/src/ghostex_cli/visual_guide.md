@@ -672,8 +672,10 @@ works.
    "Reply about this page" box and an Archive button (which switches live to
    Send to agent as soon as they type a reply), and its
    block carries `"awaitsSeen": true`, which keeps it in the reader's list of
-   things that need them. Once they press it you receive the page's answers
-   message with `{"seen": true}`, plus `"reply"` when they wrote one:
+   things that need them. Pressing Archive with no reply marks it read and
+   clears it from their list without sending a message to your chat; if they
+   write a reply and press Send to agent, you receive the page's answers
+   message with `{"seen": true}` and `"reply"`:
 
    ```
    <ghostex-page-answers page="7fb3c974921c07aade81deda4809122d" title="Release notes draft">

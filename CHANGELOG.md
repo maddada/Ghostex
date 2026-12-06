@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Archiving a read-only Live page no longer wakes the agent:** pressing Archive with no reply on a status or report Live page (one with no questions) marks it read and clears it from Needs you, the dock and Inbox without sending a chat message to the coordinator or agent; typing a reply or answering a page with questions still sends as before.
+
 ## 12.11.0 - 2026-12-05
 
 **Ghostex 12.11.0 is out.** The Windows installer updates an existing Ghostex and keeps your data, Autopilot gets its own rail button, and secrets can be kept as long as you choose.

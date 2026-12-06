@@ -643,8 +643,8 @@ async fn answer_session_chat_prompt(
             .map(str::trim)
             .filter(|name| (remove || restore) && !name.is_empty())
             .map(str::to_string);
-        // Seen on a coordinator flow page tells the coordinator now, as the page's own Archive
-        // does, instead of quietly (visual_pages/answers.rs `mark_flow_page_seen`).
+        // Seen on a coordinator flow page records its answered state and `flow_page_seen`
+        // silently via `submit` (visual_pages/answers.rs `mark_flow_page_seen`).
         let dismissed = if remove
             && dismissed.is_some()
             && crate::visual_pages::mark_flow_page_seen(state, &question_id).await

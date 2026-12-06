@@ -95,10 +95,16 @@ pub(crate) async fn submit(
     };
     let state_dir = state.paths.root_dir.clone();
     // The message the agent will get, built once (it reads the page's record and questions from
-    // disk) and measured before anything is stored.
-    let message = {
+    // disk) and measured before anything is stored. A seen-only acknowledgement on a page with no
+    // questions sends nothing to the chat (`is_seen_only_answers`).
+    let prepared = {
         let (state_dir, id, answers) = (state_dir.clone(), id.clone(), answers.clone());
         tokio::task::spawn_blocking(move || {
+            let has_questions =
+                page_questions(&state_dir, &id).is_some_and(|(_, questions)| !questions.is_empty());
+            if !has_questions && is_seen_only_answers(&answers) {
+                return None;
+            }
             let title = read_record(&state_dir, &id)
                 .and_then(|record| {
                     record
@@ -107,30 +113,33 @@ pub(crate) async fn submit(
                         .map(str::to_string)
                 })
                 .unwrap_or_else(|| "Live page".to_string());
-            tagged_answers_message(&state_dir, &id, &title, &answers)
+            Some(tagged_answers_message(&state_dir, &id, &title, &answers))
         })
         .await
     };
-    let Ok(message) = message else {
+    let Ok(message) = prepared else {
         return reply(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"ok": false, "error": "The answers could not be saved."}),
         );
     };
-    if too_long_for_agent(&message) {
-        return reply(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({"ok": false, "error": ANSWERS_TOO_LONG}),
-        );
+    let seen_only = message.is_none();
+    if let Some(message) = &message {
+        if too_long_for_agent(message) {
+            return reply(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"ok": false, "error": ANSWERS_TOO_LONG}),
+            );
+        }
     }
     let checked = started.elapsed();
     let stored = {
         let state_dir = state_dir.clone();
         let id = id.clone();
         let answers = answers.clone();
-        let delivery = Delivery::new(message, true);
+        let delivery = message.map(|message| Delivery::new(message, true));
         tokio::task::spawn_blocking(move || {
-            store_answers_with_delivery(&state_dir, &id, &answers, Some(&delivery))
+            store_answers_with_delivery(&state_dir, &id, &answers, delivery.as_ref())
         })
         .await
     };
@@ -167,9 +176,27 @@ pub(crate) async fn submit(
         "visualPageAnswersSaved",
         started.elapsed(),
         json!({
-            "pageId": id, "validationMs": checked.as_millis(), "storeMs": (started.elapsed() - checked).as_millis(),
+            "pageId": id, "seenOnly": seen_only, "validationMs": checked.as_millis(), "storeMs": (started.elapsed() - checked).as_millis(),
         }),
     );
+    if seen_only {
+        tokio::task::spawn_blocking(move || {
+            let started = Instant::now();
+            note_flow_page_seen(&state, &record, &answers);
+            mark_seen_locally(&state, &record, &id);
+            delivery::log_timing(
+                &state,
+                "visualPageQuestionsRefreshed",
+                started.elapsed(),
+                json!({"pageId": id, "seenOnly": true}),
+            );
+        });
+        return reply(
+            StatusCode::OK,
+            json!({"ok": true, "answeredAt": answered_at, "queued": false,
+                   "delivered": true, "deliveryPending": false}),
+        );
+    }
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
@@ -193,6 +220,67 @@ pub(crate) async fn submit(
     )
 }
 
+/// Whether `answers` is only a seen/archive acknowledgement with no typed reply, note, or other
+/// answer.
+///
+/// CDXC:SessionChat 2026-12-06 DECISION:
+/// User: "for every status page when i mark it seen we shouldn't send a message to the
+/// coordinator. I think same for pings (needs you / asks) that don't ask any questions: if i
+/// just selected archive at the bottom then we just remove the page from the dock but don't send
+/// anything to the coordinator (we need to mark it as read)". A seen-only submission on a page
+/// with no questions records `answeredAt` and marks the page read without sending a
+/// `<ghostex-page-answers>` chat message that would wake the agent; any typed reply, note, or
+/// answer keeps sending as before.
+pub(super) fn is_seen_only_answers(answers: &Value) -> bool {
+    let Some(map) = answers.as_object() else {
+        return false;
+    };
+    if map.get("seen") != Some(&Value::Bool(true)) {
+        return false;
+    }
+    map.iter().all(|(key, value)| {
+        key == "seen"
+            || match value {
+                Value::Null => true,
+                Value::String(text) => text.trim().is_empty(),
+                _ => false,
+            }
+    })
+}
+
+/// Records a silent seen/archive on the publishing session so every client (including phones
+/// already installed) drops the page from Needs you and the dock, shows it as Seen, and remembers
+/// it as read without sending a chat message.
+pub(super) fn mark_seen_locally(state: &AppState, record: &Value, id: &str) {
+    let reference = record["sessionRef"].as_str().unwrap_or_default();
+    if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
+        return;
+    }
+    let (Some(project), Some(session)) =
+        crate::agent_hooks::probing::parse_global_session_ref(reference)
+    else {
+        return;
+    };
+    let _ = crate::session_chat_open_questions::set_removed(state, &project, &session, id);
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let title: String = record
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace('"', "'");
+        let name = if title.is_empty() {
+            "an untitled form or page (marked read)".to_string()
+        } else {
+            format!("\"{title}\" (marked read)")
+        };
+        crate::session_chat_dismissed::record(&db, &project, &session, &name);
+    }
+    crate::session_chat_open_questions::refresh(state, &project, &session, None);
+}
+
 /// Whether a page's record was published from the coordinator flow page's file (`ghostex
 /// coordinator setup explain`).
 fn is_flow_page(state: &AppState, record: &Value) -> bool {
@@ -208,7 +296,7 @@ fn is_flow_page(state: &AppState, record: &Value) -> bool {
 
 /// A coordinator flow page marked seen: no coordinator sends it again (coordinators/setup.rs
 /// `flow_page_seen`).
-fn note_flow_page_seen(state: &AppState, record: &Value, answers: &Value) {
+pub(super) fn note_flow_page_seen(state: &AppState, record: &Value, answers: &Value) {
     if answers["seen"] != Value::Bool(true) || !is_flow_page(state, record) {
         return;
     }
@@ -221,13 +309,10 @@ fn note_flow_page_seen(state: &AppState, record: &Value, answers: &Value) {
     }
 }
 
-/// The Inbox's Seen on a coordinator flow page: sent as the page's own Archive sends it (`{"seen":
-/// true}` through its answers route), so the coordinator hears at once and no coordinator sends
-/// the page again. `false` for any other page, or one already answered, which Seen dismisses
-/// quietly as before (session_chat_dismissed.rs).
-///
-/// CDXC:Coordinators 2026-11-26 DECISION:
-/// The user, of the flow page a coordinator sends after its setup is saved: "Only when the user marks it seen, send the last question (the Live page suggestions offer)". Seen in the Inbox is silent for every other page (CDXC:SessionChat 2026-11-17 in session_chat_dismissed.rs), which would leave that question waiting for the user's next message, so on this one page Seen does what the page's Archive does.
+/// The Inbox's Seen on a coordinator flow page: records `{"seen": true}` on the page's record
+/// (and `flow_page_seen`) through `submit`, silently without sending a chat message (CDXC:SessionChat
+/// 2026-12-06 DECISION). `false` for any other page, or one already answered, which Seen dismisses
+/// quietly via `set_removed` (session_chat_dismissed.rs).
 pub(crate) async fn mark_flow_page_seen(state: &AppState, id: &str) -> bool {
     let record = {
         let state_dir = state.paths.root_dir.clone();
