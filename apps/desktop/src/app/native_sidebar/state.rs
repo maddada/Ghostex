@@ -97,9 +97,10 @@ pub(crate) struct NativeSidebarState {
     /// (chief.rs, window/main_hub_card.rs on the desktop, web_host/main_hub_card.rs on the web).
     pub(crate) main_hub_card_pending: Option<String>,
     pub(crate) main_hub_card_open: Option<(String, f32)>,
-    /// The card's window on the desktop.
+    /// Whether the row whose card is open was laid out this frame under the pointer, where the
+    /// card opened (chief.rs `main_hub_card_row_probe`); the desktop's card closes when not.
     #[cfg_attr(ghostex_web, allow(dead_code))]
-    pub(crate) main_hub_card_window: Option<gpui::AnyWindowHandle>,
+    pub(crate) main_hub_card_row: std::rc::Rc<std::cell::Cell<bool>>,
     /// The merged-PR popup a row's merge badge opened (work_chips.rs; window/merged_pr_popup.rs
     /// on the desktop, web_host/merged_pr_popup.rs on the web), and the last one a press outside
     /// closed, with when.
