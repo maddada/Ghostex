@@ -26,6 +26,7 @@
 ### 🩹 Fixes and polish
 
 - **No "Finished" notifications from worker threads:** coordinator threads (including threads started on another computer and resolved local threads) no longer create Finished notification rows, pushes, sounds, or Live Activity Finished entries when a turn ends; their Needs input waits, approvals, errors, coordinators' own Finished notifications, and plain sessions are unchanged.
+- **A Live page's ⋯ menu opens again on the phone:** tapping ⋯ on a Live page showed only a gray screen on Android and iPhone since Dark and Light moved into that menu. The menu now opens with all its rows, including Dark and Light.
 - **Claude chats wait for Windows Claude Swap updates instead of failing with "program not found":** on Windows, Native Claude sessions (`ghostex acp-host`) now wait on a shared cross-process lock while Ghostex switches or installs `cswap.exe` instead of racing the rename-and-reinstall window and failing with a bare `cswap` not-found error.
 - **More removes ask "Are you sure?" in place:** a routine's Remove in GBot Settings > Routines and Remove project in a missing folder's popover now read "Are you sure?" on the first click and act on the second, like the menus. Two quick clicks in a row don't count, and the button goes back after a few seconds instead of waiting forever.
 - **Remove and Delete buttons lose their red fill:** buttons that remove or delete something in Settings and the computer's dialogs now use the same fill as the buttons beside them, with only their label in red, like the phone's.
