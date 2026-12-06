@@ -164,6 +164,7 @@ impl GhostexGpuiApp {
             local.and_then(|chief| chief_status(chief, scale)),
         )
         .on_prepaint(super::menus::record_menu_owner(&owner))
+        .on_prepaint(self.main_hub_card_row_probe(STATIC_ROW_KEY))
         // Resting on the row opens Chief of Staff's card beside the sidebar.
         .on_hover({
             let owner = owner.clone();
@@ -330,6 +331,31 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// A prepaint callback for the Main Hub row `key`: while that row's card is open, it reports
+    /// the row as still under the pointer at the place the card opened, so the card stays up
+    /// (window/main_hub_card.rs). A scroll, the row going away or a hover-out that never came
+    /// leaves it unreported, and the card closes.
+    pub(crate) fn main_hub_card_row_probe(
+        &self,
+        key: &str,
+    ) -> impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static {
+        let opened_at = self
+            .native_sidebar
+            .main_hub_card_open
+            .as_ref()
+            .filter(|(open, _)| open == key)
+            .map(|(_, top)| *top);
+        let row = self.native_sidebar.main_hub_card_row.clone();
+        move |bounds, window, _| {
+            if let Some(top) = opened_at
+                && (bounds.top().as_f32() - top).abs() < 1.0
+                && bounds.contains(&window.mouse_position())
+            {
+                row.set(true);
+            }
+        }
     }
 
     /// A press on the row: the chat or the menu takes over, so the card goes and stays gone until

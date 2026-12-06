@@ -360,6 +360,11 @@ pub(crate) fn open_workspace_window(
                     app.voice_agent_window_deactivated(cx);
                     app.dictate_hotkey_window_deactivated(window, cx);
                     app.close_gpui_titlebar_popup(None, window, cx);
+                    // A sidebar tooltip and the Main Hub card beside the sidebar go with the
+                    // window's focus, so neither is left up while the user is in another app
+                    // (CDXC:Chief 2026-12-06 in window/main_hub_card.rs).
+                    gpui_component::Root::hide_tooltip(window, cx);
+                    app.dismiss_main_hub_card(cx);
                     /*
                     CDXC:Sidebar 2026-08-02:
                     Pointer-moved events stop arriving once the window is

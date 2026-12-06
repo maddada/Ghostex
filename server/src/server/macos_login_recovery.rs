@@ -115,7 +115,7 @@ pub(super) fn install(port: u16) -> Result<()> {
 
 /// CDXC:ServerDaemon 2026-11-06 DECISION: User: test and isolated gxservers left `com.madda.ghostex-isolated.<port>.gxserver-login-recovery.plist` files behind in ~/Library/LaunchAgents; "an isolated gxserver (GHOSTEX_HOME other than the real one, or a dev port) should not install the login-recovery LaunchAgent at all", and `stop-all` on one removes any it did install. A dev port without GHOSTEX_HOME counts too: its label falls in the production `com.madda.ghostex.` namespace, so installing would overwrite the user's own recovery agent with the dev port.
 pub(crate) fn is_isolated_profile(port: u16) -> bool {
-    ghostex_paths::uses_separate_profile() || port != crate::constants::GXSERVER_LOCAL_API_PORT
+    crate::config::is_isolated_profile(port)
 }
 
 /// Boots out and deletes this profile's recovery agent. Only labels in the isolated namespace are
