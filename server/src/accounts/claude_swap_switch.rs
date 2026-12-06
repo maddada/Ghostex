@@ -55,12 +55,69 @@ struct State {
 /// Held while a switch moves and installs files, so Ghostex hands out no cswap halfway through.
 static SWITCHING: Mutex<()> = Mutex::new(());
 
+/// Cross-process lock held on Windows while a switch or install moves or writes `cswap.exe`.
+///
+/// CDXC:AgentProviders 2026-12-06 WHY:
+/// `SWITCHING` only serializes threads inside `gxserver`, while Native Claude sessions run in
+/// separate `ghostex acp-host` processes. While `switch()` renamed `cswap.exe` aside and ran
+/// `uv tool install` (~20-70s on Windows), a starting or self-healing `ghostex acp-host` passed
+/// straight through its own process's `SWITCHING`, found no `cswap.exe`, fell back to bare
+/// `cswap`, failed with `program not found`, and burned all three self-heal restarts before the
+/// install finished. A kernel advisory lock on `switch.lock` makes separate `ghostex` processes
+/// wait for the switch or install to finish, and Windows releases it automatically if the owner
+/// exits or crashes.
+pub(crate) struct InstallLock {
+    _file: Option<std::fs::File>,
+    _turn: Option<std::sync::MutexGuard<'static, ()>>,
+}
+
 fn dir() -> PathBuf {
     managed_tools::paths::tools_root().join("claude-swap")
 }
 
 fn state_path() -> PathBuf {
     dir().join("switch.json")
+}
+
+fn lock_path() -> PathBuf {
+    dir().join("switch.lock")
+}
+
+fn acquire_exclusive_file_lock() -> Option<std::fs::File> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let path = lock_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
+/// Holds both the in-process mutex and the cross-process lock file on Windows while a fresh
+/// `cswap` install runs (`helper_tools.rs`), so concurrent `ghostex acp-host` launches wait for
+/// `cswap.exe` instead of failing mid-install.
+pub(crate) fn hold_install_lock() -> InstallLock {
+    if !cfg!(windows) {
+        return InstallLock {
+            _file: None,
+            _turn: None,
+        };
+    }
+    let turn = SWITCHING.lock().unwrap_or_else(|error| error.into_inner());
+    let file = acquire_exclusive_file_lock();
+    InstallLock {
+        _file: file,
+        _turn: Some(turn),
+    }
 }
 
 fn side_by_side_root() -> PathBuf {
@@ -101,10 +158,15 @@ pub(crate) fn pending() -> Option<Pending> {
         .and_then(|state| state.pending)
 }
 
-/// Returns once no switch is moving files (helpers::executable calls it before handing out cswap).
+/// Returns once no switch or install is moving or writing `cswap.exe` in this or another process
+/// (`helpers::executable` calls it before handing out `cswap`).
 pub(crate) fn wait_for_switch() {
-    if cfg!(windows) {
-        drop(SWITCHING.lock().unwrap_or_else(|error| error.into_inner()));
+    if !cfg!(windows) {
+        return;
+    }
+    drop(SWITCHING.lock().unwrap_or_else(|error| error.into_inner()));
+    if let Ok(file) = std::fs::OpenOptions::new().read(true).open(lock_path()) {
+        let _ = file.lock_shared();
     }
 }
 
@@ -376,6 +438,9 @@ pub(crate) fn switch(home: &Path, log: &managed_tools::Log) -> Result<Option<Str
     };
     // A held launcher refuses the rename (Windows lets a venv folder with running files be
     // renamed), so the launchers go aside first and a refusal leaves the install as it was.
+    // Hold the cross-process lock across rename + install so separate `ghostex acp-host`
+    // processes wait instead of seeing `cswap.exe` missing mid-switch.
+    let file_lock = acquire_exclusive_file_lock();
     let stamp = chrono::Utc::now().format("%Y%m%d%H%M%S").to_string();
     let mut order: Vec<&PathBuf> = pending.holds.iter().filter(|path| path.exists()).collect();
     order.sort_by_key(|path| path.is_dir());
@@ -419,6 +484,7 @@ pub(crate) fn switch(home: &Path, log: &managed_tools::Log) -> Result<Option<Str
     state.pending = None;
     cleanup(&mut state);
     write_state(&state)?;
+    drop(file_lock);
     crate::agent_hooks::probing::refresh_cli_environment(home);
     log.line(&match spec {
         Some(_) => format!("Switched to {}.", target_label()),

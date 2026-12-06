@@ -289,11 +289,16 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
         return Err("acp-host requires --agent <family>.".to_string());
     }
     if let Some(slot) = wrapper_slot.filter(|s| super::spec::is_valid_account_wrapper_slot(s)) {
-        // Ignore any caller-supplied `--account-wrapper-bin` path; always resolve the installed
-        // `cswap` / `xswap` executable through Ghostex's own accounts helper.
+        // Ignore any caller-supplied `--account-wrapper-bin` path; `build_acp_server_argv` and
+        // `build_cli_switch_argv_with_options` resolve the installed `cswap` / `xswap` binary
+        // through Ghostex's own accounts helper after `host_lock` is acquired, so waiting on a
+        // Windows `cswap` switch never delays acquiring the per-session host lock.
         let _ = wrapper_bin;
-        if let Some(bin) = super::spec::resolve_account_wrapper_executable(&family) {
-            profile.account_wrapper = Some(AcpAccountWrapper { bin, slot });
+        if let Some(bin) = super::spec::account_wrapper_helper_name(&family) {
+            profile.account_wrapper = Some(AcpAccountWrapper {
+                bin: bin.to_string(),
+                slot,
+            });
         }
     }
     Ok(HostArgs {

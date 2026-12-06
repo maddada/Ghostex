@@ -784,19 +784,29 @@ pub(crate) fn is_valid_account_wrapper_slot(slot: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+pub(crate) fn account_wrapper_helper_name(family: &str) -> Option<&'static str> {
+    match family {
+        "claude" => Some("cswap"),
+        "codex" => Some("xswap"),
+        _ => None,
+    }
+}
+
 /// Resolve Ghostex's installed `cswap` or `xswap` executable strictly from Ghostex's own accounts
 /// helper (never from a caller-supplied command path). Falls back to the bare helper name on PATH.
 pub(crate) fn resolve_account_wrapper_executable(family: &str) -> Option<String> {
-    let helper = match family {
-        "claude" => "cswap",
-        "codex" => "xswap",
-        _ => return None,
-    };
-    let resolved = crate::accounts::launch::home()
-        .ok()
-        .and_then(|home| crate::accounts::helpers::executable(&home, helper))
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| helper.to_string());
+    let helper = account_wrapper_helper_name(family)?;
+    let resolved = match crate::accounts::launch::home() {
+        Ok(home) => crate::accounts::helpers::executable(&home, helper),
+        Err(_) => {
+            if helper == "cswap" {
+                crate::accounts::claude_swap_switch::wait_for_switch();
+            }
+            crate::platform::live_path::find(helper, &[])
+        }
+    }
+    .map(|p| p.to_string_lossy().to_string())
+    .unwrap_or_else(|| helper.to_string());
     Some(resolved)
 }
 
