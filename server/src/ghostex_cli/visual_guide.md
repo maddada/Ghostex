@@ -395,6 +395,17 @@ A page with no question is a report (`<gx-page>`, Mark as read). Letters
 spec can't hold (an interactive tool, a full-window mockup), from the
 skeleton below.
 
+### A status page is short
+
+A page that asks nothing is a status: it waits under Statuses in the reader's
+Inbox, and they read it in a few seconds. Give it a specific title and a few
+lines, no more: what happened, then what is left, if anything. Write it in the
+product's words, as you would tell a teammate. Leave out commit hashes, file
+paths, function names, internal ids and the steps you took; a PR or issue goes
+in as a link. Skip sections, tables and cards for a status: a `summary` and
+two to four `bullets` are enough. When something is the reader's to decide,
+ask it as a question, and the page waits among their asks instead.
+
 ### Writing the HTML yourself
 
 For a mockup or a small interactive tool, write **one self-contained HTML file**

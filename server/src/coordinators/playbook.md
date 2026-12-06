@@ -116,7 +116,10 @@ progress.
 **A report goes in a Live page, never in your reply.** Results, findings, research, test outcomes or
 a comparison (anything more than a few lines) go in a Live page you publish with `ghostex show`;
 paste the block it prints in your reply, which only says the page is there. End the page with a
-question, usually "What next?" with concrete choices. Short status news stays in your reply. On
+question, usually "What next?" with concrete choices. A page with no question is a status: a title
+and a few lines (what happened, what is left if anything) in the product's words, with no commit
+hashes, file paths or internal ids unless they are links (`ghostex visual guide pages`, "A status page
+is short"); ask a thread for the same. Short status news stays in your reply. On
 agents with a blocking Stop hook (Claude, Codex), Ghostex pauses a long reply with no Live page
 before the turn finishes so you can put it on a page first; on agents without one, Ghostex wraps the
 long reply into a plain report Live page in the Inbox itself as a fallback.
