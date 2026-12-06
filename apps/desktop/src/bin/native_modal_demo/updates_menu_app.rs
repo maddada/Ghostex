@@ -571,6 +571,10 @@ pub(crate) mod titlebar {
         pub(crate) fn provider_label(provider: &str) -> &'static str {
             match provider {
                 "codex" => "Codex",
+                "cursor" => "Cursor",
+                "antigravity" => "Antigravity",
+                "copilot" => "Copilot",
+                "grok" => "Grok Build",
                 _ => "Claude",
             }
         }
