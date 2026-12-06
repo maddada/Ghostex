@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The security log folds open instead of being a switch:** Settings > Security's Log is one "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log. A changed log's warning shows even while it is folded, and a security row in the bell opens the log unfolded.
 - **A tidier project tooltip:** resting on a project's name in the sidebar shows its name with a quiet "3 repos" or "Worktree" beside it, then short labelled rows: Folder (starting with `~`, shortened in the middle), Sessions and Changes with their numbers lined up, and On, each computer with its own icon. Rows with nothing to say, like Changes when nothing changed, are left out. On the computer and the web.
 - **Your pictures show as pictures on finished-items pages:** under What you asked, a picture you pasted into a request is now a small thumbnail at the start of the row that opens full size when clicked, instead of its file path. The [x] marks are gone (a request still open says Not done), and a long request is cut at a whole word with Show all to read the rest.
 - **Requests with pictures keep their words:** pictures you paste into a message to a coordinator no longer use up the room kept for your words, so a request with pictures keeps as many words as one without, and every picture is kept whole.
