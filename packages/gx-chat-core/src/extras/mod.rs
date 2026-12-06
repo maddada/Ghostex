@@ -12,6 +12,7 @@ pub mod agents;
 pub mod autopilot;
 pub mod autopilot_card;
 pub mod background_tasks;
+pub mod being_built;
 pub mod boosts;
 pub mod branch_picker;
 pub mod chat_pills;

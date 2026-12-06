@@ -63,6 +63,9 @@ pub enum QuickAccessRow {
         title: String,
         icon: QuickAccessIcon,
         hotkey: String,
+        /// The row took its first press and reads "Are you sure?" (crate::confirm_in_place).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        armed: bool,
     },
     #[serde(rename_all = "camelCase")]
     Project {

@@ -200,6 +200,10 @@ pub fn usage() -> String {
             "Report which phone screen was opened (the screen's fixed name only) to the machine's usage analytics",
         ),
         format_help_command(
+            "client-error --client mobile --category mobile_connect_failed [--reason <timeout|unreachable|auth_failed|ssh_failed|relay_failed|unknown>] [--json]",
+            "Report why a phone could not reach this computer (a fixed reason only) to the machine's usage analytics",
+        ),
+        format_help_command(
             "saved-prompts <action> --payload-json json --json",
             "Read and update the daemon-owned Saved Prompts library",
         ),

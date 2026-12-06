@@ -572,7 +572,25 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
     }
 }
 
-fn command_row(command: &PaletteCommand, data: &QuickAccessData) -> QuickAccessRow {
+/// CDXC:ContextMenus 2026-12-06 DECISION:
+/// User (Q629): Quick Access's destructive commands ask "Are you sure?" in their own row, the same confirm-in-place as the menus (crate::confirm_in_place): Session: Close, Restart Ghostex, Quit Ghostex and Quit Ghostex & BG Service. Quick Access is a list, not a menu, so the first Enter or click arms the row and the window stays open; a second press under 200 ms counts for nothing; the row goes back after 4 s, when the selection moves, when the query or tab changes, or when Quick Access closes (QuickAccessController::armed_command). A Session: Close confirmed here does not ask the busy-close dialog again.
+const CONFIRM_IN_PLACE_COMMAND_KEYS: &[&str] = &[
+    "hotkey:closeFocusedSession",
+    "appLifecycle:restart",
+    "appLifecycle:quit",
+    "appLifecycle:quitWithBackgroundServices",
+];
+
+/// Whether the Commands row `key` asks "Are you sure?" in its place before it runs.
+pub(crate) fn confirms_in_place(key: &str) -> bool {
+    CONFIRM_IN_PLACE_COMMAND_KEYS.contains(&key)
+}
+
+fn command_row(
+    command: &PaletteCommand,
+    data: &QuickAccessData,
+    armed_key: Option<&str>,
+) -> QuickAccessRow {
     let platform = data.platform();
     let (title, icon, hotkey) = match command {
         PaletteCommand::Project {
@@ -616,9 +634,16 @@ fn command_row(command: &PaletteCommand, data: &QuickAccessData) -> QuickAccessR
             String::new(),
         ),
     };
+    let key = command.key();
+    let armed = armed_key == Some(key.as_str());
     QuickAccessRow::Command {
-        key: command.key(),
-        title,
+        title: if armed {
+            crate::confirm_in_place::CONFIRM_IN_PLACE_LABEL.to_string()
+        } else {
+            title
+        },
+        key,
+        armed,
         icon: QuickAccessIcon::asset(&icon, None),
         hotkey: if hotkey.is_empty() {
             String::new()
@@ -717,8 +742,12 @@ fn sidebar_message_icon(command_id: &str) -> &'static str {
 }
 
 /// The Commands list: one ranked "Results" group while searching, and the three hairline-separated
-/// sections at rest.
-pub(crate) fn command_groups(query: &str, data: &QuickAccessData) -> Vec<QuickAccessGroup> {
+/// sections at rest. `armed_key` is the row that reads "Are you sure?".
+pub(crate) fn command_groups(
+    query: &str,
+    data: &QuickAccessData,
+    armed_key: Option<&str>,
+) -> Vec<QuickAccessGroup> {
     let populations = populations(data);
     let trimmed = js_trim(query);
     if !trimmed.is_empty() {
@@ -733,7 +762,7 @@ pub(crate) fn command_groups(query: &str, data: &QuickAccessData) -> Vec<QuickAc
             separated: false,
             rows: results
                 .into_iter()
-                .map(|command| command_row(command, data))
+                .map(|command| command_row(command, data, armed_key))
                 .collect(),
         }];
     }
@@ -773,7 +802,7 @@ pub(crate) fn command_groups(query: &str, data: &QuickAccessData) -> Vec<QuickAc
             separated: !groups.is_empty(),
             rows: commands
                 .iter()
-                .map(|command| command_row(command, data))
+                .map(|command| command_row(command, data, armed_key))
                 .collect(),
         });
     }
@@ -983,14 +1012,14 @@ mod tests {
     #[test]
     fn an_enabled_extension_is_an_open_row_found_by_its_name() {
         let data = data_with_lazygit();
-        let groups = command_groups("lazygit", &data);
+        let groups = command_groups("lazygit", &data, None);
         let rows: Vec<&QuickAccessRow> = groups.iter().flat_map(|group| &group.rows).collect();
         let QuickAccessRow::Command { key, title, .. } = rows.first().expect("a row") else {
             panic!("a command row");
         };
         assert_eq!(key, "extension:lazygit");
         assert_eq!(title, "Open Lazygit");
-        let at_rest = command_groups("", &data);
+        let at_rest = command_groups("", &data, None);
         assert!(at_rest.iter().flat_map(|group| &group.rows).any(
             |row| matches!(row, QuickAccessRow::Command { key, .. } if key == "extension:lazygit")
         ));
@@ -1009,7 +1038,7 @@ mod tests {
     }
 
     fn has_row(data: &QuickAccessData, wanted: &str) -> bool {
-        command_groups("", data)
+        command_groups("", data, None)
             .iter()
             .flat_map(|group| &group.rows)
             .any(|row| matches!(row, QuickAccessRow::Command { key, .. } if key == wanted))
@@ -1029,7 +1058,7 @@ mod tests {
     #[test]
     fn no_extension_rows_without_enabled_extensions() {
         let data = QuickAccessData::default();
-        assert!(command_groups("", &data)
+        assert!(command_groups("", &data, None)
             .iter()
             .flat_map(|group| &group.rows)
             .all(|row| !matches!(row, QuickAccessRow::Command { key, .. } if key.starts_with("extension:"))));

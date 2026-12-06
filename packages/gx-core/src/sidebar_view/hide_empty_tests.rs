@@ -104,6 +104,7 @@ fn view_of(
         joined_spaces: Default::default(),
         spaces: None,
         spaces_enabled: false,
+        autopilot: Default::default(),
         collections: CollectionsState::default(),
         local_machine_loaded: true,
         tag_filter_labels: labels.iter().map(|label| label.to_string()).collect(),

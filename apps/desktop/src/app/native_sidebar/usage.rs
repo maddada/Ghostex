@@ -596,8 +596,13 @@ impl GhostexGpuiApp {
             .relative()
             .w_full()
             .flex_shrink_0()
-            // The star request sits above the meters (github_star.rs).
-            .children(self.render_native_sidebar_star_request(appearance, cx))
+            // One card above the meters: a phone's update or away card, else the star request
+            // (github_star.rs), else the slim Connect a Phone entry (phone_card.rs).
+            .children(
+                self.render_native_sidebar_phone_notice(appearance, cx)
+                    .or_else(|| self.render_native_sidebar_star_request(appearance, cx))
+                    .or_else(|| self.render_native_sidebar_connect_phone_entry(appearance, cx)),
+            )
             // Under the line, so the handle in it is above the zone and takes its own hover.
             .children(zone)
             .children(line)

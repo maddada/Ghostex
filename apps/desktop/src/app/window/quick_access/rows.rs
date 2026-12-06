@@ -113,6 +113,23 @@ fn row_text(p: &QuickAccessPalette, title: &str, subtitle: &str) -> gpui::Div {
     row_text_marked(p, title, subtitle, &QuickAccessIcon::None, &[])
 }
 
+/// An armed row's "Are you sure?" (gx-core confirm_in_place.rs): in the destructive red, bold,
+/// as an armed menu row draws (CDXC:ContextMenus 2026-10-10 in app/context_menu.rs).
+fn armed_row_text(p: &QuickAccessPalette, title: &str) -> gpui::Div {
+    h_flex().flex_1().min_w_0().child(
+        div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(px(QUICK_ACCESS_ROW_FONT_SIZE))
+            .line_height(px(20.0))
+            .font_weight(FontWeight::BOLD)
+            .text_color(hsla(p.destructive))
+            .child(SharedString::from(title.to_string())),
+    )
+}
+
 /// The search words' style: the hit fill, `color`, semibold.
 fn hit_style(p: &QuickAccessPalette, color: gpui::Rgba) -> HighlightStyle {
     HighlightStyle {
@@ -329,6 +346,7 @@ pub(crate) fn quick_access_row<V: 'static>(
             title,
             icon,
             hotkey,
+            armed,
         } => row_shell(
             p,
             ("quick-access-command", index),
@@ -339,7 +357,11 @@ pub(crate) fn quick_access_row<V: 'static>(
             cx,
         )
         .child(glyph_tile(p, icon))
-        .child(row_text(p, title, ""))
+        .child(if *armed {
+            armed_row_text(p, title)
+        } else {
+            row_text(p, title, "")
+        })
         .children((!hotkey.is_empty()).then(|| hotkey_keycaps(p, hotkey)))
         .into_any_element(),
         QuickAccessRow::Project {
