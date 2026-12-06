@@ -243,6 +243,8 @@ pub struct MarkAllReadUndo {
     /// `(page id, dismissal name)`.
     pub pages: Vec<(String, String)>,
     pub todo_tags: Vec<String>,
+    /// To-do style statuses (`S3`) marked seen (extras/inbox_statuses.rs).
+    pub status_ids: Vec<String>,
     /// What the toast says ("Marked 2 pages seen").
     pub label: String,
     pub expires_at_ms: i64,

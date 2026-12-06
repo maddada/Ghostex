@@ -159,7 +159,8 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
     // Dismiss, or on a row that asks no question gx-chat-core's `dismissLabel`: Seen on a page
     // that only waits to be seen, Not needed on a to-do. None sends the agent anything now; Seen
     // and Not needed show an Undo toast. This menu (and the phone's swipe) is the only place they
-    // live: the row has no button of its own for them (gx-chat-core work_cards.rs, Q4917).
+    // live: the row has no button of its own for them (gx-chat-core work_cards.rs, Q4917). A
+    // status row is the exception: its Seen is its own check (inbox_statuses.rs, Q706).
     if row["dismiss"].is_object() {
         let label = row["dismissLabel"].as_str().unwrap_or("Dismiss");
         let icon = if super::work_actions::is_clear_label(label) {
@@ -291,6 +292,10 @@ fn row_markdown(row: &Value, forms: &Value) -> String {
             }
             join(parts)
         }
+        // A to-do style status: its title and Markdown details.
+        "status" if row["note"] == true => {
+            join(vec![format!("## {title}"), text(row, "body").to_string()])
+        }
         _ => String::new(),
     }
 }
@@ -342,6 +347,10 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
     }
     if row["page"] == true && status == "needs" {
         return ("titlebar/file.svg", color);
+    }
+    // A to-do style status: the to-do's checkbox, gray as the Statuses section's marks are.
+    if row["note"] == true {
+        return (super::inbox_statuses::NOTE_ICON, p.card_muted);
     }
     // A question form that needs him: the visuals list's checklist (questions_list.rs
     // `kind_icon`), in the same pink.

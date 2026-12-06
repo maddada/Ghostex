@@ -973,9 +973,10 @@ computer, any session but the agent's own. Each clear is in the security log wit
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--recommended <label>] [--free-text] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
-  ghostex needs-you drop Q<n> [--session <alias|id|title>]
+  ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
 
 A session holds at most 100 open to-dos; add is refused at the limit until done or drop clears some.
 add: when a step can only be done by the user (an owner-only command, a phone tap, a browser
@@ -1002,9 +1003,16 @@ user answers in their own words ("Tell me the tester count"), so no answers are 
 its content) under Needs you in your reply. The user's answer arrives as a message: "Q61: Done" (or the answer they picked, or their
 own words). Inside a coordinator's thread the to-do goes to the coordinator's Needs you list,
 and the user's answer still reaches you.
-list: the open to-dos (--all adds the ones settled lately and how).
+status: a short report that asks nothing ("Settings search fixed and pushed"), shown under
+Statuses in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
+sound and never counts as Needs you. --detail is Markdown (text, bullets, links, ``` blocks), up to
+4000 characters, no pictures. Use it for a short status without pictures; publish a Live page
+(`ghostex visual guide`) for a long report, a mockup, pictures or anything that asks. It takes its
+own id (S3); the user's Seen reaches you with your next message. Inside a coordinator's thread it
+goes to the coordinator's Inbox, named by the thread.
+list: the open to-dos and unseen statuses (--all adds the to-dos settled lately and how).
 done: you saw it happen yourself (the port answers now), so it leaves the user's list.
-drop: it is no longer needed.
+drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).
 --session: the session the to-do belongs to. Without it the calling session is used, read from
 the variables every Ghostex pane exports, or, when the agent hides them (a Codex whose
 shell_environment_policy is inherit = "core"), from the Ghostex pane the agent runs in."#

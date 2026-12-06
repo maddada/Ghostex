@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Mark a status Seen in one click, and short statuses without a page:** point at a status in the Inbox and its time turns into a check that marks it Seen (on the phone the check is always at the row's end); statuses no longer have a right-click menu or swipe. An agent can now send a short status without pictures as a to-do style row under Statuses, which opens its details in the to-do's floating card with Seen in place of Done and never pings. On the computer, the web and the phone.
 - **The phone's bottom bar floats over your theme:** on the Sessions screen the bar with Voice, Search, Web, Usage and Devices is now a rounded bar floating just above the gesture handle or home indicator, showing your theme's artwork softly blurred (or the theme's own colour without artwork) instead of a black strip, and the artwork runs on to the bottom edge with no strip of it under the bar. Computers now reads Devices so every label fits, also with large text.
 - **The security log folds open instead of being a switch:** Settings > Security's Log is one "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log. A changed log's warning shows even while it is folded, and a security row in the bell opens the log unfolded.
 - **The Windows tray menu stays open while you read it:** it no longer closes by itself when an agent starts or finishes. Changes that arrive while it is open show the next time you open it.

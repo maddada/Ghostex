@@ -90,7 +90,7 @@ pub(crate) fn needs_you_identity(project_id: &str, session_id: &str) -> String {
         .lock()
         .ok()
         .and_then(|frames| frames.get(&frame_key(project_id, session_id)).cloned())
-        .map(|value| value["items"].to_string())
+        .map(|value| format!("{}{}", value["items"], value["statuses"]))
         .unwrap_or_default();
     let runs = super::runner::identity_for_session(project_id, session_id);
     if runs.is_empty() {
@@ -401,6 +401,42 @@ pub(crate) fn handle_needs_you_request(
             changed(state, db, repository, &project_id, &session_id, &record);
             Ok(json!({ "tag": item.tag, "title": item.title, "coordinator": false }))
         }
+        "status" => {
+            // A to-do style status: it asks nothing, so a thread's goes straight onto its
+            // coordinator's own record (named by the thread), never onto a work item as an ask.
+            let (owner, from_thread) = match &thread {
+                Some(thread) => {
+                    let name = repository
+                        .get_session(&project_id, &session_id)?
+                        .and_then(|session| {
+                            session
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                        })
+                        .unwrap_or_default();
+                    (thread.coordinator_key(), name)
+                }
+                None => (key.clone(), String::new()),
+            };
+            let _lock = store::write_lock();
+            let session = session_of(repository, &owner.0, &owner.1)?;
+            let mut record = NeedsYouRecord::of(&session);
+            let note = record.add_status(
+                &text(params, "title"),
+                &text(params, "detail"),
+                &from_thread,
+                &crate::coordinators::now_iso(),
+            )?;
+            store::write(db, &owner.0, &owner.1, &record)?;
+            changed(state, db, repository, &owner.0, &owner.1, &record);
+            Ok(json!({
+                "id": note.id,
+                "title": note.title,
+                "status": true,
+                "coordinator": thread.is_some(),
+            }))
+        }
         "list" => {
             if let Some(thread) = thread {
                 return Ok(json!({
@@ -499,6 +535,13 @@ pub(crate) fn handle_needs_you_request(
                 .collect();
             let mut out = json!({
                 "items": record.open.iter().map(item_json).collect::<Vec<_>>(),
+                // The to-do style statuses the user has not marked seen yet.
+                "statuses": record
+                    .statuses
+                    .iter()
+                    .filter(|note| note.seen_at.is_empty())
+                    .map(|note| json!({ "id": note.id, "title": note.title, "sentAt": note.sent_at }))
+                    .collect::<Vec<_>>(),
                 "pages": pages,
                 "forms": forms,
                 "asks": asks,
@@ -513,6 +556,21 @@ pub(crate) fn handle_needs_you_request(
             let tag = text(params, "tag").to_ascii_uppercase();
             if tag.is_empty() {
                 return Err(bad("Name the to-do: Q61."));
+            }
+            // `drop S3` takes back a to-do style status (on the coordinator's record for a thread).
+            if store::is_status_reference(&tag) {
+                let owner = thread
+                    .as_ref()
+                    .map_or_else(|| key.clone(), |thread| thread.coordinator_key());
+                let _lock = store::write_lock();
+                let session = session_of(repository, &owner.0, &owner.1)?;
+                let mut record = NeedsYouRecord::of(&session);
+                if !record.drop_status(&tag) {
+                    return Err(bad(format!("{tag} is not a status of this session.")));
+                }
+                store::write(db, &owner.0, &owner.1, &record)?;
+                changed(state, db, repository, &owner.0, &owner.1, &record);
+                return Ok(json!({ "tag": tag, "settled": true }));
             }
             if let Some(thread) = thread {
                 let Some(item) = super::thread::settle_for_thread(db, &thread, &tag, op == "drop")?
@@ -562,7 +620,7 @@ pub(crate) fn handle_needs_you_request(
             Ok(json!({ "tag": tag, "settled": true }))
         }
         other => Err(bad(format!(
-            "Unknown needs-you request {other}. Use add, list, done or drop."
+            "Unknown needs-you request {other}. Use add, status, list, done or drop."
         ))),
     }
 }
@@ -743,6 +801,10 @@ pub(crate) fn route_board_answer(
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> Result<Option<Value>, DomainStateError> {
+    if endpoint_path == "/api/coordinatorBoard" && store::is_status_reference(&text(params, "item"))
+    {
+        return status_seen(state, db, repository, params).map(Some);
+    }
     if endpoint_path != "/api/coordinatorBoard" || !is_todo_reference(&text(params, "item")) {
         return Ok(None);
     }
@@ -835,6 +897,52 @@ pub(crate) fn route_board_answer(
     Ok(Some(
         json!({ "item": tag, "answered": words, "settled": true }),
     ))
+}
+
+/// Seen on a to-do style status (`op: "seen"`, from its row's check, its card's Seen, the Statuses
+/// section's Mark all read or Clear Inbox) and the Inbox toast's Undo of it (`op: "restore"`). Seen
+/// tells the agent nothing now: its next message says so, as a page's Seen does
+/// (session_chat_dismissed.rs); an undone Seen is never told.
+fn status_seen(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let (project_id, session_id) = (text(params, "projectId"), text(params, "sessionId"));
+    let id = text(params, "item").to_ascii_uppercase();
+    let restore = match text(params, "op").as_str() {
+        "seen" => false,
+        "restore" => true,
+        other => return Err(bad(format!("A status takes no {other}."))),
+    };
+    let _lock = store::write_lock();
+    let session = session_of(repository, &project_id, &session_id)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let title = record
+        .statuses
+        .iter()
+        .find(|note| note.id.eq_ignore_ascii_case(&id))
+        .map(|note| {
+            note.title
+                .replace('"', "'")
+                .chars()
+                .take(80)
+                .collect::<String>()
+        })
+        .ok_or_else(|| bad(format!("{id} is not a status of this session.")))?;
+    let name = format!("{id} \"{}\" (status seen)", title.trim());
+    let now = crate::coordinators::now_iso();
+    if record.set_status_seen(&id, (!restore).then_some(now.as_str())) {
+        store::write(db, &project_id, &session_id, &record)?;
+        changed(state, db, repository, &project_id, &session_id, &record);
+        if restore {
+            crate::session_chat_dismissed::forget(db, &project_id, &session_id, &[name]);
+        } else {
+            crate::session_chat_dismissed::record(db, &project_id, &session_id, &name);
+        }
+    }
+    Ok(json!({ "item": id, "seen": !restore }))
 }
 
 /// The to-dos a message answers with Reply in chat box pills (`[<title>](answering:Q61) words`,

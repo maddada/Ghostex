@@ -5552,13 +5552,20 @@ version of the Projects features in Cursor and Claude Code.
   below them, blocked work, plus collapsible **Snoozed** and **Recent**
   (recently handled questions, asks, approvals, to-dos, and work finished in the
   latest turn, newest first; it clears itself) drawers at the bottom. Right under
-  the questions, **Statuses** lists the Live pages that ask nothing (reports of
-  what was done, answers to something you asked) apart from your asks, newest
-  first, each with a gray page icon, the thread that sent it and when ("2:14 PM",
-  "Yesterday"). It shows the three newest, then **N more**; **Mark all read**
-  marks them all seen. Click its header (tap it on the phone) to fold it away;
-  it stays folded while the app runs. Opening a status counts as reading it, so
-  it moves to Recent, as one read with Read, Catch up or Mark all read does. Statuses never count in the pink number, make a sound or
+  the questions, **Statuses** lists the reports that ask nothing (what was
+  done, answers to something you asked) apart from your asks, newest first, each
+  with a gray icon, the thread that sent it and when ("2:14 PM", "Yesterday"). A
+  status is a Live page (page icon) or, for a short one without pictures, a
+  to-do style status (checkbox icon) that opens like a to-do, its details in a
+  floating card with **Seen** where a to-do has Done. Point at a status on the
+  computer and its time turns into a check: click it to mark it **Seen**; the
+  phone shows that check at the end of every status. Statuses have no
+  right-click menu or swipe. It shows the three newest, then **N more**; **Mark
+  all read** marks them all seen. Click its header (tap it on the phone) to fold
+  it away; it stays folded while the app runs. Opening a status page counts as
+  reading it, so it moves to Recent, as one marked Seen or read with Read, Catch
+  up or Mark all read does. Agents send a to-do style status with `ghostex
+  needs-you status "<outcome>" --detail "<markdown>"`. Statuses never count in the pink number, make a sound or
   send a notification: the Inbox header shows them as a small gray number of
   their own. **Catch up** in the Inbox header (there even while the Inbox is
   folded) goes through everything one at a time: each status as a card with its
