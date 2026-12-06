@@ -253,6 +253,16 @@ pub fn onboarding_step(step: &'static str) {
 /// Zero-PII reliability failure counter (`taxonomy::RELIABILITY_ERROR_CATEGORIES`).
 /// Throttled per `(category, agent_id)` so a retry loop never floods the queue.
 pub fn reliability_error(category: &'static str, agent_id: Option<&str>) {
+    reliability_error_with_reason(category, agent_id, None);
+}
+
+/// [`reliability_error`] with the closed `reason` a phone gives for `mobile_connect_failed`
+/// (`taxonomy::MOBILE_CONNECT_FAILURE_REASONS`), throttled per reason too.
+pub fn reliability_error_with_reason(
+    category: &'static str,
+    agent_id: Option<&str>,
+    reason: Option<&'static str>,
+) {
     let normalized_agent = agent_id
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -261,7 +271,13 @@ pub fn reliability_error(category: &'static str, agent_id: Option<&str>) {
     if let Some(agent) = normalized_agent {
         properties.push(("agent_id", PropertyValue::Enum(agent)));
     }
-    let throttle_key = format!("{category}:{}", normalized_agent.unwrap_or("none"));
+    if let Some(reason) = reason {
+        properties.push(("reason", PropertyValue::Enum(reason)));
+    }
+    let throttle_key = match reason {
+        Some(reason) => format!("{category}:{}:{reason}", normalized_agent.unwrap_or("none")),
+        None => format!("{category}:{}", normalized_agent.unwrap_or("none")),
+    };
     capture_throttled(
         taxonomy::EVENT_RELIABILITY_ERROR,
         &throttle_key,

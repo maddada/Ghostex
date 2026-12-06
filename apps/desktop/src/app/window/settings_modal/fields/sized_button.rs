@@ -73,10 +73,7 @@ pub(crate) fn sized_button_colors(
                 p.foreground,
             )
         }
-        SizedButtonVariant::Destructive => (
-            destructive_button_fills(p.destructive, p.light),
-            p.destructive,
-        ),
+        SizedButtonVariant::Destructive => (destructive_button_fills(p.light), p.destructive),
         SizedButtonVariant::Primary => (
             p.modal.primary_button_fills(),
             p.modal.primary_button_text(),

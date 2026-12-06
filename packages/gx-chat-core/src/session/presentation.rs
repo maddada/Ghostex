@@ -46,6 +46,17 @@ pub struct PresentationCache {
 /// The three identity fields and the status line's options come back before anything is read, which
 /// is the whole of the decision above: the bottom bar is drawn from the cache on the first frame and
 /// only refreshed afterwards.
+///
+/// CDXC:SessionChat 2026-12-06 WHY:
+/// A host keeps a chat's core while no view shows it and sends `start` again when a view opens it,
+/// so this runs on a core that has already heard gxserver. Overwriting its identity with the view's
+/// cache, which may hold no agent (`initial_session_chat_presentation` starts from the working
+/// directory alone), left the agent unknown while the screen probe stayed latched, and the model
+/// pill read "Model" until a read landed. The client sends no second subscribe for a chat it
+/// already follows, so only the seed read could bring the agent back, and a seed that fails after a
+/// frame arrived is not retried: on a chat from another computer over a slow or stalled link that
+/// was minutes. A core that has heard gxserver keeps what it learned and takes from the cache only
+/// what it still lacks.
 pub fn seed(state: &mut ChatState, initial: Option<&Value>) {
     let snapshot = match initial {
         Some(Value::Object(entries)) => entries.clone(),
@@ -62,13 +73,23 @@ pub fn seed(state: &mut ChatState, initial: Option<&Value>) {
             .filter(|value| !value.is_empty())
             .map(str::to_string)
     };
-    state.session.agent = text(AGENT);
-    state.session.agent_session_id = text(AGENT_SESSION_ID);
-    state.session.session_agent_id = text(SESSION_AGENT_ID);
-    state.session.selected_options = cache
-        .get(SELECTED_OPTIONS)
-        .filter(|options| options.is_object())
-        .cloned();
+    let heard = state.messages.snapshot.is_some();
+    if !heard || state.session.agent.is_none() {
+        state.session.agent = text(AGENT);
+    }
+    if !heard || state.session.agent_session_id.is_none() {
+        state.session.agent_session_id = text(AGENT_SESSION_ID);
+    }
+    // Three-state: a core that has heard gxserver may have cleared it on purpose (a promoted draft).
+    if !heard {
+        state.session.session_agent_id = text(SESSION_AGENT_ID);
+    }
+    if !heard || state.session.selected_options.is_none() {
+        state.session.selected_options = cache
+            .get(SELECTED_OPTIONS)
+            .filter(|options| options.is_object())
+            .cloned();
+    }
     state.transcript_view.working_directory = text(WORKING_DIRECTORY);
 }
 

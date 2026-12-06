@@ -326,7 +326,34 @@ pub fn fail_read(
                 .timers
                 .arm(TIMER_RESYNC_RETRY, context.now_ms, delay as f64);
         }
-        ReadKind::Seed if unreachable && !state.messages.position.frame_arrived => {
+        // CDXC:SessionChat 2026-12-06 DECISION:
+        // User: ask again when the agent is still unknown. A seed that lost the race to a frame
+        // brought nothing the frame had not, except the agent, which state frames never carry and
+        // a chat opened again on a conversation it already follows gets from no snapshot. With
+        // the agent unknown the model pill read "Model" until something else re-read, minutes on a
+        // chat from another computer over a slow link, so the seed is asked again (one row, see
+        // the retry timer in `session/events.rs`) until it answers.
+        ReadKind::Seed if state.messages.position.frame_arrived => {
+            if state.session.agent.is_some() {
+                return Vec::new();
+            }
+            let delay = if unreachable {
+                let delay = unreachable_delay();
+                state.messages.unreachable_failures += 1;
+                delay
+            } else {
+                let delay = crate::session::constants::not_found_retry_delay_ms(
+                    state.messages.seed_attempt,
+                );
+                state.messages.seed_attempt += 1;
+                delay
+            };
+            state
+                .core
+                .timers
+                .arm(TIMER_SEED_RETRY, context.now_ms, delay as f64);
+        }
+        ReadKind::Seed if unreachable => {
             let delay = unreachable_delay();
             state.messages.unreachable_failures += 1;
             state
@@ -341,11 +368,6 @@ pub fn fail_read(
             schedule_resync_retry(state, context);
         }
         ReadKind::Seed => {
-            // A seed read that lost the race to a frame has nothing left to do: the transcript is
-            // already on screen.
-            if state.messages.position.frame_arrived {
-                return Vec::new();
-            }
             if inside_seed_window(state, context) {
                 schedule_seed_retry(state, context);
                 return Vec::new();

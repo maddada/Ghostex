@@ -185,19 +185,13 @@ pub(crate) fn primary_button_fills_for(light: bool) -> ButtonFills {
     }
 }
 
-/// The filled destructive button (Remove, Delete, Disable): a tint of the destructive colour under
-/// the destructive label, one step stronger on hover and again while pressed.
-pub(crate) fn destructive_button_fills(destructive: Rgba, light: bool) -> ButtonFills {
-    let (rest, hover, pressed) = if light {
-        (0.10, 0.16, 0.22)
-    } else {
-        (0.18, 0.26, 0.32)
-    };
-    ButtonFills {
-        rest: rgba_of(destructive, rest),
-        hover: rgba_of(destructive, hover),
-        pressed: rgba_of(destructive, pressed),
-    }
+/// The filled destructive button (Remove, Delete, Disable): the neutral fill of every secondary
+/// button, with the destructive colour only on its label (each caller pairs it with that colour).
+///
+/// CDXC:AppModal 2026-12-06 DECISION:
+/// User (Q685, "a"): a Danger button is "red text on the normal fill", matching the phone's Remove Department button: no red-tinted fill, no red border. Supersedes the destructive-colour tint this fill had (10 to 32% of the destructive colour), which broke the no-tints rule.
+pub(crate) fn destructive_button_fills(light: bool) -> ButtonFills {
+    neutral_button_fills(light)
 }
 
 pub(crate) fn hsla(color: Rgba) -> Hsla {

@@ -29,14 +29,24 @@ impl FlagValue {
 pub struct Flags(pub BTreeMap<String, FlagValue>);
 
 impl Flags {
+    /// Looks up a flag by either its camelCase key (how `parse_args` stores `--kebab-case`
+    /// flags) or its kebab-case spelling, so callers using either form find the same entry.
+    pub fn get(&self, key: &str) -> Option<&FlagValue> {
+        self.0.get(key).or_else(|| {
+            key.contains('-')
+                .then(|| to_camel_case(key))
+                .and_then(|camel| self.0.get(&camel))
+        })
+    }
+
     pub fn contains(&self, key: &str) -> bool {
-        self.0.contains_key(key)
+        self.get(key).is_some()
     }
 
     /// JS truthiness of `flags.key`: absent → false; boolean true → true;
     /// string → true unless empty.
     pub fn truthy(&self, key: &str) -> bool {
-        match self.0.get(key) {
+        match self.get(key) {
             None => false,
             Some(FlagValue::Bool(value)) => *value,
             Some(FlagValue::Text(value)) => !value.is_empty(),
@@ -45,7 +55,7 @@ impl Flags {
 
     /// String(flags.key) when present, regardless of type.
     pub fn text(&self, key: &str) -> Option<String> {
-        self.0.get(key).map(|value| match value {
+        self.get(key).map(|value| match value {
             FlagValue::Bool(flag) => flag.to_string(),
             FlagValue::Text(text) => text.clone(),
         })
@@ -53,7 +63,7 @@ impl Flags {
 
     /// Only a captured string value (not boolean flags).
     pub fn string_value(&self, key: &str) -> Option<&str> {
-        match self.0.get(key) {
+        match self.get(key) {
             Some(FlagValue::Text(text)) => Some(text.as_str()),
             _ => None,
         }
@@ -61,7 +71,7 @@ impl Flags {
 
     /// Number(flags.key ?? default): JS Number coercion, NaN → None.
     pub fn number(&self, key: &str) -> Option<f64> {
-        match self.0.get(key)? {
+        match self.get(key)? {
             FlagValue::Bool(true) => Some(1.0),
             FlagValue::Bool(false) => Some(0.0),
             FlagValue::Text(text) => js_number(text),
@@ -69,12 +79,21 @@ impl Flags {
     }
 
     pub fn insert_bool(&mut self, key: &str, value: bool) {
-        self.0.insert(key.to_string(), FlagValue::Bool(value));
+        self.0
+            .insert(normalize_flag_key(key), FlagValue::Bool(value));
     }
 
     pub fn insert_text(&mut self, key: &str, value: &str) {
         self.0
-            .insert(key.to_string(), FlagValue::Text(value.to_string()));
+            .insert(normalize_flag_key(key), FlagValue::Text(value.to_string()));
+    }
+}
+
+fn normalize_flag_key(key: &str) -> String {
+    if key.contains('-') {
+        to_camel_case(key)
+    } else {
+        key.to_string()
     }
 }
 

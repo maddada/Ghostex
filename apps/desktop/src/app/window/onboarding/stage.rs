@@ -11,10 +11,13 @@ pub(crate) const STAGE_HEIGHT: f32 = 941.0;
 /// CDXC:Onboarding 2026-11-24 DECISION:
 /// Streamlined 3-step Day-0 flow (Agents -> Preferences -> Start chatting) with Native Chat as the
 /// default and zero terminal-based chat choice.
-/// CDXC:ChatImport 2026-12-03 DECISION:
-/// User (import page Q6003 A): Import chats is step 2, right after Agents, and only on a computer
-/// where Claude Code, the Claude desktop app or T3 Code has chats; elsewhere the flow stays the
-/// three steps above and says so (`GpuiOnboardingWindow::step_number`).
+/// CDXC:ChatImport 2026-12-06 DECISION:
+/// User (approved `trim_onboarding`): the automatic first run never shows Import chats, so a new
+/// user goes Agents -> Preferences -> Start chatting and lands in a live chat; the sidebar's import
+/// card and the ☰ menu's Import Chats... bring chats over afterwards. A reopen from Tips > Setup
+/// still shows it as step 2, right after Agents, on a computer where Claude Code, the Claude
+/// desktop app or T3 Code has chats (`GpuiOnboardingWindow::import_shown`, `step_number`).
+/// Supersedes the 2026-12-03 placement for the first run only.
 pub(crate) const PANEL_COUNT: usize = 4;
 pub(crate) const AGENTS_PANEL: usize = 1;
 pub(crate) const IMPORT_PANEL: usize = 2;

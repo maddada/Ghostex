@@ -211,6 +211,13 @@ fn chip_icon(kind: &str) -> Option<&'static str> {
         "usageLimit" => "titlebar/clock.svg",
         "owner" => "titlebar/user.svg",
         "steps" => "titlebar/checklist.svg",
+        // Q634, Q636, Q637, Q638 Option A neutral pills.
+        "overdue" | "waitTarget" | "recheck" => "titlebar/clock.svg",
+        "repeat" => "titlebar/refresh.svg",
+        "askedBefore" => "titlebar/history.svg",
+        "asks" => "titlebar/list-check.svg",
+        "children" => "titlebar/list-details.svg",
+        "livePage" => "titlebar/file-text.svg",
         _ => return None,
     })
 }
@@ -265,7 +272,54 @@ fn expanded_card_height(row: &Value) -> f32 {
         "" => 0.0,
         words => lines(words) * 19.0 + 6.0,
     };
-    20.0 + lines(&text(row, "title")) * 20.0 + detail + body + 28.0 + 32.0
+    let landed = if text(row, "landedLabel").is_empty() {
+        0.0
+    } else {
+        22.0
+    };
+    // Q636 Option A: quoted user request + per-ask checklist rows inside the expanded card.
+    let req_rows = row["requests"]["rows"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let requests_h = if req_rows.is_empty() {
+        0.0
+    } else {
+        let first_quote = text(&req_rows[0], "text");
+        let quote_h = 26.0 + lines(&first_quote) * 17.0 + 8.0;
+        let check_h: f32 = req_rows
+            .iter()
+            .map(|req| lines(&text(req, "text")) * 17.0 + 6.0)
+            .sum();
+        quote_h + check_h + 6.0
+    };
+    // Q638 Option A: nested child rows inside the expanded parent card.
+    let child_rows = row["children"]["rows"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let children_h = if child_rows.is_empty() {
+        0.0
+    } else {
+        child_rows.len() as f32 * 24.0 + 10.0
+    };
+    20.0 + lines(&text(row, "title")) * 20.0
+        + landed
+        + detail
+        + body
+        + requests_h
+        + children_h
+        + 28.0
+        + 32.0
+}
+
+/// Height reserved for the Q637 Option A "N finished since you looked" bar when visible.
+fn unseen_bar_height(board: &Value) -> f32 {
+    if board["unseenFinishedCount"].as_u64().unwrap_or(0) > 0 {
+        42.0
+    } else {
+        0.0
+    }
 }
 
 /// A card's ⋯ and right-click menu: the core's `menu` (Open, Mention in chat, Tags, Mark done,
@@ -433,7 +487,11 @@ where
     } else {
         0.0
     };
-    let mut height = header + 8.0 + LIST_BOTTOM + super::work_topic::topic_height(board);
+    let mut height = header
+        + 8.0
+        + LIST_BOTTOM
+        + super::work_topic::topic_height(board)
+        + unseen_bar_height(board);
     for group in board["groups"].as_array().into_iter().flatten() {
         height += GROUP_HEIGHT;
         for row in group["rows"].as_array().into_iter().flatten() {
@@ -1593,6 +1651,8 @@ impl NativeChatView {
         // shows the coordinator's note for it, and only a card with nothing at all says so (an open
         // card shows its line of work below the title instead).
         let note = text(row, "note");
+        let landed_label = text(row, "landedLabel");
+        let awaiting_rebuild = row["awaitingRebuild"] == true;
         if let Some(relayed) = &relayed {
             chips = chips.child(self.board_relay_buttons(relayed, CHIP_SIZE, false, p, cx));
         } else if !answers.is_empty() && !expanded {
@@ -1628,6 +1688,28 @@ impl NativeChatView {
             } else {
                 chips.child(answers_pill)
             };
+        } else if !landed_label.is_empty() && !expanded {
+            // Q635 Option A: plain quiet landed line right under the title on finished cards
+            // (e.g. "In your app after the next rebuild", "In your app · PR #1250").
+            chips = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!("chat-board-landed:{key}")))
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(CHIP_SIZE * s))
+                        .text_color(if awaiting_rebuild {
+                            p.foreground.opacity(0.84)
+                        } else {
+                            p.card_muted
+                        })
+                        .child(landed_label.clone()),
+                );
         } else if tags.is_empty() && !expanded {
             chips = chips.child(
                 div()
@@ -1890,6 +1972,25 @@ impl NativeChatView {
                 // answers (work_cards.rs `OPENED_ROW_GAP`, with the card's own 6).
                 .mt(px((super::work_cards::OPENED_ROW_GAP - 6.0) * s))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            // Q635 Option A: show where a finished item landed right under its title when open.
+            if !landed_label.is_empty() {
+                inner = inner.child(
+                    div()
+                        .text_size(px(12.5 * s))
+                        .line_height(px(18.0 * s))
+                        .font_weight(if awaiting_rebuild {
+                            gpui::FontWeight::MEDIUM
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(if awaiting_rebuild {
+                            p.foreground.opacity(0.88)
+                        } else {
+                            p.card_muted
+                        })
+                        .child(landed_label.clone()),
+                );
+            }
             // A work ask's longer explanation under its short title, in the quieter colour, whole
             // (work_cards.rs `ask_markdown`).
             let body = text(row, "body");
@@ -1917,6 +2018,162 @@ impl NativeChatView {
                         .text_color(p.card_muted)
                         .child(line),
                 );
+            }
+            // Q636 Option A: expanded compact card shows the user's quoted request and per-ask
+            // checklist rows (`line_through` scoped to the label text span, never the checkbox).
+            if let Some(req_rows) = row["requests"]["rows"]
+                .as_array()
+                .filter(|rows| !rows.is_empty())
+            {
+                let first_text = text(&req_rows[0], "text");
+                if !first_text.is_empty() {
+                    let req_age = text(&req_rows[0], "at");
+                    let meta = if req_age.len() >= 10 {
+                        format!("You asked \u{b7} {}", &req_age[..10])
+                    } else {
+                        "You asked".to_string()
+                    };
+                    inner = inner.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .px(px(10.0 * s))
+                            .py(px(7.0 * s))
+                            .rounded_r(px(6.0 * s))
+                            .border_l(px(2.0 * s))
+                            .border_color(p.foreground.opacity(0.18))
+                            .bg(p.foreground.opacity(0.03))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0 * s))
+                            .child(
+                                div()
+                                    .text_size(px(11.0 * s))
+                                    .text_color(p.muted)
+                                    .child(meta),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5 * s))
+                                    .line_height(px(17.5 * s))
+                                    .text_color(p.foreground.opacity(0.88))
+                                    .child(format!("\"{first_text}\"")),
+                            ),
+                    );
+                }
+                let mut checklist = div().w_full().min_w_0().flex().flex_col().gap(px(4.0 * s));
+                for req in req_rows {
+                    let done = req["done"] == true;
+                    let label = text(req, "text");
+                    checklist = checklist.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_start()
+                            .gap(px(7.0 * s))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .mt(px(2.0 * s))
+                                    .size(px(13.0 * s))
+                                    .rounded(px(3.5 * s))
+                                    .border(px(s))
+                                    .border_color(p.foreground.opacity(if done {
+                                        0.28
+                                    } else {
+                                        0.2
+                                    }))
+                                    .bg(p.foreground.opacity(if done { 0.1 } else { 0.0 }))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(9.5 * s))
+                                    .text_color(p.foreground.opacity(0.85))
+                                    .child(if done { "\u{2713}" } else { "" }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.0 * s))
+                                    .line_height(px(17.0 * s))
+                                    .text_color(if done {
+                                        p.muted
+                                    } else {
+                                        p.foreground.opacity(0.88)
+                                    })
+                                    .when(done, |el| el.line_through())
+                                    .child(label),
+                            ),
+                    );
+                }
+                inner = inner.child(checklist);
+            }
+            // Q638 Option A: expanded parent item lists direct child items indented under a thin
+            // vertical rule, each with its own status dot and short status/landed label.
+            if let Some(child_rows) = row["children"]["rows"]
+                .as_array()
+                .filter(|rows| !rows.is_empty())
+            {
+                let mut children_el = div()
+                    .w_full()
+                    .min_w_0()
+                    .ml(px(5.0 * s))
+                    .pl(px(10.0 * s))
+                    .py(px(2.0 * s))
+                    .border_l(px(s))
+                    .border_color(p.foreground.opacity(0.14))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0 * s));
+                for child in child_rows {
+                    let child_status = text(child, "status");
+                    let group_id = match child_status.as_str() {
+                        "needs" => "needs",
+                        "blocked" => "blocked",
+                        "moving" => "moving",
+                        "idle" => "idle",
+                        "waiting" => "hold",
+                        "finished" => "done",
+                        _ => "later",
+                    };
+                    let (_, dot_rgb) = group_look(group_id);
+                    let dot_color: gpui::Hsla = dot_rgb.map_or(p.muted, |color| rgb(color).into());
+                    children_el = children_el.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0 * s))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .size(px(6.0 * s))
+                                    .rounded_full()
+                                    .bg(dot_color),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(12.0 * s))
+                                    .text_color(p.foreground.opacity(0.9))
+                                    .child(text(child, "title")),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
+                                    .text_size(px(11.0 * s))
+                                    .text_color(p.card_muted)
+                                    .child(text(child, "statusLabel")),
+                            ),
+                    );
+                }
+                inner = inner.child(children_el);
             }
             inner = inner.child(div().flex().min_w_0().child(chips));
             inner = inner.child(
@@ -3255,6 +3512,7 @@ impl NativeChatView {
         let s = p.scale;
         if !board_has_title_row(board) {
             let topic = self.work_topic_row(board, p, cx);
+            let unseen_bar = self.unseen_finished_bar(board, p, cx);
             let nothing_open = board_groups_empty(board).then(|| {
                 div()
                     .flex_shrink_0()
@@ -3274,7 +3532,7 @@ impl NativeChatView {
                     )
                     .child(self.board_view_switch(place, p, cx))
             });
-            if topic.is_none() && nothing_open.is_none() {
+            if topic.is_none() && unseen_bar.is_none() && nothing_open.is_none() {
                 return None;
             }
             return Some(
@@ -3283,6 +3541,7 @@ impl NativeChatView {
                     .flex()
                     .flex_col()
                     .children(topic)
+                    .children(unseen_bar)
                     .children(nothing_open)
                     .into_any_element(),
             );
@@ -3369,6 +3628,103 @@ impl NativeChatView {
                 .flex_col()
                 .child(row)
                 .children(self.work_topic_row(board, p, cx))
+                .children(self.unseen_finished_bar(board, p, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// Q637 Option A: compact neutral summary bar at the top of the Work panel whenever finished
+    /// items have accumulated since the user last marked them seen.
+    fn unseen_finished_bar(
+        &self,
+        board: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let count = board["unseenFinishedCount"].as_u64().unwrap_or(0);
+        if count == 0 {
+            return None;
+        }
+        let s = p.scale;
+        let mark_seen = board["markSeenCommand"].clone();
+        let has_mark_seen = mark_seen.is_object();
+        let done_open = board["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|group| group["id"] == "done")
+            .is_some_and(|group| group["open"] == true);
+        Some(
+            div()
+                .id("chat-board-unseen-finished-bar")
+                .flex_shrink_0()
+                .mb(px(6.0 * s))
+                .h(px(34.0 * s))
+                .px(px(10.0 * s))
+                .rounded(px(8.0 * s))
+                .border(px(s))
+                .border_color(p.foreground.opacity(0.1))
+                .bg(p.foreground.opacity(0.04))
+                .flex()
+                .items_center()
+                .gap(px(8.0 * s))
+                .child(
+                    div()
+                        .id("chat-board-unseen-finished-label")
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0 * s))
+                        .text_size(px(12.0 * s))
+                        .chat_cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !done_open {
+                                this.invoke(
+                                    json!({ "type": "toggleCoordinatorBoardGroup", "group": "done" }),
+                                    cx,
+                                );
+                            }
+                        }))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(p.foreground)
+                                .child(format!("{count} finished")),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(p.card_muted)
+                                .child("since you looked"),
+                        ),
+                )
+                .when(has_mark_seen, |bar| {
+                    bar.child(
+                        div()
+                            .id("chat-board-unseen-mark-seen")
+                            .role(gpui::Role::Button)
+                            .flex_shrink_0()
+                            .h(px(22.0 * s))
+                            .px(px(8.0 * s))
+                            .rounded(px(6.0 * s))
+                            .border(px(s))
+                            .border_color(p.foreground.opacity(0.14))
+                            .bg(p.foreground.opacity(0.05))
+                            .flex()
+                            .items_center()
+                            .text_size(px(11.5 * s))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.foreground)
+                            .chat_cursor_pointer()
+                            .hover(|style| style.bg(p.foreground.opacity(0.1)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.invoke(mark_seen.clone(), cx);
+                            }))
+                            .child("Mark seen"),
+                    )
+                })
                 .into_any_element(),
         )
     }
@@ -3637,14 +3993,22 @@ impl NativeChatView {
                     || user_color.is_some()
                 {
                     color.opacity(0.45)
+                } else if kind == "overdue" {
+                    p.foreground.opacity(0.22)
                 } else {
                     p.foreground.opacity(0.1)
                 },
             )
+            .when(kind == "overdue", |pill| {
+                pill.bg(p.foreground.opacity(0.06))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+            })
             .text_size(px(CHIP_SIZE * s))
             .text_color(
                 if matches!(kind.as_str(), "release" | "question" | "usageLimit") {
                     color
+                } else if kind == "overdue" {
+                    p.foreground
                 } else {
                     p.card_muted
                 },

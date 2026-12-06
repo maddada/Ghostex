@@ -7,6 +7,13 @@
 //! user's chosen agent ready in Native Chat, previews how Prompt Queueing lets them keep typing
 //! follow-ups while the agent works, and transitions directly into Add Project (or the workspace
 //! when a project already exists).
+//!
+//! CDXC:Onboarding 2026-12-06 DECISION:
+//! User (approved `finish_in_live_chat`): finishing setup never ends on an empty app. With a
+//! project (Main Hub counts), Start chatting closes setup and opens a new Native Chat with the
+//! default agent in it, composer focused, with starter tasks under its headline
+//! (native_chat/new_session_welcome.rs); without one, Add a project leads on to Add Project as
+//! before.
 use super::FinishTarget;
 use super::GpuiOnboardingWindow;
 use super::interact;
@@ -190,9 +197,14 @@ impl GpuiOnboardingWindow {
         out.push(checklist.into_any_element());
 
         let cta_label = if has_projects {
-            "Open Ghostex"
+            "Start chatting"
         } else {
             "Add a project"
+        };
+        let finish_target = if has_projects && agent_installed {
+            FinishTarget::Chat(agent_id.clone())
+        } else {
+            FinishTarget::None
         };
         out.push(
             foot_actions(s, START_PANEL)
@@ -211,7 +223,7 @@ impl GpuiOnboardingWindow {
                     interact::Ring::new(10.0, 1.0),
                     interact::Keys::EnterSpace,
                     cx,
-                    |this, _, cx| this.finish(FinishTarget::None, cx),
+                    move |this, _, cx| this.finish(finish_target.clone(), cx),
                 ))
                 .into_any_element(),
         );
