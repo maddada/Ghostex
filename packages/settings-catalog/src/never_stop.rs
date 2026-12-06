@@ -1,20 +1,20 @@
 //! Never stop for approvals: whether Native chats in Full permissions get their approval cards
 //! answered at once, and who may turn that on.
 //!
-//! CDXC:NativeApprovals 2026-12-05 DECISION:
-//! User, on issue #1187: "a real dangerously skip permissions mode + approve all commands right away in ghostex settings for native chats ... at their own risk". Built with the recommended answers of the Never stop page (Arch PM, "no design questions, build it"): (1) removing a whole home, system or project folder is still refused, and the chat goes on without it; (2) it turns on only after a confirm dialog and the system's own prompt (Touch ID, Windows Hello or the password) on one of the user's own devices: the desktop app's Settings window on that computer, or a paired phone after its Face ID or fingerprint. Every other write through gxserver's API (the CLI, an agent, another computer) may turn it off but never on; (3) the phone has the same switch. It counts as on only while `nativeNeverStopApprovalsConfirmedAt` is set beside it, so a saved `true` without it (a sync, an import, a hand edit) is off.
-//! SEE-ALSO: server/src/server/never_stop.rs (what "on" does), server/src/settings_agent_writable.rs (the API refusal), apps/desktop/src/app/window/settings_modal/tabs/agents/never_stop_switch.rs (the switch, its dialog and prompt), apps/mobile/app/src/screens/machine-form/ComputerPage.tsx (the phone's switch).
+//! CDXC:Permissions 2026-12-06 DECISION:
+//! User: "i want to have a mode literally called skip permissinos which allows everything through but we show a notice that it's the users responsiblity". The switch is now part of Skip permissions (permission_level.rs): picking that level in the desktop app's onboarding or Settings > Permissions shows its notice, asks for Touch ID, Windows Hello or the password once, and turns this on with it; the other levels turn it off. Settings > Agents no longer has its own switch. The rules of the 2026-12-05 decision (issue #1187) still hold: removing a whole home, system or project folder is refused, a paired phone may turn it on after its Face ID or fingerprint, every other write through gxserver's API may turn it off but never on, and it counts as on only while `nativeNeverStopApprovalsConfirmedAt` is set beside it. Delete commands on Skip permissions now go to the supervisor first (server/src/server/delete_check.rs). Supersedes the 2026-12-05 decision's Settings > Agents switch and its own confirm dialog.
+//! SEE-ALSO: server/src/server/never_stop.rs (what "on" does), server/src/settings_agent_writable.rs (the API refusal), apps/desktop/src/app/window/settings_modal/tabs/permissions.rs (the level cards), apps/mobile/app/src/screens/machine-form/ComputerPage.tsx (the phone's switch).
 
 use serde_json::{Map, Value};
 
-/// The Settings > Agents switch.
+/// The switch Skip permissions turns on.
 pub const NEVER_STOP_SETTING: &str = "nativeNeverStopApprovals";
 /// When the switch was last turned on after the confirm dialog and the system's prompt (an RFC
 /// 3339 time); empty or missing means it was never confirmed.
 pub const NEVER_STOP_CONFIRMED_SETTING: &str = "nativeNeverStopApprovalsConfirmedAt";
 
 /// What a write through gxserver's API that would turn the switch on is told.
-pub const TURN_ON_REFUSAL: &str = "\"Never stop for approvals\" turns on only in Settings > Agents in Ghostex on that computer, or on your paired phone, after Touch ID, Windows Hello, Face ID or your password there. It can be turned off from anywhere.";
+pub const TURN_ON_REFUSAL: &str = "\"Never stop for approvals\" turns on only with Skip permissions in Settings > Permissions in Ghostex on that computer, or on your paired phone, after Touch ID, Windows Hello, Face ID or your password there. It can be turned off from anywhere.";
 
 /// Whether Native chats in Full permissions never stop for approvals: the switch is on and was
 /// confirmed.

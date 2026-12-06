@@ -48,6 +48,8 @@ pub(crate) enum SettingsTabId {
     Accounts,
     /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
     Coordinators,
+    /// Permissions (id `permissions`): how agents ask before acting (tabs/permissions.rs).
+    Permissions,
     Autopilot,
     Boosts,
     Collab,
@@ -196,7 +198,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 41] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 42] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -222,6 +224,8 @@ impl SettingsTabId {
         SettingsTabId::Accounts,
         // CDXC:Coordinators 2026-12-04 DECISION: User (Q401): "A Coordinators page in Settings, under Agents and accounts", after Accounts.
         SettingsTabId::Coordinators,
+        // CDXC:Permissions 2026-12-06 DECISION: the design page puts Permissions under Agents & accounts, between Agents and Autopilot (Coordinators keeps its place after Accounts). User: "I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for".
+        SettingsTabId::Permissions,
         SettingsTabId::Autopilot,
         SettingsTabId::Secrets,
         SettingsTabId::Integrations,
@@ -294,6 +298,7 @@ impl SettingsTabId {
             SettingsTabId::Agents
             | SettingsTabId::Accounts
             | SettingsTabId::Coordinators
+            | SettingsTabId::Permissions
             | SettingsTabId::Autopilot
             | SettingsTabId::Secrets
             | SettingsTabId::Integrations
@@ -372,6 +377,7 @@ impl SettingsTabId {
             SettingsTabId::Agents => "agents",
             SettingsTabId::Accounts => "accounts",
             SettingsTabId::Coordinators => "coordinators",
+            SettingsTabId::Permissions => "permissions",
             SettingsTabId::Autopilot => "autopilot",
             SettingsTabId::Boosts => "boosts",
             SettingsTabId::Collab => "collab",
@@ -434,6 +440,7 @@ impl SettingsTabId {
             SettingsTabId::Agents => "Agents",
             SettingsTabId::Accounts => "Accounts",
             SettingsTabId::Coordinators => "Coordinators",
+            SettingsTabId::Permissions => "Permissions",
             SettingsTabId::Autopilot => "Autopilot",
             SettingsTabId::Boosts => "Boosts",
             SettingsTabId::Collab => "Collab",
@@ -482,6 +489,7 @@ impl SettingsTabId {
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
             SettingsTabId::Accounts => "modals/settings/users.svg",
             SettingsTabId::Coordinators => "modals/settings/sitemap.svg",
+            SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
             SettingsTabId::Autopilot => "modals/settings/plane.svg",
             SettingsTabId::Boosts => "modals/settings/sparkles.svg",
             SettingsTabId::Collab => "modals/settings/users-group.svg",
@@ -813,6 +821,7 @@ mod tests {
                         "Agents",
                         "Accounts",
                         "Coordinators",
+                        "Permissions",
                         "Autopilot",
                         "Secrets",
                         "Integrations",

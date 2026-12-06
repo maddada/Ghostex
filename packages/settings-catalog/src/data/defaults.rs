@@ -20,8 +20,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // coming in front of the app the user is in.
     ("ghostexCaptureSwitchToSession", J::Bool(true)),
     ("agentboxDefaultLocation", J::Str("local")),
-    // CDXC:AgentProviders 2026-09-04 DECISION:
-    // User: new installs must start with Agent approvals set to Keep default. Running supported agents without approval is an explicit opt-in.
+    // CDXC:Permissions 2026-12-06 SEE-ALSO: kept in step with `agentPermissionLevel` (on only for Skip permissions) for older readers; new installs pick their level in onboarding (permission_level.rs, where the user's decision is; it supersedes the 2026-09-04 Keep default decision).
     ("agentAcceptAllEnabled", J::Bool(false)),
     // Per-agent session mode map (`{ "<family>": "non-cli" | "agent-cli" }`). Absent defaults to
     // `"agent-cli"` (interactive terminal); `"non-cli"` runs supported agents through a structured
@@ -44,6 +43,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // beside it (never_stop.rs, where the user's decision is).
     ("nativeNeverStopApprovals", J::Bool(false)),
     ("nativeNeverStopApprovalsConfirmedAt", J::Str("")),
+    // CDXC:Permissions 2026-12-06 SEE-ALSO: the level for how agents ask before acting, Ask for risky things for new users (Q709); a settings file from before it is named from Agent approvals (permission_level.rs, where the user's decision is).
+    ("agentPermissionLevel", J::Str("ask-risky")),
+    ("agentPermissionLevelConfirmedAt", J::Str("")),
+    ("agentPermissionLevelProjects", J::Obj(&[])),
+    ("agentApprovePlanExit", J::Bool(false)),
+    ("agentCheckDeletesWithSupervisor", J::Bool(false)),
     ("agentHooksAutoInstall", J::Bool(false)),
     ("useAgentHooks", J::Bool(false)),
     // CDXC:Updates 2026-11-19 SEE-ALSO: Settings > Updates > Checking for updates, every hour by default (update_checks.rs, where the user's decision is).

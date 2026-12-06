@@ -24,6 +24,7 @@ pub(crate) mod open_forms;
 pub(crate) mod open_targets;
 pub(crate) mod orchestrator_playbook;
 pub(crate) mod os_integration;
+pub(crate) mod permissions;
 pub(crate) mod projects;
 pub(crate) mod remote;
 pub(crate) mod secrets;
@@ -85,6 +86,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Extensions => extensions::extensions_tab_view(store, window, cx),
         SettingsTabId::Accounts => accounts::accounts_tab_view(store, window, cx),
         SettingsTabId::Coordinators => coordinators::coordinators_tab_view(store, window, cx),
+        SettingsTabId::Permissions => permissions::permissions_tab_view(store, cx),
         SettingsTabId::Autopilot => autopilot::autopilot_tab_view(store, cx),
         SettingsTabId::Boosts => boosts::boosts_tab_view(store, cx),
         SettingsTabId::Collab => collab::collab_tab_view(store, cx),
@@ -139,5 +141,6 @@ pub(crate) fn settings_tab_holds_unsaved_input(view: &AnyView, cx: &App) -> bool
         || holds::<remote::RemoteTab>(view, cx)
         || holds::<secrets::SecretsTab>(view, cx)
         || holds::<grok_bot::GrokBotTab>(view, cx)
+        || holds::<permissions::PermissionsTab>(view, cx)
         || holds::<browser_profiles::BrowserProfilesTab>(view, cx)
 }

@@ -36,7 +36,10 @@ pub fn migrate_experimental_features_switch_once() {
     // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28 in the
     // settings catalog `migrate_removed_theme_presets`).
     let presets = ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
-    if !experimental && !retired && !marked && !presets {
+    // The permission level is named from Agent approvals once (CDXC:Permissions 2026-12-06 in
+    // the settings catalog `permission_level`).
+    let level = ghostex_settings_catalog::permission_level::migrate_permission_level(&mut object);
+    if !experimental && !retired && !marked && !presets && !level {
         return;
     }
     let saved = serde_json::to_vec_pretty(&Value::Object(object))

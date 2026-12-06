@@ -1,10 +1,12 @@
-//! Settings > Autopilot: the switch, which sessions it covers, what it may do, the supervisor, and
-//! what it did (autopilot_log.rs). Everything here is gxserver's (`/api/autopilot`,
+//! Settings > Autopilot: the switch, which sessions it covers, what it does while you are away,
+//! the supervisor, and what it did (autopilot_log.rs). Everything here is gxserver's (`/api/autopilot`,
 //! server/src/server/autopilot_http.rs), read when the page opens, every 15 seconds while it is
 //! the open page, and after each change; a change shows at once and is saved in the background.
 //!
 //! CDXC:Autopilot 2026-11-07 DECISION:
 //! User: "we should have settings area for autopilot specifically", with every hard limit as its own toggle ("add all those as toggles in the page in settings for autopilot please"), the auto-answer toggle with its 5/10/15-minute wait, the approval-cards toggle, the supervisor model ("Opus 5.5 medium" or "sol 6.1 high"), a sweep slider, and "Summary and log: in the autopilot page in settings pls. make that page intuitive please i trust u. it should have log there."
+//!
+//! CDXC:Permissions 2026-12-06 DECISION: User: "keep autopilot just for few things that it makes sense to keep it for (stuff that needs turning it off and on when i go to sleep for example". The page keeps an On/Off switch, Which sessions, When it asks a question, the limit resets, the supervisor and What it did. The Off/Careful/Full/Custom presets, When it asks permission, Removals Claude flags as dangerous, Let read-only threads leave plan mode, the hard limits and GitHub commands left it: the level on Settings > Permissions answers permission prompts, and the last three moved there (tabs/permissions.rs). gxserver still keeps and honours the old choices, so a phone's Autopilot page works as before. Supersedes the 2026-11-14 decisions on this page about the presets and the permission row (Q3030, Q3031, Q3033).
 //! SEE-ALSO: server/src/autopilot/config.rs (the choices and their defaults), packages/settings-catalog/src/pages/autopilot.rs (its search rows).
 use super::super::super::native_modal_kit::{MODAL_MONO_FONT, looks_like_path, path_link};
 use super::super::catalog::SettingOption;
@@ -194,11 +196,9 @@ impl AutopilotTab {
         let on = config["enabled"].as_bool() == Some(true);
         let view = self.view.clone().unwrap_or(Value::Null);
         let covered = view["watching"]["covered"].as_u64().unwrap_or(0);
-        let preset = preset_of(&config);
         let status = if on {
             format!(
-                "{} On since {}, keeping {} going. Turn it off here, from a coordinator's chat, or with ghostex autopilot off.",
-                preset_line(preset),
+                "On since {}, keeping {} going. Turn it off here, from a coordinator's chat, or with ghostex autopilot off.",
                 when(config["enabledAt"].as_str()),
                 match covered {
                     1 => "1 session".to_string(),
@@ -206,22 +206,15 @@ impl AutopilotTab {
                 }
             )
         } else {
-            "Keeps your sessions going while you are away: it carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. Careful and Full also answer for you; it stays on until you turn it off.".to_string()
+            "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. What agents may do without asking is on Settings > Permissions.".to_string()
         };
-        let mut rows = vec![segmented_field(
+        let mut rows = vec![toggle_field_with(
             p,
             "autopilotEnabled",
             RowSpec::new("Autopilot").description(status),
+            on,
             None,
-            &[
-                option("Off", "off"),
-                option("Careful", "careful"),
-                option("Full", "full"),
-                option("Custom", "custom"),
-            ],
-            Some(preset),
-            None,
-            |page: &mut Self, value, _, cx| page.set(preset_patch(&value), cx),
+            |page: &mut Self, checked, _, cx| page.set(json!({ "enabled": checked }), cx),
             cx,
         )];
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): while Autopilot is off its page is
@@ -342,14 +335,11 @@ impl AutopilotTab {
         );
     }
 
-    /// One row per situation: stuck sessions (always), questions, permission.
-    ///
-    /// CDXC:Autopilot 2026-11-14 DECISION:
-    /// User, on the Autopilot design page: layout C, a preset on top with one plain row per situation under it (Q3030), the level merged into those rows (Q3031), and Heal and decide's words fixed rather than its behaviour (Q3032): "Safe steps" says it approves reads, builds, tests, edits and local commits inside the project. SEE-ALSO: server/src/autopilot/config.rs (`Tier`), apps/mobile/app/src/screens/settings/AutopilotPage.tsx.
+    /// What it does while you are away: stuck sessions (always), questions, limit resets.
     fn allowed_section(
         &mut self,
         p: &SettingsPalette,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let config = self.config();
@@ -385,78 +375,6 @@ impl AutopilotTab {
             |page: &mut Self, value, _, cx| page.set(question_patch(&value), cx),
             cx,
         ));
-        let permission = permission_choice(&config);
-        rows.push(segmented_field(
-            p,
-            "autopilotApprovals",
-            RowSpec::new("When it asks permission").description(match permission {
-                "safe" => "Permission prompts, Connectors cards and folder trust. As soon as one shows, it approves reads, builds, tests, edits and local commits inside the project; anything else waits for you, and hard limits are declined. A read-only thread stays in plan mode: its reads are approved, the rest declined.",
-                "all" => "Permission prompts, Connectors cards and folder trust. As soon as one shows, it approves anything that is not a hard limit below and declines the rest. A read-only thread stays in plan mode: its reads are approved, the rest declined.",
-                _ => "Permission prompts, Connectors cards and folder trust wait for you.",
-            }),
-            None,
-            &[
-                option("Wait for me", "wait"),
-                option("Safe steps", "safe"),
-                option("All but limits", "all"),
-            ],
-            Some(permission),
-            None,
-            |page: &mut Self, value, _, cx| page.set(permission_patch(&value), cx),
-            cx,
-        ));
-        // Hidden while permission prompts wait for the user (CDXC:Autopilot 2026-11-18 in
-        // server/src/autopilot/config.rs, `read_only_leave_plan`).
-        if permission != "wait" {
-            rows.push(toggle_field_with(
-                p,
-                "autopilotReadOnlyLeavePlan",
-                RowSpec::new("Let read-only threads leave plan mode")
-                    .description("Autopilot approves a read-only helper's request to stop planning and start changing files, instead of keeping it in plan mode. Its edits and commands are then judged like any other session's.")
-                    .dependent(),
-                config["readOnlyLeavePlan"].as_bool() == Some(true),
-                None,
-                |page: &mut Self, checked, _, cx| {
-                    page.set(json!({ "readOnlyLeavePlan": checked }), cx)
-                },
-                cx,
-            ));
-        }
-        // CDXC:Autopilot 2026-11-30 in server/src/autopilot/config.rs (`flagged_removals`, Q248).
-        // Only All but limits hands these to the supervisor, so the row shows only there. An older
-        // gxserver sends no `flaggedRemovals`, so the row stays hidden there.
-        if permission == "all" {
-            if let Some(flagged) = config["flaggedRemovals"].as_str() {
-                let flagged = flagged.to_string();
-                rows.push(select_field(
-                    self,
-                    p,
-                    "autopilotFlaggedRemovals",
-                    RowSpec::new("Removals Claude flags as dangerous")
-                        .description(if flagged == "askSupervisor" {
-                            "The supervisor checks the whole command first: it approves it, or declines it and tells the agent to do it another way. If the supervisor can't answer, the card waits for you."
-                        } else {
-                            "Commands like rm -rf . that Claude's own safety check stops always wait for you."
-                        })
-                        .dependent(),
-                    None,
-                    &[
-                        option("Leave for me", "leaveForMe"),
-                        option(
-                            "Approve dangerous commands after checking with supervisor model",
-                            "askSupervisor",
-                        ),
-                    ],
-                    flagged.as_str(),
-                    Some(520.0),
-                    |page: &mut Self, value, _, cx| {
-                        page.set(json!({ "flaggedRemovals": value }), cx)
-                    },
-                    window,
-                    cx,
-                ));
-            }
-        }
         // CDXC:Autopilot 2026-11-21 in server/src/autopilot/config.rs (`use_limit_resets`): off by
         // default, and only this page, your terminal or your phone turns it on.
         rows.push(toggle_field_with(
@@ -470,71 +388,7 @@ impl AutopilotTab {
             |page: &mut Self, checked, _, cx| page.set(json!({ "useLimitResets": checked }), cx),
             cx,
         ));
-        settings_section(p, "What it does", None, None, rows)
-    }
-
-    fn limits_section(
-        &mut self,
-        p: &SettingsPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let config = self.config();
-        // CDXC:Autopilot 2026-11-14 DECISION: user (Q3033, "only full"): the hard limits show and
-        // count only with All but limits (server/src/server/autopilot_answers.rs `verdict`).
-        if permission_choice(&config) != "all" {
-            return None;
-        }
-        let limits = &config["limits"];
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (key, label, description) in HARD_LIMITS {
-            rows.push(toggle_field_with(
-                p,
-                key,
-                RowSpec::new(*label).description(*description),
-                limits[*key].as_bool() == Some(true),
-                None,
-                move |page: &mut Self, checked, _, cx| {
-                    page.set(json!({ "limits": { *key: checked } }), cx)
-                },
-                cx,
-            ));
-        }
-        // CDXC:Autopilot 2026-12-01 in server/src/autopilot/config.rs (`GhCommands`, Q316): one
-        // dropdown for the gh commands no switch above covers. An older gxserver sends no
-        // `ghCommands`, so the row stays hidden there.
-        if let Some(held) = config["ghCommands"].as_str() {
-            let held = held.to_string();
-            rows.push(select_field(
-                self,
-                p,
-                "autopilotGhCommands",
-                RowSpec::new("GitHub commands").description(match held.as_str() {
-                    "checkSupervisor" => "The supervisor checks each gh command that changes something on GitHub: it approves it, or declines it and tells the agent what to do instead. If the supervisor can't answer, the card waits for you. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
-                    "holdRisky" => "Autopilot declines gh commands that are hard to undo or touch access: deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out. It approves the rest. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
-                    _ => "Autopilot approves the other gh commands: closing or editing pull requests and issues, gists, runs, workflows, secrets, repository settings, deleting. Merging, creating pull requests and comments, releases and running workflows follow the switches above.",
-                }),
-                None,
-                &[
-                    option("Allow all", "allowAll"),
-                    option("Check them with the supervisor", "checkSupervisor"),
-                    option("Hold the risky ones", "holdRisky"),
-                ],
-                held.as_str(),
-                Some(300.0),
-                |page: &mut Self, value, _, cx| page.set(json!({ "ghCommands": value }), cx),
-                window,
-                cx,
-            ));
-        }
-        rows.push(padded_text(
-            p,
-            &[(
-                "Signing in, 2FA, identity checks and payments are never done: Autopilot leaves them for you with a note, and the agent carries on with the rest.",
-                false,
-            )],
-        ));
-        settings_section(p, "Hard limits it may cross", None, None, rows)
+        settings_section(p, "While you are away", None, None, rows)
     }
 
     fn supervisor_section(
@@ -762,94 +616,6 @@ impl AutopilotTab {
     }
 }
 
-/// The hard limits: their key in `limits`, label and line.
-const HARD_LIMITS: &[(&str, &str, &str)] = &[
-    (
-        "pushBranch",
-        "Push a branch",
-        "Push work to a branch other than main. Nothing reaches your users.",
-    ),
-    (
-        "finishRelease",
-        "Finish a release you asked for",
-        "Retry its failed jobs, push and publish it. It never starts one.",
-    ),
-    (
-        "pushMain",
-        "Push main",
-        "Other sessions' local commits could go with it.",
-    ),
-    (
-        "merge",
-        "Merge pull requests",
-        "Merge a pull request on GitHub.",
-    ),
-    (
-        "deleteOutsideProject",
-        "Delete outside the project",
-        "Delete files outside the project and its work folders.",
-    ),
-    // CDXC:Autopilot 2026-11-30 DECISION: user (Q292, "Add a switch"): file changes outside the project get a switch with the same shape as the other hard limits, on the computer and on the phone; protected files get none (server/src/server/autopilot_write_reach.rs). User (Q310, "short"): the row's line is exactly "Edit files outside the project. Never keys or settings files." The exception for what Claude itself flags in a Native Claude chat (Q291) is not on the row; Ghostex Help explains it. Supersedes the longer line that named the exception (Q298, turned down as too long).
-    (
-        "writeOutsideProject",
-        "Change files outside the project",
-        "Edit files outside the project. Never keys or settings files.",
-    ),
-    (
-        "postPublicly",
-        "Post publicly",
-        "Post on Discord or X, comment on GitHub, or send email.",
-    ),
-];
-
-/// The preset the choices add up to: `off`, `careful`, `full` or `custom`. The hard limits do not
-/// count: Careful never crosses one, and on Full they are extras the user turns on.
-fn preset_of(config: &Value) -> &'static str {
-    if config["enabled"].as_bool() != Some(true) {
-        return "off";
-    }
-    match (question_choice(config).as_str(), permission_choice(config)) {
-        ("15", "safe") => "careful",
-        ("10", "all") => "full",
-        _ => "custom",
-    }
-}
-
-/// The preset's sentence at the start of the switch row's line.
-fn preset_line(preset: &str) -> &'static str {
-    match preset {
-        "careful" => "Careful: answers questions after 15 minutes and approves safe steps at once.",
-        "full" => {
-            "Full: answers questions after 10 minutes and approves anything that is not a hard limit at once."
-        }
-        _ => "Custom: your own choices below.",
-    }
-}
-
-/// What picking a preset changes. Custom turns Autopilot on and keeps the choices below.
-///
-/// CDXC:Autopilot 2026-11-14 DECISION: user (Q3030, layout C): Off / Careful / Full on top. Careful answers questions after 15 minutes and approves safe steps; Full answers after 10 minutes and approves anything that is not a hard limit; any other mix reads Custom. SEE-ALSO: apps/mobile/app/src/screens/settings/AutopilotPage.tsx (the same table).
-fn preset_patch(preset: &str) -> Value {
-    match preset {
-        "off" => json!({ "enabled": false }),
-        "careful" => json!({
-            "enabled": true,
-            "answerQuestions": true,
-            "answerAfterMinutes": 15,
-            "answerApprovals": true,
-            "tier": "decide",
-        }),
-        "full" => json!({
-            "enabled": true,
-            "answerQuestions": true,
-            "answerAfterMinutes": 10,
-            "answerApprovals": true,
-            "tier": "everything",
-        }),
-        _ => json!({ "enabled": true }),
-    }
-}
-
 /// When it asks a question: `wait`, or the minutes it waits before answering. An old saved Heal
 /// level answers nothing (gxserver reads it that way too).
 fn question_choice(config: &Value) -> String {
@@ -866,26 +632,6 @@ fn question_patch(choice: &str) -> Value {
     match choice.parse::<u64>() {
         Ok(minutes) => json!({ "answerQuestions": true, "answerAfterMinutes": minutes }),
         Err(_) => json!({ "answerQuestions": false }),
-    }
-}
-
-/// When it asks permission: `wait`, `safe` (Safe steps) or `all` (All but limits).
-fn permission_choice(config: &Value) -> &'static str {
-    if config["answerApprovals"].as_bool() != Some(true) || config["tier"] == "heal" {
-        return "wait";
-    }
-    if config["tier"] == "decide" {
-        "safe"
-    } else {
-        "all"
-    }
-}
-
-fn permission_patch(choice: &str) -> Value {
-    match choice {
-        "safe" => json!({ "answerApprovals": true, "tier": "decide" }),
-        "all" => json!({ "answerApprovals": true, "tier": "everything" }),
-        _ => json!({ "answerApprovals": false }),
     }
 }
 
@@ -1102,12 +848,6 @@ impl Render for AutopilotTab {
             && let Some(section) = self.allowed_section(&p, window, cx)
         {
             blocks.push(PageBlock::section("allowed", section));
-        }
-        if enabled
-            && shown("allowed")
-            && let Some(section) = self.limits_section(&p, window, cx)
-        {
-            blocks.push(PageBlock::section("limits", section));
         }
         // The supervisor and the sweep sit in the collapsed Advanced fold above the log, or in
         // place while a search matches them (CDXC:Autopilot 2026-11-14 in

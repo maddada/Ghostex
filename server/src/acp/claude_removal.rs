@@ -122,6 +122,16 @@ pub(super) fn is_assignment(word: &str) -> bool {
     })
 }
 
+/// A script's simple commands, each from the program it really runs (past assignments and
+/// wrappers), for the delete check (acp/delete_check.rs).
+pub(super) fn split_simple_commands(script: &str) -> Vec<Vec<String>> {
+    split_commands(script)
+        .iter()
+        .map(|words| past_wrappers(words).to_vec())
+        .filter(|words| !words.is_empty())
+        .collect()
+}
+
 /// The command a simple command really runs: past assignments, wrappers and their flags.
 fn past_wrappers(words: &[String]) -> &[String] {
     let mut at = 0;

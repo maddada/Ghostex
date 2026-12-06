@@ -1,12 +1,13 @@
-//! Native GPUI Onboarding: the streamlined 3-step Day-0 flow (Agents, Preferences, Start chatting)
+//! Native GPUI Onboarding: the streamlined Day-0 flow (Agents, Permissions, Preferences, Start chatting)
 //! with Native Chat as the default for all new users and zero terminal-based chat choices.
 //!
 //! CDXC:Onboarding 2026-11-24 DECISION:
 //! User: "pls make native chat default for all new useres and dont even offerthem anything about
 //! terminal based chat which we're taking out soon". Streamlined from 5 panels to 3 Day-0 steps:
 //! 1. Agents (auto-detect CLIs, 1-click pick/install, live account sign-in check)
-//! 2. Preferences (inline Experience preset, Agent approvals, optional phone pairing, Appearance/Theme + Native Chat preview)
-//! 3. Start chatting (open or add a project and preview Native Chat + Prompt Queueing)
+//! 2. Permissions (added 2026-12-06: the three permission levels, permissions_step.rs)
+//! 3. Preferences (inline Experience preset, optional phone pairing, Appearance/Theme + Native Chat preview)
+//! 4. Start chatting (open or add a project and preview Native Chat + Prompt Queueing)
 //!
 //! Telemetry (`onboarding.step`): emits `started` in `new()`, `cli_detected` once in
 //! `receive_agent_hook_status()` after a completed scan finds an installed CLI, `completed` in
@@ -25,6 +26,7 @@ mod interact;
 mod intro_video;
 mod intro_web_view;
 pub(crate) mod model;
+mod permissions_step;
 mod primitives;
 mod scan_log;
 mod sign_in;
@@ -52,6 +54,19 @@ use stage::*;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+static STILL_FRAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// WHY: the headless preview (native_modal_demo, `GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1`) runs on
+/// gpui's test clock, which never goes idle while every frame asks for the next one and the
+/// backdrop keeps painting, so its snapshot never came. It turns both off and draws one still frame.
+pub(crate) fn set_still_frames() {
+    STILL_FRAMES.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn still_frames() -> bool {
+    STILL_FRAMES.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// CDXC:Onboarding 2026-09-11 WHY:
 /// The onboarding renders a 1672x941 stage scaled to fit its window, so the frame keeps that aspect ratio at a size that still fits a 1440x900 screen with the menu bar and Dock.
@@ -297,6 +312,8 @@ pub(crate) struct GpuiOnboardingWindow {
     first_chat: FirstChatState,
     /// Step 2, Import chats, and whether it shows (import_chats.rs).
     import_step: import_chats::ImportStepState,
+    /// The Permissions step (permissions_step.rs).
+    permissions_step: permissions_step::PermissionsStepState,
     /// `MoreMenu` open on the Workspace preview.
     menu_open: bool,
     workspace_menu_opened: Instant,
@@ -380,6 +397,7 @@ impl GpuiOnboardingWindow {
             get_started: GetStartedState::default(),
             first_chat: FirstChatState::new(now),
             import_step: import_chats::ImportStepState::new(),
+            permissions_step: Default::default(),
             menu_open: false,
             workspace_menu_opened: now,
             workspace_menu_dismissed: None,
@@ -482,12 +500,15 @@ impl GpuiOnboardingWindow {
             next = if self.panel > IMPORT_PANEL {
                 AGENTS_PANEL
             } else {
-                PREFERENCES_PANEL
+                PERMISSIONS_PANEL
             };
         }
         let changed = next != self.panel;
         if changed && self.panel == AGENTS_PANEL {
             self.save_shown_default_agent(cx);
+        }
+        if changed && self.panel == PERMISSIONS_PANEL {
+            self.save_shown_permission_level(cx);
         }
         if changed && self.panel == PREFERENCES_PANEL {
             self.keep_experience(cx);
@@ -531,6 +552,7 @@ impl GpuiOnboardingWindow {
         match self.panel {
             AGENTS_PANEL => self.mount_agents_panel(now, cx),
             IMPORT_PANEL => {}
+            PERMISSIONS_PANEL => self.mount_permissions_step(),
             PREFERENCES_PANEL => self.get_started.reset(&self.settings, self.system_light),
             _ => self.first_chat = FirstChatState::new(now),
         }
@@ -909,7 +931,7 @@ impl GpuiOnboardingWindow {
                     }
                     true
                 });
-                if !matches!(alive, Ok(true)) {
+                if !matches!(alive, Ok(true)) || still_frames() {
                     return;
                 }
                 let spent = frame_started.elapsed();
@@ -1346,6 +1368,7 @@ impl GpuiOnboardingWindow {
             match self.panel {
                 AGENTS_PANEL => self.render_agents(s, now, window, cx),
                 IMPORT_PANEL => self.render_import_chats(s, now, cx),
+                PERMISSIONS_PANEL => self.render_permissions_step(s, now, cx),
                 PREFERENCES_PANEL => self.render_get_started(s, now, cx),
                 _ => self.render_first_chat(s, now, cx),
             }
@@ -1388,7 +1411,9 @@ impl Render for GpuiOnboardingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         self.tick(now, cx);
-        window.request_animation_frame();
+        if !still_frames() {
+            window.request_animation_frame();
+        }
         interact::begin_frame();
         self.begin_focus_frame(window);
         let viewport = window.viewport_size();

@@ -32,6 +32,7 @@ pub mod layout;
 pub mod modules;
 pub mod never_stop;
 mod pages;
+pub mod permission_level;
 pub mod platform_text;
 pub mod power_user_flags;
 pub mod rows;

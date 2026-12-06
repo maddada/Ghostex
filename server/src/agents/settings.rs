@@ -139,6 +139,18 @@ pub(crate) fn read_agent_settings(db: &Connection) -> Result<Map<String, Value>,
     let mut settings = read_persisted_agent_settings(db)?;
     let accept_all = read_global_accept_all_enabled_for_db(db)?;
     settings.insert("agentAcceptAllEnabled".to_string(), Value::Bool(accept_all));
+    // The permission level lives in the settings file (CDXC:Permissions 2026-12-06 in the
+    // settings catalog `permission_level`); a launch reads it beside Agent approvals.
+    if let Some(Value::Object(shared)) = app_config_dir_for_db(db)
+        .as_deref()
+        .and_then(crate::shared_settings_file::read_shared_settings_in)
+    {
+        for key in ghostex_settings_catalog::permission_level::LEVEL_KEYS {
+            if let Some(value) = shared.get(key) {
+                settings.insert(key.to_string(), value.clone());
+            }
+        }
+    }
     Ok(settings)
 }
 

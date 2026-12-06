@@ -247,8 +247,8 @@ pub(crate) struct OnboardingSettings {
     /// True when `preferredAgentInterface` was explicitly saved in the user's settings file.
     pub(crate) preferred_interface_explicit: bool,
     pub(crate) default_prompt_agent_id: String,
-    /// Agent approvals (`agentAcceptAllEnabled`): true is Skip permissions.
-    pub(crate) accept_all: bool,
+    /// The computer's permission level (`agentPermissionLevel`, read the way gxserver counts it).
+    pub(crate) permission_level: ghostex_settings_catalog::permission_level::PermissionLevel,
     /// Anonymous usage analytics (`analyticsEnabled`): default true.
     pub(crate) analytics_enabled: bool,
     pub(crate) sidebar_theme: String,
@@ -456,7 +456,7 @@ impl OnboardingSettings {
                 .chars()
                 .take(120)
                 .collect(),
-            accept_all: read_bool(object, "agentAcceptAllEnabled", false),
+            permission_level: ghostex_settings_catalog::permission_level::computer_level(object),
             analytics_enabled: read_bool(object, "analyticsEnabled", true),
             sidebar_theme,
             dark_theme_preset: preset("darkThemePreset", &DARK_PRESETS),
@@ -598,8 +598,12 @@ impl OnboardingSettings {
         if let Some(value) = text("defaultPromptAgentId") {
             self.default_prompt_agent_id = value;
         }
-        if let Some(value) = patch.get("agentAcceptAllEnabled").and_then(Value::as_bool) {
-            self.accept_all = value;
+        if let Some(level) = patch
+            .get(ghostex_settings_catalog::permission_level::PERMISSION_LEVEL_SETTING)
+            .and_then(Value::as_str)
+            .and_then(ghostex_settings_catalog::permission_level::PermissionLevel::parse)
+        {
+            self.permission_level = level;
         }
         if let Some(value) = patch.get("analyticsEnabled").and_then(Value::as_bool) {
             self.analytics_enabled = value;
