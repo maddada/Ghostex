@@ -160,6 +160,28 @@ impl GhostexGpuiApp {
         panel: gpui::WeakEntity<AccountUsagePanel>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.redeem_account_reset_then(
+            titlebar_key,
+            credit_id,
+            request_id,
+            move |outcome, message, cx| {
+                let _ = panel.update(cx, |panel, cx| panel.finish_claim(&outcome, message, cx));
+            },
+            cx,
+        );
+    }
+
+    /// Claims a confirmed reset on the gxserver that owns the account (`redeemReset`), refreshes
+    /// every account button and calls `done` with the outcome and its sentence: the account pop-up
+    /// and Usage > Limits both claim through it.
+    pub(crate) fn redeem_account_reset_then(
+        &mut self,
+        titlebar_key: &str,
+        credit_id: String,
+        request_id: String,
+        done: impl FnOnce(String, String, &mut gpui::AsyncApp) + 'static,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let account = self
             .titlebar_accounts
             .iter()
@@ -222,7 +244,7 @@ impl GhostexGpuiApp {
                 this.titlebar_accounts_revision = this.titlebar_accounts_revision.wrapping_add(1);
                 this.refresh_titlebar_accounts(cx);
             });
-            let _ = panel.update(cx, |panel, cx| panel.finish_claim(&outcome, message, cx));
+            done(outcome, message, cx);
         })
         .detach();
     }

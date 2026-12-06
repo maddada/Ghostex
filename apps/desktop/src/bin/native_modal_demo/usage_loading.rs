@@ -3,20 +3,24 @@
 //! M7-Desktop and m7-arch. `GHOSTEX_NATIVE_MODAL_DEMO_STATE` picks the moment: `reading` (none has
 //! answered and nothing is saved), `some` (Macbook 16 counted, M7-Desktop still read and showing
 //! its figures saved 3 hours ago, m7-arch too old to count), `problem` (M7-Desktop didn't answer,
-//! m7-arch too old), `stuck` (no computer could be counted) or `all` (every computer counted). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
+//! m7-arch too old), `stuck` (no computer could be counted), `all` (every computer counted) or
+//! `limits` (the Limits view with three made-up accounts, from the app's limits.rs). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
 //! opens the top bar's list of computers as if the pointer were over its reading status. Clicks
 //! print what the app would run.
 use std::collections::BTreeSet;
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, IntoElement as _, KeyDownEvent, Window,
-    div,
-};
+use gpui::{App, AppContext as _, Context, FocusHandle, KeyDownEvent, Window};
 use gpui_component::input::InputState;
 use serde_json::{Value, json};
 
 #[path = "../../app/window/usage_window/data.rs"]
 mod data;
+#[path = "../../app/window/usage_window/limits.rs"]
+mod limits;
+#[path = "../../app/window/usage_window/limits_accounts.rs"]
+mod limits_accounts;
+#[path = "../../app/window/usage_window/limits_resets.rs"]
+mod limits_resets;
 #[path = "../../app/window/usage_window/render.rs"]
 mod render;
 
@@ -61,6 +65,7 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) hovered_bucket: Option<usize>,
     pub(crate) accounts: Vec<Value>,
     pub(crate) retrying: BTreeSet<String>,
+    pub(crate) resets: limits_resets::ResetState,
     pub(crate) reading_status_hovered: bool,
     pub(crate) reading_list_hovered: bool,
 }
@@ -145,6 +150,84 @@ fn answer(total: f64, sessions: f64, seed: u64) -> Value {
     })
 }
 
+/// Made-up accounts for the Limits view: Personal (Claude) has a limit used up and one reset,
+/// Work (Claude) has three limits and three resets, Team (Codex) two limits and two resets.
+fn limits_accounts_fixture() -> Vec<Value> {
+    let now = saved::now_ms();
+    let at = |minutes: i64| {
+        chrono::DateTime::from_timestamp_millis(now + minutes * 60_000)
+            .map(|date| date.to_rfc3339())
+            .unwrap_or_default()
+    };
+    let window = |id: &str, used: f64, seconds: u64, minutes: i64| json!({"id": id, "usedPercent": used, "limitWindowSeconds": seconds, "resetsAt": at(minutes)});
+    let fable = |used: f64, minutes: i64| {
+        json!({"id": "sevenDayFable", "model": "Fable", "usedPercent": used,
+               "limitWindowSeconds": 604_800, "resetsAt": at(minutes)})
+    };
+    let account =
+        |key: &str, provider: &str, name: &str, plan: &str, resets: Value, usage: Value| {
+            let count = resets.as_array().map_or(0, Vec::len);
+            json!({"id": key, "titlebarKey": key, "titlebarMachine": "local", "provider": provider,
+               "name": name, "email": format!("{}@example.com", name.to_lowercase()),
+               "plan": plan, "status": "ready", "registered": true, "resetCredits": count,
+               "resetCreditDetails": resets, "usage": usage})
+        };
+    let grant = |id: &str, days: i64, clears: &[&str]| json!({"id": id, "expiresAt": at(days * 1_440 + 250), "clears": clears});
+    vec![
+        account(
+            "work",
+            "claude",
+            "Work",
+            "Max",
+            json!([
+                grant("grant_summer", 13, &["five_hour", "seven_day"]),
+                json!({"id": "grant_spring", "expiresAt": at(6 * 1_440 + 250),
+                       "clears": ["five_hour", "seven_day"],
+                       "note": "Only works once you reach a usage limit."}),
+                grant(
+                    "grant_winter",
+                    20,
+                    &["five_hour", "seven_day", "seven_day_overage_included"]
+                )
+            ]),
+            json!([
+                window("fiveHour", 12.0, 18_000, 190),
+                window("sevenDay", 31.0, 604_800, 1_560),
+                fable(1.0, 1_560)
+            ]),
+        ),
+        account(
+            "team",
+            "codex",
+            "Team",
+            "Plus",
+            json!([
+                json!({"id": "credit_one", "expiresAt": at(9 * 1_440)}),
+                json!({"id": "credit_two", "expiresAt": at(23 * 1_440)})
+            ]),
+            json!([
+                window("fiveHour", 0.0, 18_000, 298),
+                window("sevenDay", 31.0, 604_800, 5_820)
+            ]),
+        ),
+        account(
+            "personal",
+            "claude",
+            "Personal",
+            "Max",
+            json!([grant(
+                "grant_autumn",
+                2,
+                &["five_hour", "seven_day", "seven_day_overage_included"]
+            )]),
+            json!([
+                window("sevenDay", 99.0, 604_800, 1_049),
+                fable(100.0, 1_049)
+            ]),
+        ),
+    ]
+}
+
 fn computers(state: &str) -> Vec<Computer> {
     let computer = |id: &str, name: &str, this_computer: bool, state: ComputerState| Computer {
         id: id.into(),
@@ -205,7 +288,11 @@ impl UsageWindowRoot {
         Self {
             focus: cx.focus_handle(),
             period: Period::Month,
-            metric: Metric::Cost,
+            metric: if state == "limits" {
+                Metric::Limits
+            } else {
+                Metric::Cost
+            },
             breakdown: Breakdown::Model,
             chosen_computers: computers.iter().map(|c| c.id.clone()).collect(),
             computers,
@@ -215,8 +302,13 @@ impl UsageWindowRoot {
             model_detail: None,
             prices: None,
             hovered_bucket: None,
-            accounts: Vec::new(),
+            accounts: if state == "limits" {
+                limits_accounts_fixture()
+            } else {
+                Vec::new()
+            },
             retrying: BTreeSet::new(),
+            resets: limits_resets::ResetState::default(),
             reading_status_hovered: std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST").is_ok(),
             reading_list_hovered: false,
         }
@@ -226,8 +318,28 @@ impl UsageWindowRoot {
 
     fn on_key_down(&mut self, _: &KeyDownEvent, _: &mut Window, _: &mut Context<Self>) {}
 
-    fn render_limits(&self, _p: render::Ink, _cx: &mut Context<Self>) -> AnyElement {
-        div().into_any_element()
+    pub(crate) fn open_accounts_settings(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        eprintln!("open Settings > Accounts");
+    }
+
+    pub(crate) fn read_account_again(&mut self, key: String, _cx: &mut Context<Self>) {
+        eprintln!("readUsageNow {key}");
+    }
+
+    /// The preview answers a claim at once, as the computer would on success.
+    pub(crate) fn redeem_limit_reset(
+        &mut self,
+        titlebar_key: String,
+        credit_id: String,
+        request_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        eprintln!("redeemReset {titlebar_key} {credit_id} {request_id}");
+        self.finish_reset(
+            "success",
+            "Reset used. Your limits are fresh again.".into(),
+            cx,
+        );
     }
 
     pub(crate) fn set_period(&mut self, period: Period, cx: &mut Context<Self>) {
@@ -303,7 +415,9 @@ const HEIGHT: f32 = 962.0;
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = demo.state.clone();
     let snapshot = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT").unwrap_or_default();
-    if !snapshot.trim().is_empty() {
+    // `limits` takes the shared snapshot, which also runs GHOSTEX_NATIVE_MODAL_DEMO_CLICKS (the
+    // reset list's chevron, Use and Reset).
+    if !snapshot.trim().is_empty() && state != "limits" {
         open_snapshot(state, snapshot.trim().to_string(), cx);
         return;
     }

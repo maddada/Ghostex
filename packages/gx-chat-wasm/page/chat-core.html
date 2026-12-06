@@ -37,11 +37,14 @@
                                        The optional session is ignored. Identity, account filtering,
                                        policy and switching remain outside this call.
                                        Invalid JSON or time answers badArguments.
-    limitsCards [rows, nowMs]       -> [{index, closest: LimitBar|null, others: LimitBar[]}, ...]
+    limitsCards [rows, nowMs]       -> [{index, limits: LimitBar[], tryAgain, resetsLeft,
+                                       resets: LimitReset[]}, ...]
                                        (no handle; rows is a JSON array of account rows with their
                                        usage windows; cards come closest to a limit first, then the
                                        accounts with no readable limit. LimitBar is
-                                       {name, left, value, low, resetIn: string|null}.)
+                                       {name, used, value, usedUp, nearlyUsedUp,
+                                       resetIn: string|null}; LimitReset is {key, id, expiresAt,
+                                       expiresIn, note, confirm}.)
     new                             -> H
     dispose        H                -> null
     handle         H [event, ctx]   -> the effects array          (event and ctx are JSON texts)
