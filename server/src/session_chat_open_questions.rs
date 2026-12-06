@@ -115,11 +115,15 @@ const LINKED_LIMIT: usize = 200;
 /// still put one in Needs you if the agent never pasted its ```visual block, and refuse duplicate
 /// question tags across same-turn publishes (work-items review Card 2).
 const PUBLISHED_KEY: &str = "sessionChatPublishedPages";
+/// Unpasted `ghostex show` page ids we have already notified the user about, persisted so a
+/// gxserver restart never re-rings old pages and the 10-second sweep can notify once per page
+/// even when a turn-end hook was missed (Q673).
+const PUBLISHED_NOTIFIED_KEY: &str = "sessionChatPublishedPagesNotified";
 /// How many published pages a session keeps at most; the oldest are dropped first.
 const PUBLISHED_LIMIT: usize = 80;
 /// Grace period after publishing while a session is idle before an unpasted page is auto-surfaced
 /// into Needs you on the periodic sweep (turn end surfaces immediately after `SETTLE_DELAY`).
-const UNPASTED_IDLE_GRACE_MS: i64 = 2_000;
+pub(crate) const UNPASTED_IDLE_GRACE_MS: i64 = 2_000;
 /// Grace period while a session is still marked working before an unpasted page is auto-surfaced.
 const UNPASTED_WORKING_GRACE_MS: i64 = 5 * 60 * 1_000;
 /// Marker stored in `ResourceEntry::linked_from` for a `ghostex show` page surfaced into Needs you
@@ -149,10 +153,13 @@ pub(crate) struct OpenAsker {
     tags: Vec<String>,
     /// When the reply that asks it arrived (epoch ms), if the transcript says.
     at: Option<i64>,
+    /// Surfaced automatically from `sessionChatPublishedPages` because its ```visual block was
+    /// not pasted into a reply (Q673).
+    pub(crate) unpasted_published: bool,
 }
 
 impl OpenAsker {
-    fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.waiting
     }
 
@@ -912,14 +919,17 @@ fn unpasted_past_grace(
     on_turn_end: bool,
     now: i64,
 ) -> bool {
+    // A finished turn always surfaces immediately, even if a queued message already flipped
+    // `working` back to true during `SETTLE_DELAY` (Q673).
+    if on_turn_end {
+        return true;
+    }
     let Some(created) = created_ms else {
-        return !working || on_turn_end;
+        return !working;
     };
     let age = now.saturating_sub(created);
     if working {
         age >= UNPASTED_WORKING_GRACE_MS
-    } else if on_turn_end {
-        true
     } else {
         age >= UNPASTED_IDLE_GRACE_MS
     }
@@ -995,6 +1005,7 @@ fn unpasted_published_pages(
                 latest_turn: true,
                 tags: summary.tags.clone(),
                 at: summary.created_ms,
+                unpasted_published: true,
             });
         }
         entries.push(ResourceEntry {
@@ -1026,14 +1037,49 @@ fn unpasted_published_pages(
     (open, entries)
 }
 
+/// One unretired, unanswered `ghostex show` page whose ```visual block is not pasted in chat.
+pub(crate) struct UnpastedPage {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) tags: Vec<String>,
+    /// True when the page was published during the session's current working turn (still waiting
+    /// for this reply to paste it), false when it was published in an earlier turn or while idle.
+    pub(crate) current_turn: bool,
+}
+
+/// Start time (epoch ms) of the session's current working turn, if known from the session's
+/// activity record or coordinator turn starts.
+fn current_turn_start_ms(
+    db: &rusqlite::Connection,
+    session: Option<&Value>,
+    key: &(String, String),
+) -> Option<i64> {
+    let from_session = session.and_then(|session| {
+        session
+            .pointer("/activity/workingStartedAt")
+            .or_else(|| session.pointer("/runtimeSettings/workingStartedAt"))
+            .and_then(Value::as_str)
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.timestamp_millis())
+    });
+    let from_turns = crate::coordinators::read_turn_starts(db)
+        .remove(&format!("{}:{}", key.0, key.1))
+        .and_then(|(_, current)| chrono::DateTime::parse_from_rfc3339(&current).ok())
+        .map(|at| at.timestamp_millis());
+    match (from_session, from_turns) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// Unretired, unanswered `ghostex show` pages published by `key` that have not been pasted as a
-/// ```visual block in chat (past grace), for `item list --check` and automatic `<ghostex-system>`
-/// problem notes.
+/// ```visual block in chat, split by whether each belongs to the current working turn or an
+/// earlier turn (Q677: avoids hiding freshly missed pages behind the 5-minute working grace).
 pub(crate) fn list_unpasted_pages(
     root_dir: &Path,
     db: &rusqlite::Connection,
     key: &(String, String),
-) -> Vec<(String, String, Vec<String>)> {
+) -> Vec<UnpastedPage> {
     let ids = read_published_page_ids(db, &key.0, &key.1);
     if ids.is_empty() {
         return Vec::new();
@@ -1045,6 +1091,9 @@ pub(crate) fn list_unpasted_pages(
     let working = session
         .as_ref()
         .is_some_and(crate::session_chat_follower::session_chat_hook_working);
+    let turn_start_ms = working
+        .then(|| current_turn_start_ms(db, session.as_ref(), key))
+        .flatten();
     let removed = read_removed_ids(db, &key.0, &key.1);
     let pasted: HashSet<String> = crate::session_chat_resources::read_entries(db, &key.0, &key.1)
         .into_iter()
@@ -1065,10 +1114,23 @@ pub(crate) fn list_unpasted_pages(
         if summary.retired || summary.answered {
             continue;
         }
-        if !unpasted_past_grace(summary.created_ms, working, false, now) {
-            continue;
-        }
-        out.push((summary.id, summary.title, summary.tags));
+        let current_turn = if working {
+            match (turn_start_ms, summary.created_ms) {
+                (Some(turn_start), Some(created)) => created >= turn_start,
+                _ => !unpasted_past_grace(summary.created_ms, true, false, now),
+            }
+        } else {
+            if !unpasted_past_grace(summary.created_ms, false, false, now) {
+                continue;
+            }
+            false
+        };
+        out.push(UnpastedPage {
+            id: summary.id,
+            title: summary.title,
+            tags: summary.tags,
+            current_turn,
+        });
     }
     out
 }
@@ -1114,6 +1176,7 @@ fn linked_pages(
                 latest_turn: false,
                 tags: Vec::new(),
                 at: summary.created_ms,
+                unpasted_published: false,
             });
         }
         entries.push(ResourceEntry {
@@ -1312,6 +1375,7 @@ impl Ledger {
                     at: asker.at,
                     id: asker.id,
                     kind: asker.kind,
+                    unpasted_published: false,
                 }
             })
             .collect()
@@ -2074,7 +2138,47 @@ pub(crate) fn refresh(
     let until_value = session.pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"));
     let later = later_ids(&session);
     let snoozed = snoozes_running(until_value);
-    let (open, newly, still) = leave_out_later(open, newly, &later, &snoozed);
+    let (open, mut newly, still) = leave_out_later(open, newly, &later, &snoozed);
+    // Q673: ensure unpasted published pages notify once even when surfaced by the 10-second sweep
+    // (or when a turn-end hook was missed), and persist notified IDs so restarts do not re-ring.
+    let mut sweep_unpasted_notify = false;
+    if !is_active_thread && open.iter().any(|asker| asker.unpasted_published) {
+        let mut notified_ids = read_id_list(&db, project_id, session_id, PUBLISHED_NOTIFIED_KEY);
+        let mut notified_changed = false;
+        newly.retain(|asker| {
+            !asker.unpasted_published
+                || !notified_ids
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(&asker.id))
+        });
+        for asker in open.iter().filter(|asker| asker.unpasted_published) {
+            if notified_ids
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&asker.id))
+            {
+                continue;
+            }
+            notified_ids.push(asker.id.clone());
+            notified_changed = true;
+            if !newly.iter().any(|known| known.id == asker.id) {
+                newly.push(asker.clone());
+                sweep_unpasted_notify = true;
+            }
+        }
+        if notified_changed {
+            if notified_ids.len() > PUBLISHED_LIMIT {
+                notified_ids.drain(..notified_ids.len() - PUBLISHED_LIMIT);
+            }
+            let _ = write_id_list(
+                state,
+                &db,
+                project_id,
+                session_id,
+                PUBLISHED_NOTIFIED_KEY,
+                &notified_ids,
+            );
+        }
+    }
     if !is_active_thread {
         // Prune expired snooze timestamps and clear their expired ids from LATER_KEY, even when
         // gxserver restarted after set_later spawned its in-memory timer, so connected clients get
@@ -2110,7 +2214,7 @@ pub(crate) fn refresh(
             project_id,
             session_id,
             &newly,
-            turn_end == Some(true),
+            turn_end == Some(true) || sweep_unpasted_notify,
         );
     }
 }
@@ -2435,6 +2539,7 @@ mod tests {
             latest_turn: true,
             tags: Vec::new(),
             at: None,
+            unpasted_published: false,
         }
     }
 

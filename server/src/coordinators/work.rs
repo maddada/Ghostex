@@ -2768,20 +2768,32 @@ pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkIt
         + 1
 }
 
-/// Attaches any unpasted `ghostex show` pages to `work["unpastedPages"]` so `turn_problems`,
-/// `item list --check` and automatic `<ghostex-system>` notes report them. Older clients ignore
-/// this optional key.
+/// Attaches any unpasted `ghostex show` pages to `work["unpastedPages"]` (from earlier turns or
+/// while idle, reported by `turn_problems`, `item list --check` and automatic `<ghostex-system>`
+/// notes) and `work["pendingPastePages"]` (published in the current working turn, shown in
+/// `ghostex coordinator status`). Older clients ignore these optional keys.
 pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
     let root = crate::paths::get_gxserver_paths(None).root_dir;
     let pages = crate::session_chat_open_questions::list_unpasted_pages(&root, db, key);
     if pages.is_empty() {
         return;
     }
-    let rows: Vec<Value> = pages
-        .into_iter()
-        .map(|(id, title, tags)| json!({ "id": id, "title": title, "tags": tags }))
-        .collect();
-    work["unpastedPages"] = json!(rows);
+    let mut unpasted = Vec::new();
+    let mut pending = Vec::new();
+    for page in pages {
+        let row = json!({ "id": page.id, "title": page.title, "tags": page.tags });
+        if page.current_turn {
+            pending.push(row);
+        } else {
+            unpasted.push(row);
+        }
+    }
+    if !unpasted.is_empty() {
+        work["unpastedPages"] = json!(unpasted);
+    }
+    if !pending.is_empty() {
+        work["pendingPastePages"] = json!(pending);
+    }
 }
 
 /// A coordinator's cached `work_value` for automatic system notes and post-compaction summaries.

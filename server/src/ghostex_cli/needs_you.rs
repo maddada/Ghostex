@@ -108,16 +108,89 @@ fn print_answer(subcommand: &str, answer: &Value) {
         ),
         "list" => {
             let items = answer["items"].as_array().cloned().unwrap_or_default();
-            if items.is_empty() {
-                println!("No open to-dos for the user.");
+            let asks = answer["asks"].as_array().cloned().unwrap_or_default();
+            let pages = answer["pages"].as_array().cloned().unwrap_or_default();
+            let forms = answer["forms"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() && asks.is_empty() && pages.is_empty() && forms.is_empty() {
+                println!("No open items in Needs you.");
             }
-            for item in items {
+            for item in &items {
                 let field = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
                 let mut line = format!("{} {}", field("tag"), field("title"));
                 if !field("command").is_empty() {
                     line.push_str(&format!("  [{}]", field("command")));
                 }
                 println!("{line}");
+            }
+            if !asks.is_empty() {
+                println!("Work item asks:");
+                for ask in &asks {
+                    let field =
+                        |key: &str| ask.get(key).and_then(Value::as_str).unwrap_or_default();
+                    let holds = if ask["holds"] == true {
+                        " [holds]"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "  {} {} {}{holds}",
+                        field("tag"),
+                        field("item"),
+                        field("title")
+                    );
+                }
+            }
+            if !pages.is_empty() {
+                println!("Live pages:");
+                for page in &pages {
+                    let field =
+                        |key: &str| page.get(key).and_then(Value::as_str).unwrap_or_default();
+                    let short_id: String = field("id").chars().take(8).collect();
+                    let tags: Vec<String> = page["tags"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                    let tag_label = if tags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " ({})",
+                            ghostex_gx_chat_core::transcript::open_questions::tag_range(&tags)
+                        )
+                    };
+                    let unpasted = if page["unpasted"] == true {
+                        " [unpasted]"
+                    } else {
+                        ""
+                    };
+                    println!("  {short_id} \"{}\"{tag_label}{unpasted}", field("title"));
+                }
+            }
+            if !forms.is_empty() {
+                println!("Forms:");
+                for form in &forms {
+                    let field =
+                        |key: &str| form.get(key).and_then(Value::as_str).unwrap_or_default();
+                    let tags: Vec<String> = form["tags"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                    let tag_label = if tags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " ({})",
+                            ghostex_gx_chat_core::transcript::open_questions::tag_range(&tags)
+                        )
+                    };
+                    println!("  \"{}\"{tag_label}", field("title"));
+                }
             }
             for settled in answer["settled"].as_array().into_iter().flatten() {
                 let field =

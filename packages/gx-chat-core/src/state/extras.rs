@@ -150,6 +150,9 @@ pub struct PanelsState {
     /// Each page's questions answered in the reader's draft and asked, `(answered, total)`, by page
     /// id, as its gxserver last said (`extras::work_cards::load_page_counts`).
     pub page_question_counts: std::collections::BTreeMap<String, (u64, u64)>,
+    /// Pages whose gxserver explicitly reported `answered: true` on `readVisualPageSource`,
+    /// lowercased by page id, so a remote or compacted chat clears them from Needs you right away.
+    pub answered_page_ids: std::collections::BTreeSet<String>,
     /// The page count reads in flight, by request id.
     pub page_count_requests: std::collections::BTreeMap<u64, String>,
     /// The row a board pill in the chat asked the board to show (`board:B4`), and how many times
@@ -208,6 +211,7 @@ impl Default for PanelsState {
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
             page_question_counts: Default::default(),
+            answered_page_ids: Default::default(),
             page_count_requests: Default::default(),
             board_focus: None,
             board_focus_group: None,

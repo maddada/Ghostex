@@ -416,6 +416,28 @@ pub(crate) fn had_open_since(session: &Value, since_ms: i64) -> bool {
         })
 }
 
+/// Tags (`Q12`, uppercased) of to-dos on `session` that are open now or were settled at/after
+/// `since_ms`, for validating Q-tag claims in coordinator replies (Q675).
+pub(crate) fn open_or_recent_todo_tags(session: &Value, since_ms: Option<i64>) -> Vec<String> {
+    let record = NeedsYouRecord::of(session);
+    let mut tags: Vec<String> = record
+        .open
+        .iter()
+        .map(|item| item.tag.to_ascii_uppercase())
+        .filter(|tag| !tag.is_empty())
+        .collect();
+    if let Some(since_ms) = since_ms {
+        for item in &record.settled {
+            let recent = chrono::DateTime::parse_from_rfc3339(&item.at)
+                .map_or(true, |at| at.timestamp_millis() >= since_ms);
+            if recent && !item.tag.is_empty() {
+                tags.push(item.tag.to_ascii_uppercase());
+            }
+        }
+    }
+    tags
+}
+
 /// The open to-dos (and recently settled ones for the Answered drawer) as a chat frame carries them (`needsYou`).
 pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
     json!({

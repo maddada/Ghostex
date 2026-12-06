@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use ghostex_gx_chat_core::transcript::question_forms::{form_fences, parse_form, resend_form_id};
 use ghostex_gx_visual::questions::{resend_message, QuestionForm};
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::logging::{GxserverLogInput, LogLevel};
@@ -156,30 +158,266 @@ pub(crate) fn claim(form_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn check_turn(state: &AppState, session: &Value, project_id: &str, session_id: &str) {
-    let Some(messages) = transcript_tail(session) else {
+/// How many non-nudge assistant turns pass before reminding again about pages that remain unpasted
+/// (Q674, user note: "every few turns better i think").
+const UNPASTED_NUDGE_EVERY_TURNS: u64 = 3;
+/// Marker line inside Q674 nudges so we recognize our own nudge turn and never loop back-to-back.
+const UNPASTED_NUDGE_MARKER: &str = "whose ```visual card block was not pasted in your reply";
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct TurnNudgeState {
+    /// Newest assistant reply already checked for unpasted pages (`<id>:<len>`).
+    last_reply: String,
+    /// Non-nudge assistant turns completed since the last unpasted-page nudge.
+    turns_since_nudge: u64,
+    /// Unpasted page IDs we have already nudged about at least once.
+    nudged_ids: Vec<String>,
+    /// Newest assistant reply already checked for phantom Q tags (Q675).
+    last_phantom_reply: String,
+}
+
+fn nudge_metadata_key(project_id: &str, session_id: &str) -> String {
+    format!("unpastedPageNudge:{project_id}:{session_id}")
+}
+
+fn read_nudge_state(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> TurnNudgeState {
+    db.query_row(
+        "SELECT value FROM metadata WHERE key = ?1",
+        [nudge_metadata_key(project_id, session_id)],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .and_then(|text| serde_json::from_str::<TurnNudgeState>(&text).ok())
+    .unwrap_or_default()
+}
+
+fn write_nudge_state(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    state: &TurnNudgeState,
+) {
+    if let Ok(text) = serde_json::to_string(state) {
+        let _ = db.execute(
+            "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+            rusqlite::params![
+                nudge_metadata_key(project_id, session_id),
+                text,
+                chrono::Utc::now().to_rfc3339()
+            ],
+        );
+    }
+}
+
+/// Newest non-empty assistant reply in `messages`, with `<id>:<len>` identity and timestamp.
+fn newest_assistant_reply(
+    messages: &[SessionChatMessage],
+) -> Option<(String, String, Option<i64>)> {
+    messages.iter().rev().find_map(|message| {
+        if message.role != SessionChatRole::Assistant || message.queued {
+            return None;
+        }
+        let text = text_of(message);
+        if text.trim().is_empty() {
+            return None;
+        }
+        Some((
+            format!("{}:{}", message.id, text.len()),
+            text,
+            message.timestamp,
+        ))
+    })
+}
+
+/// Whether the user prompt that started the latest turn was already our own Q674 nudge.
+fn last_turn_was_unpasted_nudge(messages: &[SessionChatMessage]) -> bool {
+    messages
+        .iter()
+        .rev()
+        .find(|message| message.role == SessionChatRole::User && !message.queued)
+        .is_some_and(|message| text_of(message).contains(UNPASTED_NUDGE_MARKER))
+}
+
+/// Q674 + Q675: checks for unpasted published Live pages (nudging right away on first miss, then
+/// every `UNPASTED_NUDGE_EVERY_TURNS` turns while still unpasted) and for phantom Q tags in a
+/// coordinator's Needs you / Blocked section. Combines both into one `<ghostex-system>` message.
+fn check_unpasted_and_phantom(
+    state: &AppState,
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+    messages: &[SessionChatMessage],
+) {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
     };
-    let broken = form_to_resend(&messages);
-    let Some(form) = broken else {
-        return;
-    };
-    if !claim(&form.id) {
+    let is_active_thread = crate::coordinators::read_thread(&db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some_and(|thread| !thread.is_resolved());
+    if is_active_thread {
         return;
     }
-    // The queue sends it once the agent is idle and nothing waits on its screen, so it never
-    // interrupts a turn, with or without a chat open.
-    let outcome = crate::server::queue_session_chat_prompt(
-        state,
-        project_id,
-        session_id,
-        &resend_message(&form),
-        false,
-    );
-    if let Err(error) = outcome {
+    let Some((reply_id, reply_text, written_at)) = newest_assistant_reply(messages) else {
+        return;
+    };
+    let mut nudge_state = read_nudge_state(&db, project_id, session_id);
+    let mut state_changed = false;
+    let mut notes: Vec<String> = Vec::new();
+
+    // Q674: unpasted Live pages published via `ghostex show`.
+    let published_ids =
+        crate::session_chat_open_questions::read_published_page_ids(&db, project_id, session_id);
+    if !published_ids.is_empty() {
+        let mut pasted: HashSet<String> =
+            crate::session_chat_resources::read_entries(&db, project_id, session_id)
+                .into_iter()
+                .filter(|entry| entry.kind == "page" && entry.linked_from.is_none())
+                .map(|entry| entry.id.to_ascii_lowercase())
+                .collect();
+        for message in messages
+            .iter()
+            .filter(|message| message.role == SessionChatRole::Assistant && !message.queued)
+        {
+            for block in crate::visual_pages::page_blocks(&text_of(message)) {
+                pasted.insert(block.id.to_ascii_lowercase());
+            }
+        }
+        let removed: HashSet<String> = crate::session_chat_open_questions::removed_ids(session)
+            .into_iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect();
+        let mut unpasted_summaries = Vec::new();
+        for id in &published_ids {
+            let lower = id.to_ascii_lowercase();
+            if pasted.contains(&lower) || removed.contains(&lower) {
+                continue;
+            }
+            let Some(summary) = crate::visual_pages::published_page_summary(
+                &state.paths.root_dir,
+                id,
+                project_id,
+                session_id,
+            ) else {
+                continue;
+            };
+            if summary.retired || summary.answered {
+                continue;
+            }
+            unpasted_summaries.push(summary);
+        }
+
+        if unpasted_summaries.is_empty() {
+            if !nudge_state.nudged_ids.is_empty() || nudge_state.turns_since_nudge > 0 {
+                nudge_state.nudged_ids.clear();
+                nudge_state.turns_since_nudge = 0;
+                state_changed = true;
+            }
+        } else if nudge_state.last_reply != reply_id {
+            nudge_state.last_reply = reply_id.clone();
+            state_changed = true;
+            // Prune IDs that are no longer unpasted.
+            let active_ids: HashSet<String> = unpasted_summaries
+                .iter()
+                .map(|s| s.id.to_ascii_lowercase())
+                .collect();
+            nudge_state
+                .nudged_ids
+                .retain(|id| active_ids.contains(&id.to_ascii_lowercase()));
+
+            let has_fresh_unpasted = unpasted_summaries.iter().any(|summary| {
+                !nudge_state
+                    .nudged_ids
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(&summary.id))
+            });
+            let from_our_nudge = last_turn_was_unpasted_nudge(messages);
+            let due_repeat = if from_our_nudge {
+                nudge_state.turns_since_nudge = 0;
+                false
+            } else {
+                nudge_state.turns_since_nudge += 1;
+                nudge_state.turns_since_nudge >= UNPASTED_NUDGE_EVERY_TURNS
+            };
+            if (!from_our_nudge && has_fresh_unpasted) || due_repeat {
+                let port = state.metadata.port;
+                let blocks: Vec<String> = unpasted_summaries
+                    .iter()
+                    .map(|summary| {
+                        crate::visual_pages::visual_block_for_published_page(port, summary)
+                    })
+                    .collect();
+                let count = unpasted_summaries.len();
+                let noun = if count == 1 {
+                    "Live page"
+                } else {
+                    "Live pages"
+                };
+                notes.push(format!(
+                    "You published {count} {noun} with `ghostex show` {UNPASTED_NUDGE_MARKER} (Ghostex added it to Needs you automatically, but pasting the block puts the card in chat and lets older phones open it). Reply with the exact block{} below, or run `ghostex page retire <id>` if obsolete:\n\n{}",
+                    if count == 1 { "" } else { "s" },
+                    blocks.join("\n\n"),
+                ));
+                for summary in &unpasted_summaries {
+                    if !nudge_state
+                        .nudged_ids
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(&summary.id))
+                    {
+                        nudge_state.nudged_ids.push(summary.id.clone());
+                    }
+                }
+                nudge_state.turns_since_nudge = 0;
+            }
+        }
+    }
+
+    // Q675: phantom Q-tag claims in a coordinator's Needs you / Blocked section, checked at turn end.
+    let is_coordinator = crate::coordinators::read_coordinator(&db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some();
+    if is_coordinator && nudge_state.last_phantom_reply != reply_id {
+        nudge_state.last_phantom_reply = reply_id;
+        state_changed = true;
+        let key = (project_id.to_string(), session_id.to_string());
+        let missing = crate::coordinators::phantom_question_tags(
+            &reply_text,
+            written_at,
+            &state.paths.root_dir,
+            &db,
+            &key,
+            session,
+        );
+        if let Some(note) = crate::coordinators::phantom_tags_note(&missing) {
+            notes.push(note);
+        }
+    }
+
+    if state_changed {
+        write_nudge_state(&db, project_id, session_id, &nudge_state);
+    }
+    if notes.is_empty() {
+        return;
+    }
+    let refs: Vec<&str> = notes.iter().map(String::as_str).collect();
+    let Some(message) = ghostex_gx_chat_core::session::appended_notes::system_message(&refs) else {
+        return;
+    };
+    if let Err(error) =
+        crate::server::queue_session_chat_prompt(state, project_id, session_id, &message, false)
+    {
         let _ = state.logger.log(GxserverLogInput {
             level: LogLevel::Warn,
-            event: "sessionChat.questionsResendFailed".to_string(),
+            event: "sessionChat.unpastedPageNudgeFailed".to_string(),
             server_id: Some(state.metadata.server_id.clone()),
             request_id: None,
             client: None,
@@ -188,10 +426,46 @@ fn check_turn(state: &AppState, session: &Value, project_id: &str, session_id: &
             details: Some(json!({
                 "projectId": project_id,
                 "sessionId": session_id,
-                "formId": form.id,
             })),
         });
     }
+}
+
+fn check_turn(state: &AppState, session: &Value, project_id: &str, session_id: &str) {
+    let Some(messages) = transcript_tail(session) else {
+        return;
+    };
+    let broken = form_to_resend(&messages);
+    if let Some(form) = broken {
+        if claim(&form.id) {
+            // The queue sends it once the agent is idle and nothing waits on its screen, so it never
+            // interrupts a turn, with or without a chat open.
+            let outcome = crate::server::queue_session_chat_prompt(
+                state,
+                project_id,
+                session_id,
+                &resend_message(&form),
+                false,
+            );
+            if let Err(error) = outcome {
+                let _ = state.logger.log(GxserverLogInput {
+                    level: LogLevel::Warn,
+                    event: "sessionChat.questionsResendFailed".to_string(),
+                    server_id: Some(state.metadata.server_id.clone()),
+                    request_id: None,
+                    client: None,
+                    duration_ms: None,
+                    error: Some(error.message),
+                    details: Some(json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "formId": form.id,
+                    })),
+                });
+            }
+        }
+    }
+    check_unpasted_and_phantom(state, session, project_id, session_id, &messages);
 }
 
 #[cfg(test)]

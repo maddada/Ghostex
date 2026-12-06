@@ -710,7 +710,9 @@ works.
 
    If it says the page has no `ghostex-page` marker, you wrote it from an
    older copy of this skill: load the skill again and use the skeleton above.
-4. Paste the ```visual block it prints into your reply exactly as printed.
+4. Paste the ```visual block it prints into your reply exactly as printed
+   (`ghostex show` prints only that 3-line block on stdout and writes notes and
+   warnings to stderr, so never pipe it through `tail` or `grep`).
    The chat shows it as a card for your page. Clicking the card opens the page
    where the reader chose under Settings > Chat > Open Live pages in: a
    floating window over the chat (the default), the Files view or their

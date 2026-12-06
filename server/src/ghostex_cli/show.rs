@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::IsTerminal,
     path::{Path, PathBuf},
 };
 
@@ -256,27 +257,36 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             json_string(&block)
         );
     } else {
-        let hint = hint.map(|hint| format!("{hint}\n\n")).unwrap_or_default();
-        println!(
-            "Published \"{title}\".\n{hint}Put this block in your reply where the page should appear (the chat shows it as a Live page card that opens the page where the reader's Open Live pages in setting says, a floating window over the chat by default):\n\n{block}"
+        // Q679: keep stdout strictly to the 3-line ```visual block so callers have no reason to
+        // pipe or filter stdout (which stripped the opening/closing fences in the wild). All
+        // instructions, layout hints, and check warnings go to stderr.
+        let hint = hint.map(|hint| format!("{hint}\n")).unwrap_or_default();
+        eprintln!(
+            "Published \"{title}\".\n{hint}Put the ```visual block printed on stdout in your reply where the page should appear (the chat shows it as a Live page card that opens where the reader's Open Live pages in setting says, a floating window over the chat by default)."
         );
+        if !std::io::stdout().is_terminal() {
+            eprintln!(
+                "Note: stdout is piped or redirected; keep the full 3-line ```visual block intact (including both fences)."
+            );
+        }
+        println!("{block}");
         if let Some(reason) = skip_reason.as_deref() {
-            println!("\nWarning: publish checks were skipped (--allow-broken: {reason}).");
+            eprintln!("\nWarning: publish checks were skipped (--allow-broken: {reason}).");
         }
         if !page.repairs.is_empty() {
-            println!("\n{}", repairs_note(&page.repairs));
+            eprintln!("\n{}", repairs_note(&page.repairs));
         }
         if !phone.is_empty() {
-            println!("\n{}", phone_note(&phone, file));
+            eprintln!("\n{}", phone_note(&phone, file));
         }
         if !picks.is_empty() {
-            println!("\n{}", picks_note(&picks, file));
+            eprintln!("\n{}", picks_note(&picks, file));
         }
         if !media.is_empty() {
-            println!("\n{}", media_note(&media));
+            eprintln!("\n{}", media_note(&media));
         }
         if !fill.is_empty() {
-            println!("\n{}", fill_note(&fill));
+            eprintln!("\n{}", fill_note(&fill));
         }
     }
     Ok(())

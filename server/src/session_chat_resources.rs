@@ -119,16 +119,29 @@ fn write_entries(
 /// Merges what the transcript was just read to hold into the session's stored index (`stored` is
 /// the ledger's copy of the table, loaded on first use). Writes the table only when something
 /// changed; true when it did.
-fn merge_and_write(
+fn merge_and_write_with(
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
     stored: &mut Option<Vec<ResourceEntry>>,
     read: Vec<ResourceEntry>,
+    root_dir: Option<&std::path::Path>,
 ) -> bool {
     let first = stored.is_none();
     let known = stored.get_or_insert_with(|| read_entries(db, project_id, session_id));
-    let merged = merge(known.clone(), read, ENTRY_LIMIT);
+    let mut merged = merge(known.clone(), read, ENTRY_LIMIT);
+    // Any surviving waiting page entry (carried across compaction or partial reads) that has
+    // already been answered on disk flips to `answered` so clients clear it from Needs you.
+    if let Some(root_dir) = root_dir {
+        for entry in &mut merged {
+            if entry.kind == "page"
+                && entry.status == "waiting"
+                && crate::visual_pages::page_answered(root_dir, &entry.id)
+            {
+                entry.status = "answered".to_string();
+            }
+        }
+    }
     let unchanged = *known == merged;
     // The first read of a session also writes an empty index, so "backfilled, nothing found" is
     // told apart from "never read" (`has_row`).
@@ -137,6 +150,17 @@ fn merge_and_write(
     }
     *known = merged;
     write_entries(db, project_id, session_id, known).is_ok()
+}
+
+#[cfg(test)]
+fn merge_and_write(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    stored: &mut Option<Vec<ResourceEntry>>,
+    read: Vec<ResourceEntry>,
+) -> bool {
+    merge_and_write_with(db, project_id, session_id, stored, read, None)
 }
 
 /// Brings the session's stored index up to date with what its transcript was just read to hold,
@@ -149,7 +173,14 @@ pub(crate) fn store(
     stored: &mut Option<Vec<ResourceEntry>>,
     read: Vec<ResourceEntry>,
 ) {
-    if merge_and_write(db, project_id, session_id, stored, read) {
+    if merge_and_write_with(
+        db,
+        project_id,
+        session_id,
+        stored,
+        read,
+        Some(&state.paths.root_dir),
+    ) {
         announce(state, db, project_id, session_id);
     }
 }
