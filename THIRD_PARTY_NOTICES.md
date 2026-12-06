@@ -120,7 +120,7 @@ The NixOS logo is the NixOS project's, from <https://brand.nixos.org/logos/nixos
 
 ## JetBrains Mono
 
-The JetBrains Mono Regular 2.304 font the browser build bundles (`apps/gpui-web/fonts/JetBrainsMono-Regular.ttf`), and the 13 character bitmaps the desktop app draws theme artwork with in the ASCII style (`ASCII_GLYPHS` in `apps/desktop/src/app/helpers/window_art.rs`, rendered from that font and scaled down). <https://github.com/JetBrains/JetBrainsMono>, SIL Open Font License 1.1:
+The JetBrains Mono Regular 2.304 font the browser build bundles (`apps/gpui-web/fonts/JetBrainsMono-Regular.ttf`), and the 13 character bitmaps the desktop app draws theme artwork with in the ASCII style (`ASCII_GLYPHS` in `apps/desktop/src/app/helpers/window_art.rs`, rendered from that font and scaled down), and the digits of JetBrains Mono Bold (as patched by Nerd Fonts) the tray icon draws its badge with (`apps/tray-helper/assets/JetBrainsMonoNerdFont-Bold-Digits.ttf`, a subset holding only 0 to 9). <https://github.com/JetBrains/JetBrainsMono>, SIL Open Font License 1.1:
 
 ```
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)

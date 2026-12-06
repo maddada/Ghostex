@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "ghostex.tray",
+  "name": "Ghostex",
+  "version": "1.0.0",
+  "author": "Ghostex",
+  "description": "How many Ghostex agents are working, with Ghostex's menu",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Ghostex",
+    "description": "How many Ghostex agents are working, with Ghostex's menu",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

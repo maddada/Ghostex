@@ -161,6 +161,20 @@ pub async fn run(args: Vec<String>) -> Result<()> {
                 args.iter().skip(1).any(|arg| arg == "--json"),
             )?;
         }
+        // Stops the control plane and starts it again; agents keep running through it. The tray
+        // menu's Restart server runs this (CDXC:Tray 2026-12-06 in tray/supervisor.rs).
+        Some("restart") => {
+            let json = args.iter().skip(1).any(|arg| arg == "--json");
+            let stopped = stop_gxserver_control_plane(&build_identity, &version).await?;
+            if stopped.state == "running" || stopped.state == "stopping" {
+                print_status(&stopped, json)?;
+            } else {
+                print_status(
+                    &start_gxserver_background(&build_identity, &version).await?,
+                    json,
+                )?;
+            }
+        }
         Some("stop-all") => {
             print_status(
                 &stop_gxserver_and_sessions(&build_identity, &version).await?,
@@ -776,6 +790,7 @@ Usage:
   gxserver           Run gxserver in the foreground
   gxserver start     Start gxserver in the background
   gxserver stop      Stop only the gxserver control plane
+  gxserver restart   Stop the control plane and start it again (sessions keep running)
   gxserver stop-all  Stop gxserver and kill tracked zmx sessions
   gxserver status    Print gxserver runtime state
   gxserver endpoint  Print the running daemon's port and auth token as JSON (for SSH clients; --no-token leaves the token out)

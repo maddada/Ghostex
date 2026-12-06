@@ -33,6 +33,30 @@ pub(super) async fn route_control_http(
             StatusCode::OK,
             create_authenticated_health(&state),
         ),
+        crate::tray::TRAY_STATUS_ENDPOINT => {
+            if !caller.is_owner_device() {
+                return Ok(domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request("Only this computer's own apps can read it."),
+                ));
+            }
+            match crate::tray::tray_status(&state).await {
+                Ok(status) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, status),
+                ),
+                Err(message) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError {
+                        code: "internalError",
+                        message,
+                    },
+                ),
+            }
+        }
         super::shared_settings_watch::READ_SHARED_SETTINGS_ENDPOINT => {
             super::shared_settings_watch::handle_read_shared_settings_http(
                 &state,

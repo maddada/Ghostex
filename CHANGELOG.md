@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A Ghostex icon in the menu bar or tray, even with the app closed:** it shows how many agents are working (beside the flower on macOS, as a badge on Windows and in a Linux tray, as a bar widget on Omarchy), and its menu has the sessions by project, Open Ghostex, Start at login, updates, Restart server and Stop server.
+
 ## 12.11.0 - 2026-12-06
 
 **Ghostex 12.11.0 is out.** Coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.
