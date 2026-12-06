@@ -863,6 +863,8 @@ pub struct SidebarHostInputs {
     /// indicators, the Unified sidebar's lanes, Quick Access, capture targets) leaves it off, or
     /// it would list the other machines' sessions twice.
     pub merge_machines: bool,
+    /// This computer's home folder, which the project tooltip writes as `~`.
+    pub home_folder: Option<String>,
 }
 
 impl SidebarHostInputs {

@@ -39,6 +39,7 @@ mod model;
 pub(crate) mod ordering;
 mod program_status;
 mod project_drop_landing;
+mod project_tooltip;
 pub(crate) mod projects;
 mod reveal;
 pub(crate) mod rows;
@@ -122,6 +123,9 @@ pub use merged_order::MergedProjectRow;
 pub use model::{SidebarUpdateWork, SidebarViewModel};
 pub use ordering::session_is_snoozed;
 pub use project_drop_landing::{ProjectDropLanding, ProjectDropRow};
+pub use project_tooltip::{
+    ProjectTooltip, ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone,
+};
 pub use projects::project_sidebar_icon_data_url;
 pub use reveal::{reveal_plan, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan};
 pub use session_slot::{rendered_session_ids, session_slot_plan, SessionSlotPlan};

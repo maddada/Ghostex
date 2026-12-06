@@ -49,6 +49,7 @@ mod pointer;
 mod project_header;
 pub(crate) mod project_hover;
 pub(crate) mod project_status;
+mod project_tooltip;
 mod rename;
 pub(crate) mod render;
 pub(crate) mod row_drag;

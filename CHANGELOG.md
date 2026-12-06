@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A tidier project tooltip:** resting on a project's name in the sidebar shows its name with a quiet "3 repos" or "Worktree" beside it, then short labelled rows: Folder (starting with `~`, shortened in the middle), Sessions and Changes with their numbers lined up, and On, each computer with its own icon. Rows with nothing to say, like Changes when nothing changed, are left out. On the computer and the web.
 - **Your pictures show as pictures on finished-items pages:** under What you asked, a picture you pasted into a request is now a small thumbnail at the start of the row that opens full size when clicked, instead of its file path. The [x] marks are gone (a request still open says Not done), and a long request is cut at a whole word with Show all to read the rest.
 - **Inbox rows stay on one line:** a Recent row whose answer was typed over several lines no longer grows into a tall box; the answer shows as one quiet line cut with an ellipsis, with no box behind it, on the computer, the web and the phone.
 - **The Ghostex AI card no longer gets stuck on screen:** the card that opens when you rest on the Ghostex AI header is now drawn inside the Ghostex window, and it closes when the pointer leaves the sidebar, when you switch to another app, or when the list scrolls, so it can no longer float over other apps. Sidebar tooltips also close when you switch away.
