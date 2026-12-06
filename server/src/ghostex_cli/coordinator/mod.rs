@@ -7,6 +7,7 @@ mod item;
 mod item_page;
 mod playbook;
 mod read_grants;
+mod request_rows;
 mod setup;
 mod sleep_threads;
 mod status;
