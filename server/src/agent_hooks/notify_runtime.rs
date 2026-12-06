@@ -402,6 +402,25 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
             })?));
         }
     }
+    // A coordinator or thread Stop guard blocked the turn so it puts a long reply on a Live page
+    // (coordinators/stop_guard.rs). Claude, OpenClaude and Codex read `{"decision":"block","reason":...}`.
+    if event_name.eq_ignore_ascii_case("Stop")
+        && matches!(agent_key.as_str(), "claude" | "openclaude" | "codex")
+    {
+        if let Some(reason) =
+            response_result_text(&response, crate::coordinators::STOP_BLOCK_RESULT_KEY)
+        {
+            let answer = json!({
+                "decision": "block",
+                "reason": reason,
+            });
+            return Ok(Some(serde_json::to_string(&answer).map_err(|error| {
+                DomainStateError::bad_request(format!(
+                    "Could not serialize the stop block: {error}"
+                ))
+            })?));
+        }
+    }
     let session_start = event_name.eq_ignore_ascii_case("SessionStart")
         || (agent_key == "kiro" && event_name.eq_ignore_ascii_case("agentSpawn"));
     if session_start {
@@ -600,14 +619,46 @@ fn post_gxserver_hook_event(
     }
     // CDXC:Notifications 2026-09-15 SEE-ALSO:
     // The server re-derives Stop activity, so it needs the same background-work evidence as activity_for_hook_event.
-    if matches!(agent_key, "claude" | "openclaude")
+    if matches!(agent_key, "claude" | "openclaude" | "codex")
         && event_name.trim().eq_ignore_ascii_case("stop")
     {
-        if let Some(tasks) = payload
-            .get("background_tasks")
-            .filter(|value| value.is_array())
+        if matches!(agent_key, "claude" | "openclaude") {
+            if let Some(tasks) = payload
+                .get("background_tasks")
+                .filter(|value| value.is_array())
+            {
+                params.insert("background_tasks".to_string(), tasks.clone());
+            }
+        }
+        // Forward Stop-guard fields (coordinators/stop_guard.rs): `canBlockStop` tells gxserver
+        // this Stop came from a real blocking CLI hook (never from Native Chat or an observer),
+        // `stop_hook_active` prevents retry loops, and `last_assistant_message` lets the server
+        // inspect the reply immediately.
+        params.insert("canBlockStop".to_string(), json!(true));
+        if let Some(active) = payload
+            .get("stop_hook_active")
+            .or_else(|| payload.get("stopHookActive"))
+            .and_then(Value::as_bool)
         {
-            params.insert("background_tasks".to_string(), tasks.clone());
+            params.insert("stopHookActive".to_string(), json!(active));
+        }
+        if let Some(message) = payload
+            .get("last_assistant_message")
+            .or_else(|| payload.get("lastAssistantMessage"))
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+        {
+            const MAX_STOP_MESSAGE_BYTES: usize = 64 * 1024;
+            let capped = if message.len() > MAX_STOP_MESSAGE_BYTES {
+                let mut end = MAX_STOP_MESSAGE_BYTES;
+                while end > 0 && !message.is_char_boundary(end) {
+                    end -= 1;
+                }
+                &message[..end]
+            } else {
+                message
+            };
+            params.insert("lastAssistantMessage".to_string(), json!(capped));
         }
     }
     // The server re-derives a Copilot or Grok Notification's activity from why it fired
