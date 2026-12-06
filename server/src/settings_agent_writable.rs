@@ -78,6 +78,18 @@ pub(crate) fn refused_keys_for_caller(
         api_write_turns_on_never_stop, NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING,
     };
     let allowed = agent_writable_keys();
+    // The permission level may be lowered from anywhere but raised only in Ghostex's Settings
+    // window (CDXC:Permissions 2026-12-06 in the settings catalog `permission_level`).
+    let current = std::cell::OnceCell::new();
+    let current = || {
+        current.get_or_init(|| {
+            crate::shared_settings_file::read_shared_settings(&crate::paths::get_gxserver_paths(
+                None,
+            ))
+            .and_then(|settings| settings.as_object().cloned())
+            .unwrap_or_default()
+        })
+    };
     patch
         .iter()
         .filter(|(key, value)| {
@@ -91,6 +103,12 @@ pub(crate) fn refused_keys_for_caller(
                     key, value,
                 )
                 || api_write_turns_on_never_stop(key, value, caller_is_paired_phone)
+                || (ghostex_settings_catalog::permission_level::LEVEL_KEYS.contains(&key.as_str())
+                    && ghostex_settings_catalog::permission_level::api_write_raises_level(
+                        key,
+                        value,
+                        current(),
+                    ))
                 || ghostex_settings_catalog::help::api_write_turns_on_status_line_command(
                     key, value,
                 )
@@ -156,6 +174,11 @@ fn refused_words(keys: &[String]) -> String {
         .any(|key| key == ghostex_settings_catalog::help::CHAT_STATUS_LINE_COMMAND_RUN_SETTING)
     {
         return ghostex_settings_catalog::help::STATUS_LINE_COMMAND_TURN_ON_REFUSAL.to_string();
+    }
+    if keys.iter().any(|key| {
+        ghostex_settings_catalog::permission_level::LEVEL_KEYS.contains(&key.as_str())
+    }) {
+        return ghostex_settings_catalog::permission_level::RAISE_REFUSAL.to_string();
     }
     use ghostex_settings_catalog::never_stop::{
         NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING, TURN_ON_REFUSAL as NEVER_STOP_REFUSAL,

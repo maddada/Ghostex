@@ -513,6 +513,7 @@ pub(crate) fn create_agent_session_params_for_project(
             // A GBot chat below Full asks first whatever the agent's row or the global setting
             // says (`gbot_asks_first`).
             let gbot_asks = gbot_asks_first(&runtime_settings, &launch_settings);
+            let launch_level = super::permission_level::launch_level(&settings, project);
             let mut plan = build_session_launch_plan_for_workspace(
                 AgentLaunchInput {
                     // Autopilot's supervisor runs without asking whatever its agent's own
@@ -520,8 +521,14 @@ pub(crate) fn create_agent_session_params_for_project(
                     accept_all_mode: supervisor_launch
                         .then(|| "enabled".to_string())
                         .or_else(|| gbot_asks.then(|| GBOT_ASKS_MODE.to_string()))
-                        .or_else(|| read_text_from_map(&agent_config, "acceptAllMode"))
-                        .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode")),
+                        .or_else(|| {
+                            super::permission_level::mode_or_level(
+                                read_text_from_map(&agent_config, "acceptAllMode")
+                                    .filter(|mode| mode != "inherit")
+                                    .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode")),
+                                launch_level,
+                            )
+                        }),
                     agent_id: agent_id.clone(),
                     agent_session_id: read_text_from_map(&runtime_settings, "agentSessionId"),
                     command: account_command.or(configured_command),
@@ -530,10 +537,9 @@ pub(crate) fn create_agent_session_params_for_project(
                         "delayedSendDeadlineAt",
                     ),
                     first_user_message: read_text_from_map(&runtime_settings, "firstUserMessage"),
-                    global_accept_all_enabled: settings
-                        .get("agentAcceptAllEnabled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
+                    global_accept_all_enabled: super::permission_level::accept_all_fallback(
+                        launch_level,
+                    ),
                     icon: agent_icon.clone(),
                 },
                 coordinator,
@@ -835,17 +841,14 @@ pub(crate) fn create_agent_session_params_for_project(
                                     _ => crate::acp::AcpApprovalLevel::Ask,
                                 })
                             } else {
-                                crate::acp::approval::resolve_explicit_starting_level(
+                                crate::acp::approval::resolve_explicit_starting_level_in(
                                     fam,
                                     &runtime_settings,
                                     &agent_config,
                                     &launch_settings,
                                     &settings,
+                                    Some(project),
                                 )
-                                .or_else(|| {
-                                    (fam == "claude" && super::mode_picker_off::mode_picker_off())
-                                        .then_some(crate::acp::AcpApprovalLevel::Auto)
-                                })
                             };
                         // A custom agent that runs its own Command (acp/custom_command.rs) takes
                         // no remembered or default model: only a requested one or its command's.
@@ -2059,12 +2062,6 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
         apply_auto_permission_mode(&command, agent_id, icon)
     } else {
         command
-    };
-    // A GBot below Full asks first: no Auto mode for a hidden mode picker either.
-    let command = if gbot_asks {
-        command
-    } else {
-        super::mode_picker_off::with_auto_mode(agent_id, icon, enabled, &command)
     };
     let command = with_codex_no_daemon(agent_id, icon, &command);
     let command = with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace);

@@ -845,6 +845,7 @@ async fn decide_flagged(
             super::autopilot_judge::CheckKind::Github => {
                 super::autopilot_github_check::DECLINE_MESSAGE
             }
+            super::autopilot_judge::CheckKind::Delete => super::delete_check::DECLINE_MESSAGE,
         }
         .replace(
             "{note} ",

@@ -28,7 +28,7 @@ pub(crate) mod idle_compaction;
 pub mod launch_plan;
 pub mod lead_links;
 mod marked_handovers;
-mod mode_picker_off;
+mod permission_level;
 mod no_conversation;
 pub(crate) mod opencode_session_id;
 pub(crate) mod pi_session_id;

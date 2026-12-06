@@ -78,6 +78,8 @@ pub(super) fn read_settings(state: &AppState) -> Result<Map<String, Value>, Doma
     ghostex_settings_catalog::migrate_experimental_features_switch(&mut object);
     ghostex_settings_catalog::migrate_retired_chat_looks(&mut object);
     ghostex_settings_catalog::migrate_marked_handovers(&mut object);
+    // Named from Agent approvals when it has no level yet (CDXC:Permissions 2026-12-06).
+    ghostex_settings_catalog::permission_level::migrate_permission_level(&mut object);
     ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
     Ok(object)
 }

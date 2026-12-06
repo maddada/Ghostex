@@ -35,6 +35,7 @@ mod claude_removal;
 mod cli_default;
 pub(crate) mod command_check;
 pub(crate) mod custom_command;
+pub(crate) mod delete_check;
 mod driver_claude;
 mod driver_codex;
 pub(crate) mod driver_cursor;

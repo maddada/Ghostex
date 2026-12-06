@@ -67,6 +67,9 @@ pub(super) enum CheckKind {
     /// A GitHub command, under the user's "Check them with the supervisor" choice
     /// (`gh_commands`; autopilot_github_check.rs).
     Github,
+    /// A delete command in a chat on Skip permissions (delete_check.rs), checked whether or not
+    /// Autopilot is on.
+    Delete,
 }
 
 impl CheckKind {
@@ -75,6 +78,7 @@ impl CheckKind {
         match self {
             Self::Removal => super::autopilot_answers::FLAGGED_WHY,
             Self::Github => super::autopilot_github_check::WHY,
+            Self::Delete => super::delete_check::WHY,
         }
     }
 
@@ -83,6 +87,7 @@ impl CheckKind {
         match self {
             Self::Removal => "flagged-removal",
             Self::Github => "github-command",
+            Self::Delete => "delete-check",
         }
     }
 
@@ -91,6 +96,7 @@ impl CheckKind {
         match self {
             Self::Removal => "the removal Claude flagged as dangerous",
             Self::Github => "the GitHub command",
+            Self::Delete => "the delete command",
         }
     }
 
@@ -99,6 +105,7 @@ impl CheckKind {
         match self {
             Self::Removal => "Claude's safety check called this removal dangerous",
             Self::Github => "It is a GitHub command, which the supervisor checks first",
+            Self::Delete => "It is a delete command in a chat on Skip permissions, which the supervisor checks first",
         }
     }
 }
@@ -282,18 +289,37 @@ pub(super) fn flagged_card_now(
         } => {
             tool_use_id.as_deref() == Some(check.tool_use_id.as_str())
                 && summary.as_deref().unwrap_or_default() == check.command
-                && (check.kind == CheckKind::Github
+                && (check.kind != CheckKind::Removal
                     || crate::acp::is_claude_flagged_removal(reason.as_deref()))
                 && !summary_omitted_chars.is_some_and(|count| count > 0)
         }
         _ => false,
     });
+    // A delete check holds while the switch is on and the chat is still at Full permissions,
+    // whether or not Autopilot is on (delete_check.rs).
+    if check.kind == CheckKind::Delete {
+        let card = if !open {
+            FlaggedCard::Gone
+        } else if super::delete_check::still_checked(&key.0, &key.1) {
+            FlaggedCard::HandsOver
+        } else {
+            FlaggedCard::ForTheUser
+        };
+        return Ok((
+            card,
+            session["title"].as_str().unwrap_or_default().to_string(),
+            project
+                .and_then(|project| project["name"].as_str().map(str::to_string))
+                .unwrap_or_default(),
+        ));
+    }
     let covered = config.enabled
         && match check.kind {
             CheckKind::Removal => {
                 config.flagged_removals() == autopilot::FlaggedRemovals::AskSupervisor
             }
             CheckKind::Github => config.gh_commands == autopilot::GhCommands::CheckSupervisor,
+            CheckKind::Delete => false,
         }
         && config.covers(
             &key.0,
@@ -585,9 +611,13 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
         let Ok(mut judge) = judge().lock() else {
             return;
         };
+        // With Autopilot off only Skip permissions' delete checks wake the supervisor
+        // (delete_check.rs).
         if !config.enabled {
-            judge.queue.clear();
-            return;
+            judge.queue.retain(|item| item.why == super::delete_check::WHY);
+            if judge.queue.is_empty() {
+                return;
+            }
         }
         // Offline, the supervisor could not reach its model: its items wait for the network.
         if crate::network_status::is_offline() {
@@ -609,9 +639,13 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
         let Ok(mut judge) = judge().lock() else {
             return;
         };
+        // With Autopilot off only Skip permissions' delete checks wake the supervisor
+        // (delete_check.rs).
         if !config.enabled {
-            judge.queue.clear();
-            return;
+            judge.queue.retain(|item| item.why == super::delete_check::WHY);
+            if judge.queue.is_empty() {
+                return;
+            }
         }
         if judge.setup != setup {
             judge.setup = setup;
@@ -1155,6 +1189,9 @@ fn wake_body(config: &AutopilotConfig, items: &[JudgmentItem], n: u64) -> String
         .any(|item| item.why == super::autopilot_github_check::WHY)
     {
         body.push_str(super::autopilot_github_check::WAKE_NOTE);
+    }
+    if items.iter().any(|item| item.why == super::delete_check::WHY) {
+        body.push_str(super::delete_check::WAKE_NOTE);
     }
     if items.iter().any(|item| item.why.starts_with("Check-up:")) {
         body.push_str("\nCheck-up: these sessions look like they need a nudge that Autopilot's rules didn't give. For each, decide whether to tell it how to carry on (`--message`), reload it (`--reload`), or leave it for the user (`--leave`).\n");

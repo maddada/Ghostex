@@ -171,6 +171,7 @@ pub(crate) mod macos_login_recovery;
 pub(crate) mod managed_tools_http;
 mod memory_guard_runtime;
 mod network_status_runtime;
+pub(crate) mod delete_check;
 pub(crate) mod never_stop;
 mod open_conversation_http;
 mod peer_http;
