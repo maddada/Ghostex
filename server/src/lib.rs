@@ -39,6 +39,7 @@ pub(crate) mod chat_search;
 pub(crate) mod chief;
 pub(crate) mod claude_cloud;
 pub mod cli;
+pub(crate) mod client_presence;
 pub mod close_after_done;
 pub(crate) mod cloud_boxes;
 pub(crate) mod cloud_runner;

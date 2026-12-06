@@ -608,6 +608,13 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         | "/api/holdSessionsAwake"
         /*
+        CDXC:Notifications 2026-12-06 DECISION (W281, Q713-Q716):
+        The desktop app and GPUI web build report throttled user interaction (typing, clicking or
+        focusing Ghostex) so gxserver holds phone push notifications while active at any connected
+        computer. Handler limits callers to this computer's own Ghostex clients (Owner / LocalAgent).
+        */
+        | "/api/reportClientActivity"
+        /*
         CDXC:Zmx 2026-10-08 WHY:
         A chat shown on a remote machine's session claims that session's grid on the machine running it, like the keep-awake lease above. It carries only project/session ids, a holder id and a TTL.
         */

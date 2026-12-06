@@ -503,6 +503,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Notifications 2026-11-07 DECISION: All stays the default; Needs you only (approved with PR #457) is the rule in packages/gx-core/src/attention.rs.
     ("attentionAlertsFor", J::Str("all")),
     ("workerNotifications", J::Str("off")),
+    // CDXC:Notifications 2026-12-06 DECISION:
+    // User (W281, Q713-Q716): "If I interact with the Ghostex app on any PC, then we don't send notifications for the phone app." On by default with a switch in Settings > Notifications; pauses phone alert pushes (no backfill) while active in Ghostex on any connected computer and resumes after 2 minutes away.
+    ("quietPhoneWhileActive", J::Bool(true)),
     // CDXC:Notifications 2026-10-05 DECISION:
     // User: a banked reset that expires within 3 days, and again within 24 hours, also gets a system notification, which "can be switched off for the system" while the red bell row stays.
     ("resetExpirySystemNotifications", J::Bool(true)),

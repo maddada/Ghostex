@@ -48,7 +48,7 @@ pub(crate) enum AlertKind {
 }
 
 impl AlertKind {
-    fn wire(self) -> &'static str {
+    pub(crate) fn wire(self) -> &'static str {
         match self {
             Self::Finished => "finished",
             Self::NeedsInput => "needsInput",
@@ -76,6 +76,12 @@ impl AlertKind {
             Self::OutOfMemory => "Stopped to free memory",
             Self::UsageLow => "Running low: sign in to another account on your computer",
         }
+    }
+
+    /// Security alerts (sensitive actions and device/computer pairing waits) always push to the
+    /// phone immediately, even while active at a computer (CDXC:Notifications 2026-12-06).
+    pub(crate) fn bypasses_quiet_while_active(self) -> bool {
+        matches!(self, Self::Security | Self::ApprovalWaiting)
     }
 
     /// The phone's switch for this kind: finished, waiting (needs input) or error (failed).

@@ -473,6 +473,18 @@ fn sounds_section(
             cx,
         ));
     }
+    // CDXC:Notifications 2026-12-06 DECISION (W281, Q713-Q716 in server/src/client_presence.rs):
+    // on by default; gxserver holds phone push notifications while active in Ghostex on this or
+    // any connected computer and resumes after 2 minutes away.
+    rows.extend(page.toggle(
+        g,
+        s,
+        "quietPhoneWhileActive",
+        "Quiet the phone while I'm at a computer",
+        "Pause phone push notifications while you are typing, clicking or focusing Ghostex on this or any connected computer. Phone pushes resume after 2 minutes away. Security alerts and the Lock Screen Live Activity still go through.",
+        false,
+        cx,
+    ));
     // CDXC:Notifications 2026-11-01 DECISION: User (Q929): "keep the color and the switch in same row in settings. only show color picker if toggled on."
     if g.visible(s, "showFinishedWorkBorder") || g.visible(s, "finishedWorkBorderColor") {
         let spec = g

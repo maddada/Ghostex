@@ -694,6 +694,14 @@ async fn route_http_unboxed(
         )
         .await;
     }
+    if endpoint.path == crate::client_presence::REPORT_CLIENT_ACTIVITY_ENDPOINT {
+        return crate::client_presence::handle_report_client_activity_http(
+            &state,
+            &caller,
+            endpoint.path,
+            request_id,
+        );
+    }
     if let Some(response) = super::super::security_http::route_security_http(
         &state,
         &caller,

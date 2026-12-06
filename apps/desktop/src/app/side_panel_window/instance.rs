@@ -279,7 +279,8 @@ impl GhostexGpuiApp {
         self.with_root_action_handlers(v_flex(), cx)
             // A GPUI click is always outside a page, so it hands the keyboard back to the window,
             // as in the main window (render/root.rs).
-            .capture_any_mouse_down(cx.listener(|app, _: &MouseDownEvent, _, _| {
+            .capture_any_mouse_down(cx.listener(|app, _: &MouseDownEvent, _, cx| {
+                crate::app::gx_store::client_presence::note_user_interaction(cx);
                 app.reclaim_gpui_root_for_chrome_input_focus();
             }))
             .when(self.active_mode == TitlebarMode::Browser, |this| {

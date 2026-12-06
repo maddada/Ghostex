@@ -103,6 +103,7 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
         },
         presentation_event_sequence,
         push: Arc::new(push),
+        client_presence: Arc::new(crate::client_presence::ClientPresence::new()),
         live_activity,
         remote_pairing_runtime: crate::remote_access::RemotePairingRuntime::new(),
         repository_clone_jobs: crate::repository_clone::RepositoryCloneJobManager::default(),
