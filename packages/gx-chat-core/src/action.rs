@@ -90,6 +90,7 @@ action_kinds! {
     SnoozeWorkAsk => "snoozeWorkAsk",
     SetWorkTopic => "setWorkTopic",
     UnsnoozeWorkAsk => "unsnoozeWorkAsk",
+    BeingBuilt => "beingBuilt",
     RunNeedsYouCommand => "runNeedsYouCommand",
     StopNeedsYouCommand => "stopNeedsYouCommand",
     ShowInChat => "showInChat",

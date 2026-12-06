@@ -1,0 +1,282 @@
+//! "Being built" in a coordinator's Inbox: the Live pages the user asked for that are not shown
+//! yet, from gxserver's `work.beingBuilt` (server/src/coordinators/coming_pages.rs). The dock gets
+//! one row with its count beside Snoozed and Recent (`dock_value`); a click opens the list with
+//! each page's title, the user's words, who is making it, when it was asked and where it stands,
+//! and Restart and Drop on a stopped one.
+//!
+//! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
+//! server/src/coordinators/coming_pages.rs. Drawn by apps/desktop/src/app/native_chat/being_built.rs
+//! (the GPUI web build too) and apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx, which only
+//! lay out what this gives.
+
+use serde_json::{json, Value};
+
+use crate::state::{ChatContext, ChatState};
+
+/// What this chat did to the list before gxserver's next frame says so.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BeingBuiltState {
+    /// The list is open over the chat (a sheet on the phone).
+    pub open: bool,
+    /// Pages dropped here: gone at once.
+    pub dropped: std::collections::BTreeSet<String>,
+    /// Pages whose Restart was sent to the coordinator: the row says so until the page moves on.
+    pub restarted: std::collections::BTreeSet<String>,
+    /// Restart messages in flight, by RPC id, with their page.
+    pub restart_sends: std::collections::BTreeMap<u64, String>,
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The pages gxserver says are being built, without those dropped here.
+fn pages(state: &ChatState) -> Vec<&Value> {
+    let dropped = &state.extras.panels.being_built.dropped;
+    crate::extras::work_source::work_of(state)
+        .and_then(|work| work["beingBuilt"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|page| !dropped.contains(text(page, "id")))
+        .collect()
+}
+
+fn count_words(count: usize) -> String {
+    if count == 1 {
+        "1 page".to_string()
+    } else {
+        format!("{count} pages")
+    }
+}
+
+fn command(op: &str, id: &str) -> Value {
+    json!({ "type": "beingBuilt", "op": op, "id": id })
+}
+
+/// "asked 40m ago", "asked yesterday", "asked just now".
+fn asked_words(now_ms: i64, at_ms: i64) -> String {
+    match crate::transcript::message_time::age_label(now_ms, at_ms).as_str() {
+        "now" => "asked just now".to_string(),
+        "yesterday" => "asked yesterday".to_string(),
+        age => format!("asked {age} ago"),
+    }
+}
+
+/// One page of the list as the renderers draw it.
+fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
+    let id = text(page, "id");
+    let restarted = state.extras.panels.being_built.restarted.contains(id);
+    let page_state = text(page, "state");
+    let stopped = page_state == "stopped" && !restarted;
+    let (label, icon) = match page_state {
+        "almost" => ("Almost ready", "half"),
+        "stopped" if restarted => ("Restart sent", "loader"),
+        "stopped" => ("Stopped", "stop"),
+        _ => ("Being built", "loader"),
+    };
+    let builder = &page["builder"];
+    let by_coordinator = text(builder, "kind") == "coordinator";
+    let who = if by_coordinator {
+        match state.core.title.as_deref().map(str::trim) {
+            Some(title) if !title.is_empty() => format!("{title} (your coordinator)"),
+            _ => "Your coordinator".to_string(),
+        }
+    } else {
+        match text(builder, "title").trim() {
+            "" => "Its thread".to_string(),
+            title => title.to_string(),
+        }
+    };
+    let asked = crate::extras::work_cards::at_ms(text(page, "askedAt"))
+        .map(|at| asked_words(now_ms, at))
+        .unwrap_or_default();
+    let ask = text(page, "ask").trim();
+    let buttons = if stopped {
+        json!([
+            { "label": "Restart", "command": command("restart", id) },
+            { "label": "Drop", "command": command("drop", id) },
+        ])
+    } else {
+        json!([])
+    };
+    json!({
+        "id": id,
+        "title": text(page, "title"),
+        // The user's own words, in curly quotes, or "" when the ask did not quote them.
+        "ask": if ask.is_empty() { String::new() } else { format!("\u{201c}{ask}\u{201d}") },
+        "state": if restarted && page_state == "stopped" { "building" } else { page_state },
+        "stateLabel": label,
+        "stateIcon": icon,
+        "who": who,
+        "agent": if by_coordinator { Value::Null } else { builder.get("agent").cloned().unwrap_or(Value::Null) },
+        "byCoordinator": by_coordinator,
+        "asked": asked,
+        "why": if stopped { text(page, "why") } else { "" },
+        "buttons": buttons,
+    })
+}
+
+/// The dock's Being built row and the list it opens: `{label, count, countLabel, open, toggle,
+/// panel: {title, subtitle, close, entries}}`, `Null` when nothing is being built (or the server
+/// is older and sends no list).
+pub fn dock_value(state: &ChatState, context: &ChatContext) -> Value {
+    let pages = pages(state);
+    if pages.is_empty() {
+        return Value::Null;
+    }
+    let now_ms = context.now_millis();
+    let count = pages.len();
+    let entries: Vec<Value> = pages
+        .into_iter()
+        .map(|page| entry(state, page, now_ms))
+        .collect();
+    let open = state.extras.panels.being_built.open;
+    json!({
+        "label": "Being built",
+        "count": count,
+        // What a screen reader says for the row.
+        "countLabel": format!("{} being built", count_words(count)),
+        "open": open,
+        "toggle": { "type": "beingBuilt", "op": if open { "close" } else { "open" } },
+        "panel": {
+            "title": "Being built",
+            "subtitle": count_words(count),
+            "note": "A page here can't be opened yet; it shows in your Inbox once it is ready.",
+            "close": { "type": "beingBuilt", "op": "close" },
+            "entries": entries,
+        },
+    })
+}
+
+/// `beingBuilt {op, id?}`: open or close the list, Drop a page, or Restart a stopped one (a
+/// message to the coordinator asking it to start the page again on the same brief).
+pub fn handle(
+    state: &mut ChatState,
+    params: &serde_json::Map<String, Value>,
+    mut next_request_id: impl FnMut() -> u64,
+) -> Vec<crate::effect::Effect> {
+    let field = |name: &str| {
+        params
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let id = field("id");
+    prune(state);
+    match field("op").as_str() {
+        "open" => {
+            state.extras.panels.being_built.open = true;
+            state.core.request_publish();
+            Vec::new()
+        }
+        "close" => {
+            state.extras.panels.being_built.open = false;
+            state.core.request_publish();
+            Vec::new()
+        }
+        "drop" if !id.is_empty() => {
+            let request_id = next_request_id();
+            state.extras.panels.board_change_requests.insert(request_id);
+            state.extras.panels.being_built.dropped.insert(id.clone());
+            if pages(state).is_empty() {
+                state.extras.panels.being_built.open = false;
+            }
+            state.core.request_publish();
+            vec![crate::effect::Effect::SendRpc {
+                request_id,
+                method: crate::wire::ChatRpcMethod::CoordinatorBoard,
+                params: Box::new(json!({
+                    "projectId": state.identity.project_id,
+                    "sessionId": state.identity.session_id,
+                    "op": "beingBuiltDrop",
+                    "id": id,
+                })),
+            }]
+        }
+        "restart" if !id.is_empty() => {
+            let Some(page) = pages(state)
+                .into_iter()
+                .find(|page| text(page, "id") == id)
+                .cloned()
+            else {
+                return Vec::new();
+            };
+            if !state.extras.panels.being_built.restarted.insert(id.clone()) {
+                return Vec::new();
+            }
+            let thread = match text(&page["builder"], "globalRef") {
+                "" => String::new(),
+                reference => format!(" ({reference})"),
+            };
+            let message = format!(
+                "Restart the Live page \u{201c}{}\u{201d} on Being built: its thread{thread} stopped before the page was done. Start it again on the same brief.",
+                text(&page, "title")
+            );
+            let request_id = next_request_id();
+            state
+                .extras
+                .panels
+                .being_built
+                .restart_sends
+                .insert(request_id, id.clone());
+            state.core.request_publish();
+            vec![crate::effect::Effect::SendRpc {
+                request_id,
+                method: crate::wire::ChatRpcMethod::SendSessionChatMessage,
+                params: Box::new(json!({
+                    "text": message,
+                    "sendRequestId": format!("being-built-restart:{}:{id}", state.identity.session_id),
+                })),
+            }]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Takes the answer to a Restart message: nothing when it went, its row back to Stopped with a
+/// toast when it did not. `None` when `request_id` is not one.
+pub fn settle(
+    state: &mut ChatState,
+    request_id: u64,
+    answer: Result<&Value, String>,
+) -> Option<Vec<crate::effect::Effect>> {
+    let id = state
+        .extras
+        .panels
+        .being_built
+        .restart_sends
+        .remove(&request_id)?;
+    Some(match answer {
+        Ok(_) => Vec::new(),
+        Err(_) => {
+            state.extras.panels.being_built.restarted.remove(&id);
+            state.core.request_publish();
+            vec![crate::effect::Effect::Toast {
+                level: "error".to_string(),
+                message: "Couldn't send Restart to the coordinator. Try again.".to_string(),
+            }]
+        }
+    })
+}
+
+/// Forgets what this chat did to pages gxserver no longer lists (shown, dropped, moved on).
+pub fn prune(state: &mut ChatState) {
+    let listed: std::collections::BTreeSet<String> = crate::extras::work_source::work_of(state)
+        .and_then(|work| work["beingBuilt"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|page| text(page, "state") == "stopped")
+        .map(|page| text(page, "id").to_string())
+        .collect();
+    let all: std::collections::BTreeSet<String> = crate::extras::work_source::work_of(state)
+        .and_then(|work| work["beingBuilt"].as_array())
+        .into_iter()
+        .flatten()
+        .map(|page| text(page, "id").to_string())
+        .collect();
+    let panels = &mut state.extras.panels.being_built;
+    panels.dropped.retain(|id| all.contains(id));
+    // A restarted page that is no longer stopped has moved on.
+    panels.restarted.retain(|id| listed.contains(id));
+}

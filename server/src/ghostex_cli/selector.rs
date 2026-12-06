@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -187,7 +187,7 @@ fn resolve_listed_sessions_with_cache<'a>(
             .map(|session| vec![*session])
             .unwrap_or_default());
     }
-    if let Some(matches) = id_rule_matches(normalized_selector, &scoped_sessions) {
+    if let Some(matches) = id_rule_matches(normalized_selector, &scoped_sessions, flags) {
         return Ok(matches);
     }
     if let Some(project_separator_index) = normalized_selector.find(':') {
@@ -230,14 +230,18 @@ fn resolve_listed_sessions_with_cache<'a>(
 /// Routing ID (`project:session`), the agent session id, then the zmx name. `None` when none does,
 /// and the title rules decide. gxserver's `/api/findSessions` serves a superset of every rule here
 /// (domain/repository/session_find.rs); change both together.
-fn id_rule_matches<'a>(selector: &str, sessions: &[&'a Value]) -> Option<Vec<&'a Value>> {
+fn id_rule_matches<'a>(
+    selector: &str,
+    sessions: &[&'a Value],
+    flags: &Flags,
+) -> Option<Vec<&'a Value>> {
     let exact_id_matches: Vec<&Value> = sessions
         .iter()
         .filter(|session| session.get("sessionId").and_then(Value::as_str) == Some(selector))
         .copied()
         .collect();
     if !exact_id_matches.is_empty() {
-        return Some(exact_id_matches);
+        return Some(narrow_short_ref_matches(exact_id_matches, flags));
     }
     if let Some(exact_global_ref) = sessions
         .iter()
@@ -303,6 +307,7 @@ pub(crate) fn find_one_by_id(selector: &str, flags: &Flags) -> Option<Value> {
     let matches = id_rule_matches(
         normalized_selector(selector),
         &project_scoped_sessions(&candidates, flags),
+        flags,
     )?;
     (matches.len() == 1).then(|| matches[0].clone())
 }
@@ -330,7 +335,141 @@ pub(crate) fn id_rule_matches_in<'a>(
     id_rule_matches(
         normalized_selector(selector),
         &project_scoped_sessions(sessions, flags),
+        flags,
     )
+}
+
+/// Whether a CLI inventory session row is stopped (closed), as opposed to open (running or idle).
+pub(crate) fn is_stopped_session(session: &Value) -> bool {
+    ["status", "lifecycleState"]
+        .iter()
+        .any(|key| session.get(*key).and_then(Value::as_str) == Some("stopped"))
+}
+
+/// Narrow ambiguous short-ref (`sessionId`) matches: prefer open (running or idle/sleeping)
+/// sessions over stopped ones, and within that pool prefer sessions in the current project
+/// (caller's Ghostex session env, else current working directory).
+///
+/// CDXC:Cli 2026-12-06 WHY: GitHub #985: a short session ref (`G…`) can collide with a stopped
+/// session in another project (or an open session in another project). Preferring open sessions
+/// first and the current project first avoids refusing or picking a stopped session in another
+/// project, while leaving ties across two other projects ambiguous.
+pub(crate) fn narrow_short_ref_matches<'a>(
+    matches: Vec<&'a Value>,
+    flags: &Flags,
+) -> Vec<&'a Value> {
+    if matches.len() <= 1 {
+        return matches;
+    }
+    let open: Vec<&Value> = matches
+        .iter()
+        .copied()
+        .filter(|session| !is_stopped_session(session))
+        .collect();
+    let pool = if !open.is_empty() { open } else { matches };
+    if pool.len() <= 1 || targets_other_server(flags) {
+        return pool;
+    }
+    let current = current_project_matches(&pool);
+    if !current.is_empty() {
+        return current;
+    }
+    pool
+}
+
+fn targets_other_server(flags: &Flags) -> bool {
+    flags.contains("computer")
+        || flags.text("server").is_some_and(|server| {
+            let trimmed = server.trim();
+            !trimmed.is_empty() && trimmed != "local"
+        })
+}
+
+fn current_project_matches<'a>(pool: &[&'a Value]) -> Vec<&'a Value> {
+    if let Some(global_ref) = env_non_empty("GHOSTEX_GLOBAL_SESSION_REF") {
+        let parts: Vec<&str> = global_ref.split(':').collect();
+        if parts.len() == 3 && !parts[0].is_empty() && !parts[1].is_empty() {
+            let (caller_server, caller_project) = (parts[0], parts[1]);
+            let matched: Vec<&Value> = pool
+                .iter()
+                .copied()
+                .filter(|session| {
+                    session_project_id(session) == caller_project
+                        && session_server_matches(session, caller_server)
+                })
+                .collect();
+            if !matched.is_empty() {
+                return matched;
+            }
+        }
+    }
+    if let Some(native_id) = env_non_empty("GHOSTEX_NATIVE_SESSION_ID") {
+        if let Some((caller_project, _)) = native_id.split_once(':') {
+            let caller_project = caller_project.trim();
+            if !caller_project.is_empty() {
+                let matched: Vec<&Value> = pool
+                    .iter()
+                    .copied()
+                    .filter(|session| session_project_id(session) == caller_project)
+                    .collect();
+                if !matched.is_empty() {
+                    return matched;
+                }
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let normalized_cwd = normalize_path(&cwd);
+        let mut best_depth: usize = 0;
+        let mut best: Vec<&Value> = Vec::new();
+        for session in pool {
+            let raw_path = session
+                .get("projectPath")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default();
+            if raw_path.is_empty() {
+                continue;
+            }
+            let project_path = normalize_path(Path::new(raw_path));
+            if !normalized_cwd.starts_with(&project_path) {
+                continue;
+            }
+            let depth = project_path.components().count();
+            if depth > best_depth {
+                best_depth = depth;
+                best.clear();
+                best.push(*session);
+            } else if depth == best_depth {
+                best.push(*session);
+            }
+        }
+        if !best.is_empty() {
+            return best;
+        }
+    }
+    Vec::new()
+}
+
+fn session_server_matches(session: &Value, caller_server: &str) -> bool {
+    match session.get("globalRef").and_then(Value::as_str) {
+        Some(global_ref) => match global_ref.split(':').next() {
+            Some(server) if !server.is_empty() => server == caller_server,
+            _ => true,
+        },
+        None => true,
+    }
+}
+
+fn env_non_empty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// The selector as the rules read it: trimmed, without a Copy Details `combined-session:` prefix.
@@ -339,7 +478,7 @@ fn normalized_selector(selector: &str) -> &str {
     trimmed.strip_prefix("combined-session:").unwrap_or(trimmed)
 }
 
-fn project_scoped_sessions<'a>(sessions: &'a [Value], flags: &Flags) -> Vec<&'a Value> {
+pub(crate) fn project_scoped_sessions<'a>(sessions: &'a [Value], flags: &Flags) -> Vec<&'a Value> {
     let project_id = flags
         .text("projectId")
         .unwrap_or_default()

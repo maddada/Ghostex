@@ -152,7 +152,164 @@ fn item_chips(all_items: &[&Value], item: &Value, status: &str, now_ms: i64) -> 
             json!({ "kind": "question", "label": format!("{open} for you"), "tone": "question" }),
         );
     }
+    // Q634 Option A (neutral pills): wait target, due/overdue age, repeat cadence, and stale recheck.
+    if status == "waiting" {
+        let overdue_raw = text(item, "overdue");
+        if !overdue_raw.is_empty() {
+            let short = overdue_raw.split(" (").next().unwrap_or(overdue_raw).trim();
+            chips.push(json!({
+                "kind": "overdue",
+                "label": short,
+                "tone": "",
+                "title": overdue_raw,
+            }));
+        }
+        let waits = item["waits"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let mut seen_repeat = false;
+        for wait in waits {
+            let every = text(wait, "every");
+            if !every.is_empty() && !seen_repeat {
+                seen_repeat = true;
+                chips.push(json!({
+                    "kind": "repeat",
+                    "label": format!("Every {every}"),
+                    "tone": "",
+                    "title": format!("Repeats every {every}"),
+                }));
+            }
+            if wait["open"] != true {
+                continue;
+            }
+            let target_label = match text(wait, "kind") {
+                "event" => match text(wait, "event") {
+                    "release" => "Next release".to_string(),
+                    "ota" => "Phone update".to_string(),
+                    "rebuild" => "Next rebuild".to_string(),
+                    _ => text(wait, "label").to_string(),
+                },
+                "ask" => {
+                    let on = text(wait, "on");
+                    if on.is_empty() {
+                        "Your answer".to_string()
+                    } else {
+                        format!("Answer {on}")
+                    }
+                }
+                "item" => text(wait, "label").to_string(),
+                "date" if !overdue_raw.is_empty() => String::new(),
+                "date" => {
+                    let until = text(wait, "until");
+                    if until.is_empty() {
+                        String::new()
+                    } else {
+                        format!("Due {until}")
+                    }
+                }
+                _ => text(wait, "label").to_string(),
+            };
+            if !target_label.is_empty() {
+                chips.push(json!({
+                    "kind": "waitTarget",
+                    "label": target_label,
+                    "tone": "",
+                }));
+            }
+        }
+        let recheck = text(item, "recheck");
+        if !recheck.is_empty() && overdue_raw.is_empty() {
+            let short = recheck
+                .strip_suffix(" with no recheck")
+                .unwrap_or(recheck)
+                .trim();
+            chips.push(json!({
+                "kind": "recheck",
+                "label": short,
+                "tone": "",
+                "title": recheck,
+            }));
+        }
+    }
+    // Q634 Option A: 24h unanswered question wait promoted into Pings.
+    let escalated = text(item, "escalatedAsk");
+    if status == "needs" && !escalated.is_empty() {
+        chips.push(json!({
+            "kind": "waitTarget",
+            "label": format!("{escalated} · 24h+"),
+            "tone": "",
+            "title": format!("Waiting on your pick on question {escalated} for over 24 hours"),
+        }));
+    }
+    // Q636 Option A (compact card): earlier-ask note & linked request progress pills.
+    let asked_before = text(item, "askedBefore");
+    if !asked_before.is_empty() && !matches!(status, "finished" | "dropped") {
+        let short = asked_before
+            .split(" (")
+            .next()
+            .unwrap_or(asked_before)
+            .trim();
+        chips.push(json!({
+            "kind": "askedBefore",
+            "label": format!("Asked before: {short}"),
+            "tone": "",
+            "title": format!("Asked before: {asked_before}"),
+        }));
+    }
+    let req_total = item["requests"]["total"].as_u64().unwrap_or(0);
+    if req_total > 0 && !matches!(status, "finished" | "dropped") {
+        chips.push(json!({
+            "kind": "asks",
+            "label": format!(
+                "{} of {}",
+                item["requests"]["done"].as_u64().unwrap_or(0),
+                ghostex_gx_protocol::plural(req_total, "ask", "asks")
+            ),
+            "tone": "",
+        }));
+    }
+    // Q638 Option A (parent grouping): child progress pill on parent items.
+    let child_total = item["children"]["total"].as_u64().unwrap_or(0);
+    if child_total > 0 {
+        chips.push(json!({
+            "kind": "children",
+            "label": format!(
+                "{} of {} done",
+                item["children"]["done"].as_u64().unwrap_or(0),
+                ghostex_gx_protocol::plural(child_total, "item", "items")
+            ),
+            "tone": "",
+        }));
+    }
     chips
+}
+
+/// Capitalizes the first character of a landed label (`"in your app"` -> `"In your app"`).
+fn sentence_case(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+/// Q635 Option A: plain subtitle line for a finished item (`"In your app after the next rebuild"`,
+/// `"In your app · PR #1250"`, `"In release v12.11.0"`, `"On the phone"`).
+fn format_landed_line(item: &Value) -> String {
+    let raw = text(item, "landedLabel").trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let base = sentence_case(raw);
+    let pr_label = item["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|link| text(link, "kind") == "pr")
+        .map(|link| text(link, "label"))
+        .filter(|label| !label.is_empty());
+    match pr_label {
+        Some(label) if item["awaitingRebuild"] != true => format!("{base} · PR {label}"),
+        _ => base,
+    }
 }
 
 /// An item's row, in the shape of a board item row.
@@ -169,6 +326,15 @@ fn item_row(all_items: &[&Value], item: &Value, group: &str, status: &str, now_m
             line = crate::extras::work_cards::strip_waiting_prefix_cap(&line);
         }
     }
+    let escalated_ask = text(item, "escalatedAsk");
+    if status == "needs" && !escalated_ask.is_empty() {
+        line = format!("Waiting on your pick on question {escalated_ask} for over 24 hours.");
+    }
+    let landed_line = if status == "finished" {
+        format_landed_line(item)
+    } else {
+        String::new()
+    };
     let thread_wait = status == "needs" && waiting_thread.is_some();
     let mut open_label = String::new();
     let mut wait_kind_str = String::new();
@@ -208,10 +374,29 @@ fn item_row(all_items: &[&Value], item: &Value, group: &str, status: &str, now_m
         row["waitKind"] = json!(wait_kind_str);
         row["openLabel"] = json!(open_label);
     }
-    for key in ["reason", "release", "link", "tag", "tagLook", "links", "pr"] {
+    for key in [
+        "reason",
+        "release",
+        "link",
+        "tag",
+        "tagLook",
+        "links",
+        "pr",
+        "requests",
+        "askedBefore",
+        "parent",
+        "parentTitle",
+        "children",
+        "escalatedAsk",
+        "landed",
+        "awaitingRebuild",
+    ] {
         if let Some(value) = item.get(key).filter(|value| !value.is_null()) {
             row[key] = value.clone();
         }
+    }
+    if !landed_line.is_empty() {
+        row["landedLabel"] = json!(landed_line);
     }
     if group != "later" {
         if let Some(row) = row.as_object_mut() {
@@ -415,6 +600,20 @@ pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
     };
     let mut mentions = Map::new();
     let all_items: Vec<&Value> = work["items"].as_array().into_iter().flatten().collect();
+    // Q638 Option A: items rendered as a parent card on this board (non-dropped, with children,
+    // visible today or still awaiting rebuild). Direct children not needing the user nest inside
+    // their parent card instead of duplicating at the top level.
+    let visible_parents: std::collections::HashSet<&str> = all_items
+        .iter()
+        .filter(|item| {
+            let st = text(item, "status");
+            st != "dropped"
+                && item["children"]["total"].as_u64().unwrap_or(0) > 0
+                && (st != "finished" || item["today"] != false || item["awaitingRebuild"] == true)
+        })
+        .map(|item| text(item, "ref"))
+        .filter(|r| !r.is_empty())
+        .collect();
     for item in work["items"].as_array().into_iter().flatten() {
         let raw_status = text(item, "status");
         if raw_status == "dropped" {
@@ -459,8 +658,18 @@ pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
                 ask_row(&all_items, item, ask, now_ms),
             );
         }
-        // Finished before today: off the panel, though a task it left for the user stays.
-        if status == "finished" && item["today"] == false {
+        // Finished before today: off the panel, except tasks left for the user or merged items
+        // still waiting on a rebuild (Q635).
+        if status == "finished" && item["today"] == false && item["awaitingRebuild"] != true {
+            continue;
+        }
+        // Q638 Option A: a child whose parent is shown on the board renders nested inside the
+        // parent's expanded card, except when it needs the user or is blocked (pings stay visible).
+        let parent_ref = text(item, "parent");
+        if !parent_ref.is_empty()
+            && visible_parents.contains(parent_ref)
+            && !matches!(status, "needs" | "blocked")
+        {
             continue;
         }
         // An item that is with the user only for its asks shows as them, not twice.
@@ -480,8 +689,14 @@ pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
         .map(|(id, _)| {
             let mut rows = groups.remove(*id).unwrap_or(json!([]));
             if let Some(rows) = rows.as_array_mut() {
-                // Newest first, as the board lists them.
-                rows.sort_by(|left, right| text(right, "at").cmp(text(left, "at")));
+                // Newest first, with awaiting-rebuild items kept first under Finished today (Q635).
+                rows.sort_by(|left, right| {
+                    let left_rebuild = *id == "done" && left["awaitingRebuild"] == true;
+                    let right_rebuild = *id == "done" && right["awaitingRebuild"] == true;
+                    right_rebuild
+                        .cmp(&left_rebuild)
+                        .then_with(|| text(right, "at").cmp(text(left, "at")))
+                });
             }
             let total = rows.as_array().map_or(0, Vec::len);
             json!({ "id": id, "total": total, "rows": rows })
@@ -490,6 +705,11 @@ pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
     let mut board = json!({ "groups": groups, "items": mentions });
     if let Some(options) = work.get("tagOptions") {
         board["tagOptions"] = options.clone();
+    }
+    if let Some(unseen) = work.get("unseenFinishedCount").and_then(Value::as_u64) {
+        if unseen > 0 {
+            board["unseenFinishedCount"] = json!(unseen);
+        }
     }
     board
 }
