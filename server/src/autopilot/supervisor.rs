@@ -133,6 +133,13 @@ fn folder_key(path: &str) -> String {
 /// Whether this project row is the Autopilot project: the one whose folder holds the supervisor's
 /// notes (or the one the record names).
 pub fn is_supervisor_project(project: &Value) -> bool {
+    if project
+        .get("autopilotSupervisorProject")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return true;
+    }
     let (dir, canonical) = notes_dirs();
     if let Some(path) = project.get("path").and_then(Value::as_str) {
         let key = folder_key(path);
@@ -177,15 +184,95 @@ pub fn is_supervisor_project_for_paths(paths: &GxserverPaths, project: &Value) -
             return true;
         }
     }
-    let record: Option<SupervisorRecord> =
-        std::fs::read_to_string(paths.app_state_dir.join(SUPERVISOR_FILE))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok());
+    let record = read_record_for_paths(paths);
     project
         .get("projectId")
         .and_then(Value::as_str)
         .zip(record)
         .is_some_and(|(project_id, record)| project_id == record.project_id)
+}
+
+/// Reads the supervisor record for `paths` without touching the host's cache when `paths` points
+/// at an isolated state directory (or in tests).
+fn read_record_for_paths(paths: &GxserverPaths) -> Option<SupervisorRecord> {
+    #[cfg(not(test))]
+    if paths.app_state_dir == own_paths().app_state_dir {
+        return read_record(paths);
+    }
+    std::fs::read_to_string(paths.app_state_dir.join(SUPERVISOR_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+}
+
+/// Whether `session` is Autopilot's supervisor on `paths`: carries its launch mark, is named by
+/// `autopilot-supervisor.json`, or belongs to the Autopilot system project.
+pub fn is_supervisor_session_for_paths(
+    paths: &GxserverPaths,
+    repository: &crate::domain::DomainRepository<'_>,
+    session: &Value,
+) -> bool {
+    if session
+        .pointer(&format!("/runtimeSettings/{SUPERVISOR_LAUNCH_KEY}"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return true;
+    }
+    let text = |key: &str| session.get(key).and_then(Value::as_str);
+    let (Some(project_id), Some(session_id)) = (text("projectId"), text("sessionId")) else {
+        return false;
+    };
+    if read_record_for_paths(paths)
+        .is_some_and(|record| record.project_id == project_id && record.session_id == session_id)
+    {
+        return true;
+    }
+    repository
+        .get_project_without_session_history(project_id)
+        .ok()
+        .flatten()
+        .is_some_and(|project| is_supervisor_project_for_paths(paths, &project))
+}
+
+/// [`is_supervisor_session_for_paths`] resolved against this gxserver's own paths (in tests, never
+/// reads the host computer's own `autopilot-supervisor.json`).
+pub fn is_supervisor_session(
+    repository: &crate::domain::DomainRepository<'_>,
+    session: &Value,
+) -> bool {
+    #[cfg(not(test))]
+    {
+        is_supervisor_session_for_paths(own_paths(), repository, session)
+    }
+    #[cfg(test)]
+    {
+        if session
+            .pointer(&format!("/runtimeSettings/{SUPERVISOR_LAUNCH_KEY}"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            return true;
+        }
+        let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
+            return false;
+        };
+        repository
+            .get_project_without_session_history(project_id)
+            .ok()
+            .flatten()
+            .is_some_and(|project| is_supervisor_project(&project))
+    }
+}
+
+/// Whether `session` is Autopilot's supervisor when the caller already knows whether its project
+/// is the Autopilot system project (for presentation snapshots and deltas without extra DB reads).
+pub fn is_supervisor_session_in_project(in_supervisor_project: bool, session: &Value) -> bool {
+    in_supervisor_project
+        || session
+            .pointer(&format!("/runtimeSettings/{SUPERVISOR_LAUNCH_KEY}"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        || keeps_ghostex_title(session)
 }
 
 /// True for the supervisor's session: its title is Ghostex's, never the agent's own auto-title.
