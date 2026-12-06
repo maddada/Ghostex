@@ -185,10 +185,7 @@ pub(crate) fn modal_legacy_action_button<V: 'static>(
     let (fills, text) = match tone {
         ModalLegacyButtonTone::Outline => (neutral_button_fills(lp.light), lp.foreground),
         ModalLegacyButtonTone::Primary => (primary_button_fills_for(lp.light), lp.foreground),
-        ModalLegacyButtonTone::Destructive => (
-            destructive_button_fills(lp.destructive, lp.light),
-            lp.destructive,
-        ),
+        ModalLegacyButtonTone::Destructive => (destructive_button_fills(lp.light), lp.destructive),
     };
     h_flex()
         .id(id)

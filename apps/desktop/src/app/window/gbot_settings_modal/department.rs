@@ -5,6 +5,9 @@
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
 //! User (plan piece 6): departments are created, renamed and removed "with a lead and shared instructions", and a GBot's department is edited "in GBot Settings". Only you and Chief of Staff change departments (server/src/gbots/departments.rs), so this tab is yours; a department's lead changes only its members' instructions, from its chats.
+//!
+//! CDXC:GBots 2026-12-06 DECISION:
+//! User (Q629): Remove Department here asks "Are you sure?" in its own button, the same confirm-in-place as the menus (gx-core confirm_in_place.rs): the first press arms it in the same size and spot, a second under 200 ms counts for nothing, and it goes back after 4 s, on any other press in the tab, or when the tab changes. That its GBots stay moves into the line shown once it is removed, in the sidebar's words. Replaces the "Remove? Its GBots stay" second press, which waited forever and took any second press.
 //! SEE-ALSO: server/src/gbots/department_ops.rs (`departments`, `departmentCreate`, `departmentEdit`, `departmentRemove`), apps/mobile/app/src/screens/sessions-screen/GbotDepartmentView.tsx (the phone's same tab).
 use super::super::native_modal_kit::*;
 use super::parts::{page_header, row, section, wide_row};
@@ -29,7 +32,10 @@ pub(crate) struct GbotDepartmentTab {
     pub(super) requested: bool,
     pub(super) busy: bool,
     pub(super) error: Option<String>,
-    pub(super) confirm_remove: bool,
+    /// When Remove Department took its first press and read "Are you sure?".
+    pub(super) remove_armed: Option<web_time::Instant>,
+    /// "<name> removed. Its GBots stay, in no department." after a removal, until the next change.
+    removed: Option<String>,
     /// The department the name and instructions fields were last filled from.
     filled_for: Option<String>,
     pub(super) name_input: Entity<InputState>,
@@ -51,7 +57,8 @@ impl GbotDepartmentTab {
             requested: false,
             busy: false,
             error: None,
-            confirm_remove: false,
+            remove_armed: None,
+            removed: None,
             filled_for: None,
             name_input: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Research")),
             instructions_input: cx.new(|cx| {
@@ -80,6 +87,13 @@ impl GbotDepartmentTab {
             .as_ref()
             .and_then(|list| list["departments"].as_array().cloned())
             .unwrap_or_default()
+    }
+
+    /// Whether Remove Department reads "Are you sure?" now.
+    fn remove_is_armed(&self) -> bool {
+        self.remove_armed.is_some_and(|at| {
+            at.elapsed() < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
+        })
     }
 
     fn current(&self) -> Option<Value> {
@@ -165,6 +179,8 @@ impl GpuiGbotSettingsModalWindow {
     fn department_ops(&mut self, ops: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
         self.department.busy = true;
         self.department.error = None;
+        self.department.remove_armed = None;
+        self.department.removed = None;
         cx.notify();
         let reply = GbotDepartmentReply {
             view: cx.entity().downgrade(),
@@ -188,7 +204,7 @@ impl GpuiGbotSettingsModalWindow {
     ) {
         let tab = &mut self.department;
         tab.busy = false;
-        tab.confirm_remove = false;
+        tab.remove_armed = None;
         match result {
             Ok(answer) => {
                 let bot = &answer["bot"];
@@ -299,22 +315,44 @@ impl GpuiGbotSettingsModalWindow {
     }
 
     fn remove_department(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use ghostex_gx_core::confirm_in_place::{
+            CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
+        };
         let Some(id) = self.department.department_id.clone() else {
             return;
         };
         if self.department.busy {
             return;
         }
-        if !self.department.confirm_remove {
-            self.department.confirm_remove = true;
-            cx.notify();
-            return;
+        match confirm_press(self.department.remove_armed.map(|at| at.elapsed())) {
+            ConfirmPress::Arm => {
+                self.department.remove_armed = Some(web_time::Instant::now());
+                // Back to its label once the wait is over.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(CONFIRM_IN_PLACE_TIMEOUT)
+                        .await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+                cx.notify();
+            }
+            ConfirmPress::Ignore => {}
+            ConfirmPress::Run => {
+                let name = self
+                    .department
+                    .current()
+                    .map(|department| text(&department, "name").to_string())
+                    .unwrap_or_default();
+                self.department_ops(
+                    vec![json!({ "op": "departmentRemove", "department": id })],
+                    window,
+                    cx,
+                );
+                self.department.removed =
+                    Some(format!("{name} removed. Its GBots stay, in no department."));
+            }
         }
-        self.department_ops(
-            vec![json!({ "op": "departmentRemove", "department": id })],
-            window,
-            cx,
-        );
     }
 
     fn add_department(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -422,6 +460,10 @@ impl GpuiGbotSettingsModalWindow {
             ));
         if let Some(error) = &self.department.error {
             column = column.child(modal_error(&kit, error.clone()));
+        } else if let Some(removed) = &self.department.removed
+            && !busy
+        {
+            column = column.child(modal_hint(&kit, removed.clone()));
         }
         let Some(_) = self.department.list else {
             return self.department_frame(column.child(section(
@@ -485,7 +527,7 @@ impl GpuiGbotSettingsModalWindow {
                 }
             };
             let edited = self.department_edited(cx);
-            let removing = self.department.confirm_remove;
+            let removing = self.department.remove_is_armed();
             let buttons = h_flex()
                 .w_full()
                 .gap(px(8.0))
@@ -494,7 +536,7 @@ impl GpuiGbotSettingsModalWindow {
                     &kit,
                     "gbot-department-remove",
                     if removing {
-                        "Remove? Its GBots stay"
+                        ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
                     } else {
                         "Remove Department"
                     },

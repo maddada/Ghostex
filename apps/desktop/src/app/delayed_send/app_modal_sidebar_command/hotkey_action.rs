@@ -465,7 +465,15 @@ impl GhostexGpuiApp {
                                 .is_some()
                                     || self.focused_view_mode().is_some()
                                 {
+                                    // Quick Access's row already asked "Are you sure?" in its
+                                    // place (gx-core quick_access/commands.rs), so a busy close
+                                    // does not ask again.
+                                    let confirmed = self.gx_store.session_close_confirmed;
+                                    self.gx_store.session_close_confirmed |= command
+                                        .get(ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE)
+                                        == Some(&serde_json::Value::Bool(true));
                                     self.close_focused_surface(window, cx);
+                                    self.gx_store.session_close_confirmed = confirmed;
                                 }
                             }
                         }

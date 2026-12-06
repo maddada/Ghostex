@@ -748,6 +748,19 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
+        // CDXC:Coordinators 2026-12-06 DECISION: User (Q639 Option A, work-items review Card 3).
+        if visible("coordinatorAnswersAsLivePages") {
+            rows.push(toggle_field(
+                self,
+                p,
+                "coordinatorAnswersAsLivePages",
+                RowSpec::new("Answers as Live pages")
+                    .description("Remind coordinators to put long replies and status reports on a Live page instead of writing walls of text in chat.")
+                    .keyed(&values, "coordinatorAnswersAsLivePages"),
+                values.bool("coordinatorAnswersAsLivePages"),
+                cx,
+            ));
+        }
         settings_section(p, "Playbook", None, None, rows)
             .map(|section| PageBlock::section("playbook", section))
     }

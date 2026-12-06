@@ -417,6 +417,9 @@ impl GpuiGbotSettingsModalWindow {
             return;
         }
         self.tab = tab;
+        // An armed Remove Department or routine Remove stands down when the tab changes.
+        self.department.remove_armed = None;
+        self.routines.remove_armed = None;
         self.agent_select.close();
         self.voice_select.close();
         self.page_scroll.set_offset(gpui::point(px(0.0), px(0.0)));

@@ -114,6 +114,8 @@ pub struct PanelsState {
     /// The coordinator board's groups the reader folded or unfolded against their default (Done and
     /// Ideas start folded), per chat (`extras::coordinator_board`).
     pub board_toggled: std::collections::BTreeSet<String>,
+    /// What this chat did to the Inbox's Being built list (`extras::being_built`).
+    pub being_built: crate::extras::being_built::BeingBuiltState,
     /// Work asks snoozed here, by card key, until when (epoch ms): shown at once, before gxserver's
     /// `snoozedUntil` comes back. A negative value is an Unsnooze sent from here, held until the
     /// minus of it (`extras::work_cards::snoozed`).
@@ -194,6 +196,7 @@ impl Default for PanelsState {
             composer_cards: Default::default(),
             background_tasks_open: false,
             board_toggled: Default::default(),
+            being_built: Default::default(),
             work_snoozed: Default::default(),
             work_dock_hidden: None,
             board_expanded: Default::default(),

@@ -69,6 +69,7 @@ pub(super) fn evaluate_parser(parser: Parser, rest: &[String], flags: &Flags) ->
         Parser::KeepSessionsAwake => parse_keep_sessions_awake(flags)?,
         Parser::ClientHello => parse_client_hello(flags)?,
         Parser::ClientView => parse_client_view(flags)?,
+        Parser::ClientError => parse_client_error(flags)?,
     };
     if let Some(raw) = flags.text("draftVersionJson") {
         let version: Value = serde_json::from_str(&raw)

@@ -366,6 +366,11 @@ struct PanelInputs {
     /// this cache on the next tick instead of waiting up to `PANEL_REBUILD_EVERY`.
     next_snooze_expiry: Option<chrono::DateTime<chrono::Utc>>,
     built_at: std::time::Instant,
+    /// Its Being built pages and when each one's thread last reported (coming_pages.rs).
+    coming: (
+        Vec<super::coming_pages::ComingPage>,
+        Vec<(i64, Option<String>)>,
+    ),
 }
 
 fn next_snooze_expiry(
@@ -1091,6 +1096,38 @@ fn recent_until(row: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
     Some(active_at.with_timezone(&chrono::Utc) + chrono::Duration::milliseconds(RECENT_THREAD_MS))
 }
 
+/// A coordinator's Being built pages with when each one's thread last reported.
+fn coming_pages_of(
+    pages: Vec<super::coming_pages::ComingPage>,
+    threads: &[&Arc<ThreadRecord>],
+    remote: &[&RemoteThreadRecord],
+) -> (
+    Vec<super::coming_pages::ComingPage>,
+    Vec<(i64, Option<String>)>,
+) {
+    if pages.is_empty() {
+        return (pages, Vec::new());
+    }
+    let local: HashMap<SessionKey, &ThreadRecord> = threads
+        .iter()
+        .map(|thread| (thread.key(), thread.as_ref()))
+        .collect();
+    let remote: HashMap<(String, SessionKey), &RemoteThreadRecord> = remote
+        .iter()
+        .map(|thread| {
+            (
+                (
+                    thread.server_id.clone(),
+                    (thread.project_id.clone(), thread.session_id.clone()),
+                ),
+                *thread,
+            )
+        })
+        .collect();
+    let reported = super::coming_pages::coming_pages_input(&pages, &local, &remote);
+    (pages, reported)
+}
+
 fn session_exists(db: &Connection, key: &SessionKey) -> bool {
     db.prepare_cached("SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
         .and_then(|mut statement| statement.exists([&key.0, &key.1]))
@@ -1122,6 +1159,8 @@ pub fn refresh_coordinator_panels(
     let mut board_items = super::work::list_all_work_items(db);
     super::work::load_deliveries(db);
     let topics = super::session_work::read_topics(db);
+    // The Live pages each coordinator's user is waiting for (coming_pages.rs).
+    let mut coming_pages = super::coming_pages::list_open_coming_pages(db);
     let generated_at = now_iso();
     let now = chrono::Utc::now();
     let mut session_rows = db
@@ -1299,9 +1338,15 @@ pub fn refresh_coordinator_panels(
     for (key, row_ids, remote_rows, idle_floor) in built {
         let items = board_items.remove(&key).unwrap_or_default();
         let topic = super::session_work::topic_in(&topics, &key);
+        let coming = coming_pages_of(
+            coming_pages.remove(&key).unwrap_or_default(),
+            threads_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
+            remote_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
+        );
         if let Some(last) = inputs.remove(&key).filter(|last| {
             panels.contains_key(&key)
                 && last.topic == topic
+                && last.coming == coming
                 && last.built_at.elapsed() < PANEL_REBUILD_EVERY
                 && last.next_snooze_expiry.is_none_or(|expiry| now < expiry)
                 && last.custom_tags == custom_tags
@@ -1339,6 +1384,12 @@ pub fn refresh_coordinator_panels(
         super::work::add_work_tag_looks(&mut work, &custom_tags);
         // The line at the top of its Work panel (session_work.rs).
         work["topic"] = topic.clone();
+        // The Live pages being built for the user, for the Inbox's Being built row; left out when
+        // there are none, so a frame carries nothing new for a coordinator without any.
+        if !coming.0.is_empty() {
+            work["beingBuilt"] =
+                super::coming_pages::coming_pages_value(&coming.0, &panel_rows, &coming.1);
+        }
         let panel = cached_panel(panel_rows, board, work, approvals, false, panels.get(&key));
         next.insert(key.clone(), panel);
         let next_snooze_expiry = next_snooze_expiry(&items, now);
@@ -1353,6 +1404,7 @@ pub fn refresh_coordinator_panels(
                 idle_floor,
                 next_snooze_expiry,
                 built_at: std::time::Instant::now(),
+                coming,
             },
         );
     }

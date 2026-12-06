@@ -461,10 +461,7 @@ fn modal_action_button_bound(
     let (fills, text) = match tone {
         ModalButtonTone::Neutral => (neutral_button_fills(p.light), p.foreground),
         ModalButtonTone::Primary => (p.primary_button_fills(), p.primary_button_text()),
-        ModalButtonTone::Danger => (
-            destructive_button_fills(p.destructive, p.light),
-            p.destructive,
-        ),
+        ModalButtonTone::Danger => (destructive_button_fills(p.light), p.destructive),
     };
     h_flex()
         .id(id)
