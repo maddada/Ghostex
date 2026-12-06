@@ -171,6 +171,11 @@ pub struct PendingDevice {
     /// login (`/api/pairOverSsh`), not with the Show QR code.
     #[serde(default)]
     pub over_ssh: bool,
+    /// Approving also installs and starts this computer's SSH server and adds the phone's key in
+    /// one Windows administrator prompt (`windows_phone_ssh.rs` in gxserver). Absent from older
+    /// gxservers and whenever SSH is already on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sets_up_ssh: bool,
 }
 
 /// 256 short, distinct, everyday English words: one per byte value. Never reorder or edit: the

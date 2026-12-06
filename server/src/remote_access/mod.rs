@@ -26,8 +26,9 @@ pub mod tailscale;
 pub mod windows_account;
 #[cfg(windows)]
 mod windows_authorized_keys;
-#[cfg(windows)]
+// Compiled everywhere so its PowerShell glue is type-checked on every build; only Windows runs it.
 mod windows_elevation;
+mod windows_phone_ssh;
 
 // `http` exposes only the crate-internal endpoint handler, so its re-export
 // matches that visibility rather than widening it to `pub`.

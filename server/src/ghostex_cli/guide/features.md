@@ -8134,9 +8134,13 @@ Turning SSH on in Windows Ghostex installs and starts Windows' OpenSSH Server
 feature after one administrator prompt (the first install downloads it from
 Windows Update and can take a few minutes); if Windows needs a restart to finish,
 or another SSH server is already installed, the message under the button says
-what to do. On a Windows administrator account, pairing a phone with Easy
-Connect (and removing it from Paired devices) shows one more administrator
-prompt on the computer, because Windows' SSH reads administrators' keys from
+what to do. Connecting a phone doesn't need that step first: the phone's code
+shows right away, and while SSH is off the approval says that Approve also
+installs and starts OpenSSH Server, allows it in the firewall and adds the
+phone's key, all after one administrator prompt on the computer. When SSH is
+already on, a Windows administrator account still sees one administrator
+prompt when a phone is approved (and when it is removed from Paired devices),
+because Windows' SSH reads administrators' keys from
 `C:\ProgramData\ssh\administrators_authorized_keys`; choose Yes. If the prompt
 is declined the phone says so: scan the new code and choose Yes. A phone can't
 pair with a Windows computer signed in with a work or school account

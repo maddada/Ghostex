@@ -110,6 +110,8 @@ pub(crate) struct WaitingDevice {
     pub(crate) phone: bool,
     pub(crate) words: Vec<String>,
     pub(crate) approval_id: String,
+    /// Approving also turns SSH on here in one Windows administrator prompt (`setsUpSsh`).
+    pub(crate) sets_up_ssh: bool,
 }
 
 /// One answer to [`ConnectDeviceCommand::Poll`].
@@ -251,7 +253,7 @@ enum Stage {
 
 /*
 CDXC:RemotePairing 2026-11-18 DECISION:
-GitHub #663: Connect a Computer kept "The other computer's code" box locked until this computer passed an SSH check, and on Windows opening the window tried to install OpenSSH Server and open port 22 in the firewall on its own; on a managed company PC the install failed and the box never unlocked. User's pick: "The code box must not wait on the SSH check, and nothing may be installed without the user agreeing first." Pasting another computer's code only needs outgoing connections (`/api/pairComputer` isn't a door call), so the box unlocks once Easy Connect is on. SSH access is needed only when something connects to this computer: this computer's own code (a phone or another computer uses it) and Connect both ways. While SSH is off, the square that code appears in says so, what turning it on does on this OS, and offers Turn on SSH; only that click (or Settings > Remote's own button) calls `/api/enableSshAccess`. Who may pair, and the owner-only code and approvals, are unchanged.
+GitHub #663: Connect a Computer kept "The other computer's code" box locked until this computer passed an SSH check, and on Windows opening the window tried to install OpenSSH Server and open port 22 in the firewall on its own; on a managed company PC the install failed and the box never unlocked. User's pick: "The code box must not wait on the SSH check, and nothing may be installed without the user agreeing first." Pasting another computer's code only needs outgoing connections (`/api/pairComputer` isn't a door call), so the box unlocks once Easy Connect is on. SSH access is needed only when something connects to this computer: this computer's own code (a phone or another computer uses it) and Connect both ways. While SSH is off, the square that code appears in says so, what turning it on does on this OS, and offers Turn on SSH; only that click (or Settings > Remote's own button) calls `/api/enableSshAccess`. Who may pair, and the owner-only code and approvals, are unchanged. On native Windows a phone's code no longer waits: its Approve turns SSH on in one administrator prompt (CDXC:RemotePairing 2026-12-06 DECISION in server/src/remote_access/windows_phone_ssh.rs, which supersedes this rule there for phones only).
 */
 /// Whether SSH access lets other devices connect to this computer, as this window knows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -287,6 +289,10 @@ pub(crate) struct SshServer {
     /// This distribution's install command, while it isn't installed and the package manager is
     /// known.
     pub(crate) install_command: Option<String>,
+    /// Native Windows: approving a phone turns SSH on in the same administrator prompt, so the
+    /// phone's code shows while SSH is off (`phoneApprovalSetsUp`; CDXC:RemotePairing 2026-12-06
+    /// DECISION in server/src/remote_access/windows_phone_ssh.rs).
+    pub(crate) phone_approval_sets_up: bool,
 }
 
 impl SshServer {
@@ -300,6 +306,8 @@ impl SshServer {
                 .map(str::trim)
                 .filter(|command| !command.is_empty())
                 .map(str::to_string),
+            phone_approval_sets_up: ssh.get("phoneApprovalSetsUp").and_then(Value::as_bool)
+                == Some(true),
         }
     }
 }
@@ -516,8 +524,12 @@ impl GpuiConnectDeviceWindow {
     }
 
     /// This computer's own code waits for SSH access (pasting another computer's code doesn't).
+    /// On native Windows a phone's code doesn't: its Approve turns SSH on (CDXC:RemotePairing
+    /// 2026-12-06 DECISION in server/src/remote_access/windows_phone_ssh.rs, which supersedes the
+    /// 2026-11-18 one above for phones there).
     pub(super) fn own_code_needs_ssh(&self) -> bool {
         self.ssh != SshAccess::On
+            && !(self.kind() == ConnectDeviceKind::Phone && self.ssh_server.phone_approval_sets_up)
     }
 
     pub(super) fn turn_on_ssh(&mut self, cx: &mut Context<Self>) {
@@ -1351,6 +1363,11 @@ impl GpuiConnectDeviceWindow {
             )
             .child(pairing_words(&p, &device.words, false))
             .child(self.muted(pairing_words_sentence(device.phone)))
+            .when(device.sets_up_ssh, |this| {
+                this.child(self.muted(
+                    "SSH is off here, so Approve also installs and starts OpenSSH Server, allows it in the firewall and adds the phone's key, after one Windows admin prompt. The first install can take a few minutes.",
+                ))
+            })
             .children(
                 self.decide_error
                     .clone()
@@ -1397,6 +1414,15 @@ impl GpuiConnectDeviceWindow {
                 "Approved. Waiting for {} to finish connecting…",
                 device.name
             )))
+            .when(device.sets_up_ssh, |this| {
+                this.child(
+                    self.muted(
+                        "Click Yes when Windows asks. Installing OpenSSH Server can take a few minutes, so keep this window open.",
+                    )
+                    .w_full()
+                    .text_center(),
+                )
+            })
             .into_any_element()
     }
 

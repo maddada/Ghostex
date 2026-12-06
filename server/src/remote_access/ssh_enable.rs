@@ -156,11 +156,13 @@ which shares the `sshd` name), is repaired by removing and re-adding the
 feature in the same elevated run; Add-WindowsCapability alone does nothing
 for a feature Windows already counts as installed.
 */
-#[cfg(windows)]
-mod windows_enable {
+// Compiled everywhere so the script and its messages are type-checked on every build; only
+// Windows runs it (`run_privileged_enable` below, and windows_phone_ssh.rs).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) mod windows_enable {
     use super::super::windows_elevation::{
-        run_elevated_powershell, EXIT_LAUNCH_FAILED, EXIT_NO_DESKTOP, EXIT_NO_EXIT_CODE,
-        EXIT_NO_PROCESS, EXIT_UAC_CANCELLED,
+        run_elevated_powershell, ElevatedRun, EXIT_LAUNCH_FAILED, EXIT_NO_DESKTOP,
+        EXIT_NO_EXIT_CODE, EXIT_NO_PROCESS, EXIT_UAC_CANCELLED,
     };
     use super::{cancelled, enabled, failed, SshEnableResult};
 
@@ -172,8 +174,10 @@ mod windows_enable {
     const EXIT_NOT_ELEVATED: i32 = 6;
     const EXIT_OTHER_SSH_SERVER: i32 = 7;
 
-    const ELEVATED_SCRIPT: &str = r#"param([string]$LogPath)
-$ErrorActionPreference = 'Stop'
+    /// Installs, starts and opens the firewall for OpenSSH Server, exiting with one of the codes
+    /// above on a failure. Needs `$LogPath` and ends without `exit 0`, so another step can follow
+    /// it in the same elevated run (windows_phone_ssh.rs adds a paired phone's key).
+    pub(crate) const SETUP_STEPS: &str = r#"$ErrorActionPreference = 'Stop'
 function Note([string]$Text) { Add-Content -LiteralPath $LogPath -Value $Text }
 $capability = 'OpenSSH.Server~~~~0.0.1.0'
 $servicesKey = 'HKLM:\SYSTEM\CurrentControlSet\Services'
@@ -222,11 +226,17 @@ try {
     Note $_.Exception.Message
     exit 5
 }
-exit 0
 "#;
 
     pub(super) fn run() -> SshEnableResult {
-        let run = match run_elevated_powershell("ghostex-ssh-enable", ELEVATED_SCRIPT, &[]) {
+        let script = format!("param([string]$LogPath)\n{SETUP_STEPS}exit 0\n");
+        outcome(run_elevated_powershell("ghostex-ssh-enable", &script, &[]))
+    }
+
+    /// What an elevated run of [`SETUP_STEPS`] (and whatever followed it) reported, in the
+    /// sentences Turn on SSH shows.
+    pub(crate) fn outcome(run: Result<ElevatedRun, String>) -> SshEnableResult {
+        let run = match run {
             Ok(run) => run,
             Err(message) => return failed(message),
         };

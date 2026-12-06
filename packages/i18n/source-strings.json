@@ -4960,6 +4960,7 @@
  "SSH didn't turn on",
  "SSH host",
  "SSH identity file used to connect to the remote machine.",
+ "SSH is off here, so Approve also installs and starts OpenSSH Server, allows it in the firewall and adds the phone's key, after one Windows admin prompt. The first install can take a few minutes.",
  "SSH password",
  "SSH passwords are stored in the system keychain.",
  "SSH port",
