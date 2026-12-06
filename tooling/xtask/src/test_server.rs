@@ -1001,6 +1001,11 @@ fn is_inherited_variable(key: &str) -> bool {
     if key.starts_with("GHOSTEX_COLLAB_") {
         return false;
     }
+    // GHOSTEX_TRAY=on shows the tray icon for a test server, which has none by default, and
+    // GHOSTEX_TRAY_HELPER points it at a helper build (server/src/tray/supervisor.rs).
+    if key == "GHOSTEX_TRAY" || key == "GHOSTEX_TRAY_HELPER" {
+        return false;
+    }
     // Where a test server reads the community themes catalog from: a local folder served over
     // HTTP, so the Themes page can be tried before a theme is published (server/src/theme/community_fetch.rs).
     if key == "GHOSTEX_COMMUNITY_THEMES_CATALOG_URL" {
