@@ -3,6 +3,64 @@
   "generatedBy": "packages/settings-catalog",
   "settings": [
     {
+      "key": "language",
+      "title": "Language",
+      "subtitle": "The language of Ghostex's own menus and settings. Chats and what agents write stay as they are. Default: English.",
+      "tab": "experience",
+      "tabTitle": "Experience",
+      "section": "experience",
+      "sectionTitle": "Experience",
+      "type": "enum",
+      "default": "en",
+      "options": [
+        {
+          "label": "English",
+          "value": "en"
+        },
+        {
+          "label": "Bahasa Indonesia",
+          "value": "id"
+        },
+        {
+          "label": "Русский",
+          "value": "ru"
+        },
+        {
+          "label": "简体中文",
+          "value": "zh-CN"
+        },
+        {
+          "label": "日本語",
+          "value": "ja"
+        },
+        {
+          "label": "Français",
+          "value": "fr"
+        },
+        {
+          "label": "Deutsch",
+          "value": "de"
+        },
+        {
+          "label": "Português (Brasil)",
+          "value": "pt-BR"
+        },
+        {
+          "label": "Español",
+          "value": "es"
+        },
+        {
+          "label": "Polski",
+          "value": "pl"
+        },
+        {
+          "label": "Türkçe",
+          "value": "tr"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "experiencePreset",
       "title": "Experience",
       "subtitle": "Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box in Auto mode, one-line status while agents work, and a clean sidebar with names only. Regular: mode picker and Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.",
@@ -264,19 +322,6 @@
       "agentWritable": true
     },
     {
-      "key": "chatQuietViewCoordinators",
-      "title": "Coordinators open in Quiet View",
-      "subtitle": "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "boolean",
-      "default": true,
-      "advanced": true,
-      "agentWritable": true
-    },
-    {
       "key": "chatQuietViewChats",
       "title": "Other chats open in Quiet View",
       "subtitle": "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.",
@@ -427,7 +472,7 @@
     {
       "key": "chatEnterSends",
       "title": "Send with",
-      "subtitle": "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.",
+      "subtitle": "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -499,6 +544,19 @@
       "agentWritable": true
     },
     {
+      "key": "chatBranchChangedCard",
+      "title": "Branch changed card",
+      "subtitle": "When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "chatPageOpenTarget",
       "title": "Open Live pages in",
       "subtitle": "Where a Live page an agent shows in chat, such as a mockup or a comparison, opens when you click its card: a popup over the chat, the Files view, or your default web browser. Answers you send from the page reach the agent the same way in all three. The phone always opens pages in its own viewer.",
@@ -546,52 +604,6 @@
       ],
       "powerUserFlag": true,
       "agentWritable": true
-    },
-    {
-      "key": "coordinatorBoardView",
-      "title": "Coordinator board opens as",
-      "subtitle": "What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "enum",
-      "default": "list",
-      "options": [
-        {
-          "label": "Side list",
-          "value": "list"
-        },
-        {
-          "label": "Columns",
-          "value": "columns"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "orchestratorAllEfforts",
-      "title": "Every effort level in coordinator pickers",
-      "subtitle": "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "boolean",
-      "default": false,
-      "advanced": true,
-      "agentWritable": true
-    },
-    {
-      "key": "orchestratorPlaybook",
-      "title": "Coordinator playbook",
-      "subtitle": "How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "ui",
-      "agentWritable": false
     },
     {
       "key": "readAloudVoice",
@@ -900,6 +912,36 @@
       "agentWritable": true
     },
     {
+      "key": "projectSessionOrder",
+      "title": "Session order (Project sidebar)",
+      "subtitle": "Order the Project sidebar's Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Project sidebar is selected.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "enum",
+      "default": "recent",
+      "options": [
+        {
+          "label": "Recent activity",
+          "value": "recent"
+        },
+        {
+          "label": "Alphabetical",
+          "value": "alphabetical"
+        },
+        {
+          "label": "Created (newest first)",
+          "value": "created"
+        },
+        {
+          "label": "Manual (drag to rearrange)",
+          "value": "manual"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "sidebarVisibilityMemory",
       "title": "Remember sidebar per view",
       "subtitle": "Off: hiding the sidebar hides it everywhere. On: Agents and the wide views (Browser, VS Code, Files and other side views) each keep their own open or hidden sidebar; the Commands pane follows the same split.",
@@ -1177,6 +1219,52 @@
       "key": "sleepSessionWhenParking",
       "title": "Sleep session when parking",
       "subtitle": "Sleep a session automatically when it is moved into the Parked section.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "autoParkIdleSessions",
+      "title": "Park idle sessions after",
+      "subtitle": "Move a session to Parked when nothing has happened in it for this long. Never a session that is working or waiting for you, pinned, snoozed, or a coordinator's.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "enum",
+      "default": "7",
+      "options": [
+        {
+          "label": "Never",
+          "value": "never"
+        },
+        {
+          "label": "3 days",
+          "value": "3"
+        },
+        {
+          "label": "7 days",
+          "value": "7"
+        },
+        {
+          "label": "14 days",
+          "value": "14"
+        },
+        {
+          "label": "30 days",
+          "value": "30"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "autoParkWhenPullRequestMerges",
+      "title": "Park a session when its pull request merges",
+      "subtitle": "Move a session to Parked when the pull request shown on its row is merged.",
       "tab": "sidebar",
       "tabTitle": "Sidebar & Sessions",
       "section": "sidebar",
@@ -2237,7 +2325,7 @@
     {
       "key": "terminalScrollbar",
       "title": "Scrollbar",
-      "subtitle": "Control whether Ghostty shows its native scrollback scrollbar.",
+      "subtitle": "System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminalBehavior",
@@ -2627,7 +2715,7 @@
     {
       "key": "showAppIconUnreadBadge",
       "title": "Unread count on app icon",
-      "subtitle": "Show the unread notification count on the app icon in the Dock or taskbar.",
+      "subtitle": "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -2682,6 +2770,18 @@
           "value": "sound"
         }
       ],
+      "agentWritable": true
+    },
+    {
+      "key": "quietPhoneWhileActive",
+      "title": "Quiet the phone while I'm at a computer",
+      "subtitle": "Pause phone push notifications while you are typing, clicking or focusing Ghostex on this or any connected computer. Phone pushes resume after 2 minutes away. Security alerts and the Lock Screen Live Activity still go through.",
+      "tab": "notifications",
+      "tabTitle": "Notifications",
+      "section": "sounds",
+      "sectionTitle": "Sounds",
+      "type": "boolean",
+      "default": true,
       "agentWritable": true
     },
     {
@@ -2893,9 +2993,119 @@
       "agentWritable": true
     },
     {
+      "key": "browserFileOpenTarget",
+      "title": "HTML, SVG and PDF",
+      "subtitle": "Choose where .html, .svg and .pdf files open from Quick Access, agent chat, the terminal and `ghostex open`: the browser (where Settings > Browser > Open links in says), Files, VS Code, the system app (your computer's default app for that file type), or an editor app installed on this computer.",
+      "tab": "tools",
+      "tabTitle": "Files & Links",
+      "section": "fileOpening",
+      "sectionTitle": "File opening",
+      "type": "enum",
+      "default": "browser",
+      "options": [
+        {
+          "label": "Browser",
+          "value": "browser"
+        },
+        {
+          "label": "Files",
+          "value": "files"
+        },
+        {
+          "label": "VS Code",
+          "value": "code"
+        },
+        {
+          "label": "System App",
+          "value": "system-app"
+        },
+        {
+          "label": "VS Code app",
+          "value": "vscode"
+        },
+        {
+          "label": "Cursor",
+          "value": "cursor"
+        },
+        {
+          "label": "Trae",
+          "value": "trae"
+        },
+        {
+          "label": "Kiro",
+          "value": "kiro"
+        },
+        {
+          "label": "VS Code Insiders",
+          "value": "vscode-insiders"
+        },
+        {
+          "label": "VSCodium",
+          "value": "vscodium"
+        },
+        {
+          "label": "Zed",
+          "value": "zed"
+        },
+        {
+          "label": "Antigravity",
+          "value": "antigravity"
+        },
+        {
+          "label": "IntelliJ IDEA",
+          "value": "idea"
+        },
+        {
+          "label": "Aqua",
+          "value": "aqua"
+        },
+        {
+          "label": "CLion",
+          "value": "clion"
+        },
+        {
+          "label": "DataGrip",
+          "value": "datagrip"
+        },
+        {
+          "label": "DataSpell",
+          "value": "dataspell"
+        },
+        {
+          "label": "GoLand",
+          "value": "goland"
+        },
+        {
+          "label": "PhpStorm",
+          "value": "phpstorm"
+        },
+        {
+          "label": "PyCharm",
+          "value": "pycharm"
+        },
+        {
+          "label": "Rider",
+          "value": "rider"
+        },
+        {
+          "label": "RubyMine",
+          "value": "rubymine"
+        },
+        {
+          "label": "RustRover",
+          "value": "rustrover"
+        },
+        {
+          "label": "WebStorm",
+          "value": "webstorm"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "documentFileOpenTarget",
-      "title": "HTML, Markdown and images",
-      "subtitle": "Choose where HTML, Markdown and picture files open from Quick Access, agent chat, the terminal and `ghostex open`: Files, VS Code, the system app (your computer's default app for that file type), or an editor app installed on this computer.",
+      "title": "Markdown and images",
+      "subtitle": "Choose where Markdown and picture files open from Quick Access, agent chat, the terminal and `ghostex open`: Files, VS Code, the system app (your computer's default app for that file type), or an editor app installed on this computer.",
       "tab": "tools",
       "tabTitle": "Files & Links",
       "section": "fileOpening",
@@ -3451,7 +3661,7 @@
     {
       "key": "webRuntime",
       "title": "Chromium runtime (CEF)",
-      "subtitle": "Install, reinstall or uninstall the optional web runtime used by the Browser, the VS Code view, website and extension views, and HTML files in Files. It also installs from the first view that needs it.",
+      "subtitle": "The web runtime (Chromium) behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own; Reinstall downloads a clean copy.",
       "tab": "browser",
       "tabTitle": "Browser",
       "section": "browserRuntime",
@@ -4067,8 +4277,8 @@
     },
     {
       "key": "sidebarTheme",
-      "title": "Appearance",
-      "subtitle": "Follow the system appearance by default, or choose Light or Dark.",
+      "title": "Ghostex uses",
+      "subtitle": "Dark shows the Dark setup, Light the Light setup, and Auto follows your computer's light or dark mode.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4087,7 +4297,7 @@
           "value": "plain-light"
         },
         {
-          "label": "System",
+          "label": "Auto",
           "value": "system"
         }
       ],
@@ -4304,9 +4514,37 @@
       "agentWritable": true
     },
     {
+      "key": "themeSidebarContrastLight",
+      "title": "Sidebar colourfulness in light mode",
+      "subtitle": "How much of the theme colour shows in the sidebar, from Subtle (deeper, nearly neutral) through Vivid (lighter, more colourful) to Full, which shows the colour you picked itself. Colourfulness sets the sidebar and work area together, and how deep a custom colour is. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 0,
+      "agentWritable": true
+    },
+    {
       "key": "themeWorkAreaContrast",
       "title": "Work area colourfulness",
       "subtitle": "How much of the theme colour shows in the work area (chat, terminals and views), from Subtle to Full. Colourfulness sets the sidebar and work area together.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 0,
+      "agentWritable": true
+    },
+    {
+      "key": "themeWorkAreaContrastLight",
+      "title": "Work area colourfulness in light mode",
+      "subtitle": "How much of the theme colour shows in the work area (chat, terminals and views), from Subtle to Full. Colourfulness sets the sidebar and work area together. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4527,9 +4765,43 @@
       "agentWritable": true
     },
     {
+      "key": "windowArtDimLight",
+      "title": "Art dimming in light mode",
+      "subtitle": "How much the artwork is darkened, in percent, so text over it stays easy to read. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 45,
+      "min": 0,
+      "max": 90,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "windowArtBlur",
       "title": "Art blur",
       "subtitle": "How soft the artwork looks, in points. 0 keeps it sharp.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
+      "key": "windowArtBlurLight",
+      "title": "Art blur in light mode",
+      "subtitle": "How soft the artwork looks, in points. 0 keeps it sharp. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4572,9 +4844,51 @@
       "agentWritable": true
     },
     {
+      "key": "windowArtStyleLight",
+      "title": "Art style in light mode",
+      "subtitle": "How the artwork is drawn behind the window: Picture (the picture itself), ASCII (characters over a soft blurred copy of it) or Dither (halftone dots). ASCII and Dither rise from the bottom of the window and fade out toward the top, and a chat's text sits on a soft panel of the theme's colour. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "enum",
+      "default": "picture",
+      "options": [
+        {
+          "label": "Picture",
+          "value": "picture"
+        },
+        {
+          "label": "ASCII",
+          "value": "ascii"
+        },
+        {
+          "label": "Dither",
+          "value": "dither"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "windowArtMonochrome",
       "title": "Black and white art",
       "subtitle": "Draw the artwork without its own colours: a Picture in greys, ASCII characters and Dither dots in the theme's text colour. Only the artwork changes; the theme colour laid over it keeps its colour. Off draws it in its own colours.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "windowArtMonochromeLight",
+      "title": "Black and white art in light mode",
+      "subtitle": "Draw the artwork without its own colours: a Picture in greys, ASCII characters and Dither dots in the theme's text colour. Only the artwork changes; the theme colour laid over it keeps its colour. Off draws it in its own colours. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4616,7 +4930,7 @@
     {
       "key": "savedThemes",
       "title": "Your themes",
-      "subtitle": "Looks you saved with Save current theme in Themes. Each keeps its colours, artwork and transparency, so one click switches back to it. They sync with Appearance; a Your image picture stays on the computer it was picked on.",
+      "subtitle": "Looks you saved with the Save this look card under Your themes in Themes. Each keeps its colours, artwork and transparency, so one click switches back to it. They sync with Appearance; a Your image picture stays on the computer it was picked on.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4630,7 +4944,7 @@
     {
       "key": "windowGlass",
       "title": "Transparency",
-      "subtitle": "Let your desktop show through the window: Off, Dark only (light mode stays solid) or Always.",
+      "subtitle": "Let your desktop show through the window, on or off in the Dark setup and the Light setup apart: Off, Dark only, Light only or Always.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4643,6 +4957,10 @@
         {
           "label": "Dark only",
           "value": "auto"
+        },
+        {
+          "label": "Light only",
+          "value": "lightOnly"
         },
         {
           "label": "Always",
@@ -4917,6 +5235,20 @@
       "agentWritable": true
     },
     {
+      "key": "windowGlassLiveSpeedLight",
+      "title": "Animated background speed in light mode",
+      "subtitle": "How fast the Animated background moves, from a quarter of its pace to twice as fast. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 1,
+      "agentWritable": true
+    },
+    {
       "key": "windowGlassLiveBrightness",
       "title": "Animated background brightness",
       "subtitle": "How bright the Animated background glows behind the glass. Lower keeps it a subtle glow.",
@@ -4931,9 +5263,38 @@
       "agentWritable": true
     },
     {
+      "key": "windowGlassLiveBrightnessLight",
+      "title": "Animated background brightness in light mode",
+      "subtitle": "How bright the Animated background glows behind the glass. Lower keeps it a subtle glow. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 50,
+      "agentWritable": true
+    },
+    {
       "key": "windowGlassBlurRadius",
       "title": "Blur",
       "subtitle": "How soft what shows behind the window looks, in points. 0 shows it sharp. On Windows and Linux, Fully transparent uses the system blur, so this sets the wallpaper, picture and video blur; on Windows, Blur on Windows picks that system blur.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 4,
+      "agentWritable": true,
+      "availability": "Not shown on Windows while the window is Fully transparent."
+    },
+    {
+      "key": "windowGlassBlurRadiusLight",
+      "title": "Blur in light mode",
+      "subtitle": "How soft what shows behind the window looks, in points. 0 shows it sharp. On Windows and Linux, Fully transparent uses the system blur, so this sets the wallpaper, picture and video blur; on Windows, Blur on Windows picks that system blur. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -4978,6 +5339,22 @@
       "key": "windowGlassMenuBlurRadius",
       "title": "Menu blur",
       "subtitle": "How soft what shows behind menus, panels, dialogs and tooltips looks, in points. Menus, panels and dialogs blur a quarter more than this number; tooltips use it as is. 0 shows it sharp.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 17,
+      "powerUserFlag": true,
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "windowGlassMenuBlurRadiusLight",
+      "title": "Menu blur in light mode",
+      "subtitle": "How soft what shows behind menus, panels, dialogs and tooltips looks, in points. Menus, panels and dialogs blur a quarter more than this number; tooltips use it as is. 0 shows it sharp. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -5081,7 +5458,7 @@
     {
       "key": "themeRoles",
       "title": "Theme colours",
-      "subtitle": "Borders, dividers, text, grey text, the accent, links, cards, controls, menus, selected and hovered rows, the focus ring, your messages, the chat box, code blocks and the status colours, each set apart for dark and light mode as an opacity (4%), a step off the window colour (base+4% or base+4%/80%) or a colour (#7dd3fc), with a colour picker and an opacity slider. Your messages, the chat box, cards and the accent are in Chat colours. Empty keeps the theme's own; Reset puts it back. Agents change them with `ghostex theme set`.",
+      "subtitle": "Borders, dividers, text, grey text, the accent, links, cards, controls, menus, selected and hovered rows, the focus ring, your messages, the chat box, code blocks and the status colours, each set apart for dark and light mode as an opacity (4%), a step off the window colour (base+4% or base+4%/80%) or a colour (#7dd3fc), with a colour picker and an opacity slider. Your messages, the chat box, cards and the accent come first under More theme colours. Empty keeps the theme's own; Reset puts it back. Agents change them with `ghostex theme set`.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -5097,8 +5474,8 @@
           "divider": "6%",
           "text": "#e6e4de",
           "mutedText": "#8c95a3",
-          "userMessage": "base+12%",
-          "chatBox": "base+6%/80%",
+          "userMessage": "base+12%/45%",
+          "chatBox": "base+6%/45%",
           "surface": "base+8%/80%",
           "control": "base+10%/80%",
           "menu": "base+6%/95%",
@@ -5117,7 +5494,7 @@
           "success": "#8da101",
           "warning": "#dfa000",
           "danger": "#f85552",
-          "userMessage": "#efebd4",
+          "userMessage": "#efebd499",
           "codeBlock": "#f4f0d9",
           "selection": "#eaedc8"
         }
@@ -9269,9 +9646,51 @@
       "agentWritable": true
     },
     {
+      "key": "terminalBackgroundModeLight",
+      "title": "Terminal background in light mode",
+      "subtitle": "Only changes the terminal panes. Black / white is pure black in dark mode and pure white in light mode. Kept apart for the Light setup.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "enum",
+      "default": "theme",
+      "options": [
+        {
+          "label": "Black / white",
+          "value": "pure"
+        },
+        {
+          "label": "Follow theme",
+          "value": "theme"
+        },
+        {
+          "label": "Custom color",
+          "value": "custom"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "workspaceBackgroundColor",
       "title": "Terminal background color",
       "subtitle": "Custom terminal background, painted behind terminal text in dark and light mode.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "workspaceBackgroundColorLight",
+      "title": "Terminal background color in light mode",
+      "subtitle": "Custom terminal background, painted behind terminal text in dark and light mode. Kept apart for the Light setup.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
@@ -9733,6 +10152,34 @@
       "availability": "Only on macOS."
     },
     {
+      "key": "scrollbars",
+      "title": "Scrollbars",
+      "subtitle": "When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them.",
+      "tab": "windowLayout",
+      "tabTitle": "Window & Layout",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "enum",
+      "default": "system",
+      "options": [
+        {
+          "label": "System",
+          "value": "system"
+        },
+        {
+          "label": "Always",
+          "value": "always"
+        },
+        {
+          "label": "While scrolling",
+          "value": "scrolling"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "showActivePaneOutline",
       "title": "Show active pane outline",
       "subtitle": "Show an outline around the currently focused pane.",
@@ -9750,6 +10197,20 @@
       "key": "workspaceActivePaneBorderColor",
       "title": "Active pane outline colour",
       "subtitle": "Color of the outline around the currently focused pane.",
+      "tab": "windowLayout",
+      "tabTitle": "Window & Layout",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "string",
+      "default": "#5581a9",
+      "agentWritable": true
+    },
+    {
+      "key": "workspaceActivePaneBorderColorLight",
+      "title": "Active pane outline colour in light mode",
+      "subtitle": "Color of the outline around the currently focused pane. Kept apart for the Light setup.",
       "tab": "windowLayout",
       "tabTitle": "Window & Layout",
       "group": "appearance",
@@ -9905,6 +10366,17 @@
       "tabTitle": "Updates",
       "section": "upToDate",
       "sectionTitle": "Up to date",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "updatesReleaseNotes",
+      "title": "Release notes on GitHub",
+      "subtitle": "Opens the GitHub page where every version of Ghostex lists what changed (Open GitHub).",
+      "tab": "updates",
+      "tabTitle": "Updates",
+      "section": "releaseNotes",
+      "sectionTitle": "Release notes",
       "type": "ui",
       "agentWritable": false
     },
@@ -10232,6 +10704,18 @@
       "agentWritable": false
     },
     {
+      "key": "nativeNeverStopApprovalsConfirmedAt",
+      "title": "nativeNeverStopApprovalsConfirmedAt",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "string",
+      "default": "",
+      "agentWritable": false
+    },
+    {
       "key": "agentsTidyUpOfferDismissed",
       "title": "agentsTidyUpOfferDismissed",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -10326,8 +10810,10 @@
         "agentsHub",
         "allAutomations",
         "hermes",
+        "autopilot",
         "claude",
         "grok",
+        "usage",
         "settings"
       ],
       "agentWritable": false
@@ -10442,6 +10928,7 @@
         "openCommandsPanel": "cmd+j",
         "openCommandsPanelSecondKey": "shift+escape",
         "openSettings": "cmd+,",
+        "toggleUsageWindow": "",
         "openExtensions": "",
         "openGhostexHelp": "",
         "toggleScreenshotMode": "",
@@ -10451,6 +10938,7 @@
         "toggleViewPanel": "cmd+alt+b",
         "expandViewPanel": "cmd+ctrl+e",
         "expandViewPanelFully": "cmd+ctrl+shift+e",
+        "popOutSidePanel": "",
         "renameActiveSession": "cmd+r",
         "openBrowserPane": "cmd+t",
         "switchAgentsView": "",
@@ -10700,7 +11188,7 @@
     {
       "key": "readChatsOutsideGhostex",
       "title": "Read chats from outside Ghostex",
-      "subtitle": "Search by Prompt, Import Sessions, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.",
+      "subtitle": "Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "agentReads",
@@ -10712,7 +11200,7 @@
     {
       "key": "accounts",
       "title": "Accounts, usage stats and automatic continuation",
-      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.",
+      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts",
@@ -10723,7 +11211,7 @@
     {
       "key": "accountTitlebarUsage",
       "title": "Account usage in the sidebar",
-      "subtitle": "Show or hide usage stats for saved Claude, Codex, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there.",
+      "subtitle": "Show or hide usage stats for saved Claude, Codex, Grok Build, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts",
@@ -10820,9 +11308,188 @@
       "agentWritable": true
     },
     {
+      "key": "coordinatorWork-large",
+      "title": "Large and complex work",
+      "subtitle": "The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "models",
+      "sectionTitle": "Thread models",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorWork-focused",
+      "title": "Hard, focused work",
+      "subtitle": "The agent, model and effort for hard, focused work, the usual kind. Also ghostex coordinator start-thread --work focused.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "models",
+      "sectionTitle": "Thread models",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorWork-simple",
+      "title": "Simple work",
+      "subtitle": "The agent, model and effort for simple work. Also ghostex coordinator start-thread --work simple.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "models",
+      "sectionTitle": "Thread models",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorLowUsage",
+      "title": "When an agent runs low",
+      "subtitle": "Switch agent, Ask me or Wait for reset: what new threads do once every account of the agent they use has little room left.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "lowUsage",
+      "sectionTitle": "When usage runs low",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorLowUsageAgent",
+      "title": "Switch to",
+      "subtitle": "With Switch agent: the agent new threads move to, on its model and effort for each kind of work.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "lowUsage",
+      "sectionTitle": "When usage runs low",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorWeeklyCap",
+      "title": "Keep every account under",
+      "subtitle": "No cap, or a share of the weekly limit no new thread starts above (85% of weekly and the like). Also ghostex coordinator setup weekly-cap.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "lowUsage",
+      "sectionTitle": "When usage runs low",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorComputers",
+      "title": "Computers threads may run on",
+      "subtitle": "This computer and every connected computer whose agents are shared, each with a switch.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorAccounts",
+      "title": "Accounts threads may use",
+      "subtitle": "Set on each account in Settings > Accounts.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "orchestratorPlaybook",
+      "title": "Coordinator playbook",
+      "subtitle": "How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorFlowPage",
+      "title": "How coordinators work",
+      "subtitle": "A short page on what a coordinator does for you, in your browser.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "orchestratorAllEfforts",
+      "title": "Every effort level in coordinator pickers",
+      "subtitle": "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers and in Thread models, where the agent has them. Coordinators work best on High or XHigh.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "coordinatorBoardView",
+      "title": "Coordinator board opens as",
+      "subtitle": "What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "enum",
+      "default": "list",
+      "options": [
+        {
+          "label": "Side list",
+          "value": "list"
+        },
+        {
+          "label": "Columns",
+          "value": "columns"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "chatQuietViewCoordinators",
+      "title": "Coordinators open in Quiet View",
+      "subtitle": "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "coordinatorAnswersAsLivePages",
+      "title": "Answers as Live pages",
+      "subtitle": "Remind coordinators to put long replies and status reports on a Live page instead of writing walls of text in chat.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "coordinatorRules",
+      "title": "Your coordinators",
+      "subtitle": "Each coordinator with its project and whether it follows the newest rules. Tell it to re-read sends one that is behind a message to read them again.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "coordinators",
+      "sectionTitle": "Your coordinators",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "autopilotEnabled",
       "title": "Autopilot",
-      "subtitle": "Off, Careful, Full or Custom. It keeps sessions going while you are away: carries on a session that stopped mid-task or while its background job finished, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, restarts one whose terminal ended. Careful also answers questions after 15 minutes and approves safe steps; Full answers questions after 10 minutes and approves anything that is not a hard limit. Stays on until you turn it off. Also from a coordinator's chat (its Autopilot pill) and ghostex autopilot on|off.",
+      "subtitle": "Off, Careful, Full or Custom. It keeps sessions going while you are away: carries on a session that stopped mid-task or while its background job finished, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, restarts one whose terminal ended. Careful also answers questions after 15 minutes and approves safe steps at once; Full answers questions after 10 minutes and approves anything that is not a hard limit at once. While it looks at a card, the card says so, with Leave it to keep that one card for yourself. Stays on until you turn it off. Also from a coordinator's chat (its Autopilot pill) and ghostex autopilot on|off.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "switch",
@@ -10844,7 +11511,7 @@
     {
       "key": "autopilotAnswerQuestions",
       "title": "When it asks a question",
-      "subtitle": "Wait for me, or after 5, 10 or 15 minutes without your answer pick each question's recommended choice (a question with none goes to the supervisor).",
+      "subtitle": "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each question's recommended choice (a question with none goes to the supervisor).",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -10855,7 +11522,7 @@
     {
       "key": "autopilotApprovals",
       "title": "When it asks permission",
-      "subtitle": "Permission prompts, Connectors cards and folder trust: Wait for me, Safe steps (after a minute, approve reads, builds, tests, edits and local commits inside the project; anything else waits for you) or All but limits (after a minute, approve anything that is not a hard limit). A read-only thread stays in plan mode: its reads are approved, a request to stop planning gets \"No, keep planning\", and its edits and commands are declined.",
+      "subtitle": "Permission prompts, Connectors cards and folder trust: Wait for me, Safe steps (as soon as one shows, approve reads, builds, tests, edits and local commits inside the project; anything else waits for you) or All but limits (as soon as one shows, approve anything that is not a hard limit). A read-only thread stays in plan mode: its reads are approved, a request to stop planning gets \"No, keep planning\", and its edits and commands are declined.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -10877,7 +11544,7 @@
     {
       "key": "autopilotFlaggedRemovals",
       "title": "Removals Claude flags as dangerous",
-      "subtitle": "Leave for me (the default) or Approve dangerous commands after checking with supervisor model. Commands like rm -rf . that Claude's own safety check stops are never approved by Autopilot's rules. With the supervisor option, after a minute without your answer the supervisor checks the whole command, the folder it runs in and Claude's warning, then approves it or declines it and tells the agent to do it another way; if the supervisor can't answer, the card waits for you. Hard limits are still declined first. Only you can turn the supervisor option on, and only you or the supervisor can approve these cards. Shows on All but limits; on Safe steps these always wait for you. Also ghostex autopilot flagged-removals leave|supervisor.",
+      "subtitle": "Leave for me (the default) or Approve dangerous commands after checking with supervisor model. Commands like rm -rf . that Claude's own safety check stops are never approved by Autopilot's rules. With the supervisor option, the supervisor checks the whole command, the folder it runs in and Claude's warning, then approves it or declines it and tells the agent to do it another way; if the supervisor can't answer, the card waits for you. Hard limits are still declined first. Only you can turn the supervisor option on, and only you or the supervisor can approve these cards. Shows on All but limits; on Safe steps these always wait for you. Also ghostex autopilot flagged-removals leave|supervisor.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -10910,7 +11577,7 @@
     {
       "key": "autopilotGhCommands",
       "title": "GitHub commands",
-      "subtitle": "With All but limits only. What Autopilot does with the GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor (after a minute without your answer the supervisor checks each one, approves it or declines it and tells the agent what to do instead; if it can't answer, the card waits for you; Native chats only) or Hold the risky ones (deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out; the rest are approved). A held command is declined and the agent carries on without it. Merging, creating pull requests and comments, releases and running workflows are hard limits of their own. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.",
+      "subtitle": "With All but limits only. What Autopilot does with the GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor (the supervisor checks each one, approves it or declines it and tells the agent what to do instead; if it can't answer, the card waits for you; Native chats only) or Hold the risky ones (deleting anything, creating, renaming, archiving, transferring or editing a repository, secrets and variables, SSH and GPG keys, signing out; the rest are approved). A held command is declined and the agent carries on without it. Merging, creating pull requests and comments, releases and running workflows are hard limits of their own. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -11278,6 +11945,66 @@
       "agentWritable": true
     },
     {
+      "key": "claudePromptSuggestions",
+      "title": "Suggested prompts",
+      "subtitle": "After each reply in a Native chat, Claude guesses your next message: the empty chat box shows it as faint text (Tab puts it in the box), and the phone shows it as a pill above the chat box. Ghostex turns them on or off for its Claude chats, whatever Claude Code's own setting says. Turning it off hides them right away; turning it on applies to Claude sessions started or resumed after you change it.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatStatusLineCommandEnabled",
+      "title": "Run a status line command",
+      "subtitle": "Run a command of your own in Claude chats and show its first line as Status command, a detail you can pin to the Chat Status Line. Off by default. Only you can turn it on, here in Settings; it can be turned off from anywhere.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatStatusLineCommand",
+      "title": "Status line command",
+      "subtitle": "The command to run. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin, at most once every 5 seconds per chat. Changes take effect when you press Save or Enter; Escape puts back the saved one. Claude sessions only.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "string",
+      "default": "",
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "claudeMemory",
+      "title": "Claude memory",
+      "subtitle": "Claude Code saves notes about you and your projects and reads them back at the start of every new chat. In Claude Code's row, for the computer picked at the top: Ghostex sets autoMemoryEnabled in every Claude account's settings there, so it applies to Claude run outside Ghostex too. While memory is on for any account, or a project's own .claude/settings.json turns it back on, Claude Code's row says Memory is on with a yellow triangle; Dismiss hides it on that computer.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "codexMemory",
+      "title": "Codex memories",
+      "subtitle": "Codex saves notes about you and your projects and reads them back in new chats. In Codex's row, for the computer picked at the top: Ghostex sets [features] memories in every Codex config there, so it applies to Codex run outside Ghostex too. While memories are on for any account, or a project's own .codex/config.toml turns them back on, Codex's row says Memory is on with a yellow triangle; Dismiss hides it on that computer.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "antigravityIdleCompaction",
       "title": "Compact idle Antigravity chats",
       "subtitle": "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it. In Antigravity's row.",
@@ -11475,6 +12202,18 @@
       "agentWritable": false
     },
     {
+      "key": "agentDefaultEfforts",
+      "title": "Default effort",
+      "subtitle": "Choose the effort new OpenCode chats and threads start on with its Default model. Lists only the levels that model has; a level it lacks starts on the model's own. In OpenCode's row, shown once a Default model is chosen.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "json",
+      "default": {},
+      "agentWritable": false
+    },
+    {
       "key": "preferredAgentInterfaceOverrides",
       "title": "Default view per agent",
       "subtitle": "Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.",
@@ -11586,6 +12325,18 @@
       "sectionTitle": "Defaults",
       "type": "ui",
       "agentWritable": false
+    },
+    {
+      "key": "nativeNeverStopApprovals",
+      "title": "Never stop for approvals",
+      "subtitle": "Native chats in Full permissions run every command and edit right away, with no approval cards, as Terminal-based chats do. Your Claude ask rules and Claude's own safety checks are skipped. Removing a whole home, system or project folder is still refused, and the chat goes on without it. At your own risk.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "config",
+      "sectionTitle": "Defaults",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
     },
     {
       "key": "trustProjectFoldersAutomatically",
@@ -12188,6 +12939,28 @@
         }
       ],
       "agentWritable": true
+    },
+    {
+      "key": "browserProfilesList",
+      "title": "Browser profiles",
+      "subtitle": "Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.",
+      "tab": "browserProfiles",
+      "tabTitle": "Browser Profiles",
+      "section": "profiles",
+      "sectionTitle": "Profiles",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "browserProfileDelete",
+      "title": "Delete a profile",
+      "subtitle": "Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.",
+      "tab": "browserProfiles",
+      "tabTitle": "Browser Profiles",
+      "section": "profiles",
+      "sectionTitle": "Profiles",
+      "type": "ui",
+      "agentWritable": false
     },
     {
       "key": "cloudBoxesInstabox",
@@ -12809,7 +13582,7 @@
       "section": "viewOrder",
       "sectionTitle": "Views",
       "type": "boolean",
-      "default": false,
+      "default": true,
       "agentWritable": true
     },
     {
@@ -13095,7 +13868,7 @@
     {
       "key": "notifications",
       "title": "Notifications",
-      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you.",
+      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -13346,7 +14119,7 @@
     {
       "key": "sessionTagsEnabled",
       "title": "Session Tags",
-      "subtitle": "Turn Session Tags on or off: Tag As in a session's menus and hover buttons, a tag's icon on its card, Show only sessions tagged in the sidebar's menu, the All tags filter in Quick Access and the Session Tags section of Settings > Sidebar & Sessions, here and in the phone app. Off by default; Favorites keep working, and tags you set are kept.",
+      "subtitle": "Turn Session Tags on or off: Tag As in a session's menus and hover buttons, a tag's icon on its card, Show only tagged in the sidebar's Sort & Filter menu, the All tags filter in Quick Access and the Session Tags section of Settings > Sidebar & Sessions, here and in the phone app. Off by default; Favorites keep working, and tags you set are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14201,6 +14974,17 @@
       "agentWritable": false
     },
     {
+      "key": "computerShortName",
+      "title": "Short name",
+      "subtitle": "The name this computer's Ghostex AI and Autopilot rows show; kept on the computer, so your phone and other computers show it too. Empty, it is the computer's name without \"(2)\" or the owner's name.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "currentMachine",
+      "sectionTitle": "The computer you're on",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "computerIcon",
       "title": "Icon",
       "subtitle": "The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too.",
@@ -14411,6 +15195,64 @@
       "agentWritable": false
     },
     {
+      "key": "remoteScreenEnabled",
+      "title": "Allow remote screen",
+      "subtitle": "Let your other computers and phone view and control this screen. Off by default; each new device asks first.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenCapture",
+      "title": "Screen capture permission",
+      "subtitle": "Whether this computer can share its screen, and the permission it needs.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenFileTransfer",
+      "title": "File transfers",
+      "subtitle": "Allow viewers to send and download files while connected.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenAgentAccess",
+      "title": "Allow agents to use this screen",
+      "subtitle": "Off by default. Lets agents take screenshots and click when you ask.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenApprovedDevices",
+      "title": "Always allowed devices",
+      "subtitle": "The devices you answered Always allow. Remove one and it asks again next time.",
+      "tab": "remote",
+      "tabTitle": "Remote",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "easyConnectRelay",
       "title": "Relay",
       "subtitle": "Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.",
@@ -14492,6 +15334,17 @@
       "sectionTitle": "Power User Flags",
       "type": "ui",
       "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "syncPrimaryComputer",
+      "title": "Use settings from",
+      "subtitle": "Pick one of your computers as the primary: your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them. A followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No primary by default.",
+      "tab": "sync",
+      "tabTitle": "Sync",
+      "section": "syncPrimary",
+      "sectionTitle": "Primary computer",
+      "type": "ui",
       "agentWritable": false
     },
     {
@@ -14737,7 +15590,7 @@
     {
       "key": "secretRequests",
       "title": "Private secret requests",
-      "subtitle": "When an agent needs a password, API key or token, it asks in a private card above the chat box instead of in the chat. What you type goes to a private file only that agent's commands can read, deleted after 24 hours; it never appears in the chat or reaches the model. With a 1Password account added, you can answer with an op:// reference instead.",
+      "subtitle": "When an agent needs a password, API key or token, it asks in a private card above the chat box instead of in the chat. What you type goes to a private file only that agent's commands can read; it never appears in the chat or reaches the model. The card's Keep menu sets how long the file is kept: no expiry (the default), 1 week or 1 month. With a 1Password account added, you can answer with an op:// reference instead.",
       "tab": "secrets",
       "tabTitle": "Secrets",
       "section": "requests",
@@ -14801,18 +15654,6 @@
       "sectionTitle": "Log",
       "type": "ui",
       "agentWritable": false
-    },
-    {
-      "key": "securityLogsEnabled",
-      "title": "Show the security log",
-      "subtitle": "Shows this computer's security log below: pairing phones and computers, Easy Connect changes, Collab shares, approvals and who asked for each. The log is kept and its alerts arrive whether this is on or off. Off by default.",
-      "tab": "security",
-      "tabTitle": "Security",
-      "section": "log",
-      "sectionTitle": "Log",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
     },
     {
       "key": "workspaceName",
@@ -15886,6 +16727,54 @@
       "noTerminalBinding": true
     },
     {
+      "id": "nextWaitingQuestion",
+      "title": "Next Waiting Page or Question",
+      "description": "Open the next page or form waiting in the Session Inbox, then step through its questions, then Anything else?, then Send. Works in a page's window too.",
+      "defaultKey": "ctrl+alt+n",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+n",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "previousWaitingQuestion",
+      "title": "Previous Question",
+      "description": "In a page or form you are stepping through, go back to the question before.",
+      "defaultKey": "ctrl+alt+b",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+b",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "questionAnswerUp",
+      "title": "Answer Above",
+      "description": "In a page or form you are stepping through, move to the answer above.",
+      "defaultKey": "ctrl+alt+up",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+up",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "questionAnswerDown",
+      "title": "Answer Below",
+      "description": "In a page or form you are stepping through, move to the answer below.",
+      "defaultKey": "ctrl+alt+down",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+down",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "questionPick",
+      "title": "Pick Answer or Send",
+      "description": "In a page or form you are stepping through, pick the highlighted answer (or tick it, when several can be picked); on Send, send.",
+      "defaultKey": "ctrl+alt+enter",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+enter",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "questionNote",
+      "title": "Type a Note",
+      "description": "In a page or form you are stepping through, put the keyboard in the question's note box (or Anything else?).",
+      "defaultKey": "ctrl+alt+t",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+t",
+      "noTerminalBinding": true
+    },
+    {
       "id": "copyLastChatCodeBlock",
       "title": "Copy Last Code Block",
       "description": "Copy the last code block the agent wrote in the chat session you are in.",
@@ -15983,6 +16872,13 @@
       "windowsLinuxDefaultKey": "cmd+alt+shift+v",
       "terminalDefaultKey": "ctrl+alt+v",
       "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+v"
+    },
+    {
+      "id": "toggleUsageWindow",
+      "title": "Open Usage",
+      "description": "Show Usage in the main window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to go back.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
     },
     {
       "id": "voiceCallAboutSession",
@@ -16175,6 +17071,13 @@
       "description": "Expand the side panel over the Agents Panel and hide the sidebar, or bring both back.",
       "defaultKey": "cmd+ctrl+shift+e",
       "terminalDefaultKey": "cmd+ctrl+shift+e"
+    },
+    {
+      "id": "popOutSidePanel",
+      "title": "Pop Out Side Panel",
+      "description": "Move the side panel, with all its tabs, into a window of its own, or bring it back.",
+      "defaultKey": "",
+      "terminalDefaultKey": ""
     },
     {
       "id": "renameActiveSession",

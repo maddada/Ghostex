@@ -275,11 +275,29 @@ pub fn note_reachable(state: &mut ChatState, context: &ChatContext, reachable: b
     }
     let since = &mut state.messages.unreachable_since_ms;
     match (reachable, since.is_some()) {
-        (true, true) => *since = None,
+        (true, true) => {
+            *since = None;
+            read_again_now(state, context);
+        }
         (false, false) => *since = Some(context.now_ms),
         _ => return,
     }
     state.core.request_publish();
+}
+
+/// The service answered again: a read waiting on the retry ladder goes now instead of at its step.
+///
+/// CDXC:SessionChat 2026-12-05 WHY: "Any answer starts the ladder over" reset only the count, so a
+/// retry already armed on the ladder's 15 s step still waited it out: a chat whose Ghostex was back
+/// showed its old copy, or an empty hold, for 1 to 19 seconds more (measured with a paused
+/// gxserver). Part of the user's "Saved copy first" (Q569, `extras/saved_copy.rs`), whose line
+/// promises the chat updates as soon as Ghostex answers.
+fn read_again_now(state: &mut ChatState, context: &ChatContext) {
+    for key in [TIMER_SEED_RETRY, TIMER_RESYNC_RETRY] {
+        if state.core.timers.is_armed(key) {
+            state.core.timers.arm(key, context.now_ms, 0.0);
+        }
+    }
 }
 
 /// What each lane does with a read that failed, including by timeout. `unreachable` is a failure
@@ -308,7 +326,34 @@ pub fn fail_read(
                 .timers
                 .arm(TIMER_RESYNC_RETRY, context.now_ms, delay as f64);
         }
-        ReadKind::Seed if unreachable && !state.messages.position.frame_arrived => {
+        // CDXC:SessionChat 2026-12-06 DECISION:
+        // User: ask again when the agent is still unknown. A seed that lost the race to a frame
+        // brought nothing the frame had not, except the agent, which state frames never carry and
+        // a chat opened again on a conversation it already follows gets from no snapshot. With
+        // the agent unknown the model pill read "Model" until something else re-read, minutes on a
+        // chat from another computer over a slow link, so the seed is asked again (one row, see
+        // the retry timer in `session/events.rs`) until it answers.
+        ReadKind::Seed if state.messages.position.frame_arrived => {
+            if state.session.agent.is_some() {
+                return Vec::new();
+            }
+            let delay = if unreachable {
+                let delay = unreachable_delay();
+                state.messages.unreachable_failures += 1;
+                delay
+            } else {
+                let delay = crate::session::constants::not_found_retry_delay_ms(
+                    state.messages.seed_attempt,
+                );
+                state.messages.seed_attempt += 1;
+                delay
+            };
+            state
+                .core
+                .timers
+                .arm(TIMER_SEED_RETRY, context.now_ms, delay as f64);
+        }
+        ReadKind::Seed if unreachable => {
             let delay = unreachable_delay();
             state.messages.unreachable_failures += 1;
             state
@@ -323,11 +368,6 @@ pub fn fail_read(
             schedule_resync_retry(state, context);
         }
         ReadKind::Seed => {
-            // A seed read that lost the race to a frame has nothing left to do: the transcript is
-            // already on screen.
-            if state.messages.position.frame_arrived {
-                return Vec::new();
-            }
             if inside_seed_window(state, context) {
                 schedule_seed_retry(state, context);
                 return Vec::new();

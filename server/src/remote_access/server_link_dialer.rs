@@ -1,4 +1,4 @@
-//! Server links, the dialing side (GitHub #674; the decision is CDXC:ServerLinks 2026-11-19 in
+//! Server links, the dialing side (GitHub #674; the decision is CDXC:ServerLinks 2026-12-05 in
 //! server_links.rs): this gxserver keeps an Easy Connect tunnel to each computer it linked with,
 //! asks it for its agents' grant every minute (signed with this computer's pairing device key),
 //! registers it as a connected computer, and, after `ghostex computers add` here, asks it to pair
@@ -418,6 +418,11 @@ fn poll_pairing(state: &AppState, link: &OutgoingLink) {
             end(&state.paths, link, why);
         }
         "denied" => end(&state.paths, link, "It was denied on the other computer."),
+        "unreachable" => end(
+            &state.paths,
+            link,
+            "The other computer stopped answering before the link finished. Run ghostex computers add again with a new code.",
+        ),
         _ => end(
             &state.paths,
             link,
@@ -427,6 +432,10 @@ fn poll_pairing(state: &AppState, link: &OutgoingLink) {
 }
 
 fn end(paths: &GxserverPaths, link: &OutgoingLink, why: &str) {
+    // An owner's approval held for this link's way back goes with it (server_link_back.rs).
+    if let Some(server_id) = &link.server_id {
+        super::server_link_back::forget(server_id);
+    }
     let address = link.address.clone();
     links::update(paths, |file| {
         if let Some(saved) = file.outgoing.iter_mut().find(|l| l.address == address) {
@@ -757,9 +766,11 @@ pub fn forget_link(paths: &GxserverPaths, link: &OutgoingLink, tell: bool) -> bo
     told
 }
 
-/// A link that ends (or starts again) waits on no timer of the one before it.
+/// A link that ends (or starts again) waits on no timer of the one before it, and an owner's
+/// approval held for its way back goes with it (review of #1258, finding 1).
 fn forget_retry_timers(server_id: Option<&str>) {
     if let Some(server_id) = server_id {
+        super::server_link_back::forget(server_id);
         connect_back_tries()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -774,7 +785,13 @@ fn forget_retry_timers(server_id: Option<&str>) {
 /// After `ghostex computers add` here linked this computer to that one: once, ask it to pair back
 /// with a code only its device key can spend; its pairing then waits for this computer's owner.
 fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
-    if !link.connect_back || link.reverse.as_ref().is_some_and(|r| r.error.is_none()) {
+    // Asked and waiting, or denied or refused here (settled): not asked again.
+    if !link.connect_back
+        || link
+            .reverse
+            .as_ref()
+            .is_some_and(|r| r.error.is_none() || r.settled())
+    {
         return;
     }
     // Already linked back (a pin for it here): nothing to ask.
@@ -782,6 +799,31 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
         .pin_for_server(server_id)
         .is_some()
     {
+        return;
+    }
+    // No owner here yet: its card could only be refused (CDXC:ServerLinks 2026-12-03 at
+    // `no_owner_refusal`), so it isn't asked, and is asked once this computer has an owner.
+    if !state.security.has_owner_device() {
+        let why = links::no_owner_refusal(&this_name(), &link.name);
+        let noted = link
+            .reverse
+            .as_ref()
+            .is_some_and(|r| r.waits_for_owner && r.error.as_deref() == Some(why.as_str()));
+        if !noted {
+            let address = link.address.clone();
+            links::update(&state.paths, |file| {
+                if let Some(saved) = file.outgoing.iter_mut().find(|l| l.address == address) {
+                    saved.reverse = Some(ReverseAsk {
+                        words: Vec::new(),
+                        asked_at_ms: crate::security::now_ms(),
+                        error: Some(why),
+                        waits_for_owner: true,
+                        denied: false,
+                        refused: false,
+                    });
+                }
+            });
+        }
         return;
     }
     // Retried after a wait, and not after repeated failures (review of #674, finding 6).
@@ -843,11 +885,17 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
                 .unwrap_or_default(),
             asked_at_ms: crate::security::now_ms(),
             error: None,
+            waits_for_owner: false,
+            denied: false,
+            refused: false,
         },
         Err(error) => ReverseAsk {
             words: Vec::new(),
             asked_at_ms: crate::security::now_ms(),
             error: Some(error),
+            waits_for_owner: false,
+            denied: false,
+            refused: false,
         },
     };
     let address = link.address.clone();
@@ -931,8 +979,20 @@ pub(crate) fn answer_local(
                 secret,
                 name: code.name,
             };
-            start_link_pairing(paths, &state.metadata.server_id, code, true, None, None)
-                .map_err(|error| (400, format!("{error:#}")))
+            let mut started =
+                start_link_pairing(paths, &state.metadata.server_id, code, true, None, None)
+                    .map_err(|error| (400, format!("{error:#}")))?;
+            // No owner here yet: the link back can't be approved here, said up front
+            // (CDXC:ServerLinks 2026-12-03 at `no_owner_refusal`).
+            if !state.security.has_owner_device() {
+                let other = started
+                    .get("computerName")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                started["linkBackBlocked"] = json!(links::no_owner_refusal(&this_name(), &other));
+            }
+            Ok(started)
         }
         "remove" => {
             let server_id = server_id_param()?;
@@ -1040,6 +1100,13 @@ fn remove(state: &AppState, server_id: &str) -> std::result::Result<Value, (u16,
     Ok(answer)
 }
 
+/// The name the other computer's cards show for this one (its pairing ask's own name).
+fn this_name() -> String {
+    super::probe_cache::cached_remote_access_identity()
+        .map(|identity| identity.computer_name)
+        .unwrap_or_else(|_| crate::connected_computers::this_computer_name())
+}
+
 /// Every server link here, both ways, by the other computer's server id.
 fn list(state: &AppState) -> Value {
     let file = links::read(&state.paths);
@@ -1065,6 +1132,10 @@ fn list(state: &AppState) -> Value {
             "reverse": link.reverse.as_ref().map(|reverse| json!({
                 "words": reverse.words,
                 "error": reverse.error,
+                "askedAtMs": reverse.asked_at_ms,
+                "waitsForOwner": reverse.waits_for_owner,
+                "denied": reverse.denied,
+                "refused": reverse.refused,
             })),
             "agentAccess": !file.access_off.contains(&server_id),
         }));
@@ -1088,9 +1159,7 @@ fn list(state: &AppState) -> Value {
     json!({
         "serverId": state.metadata.server_id,
         // The name the other computer's cards show for this one (its pairing ask's own name).
-        "name": super::probe_cache::cached_remote_access_identity()
-            .map(|identity| identity.computer_name)
-            .unwrap_or_else(|_| crate::connected_computers::this_computer_name()),
+        "name": this_name(),
         "links": rows,
     })
 }

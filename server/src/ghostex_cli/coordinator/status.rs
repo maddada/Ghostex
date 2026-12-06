@@ -201,6 +201,63 @@ fn needs_look(view: &Value, work: Option<&Value>) -> Vec<String> {
     parts
 }
 
+/// Prints unpasted Live pages with their short ID, title, and Q tags (Q677) when any exist.
+fn print_unpasted_pages(work: &Value) {
+    let format_row = |page: &Value| -> Option<String> {
+        let id = agents::text(page, "id");
+        if id.is_empty() {
+            return None;
+        }
+        let short_id: String = id.chars().take(8).collect();
+        let title = match agents::text(page, "title") {
+            "" => "Live page",
+            title => title,
+        };
+        let tags: Vec<String> = page["tags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        let tag_label = if tags.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " ({})",
+                ghostex_gx_chat_core::transcript::open_questions::tag_range(&tags)
+            )
+        };
+        Some(format!("  {short_id}  \"{title}\"{tag_label}"))
+    };
+    let unpasted: Vec<String> = work["unpastedPages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(format_row)
+        .collect();
+    if !unpasted.is_empty() {
+        println!(
+            "Unpasted Live pages (added to Needs you automatically; paste their ```visual block or run `ghostex page retire <id>`):"
+        );
+        for line in unpasted {
+            println!("{line}");
+        }
+    }
+    let pending: Vec<String> = work["pendingPastePages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(format_row)
+        .collect();
+    if !pending.is_empty() {
+        println!("Published this turn (paste their ```visual block in your reply):");
+        for line in pending {
+            println!("{line}");
+        }
+    }
+}
+
 /// The plain `coordinator status`: the compact snapshot (about 0.7 KB).
 pub(super) fn print_compact(view: &Value, flags: &Flags) {
     for key in ["playbookNotice", "networkNotice"] {
@@ -231,21 +288,12 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
             lines => format!("{lines} lines of standing instructions (status memory)"),
         }
     );
-    // The setup (setup.rs, the playbook's First turn): a new coordinator first sends the welcome,
-    // which offers the interview; until a setup is saved, its threads use its own agent and model.
-    if !crate::coordinators::has_setup_notes(&coordinator["memory"]) {
-        let offered = coordinator["memory"].as_array().is_some_and(|notes| {
-            notes.iter().any(|note| {
-                note.get("text")
-                    .and_then(Value::as_str)
-                    .or_else(|| note.as_str())
-                    .is_some_and(|text| text.trim_start().starts_with("Setup offered:"))
-            })
-        });
-        if offered || !view["threads"].as_array().is_none_or(Vec::is_empty) {
-            println!("Setup: none saved; threads use your own agent and model (`ghostex coordinator setup show`). Run the interview, `ghostex coordinator setup page`, when the user asks.");
-        } else {
-            println!("Setup: not done. On this first turn, run `ghostex coordinator setup welcome` and send what it prints, before anything else.");
+    // A new coordinator's first reply line (settings.rs `first_reply_line`, Q404).
+    let first_reply = agents::text(view, "firstReplyLine");
+    if !first_reply.is_empty() {
+        println!("First reply: start your first reply with these lines, word for word, then do what the user asked:");
+        for line in first_reply.lines() {
+            println!("  {line}");
         }
     }
     let work = read_work(view, flags);
@@ -254,6 +302,9 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
         println!("Needs a look: nothing");
     } else {
         println!("Needs a look: {}", look.join(" · "));
+    }
+    if let Some(work) = work.as_ref() {
+        print_unpasted_pages(work);
     }
     if !view["usageRoom"].is_null() {
         usage_room::print_compact(&view["usageRoom"]);

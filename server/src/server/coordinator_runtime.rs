@@ -572,6 +572,49 @@ pub(super) fn session_sender(
     }
 }
 
+/// Names any open In progress work items attached to a dead/crashed thread so its report tells
+/// the coordinator right away that they dropped to Not being worked on (work-items review Card 9).
+async fn dropped_items_note_for_dead_thread(
+    state: &Arc<AppState>,
+    coordinator: &SessionKey,
+    thread_key: &SessionKey,
+) -> Option<String> {
+    let paths = state.paths.clone();
+    let coordinator = coordinator.clone();
+    let thread_key = thread_key.clone();
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).ok()?;
+        let items = coordinators::list_work_items(&db, &coordinator).ok()?;
+        let affected: Vec<String> = items
+            .iter()
+            .filter(|item| {
+                item.dropped_at.is_none()
+                    && item.finished_at.is_none()
+                    && matches!(item.status.as_str(), "moving" | "blocked")
+                    && item.has_thread(&thread_key.0, &thread_key.1)
+            })
+            .map(|item| {
+                format!(
+                    "{} {}",
+                    item.reference(),
+                    coordinators::short_work_title(&item.title, 60)
+                )
+            })
+            .collect();
+        if affected.is_empty() {
+            return None;
+        }
+        let first_ref = affected[0].split(' ').next().unwrap_or("W1");
+        Some(format!(
+            "Work item(s) dropped to Not being worked on: {}. Attach a replacement thread (`ghostex coordinator item edit {first_ref} --thread <new-ref>`), ask the user (`item ask`), or drop it (`item drop {first_ref}`).",
+            affected.join("; ")
+        ))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 fn closed_sender(state: &AppState, thread: &ThreadRecord) -> MessageSender {
     MessageSender {
         title: thread
@@ -658,8 +701,25 @@ fn tick(state: &AppState, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     let Ok(threads) = crate::coordinators::list_open_threads(&db) else {
         return TickOutput::default();
     };
-    refresh_thread_screen_waits(state, &repository, &threads);
+    // A thread here that a coordinator on another computer reads (coordinators/remote_relay.rs) is
+    // read the same way, so its card and wait are this computer's own reading.
+    let mut screen_keys: Vec<(String, String)> = threads
+        .iter()
+        .filter(|thread| !thread.is_resolved())
+        .map(|thread| (thread.project_id.clone(), thread.session_id.clone()))
+        .collect();
+    for key in crate::coordinators::watched_peer_threads() {
+        if !screen_keys.contains(&key) {
+            screen_keys.push(key);
+        }
+    }
+    refresh_thread_screen_waits(state, &repository, &screen_keys);
     crate::coordinators::load_audit(&state.paths);
+    // The relayed account cards list the saved logins from the registry as last read
+    // (accounts/store.rs `switchable`); a fresh gxserver reads it once before its first panels.
+    if !crate::accounts::store::loaded() {
+        let _ = crate::accounts::store::read(&db);
+    }
     super::side_chat_http::refresh_side_chats(state, &db, &repository);
     let Ok(mut memory) = memory.lock() else {
         return TickOutput::default();
@@ -1062,10 +1122,8 @@ fn supervise(
                 memory.not_working_since.remove(&key);
                 let (prompt_key, mut summary) = waiting_report_prompt(&session);
                 // A card the coordinator's chat relays is the user's to answer there
-                // (coordinators/relay.rs).
-                if coordinators::thread_needs_user_approval(&session)
-                    && coordinators::relay_card(&session).is_some()
-                {
+                // (coordinators/relay.rs), an approval or any other screen the thread waits on.
+                if coordinators::relay_card(&session).is_some() {
                     summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
                 }
                 (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(
@@ -1951,23 +2009,67 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     );
                     continue;
                 }
-                // A Live page the thread showed becomes the coordinator's own page, so the user
-                // answers it in the coordinator's Inbox (visual_pages/forward.rs,
+                // A Live page the thread showed (pasted in its reply OR published with
+                // `ghostex show` without pasting the block, Q676) becomes the coordinator's own
+                // page, so the user answers it in the coordinator's Inbox (visual_pages/forward.rs,
                 // CDXC:Coordinators 2026-11-29).
-                let (message, page_note) = match message {
-                    Some(text) if crate::visual_pages::has_page_blocks(&text) => {
-                        let forward_state = state.clone();
-                        let coordinator_ref = crate::ids::create_global_session_ref(
-                            state.metadata.server_id.as_str(),
-                            &coordinator.0,
-                            &coordinator.1,
-                        );
-                        let original = text.clone();
-                        tokio::task::spawn_blocking(move || {
-                            let forwarded = crate::visual_pages::forward_thread_pages(
+                let (message, page_note) = {
+                    let forward_state = state.clone();
+                    let coordinator_ref = crate::ids::create_global_session_ref(
+                        state.metadata.server_id.as_str(),
+                        &coordinator.0,
+                        &coordinator.1,
+                    );
+                    let thread_project = report.thread.project_id.clone();
+                    let thread_session = report.thread.session_id.clone();
+                    let original = message.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let text = original.as_deref().unwrap_or_default();
+                        let thread_key = format!("{thread_project}:{thread_session}");
+                        let extra_ids: Vec<String> =
+                            crate::storage::open_gxserver_database(&forward_state.paths)
+                                .ok()
+                                .map(|db| {
+                                    let already = crate::visual_pages::read_forwarded_thread_pages(
+                                        &db,
+                                        &thread_key,
+                                    );
+                                    crate::session_chat_open_questions::read_published_page_ids(
+                                        &db,
+                                        &thread_project,
+                                        &thread_session,
+                                    )
+                                    .into_iter()
+                                    .filter(|id| !already.contains(&id.to_ascii_lowercase()))
+                                    .filter(|id| {
+                                        crate::visual_pages::published_page_summary(
+                                            &forward_state.paths.root_dir,
+                                            id,
+                                            &thread_project,
+                                            &thread_session,
+                                        )
+                                        .is_some_and(
+                                            |summary| !summary.retired && !summary.answered,
+                                        )
+                                    })
+                                    .collect()
+                                })
+                                .unwrap_or_default();
+                        if !crate::visual_pages::has_page_blocks(text) && extra_ids.is_empty() {
+                            return (original, None);
+                        }
+                        let (forwarded, handled) =
+                            crate::visual_pages::forward_unpasted_thread_pages(
                                 &forward_state,
                                 &coordinator_ref,
-                                &original,
+                                text,
+                                &extra_ids,
+                                |id| {
+                                    crate::visual_pages::stored_page(
+                                        &forward_state.paths.root_dir,
+                                        id,
+                                    )
+                                },
                                 |id| {
                                     crate::visual_pages::stored_page(
                                         &forward_state.paths.root_dir,
@@ -1975,13 +2077,27 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     )
                                 },
                             );
-                            let note = crate::visual_pages::forwarded_note(&forwarded);
-                            (Some(forwarded.message), note)
-                        })
-                        .await
-                        .unwrap_or((Some(text), None))
-                    }
-                    message => (message, None),
+                        if !handled.is_empty() {
+                            if let Ok(db) =
+                                crate::storage::open_gxserver_database(&forward_state.paths)
+                            {
+                                crate::visual_pages::note_forwarded_thread_pages(
+                                    &db,
+                                    &thread_key,
+                                    &handled,
+                                );
+                            }
+                        }
+                        let note = crate::visual_pages::forwarded_note(&forwarded);
+                        let next_message = if forwarded.message.is_empty() {
+                            original
+                        } else {
+                            Some(forwarded.message)
+                        };
+                        (next_message, note)
+                    })
+                    .await
+                    .unwrap_or((message, None))
                 };
                 let body = report_body(
                     &if *cut_off {
@@ -2003,17 +2119,64 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     Some(note) => format!("{body}\n\n{note}"),
                     None => body,
                 };
+                let smoke_leftovers = if coordinators::is_smoke_or_test_text(&report.sender.title)
+                    || coordinators::is_smoke_or_test_text(&report.thread.task)
+                {
+                    let leftover_state = state.clone();
+                    let exclude = vec![coordinator.clone(), report.thread.key()];
+                    let since = report.thread.created_at.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let db = open_gxserver_database(&leftover_state.paths).ok()?;
+                        let repo =
+                            DomainRepository::new(&db, leftover_state.metadata.server_id.as_str());
+                        coordinators::leftover_sessions_note(&repo, &exclude, Some(&since))
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
+                let body = match smoke_leftovers {
+                    Some(note) => format!("{body}\n\n{note}"),
+                    None => body,
+                };
                 let body = match heading {
                     Some(heading) => format!("{heading}\n\n{body}"),
                     None => body,
                 };
                 (body, Some(message.unwrap_or_default()))
             }
-            ReportKind::Waiting { summary, .. } => (
-                report_body(&ThreadReport::Waiting { prompt: summary }, &thread_ref),
-                None,
-            ),
-            ReportKind::Closed => (report_body(&ThreadReport::Closed, &thread_ref), None),
+            ReportKind::Waiting { summary, .. } => {
+                let mut body = report_body(&ThreadReport::Waiting { prompt: summary }, &thread_ref);
+                if report
+                    .session
+                    .as_ref()
+                    .and_then(|s| coordinators::thread_wait_info(s, ThreadState::Waiting))
+                    .is_some_and(|info| info.kind == coordinators::ThreadWaitKind::AgentExited)
+                {
+                    if let Some(note) = dropped_items_note_for_dead_thread(
+                        &state,
+                        &coordinator,
+                        &report.thread.key(),
+                    )
+                    .await
+                    {
+                        body = format!("{body}\n\n{note}");
+                    }
+                }
+                (body, None)
+            }
+            ReportKind::Closed => {
+                let mut body = report_body(&ThreadReport::Closed, &thread_ref);
+                if let Some(note) =
+                    dropped_items_note_for_dead_thread(&state, &coordinator, &report.thread.key())
+                        .await
+                {
+                    body = format!("{body}\n\n{note}");
+                }
+                (body, None)
+            }
             ReportKind::Undelivered {
                 excerpt, evidence, ..
             } => (
@@ -2046,10 +2209,26 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 ),
                 None,
             ),
-            ReportKind::SelfHeal { report } => (
-                crate::session_self_heal::report_text(report, &thread_ref),
-                None,
-            ),
+            ReportKind::SelfHeal {
+                report: heal_report,
+            } => {
+                let mut body = crate::session_self_heal::report_text(heal_report, &thread_ref);
+                if matches!(
+                    heal_report.kind,
+                    crate::session_self_heal::HealReportKind::GaveUp { .. }
+                ) {
+                    if let Some(note) = dropped_items_note_for_dead_thread(
+                        &state,
+                        &coordinator,
+                        &report.thread.key(),
+                    )
+                    .await
+                    {
+                        body = format!("{body}\n\n{note}");
+                    }
+                }
+                (body, None)
+            }
             ReportKind::Stalled { due } => (
                 report_body(
                     &ThreadReport::Stalled {
@@ -2743,16 +2922,20 @@ pub(crate) fn republish_session_chat(state: &AppState, project_id: &str, session
 fn refresh_thread_screen_waits(
     state: &AppState,
     repository: &DomainRepository<'_>,
-    threads: &[ThreadRecord],
+    threads: &[(String, String)],
 ) {
     let generated_at = crate::presentation::now_iso();
     let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
+    // CDXC:Coordinators 2026-12-05 WHY: a thread a coordinator on another computer watches
+    // (remote_relay.rs) usually has nobody looking at it here, and only a look fills the screen
+    // reading its card is built from, so this pass reads its screen itself (the detector's own
+    // cache keeps that to one read every few seconds, and only while that computer asks).
+    let watched = coordinators::watched_peer_threads();
     let waits = threads
         .iter()
-        .filter(|thread| !thread.is_resolved())
-        .filter(|thread| {
+        .filter(|(project_id, session_id)| {
             let Some(session) = repository
-                .get_session(&thread.project_id, &thread.session_id)
+                .get_session(project_id, session_id)
                 .ok()
                 .flatten()
                 .filter(|session| effective_lifecycle_state(session) == "running")
@@ -2767,32 +2950,26 @@ fn refresh_thread_screen_waits(
             ) && crate::presentation::presentation_activity(&session, &generated_at)
                 == "working")
                 || agent.as_deref() == Some("antigravity")
+                || watched.contains(&(project_id.clone(), session_id.clone()))
             {
-                detector.detect_blocking(
-                    &thread.project_id,
-                    &thread.session_id,
-                    agent.as_deref(),
-                    false,
-                );
+                detector.detect_blocking(project_id, session_id, agent.as_deref(), false);
             }
             true
         })
-        .filter_map(|thread| {
+        .filter_map(|(project_id, session_id)| {
             let screen = crate::session_chat_options::cached_session_chat_screen_state(
-                state,
-                &thread.project_id,
-                &thread.session_id,
+                state, project_id, session_id,
             );
             coordinators::ThreadScreenWait::from_screen(
                 screen.notice.as_ref(),
                 screen.prompt.as_ref(),
                 &crate::ids::create_global_session_ref(
                     state.metadata.server_id.as_str(),
-                    &thread.project_id,
-                    &thread.session_id,
+                    project_id,
+                    session_id,
                 ),
             )
-            .map(|wait| (thread.key(), wait))
+            .map(|wait| ((project_id.clone(), session_id.clone()), wait))
         })
         .collect();
     coordinators::replace_thread_screen_waits(waits);

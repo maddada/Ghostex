@@ -44,7 +44,8 @@ impl PushSounds {
             AlertKind::Approval
             | AlertKind::Question
             | AlertKind::NeedsInput
-            | AlertKind::Security => &self.needs_you,
+            | AlertKind::Security
+            | AlertKind::ApprovalWaiting => &self.needs_you,
             AlertKind::Finished
             | AlertKind::Failed
             | AlertKind::Stuck

@@ -2,6 +2,7 @@
 // The desktop's executor files are compiled here for the paths a page takes; their remote-machine, board and pane paths stay unused.
 #![allow(dead_code, unused_imports)]
 mod client_document;
+pub(crate) mod client_presence;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
@@ -22,6 +23,8 @@ mod gx_store_lifted {
 pub(crate) mod git;
 pub(crate) mod host;
 mod hud;
+/// The current Language's file and its download (the desktop's file, CDXC:Languages 2026-12-03).
+pub(crate) mod language_files;
 pub(crate) mod machine_short_names;
 pub(crate) mod panel_refs;
 mod primary_launcher;

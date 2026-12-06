@@ -242,6 +242,30 @@ pub struct BoardRow {
     /// it: the same mark, title line, answers and Open, wrapping instead of cut to one line.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub dock: Value,
+    /// Q635 Option A: plain subtitle line saying where a finished item landed (`"In your app after
+    /// the next rebuild"`, `"In your app · PR #1250"`, etc.).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub landed_label: String,
+    /// True when finished on `main` and still waiting on a rebuild.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_rebuild: bool,
+    /// Q636 Option A: earlier matching item hint (`"14 Nov (W24)"`), "" for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub asked_before: String,
+    /// Q636 Option A: linked user requests (`{done, total, rows: [{id, text, at, done}]}`), `null`
+    /// when empty. Shown inside the expanded card.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub requests: Value,
+    /// Q638 Option A: direct child items (`{done, total, rows: [{ref, title, status, statusLabel}]}`),
+    /// `null` when none. Shown indented inside the expanded parent card.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub children: Value,
+    /// Q634 Option A: question tag (`Q379`) whose wait crossed 24h and escalated into Pings.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub escalated_ask: String,
+    /// Q637 Option A: true when a Live page was auto-surfaced into Pings without a pasted card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpasted_page: bool,
 }
 
 /// One answer on a card that asks the user something.
@@ -318,6 +342,17 @@ pub struct CoordinatorBoard {
     /// the renderers offer it; a gxserver from before Topics sends none and gets no Topic line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub topic_editable: bool,
+    /// Q637 Option A: count of finished items since the user last marked them seen (top summary
+    /// bar; omitted when 0).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub unseen_finished_count: usize,
+    /// Command sent by the top bar's Mark seen button (`coordinatorBoardChange`, op `markSeen`).
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub mark_seen_command: Value,
+}
+
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -486,10 +521,21 @@ fn board_row(row: &Value, now_ms: i64, picked: Option<&str>) -> BoardRow {
     }
     let mut has_pr = false;
     for link in row["links"].as_array().into_iter().flatten() {
-        let kind = text(link, "kind");
-        let tone = link_tone(link);
+        let raw_kind = text(link, "kind");
+        let url_str = text(link, "url");
+        let is_live_page = raw_kind == "page"
+            || url_str.contains("/visual/")
+            || url_str.contains("/visual-pages/")
+            || url_str.contains("/api/visualPage");
+        let kind = if is_live_page { "livePage" } else { raw_kind };
+        let tone = if is_live_page { "" } else { link_tone(link) };
+        let label = if is_live_page {
+            "Live page"
+        } else {
+            text(link, "label")
+        };
         has_pr |= kind == "pr";
-        let mut chip = tag(kind, text(link, "label"), tone);
+        let mut chip = tag(kind, label, tone);
         if let Some(url) = link.get("url").and_then(Value::as_str) {
             chip.command = open(url);
             chip.title = url.to_string();
@@ -730,6 +776,21 @@ fn board_row(row: &Value, now_ms: i64, picked: Option<&str>) -> BoardRow {
         },
         menu: Vec::new(),
         actions: Value::Null,
+        landed_label: text(row, "landedLabel").to_string(),
+        awaiting_rebuild: row["awaitingRebuild"] == true,
+        asked_before: text(row, "askedBefore").to_string(),
+        requests: row
+            .get("requests")
+            .filter(|v| v.is_object())
+            .cloned()
+            .unwrap_or(Value::Null),
+        children: row
+            .get("children")
+            .filter(|v| v.is_object())
+            .cloned()
+            .unwrap_or(Value::Null),
+        escalated_ask: text(row, "escalatedAsk").to_string(),
+        unpasted_page: false,
     }
 }
 
@@ -843,7 +904,10 @@ pub fn change(
         ("move", "removed") => "drop",
         (op, _) => op,
     };
-    if !matches!(op, "drop" | "restore" | "done" | "move" | "tag") {
+    if !matches!(
+        op,
+        "drop" | "restore" | "done" | "move" | "tag" | "markSeen"
+    ) {
         return None;
     }
     let thread = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -942,7 +1006,14 @@ fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
         crate::questions::open_questions::all_unanswered_at(state, now_ms)
             .into_iter()
             .map(|asker| {
-                let tags = match asker.tags.as_slice() {
+                let unpasted = matches!(
+                    asker.kind,
+                    crate::transcript::open_questions::AskerKind::Page
+                ) && crate::questions::resource_index::is_unpasted_published(
+                    &state.session.resource_index,
+                    &asker.id,
+                );
+                let mut tags = match asker.tags.as_slice() {
                     [] => Vec::new(),
                     [only] => vec![tag("question", only.clone(), "question")],
                     [first, .., last] => {
@@ -953,6 +1024,9 @@ fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
                         )]
                     }
                 };
+                if unpasted {
+                    tags.push(tag("livePage", "Live page", ""));
+                }
                 let questions = asker.tags.len().max(1);
                 let title = crate::questions::form_links::plain_words(&asker.title);
                 // Copy reference and Reference in chat name a page itself, or a form's questions
@@ -979,7 +1053,13 @@ fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
                         } else {
                             title
                         },
-                        detail: if questions == 1 {
+                        detail: if unpasted {
+                            if questions == 1 {
+                                "Live page · 1 question · added automatically because the card was not pasted in chat".to_string()
+                            } else {
+                                format!("Live page · {questions} questions · added automatically because the card was not pasted in chat")
+                            }
+                        } else if questions == 1 {
                             "1 question waiting".to_string()
                         } else {
                             format!("{questions} questions waiting")
@@ -1033,6 +1113,13 @@ fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
                         set_tag: Value::Null,
                         menu: Vec::new(),
                         actions: Value::Null,
+                        landed_label: String::new(),
+                        awaiting_rebuild: false,
+                        asked_before: String::new(),
+                        requests: Value::Null,
+                        children: Value::Null,
+                        escalated_ask: String::new(),
+                        unpasted_page: unpasted,
                     },
                 )
             })
@@ -1201,7 +1288,10 @@ pub fn coordinator_board_with(
         // What the Inbox folded into another row as one of its sources (a page posted twice, an
         // ask a page also asks: `work_cards::group_duplicate_rows`) is neither a row nor a count
         // here, so the header, the pills and the Inbox say the same number.
-        let merged = dock_rows.as_deref().map(merged_dock_keys).unwrap_or_default();
+        let merged = dock_rows
+            .as_deref()
+            .map(merged_dock_keys)
+            .unwrap_or_default();
         let before = rows.len();
         rows.retain(|row| !merged.contains(&row.key));
         total = total.saturating_sub(before - rows.len());
@@ -1225,18 +1315,29 @@ pub fn coordinator_board_with(
                     question.dock = dock_row_of(question, &Value::Null, dock_rows);
                 }
             }
+            // A page that asks nothing is a status: it waits under the Inbox's Statuses
+            // (`inbox_statuses`, the user's Q645 to Q648), never among the pings.
+            //
+            // CDXC:Coordinators 2026-12-06 DECISION:
+            // User, of a thread's report pages listed pink under Pings in the Work panel: "the
+            // pages are just giving basic status but they're so long and not appearing in
+            // statuses appearing in pings". A page with no question is left out of the Work
+            // panel's Pings group (it kept a card there that only went uncounted); the Inbox's
+            // Statuses section is where it waits. Supersedes the "keeps its card" rule of Q648.
+            let statuses: std::collections::BTreeSet<String> =
+                crate::questions::open_questions::all_unanswered_at(state, now_ms)
+                    .into_iter()
+                    .filter(|asker| asker.seen_only)
+                    .map(|asker| asker.id.to_ascii_lowercase())
+                    .collect();
+            questions.retain(|question| {
+                !question
+                    .key
+                    .strip_prefix("question:")
+                    .is_some_and(|id| statuses.contains(&id.to_ascii_lowercase()))
+            });
             asked = questions.len();
-            // A page that waits only to be looked at and was opened keeps its card but leaves the
-            // count (`questions::later::seen_on_open`).
-            total += questions
-                .iter()
-                .filter(|question| {
-                    !question
-                        .key
-                        .strip_prefix("question:")
-                        .is_some_and(|id| crate::questions::later::page_opened(state, id))
-                })
-                .count();
+            total += questions.len();
             rows.splice(0..0, questions);
         }
         for row in &mut rows {
@@ -1252,8 +1353,6 @@ pub fn coordinator_board_with(
         // User: "lets not show the empty statuses in the list (to make it less crowded and not have
         // bunch of Blocked 0 Moving 0 etc." A group with nothing in it is left out of every view and
         // comes back when something lands in it.
-        // A Needs you group holding only opened pages counts none of them but still shows its
-        // cards (`questions::later::seen_on_open`); its header then has no number.
         if total == 0 && rows.is_empty() {
             continue;
         }
@@ -1355,7 +1454,22 @@ pub fn coordinator_board_with(
         .iter()
         .filter(|group| !matches!(group.id.as_str(), "ideas" | "removed"))
         .all(|group| group.count == 0 && group.column_rows.is_empty());
+    let unseen_finished_count = if work_mode {
+        board
+            .get("unseenFinishedCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize
+    } else {
+        0
+    };
+    let mark_seen_command = if unseen_finished_count > 0 {
+        json!({ "type": "coordinatorBoardChange", "op": "markSeen" })
+    } else {
+        Value::Null
+    };
     Some(CoordinatorBoard {
+        unseen_finished_count,
+        mark_seen_command,
         topic: if work_mode {
             crate::extras::work_source::topic(state)
         } else {

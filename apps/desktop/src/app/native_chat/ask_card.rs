@@ -144,7 +144,7 @@ fn ask_head_led(
         .children(trailing)
 }
 
-/// The head of an answered card that folds to one line: `ask_head` in the 44px row, led by the
+/// The head of an answered card that folds to one line: `ask_head` in the one-line row, led by the
 /// question-bubble tile in the shared title type (`SINGLE_LINE_CARD`, cards.rs).
 pub(super) fn single_line_ask_head(
     title: String,
@@ -357,11 +357,12 @@ pub(super) struct AskOption {
     /// The keycap at the row's end: a shortcut digit or the option's letter.
     pub key: Option<String>,
     pub recommended: bool,
-    /// "Other / none of these": its label stays muted until it is picked.
-    pub other: bool,
     pub enabled: bool,
     /// The question was answered and sent: a pick reads green, like the answers card.
     pub answered: bool,
+    /// The answer the question keys have in focus (question_steps.rs): a stronger edge, an outline
+    /// that moves, never a fill.
+    pub stepped: bool,
     pub action: Value,
 }
 
@@ -438,16 +439,20 @@ impl NativeChatView {
     ) -> AnyElement {
         let shape = &*SINGLE_LINE_CARD;
         let shell = shape.shell(div(), p);
-        self.ask_card_in(
-            shell,
-            shape.padding_x,
-            head,
-            body,
-            Vec::new(),
-            motion,
-            None,
-            p,
-        )
+        let s = p.scale;
+        // Opened, the body sits indented under the head with the hairline on its left
+        // (`SingleLineCard::open_body`), so it carries its own padding.
+        let body = body.map(|body| {
+            shape
+                .open_body(div().min_w_0(), p)
+                .pl(px(12.0 * s))
+                .pr(px(shape.padding_x * s))
+                .pt(px(4.0 * s))
+                .pb(px(8.0 * s))
+                .child(body)
+                .into_any_element()
+        });
+        self.ask_card_in(shell, 0.0, head, body, Vec::new(), motion, None, p)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -541,8 +546,8 @@ impl NativeChatView {
             multiple,
             key,
             recommended,
-            other,
             enabled,
+            stepped,
             action,
             ..
         } = option;
@@ -595,7 +600,9 @@ impl NativeChatView {
             .py(px(10.0 * s))
             .rounded(px(10.0 * s))
             .border_1()
-            .border_color(if picked {
+            .border_color(if stepped {
+                p.foreground.opacity(0.7)
+            } else if picked {
                 hue.opacity(edge)
             } else {
                 p.control_border
@@ -637,11 +644,7 @@ impl NativeChatView {
                                 div()
                                     .min_w_0()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if other && !picked {
-                                        p.card_muted
-                                    } else {
-                                        p.foreground
-                                    })
+                                    .text_color(p.foreground)
                                     .child(label.clone()),
                             )
                             .when(recommended, |line| line.child(recommended_mark(s, p))),

@@ -68,6 +68,9 @@ pub(crate) enum FoldFrame {
     /// The header row of a hairline panel that holds the fold's sections (Settings > Projects'
     /// Global settings): no border of its own, a hairline under it while open.
     PanelHeader,
+    /// The first row of a `settings_section` card, which draws the hairlines between its rows
+    /// (Settings > Security's log).
+    SectionRow,
 }
 
 pub(crate) struct FoldRow {
@@ -122,6 +125,12 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
                 .border_1()
                 .border_color(hsla(p.hairline))
                 .bg(hsla(p.raised))
+                .when(pressable, |row| row.hover(move |this| this.bg(hsla(hover))))
+        }
+        FoldFrame::SectionRow => {
+            let hover = p.raised_hover;
+            base.min_h(px(ROW_MIN_HEIGHT))
+                .px(px(ROW_PADDING_X))
                 .when(pressable, |row| row.hover(move |this| this.bg(hsla(hover))))
         }
         FoldFrame::PanelHeader => {

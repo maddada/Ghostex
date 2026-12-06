@@ -655,7 +655,7 @@ impl AgentsTab {
                 .text_center()
                 .text_size(px(13.0))
                 .text_color(hsla(p.muted))
-                .child("No matches found.")
+                .child(ghostex_i18n::tr("No matches found."))
                 .into_any_element()
         } else {
             v_flex()

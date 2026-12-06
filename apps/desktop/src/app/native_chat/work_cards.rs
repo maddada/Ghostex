@@ -113,7 +113,7 @@ pub(super) fn answers_divider(p: &ChatAppearance) -> AnyElement {
 /// (Q4969 C), in the open header's divider colour and reaching the drawer's sides past the rows'
 /// inset. Drawn over the header, it takes no room: the headers sit as close as any two rows, and
 /// opening or closing a group never moves its header.
-fn dock_group_line(p: &ChatAppearance) -> AnyElement {
+pub(super) fn dock_group_line(p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     div()
         .absolute()
@@ -133,7 +133,7 @@ fn dock_group_line(p: &ChatAppearance) -> AnyElement {
 /// "please make the font size for snoozed and recnt same as font size for regualr needs you items
 /// ... same for the ones under them (only change the dimming of the text color please". Supersedes
 /// Q4969 C's small label and D's smaller row titles: only the colour sets them apart.
-fn dock_group_label(label: &str, p: &ChatAppearance) -> gpui::Div {
+pub(super) fn dock_group_label(label: &str, p: &ChatAppearance) -> gpui::Div {
     div()
         .text_size(px(PROSE_SIZE * p.scale))
         .font_weight(FontWeight::NORMAL)
@@ -159,7 +159,8 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
     // Dismiss, or on a row that asks no question gx-chat-core's `dismissLabel`: Seen on a page
     // that only waits to be seen, Not needed on a to-do. None sends the agent anything now; Seen
     // and Not needed show an Undo toast. This menu (and the phone's swipe) is the only place they
-    // live: the row has no button of its own for them (gx-chat-core work_cards.rs, Q4917).
+    // live: the row has no button of its own for them (gx-chat-core work_cards.rs, Q4917). A
+    // status row is the exception: its Seen is its own check (inbox_statuses.rs, Q706).
     if row["dismiss"].is_object() {
         let label = row["dismissLabel"].as_str().unwrap_or("Dismiss");
         let icon = if super::work_actions::is_clear_label(label) {
@@ -291,6 +292,10 @@ fn row_markdown(row: &Value, forms: &Value) -> String {
             }
             join(parts)
         }
+        // A to-do style status: its title and Markdown details.
+        "status" if row["note"] == true => {
+            join(vec![format!("## {title}"), text(row, "body").to_string()])
+        }
         _ => String::new(),
     }
 }
@@ -340,14 +345,12 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
             ("titlebar/shield-check.svg", gpui::rgb(0x2fa865).into())
         };
     }
-    if kind == "pageBundle" {
-        return (
-            "titlebar/stack.svg",
-            gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into(),
-        );
-    }
     if row["page"] == true && status == "needs" {
         return ("titlebar/file.svg", color);
+    }
+    // A to-do style status: the to-do's checkbox, gray as the Statuses section's marks are.
+    if row["note"] == true {
+        return (super::inbox_statuses::NOTE_ICON, p.card_muted);
     }
     // A question form that needs him: the visuals list's checklist (questions_list.rs
     // `kind_icon`), in the same pink.
@@ -385,8 +388,8 @@ const DOCK_WINDOW_SHARE: f32 = 0.4;
 /// A dock row's metrics (unscaled): the rows' inset in the dock, a row's side padding, the gap
 /// between its parts, and the glyph with its gap that leads every line.
 const DOCK_LIST_PAD: f32 = 4.0;
-const DOCK_ROW_PAD_X: f32 = 8.0;
-const DOCK_GAP: f32 = 10.0;
+pub(super) const DOCK_ROW_PAD_X: f32 = 8.0;
+pub(super) const DOCK_GAP: f32 = 10.0;
 const DOCK_LEAD: f32 = 23.0;
 /// A dock row's age slot is at least the ⋯ that takes its place under the pointer (`row_age_menu`).
 const AGE_SLOT_MIN: f32 = 26.0;
@@ -553,6 +556,12 @@ const PAGE_COUNTS_EVERY: std::time::Duration = std::time::Duration::from_secs(5)
 
 /// The dock's rows' fold, as the chat's disclosure motion knows it.
 const DOCK_MOTION_KEY: &str = "work-dock:rows";
+/// The folds inside the dock, as the chat's disclosure motion knows them (`dock_fold`): the rows
+/// past the first `limit`, Snoozed and Recent. A row's own folds add its key to a prefix:
+/// `work-dock:bundle:`, `work-dock:dupes:`, `work-dock:command:` and `work-dock:output:`.
+const DOCK_ALL_MOTION: &str = "work-dock:all";
+const DOCK_SNOOZED_MOTION: &str = "work-dock:snoozed";
+const DOCK_RECENT_MOTION: &str = "work-dock:recent";
 
 /// The fold key that shows every dock row in place instead of the first `limit`.
 const DOCK_ALL_ROWS: &str = "dock-rows:all";
@@ -673,12 +682,28 @@ impl NativeChatView {
             .collect()
     }
 
-    /// The cards of a summary-mode turn (`turnId`), drawn under the turn, outside its folds.
-    pub(super) fn work_cards_of_turn(&self, turn_id: &str) -> Vec<&Value> {
-        self.work_cards()
-            .iter()
-            .filter(|card| card["turnId"].as_str() == Some(turn_id))
-            .collect()
+    /// A fold inside the dock drawn `open`: the frame to clip its body to while it moves, and how
+    /// far its chevron has turned (0 shut to 1 open). Every fold in the dock eases its height and
+    /// fades its rows as the dock's own fold does (disclosure_motion.rs: its 200ms timing, its
+    /// curve and the reduced motion setting); the composer asks for the next frame only while one
+    /// moves (composer.rs).
+    ///
+    /// CDXC:Coordinators 2026-12-04 DECISION:
+    /// User, of the Needs you dock (its header, Snoozed and Recent): "pls animate
+    /// expanding/collapsing things here". Every fold in the dock opens and shuts with the motion
+    /// instead of snapping: Snoozed, Recent, "Show N more", a row's
+    /// "N sources", an approval's "Show N more lines" and a to-do's command output.
+    pub(super) fn dock_fold(
+        &self,
+        key: &str,
+        open: bool,
+        cx: &gpui::App,
+    ) -> (Option<super::disclosure_motion::FoldFrame>, f32) {
+        let motion = self.disclosure_frame(key, open, cx);
+        let turn = motion.map_or(if open { 1.0 } else { 0.0 }, |frame| {
+            frame.log.clamp(0.0, 1.0)
+        });
+        (motion, turn)
     }
 
     /// The dock directly on the chat box (gx-chat-core work_cards.rs `dock`, which holds the user's
@@ -743,7 +768,18 @@ impl NativeChatView {
             merged.extend(dock["done"].as_array().cloned().unwrap_or_default());
             merged
         };
-        let has_dock_content = !rows.is_empty() || !snoozed.is_empty() || !recent.is_empty();
+        // The Live pages the user is waiting for (gx-chat-core `being_built`), `null` for none or
+        // from a core before it.
+        let being_built = dock["beingBuilt"].clone();
+        // The pages that ask nothing, in their own section under the asks (inbox_statuses.rs),
+        // `null` for none or from a core before it.
+        let statuses = dock["statuses"].clone();
+        let has_dock_content = !rows.is_empty()
+            || statuses.is_object()
+            || !snoozed.is_empty()
+            || !recent.is_empty()
+            || being_built.is_object()
+            || dock["catchUp"].is_object();
         if !has_dock_content && !board.is_object() {
             return None;
         }
@@ -826,13 +862,28 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .p(px(4.0 * s));
-            for (idx, row) in rows
-                .iter()
-                .take(if all { rows.len() } else { limit })
-                .enumerate()
-            {
+            for (idx, row) in rows.iter().take(limit).enumerate() {
                 let focused = self.board.inbox_focus == Some(idx);
                 list = list.child(self.dock_row_at(row, focused, p, cx));
+            }
+            // The rows past the first `limit` open and shut under "Show N more" (`dock_fold`).
+            let (all_motion, _) = if hidden > 0 {
+                self.dock_fold(DOCK_ALL_MOTION, all, cx)
+            } else {
+                (None, 0.0)
+            };
+            if hidden > 0 && (all || all_motion.is_some()) {
+                let mut more = div().w_full().min_w_0().flex().flex_col();
+                for (idx, row) in rows.iter().enumerate().skip(limit) {
+                    let focused = self.board.inbox_focus == Some(idx);
+                    more = more.child(self.dock_row_at(row, focused, p, cx));
+                }
+                list = list.child(self.disclosure_body_motion(
+                    DOCK_ALL_MOTION,
+                    all_motion,
+                    0.0,
+                    more.into_any_element(),
+                ));
             }
             // Clear Inbox lives in the header's ⋯ menu (`work_dock_header_menu`), and its Undo, like
             // a row's Seen or Not needed, is a toast (`sync_inbox_undo_toast`).
@@ -888,18 +939,23 @@ impl NativeChatView {
             // the gap between other items". The line takes no room (drawn over the header's top
             // edge, `dock_group_line`), and a header is as tall as a row, so the headers and rows
             // sit as close as the pings do and opening a group still never moves a header.
-            let shown_above = rows.len().min(if all { rows.len() } else { limit }) > 0;
-            let snoozed_open = self.expanded.contains(DOCK_SNOOZED_ROWS);
-            let recent_open = self.expanded.contains(DOCK_RECENT_ROWS)
-                || self.expanded.contains(DOCK_LEGACY_DONE_ROWS)
-                || self.expanded.contains(DOCK_LEGACY_ANSWERED_ROWS);
+            // A group's line stays while its fold is still closing (`dock_fold`).
+            let rows_above = rows.len().min(if all { rows.len() } else { limit }) > 0;
+            // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
+            if statuses.is_object() {
+                list = list.children(self.work_dock_statuses(&statuses, rows_above, p, cx));
+            }
+            let rows_above = rows_above || statuses.is_object();
+            if being_built.is_object() {
+                list = list.child(self.work_dock_being_built(&being_built, rows_above, p, cx));
+            }
+            let shown_above = rows_above || being_built.is_object();
             if !snoozed.is_empty() {
-                let line = shown_above && snoozed_open;
-                list = list.children(self.work_dock_snoozed(&snoozed, line, p, cx));
+                list = list.children(self.work_dock_snoozed(&snoozed, shown_above, p, cx));
             }
             if !recent.is_empty() {
-                let line = recent_open && (shown_above || !snoozed.is_empty());
-                list = list.children(self.work_dock_recent(&recent, line, p, cx));
+                let above = shown_above || !snoozed.is_empty();
+                list = list.children(self.work_dock_recent(&recent, above, p, cx));
             }
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,
@@ -908,6 +964,13 @@ impl NativeChatView {
                 list.into_any_element(),
             ));
         }
+        // Its Being built list, open over the chat above the card (being_built.rs).
+        if open && being_built.is_object() {
+            surface = surface.children(self.being_built_panel(&being_built, window_height, p, cx));
+        }
+        // Catch up's card or its ask strip, over the chat above the card, open or folded
+        // (inbox_catch_up.rs).
+        surface = surface.children(self.inbox_catch_up_overlay(window_height, p, cx));
         // Its top edge, which the work items list opens above (chat_pills.rs `toggle_pill_menu`),
         // so the list never covers the button that opened it.
         let top = self.board.dock_top.clone();
@@ -942,16 +1005,19 @@ impl NativeChatView {
 
     /// The dock's Snoozed row under the others (Q4686 A): "Snoozed" and its count badge with a
     /// moon icon and chevron, folded until clicked; open, snoozed asks, forms, pages and to-dos
-    /// follow with dimmer titles. `line_above` draws the group's hairline along its top edge.
+    /// follow with dimmer titles. With rows `above` it, the group's hairline runs along its top
+    /// edge while the group is open or moving.
     fn work_dock_snoozed(
         &self,
         snoozed: &[Value],
-        line_above: bool,
+        above: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let s = p.scale;
         let open = self.expanded.contains(DOCK_SNOOZED_ROWS);
+        let (motion, turn) = self.dock_fold(DOCK_SNOOZED_MOTION, open, cx);
+        let line_above = above && (open || motion.is_some());
         let line = div()
             .id("work-dock-snoozed")
             .role(gpui::Role::Button)
@@ -995,16 +1061,10 @@ impl NativeChatView {
                     )),
             )
             .child(
-                svg()
-                    .path("titlebar/chevron-down.svg")
+                super::disclosure_motion::turned_chevron(turn, false)
                     .flex_shrink_0()
                     .size(px(12.0 * s))
-                    .text_color(p.card_muted)
-                    .when(open, |icon| {
-                        icon.with_transformation(gpui::Transformation::rotate(gpui::radians(
-                            std::f32::consts::PI,
-                        )))
-                    }),
+                    .text_color(p.card_muted),
             )
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1014,8 +1074,17 @@ impl NativeChatView {
                 cx.notify();
             }));
         let mut out = vec![line.into_any_element()];
-        if open {
-            out.extend(snoozed.iter().map(|row| self.dock_group_row(row, p, cx)));
+        if open || motion.is_some() {
+            let mut body = div().w_full().min_w_0().flex().flex_col();
+            for row in snoozed {
+                body = body.child(self.dock_group_row(row, p, cx));
+            }
+            out.push(self.disclosure_body_motion(
+                DOCK_SNOOZED_MOTION,
+                motion,
+                0.0,
+                body.into_any_element(),
+            ));
         }
         out
     }
@@ -1023,11 +1092,12 @@ impl NativeChatView {
     /// The collapsible Recent drawer below Snoozed: combines recently handled asks/approvals/to-dos
     /// and work finished in the latest turn, newest first, with the Done check icon, "Recent",
     /// count badge and chevron. Collapsed by default; migrates legacy Done/Handled open state on
-    /// read and toggle. `line_above` draws the group's hairline along its top edge.
+    /// read and toggle. With rows `above` it, the group's hairline runs along its top edge while
+    /// the group is open or moving.
     fn work_dock_recent(
         &self,
         recent: &[Value],
-        line_above: bool,
+        above: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -1035,9 +1105,9 @@ impl NativeChatView {
         let open = self.expanded.contains(DOCK_RECENT_ROWS)
             || self.expanded.contains(DOCK_LEGACY_DONE_ROWS)
             || self.expanded.contains(DOCK_LEGACY_ANSWERED_ROWS);
+        let (motion, turn) = self.dock_fold(DOCK_RECENT_MOTION, open, cx);
+        let line_above = above && (open || motion.is_some());
         let (done_icon, done_color) = status_look("finished", p);
-        let green: gpui::Hsla = gpui::rgb(0x2fa865).into();
-        let red: gpui::Hsla = gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into();
         let line = div()
             .id("work-dock-recent")
             .role(gpui::Role::Button)
@@ -1081,16 +1151,10 @@ impl NativeChatView {
                     )),
             )
             .child(
-                svg()
-                    .path("titlebar/chevron-down.svg")
+                super::disclosure_motion::turned_chevron(turn, false)
                     .flex_shrink_0()
                     .size(px(12.0 * s))
-                    .text_color(p.card_muted)
-                    .when(open, |icon| {
-                        icon.with_transformation(gpui::Transformation::rotate(gpui::radians(
-                            std::f32::consts::PI,
-                        )))
-                    }),
+                    .text_color(p.card_muted),
             )
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1103,24 +1167,28 @@ impl NativeChatView {
                 cx.notify();
             }));
         let mut out = vec![line.into_any_element()];
-        if open {
-            for (idx, row) in recent.iter().enumerate() {
+        if open || motion.is_some() {
+            let mut body = div().w_full().min_w_0().flex().flex_col();
+            // The newest rows, then "See all answers" into the history window (recent_panel.rs;
+            // the count is the core's, gx-chat-core extras/recent_answers.rs).
+            let shown = self.snapshot["workDock"]["recentShown"]
+                .as_u64()
+                .map_or(recent.len(), |shown| shown as usize);
+            for (idx, row) in recent.iter().take(shown).enumerate() {
                 if text(row, "kind") == "finished" {
-                    out.push(self.dock_group_row(row, p, cx));
+                    body = body.child(self.dock_group_row(row, p, cx));
                     continue;
                 }
                 let key = text(row, "key");
                 let title = text(row, "title");
                 let outcome = text(row, "outcome");
                 let age = text(row, "age");
-                let show_in_chat = row["showInChat"].clone();
-                let clickable = show_in_chat.is_object();
-                let (icon_path, icon_color) = match text(row, "status").as_str() {
-                    "approved" => ("titlebar/shield-check.svg", green),
-                    "denied" | "dropped" => ("titlebar/shield-x.svg", red),
-                    _ => ("titlebar/message-circle-check.svg", green.opacity(0.85)),
-                };
-                out.push(
+                let clicked = row.clone();
+                let clickable = row["showInChat"].is_object()
+                    || row["open"].is_object()
+                    || row["readOnly"].is_object();
+                let (icon_path, icon_color) = super::recent_panel::recent_mark(row);
+                body = body.child(
                     div()
                         .id(gpui::SharedString::from(format!("dock-recent:{key}:{idx}")))
                         .w_full()
@@ -1135,8 +1203,8 @@ impl NativeChatView {
                             el.role(gpui::Role::Button)
                                 .chat_cursor_pointer()
                                 .hover(|style| style.bg(p.foreground.opacity(0.04)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.invoke(show_in_chat.clone(), cx);
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_recent_row(&clicked, window, cx);
                                 }))
                         })
                         .child(
@@ -1154,33 +1222,68 @@ impl NativeChatView {
                                 .text_color(p.card_muted.opacity(GROUP_ROW_TITLE_ALPHA))
                                 .child(title),
                         )
-                        .when(
-                            !outcome.is_empty()
-                                && !outcome.eq_ignore_ascii_case("answered")
-                                && !outcome.eq_ignore_ascii_case("handled")
-                                && !outcome.eq_ignore_ascii_case("done"),
-                            |el| {
-                                el.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .max_w(px(180.0 * s))
-                                        .truncate()
-                                        .px(px(6.0 * s))
-                                        .py(px(1.0 * s))
-                                        .rounded(px(5.0 * s))
-                                        .bg(p.foreground.opacity(0.05))
-                                        .text_size(px(PROSE_SIZE * 0.88 * s))
-                                        .text_color(p.muted)
-                                        .child(outcome),
-                                )
-                            },
-                        )
+                        // The answer as a quiet one-line preview, no box behind it (gx-chat-core
+                        // extras/recent_answers.rs `outcome`, where the user's decision lives).
+                        .when(!outcome.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(180.0 * s))
+                                    .truncate()
+                                    .text_size(px(PROSE_SIZE * 0.93 * s))
+                                    .text_color(p.muted)
+                                    .child(outcome),
+                            )
+                        })
                         .when(!age.is_empty(), |el| {
                             el.child(div().flex_shrink_0().text_color(p.muted).child(age))
                         })
                         .into_any_element(),
                 );
             }
+            let more = recent.len().saturating_sub(shown);
+            if more > 0 {
+                body = body.child(
+                    div()
+                        .id("dock-recent-all")
+                        .role(gpui::Role::Button)
+                        .aria_label(format!("See all answers, {more} more"))
+                        .w_full()
+                        .min_w_0()
+                        .px(px(DOCK_ROW_PAD_X * s))
+                        .py(px(6.0 * s))
+                        .rounded(px(8.0 * s))
+                        .flex()
+                        .items_center()
+                        .gap(px(DOCK_GAP * s))
+                        .text_color(p.muted)
+                        .chat_cursor_pointer()
+                        .hover(|style| {
+                            style
+                                .bg(p.foreground.opacity(0.04))
+                                .text_color(p.foreground)
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_recent_history(window, cx);
+                        }))
+                        .child(
+                            svg()
+                                .path("titlebar/arrow-right.svg")
+                                .flex_shrink_0()
+                                .size(px(13.0 * s))
+                                .text_color(p.card_muted),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child("See all answers"))
+                        .child(div().flex_shrink_0().child(format!("{more} more")))
+                        .into_any_element(),
+                );
+            }
+            out.push(self.disclosure_body_motion(
+                DOCK_RECENT_MOTION,
+                motion,
+                0.0,
+                body.into_any_element(),
+            ));
         }
         out
     }
@@ -1230,6 +1333,11 @@ impl NativeChatView {
         };
         let counts: Vec<(&'static str, u64)> =
             counts.into_iter().filter(|(_, count)| *count > 0).collect();
+        // The unread statuses (gx-chat-core `inbox_statuses`): a gray number of their own beside
+        // the pings, never among them (Q648).
+        let status_count = self.snapshot["workDock"]["statusCount"]
+            .as_u64()
+            .unwrap_or(0);
         let name_of = |group: &str, count: u64| match group {
             "needs" if count == 1 => ASKS_GROUP_SINGULAR,
             "needs" => ASKS_GROUP_PLURAL,
@@ -1249,6 +1357,14 @@ impl NativeChatView {
                 0.0
             };
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
+        // Catch up (inbox_catch_up.rs): in the header whether the Inbox is open or folded.
+        let catch_up = self.snapshot["workDock"]["catchUpButton"].clone();
+        let room = room
+            - if catch_up.is_object() {
+                8.0 + 13.0 + 6.0 + dock_text_width("Catch up", bar_font, p, cx) + 8.0 + 6.0
+            } else {
+                0.0
+            };
         let inbox_label_width = 14.0 + 5.0 + dock_text_width(INBOX_NAME, bar_font, p, cx) + 10.0;
         let named_width: f32 = counts
             .iter()
@@ -1260,7 +1376,20 @@ impl NativeChatView {
                     + dock_text_width(name_of(group, *count), bar_font, p, cx)
             })
             .sum::<f32>()
-            + 6.0 * counts.len().saturating_sub(1) as f32;
+            + 6.0 * counts.len().saturating_sub(1) as f32
+            + if status_count > 0 {
+                12.0 + 13.0
+                    + 5.0
+                    + dock_text_width(&status_count.to_string(), bar_font, p, cx)
+                    + 6.0
+                    + if counts.is_empty() {
+                        4.0 + dock_text_width("statuses", bar_font, p, cx)
+                    } else {
+                        0.0
+                    }
+            } else {
+                0.0
+            };
         // CDXC:Coordinators 2026-11-26 DECISION:
         // User, of the Inbox bar above the chat box: "keep inbox on the right side of the bar and
         // on the left side we should always have some text there with the spinner or an icon like
@@ -1381,6 +1510,51 @@ impl NativeChatView {
                     .into_any_element()
             })
             .collect();
+        let mut marks = marks;
+        if status_count > 0 {
+            // Its word only when no ping sits beside it ("5 statuses"), else just the number.
+            let word = named && marks.is_empty();
+            let tip = if status_count == 1 {
+                "1 status".to_string()
+            } else {
+                format!("{status_count} statuses")
+            };
+            marks.push(
+                div()
+                    .id("work-dock-count:statuses")
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0 * s))
+                    .px(px(6.0 * s))
+                    .py(px(2.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.muted)
+                    .aria_label(tip.clone())
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    })
+                    .child(
+                        svg()
+                            .path(super::inbox_statuses::STATUS_ICON)
+                            .size(px(13.0 * s))
+                            .flex_shrink_0()
+                            .text_color(p.card_muted),
+                    )
+                    .child(
+                        div()
+                            .font_features(gpui::FontFeatures(vec![("tnum".into(), 1)].into()))
+                            .child(status_count.to_string()),
+                    )
+                    .when(word, |mark| {
+                        mark.child(if status_count == 1 {
+                            "status"
+                        } else {
+                            "statuses"
+                        })
+                    })
+                    .into_any_element(),
+            );
+        }
         let quiet = marks.is_empty();
         let inbox_badge = div()
             .id("work-dock-inbox-label")
@@ -1464,6 +1638,9 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(4.0 * s))
+                    .when(catch_up.is_object(), |right| {
+                        right.child(self.work_dock_catch_up_button(&catch_up, p, cx))
+                    })
                     .child(inbox_badge)
                     .children(marks),
             )
@@ -1640,9 +1817,6 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if text(row, "kind") == "pageBundle" {
-            return self.dock_page_bundle_row(row, focused, p, cx);
-        }
         if text(row, "kind") == "collab" {
             self.board
                 .approval_seen
@@ -1668,6 +1842,37 @@ impl NativeChatView {
                 cx,
             );
         }
+        // CDXC:Coordinators 2026-12-05 DECISION:
+        // User (Q479): the Needs you row of a thread that waits on an approval or anything else
+        // its card relays answers in the coordinator's chat instead of opening the thread: the
+        // relayed card's own buttons take "Open approval"'s place, as on the Work panel's Needs
+        // you card (coordinator_board.rs `board_dock_card`).
+        if text(row, "kind") == "threadWait" {
+            let relayed = Some(text(&row["open"], "sessionId"))
+                .filter(|session| !session.is_empty())
+                .and_then(|session| self.relayed_card_for_thread(&session));
+            if let Some(relayed) = relayed {
+                let buttons = self.board_relay_buttons(
+                    &relayed,
+                    super::coordinator_board::CHIP_SIZE,
+                    true,
+                    p,
+                    cx,
+                );
+                return self.dock_row_look(
+                    row,
+                    DockRowLook {
+                        wrap: true,
+                        focused,
+                        quiet,
+                        buttons: Some(buttons),
+                        ..DockRowLook::default()
+                    },
+                    p,
+                    cx,
+                );
+            }
+        }
         self.dock_row_look(
             row,
             DockRowLook {
@@ -1678,168 +1883,6 @@ impl NativeChatView {
             p,
             cx,
         )
-    }
-
-    /// A bundled same-turn page burst row (Q4683 A): stack icon, "N pages from last turn", Expand,
-    /// the age with its hover ⋯ (All seen), and indented sub-rows for each page when expanded.
-    fn dock_page_bundle_row(
-        &self,
-        row: &Value,
-        focused: bool,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let s = p.scale;
-        let key = text(row, "key");
-        let title = text(row, "title");
-        let age = text(row, "age");
-        let unread = row["unread"] == true;
-        let bundle_key = format!("dock-bundle:{key}");
-        let open = self.expanded.contains(&bundle_key);
-        let hover = gpui::SharedString::from(format!("dock-row-hover:{key}"));
-        let pages: Vec<Value> = row["bundlePages"].as_array().cloned().unwrap_or_default();
-        let pink: gpui::Hsla = gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into();
-        let toggle_key_btn = bundle_key.clone();
-        let toggle_key_row = bundle_key.clone();
-        let line = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(DOCK_GAP * s))
-            .child(
-                div()
-                    .h(px(PROSE_LINE_HEIGHT * s))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(
-                        svg()
-                            .path("titlebar/stack.svg")
-                            .size(px(13.0 * s))
-                            .text_color(pink),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(if unread { p.foreground } else { p.card_muted })
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0 * s))
-                    .child(
-                        div()
-                            .id(gpui::SharedString::from(format!(
-                                "dock-bundle-expand:{key}"
-                            )))
-                            .role(gpui::Role::Button)
-                            .px(px(8.0 * s))
-                            .py(px(2.0 * s))
-                            .rounded(px(6.0 * s))
-                            .border_1()
-                            .border_color(p.foreground.opacity(0.10))
-                            .bg(p.foreground.opacity(0.04))
-                            .text_size(px(PROSE_SIZE * 0.90 * s))
-                            .text_color(p.foreground)
-                            .chat_cursor_pointer()
-                            .hover(|style| style.bg(p.foreground.opacity(0.09)))
-                            .child(if open { "Collapse" } else { "Expand" })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if !this.expanded.remove(&toggle_key_btn) {
-                                    this.expanded.insert(toggle_key_btn.clone());
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            )
-            // All seen is in the ⋯ that takes the age's place on hover, as on every other row
-            // (`row_age_menu`, gx-chat-core work_cards.rs Q4917).
-            .child(self.row_age_menu(&key, &age, &hover, row, p, cx));
-        let press = Self::dock_row_press(&key, line, p)
-            .group(hover.clone())
-            .when(focused, |el| {
-                el.bg(pink.opacity(if p.light { 0.10 } else { 0.14 }))
-                    .border_l_2()
-                    .border_color(pink)
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.expanded.remove(&toggle_key_row) {
-                    this.expanded.insert(toggle_key_row.clone());
-                }
-                cx.notify();
-            }));
-        let mut wrap = div().w_full().flex().flex_col().child(press);
-        if open {
-            let mut sub = div()
-                .w_full()
-                .pl(px(22.0 * s))
-                .pr(px(4.0 * s))
-                .pb(px(4.0 * s))
-                .flex()
-                .flex_col()
-                .gap(px(2.0 * s));
-            for (idx, page) in pages.iter().enumerate() {
-                let page_key = text(page, "key");
-                let page_title = text(page, "title");
-                let page_age = text(page, "age");
-                let opened = page["opened"] == true;
-                let page_open = page["open"].clone();
-                sub = sub.child(
-                    div()
-                        .id(gpui::SharedString::from(format!(
-                            "dock-bundle-page:{page_key}:{idx}"
-                        )))
-                        .role(gpui::Role::Button)
-                        .w_full()
-                        .min_w_0()
-                        .pl(px(10.0 * s))
-                        .pr(px(DOCK_ROW_PAD_X * s))
-                        .py(px(4.0 * s))
-                        .rounded(px(6.0 * s))
-                        .border_l_2()
-                        .border_color(p.foreground.opacity(0.10))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0 * s))
-                        .chat_cursor_pointer()
-                        .hover(|style| style.bg(p.foreground.opacity(0.04)))
-                        .child(
-                            svg()
-                                .path("titlebar/file.svg")
-                                .flex_shrink_0()
-                                .size(px(12.0 * s))
-                                .text_color(pink),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(if opened { p.card_muted } else { p.foreground })
-                                .child(page_title),
-                        )
-                        .when(!page_age.is_empty(), |el| {
-                            el.child(div().flex_shrink_0().text_color(p.muted).child(page_age))
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            if page_open.is_object() {
-                                this.open_work_target(page_open.clone(), window, cx);
-                            }
-                        })),
-                );
-            }
-            wrap = wrap.child(sub);
-        }
-        wrap.into_any_element()
     }
 
     /// A dock row drawn as `look` says: in the dock (one line), or as a Work panel Needs you card
@@ -1967,9 +2010,9 @@ impl NativeChatView {
         // Reply always shows: it is the one answer that takes anything, so a row keeps it one
         // click away.
         let reply_width = reply_answer.as_ref().map_or(0.0, |_| icon_width + 6.0);
-        // Quiet "Details" button beside the answers when the question has longer details.
+        // Details icon button beside the answers when the question has longer details.
         let details_width = if has_details_button {
-            dock_button_width("Details", false, false, p, cx) + 6.0
+            icon_width + 6.0
         } else {
             0.0
         };
@@ -2050,6 +2093,12 @@ impl NativeChatView {
         };
         let dupes_key = format!("dock-dupes:{key}");
         let dupes_open = !duplicates.is_empty() && self.expanded.contains(&dupes_key);
+        let dupes_motion = format!("work-dock:dupes:{key}");
+        let (dupes_frame, dupes_turn) = if duplicates.is_empty() {
+            (None, 0.0)
+        } else {
+            self.dock_fold(&dupes_motion, dupes_open, cx)
+        };
         let sources_chip = (!duplicates.is_empty()).then(|| {
             let sources_count = row["sourcesCount"]
                 .as_u64()
@@ -2080,15 +2129,9 @@ impl NativeChatView {
                 })
                 .child(format!("{sources_count} sources"))
                 .child(
-                    svg()
-                        .path("titlebar/chevron-down.svg")
+                    super::disclosure_motion::turned_chevron(dupes_turn, false)
                         .size(px(10.0 * s))
-                        .text_color(p.muted)
-                        .when(dupes_open, |chevron| {
-                            chevron.with_transformation(gpui::Transformation::rotate(
-                                gpui::radians(std::f32::consts::PI),
-                            ))
-                        }),
+                        .text_color(p.muted),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -2212,6 +2255,17 @@ impl NativeChatView {
                     .child(svg().path(icon).size(px(13.0 * s)).text_color(color)),
             )
             .child(question);
+        // An approval Autopilot has a line on takes its buttons on that line's row, at the row's
+        // bottom (`autopilot_card_line`), instead of beside its title or under its command.
+        let autopilot_buttons = if look.click.is_none()
+            && !opens_directly
+            && !settled
+            && Self::has_autopilot_line(&row["autopilot"])
+        {
+            std::mem::take(&mut buttons)
+        } else {
+            Vec::new()
+        };
         // Wrapped, the answers and Open take the line under the title, after the mark's room.
         let mut under = None;
         if wrap && !buttons.is_empty() {
@@ -2348,75 +2402,76 @@ impl NativeChatView {
                     }),
                 )
             });
-        let dupe_subrows = (dupes_open && !duplicates.is_empty()).then(|| {
-            let mut sub = div()
-                .w_full()
-                .pl(px(22.0 * s))
-                .pr(px(4.0 * s))
-                .pb(px(4.0 * s))
-                .flex()
-                .flex_col()
-                .gap(px(2.0 * s));
-            for (idx, dupe) in duplicates.iter().enumerate() {
-                let dupe_key = text(dupe, "key");
-                let (d_icon, d_color) = row_mark(dupe, p);
-                let source_label = text(dupe, "sourceLabel");
-                let label = if source_label.is_empty() {
-                    text(dupe, "title")
-                } else {
-                    source_label
-                };
-                let d_age = text(dupe, "age");
-                let d_open = dupe["open"].clone();
-                let d_modal = dupe_key.clone();
-                sub = sub.child(
-                    div()
-                        .id(gpui::SharedString::from(format!(
-                            "dock-dupe-sub:{dupe_key}:{idx}"
-                        )))
-                        .role(gpui::Role::Button)
-                        .w_full()
-                        .min_w_0()
-                        .pl(px(10.0 * s))
-                        .pr(px(DOCK_ROW_PAD_X * s))
-                        .py(px(4.0 * s))
-                        .rounded(px(6.0 * s))
-                        .border_l_2()
-                        .border_color(p.foreground.opacity(0.10))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0 * s))
-                        .text_size(px(PROSE_SIZE * 0.92 * s))
-                        .text_color(p.card_muted)
-                        .chat_cursor_pointer()
-                        .hover(|style| {
-                            style
-                                .bg(p.foreground.opacity(0.04))
-                                .text_color(p.foreground)
-                        })
-                        .child(
-                            svg()
-                                .path(d_icon)
-                                .flex_shrink_0()
-                                .size(px(12.0 * s))
-                                .text_color(d_color),
-                        )
-                        .child(div().flex_1().min_w_0().truncate().child(label))
-                        .when(!d_age.is_empty(), |el| {
-                            el.child(div().flex_shrink_0().text_color(p.muted).child(d_age))
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            if d_open.is_object() {
-                                this.open_work_target(d_open.clone(), window, cx);
-                            } else if !d_modal.is_empty() {
-                                this.open_dock_ask_modal(&d_modal, window, cx);
-                            }
-                        })),
-                );
-            }
-            sub
-        });
+        let dupe_subrows =
+            ((dupes_open || dupes_frame.is_some()) && !duplicates.is_empty()).then(|| {
+                let mut sub = div()
+                    .w_full()
+                    .pl(px(22.0 * s))
+                    .pr(px(4.0 * s))
+                    .pb(px(4.0 * s))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0 * s));
+                for (idx, dupe) in duplicates.iter().enumerate() {
+                    let dupe_key = text(dupe, "key");
+                    let (d_icon, d_color) = row_mark(dupe, p);
+                    let source_label = text(dupe, "sourceLabel");
+                    let label = if source_label.is_empty() {
+                        text(dupe, "title")
+                    } else {
+                        source_label
+                    };
+                    let d_age = text(dupe, "age");
+                    let d_open = dupe["open"].clone();
+                    let d_modal = dupe_key.clone();
+                    sub = sub.child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "dock-dupe-sub:{dupe_key}:{idx}"
+                            )))
+                            .role(gpui::Role::Button)
+                            .w_full()
+                            .min_w_0()
+                            .pl(px(10.0 * s))
+                            .pr(px(DOCK_ROW_PAD_X * s))
+                            .py(px(4.0 * s))
+                            .rounded(px(6.0 * s))
+                            .border_l_2()
+                            .border_color(p.foreground.opacity(0.10))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0 * s))
+                            .text_size(px(PROSE_SIZE * 0.92 * s))
+                            .text_color(p.card_muted)
+                            .chat_cursor_pointer()
+                            .hover(|style| {
+                                style
+                                    .bg(p.foreground.opacity(0.04))
+                                    .text_color(p.foreground)
+                            })
+                            .child(
+                                svg()
+                                    .path(d_icon)
+                                    .flex_shrink_0()
+                                    .size(px(12.0 * s))
+                                    .text_color(d_color),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(label))
+                            .when(!d_age.is_empty(), |el| {
+                                el.child(div().flex_shrink_0().text_color(p.muted).child(d_age))
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                if d_open.is_object() {
+                                    this.open_work_target(d_open.clone(), window, cx);
+                                } else if !d_modal.is_empty() {
+                                    this.open_dock_ask_modal(&d_modal, window, cx);
+                                }
+                            })),
+                    );
+                }
+                self.disclosure_body_motion(&dupes_motion, dupes_frame, 0.0, sub.into_any_element())
+            });
         // A Work panel card opens what it points to (`BoardRow::go`); ⌥-click mentions it, as
         // every board card does. A drag of the card, or a drag that selects, opens nothing.
         if let Some(go) = look.click {
@@ -2436,7 +2491,7 @@ impl NativeChatView {
                         }
                     },
                 )))
-                .children(self.dock_row_command(&key, row, p, cx))
+                .children(self.dock_row_command(&key, row, in_dock, p, cx))
                 .children(after_command.map(|answers| {
                     answers
                         .pt_0()
@@ -2468,12 +2523,22 @@ impl NativeChatView {
                 .into_any_element();
         }
         let shown = key.clone();
+        // Autopilot's line at the bottom of the approval it is looking at (`autopilot_cards.rs`).
+        let autopilot = self
+            .autopilot_card_line(&key, &row["autopilot"], autopilot_buttons, p, cx)
+            .map(|line| {
+                div()
+                    .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
+                    .pr(px(DOCK_ROW_PAD_X * s))
+                    .pb(px(8.0 * s))
+                    .child(line)
+            });
         div()
             .w_full()
             .child(press.on_click(cx.listener(move |this, _, window, cx| {
                 this.open_dock_ask_modal(&shown, window, cx);
             })))
-            .children(self.dock_row_command(&key, row, p, cx))
+            .children(self.dock_row_command(&key, row, in_dock, p, cx))
             .children(after_command.map(|answers| {
                 answers
                     .pt_0()
@@ -2481,23 +2546,26 @@ impl NativeChatView {
                     .pr(px(DOCK_ROW_PAD_X * s))
                     .pb(px(6.0 * s))
             }))
+            .children(autopilot)
             .children(dupe_subrows)
             .into_any_element()
     }
 
     /// The command under a row's title: an approval's as a block of its first lines with "Show N
     /// more lines" (`dock_command_block`), anything else's as one copy chip.
+    /// `in_dock` lets its folds move (`dock_fold`); the Work panel's cards draw them still.
     fn dock_row_command(
         &self,
         key: &str,
         row: &Value,
+        in_dock: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if row["commandLines"] == true {
-            return self.dock_command_block(key, row, p, cx);
+            return self.dock_command_block(key, row, in_dock, p, cx);
         }
-        self.dock_command_strip(key, row, p, cx)
+        self.dock_command_strip(key, row, in_dock, p, cx)
     }
 
     /// An approval's command (gx-chat-core extras/dock_approvals.rs): its first lines, wrapped, never
@@ -2510,12 +2578,13 @@ impl NativeChatView {
         &self,
         key: &str,
         row: &Value,
+        animate: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = p.scale;
         Some(
-            self.approval_command_column(key, row, p, cx)?
+            self.approval_command_column(key, row, animate, p, cx)?
                 .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
                 .pr(px(DOCK_ROW_PAD_X * s))
                 .pb(px(6.0 * s))
@@ -2524,11 +2593,14 @@ impl NativeChatView {
     }
 
     /// [`dock_command_block`]'s path, command, toggle and cut notice without the dock row's
-    /// insets, for the details panel too (dock_ask_modal.rs).
+    /// insets, for the details panel too (dock_ask_modal.rs). `animate` eases "Show N more lines"
+    /// open and shut (`dock_fold`); the details panel is a window of its own that the chat's
+    /// frames do not reach, so it draws the fold still.
     pub(super) fn approval_command_column(
         &self,
         key: &str,
         row: &Value,
+        animate: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
@@ -2549,6 +2621,14 @@ impl NativeChatView {
         };
         let fold_key = format!("dock-command:{key}");
         let open = more > 0 && self.expanded.contains(&fold_key);
+        // While it moves the whole command is drawn, clipped between its first lines and its end.
+        let fold_motion = format!("work-dock:command:{key}");
+        let (frame, _) = if animate && more > 0 {
+            self.dock_fold(&fold_motion, open, cx)
+        } else {
+            (None, 0.0)
+        };
+        let full = open || frame.is_some();
         let cut = text(row, "commandCut");
         // A Collab message's words are drawn in the chat's own type and copied as a message.
         let plain = row["commandPlain"] == true;
@@ -2592,15 +2672,15 @@ impl NativeChatView {
                 .text_color(p.strengthened(p.prose));
             let base = if has_display {
                 base.child(super::approval_text::render_spans(
-                    display, &command, open, p,
+                    display, &command, full, p,
                 ))
             } else {
-                let shown = if more == 0 || open {
+                let shown = if more == 0 || full {
                     command.clone()
                 } else {
                     text(row, "commandPreview")
                 };
-                let ellipsis = more > 0 && !open && !shown.trim_end().ends_with('\u{2026}');
+                let ellipsis = more > 0 && !full && !shown.trim_end().ends_with('\u{2026}');
                 base.children(shown.lines().map(|line| {
                     div()
                         .min_w_0()
@@ -2625,6 +2705,17 @@ impl NativeChatView {
                     cx,
                 );
             }))
+        });
+        let block = block.map(|block| match frame {
+            Some(frame) => {
+                self.capped_body_motion(&fold_motion, frame, 0.0, block.into_any_element())
+            }
+            // Settled shut, it measures the height a motion opens from.
+            None if animate && more > 0 && !open => super::disclosure_motion::measured(
+                self.disclosure_floor(&fold_motion),
+                block.into_any_element(),
+            ),
+            None => block.into_any_element(),
         });
         let toggle = (has_command && more > 0).then(|| {
             let fold_key = fold_key.clone();
@@ -2687,10 +2778,11 @@ impl NativeChatView {
         &self,
         key: &str,
         row: &Value,
+        animate: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let strip = self.needs_you_command_strip(key, row, true, p, cx)?;
+        let strip = self.needs_you_command_strip(key, row, true, animate, p, cx)?;
         let s = p.scale;
         Some(
             div()
@@ -2714,6 +2806,7 @@ impl NativeChatView {
         key: &str,
         row: &Value,
         compact: bool,
+        animate: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -2881,6 +2974,14 @@ impl NativeChatView {
         let error_text = text(run, "error");
         let out_key = format!("command-run-output:{key}");
         let output_open = !output.trim().is_empty() && self.expanded.contains(&out_key);
+        // Its output eases open and shut in the dock (`dock_fold`); the details panel, a window of
+        // its own, draws it still.
+        let out_motion = format!("work-dock:output:{key}");
+        let (out_frame, _) = if animate && !output.trim().is_empty() {
+            self.dock_fold(&out_motion, output_open, cx)
+        } else {
+            (None, 0.0)
+        };
 
         let (dot_color, status_label, default_hint, show_stop, show_retry) = match run_state
             .as_str()
@@ -3084,44 +3185,50 @@ impl NativeChatView {
                             .child(default_hint),
                     )
                 })
-                .when(output_open, |box_el| {
+                .when(output_open || out_frame.is_some(), |box_el| {
                     box_el.child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .max_h(px(160.0 * s))
-                            .overflow_hidden()
-                            .px(px(8.0 * s))
-                            .py(px(6.0 * s))
-                            .rounded(px(7.0 * s))
-                            .bg(p.foreground.opacity(0.04))
-                            .border_1()
-                            .border_color(p.foreground.opacity(0.08))
-                            .font_family(super::fonts::CHAT_MONO)
-                            .text_size(px(11.5 * s))
-                            .line_height(px(16.0 * s))
-                            .text_color(p.card_muted)
-                            .flex()
-                            .flex_col()
-                            .children(
-                                output
-                                    .trim_end()
-                                    .lines()
-                                    .rev()
-                                    .take(12)
-                                    .collect::<Vec<_>>()
-                                    .into_iter()
-                                    .rev()
-                                    .map(|line| {
-                                        div().min_w_0().whitespace_normal().child(
-                                            if line.is_empty() {
-                                                " ".to_string()
-                                            } else {
-                                                line.to_string()
-                                            },
-                                        )
-                                    }),
-                            ),
+                        self.disclosure_body_motion(
+                            &out_motion,
+                            out_frame,
+                            5.0 * s,
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .max_h(px(160.0 * s))
+                                .overflow_hidden()
+                                .px(px(8.0 * s))
+                                .py(px(6.0 * s))
+                                .rounded(px(7.0 * s))
+                                .bg(p.foreground.opacity(0.04))
+                                .border_1()
+                                .border_color(p.foreground.opacity(0.08))
+                                .font_family(super::fonts::CHAT_MONO)
+                                .text_size(px(11.5 * s))
+                                .line_height(px(16.0 * s))
+                                .text_color(p.card_muted)
+                                .flex()
+                                .flex_col()
+                                .children(
+                                    output
+                                        .trim_end()
+                                        .lines()
+                                        .rev()
+                                        .take(12)
+                                        .collect::<Vec<_>>()
+                                        .into_iter()
+                                        .rev()
+                                        .map(|line| {
+                                            div().min_w_0().whitespace_normal().child(
+                                                if line.is_empty() {
+                                                    " ".to_string()
+                                                } else {
+                                                    line.to_string()
+                                                },
+                                            )
+                                        }),
+                                )
+                                .into_any_element(),
+                        ),
                     )
                 })
                 .into_any_element(),

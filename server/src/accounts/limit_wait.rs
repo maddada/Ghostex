@@ -166,6 +166,61 @@ pub(super) fn describe_in_pool(
     allowed_ids: Option<&[String]>,
     now: DateTime<Utc>,
 ) -> Value {
+    describe_counting(
+        registry,
+        snapshot,
+        provider,
+        current,
+        &|w| super::recovery::relevant(w, model),
+        model_label,
+        alternative,
+        allowed_ids,
+        now,
+    )
+}
+
+/// Like [`describe_in_pool`] for the early warning (usage_warning.rs), which has no limit notice
+/// and so no model read off the agent's screen: a window counts when it applies to `model`, the
+/// model the session was started with, and only shared windows count when that is unknown.
+///
+/// CDXC:AgentProviders 2026-12-03 WHY:
+/// The warning passed no model, and `recovery::relevant` counts every model's window when the
+/// model is blank, so ST (55% of its week, its Fable window full) read "full" for a coordinator
+/// running Opus, and the warning said no account could take over while ST could.
+pub(super) fn describe_for_model(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    current: &str,
+    model: Option<&str>,
+    allowed_ids: Option<&[String]>,
+    now: DateTime<Utc>,
+) -> Value {
+    describe_counting(
+        registry,
+        snapshot,
+        provider,
+        Some(current),
+        &|w| super::autopilot::window_applies_to_model(w, model),
+        None,
+        None,
+        allowed_ids,
+        now,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn describe_counting(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    current: Option<&str>,
+    counts: &dyn Fn(&UsageWindow) -> bool,
+    model_label: Option<&str>,
+    alternative: Option<&super::model_fallback::Alternative>,
+    allowed_ids: Option<&[String]>,
+    now: DateTime<Utc>,
+) -> Value {
     let in_pool = |id: &str| super::workspace_pool::in_pool(id, allowed_ids);
     let reading = |id: &str| {
         snapshot
@@ -183,7 +238,7 @@ pub(super) fn describe_in_pool(
     let full = |d: &'_ DiscoveredAccount| -> Vec<UsageWindow> {
         d.usage
             .iter()
-            .filter(|w| super::recovery::relevant(w, model) && w.used_percent >= 100.)
+            .filter(|w| counts(w) && w.used_percent >= 100.)
             .cloned()
             .collect()
     };
@@ -210,7 +265,7 @@ pub(super) fn describe_in_pool(
                 .into_iter()
                 .max()?;
             let last = windows.iter().max_by_key(|w| resets(w))?;
-            (free_at > now).then_some((free_at, a.name.clone(), window_name(last)))
+            (free_at > now).then_some((free_at, a.display_name(), window_name(last)))
         })
         .min_by_key(|(at, _, _)| *at);
     // Why each other account of this provider cannot take the session: turned off here, set to
@@ -234,13 +289,19 @@ pub(super) fn describe_in_pool(
         .iter()
         .filter(|a| a.provider == provider && Some(a.id.as_str()) != current && in_pool(&a.id))
         .filter(|a| !(a.user_disabled && a.disabled.is_some()))
+        // CDXC:AgentProviders 2026-12-03 WHY:
+        // An account the user said isn't used on this computer while it is signed out here
+        // (`sign_in_ignored`, SP on m7-arch) is no reason work can't move: naming it as "isn't
+        // signed in on this computer" with a Sign in button is the warning the user dismissed.
+        .filter(|a| !a.sign_in_ignored)
         .filter_map(|a| {
+            let name = a.display_name();
             if a.user_disabled {
-                return Some(json!({ "account": a.name, "accountId": a.id, "why": "off" }));
+                return Some(json!({ "account": name, "accountId": a.id, "why": "off" }));
             }
             if a.login_expired_at.is_some() || a.selector.is_empty() {
                 return Some(json!({
-                    "account": a.name,
+                    "account": name,
                     "accountId": a.id,
                     "why": "signIn",
                     "here": !a.selector.is_empty(),
@@ -262,35 +323,74 @@ pub(super) fn describe_in_pool(
                     && super::restore::last_plan(&a.selector)
                         == Some(super::restore::Plan::NoSavedLogin);
                 return Some(json!({
-                    "account": a.name,
+                    "account": name,
                     "accountId": a.id,
                     "why": "signIn",
                     "here": !never_here,
                 }));
             }
             let read = reading(&a.id);
-            let windows = read.map(full).unwrap_or_default();
+            // CDXC:AgentProviders 2026-12-05 WHY:
+            // A signed-in account with no fresh reading still carries its last one (Claude Swap's `lastGoodUsage`), and usage only grows inside a window, so a window the session's own model counts against that read 100% stays full until its reset. Such an account is named full by that window instead of "no usage reading right now" with a Switch to it; a window of another model (Fable for an Opus session) never counts here, as with a fresh reading.
+            let last_known_full = || -> Vec<UsageWindow> {
+                snapshot
+                    .accounts
+                    .iter()
+                    .find(|d| {
+                        endpoint::account_id(d) == a.id
+                            && d.status == "ready"
+                            && d.usage_error.is_some()
+                    })
+                    .map(|d| {
+                        full(d)
+                            .into_iter()
+                            .filter(|w| resets(w).is_some_and(|at| at > now))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let windows = read.map(full).unwrap_or_else(last_known_full);
             if let Some(window) = windows
                 .iter()
                 .find(|w| w.model.is_some())
                 .or_else(|| windows.first())
             {
                 return Some(json!({
-                    "account": a.name,
+                    "account": name,
                     "accountId": a.id,
                     "why": "full",
                     "limit": window_name(window),
                 }));
             }
-            (!a.eligible).then(|| {
-                json!({
-                    "account": a.name,
+            let room = read.is_some_and(|d| {
+                super::recovery::reading_time(d).is_some()
+                    && !d.usage.is_empty()
+                    && d.usage
+                        .iter()
+                        .filter(|w| counts(w))
+                        .all(|w| w.used_percent < 100.)
+            });
+            if !a.eligible {
+                return Some(json!({
+                    "account": name,
                     "accountId": a.id,
                     "why": "manual",
-                    "room": a.disabled.is_none()
-                        && read.is_some_and(|d| super::recovery::trusted_room(d, model)),
-                })
-            })
+                    "room": a.disabled.is_none() && room,
+                }));
+            }
+            // CDXC:AgentProviders 2026-12-03 WHY:
+            // A signed-in automatic account whose usage can't be read right now (70 on m7-arch,
+            // its token renewing) can't be picked automatically, since a switch needs a trusted
+            // reading, yet it fell through every branch here, so the card named neither it nor a
+            // way to move to it. It is named (`unread`), with Switch to it by hand, unless its last
+            // reading shows it out on the session's own model (named `full` above; user,
+            // 2026-12-05, CDXC:AgentProviders in packages/gx-chat-core/src/questions/account_wait.rs).
+            let signed_in = snapshot
+                .accounts
+                .iter()
+                .any(|d| endpoint::account_id(d) == a.id && d.status == "ready");
+            (signed_in && !room && a.disabled.is_none())
+                .then(|| json!({ "account": name, "accountId": a.id, "why": "unread" }))
         })
         .collect();
     json!({

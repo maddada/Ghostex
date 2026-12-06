@@ -79,6 +79,14 @@ pub struct QuickAccessExtension {
     pub kind: String,
 }
 
+/// A connected computer with Remote screen turned on: Quick Access offers "Open <name> Screen".
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickAccessRemoteScreen {
+    pub machine_id: String,
+    pub name: String,
+}
+
 /// Everything the model reads that the host owns, read at the moment the model asks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -95,12 +103,17 @@ pub struct QuickAccessData {
     pub open_targets: Vec<QuickAccessOpenTarget>,
     /// The enabled extensions the active project shows, in title order.
     pub extensions: Vec<QuickAccessExtension>,
+    /// The connected computers whose screen can be opened, by name.
+    pub remote_screens: Vec<QuickAccessRemoteScreen>,
     pub platform: HotkeyPlatformWire,
     /// The host is the desktop app, which can check for updates, restart and quit.
     pub app_lifecycle: bool,
     /// The focused session is a Native chat, which offers no Sleep or Wake
     /// (CDXC:SessionSleep 2026-11-27 in sidebar_menu/capabilities.rs).
     pub focused_session_is_native_chat: bool,
+    /// How many items the focused chat's Session Inbox lists: the Commands tab's Questions and
+    /// pages group says so and sits at the top while it is above zero (commands.rs).
+    pub waiting_questions: u32,
 }
 
 /// [`HotkeyPlatform`] as the replay files spell it.

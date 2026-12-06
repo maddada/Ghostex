@@ -1,6 +1,6 @@
-//! The Main Hub card in the browser: the desktop opens it as a child window beside the sidebar
-//! (apps/desktop/src/app/window/main_hub_card.rs), which a page does not have, so the page draws
-//! the same card in its own canvas, beside the sidebar and level with the row.
+//! The Main Hub card in the browser: the page draws it in its own canvas, beside the sidebar and
+//! level with the row, as the desktop draws it in its window
+//! (apps/desktop/src/app/window/main_hub_card.rs).
 
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, Styled as _, anchored, deferred, div,
@@ -21,7 +21,11 @@ impl GhostexGpuiApp {
     }
 
     /// The card beside the sidebar, over the work area.
-    pub(crate) fn render_main_hub_page_card(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_main_hub_page_card(
+        &self,
+        _window: &gpui::Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (_, top) = self.native_sidebar.main_hub_card_open.as_ref()?;
         let sidebar = self.native_sidebar.bounds;
         let origin = point(sidebar.right() + px(6.0), px(*top));

@@ -21,9 +21,11 @@ mod hotkey_label;
 #[path = "../src/shared_settings/mod.rs"]
 mod shared_settings;
 #[cfg(target_os = "macos")]
+#[path = "../src/spawn_without_fork.rs"]
+mod spawn_without_fork;
+#[cfg(target_os = "macos")]
 #[path = "../src/support_logs.rs"]
 mod support_logs;
-#[cfg(target_os = "macos")]
 #[path = "../src/terminal_environment.rs"]
 mod terminal_environment;
 #[cfg(target_os = "macos")]

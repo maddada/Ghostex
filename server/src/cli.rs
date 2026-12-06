@@ -161,6 +161,20 @@ pub async fn run(args: Vec<String>) -> Result<()> {
                 args.iter().skip(1).any(|arg| arg == "--json"),
             )?;
         }
+        // Stops the control plane and starts it again; agents keep running through it. The tray
+        // menu's Restart server runs this (CDXC:Tray 2026-12-06 in tray/supervisor.rs).
+        Some("restart") => {
+            let json = args.iter().skip(1).any(|arg| arg == "--json");
+            let stopped = stop_gxserver_control_plane(&build_identity, &version).await?;
+            if stopped.state == "running" || stopped.state == "stopping" {
+                print_status(&stopped, json)?;
+            } else {
+                print_status(
+                    &start_gxserver_background(&build_identity, &version).await?,
+                    json,
+                )?;
+            }
+        }
         Some("stop-all") => {
             print_status(
                 &stop_gxserver_and_sessions(&build_identity, &version).await?,
@@ -203,7 +217,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 21] = [
+const ENDPOINT_CAPABILITIES: [&str; 23] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -261,6 +275,13 @@ const ENDPOINT_CAPABILITIES: [&str; 21] = [
     // Built-in public tunnel share links for Live pages and local ports (`/api/sharing`),
     // capability-gated so older servers hide the Share action on the phone (CDXC:Sharing 2026-11-24).
     "shareLinks",
+    // `runProjectDocsAction` answers `browserLink`: a link that opens a chat's file in a browser
+    // (CDXC:SessionChat 2026-12-05 in project_docs/browser_link.rs); the phone shows Open in Browser
+    // in a file's hold menu only here.
+    "browserLinks",
+    // The remote screen calls (CDXC:RemoteScreen 2026-11-26 in remote_screen/); `/api/remoteScreenStatus`
+    // says whether this computer has it switched on.
+    "remoteScreen",
 ];
 
 /// `gxserver endpoint` (`ghostex server endpoint`): the running daemon's local port and bearer token
@@ -774,6 +795,7 @@ Usage:
   gxserver           Run gxserver in the foreground
   gxserver start     Start gxserver in the background
   gxserver stop      Stop only the gxserver control plane
+  gxserver restart   Stop the control plane and start it again (sessions keep running)
   gxserver stop-all  Stop gxserver and kill tracked zmx sessions
   gxserver status    Print gxserver runtime state
   gxserver endpoint  Print the running daemon's port and auth token as JSON (for SSH clients; --no-token leaves the token out)
@@ -1353,6 +1375,8 @@ mod tests {
                 Value::from("pushSeparateNeedsYou"),
                 Value::from("nativeModeSwitch"),
                 Value::from("shareLinks"),
+                Value::from("browserLinks"),
+                Value::from("remoteScreen"),
                 #[cfg(unix)]
                 Value::from("terminalPause"),
             ]

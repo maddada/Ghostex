@@ -27,6 +27,16 @@ pub(crate) struct NativeSidebarSnapshot {
     pub(crate) bots_enabled: bool,
     /// The list shows the Hermes bots rather than the projects.
     pub(crate) bots_mode: bool,
+    /// Some computer has an Autopilot row, so the rail draws the Autopilot button.
+    #[serde(default)]
+    pub(crate) autopilot_available: bool,
+    /// The list shows only Autopilot's rows (gx-core `SidebarMode::Autopilot`).
+    #[serde(default)]
+    pub(crate) autopilot_mode: bool,
+    /// One of Autopilot's rows needs the user (a question, an approval, a failure or an unseen
+    /// finish): the rail button's dot.
+    #[serde(default)]
+    pub(crate) autopilot_needs_you: bool,
     /// The Bots list starts with the pinned Automations row.
     pub(crate) automations_row: bool,
     /// The runs every bot delivered today, drawn on the Automations row.
@@ -56,7 +66,8 @@ pub(crate) struct NativeSidebarSnapshot {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeSidebarGroup {
-    pub(crate) title_tooltip: Option<String>,
+    #[serde(skip)]
+    pub(crate) title_tooltip: Option<ghostex_gx_core::ProjectTooltip>,
     pub(crate) group_id: String,
     pub(crate) storage_id: String,
     pub(crate) summary: Value,
@@ -71,12 +82,11 @@ pub(crate) struct NativeSidebarGroup {
     pub(crate) sections: Vec<NativeSidebarSection>,
     pub(crate) title: String,
     pub(crate) is_active: bool,
-    /// The home project (Main Hub): its "Sessions" section reads "Chats" and ends with the quiet
-    /// "New chat" row.
+    /// The home project (Main Hub).
     #[serde(default)]
     pub(crate) is_home: bool,
-    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats", it always
-    /// shows, and its list ends with the quiet "New Chat" row.
+    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats" and it always
+    /// shows.
     #[serde(default)]
     pub(crate) is_no_project: bool,
     #[serde(default)]
@@ -139,6 +149,10 @@ pub(crate) struct NativeSidebarSession {
     /// A thread started by a coordinator (`SessionRow::coordinator_parent.is_some() && !row.lead_linked`).
     #[serde(default)]
     pub(crate) is_coordinator_thread: bool,
+    /// A coordinator's worker, whose row draws no status dot (gx-core
+    /// `SessionRow::shows_status_dot`).
+    #[serde(default)]
+    pub(crate) hides_status: bool,
     pub(crate) display_title: Option<String>,
     pub(crate) alias: String,
     pub(crate) activity: String,
@@ -355,6 +369,8 @@ pub(crate) struct NativeSidebarHome {
     /// `local`, or the remote machine's id.
     pub(crate) machine_id: String,
     pub(crate) machine_label: String,
+    /// Its short name (gx-core computer_short_names.rs), which the "Start here" row reads.
+    pub(crate) machine_short_label: String,
     /// That computer's Chief; `None` before its first open.
     pub(crate) chief: Option<NativeSidebarChief>,
 }

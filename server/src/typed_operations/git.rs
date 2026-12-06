@@ -18,6 +18,7 @@ pub(crate) async fn run_git_action(
     match action.as_str() {
         "changesDiff" => return super::git_changes::changes_diff(params, context).await,
         "changesRevert" => return super::git_changes::changes_revert(params, context).await,
+        "changesRefs" => return super::git_changes::changes_refs(params, context).await,
         "repoStates" => {
             let cwd = context.cwd.clone();
             return tokio::task::spawn_blocking(move || {
@@ -436,12 +437,18 @@ pub(crate) fn build_git_command(
             cwd,
         ),
         "status" => ProcessCommand::new("git", vec!["status", "--short", "--branch"], cwd),
-        "statusPorcelain" => ProcessCommand::new(
-            crate::platform::git_program::git_for_reads(),
-            vec!["--no-optional-locks", "status", "--porcelain"],
-            cwd,
-        )
-        .with_preserved_stdout_whitespace(),
+        "statusPorcelain" => {
+            let mut args = vec!["--no-optional-locks", "status", "--porcelain"];
+            // CDXC:Git 2026-12-03 WHY: a repo whose submodules are read on their own (a project
+            // with submodules, project_git_state.rs) skips their insides here: plain `git status`
+            // walks every submodule's files, untracked ones too. A submodule at another commit
+            // than the one recorded still shows.
+            if params.get("ignoreDirtySubmodules").and_then(Value::as_bool) == Some(true) {
+                args.push("--ignore-submodules=dirty");
+            }
+            ProcessCommand::new(crate::platform::git_program::git_for_reads(), args, cwd)
+                .with_preserved_stdout_whitespace()
+        }
         "statusPorcelainZ" => ProcessCommand::new(
             crate::platform::git_program::git_for_reads(),
             vec!["--no-optional-locks", "status", "--porcelain", "-z"],
@@ -568,6 +575,7 @@ pub(crate) fn normalize_git_action(input: Option<&Value>) -> Result<String, Type
         | "branch"
         | "changesDiff"
         | "changesRevert"
+        | "changesRefs"
         | "repoStates"
         | "commit"
         | "countFileLines"

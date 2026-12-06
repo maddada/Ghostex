@@ -277,6 +277,9 @@ pub(crate) struct NativeChatView {
     /// The message whose ⋯ menu was opened last: its ⋯ stays shown while that menu is up
     /// (message_actions.rs).
     pub(super) message_menu: Option<String>,
+    /// The table whose ⋯ copy menu was opened last: its toolbar stays shown while that menu is up
+    /// (rich_markdown.rs).
+    pub(super) table_menu: Option<String>,
     /// Agent work Quiet: the work button and opened steps of the reply row being drawn, which
     /// that reply's hover row takes (hidden_work.rs).
     pub(super) hidden_work: Option<super::hidden_work::HiddenWork>,
@@ -395,6 +398,8 @@ pub(crate) struct NativeChatView {
     /// The draft's markdown references, and the draft they were parsed from.
     pub(super) composer_references: Vec<super::composer_references::ComposerReference>,
     pub(super) composer_reference_draft: Option<String>,
+    /// The chat box's code panels and code colours (`composer_code.rs`).
+    pub(super) composer_code: super::composer_code::ComposerCode,
     pub(super) composer_reference_click: u64,
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
     /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
@@ -407,6 +412,7 @@ pub(crate) struct NativeChatView {
     pub(super) async_answer_subscription: Option<Subscription>,
     pub(super) async_answer_echo: super::async_questions::AsyncAnswerEcho,
     pub(crate) answer_input: Option<(String, Entity<TextareaState>)>,
+    pub(super) answer_placeholder: &'static str,
     pub(crate) answer_subscription: Option<Subscription>,
     pub(super) terminal_dialog_input: Option<super::terminal_dialog::TerminalDialogInput>,
     /// The sign-in card's code box (notice.rs `sign_in_code_row`).
@@ -495,6 +501,12 @@ pub(crate) struct NativeChatView {
     /// highlight on the question it landed on (open_questions.rs).
     pub(super) open_question_jump_revision: Option<u64>,
     pub(super) question_flash: Option<super::open_questions::QuestionFlash>,
+    /// The form question (and answer) the question keys have in focus (question_steps.rs).
+    pub(super) question_step: Option<super::question_steps::FormStep>,
+    /// The form popup's scroll area, and whether a question key has moved the focus since the
+    /// popup last scrolled to it (question_steps.rs `StepScroll`).
+    pub(super) modal_form_scroll: gpui::ScrollHandle,
+    pub(super) step_scroll_pending: std::rc::Rc<std::cell::Cell<bool>>,
     /// The ? pill's question list: its hover and folded sections (questions_list.rs).
     pub(super) question_list: super::questions_list::QuestionList,
     /// The find the row being drawn gives its text views, set only while a searched row is drawn
@@ -661,6 +673,9 @@ pub(crate) struct NativeChatView {
     /// The transcript starts at the window's top edge under the floating work area header, so its
     /// first row reserves the header's height (`set_under_workarea_header`).
     pub(crate) under_workarea_header: bool,
+    /// How far a resize rail's grab strip on the pane's right reaches into it; the pane keeps
+    /// that much room so the strip never covers the scrollbar (`set_right_rail_reach`).
+    pub(crate) right_rail_reach: f32,
     /// The where pill is on screen in the chat box's strip and shows the project, not cut down to
     /// the computer's icon (`set_where_pill_shows_project`, read by the work area header).
     pub(crate) where_pill_shows_project: bool,
@@ -819,6 +834,7 @@ impl NativeChatView {
             hovered_message: None,
             closing_rail: Default::default(),
             message_menu: None,
+            table_menu: None,
             hidden_work: None,
             disclosure_motion: Default::default(),
             transcript_focus_follow: Default::default(),
@@ -881,6 +897,7 @@ impl NativeChatView {
             input_caret: None,
             composer_references: Vec::new(),
             composer_reference_draft: None,
+            composer_code: Default::default(),
             composer_reference_click: 0,
             composer_reference_task: None,
             quote_drag: None,
@@ -890,6 +907,7 @@ impl NativeChatView {
             async_answer_subscription: None,
             async_answer_echo: Default::default(),
             answer_input: None,
+            answer_placeholder: "",
             answer_subscription: None,
             terminal_dialog_input: None,
             sign_in_code: Default::default(),
@@ -941,6 +959,9 @@ impl NativeChatView {
             sent_history_card_menu_dismissed: None,
             open_question_jump_revision: None,
             question_flash: None,
+            question_step: None,
+            modal_form_scroll: Default::default(),
+            step_scroll_pending: Default::default(),
             question_list: Default::default(),
             row_find: None,
             row_label_find: None,
@@ -1005,6 +1026,7 @@ impl NativeChatView {
             api_error_tick: std::cell::Cell::new(false),
             tool_clock_tick: std::cell::Cell::new(false),
             under_workarea_header: false,
+            right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,
         }
@@ -1275,10 +1297,23 @@ impl NativeChatView {
     ) {
         use gpui::EntityInputHandler as _;
 
-        if keys.is_empty()
-            || self.open_secret_field().is_some()
-            || self.other_chat_text_field_focused(window, cx)
-        {
+        if keys.is_empty() {
+            return;
+        }
+        let secret_open = self.open_secret_field().is_some();
+        if secret_open || self.other_chat_text_field_focused(window, cx) {
+            // Typing that never reaches the chat box is the loss #1116 is about, so it is kept
+            // without the Diagnostic logs switches (a "warning" level always writes). Counts only.
+            crate::support_logs::append(
+                crate::support_logs::GpuiSupportLog::SessionChat,
+                "sessionChat.pendingTypedKeysDropped",
+                serde_json::json!({
+                    "level": "warning",
+                    "sessionId": self.config.shell_session_id.0,
+                    "keyCount": keys.len(),
+                    "reason": if secret_open { "secretCardOpen" } else { "otherChatFieldFocused" },
+                }),
+            );
             return;
         }
         if (self.input.is_none() || self.input_needs_sync) && self.maximized_window.is_none() {
@@ -1730,6 +1765,7 @@ impl NativeChatView {
             self.adopt_board_focus(&before, cx);
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
+            self.sync_inbox_catch_up(cx);
             self.sync_inbox_undo_toast(&before, cx);
             self.sync_announcement();
             drop_off_main_thread(before, cx);

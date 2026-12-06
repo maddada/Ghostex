@@ -78,7 +78,13 @@ impl GhostexGpuiApp {
                 }
             })
             .when(render_empty_body, |this| {
-                if let Some(signature) =
+                if let Some(tab_id) = self
+                    .browser_tabs
+                    .active_loaded_tab_id_for_leaf(leaf)
+                    .filter(|tab_id| self.browser_tab_popped_out(*tab_id))
+                {
+                    this.child(self.render_popped_out_browser_tab_card(tab_id, cx))
+                } else if let Some(signature) =
                     self.web_runtime_placeholder_signature(TitlebarMode::Browser)
                 {
                     this.child(self.render_project_editor_placeholder(signature, cx))
@@ -200,6 +206,7 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         browser_tab_icon_element(
             profile_id,
+            self.browser_profiles.icon_glyph(profile_id),
             chrome_status,
             runtime_favicon_image,
             runtime_favicon_fetch,

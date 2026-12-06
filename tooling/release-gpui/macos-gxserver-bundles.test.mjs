@@ -128,15 +128,19 @@ describe.skipIf(!onMac)('the macOS gxserver package', () => {
 describe('the macOS signing recipe', () => {
   const recipe = readFileSync(codesignScript, 'utf8');
 
-  test('signs the two gxserver bundles as bundles, before the outer app', () => {
+  test('signs the gxserver bundles as bundles, before the outer app', () => {
     const bundles = recipe.indexOf('sign_gxserver_bundles "$APP_PATH/Contents/Resources/Web/gxserver"');
     const outer = recipe.lastIndexOf('"$APP_PATH"\n');
     expect(bundles).toBeGreaterThan(0);
     expect(outer).toBeGreaterThan(bundles);
-    expect(recipe).toMatch(/for bundle in "\$package_dir\/GhostexSessions\.app" "\$package_dir\/GhostexServer\.app"/);
+    expect(recipe).toMatch(
+      /for bundle in "\$package_dir\/GhostexSessions\.app" "\$package_dir\/GhostexTray\.app" "\$package_dir\/GhostexServer\.app"/
+    );
   });
 
   test('leaves the programs inside the bundles out of the loose Mach-O pass', () => {
-    expect(recipe).toContain('\\( -name GhostexServer.app -o -name GhostexSessions.app \\) -prune -o');
+    expect(recipe).toContain(
+      '\\( -name GhostexServer.app -o -name GhostexSessions.app -o -name GhostexTray.app \\) -prune -o'
+    );
   });
 });

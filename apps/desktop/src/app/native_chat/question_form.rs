@@ -17,6 +17,7 @@ use super::ask_card::{
 };
 use super::cards::SINGLE_LINE_CARD;
 use super::link_words::LinkWords;
+use super::question_steps::FormSlot;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
@@ -79,10 +80,13 @@ fn placeholder(question: &Value, draft: &Value) -> String {
             own
         };
     }
-    if draft["otherPicked"] == true {
-        "What would you prefer instead? (optional)".to_string()
+    let has_pick = draft["indices"]
+        .as_array()
+        .is_some_and(|indices| !indices.is_empty());
+    if has_pick {
+        "Add a note (optional)".to_string()
     } else {
-        "Note (optional)".to_string()
+        "Or type your own answer".to_string()
     }
 }
 
@@ -509,23 +513,13 @@ impl NativeChatView {
             return self.ask_card(head, Some(body), Vec::new(), None, p);
         }
         let questions = form["questions"].as_array().cloned().unwrap_or_default();
-        let other_label = text(form, "otherLabel");
         let body = div()
             .flex()
             .flex_col()
             .w_full()
             .min_w_0()
             .children(questions.iter().enumerate().map(|(index, question)| {
-                self.form_question(
-                    id,
-                    index,
-                    question,
-                    &form["drafts"][index],
-                    &other_label,
-                    enabled,
-                    p,
-                    cx,
-                )
+                self.form_question(id, index, question, &form["drafts"][index], enabled, p, cx)
             }))
             .when_some(self.form_notes(id, form, enabled, p, cx), |body, notes| {
                 body.child(notes)
@@ -635,16 +629,28 @@ impl NativeChatView {
                 self.later_button(id, enabled, later, p, cx),
                 self.snooze_button(id, enabled, p, cx),
                 self.skip_all_button(id, enabled, p, cx),
-                self.ask_primary_button(
-                    SharedString::from(format!("question-form-send:{id}")),
-                    send_label,
-                    None,
-                    enabled.then(|| ("Send answers".to_string(), send_chord())),
-                    json!({"type":"formSend","form":id}),
-                    !can_send || self.form_images_pending(id),
-                    p,
-                    cx,
-                ),
+                {
+                    let send = self.ask_primary_button(
+                        SharedString::from(format!("question-form-send:{id}")),
+                        send_label,
+                        None,
+                        enabled.then(|| ("Send answers".to_string(), send_chord())),
+                        json!({"type":"formSend","form":id}),
+                        !can_send || self.form_images_pending(id),
+                        p,
+                        cx,
+                    );
+                    if matches!(self.stepped_form_slot(id), Some((FormSlot::Send, _))) {
+                        step_outline(
+                            div().relative().flex_shrink_0().child(send),
+                            -4.0,
+                            self.step_scroll(),
+                            p,
+                        )
+                    } else {
+                        send
+                    }
+                },
             ]
         };
         // CDXC:SessionChat 2026-10-11 DECISION: User: Ctrl+Enter (Cmd+Enter on macOS) presses the form's send button from anywhere in it, a note box included; the page kit (server/src/visual_pages/kit.rs) does the same. Adding Shift presses Skip all (2026-10-16, the SessionChat DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs).
@@ -652,8 +658,11 @@ impl NativeChatView {
         div()
             .w_full()
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                // With Alt it is the Pick key (Ctrl+Alt+Shift+Enter on Windows and Linux), not
+                // Send or Skip all (question_steps.rs).
                 if event.keystroke.key == "enter"
                     && super::keyboard::primary_held(&event.keystroke.modifiers)
+                    && !event.keystroke.modifiers.alt
                 {
                     let action = if event.keystroke.modifiers.shift {
                         "formSkipAll"
@@ -670,7 +679,7 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// An answered form: one 44px line (its question tile, title and a green "Answered" pill, the shared
+    /// An answered form: one line (its question tile, title and a green "Answered" pill, the shared
     /// one-line card of cards.rs, with no chevron) that opens the read-only form below it and closes it again.
     /// Whether it is open is the core's (`collapsed`, see the SessionChat 2026-10-12 DECISION in
     /// packages/gx-chat-core/src/questions/forms.rs).
@@ -727,7 +736,6 @@ impl NativeChatView {
         index: usize,
         question: &Value,
         draft: &Value,
-        other_label: &str,
         enabled: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
@@ -735,6 +743,11 @@ impl NativeChatView {
         let s = p.scale;
         let answered = self.snapshot["questionForms"][id]["state"] == "answered";
         let skipped = draft["skipped"] == true;
+        // The question keys' focus (question_steps.rs).
+        let (stepped_question, stepped_answer) = match self.stepped_form_slot(id) {
+            Some((FormSlot::Question(stepped), answer)) if stepped == index => (true, answer),
+            _ => (false, None),
+        };
         let tag = text(question, "tag");
         let detail = text(question, "detail");
         let multiple = question["multiple"] == true;
@@ -826,8 +839,7 @@ impl NativeChatView {
                        detail: String,
                        detail_view: Option<AnyElement>,
                        recommended: bool,
-                       picked: bool,
-                       other: bool| {
+                       picked: bool| {
                 self.ask_option(
                     AskOption {
                         id: format!("question-form-choice:{id}:{index}:{number}").into(),
@@ -839,9 +851,9 @@ impl NativeChatView {
                         // The letter the reader can refer to ("do b"), as a muted keycap at the row's end.
                         key: Some(choice_letter(number)),
                         recommended,
-                        other,
                         enabled,
                         answered,
+                        stepped: stepped_answer == Some(number),
                         action: json!({"type":"formChoice","form":id,"question":index,"choice":number}),
                     },
                     p,
@@ -878,18 +890,8 @@ impl NativeChatView {
                     detail_view,
                     choice["recommended"] == true,
                     picked.contains(&(choice_index as u64)),
-                    false,
                 ));
             }
-            column = column.child(row(
-                choices.len(),
-                other_label.to_string(),
-                String::new(),
-                None,
-                false,
-                draft["otherPicked"] == true,
-                true,
-            ));
         }
         let written = text(draft, "other");
         let key = format!("{id}:{index}");
@@ -900,10 +902,15 @@ impl NativeChatView {
             _ if !written.trim().is_empty() => {
                 let shown = if question["text"] == true {
                     written
+                } else if picked.is_empty() {
+                    format!("Other: {written}")
                 } else {
                     format!("Note: {written}")
                 };
                 column = column.child(sent_note(shown, p));
+            }
+            _ if draft["otherPicked"] == true && !enabled => {
+                column = column.child(sent_note("Other".to_string(), p));
             }
             _ if skipped && !enabled => {
                 column = column.child(
@@ -922,6 +929,15 @@ impl NativeChatView {
                 );
             }
             _ => {}
+        }
+        if stepped_question {
+            // Clear of the hairline that sets a later question off from the one above.
+            return step_outline(
+                column.relative(),
+                if index > 0 { 10.0 } else { -6.0 },
+                self.step_scroll(),
+                p,
+            );
         }
         column.into_any_element()
     }
@@ -1077,18 +1093,47 @@ impl NativeChatView {
                 sent_note(format!("Notes: {notes}"), p)
             }
         };
-        Some(
-            div()
-                .w_full()
-                .min_w_0()
-                .mt(px(16.0 * s))
-                .pt(px(16.0 * s))
-                .border_t_1()
-                .border_color(p.foreground.opacity(0.06))
-                .child(content)
-                .into_any_element(),
-        )
+        let notes = div()
+            .w_full()
+            .min_w_0()
+            .mt(px(16.0 * s))
+            .pt(px(16.0 * s))
+            .border_t_1()
+            .border_color(p.foreground.opacity(0.06))
+            .child(content);
+        if matches!(self.stepped_form_slot(id), Some((FormSlot::Notes, _))) {
+            return Some(step_outline(notes.relative(), 10.0, self.step_scroll(), p));
+        }
+        Some(notes.into_any_element())
     }
+}
+
+/// What the question keys have in focus (question_steps.rs): `element` with an outline drawn
+/// `inset` px inside its edges (outside, when negative), a neutral edge that moves with the focus
+/// and never a fill. Painted, not hit-tested: a plain div with no id takes no input. In the form
+/// popup, `scroll` brings it into view after each step.
+fn step_outline(
+    element: gpui::Div,
+    top_inset: f32,
+    scroll: Option<super::question_steps::StepScroll>,
+    p: &ChatAppearance,
+) -> AnyElement {
+    let s = p.scale;
+    let around = if top_inset < 0.0 { top_inset } else { -6.0 };
+    element
+        .child(
+            div()
+                .absolute()
+                .top(px(top_inset * s))
+                .left(px(around * s))
+                .right(px(around * s))
+                .bottom(px(around * s))
+                .rounded(px(12.0 * s))
+                .border_2()
+                .border_color(p.foreground.opacity(0.42))
+                .children(scroll.map(super::question_steps::StepScroll::anchor)),
+        )
+        .into_any_element()
 }
 
 /// The chords the footer's tooltips name, written the way the app's tooltips write shortcuts.

@@ -103,6 +103,20 @@ impl SearchPattern {
     /// (a title, choice or search word), not in a description (`prose`), whose passing "a space"
     /// or "empty space" is not about Spaces.
     fn matches(&self, text: &str, prose: bool) -> bool {
+        // CDXC:Languages 2026-12-03 WHY: Settings shows its words in the picked language, so a
+        // search finds them in that language as well as in English (the catalog and the Help stay
+        // English). Chinese and Japanese write no spaces between words, so their text also
+        // matches when it holds the query anywhere.
+        if self.matches_text(text, prose) {
+            return true;
+        }
+        let translated = ghostex_i18n::tr(text);
+        !std::ptr::eq(translated, text)
+            && (self.matches_text(translated, prose)
+                || (!self.raw.is_empty() && translated.to_lowercase().contains(&self.raw)))
+    }
+
+    fn matches_text(&self, text: &str, prose: bool) -> bool {
         if self.words.is_empty() {
             return !self.raw.is_empty() && text.to_lowercase().contains(&self.raw);
         }
@@ -226,10 +240,10 @@ pub(crate) fn grouped_search(
 /// store hides them (`hidden_keys`), from the page and from search alike. A search shows every
 /// matching row that is not hidden in its own section, and the fold stays out.
 ///
-/// CDXC:Settings 2026-11-27 DECISION: the coordinator rows keep the Advanced fold, which always
-/// shows (user: "don't change coordinator or autopilot thx i'l check later keep them as is pls";
-/// `ADVANCED_MAIN_SETTING_KEYS` holds only them), so a page with both draws its Advanced fold and
-/// then its Power User Flags.
+/// The rows `ADVANCED_MAIN_SETTING_KEYS` still lists keep the Advanced fold, which always shows,
+/// so a page with both draws its Advanced fold and then its Power User Flags.
+/// CDXC:Coordinators 2026-12-04 DECISION:
+/// User (Q402): the coordinator rows (playbook, every effort level, board view, Quiet View for coordinators) live on Settings > Coordinators, not in a Chat page fold. Supersedes the 2026-11-27 "keep coordinator rows as is".
 ///
 /// Which rows a render pass draws: the everyday rows (the page body), the Advanced rows (the
 /// Advanced fold) or the Power User Flags (their fold). `None` draws all, for the search's own

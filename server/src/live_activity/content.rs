@@ -405,8 +405,18 @@ pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Optio
         sort_time,
     };
     let can_route = routable(&session_id);
+    let is_worker_thread = !text(row, "coordinatorSessionId").is_empty()
+        || text(row, "coordinatorRole") == "thread"
+        || flag("startedByCoordinator");
+    let attention_suppressed = attention
+        .and_then(|value| value.get("alerts"))
+        .and_then(Value::as_bool)
+        == Some(false);
 
     if in_attention && attention_kind == "finished" && !waits_on_user {
+        if is_worker_thread || attention_suppressed {
+            return None;
+        }
         let finished_at = host_time(attention_text("enteredAt"))?;
         if now - finished_at >= FINISHED_ROW_MS {
             return None;

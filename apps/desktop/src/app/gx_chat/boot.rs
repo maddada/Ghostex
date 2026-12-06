@@ -136,6 +136,7 @@ pub(super) fn chat_settings() -> ChatSettings {
         // packages/settings-catalog/src/data/official_extensions.rs).
         session_details: Some(true),
         send_on_pick: object.get("chatSendOnPick").and_then(Value::as_bool),
+        branch_changed_card: object.get("chatBranchChangedCard").and_then(Value::as_bool),
         answers_wait_for_idle: object
             .get("chatAnswersWaitForIdle")
             .and_then(Value::as_bool),
@@ -217,6 +218,10 @@ pub(super) fn chat_settings() -> ChatSettings {
                 terminal_button: switch("chatComposerTerminalButton"),
                 context_ring: switch("chatComposerContextRing"),
                 maximize: switch("chatComposerMaximize"),
+                // Regular offers no Switch to Terminal-based (CDXC:Experience 2026-12-03 in
+                // packages/settings-catalog/src/experience.rs).
+                switch_to_terminal_based:
+                    ghostex_settings_catalog::experience::offers_switch_to_terminal_based(object),
             }
         }),
         offer_compact_before_sending: (!object.is_empty()).then(|| {

@@ -22,6 +22,9 @@
 //! CDXC:SessionLinks 2026-10-24 WHY:
 //! The list opens from a click or a hover the app is still handling, and opening a window draws it at once, so a list that read the app while drawing crashed Ghostex ("cannot read GhostexGpuiApp while it is already being updated"). The opener hands the list in, and later changes arrive through the observer, which runs after the app's update.
 
+//! CDXC:SessionLinks 2026-12-03 DECISION:
+//! User picked from the PR actions page (Q5910 "Buttons on the row", Q5911 "Merge button plus menu", Q5912 "In the menu"): an open PR whose checks fail shows Fix, one whose branch conflicts shows Resolve, both always on the row; a PR ready to go in shows Merge on the row (a draft shows Ready); the hovered row's ⋯ opens a menu with Watch this PR (ticked while watched), Merge or Ready for review, and Close PR. A watched PR shows a small eye after its number. Merge and Close ask for a second click, the way × does. Fix and Resolve put a task in the chat box (gx_store/session_links.rs) and close the list.
+
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -77,6 +80,52 @@ const ROW_TOP_PADDING: f32 = 6.0;
 const _: () = assert!(ROW_TOP_PADDING + BUTTON_HEIGHT <= ONE_LINE_ROW_HEIGHT);
 /// "This session has no links."
 const EMPTY_HEIGHT: f32 = 40.0;
+/// A PR row's ⋯ menu, drawn in the list under its row: one item, a separator, the padding and
+/// border around them.
+const MENU_ITEM_HEIGHT: f32 = 24.0;
+const MENU_SEPARATOR_HEIGHT: f32 = 9.0;
+const MENU_CHROME_HEIGHT: f32 = 4.0 * 2.0 + 2.0;
+const MENU_WIDTH: f32 = 200.0;
+
+/// What a PR row's ⋯ menu holds, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PullRequestMenuItem {
+    Watch,
+    Separator,
+    Merge,
+    Ready,
+    Close,
+}
+
+fn pull_request_menu_items(link: &SessionLink) -> Vec<PullRequestMenuItem> {
+    use PullRequestMenuItem::*;
+    vec![
+        Watch,
+        Separator,
+        if link.is_draft() { Ready } else { Merge },
+        Close,
+    ]
+}
+
+/// The menu's height in the list.
+fn pull_request_menu_height(link: &SessionLink) -> f32 {
+    MENU_CHROME_HEIGHT
+        + pull_request_menu_items(link)
+            .iter()
+            .map(|item| match item {
+                PullRequestMenuItem::Separator => MENU_SEPARATOR_HEIGHT,
+                _ => MENU_ITEM_HEIGHT,
+            })
+            .sum::<f32>()
+}
+
+/// The row an armed key belongs to: `merge:<key>` and `close:<key>` arm a PR's Merge and Close.
+fn armed_row(armed: &str) -> &str {
+    armed
+        .strip_prefix("merge:")
+        .or_else(|| armed.strip_prefix("close:"))
+        .unwrap_or(armed)
+}
 
 /// Where a list is shown, which decides what closing it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,6 +306,8 @@ pub(crate) struct SessionLinksList {
     armed: Option<String>,
     /// The entry under the pointer: only it shows its pin and ×.
     hovered: Option<String>,
+    /// The PR whose ⋯ menu is open, by key.
+    menu_open: Option<String>,
     /// Links removed here whose removal gxserver has not published yet: they are already drawn
     /// under Removed (gx-core `SessionLinks::without_removed`).
     removing: Vec<String>,
@@ -333,6 +384,7 @@ impl SessionLinksList {
             host,
             armed: None,
             hovered: None,
+            menu_open: None,
             removing: Vec::new(),
             folded: folded_session_link_groups(),
             suggested_open: suggested_open_on_open(links.as_ref()),
@@ -345,6 +397,52 @@ impl SessionLinksList {
             merged,
             _observe: observe,
         }
+    }
+
+    /// Whether the pointer moved off the row of the armed ×, Merge or Close, which lets it go.
+    fn armed_lets_go(&self) -> bool {
+        self.armed
+            .as_deref()
+            .is_some_and(|armed| Some(armed_row(armed)) != self.hovered.as_deref())
+    }
+
+    /// Arms `armed_key` for `REMOVE_ARMED_FOR`, or returns `true` when it already was (the
+    /// confirming click), letting it go.
+    fn arm_or_confirm(&mut self, armed_key: String, cx: &mut Context<Self>) -> bool {
+        if self.armed.as_deref() == Some(armed_key.as_str()) {
+            self.armed = None;
+            cx.notify();
+            return true;
+        }
+        self.armed = Some(armed_key.clone());
+        cx.spawn(async move |list, cx| {
+            cx.background_executor().timer(REMOVE_ARMED_FOR).await;
+            let _ = list.update(cx, |list, cx| {
+                if list.armed.as_deref() == Some(&armed_key) {
+                    list.armed = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+        false
+    }
+
+    /// Merge, Ready for review or Close on a PR.
+    fn run_pull_request_action(&mut self, key: &str, action: &str, cx: &mut Context<Self>) {
+        self.menu_open = None;
+        let sidebar_id = self.key.to_sidebar_session_id();
+        self.send(
+            json!({
+                "type": "sessionPullRequestAction",
+                "sessionId": sidebar_id,
+                "key": key,
+                "action": action,
+            }),
+            cx,
+        );
+        cx.notify();
     }
 
     fn close(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -489,15 +587,349 @@ impl SessionLinksList {
         // CDXC:SessionLinks 2026-10-24 DECISION: User: "please don't show x to remove link that's pinned". A pinned link has no ×; unpin it first to remove it.
         let remove =
             (!link.pinned && (hovered || armed)).then(|| self.render_remove_button(link, cx));
+        let menu_open = self.menu_open.as_deref() == Some(link.key.as_str());
+        let more = (link.offers_pull_request_actions() && (hovered || menu_open))
+            .then(|| self.render_more_button(link, menu_open, cx));
         let actions = h_flex()
             .flex_shrink_0()
             .gap(px(2.0))
+            .children(self.render_pull_request_buttons(link, cx))
+            .children(more)
             .when(hovered || armed || link.pinned, |actions| {
                 actions.child(pin_button)
             })
             .children(remove)
             .into_any_element();
         self.render_entry(link, actions, cx)
+    }
+
+    /// The buttons an open PR always shows when they apply (Q5910, Q5911): Fix, Resolve, then
+    /// Merge (or Ready for review on a draft).
+    fn render_pull_request_buttons(
+        &self,
+        link: &SessionLink,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut buttons = Vec::new();
+        let sidebar_id = self.key.to_sidebar_session_id();
+        for (kind, label, tooltip, shown) in [
+            (
+                "fix",
+                "Fix",
+                "Put a task to fix the failing checks in the chat box",
+                link.offers_fix(),
+            ),
+            (
+                "resolve",
+                "Resolve",
+                "Put a task to resolve the conflicts in the chat box",
+                link.offers_resolve(),
+            ),
+        ] {
+            if !shown {
+                continue;
+            }
+            let key = link.key.clone();
+            let sidebar_id = sidebar_id.clone();
+            buttons.push(Self::text_button(
+                format!("session-link-{kind}-{}", link.key),
+                None,
+                label,
+                tooltip.to_string(),
+                false,
+                move |list, _, window, cx| {
+                    list.send(
+                        json!({
+                            "type": "sessionPullRequestTask",
+                            "sessionId": sidebar_id,
+                            "key": key,
+                            "kind": kind,
+                        }),
+                        cx,
+                    );
+                    list.close(window, cx);
+                },
+                cx,
+            ));
+        }
+        if link.offers_pull_request_actions() && link.is_draft() {
+            let key = link.key.clone();
+            buttons.push(Self::text_button(
+                format!("session-link-ready-{}", link.key),
+                None,
+                "Ready",
+                "Mark ready for review".to_string(),
+                false,
+                move |list, _, _, cx| list.run_pull_request_action(&key, "ready", cx),
+                cx,
+            ));
+        } else if link.offers_merge_button() {
+            let armed_key = format!("merge:{}", link.key);
+            let armed = self.armed.as_deref() == Some(armed_key.as_str());
+            let key = link.key.clone();
+            buttons.push(Self::text_button(
+                format!("session-link-merge-{}", link.key),
+                Some("titlebar/git-merge.svg"),
+                if armed { "Confirm" } else { "Merge" },
+                if armed {
+                    "Click again to merge".to_string()
+                } else {
+                    "Merge this PR".to_string()
+                },
+                armed,
+                move |list, _, _, cx| {
+                    if list.arm_or_confirm(armed_key.clone(), cx) {
+                        list.run_pull_request_action(&key, "merge", cx);
+                    }
+                },
+                cx,
+            ));
+        }
+        buttons
+    }
+
+    /// A small bordered text button on a row (Fix, Resolve, Merge, Ready); `armed` gives it the
+    /// soft red of an armed ×.
+    #[allow(clippy::too_many_arguments)]
+    fn text_button(
+        id: String,
+        icon: Option<&'static str>,
+        label: &'static str,
+        tooltip: String,
+        armed: bool,
+        on_click: impl Fn(&mut Self, &gpui::ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let red = session_link_tone_color(SessionLinkTone::Closed);
+        let ink: gpui::Hsla = if armed {
+            red
+        } else {
+            chrome_ink().opacity(0.9).into()
+        };
+        let aria = tooltip.clone();
+        h_flex()
+            .id(gpui::SharedString::from(id))
+            .flex_shrink_0()
+            .h(px(BUTTON_HEIGHT))
+            .px(px(7.0))
+            .gap(px(4.0))
+            .items_center()
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(chrome_ink().opacity(0.14))
+            .bg(if armed {
+                red.opacity(0.16)
+            } else {
+                chrome_ink().opacity(0.06).into()
+            })
+            .hover(|button| button.bg(chrome_ink().opacity(0.14)))
+            .cursor_pointer()
+            .text_size(px(11.5))
+            .text_color(ink)
+            .whitespace_nowrap()
+            .role(gpui::Role::Button)
+            .aria_label(aria)
+            .children(icon.map(|icon| titlebar_svg_icon(icon, 11.0, ink)))
+            .child(label)
+            .tooltip(move |window, cx| sidebar_style_tooltip(tooltip.clone(), window, cx))
+            .on_click(cx.listener(move |list, event, window, cx| {
+                cx.stop_propagation();
+                on_click(list, event, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The ⋯ that opens a PR row's menu.
+    fn render_more_button(
+        &self,
+        link: &SessionLink,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = link.key.clone();
+        h_flex()
+            .id(gpui::SharedString::from(format!(
+                "session-link-more-{}",
+                link.key
+            )))
+            .flex_shrink_0()
+            .h(px(BUTTON_HEIGHT))
+            .px(px(4.0))
+            .items_center()
+            .rounded(px(5.0))
+            .cursor_pointer()
+            .when(open, |button| button.bg(chrome_ink().opacity(0.12)))
+            .hover(|button| button.bg(chrome_ink().opacity(0.12)))
+            .role(gpui::Role::Button)
+            .aria_label("More actions")
+            .child(titlebar_svg_icon(
+                "titlebar/dots.svg",
+                13.0,
+                chrome_ink().opacity(0.7).into(),
+            ))
+            .tooltip(|window, cx| sidebar_style_tooltip("More actions".to_string(), window, cx))
+            .on_click(cx.listener(move |list, _, _, cx| {
+                cx.stop_propagation();
+                list.menu_open = if list.menu_open.as_deref() == Some(key.as_str()) {
+                    None
+                } else {
+                    Some(key.clone())
+                };
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// A PR row's ⋯ menu, drawn in the list right under its row so the list's window never clips
+    /// it: Watch this PR, then Merge (Ready for review on a draft) and Close PR.
+    fn render_pull_request_menu(&self, link: &SessionLink, cx: &mut Context<Self>) -> AnyElement {
+        let red = session_link_tone_color(SessionLinkTone::Closed);
+        let sidebar_id = self.key.to_sidebar_session_id();
+        let hover_key = link.key.clone();
+        let mut menu = v_flex()
+            .id(gpui::SharedString::from(format!(
+                "session-link-menu-{}",
+                link.key
+            )))
+            .w(px(MENU_WIDTH))
+            .h(px(pull_request_menu_height(link)))
+            .p(px(4.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(titlebar_popup_menu_border_color())
+            .bg(popup_menu_surface())
+            // The menu counts as its row, so an armed Close holds while the pointer is on it.
+            .on_hover(cx.listener(move |list, hovered: &bool, _, cx| {
+                if *hovered {
+                    list.hovered = Some(hover_key.clone());
+                } else if list.hovered.as_deref() == Some(hover_key.as_str()) {
+                    list.hovered = None;
+                }
+                if list.armed_lets_go() {
+                    list.armed = None;
+                }
+                cx.notify();
+            }));
+        for item in pull_request_menu_items(link) {
+            let key = link.key.clone();
+            let (icon, label, ink, on_click): (
+                Option<&'static str>,
+                String,
+                gpui::Hsla,
+                Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
+            ) = match item {
+                PullRequestMenuItem::Separator => {
+                    menu = menu.child(
+                        div()
+                            .h(px(MENU_SEPARATOR_HEIGHT))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .px(px(6.0))
+                            .child(
+                                div()
+                                    .h(px(1.0))
+                                    .w_full()
+                                    .bg(titlebar_popup_menu_border_color()),
+                            ),
+                    );
+                    continue;
+                }
+                PullRequestMenuItem::Watch => {
+                    let watched = link.watched;
+                    let sidebar_id = sidebar_id.clone();
+                    (
+                        watched.then_some("titlebar/check.svg"),
+                        "Watch this PR".to_string(),
+                        titlebar_popup_menu_foreground(),
+                        Box::new(
+                            move |list: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                                list.menu_open = None;
+                                list.send(
+                                    json!({
+                                        "type": "watchSessionLink",
+                                        "sessionId": sidebar_id,
+                                        "key": key,
+                                        "watched": !watched,
+                                    }),
+                                    cx,
+                                );
+                                cx.notify();
+                            },
+                        ),
+                    )
+                }
+                PullRequestMenuItem::Ready => (
+                    None,
+                    "Ready for review".to_string(),
+                    titlebar_popup_menu_foreground(),
+                    Box::new(
+                        move |list: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                            list.run_pull_request_action(&key, "ready", cx);
+                        },
+                    ),
+                ),
+                PullRequestMenuItem::Merge | PullRequestMenuItem::Close => {
+                    let (action, label, confirm) = if item == PullRequestMenuItem::Merge {
+                        ("merge", "Merge", "Click again to merge")
+                    } else {
+                        ("close", "Close PR", "Click again to close")
+                    };
+                    let armed_key = format!("{action}:{}", link.key);
+                    let armed = self.armed.as_deref() == Some(armed_key.as_str());
+                    (
+                        None,
+                        if armed { confirm } else { label }.to_string(),
+                        if armed {
+                            red
+                        } else {
+                            titlebar_popup_menu_foreground()
+                        },
+                        Box::new(
+                            move |list: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                                if list.arm_or_confirm(armed_key.clone(), cx) {
+                                    list.run_pull_request_action(&key, action, cx);
+                                }
+                            },
+                        ),
+                    )
+                }
+            };
+            let id = format!("session-link-menu-{:?}-{}", item, link.key);
+            menu = menu.child(
+                h_flex()
+                    .id(gpui::SharedString::from(id))
+                    .h(px(MENU_ITEM_HEIGHT))
+                    .flex_shrink_0()
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .items_center()
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .hover(|row| row.bg(titlebar_popup_menu_hover_color()))
+                    .text_size(px(12.0))
+                    .text_color(ink)
+                    .whitespace_nowrap()
+                    .child(
+                        div()
+                            .w(px(12.0))
+                            .flex_shrink_0()
+                            .children(icon.map(|icon| titlebar_svg_icon(icon, 12.0, ink))),
+                    )
+                    .child(label)
+                    .on_click(cx.listener(move |list, _, window, cx| {
+                        cx.stop_propagation();
+                        on_click(list, window, cx);
+                    })),
+            );
+        }
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .justify_end()
+            .pr(px(6.0))
+            .child(menu)
+            .into_any_element()
     }
 
     /// Every entry's row (a linked link, a suggestion, a removed link): icon, number, title and
@@ -519,7 +951,8 @@ impl SessionLinksList {
             link.title.clone().unwrap_or_default()
         };
         let detail = link.detail_line();
-        let failing = link.checks.as_deref() == Some("failing");
+        let failing = link.detail_is_bad();
+        let watched = link.watched;
         let row_key = link.key.clone();
         let card_text = link.hover_card_text();
         let row_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -558,7 +991,7 @@ impl SessionLinksList {
                     list.hovered = None;
                 }
                 // Moving off a row lets go of its armed ×.
-                if list.armed.is_some() && list.armed != list.hovered {
+                if list.armed_lets_go() {
                     list.armed = None;
                 }
                 cx.notify();
@@ -609,6 +1042,31 @@ impl SessionLinksList {
                                     .text_color(chrome_ink().opacity(0.96))
                                     .child(link.label.clone()),
                             )
+                            // A watched PR (Q5912): a small eye after its number.
+                            .when(watched, |line| {
+                                line.child(
+                                    div()
+                                        .id(gpui::SharedString::from(format!(
+                                            "session-link-watched-{}",
+                                            link.key
+                                        )))
+                                        .flex_shrink_0()
+                                        .pt(px(2.0))
+                                        .child(titlebar_svg_icon(
+                                            "titlebar/eye-filled.svg",
+                                            11.0,
+                                            chrome_ink().opacity(0.55).into(),
+                                        ))
+                                        .tooltip(|window, cx| {
+                                            sidebar_style_tooltip(
+                                                "Watched: its changes message the agent"
+                                                    .to_string(),
+                                                window,
+                                                cx,
+                                            )
+                                        }),
+                                )
+                            })
                             .child(
                                 div()
                                     .flex_1()
@@ -782,14 +1240,26 @@ impl SessionLinksList {
 
     /// The list's height for what it shows now, capped by `max_height`.
     pub(crate) fn fitted_height(&self) -> f32 {
-        session_links_list_height_showing(
-            self.shown_links().as_ref(),
+        let shown = self.shown_links();
+        // An open ⋯ menu is drawn in the list under its row, so the list grows by it.
+        let menu = self
+            .menu_open
+            .as_deref()
+            .and_then(|key| shown.as_ref()?.items.iter().find(|link| link.key == key))
+            .filter(|link| {
+                SESSION_LINK_GROUPS
+                    .iter()
+                    .any(|(group, _)| link_in_group(link, group) && !self.is_folded(group))
+            })
+            .map_or(0.0, |link| pull_request_menu_height(link) + 2.0);
+        (session_links_list_height_showing(
+            shown.as_ref(),
             &self.merged,
             &self.shown_folded(),
             self.all_suggested,
-        )
-        .min(self.max_height)
-        .max(80.0)
+        ) + menu)
+            .min(self.max_height)
+            .max(80.0)
     }
 
     /// The list as drawn: gxserver's, with the links removed here already under Removed.
@@ -905,7 +1375,7 @@ impl SessionLinksList {
                             list.hovered = None;
                         }
                         // Moving off the header lets go of its armed ×.
-                        if list.armed.is_some() && list.armed != list.hovered {
+                        if list.armed_lets_go() {
                             list.armed = None;
                         }
                         cx.notify();
@@ -1055,7 +1525,7 @@ impl SessionLinksList {
                         11.0,
                         chrome_ink().opacity(0.55).into(),
                     ))
-                    .child("Merged worktrees")
+                    .child(ghostex_i18n::tr("Merged worktrees"))
                     .when(count > 0, |left| left.child(count.to_string())),
             )
             .child(div().flex_1())
@@ -1093,7 +1563,7 @@ impl SessionLinksList {
                                     cx.stop_propagation();
                                     list.send(clean_up_cmd.clone(), cx);
                                 }))
-                                .child("Clean up"),
+                                .child(ghostex_i18n::tr("Clean up")),
                         )
                         .child(
                             h_flex()
@@ -1120,7 +1590,7 @@ impl SessionLinksList {
                                     cx.stop_propagation();
                                     list.send(keep_cmd.clone(), cx);
                                 }))
-                                .child("Keep"),
+                                .child(ghostex_i18n::tr("Keep")),
                         ),
                 )
             })
@@ -1244,7 +1714,7 @@ impl SessionLinksList {
                 } else if list.hovered.as_deref() == Some(hover_key.as_str()) {
                     list.hovered = None;
                 }
-                if list.armed.is_some() && list.armed != list.hovered {
+                if list.armed_lets_go() {
                     list.armed = None;
                 }
                 cx.notify();
@@ -1374,7 +1844,7 @@ impl SessionLinksList {
                             cx.stop_propagation();
                             list.send(undo_cmd.clone(), cx);
                         }))
-                        .child("Undo"),
+                        .child(ghostex_i18n::tr("Undo")),
                 )
             })
             .child(Self::icon_button(
@@ -1522,6 +1992,9 @@ impl Render for SessionLinksList {
             if !self.is_folded(section) {
                 for item in items {
                     body = body.child(self.render_row(item, cx));
+                    if self.menu_open.as_deref() == Some(item.key.as_str()) {
+                        body = body.child(self.render_pull_request_menu(item, cx));
+                    }
                 }
             }
         }
@@ -1551,7 +2024,7 @@ impl Render for SessionLinksList {
                     .p(px(12.0))
                     .text_size(px(12.0))
                     .text_color(chrome_ink().opacity(0.55))
-                    .child("This session has no links."),
+                    .child(ghostex_i18n::tr("This session has no links.")),
             );
         }
         // + opens the "Add a link" dialog, which takes the keyboard (this popup never does), and
@@ -1610,7 +2083,7 @@ impl Render for SessionLinksList {
                             .text_size(px(13.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(chrome_ink().opacity(0.96))
-                            .child("Links")
+                            .child(ghostex_i18n::tr("Links"))
                             .child(
                                 div()
                                     .font_weight(FontWeight::NORMAL)

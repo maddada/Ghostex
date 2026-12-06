@@ -142,8 +142,9 @@ impl GhostexGpuiApp {
             self.native_app_modal
                 .as_ref()
                 .map(|modal| modal.window.into()),
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            self.cef_component_window.map(Into::into),
+            self.settings_window
+                .as_ref()
+                .map(|modal| modal.window.into()),
         ]
         .into_iter()
         .flatten()
@@ -188,6 +189,10 @@ impl GhostexGpuiApp {
         // Its sessions' own windows close with it and do not come back (app/session_popup/).
         for popup in self.take_session_popup_windows() {
             close_owned_window(popup, cx);
+        }
+        // So do its side panel and tab windows; they stay out and come back with their projects.
+        for panel in self.take_side_panel_windows() {
+            close_owned_window(panel, cx);
         }
     }
 

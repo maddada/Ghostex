@@ -452,6 +452,27 @@ EOF
 	GXSERVER_RUST_BIN="$output_path"
 }
 
+# Builds the tray icon's helper (apps/tray-helper), a crate of its own, for the package's
+# GhostexTray.app (CDXC:Tray in package-macos-gxserver-bundles.sh).
+build_tray_helper() {
+	local cargo_bin cargo_target crate_root output_path
+	crate_root="$REPO_ROOT/apps/tray-helper"
+	cargo_bin="$(resolve_gxserver_rust_cargo)"
+	cargo_target="$(gxserver_rust_cargo_target)"
+	output_path="$crate_root/target/$cargo_target/release/ghostex-tray"
+	TRAY_HELPER_BIN=""
+	(
+		cd "$crate_root"
+		unset GHOSTEX_COMPONENT_SIGNING_KEY
+		"$cargo_bin" build --release --target "$cargo_target"
+	)
+	if ! binary_supports_macos_arch "$output_path" "$GHOSTEX_MACOS_ARCH"; then
+		echo "Tray helper binary does not contain $GHOSTEX_MACOS_ARCH: $output_path" >&2
+		exit 1
+	fi
+	TRAY_HELPER_BIN="$output_path"
+}
+
 gxserver_rust_package_supports_macos_arch() {
 	local target_dir="$1"
 	local binary_path
@@ -545,13 +566,14 @@ package_gxserver_rust_package() {
 	local package_dir="$1"
 	local rust_bin="$2"
 	local package_version="$3"
+	local tray_bin="$4"
 	# CDXC:Release 2026-06-22-16:17: Local and release macOS builds no longer keep the deleted gxserver/ TypeScript source tree. Assemble the Rust daemon package directly from server and app-owned tool binaries so `cargo xtask start` never cds into gxserver/ for the default packaged daemon.
 	# CDXC:Build 2026-06-22-23:23: zmx remains required.
 	# CDXC:Release 2026-10-22 WHY: the package no longer ships the TypeScript-era npm package.json, README.md and dist/protocol exports (about 0.2 MB of the download). Nothing reads them: the app, the CLI, `cargo xtask start` and the remote install use only bin/ and build-identity.json, and the Linux remote package dropped the same files on 2026-07-13 (server/package-remote-linux.mjs).
 	# CDXC:RemotePairing 2026-11-04: gxserver and zmx are the main executables of GhostexServer.app and GhostexSessions.app, with bin/ links to them, so macOS keeps their privacy grants across builds (WHY in package-macos-gxserver-bundles.sh).
 	rm -rf "$package_dir"
 	mkdir -p "$package_dir"
-	"$SCRIPT_DIR/package-macos-gxserver-bundles.sh" "$package_dir" "$rust_bin" "$WEB_DIR/bin/zmx" "$package_version"
+	"$SCRIPT_DIR/package-macos-gxserver-bundles.sh" "$package_dir" "$rust_bin" "$WEB_DIR/bin/zmx" "$package_version" "$tray_bin"
 	write_gxserver_package_build_identity "$package_dir" "$package_version"
 }
 
@@ -778,12 +800,14 @@ package_gxserver_if_needed() {
 		echo "Rust gxserver build did not produce an executable daemon path." >&2
 		exit 1
 	fi
+	build_tray_helper
 	package_version="$(gxserver_rust_package_version)"
 	package_digest="$(fingerprint_inputs \
 		--value "gxserver-package-v11-app-bundle-icons" \
 		--value "arch=$GHOSTEX_MACOS_ARCH" \
 		--value "version=$package_version" \
 		--value "rust=$(path_identity "$rust_bin")" \
+		--value "tray=$(path_identity "$TRAY_HELPER_BIN")" \
 		--path "$SCRIPT_DIR/prepare-macos-runtime.sh" \
 		--path "$SCRIPT_DIR/package-macos-gxserver-bundles.sh" \
 		--path "$SCRIPT_DIR/write-macos-icns.py" \
@@ -802,7 +826,7 @@ package_gxserver_if_needed() {
 	fi
 
 	echo "Packaging Rust gxserver with $rust_bin"
-	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version"
+	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN"
 	rm -rf "$target_dir"
 	cp -R "$package_dir" "$target_dir"
 	write_cache_stamp "gxserver-package-$GHOSTEX_MACOS_ARCH" "$package_digest"

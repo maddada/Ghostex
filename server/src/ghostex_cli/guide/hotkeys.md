@@ -15,6 +15,12 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Inbox: Previous Item | `up` |  | none |  | While the Session Inbox has keyboard focus, move to the previous item. | `inboxPreviousItem` |
 | Inbox: Open Item | `enter` |  | none |  | While the Session Inbox has keyboard focus, open the highlighted item. | `inboxOpenItem` |
 | Inbox: Snooze Item | `s` |  | none |  | While the Session Inbox has keyboard focus, open the Snooze menu for the highlighted item. | `inboxSnooze` |
+| Next Waiting Page or Question | `ctrl+alt+n` | `cmd+alt+shift+n` | none |  | Open the next page or form waiting in the Session Inbox, then step through its questions, then Anything else?, then Send. Works in a page's window too. | `nextWaitingQuestion` |
+| Previous Question | `ctrl+alt+b` | `cmd+alt+shift+b` | none |  | In a page or form you are stepping through, go back to the question before. | `previousWaitingQuestion` |
+| Answer Above | `ctrl+alt+up` | `cmd+alt+shift+up` | none |  | In a page or form you are stepping through, move to the answer above. | `questionAnswerUp` |
+| Answer Below | `ctrl+alt+down` | `cmd+alt+shift+down` | none |  | In a page or form you are stepping through, move to the answer below. | `questionAnswerDown` |
+| Pick Answer or Send | `ctrl+alt+enter` | `cmd+alt+shift+enter` | none |  | In a page or form you are stepping through, pick the highlighted answer (or tick it, when several can be picked); on Send, send. | `questionPick` |
+| Type a Note | `ctrl+alt+t` | `cmd+alt+shift+t` | none |  | In a page or form you are stepping through, put the keyboard in the question's note box (or Anything else?). | `questionNote` |
 | Copy Last Code Block | `cmd+shift+;` |  | none |  | Copy the last code block the agent wrote in the chat session you are in. | `copyLastChatCodeBlock` |
 | Copy Last Reply | `cmd+shift+c` |  | none |  | Copy the agent's last reply in the chat session you are in. | `copyLastChatReply` |
 | Toggle Summary Mode | `ctrl+alt+s` | `cmd+alt+shift+s` | none |  | Turn Summary view on in the chat session you are in, or off again to Normal view. | `toggleChatSummaryMode` |
@@ -28,6 +34,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | New Chat: Branch | `alt+b` |  | none |  | While a new chat's message box has focus, open the last part of the bar above it: This folder's branch, a new worktree's base branch, the existing worktree, or the Cloud Box pick. It takes Option+B from the message box on a Mac (no ∫ there): if your keyboard types a letter with Option+B, pick another key. | `newChatPickBranch` |
 | New Chat: Agent | `alt+a` |  | none |  | While a new chat's message box has focus, open the model picker at the bottom left, where each agent has a tab. It takes Option+A from the message box on a Mac (no å there): if your keyboard types a letter with Option+A, pick another key. | `newChatPickAgent` |
 | Toggle Voice Agent | `ctrl+alt+v` | `cmd+alt+shift+v` | `ctrl+alt+v` | `cmd+alt+shift+v` | Start a spoken conversation with the voice agent, or end the one that is running. | `toggleVoiceAgent` |
+| Open Usage | unassigned |  | unassigned |  | Show Usage in the main window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to go back. | `toggleUsageWindow` |
 | Session: Voice Call | unassigned |  | unassigned |  | Start a voice call about the session you are looking at, or move the open call to it. | `voiceCallAboutSession` |
 | Hold to Talk | unassigned |  | unassigned |  | During a voice call, hold to talk to the voice agent and let go to send; in a muted Regular call, hold to unmute. Works even while you're typing. | `holdToTalk` |
 | Dictate | `ctrl+alt+space` |  | none |  | Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Voice > Hotkey mode). | `toggleDictation` |
@@ -52,6 +59,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Toggle View Panel | `cmd+alt+b` |  | `cmd+alt+b` |  | Open or close the view panel beside your sessions. | `toggleViewPanel` |
 | Expand Side Panel | `cmd+ctrl+e` |  | `cmd+ctrl+e` |  | Expand the side panel over the Agents Panel, or bring the Agents Panel back. | `expandViewPanel` |
 | Expand Side Panel Fully | `cmd+ctrl+shift+e` |  | `cmd+ctrl+shift+e` |  | Expand the side panel over the Agents Panel and hide the sidebar, or bring both back. | `expandViewPanelFully` |
+| Pop Out Side Panel | unassigned |  | unassigned |  | Move the side panel, with all its tabs, into a window of its own, or bring it back. | `popOutSidePanel` |
 | Session: Rename | `cmd+r` | `cmd+shift+r` | `cmd+r` | `cmd+shift+r` | Rename the focused session. | `renameActiveSession` |
 | Open Browser Pane | `cmd+t` |  | `cmd+t` | `cmd+shift+l` | Open a browser tab beside the focused tab. | `openBrowserPane` |
 | Switch to Agents | unassigned |  | unassigned |  | Switch to Agents view. | `switchAgentsView` |

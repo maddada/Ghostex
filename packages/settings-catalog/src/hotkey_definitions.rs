@@ -80,6 +80,69 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("inboxSnooze")), ("kind", J::Str("chatAction"))]),
     },
+    // CDXC:Hotkeys 2026-12-03 DECISION:
+    // Issue #1069, user's picks on the hotkeys page (Q5800 A "One Next key, six keys", Q5801 C "Keys in tooltips", Q5802 A "A Questions and pages group, Inbox keys included"): six keys walk what waits on the reader. Next opens the first page or form in the focused chat's Session Inbox, then steps question by question, then "Anything else?", then Send; Back goes the other way; Up and Down move between a question's answers; Pick picks or ticks the highlighted answer (on Send it sends); Note puts the keyboard in the note box. Control+Option on a Mac. On Windows and Linux Ctrl+Alt+N, B, Up and Down are already Session Note, Toggle View Panel and Focus Up/Down, and Ctrl+Alt+T opens a terminal on several Linux desktops, so all six are Ctrl+Alt+Shift there, the shape Summary mode uses. They act in a Live page's window too, caught before the page gets them (cef/shell/lifecycle.rs).
+    // SEE-ALSO: apps/desktop/src/app/native_chat/question_steps.rs, server/src/visual_pages/kit.rs (`step`), packages/gx-core/src/quick_access/commands.rs (the palette group).
+    HotkeyDefinition {
+        id: "nextWaitingQuestion",
+        title: "Next Waiting Page or Question",
+        description: "Open the next page or form waiting in the Session Inbox, then step through its questions, then Anything else?, then Send. Works in a page's window too.",
+        default_key: "ctrl+alt+n",
+        windows_linux_default_key: Some("cmd+alt+shift+n"),
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("nextWaitingQuestion")), ("kind", J::Str("focusedChatAction"))]),
+    },
+    HotkeyDefinition {
+        id: "previousWaitingQuestion",
+        title: "Previous Question",
+        description: "In a page or form you are stepping through, go back to the question before.",
+        default_key: "ctrl+alt+b",
+        windows_linux_default_key: Some("cmd+alt+shift+b"),
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("previousWaitingQuestion")), ("kind", J::Str("focusedChatAction"))]),
+    },
+    HotkeyDefinition {
+        id: "questionAnswerUp",
+        title: "Answer Above",
+        description: "In a page or form you are stepping through, move to the answer above.",
+        default_key: "ctrl+alt+up",
+        windows_linux_default_key: Some("cmd+alt+shift+up"),
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("questionAnswerUp")), ("kind", J::Str("focusedChatAction"))]),
+    },
+    HotkeyDefinition {
+        id: "questionAnswerDown",
+        title: "Answer Below",
+        description: "In a page or form you are stepping through, move to the answer below.",
+        default_key: "ctrl+alt+down",
+        windows_linux_default_key: Some("cmd+alt+shift+down"),
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("questionAnswerDown")), ("kind", J::Str("focusedChatAction"))]),
+    },
+    HotkeyDefinition {
+        id: "questionPick",
+        title: "Pick Answer or Send",
+        description: "In a page or form you are stepping through, pick the highlighted answer (or tick it, when several can be picked); on Send, send.",
+        default_key: "ctrl+alt+enter",
+        windows_linux_default_key: Some("cmd+alt+shift+enter"),
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("questionPick")), ("kind", J::Str("focusedChatAction"))]),
+    },
+    HotkeyDefinition {
+        id: "questionNote",
+        title: "Type a Note",
+        description: "In a page or form you are stepping through, put the keyboard in the question's note box (or Anything else?).",
+        default_key: "ctrl+alt+t",
+        windows_linux_default_key: Some("cmd+alt+shift+t"),
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("questionNote")), ("kind", J::Str("focusedChatAction"))]),
+    },
     HotkeyDefinition {
         id: "copyLastChatCodeBlock",
         title: "Copy Last Code Block",
@@ -224,6 +287,23 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         alternate_default_keys: &[],
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("toggleVoiceAgent")), ("kind", J::Str("toggleVoiceAgent"))]),
+    },
+    // CDXC:AgentProviders 2026-12-04 DECISION:
+    // User (Q5951 "No shortcut by default" for Usage): the action has no key until the user sets
+    // one in Hotkeys; once set it turns Usage on and off again. Commands lists it as Open Usage
+    // (Q5864 options page: "in Commands as Open Usage"). Usage fills the main window like the
+    // Agents Hub since 2026-12-04 (user: "i want usage to be a full screen thing like agents hub");
+    // the id keeps its old name so hotkeys people set still work.
+    // SEE-ALSO: apps/desktop/src/app/window/usage_window/.
+    HotkeyDefinition {
+        id: "toggleUsageWindow",
+        title: "Open Usage",
+        description: "Show Usage in the main window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to go back.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("toggleUsageWindow")), ("kind", J::Str("toggleUsageWindow"))]),
     },
     // CDXC:VoiceMode 2026-10-23 DECISION:
     // User, asked "Where do you start a voice call about one session on the computer?", picked the header headset's arrow; every entry point also gets a hotkey with no key set (the question's note). Voice Call About This Session starts a voice call limited to the session the work area shows, or moves the open call to it.
@@ -519,6 +599,18 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         alternate_default_keys: &[],
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("expandViewPanelFully")), ("kind", J::Str("expandViewPanelFully"))]),
+    },
+    // CDXC:SidePanel 2026-12-03 DECISION:
+    // User: "pop out all the side panel tabs ... in separate window". Pop Out Side Panel moves the project's side panel into a window of its own and brings it back; no default key, so it is set in Settings > Keyboard and run from Cmd+Shift+P.
+    HotkeyDefinition {
+        id: "popOutSidePanel",
+        title: "Pop Out Side Panel",
+        description: "Move the side panel, with all its tabs, into a window of its own, or bring it back.",
+        default_key: "",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("popOutSidePanel")), ("kind", J::Str("popOutSidePanel"))]),
     },
     // Ctrl+R is reverse history search in the terminal.
     HotkeyDefinition {

@@ -6,6 +6,7 @@
 //!
 //! CDXC:Theming 2026-10-16 DECISION:
 //! User: "doesn't look so good … can we please make this look nicer? … don't copy everything", then picked direction A (Calm rows) of the mockups in docs/2026-10-16/theme-page. Supersedes the 2026-09-25 layout. The Theme page's rows carry an icon tile (this page only; other pages keep their rows). Appearance is three preview cards (System, Light, Dark). Each group is one card whose rare rows fold under a More row: Colours (Dark mode colour and Light mode colour as two rows of squares, Colourfulness; More: the sidebar and work area set apart, the active pane outline), Transparency (one Off / Dark only / Always control replacing Enable transparency and Use transparency, Strength, Blur, Behind the glass with its pictures or Live gallery; More: picture position, Live speed and brightness, play only when plugged in, the four tints, menu blur) and Chat and terminal (the two themes; More: the terminal palettes), then Related on General. The three-way choices keep the existing row control ("same as what we have now dont change this") and Blur stays as it was ("dont change this"). Custom colour is a "+" square after the squares that opens the Pick Color dialog right at it; no rows open under the colour row (2026-10-17, User: "very bad to have the same colors twice here why??? pls fix no need for these 2 rows that appear when i click on the + option in the colors pls"). The custom colour's depth has no control of its own: Colourfulness sets it (2026-10-17, the user's pick: "Remove it: Colourfulness alone sets how deep the custom colour is"). The squares are "smaller and simpler": 20px, one flat colour, today's ring drawn thinner. A search hit inside a group's More opens it. The page itself is split into four since 2026-11-18 (CDXC:Settings in model.rs): Appearance and the presets lead Themes, the active pane outline moved to Window & Layout, the terminal palettes show without a More row, Theme colours is Fine-tune colours with every row under its More row, and Related on General is gone (its two links sat in Size & Zoom and Terminal colours until 2026-11-19, when the settings they opened moved onto these pages: CDXC:Settings in the settings catalog's general/theme.rs).
+mod ai_card;
 pub(crate) mod art;
 pub(crate) mod artwork;
 mod chat_colours;
@@ -13,6 +14,7 @@ mod chat_preview;
 pub(crate) mod colours;
 mod community;
 mod controls;
+mod customize;
 mod font;
 pub(crate) mod gallery;
 mod interface_scale;
@@ -32,9 +34,10 @@ mod user_themes;
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::{
-    DropdownState, FieldStates, RowSpec, SettingsPage, SliderSaver, bool_segmented_key,
-    open_tint_picker, reset_key, searchable_select_field, segmented_field, select_field,
-    setting_row, settings_section, toggle_field, toggle_field_with, trigger_tint_picker,
+    ButtonVariant, DropdownState, FieldStates, RowSpec, SettingsPage, SliderSaver,
+    bool_segmented_key, open_tint_picker, reset_key, searchable_select_field, segmented_field,
+    select_field, setting_row, settings_icon_button, settings_section, toggle_field,
+    toggle_field_with, trigger_tint_picker,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -43,13 +46,13 @@ use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsStoreEvent, SettingsValues};
 use colours::{
     COLOURFULNESS_LAST_POSITION, area_colourfulness_patch, colourfulness_display_step,
-    colourfulness_patch, colourfulness_points, colourfulness_step_index, paired_preset,
-    preset_label, preset_options, preview_colours, preview_scheme_dark, swatch_paint,
+    colourfulness_patch, colourfulness_points, colourfulness_step_index, preset_label,
+    preset_options, preview_colours, swatch_paint,
 };
 use controls::{
     ICON_APPEARANCE, ICON_CHAT, ICON_COLOURFULNESS, ICON_DARK, ICON_LIGHT, ICON_TERMINAL,
-    SWATCH_GAP, appearance_card, colourfulness_preview, colourfulness_slider, custom_swatch,
-    more_options_button, swatch,
+    SWATCH_GAP, colourfulness_preview, colourfulness_slider, custom_swatch, more_options_button,
+    swatch,
 };
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
@@ -153,14 +156,11 @@ pub(crate) struct ThemeTab {
     /// Which appearance the Colourfulness preview shows while Appearance is System (the window's
     /// own, or light for the preview binary's `theme-light-scheme`).
     pub(super) scheme_dark: bool,
-    /// `pickedOnPurpose`: a colour was picked in that appearance, so the other stops following it.
-    picked_dark: bool,
-    picked_light: bool,
     /// `splitAreas`: More colour options sets the sidebar and work area apart.
     split_areas: bool,
     more_open: [bool; 4],
-    /// The Live gallery edits the light mode's style (`editing`).
-    pub(super) live_editing_light: bool,
+    /// Customize this look's groups that are open (customize.rs).
+    folds: [bool; 5],
     /// Why the last picked glass video was refused, and for which appearance.
     pub(super) video_error: Option<(bool, String)>,
     pub(super) images: HashMap<String, Arc<RenderImage>>,
@@ -180,8 +180,10 @@ pub(crate) struct ThemeTab {
     /// The agent-made looks: the one being applied or undone, and the last one applied
     /// (prompt_gallery.rs).
     prompt_gallery: prompt_gallery::PromptGallery,
-    /// Your themes: naming, the … actions and Undo of the last switch (user_themes.rs).
+    /// Your themes: naming and the ⋯ menu open (user_themes.rs).
     user_themes: user_themes::UserThemes,
+    /// The AI card's line about who draws the artwork (ai_card.rs).
+    ai_card: ai_card::AiCard,
     /// The Colours card's width at the last paint, so rows too narrow for their label and control
     /// side by side put the control under the label (`stacks`).
     row_width: Rc<Cell<f32>>,
@@ -248,11 +250,9 @@ impl ThemeTab {
             page,
             fields: FieldStates::default(),
             scheme_dark,
-            picked_dark: false,
-            picked_light: false,
             split_areas,
             more_open: REMEMBERED_MORE_OPEN.with(Cell::get),
-            live_editing_light: false,
+            folds: Self::remembered_folds(),
             video_error: None,
             images: HashMap::new(),
             posters: HashMap::new(),
@@ -268,6 +268,7 @@ impl ThemeTab {
             submit: submit::SubmitForm::default(),
             prompt_gallery: prompt_gallery::PromptGallery::default(),
             user_themes: user_themes::UserThemes::default(),
+            ai_card: ai_card::AiCard::default(),
             row_width: Rc::new(Cell::new(f32::INFINITY)),
         };
         // More size options opens by itself while the areas are sized apart, so their sliders show.
@@ -275,7 +276,11 @@ impl ThemeTab {
             page.more_open[MoreGroup::Size.index()] = true;
         }
         if page.page == SettingsTabId::Theme {
-            page.load_codex_account(cx);
+            page.load_theme_artist(cx);
+            // A deep link to one of Customize this look's groups opens it (customize.rs).
+            if let Some(section) = page.store.read(cx).request().initial_section.clone() {
+                page.open_fold_for(&section);
+            }
             // From gxserver's copy: the applied line and Applied need it before the tab opens.
             page.load_community(false, cx);
         }
@@ -298,6 +303,7 @@ impl ThemeTab {
             || state == "theme-colours"
         {
             self.more_open = [true; 4];
+            self.folds = [true; 5];
         }
         // The preview binary's `theme-role-picker` opens Your messages' Pick Color dialog.
         if state == "theme-role-picker" {
@@ -375,37 +381,25 @@ impl ThemeTab {
         });
     }
 
-    /// `selectDarkPreset` / `selectLightPreset`: a colour for one appearance, and the same colour
-    /// for the other while it still follows (it matched and was not picked there on purpose).
+    /// Saves a whole look (a saved theme, the look from before trying) as it is, both setups under
+    /// their own keys, not into the shown setup (`SettingsStore::setup_patch`).
+    pub(super) fn save_look(&mut self, patch: Map<String, Value>, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        store.update(cx, |store, cx| {
+            store.apply_patch(patch, "settings:look", cx)
+        });
+    }
+
+    /// A colour for one setup's window (`dark` for the Dark setup). The other setup keeps its own
+    /// colour (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs): it no longer follows.
     fn select_preset(&mut self, dark: bool, preset: String, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
-        let (own_key, other_key) = if dark {
-            ("darkThemePreset", "lightThemePreset")
+        let key = if dark {
+            "darkThemePreset"
         } else {
-            ("lightThemePreset", "darkThemePreset")
-        };
-        let own = values.string(own_key);
-        let other = values.string(other_key);
-        let paired =
-            own != "custom" && paired_preset(dark, &own).as_deref() == Some(other.as_str());
-        let other_picked = if dark {
-            self.picked_light
-        } else {
-            self.picked_dark
+            "lightThemePreset"
         };
         let mut patch = Map::new();
-        patch.insert(own_key.to_string(), json!(preset));
-        if !other_picked
-            && paired
-            && let Some(follow) = paired_preset(dark, &preset)
-        {
-            patch.insert(other_key.to_string(), json!(follow));
-        }
-        if dark {
-            self.picked_dark = true;
-        } else {
-            self.picked_light = true;
-        }
+        patch.insert(key.to_string(), json!(preset));
         self.save_patch(patch, cx);
     }
 }
@@ -487,7 +481,7 @@ impl ThemeCx {
 /// `APPEARANCE_CHOICES`: System, Light, Dark, labelled as `SIDEBAR_THEME_SETTING_OPTIONS` labels them.
 fn appearance_choices() -> Vec<SettingOption> {
     let labels = settings_catalog().options(module::SETTINGS, "SIDEBAR_THEME_SETTING_OPTIONS");
-    ["system", "plain-light", "dark-2"]
+    ["dark-2", "plain-light", "system"]
         .iter()
         .map(|value| SettingOption {
             label: labels
@@ -506,7 +500,7 @@ impl ThemeTab {
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<customize::GroupBody> {
         let p = t.p;
         let values = &t.values;
         let visible_fn = t.visible.clone();
@@ -531,11 +525,10 @@ impl ThemeTab {
             return None;
         }
         let mut rows: Vec<AnyElement> = Vec::new();
-        if dark_colour_visible {
-            rows.push(self.theme_colour_row(t, true, window, cx));
-        }
-        if light_colour_visible {
-            rows.push(self.theme_colour_row(t, false, window, cx));
+        // Only the setup on show's colour (CDXC:Theming 2026-12-03 in setups.rs).
+        let light = self.store.read(cx).setup_light();
+        if (light && light_colour_visible) || (!light && dark_colour_visible) {
+            rows.push(self.theme_colour_row(t, !light, window, cx));
         }
         if visible("themeSidebarContrast") || visible("themeWorkAreaContrast") {
             let step = colourfulness_step_index(values);
@@ -575,15 +568,12 @@ impl ThemeTab {
                         .line_height(px(18.57))
                         .text_color(hsla(p.muted))
                         .whitespace_nowrap()
-                        .child("Set per area")
+                        .child(ghostex_i18n::tr("Set per area"))
                         .into_any_element(),
                 })
                 .child(colourfulness_preview(
                     &p,
-                    preview_colours(
-                        values,
-                        preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark),
-                    ),
+                    preview_colours(values, !self.store.read(cx).setup_light()),
                 ))
                 .into_any_element();
             rows.push(setting_row(
@@ -617,7 +607,7 @@ impl ThemeTab {
         if shown {
             rows.extend(self.more_colour_rows(t, window, cx));
         }
-        settings_section(&p, "Colours", None, None, rows).map(IntoElement::into_any_element)
+        customize::GroupBody::of(None, rows)
     }
 
     /// The window frame rows of the Advanced fold: the window buttons the sidebar's collapse keeps,
@@ -683,6 +673,9 @@ impl ThemeTab {
                 cx,
             ));
         }
+        if t.visible(panels::SCROLLBARS_KEY) {
+            rows.push(self.scrollbars_row(t, cx));
+        }
         settings_section(
             &p,
             t.section_title("windowFrame", "Window frame"),
@@ -693,59 +686,120 @@ impl ThemeTab {
         .map(IntoElement::into_any_element)
     }
 
-    /// Appearance: System, Light and Dark as three preview cards, each a small window in that
-    /// appearance's colours.
-    fn appearance_row(
-        &mut self,
-        t: &ThemeCx,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// Ghostex uses: Dark, Light or Auto, the setup the app shows (`sidebarTheme`).
+    ///
+    /// CDXC:Theming 2026-12-03 DECISION:
+    /// User: "user can pick either to use dark or light mode (or auto) also separately from configuring these 2." Q5955 picked its own small line at the top of Themes, apart from the setup the page edits; it replaces the 2026 System / Light / Dark preview cards.
+    fn appearance_row(&mut self, t: &ThemeCx, cx: &mut Context<Self>) -> AnyElement {
         let p = t.p;
-        let values = &t.values;
-        let current = values.string("sidebarTheme");
-        let dark = preview_colours(values, true);
-        let light = preview_colours(values, false);
-        let cards: Vec<AnyElement> = appearance_choices()
-            .into_iter()
-            .map(|option| {
-                let windows = match option.value.as_str() {
-                    "system" => vec![light, dark],
-                    "plain-light" => vec![light],
-                    _ => vec![dark],
-                };
-                let selected = option.value == current;
-                let value = option.value.clone();
-                appearance_card(
-                    &p,
-                    SharedString::from(format!("theme-appearance-{}", option.value)),
-                    &option.label,
-                    windows,
-                    selected,
-                    move |page, cx| page.save("sidebarTheme", json!(value.clone()), cx),
-                    cx,
-                )
-            })
-            .collect();
-        let control = h_flex()
-            .w_full()
-            .gap(px(16.0))
-            .children(cards)
-            .into_any_element();
-        setting_row(
+        let current = self.store.read(cx).appearance_mode();
+        let options = appearance_choices();
+        let selected = options
+            .iter()
+            .find(|option| option.value == current)
+            .map_or("system", |option| option.value.as_str())
+            .to_string();
+        segmented_field(
             &p,
             "sidebarTheme",
             t.spec_plain(
                 "sidebarTheme",
-                "Appearance",
-                "System follows your computer’s light or dark mode.",
+                "Ghostex uses",
+                "Dark shows the Dark setup, Light the Light setup, and Auto follows your computer\u{2019}s light or dark mode.",
             )
-            .icon(ICON_APPEARANCE)
-            .wide(),
+            .icon(ICON_APPEARANCE),
             Some(reset_key::<Self>("sidebarTheme")),
-            control,
+            &options,
+            Some(selected.as_str()),
+            None,
+            |page: &mut Self, next, _window, cx| page.save("sidebarTheme", json!(next), cx),
             cx,
         )
+    }
+
+    /// The Themes group's heading: the setup this page edits, Theme editor, and in Auto the round
+    /// sun or moon button that flips to the other one.
+    ///
+    /// CDXC:Theming 2026-12-06 DECISION:
+    /// User, on the Themes page redesign, picked the Theme editor button by the Dark setup title (Q694): "A Theme editor button next to the light and dark switch, on the setup it edits." It replaces the Theme editor row at the top of Themes; pressed, Settings closes and the small floating editor opens over the app (Q4386).
+    ///
+    /// CDXC:Theming 2026-12-03 DECISION:
+    /// User, of the Live page's Q5954 (B. One sun or moon button by the title): "We only need to show this switching between dark setup and light setup and all of this only when the user selects auto in the above... There's no reason for him to be selecting dark as his display mode and then have see the light setup." With Dark or Light the page is that setup only and has no button; in Auto it opens on the setup the computer wants and the button flips. Q5956: the setup Ghostex is not using shows while you edit it (`SettingsStore::flip_setup` previews it live) and goes back when you flip back or leave Themes.
+    fn setup_heading(
+        &mut self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> (String, Option<SharedString>, Option<AnyElement>) {
+        let store = self.store.read(cx);
+        let light = store.setup_light();
+        let auto = store.appearance_is_auto();
+        let previewing = auto && light != crate::app::helpers::real_system_uses_light_appearance();
+        let title = if light { "Light setup" } else { "Dark setup" };
+        let description = if previewing {
+            format!(
+                "Showing your {} look while you change it. Ghostex goes back to your computer\u{2019}s {} mode when you flip back or leave Themes.",
+                if light { "light" } else { "dark" },
+                if light { "dark" } else { "light" },
+            )
+        } else if auto {
+            format!(
+                "Everything on this page is your {} look. Fonts and sizes are shared by both setups.",
+                if light { "light" } else { "dark" },
+            )
+        } else {
+            format!(
+                "Ghostex uses {}, so everything on this page is your {} look. Fonts and sizes are shared by both setups.",
+                if light { "Light" } else { "Dark" },
+                if light { "light" } else { "dark" },
+            )
+        };
+        let editor = super::super::fields::settings_sized_button(
+            p,
+            "theme-open-floating-editor",
+            "Theme editor",
+            Some(ICON_COLOURFULNESS),
+            None,
+            super::super::fields::SizedButtonVariant::Secondary,
+            super::super::fields::SizedButtonSize::Sm,
+            false,
+            None,
+            |page: &mut Self, _window, cx| {
+                let store = page.store.clone();
+                store.update(cx, |store, cx| store.open_theme_editor(cx));
+            },
+            cx,
+        );
+        let flip = auto.then(|| {
+            settings_icon_button(
+                p,
+                "theme-setup-flip",
+                if light { ICON_DARK } else { ICON_LIGHT },
+                14.0,
+                30.0,
+                ButtonVariant::Outline,
+                Some(
+                    if light {
+                        "Switch to the Dark setup"
+                    } else {
+                        "Switch to the Light setup"
+                    }
+                    .into(),
+                ),
+                false,
+                |page: &mut Self, _window, cx| {
+                    let store = page.store.clone();
+                    store.update(cx, |store, cx| store.flip_setup(cx));
+                },
+                cx,
+            )
+        });
+        let buttons = h_flex()
+            .gap(px(8.0))
+            .items_center()
+            .child(editor)
+            .children(flip)
+            .into_any_element();
+        (title.to_string(), Some(description.into()), Some(buttons))
     }
 
     /// Dark mode colour or Light mode colour: the sixteen squares and the "+" Custom square. The
@@ -796,39 +850,10 @@ impl ThemeTab {
             move |page, window, cx| page.pick_custom_colour(dark, window, cx),
             cx,
         ));
-        let other_key = if dark {
-            "lightThemePreset"
-        } else {
-            "darkThemePreset"
-        };
-        let other = values.string(other_key);
-        let paired = selected != "custom"
-            && paired_preset(dark, &selected).as_deref() == Some(other.as_str());
-        let picked_here = if dark {
-            self.picked_dark
-        } else {
-            self.picked_light
-        };
-        let other_picked = if dark {
-            self.picked_light
-        } else {
-            self.picked_dark
-        };
-        let name = if selected == "custom" {
+        let readout = if selected == "custom" {
             "Custom".to_string()
         } else {
             preset_label(dark, &selected)
-        };
-        // Light mode follows the dark pick until a light colour is picked on purpose; dark mode
-        // follows only when light was picked first.
-        let follows = paired && !picked_here && (!dark || other_picked);
-        let readout = if follows {
-            format!(
-                "{name} · follows {} mode",
-                if dark { "light" } else { "dark" }
-            )
-        } else {
-            name
         };
         let control = h_flex()
             .flex_wrap()
@@ -852,9 +877,9 @@ impl ThemeTab {
                     "Light mode colour"
                 },
                 if dark {
-                    "The colour of the sidebar and window in dark mode. Picking one gives light mode the same colour until you pick one there. The + square picks any tint."
+                    "The colour of the sidebar and window in the Dark setup. The + square picks any tint."
                 } else {
-                    "The colour of the sidebar and window in light mode. It follows the dark mode colour until you pick one here. The + square picks any tint."
+                    "The colour of the sidebar and window in the Light setup. The + square picks any tint."
                 },
             )
             .readout(readout)
@@ -864,7 +889,7 @@ impl ThemeTab {
             control,
             cx,
         );
-        if dark { self.measure_row(row, cx) } else { row }
+        self.measure_row(row, cx)
     }
 
     /// Whether a row needing `side_by_side` points for its label and control together stacks them.
@@ -1023,92 +1048,43 @@ impl ThemeTab {
         settings_section(&p, "Panes", None, None, rows).map(IntoElement::into_any_element)
     }
 
-    /// The Theme editor launcher row at the top of Themes: closes Settings and opens the compact
-    /// floating theme editor over the app so the user can see changes live (Q4386).
-    fn theme_editor_row(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        let open_button = super::super::fields::settings_sized_button(
-            p,
-            "theme-open-floating-editor",
-            "Open",
-            None,
-            None,
-            super::super::fields::SizedButtonVariant::Primary,
-            super::super::fields::SizedButtonSize::Sm,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                let store = page.store.clone();
-                store.update(cx, |store, cx| store.open_theme_editor(cx));
-            },
-            cx,
-        );
-        setting_row(
-            p,
-            "themeFloatingEditor",
-            RowSpec::new("Theme editor")
-                .description("Change the look in a small window while you see the app.")
-                .icon(ICON_COLOURFULNESS),
-            None,
-            open_button,
-            cx,
-        )
-    }
-
-    /// Themes: Theme editor launcher, Appearance's three preview cards, then one row of the
-    /// agent-made looks and the presets (presets.rs), the applied look's line and Describe a look
-    /// (prompt_gallery.rs).
+    /// Themes, titled as the setup on show (Dark setup or Light setup, `setup_heading`, with
+    /// Theme editor): the themes library (library.rs: the toolbar, a page of cards, the trial bar).
+    /// A search hit on Your themes shows that tab alone.
     fn themes_section(
         &mut self,
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if !t.searching {
-            rows.push(self.theme_editor_row(&t.p, cx));
-        }
-        if t.visible("sidebarTheme") {
-            rows.push(self.appearance_row(t, window, cx));
+        if t.searching && !t.visible("savedThemes") {
+            return None;
         }
         let p = t.p;
-        if !t.searching {
-            rows.extend(self.theme_library(&p, &t.values, window, cx));
-            rows.extend(self.library_applied_row(&p, &t.values, cx));
+        let rows: Vec<AnyElement> = self
+            .theme_library(&p, &t.values, t.searching, window, cx)
+            .into_iter()
+            .collect();
+        let (title, description, buttons) = self.setup_heading(&p, cx);
+        settings_section(&p, title, description, buttons, rows).map(IntoElement::into_any_element)
+    }
+
+    /// The AI card at the top of Themes (ai_card.rs), in a card of its own; not while searching.
+    fn ai_section(&mut self, t: &ThemeCx, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if t.searching {
+            return None;
         }
-        // Your themes and Artwork (CDXC:Theming 2026-11-22 in artwork.rs and user_themes.rs).
-        if !t.searching || t.visible("savedThemes") {
-            let values = t.values.clone();
-            rows.extend(self.user_themes_rows(&p, &values, window, cx));
+        let card = self.ai_card(&t.p, cx);
+        settings_section(&t.p, "", None, None, vec![card]).map(IntoElement::into_any_element)
+    }
+
+    /// Above Themes: Ghostex uses Dark, Light or Auto on its own (`appearance_row`).
+    fn appearance_section(&mut self, t: &ThemeCx, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !t.visible("sidebarTheme") {
+            return None;
         }
-        if !t.searching
-            || [
-                "windowArt",
-                "windowArtLight",
-                "windowArtDim",
-                "windowArtBlur",
-                "windowArtMonochrome",
-                "windowArtStyle",
-                "windowArtImage",
-                "windowArtImageLight",
-                "windowGlassLiveStyleDark",
-                "windowGlassLiveStyleLight",
-                "windowGlassLiveSpeed",
-                "windowGlassLiveBrightness",
-                "windowGlassVideoOnlyOnPower",
-                "windowGlassVideoDark",
-                "windowGlassVideoLight",
-                "windowGlassImagePlacement",
-            ]
-            .iter()
-            .any(|key| t.visible(key))
-        {
-            rows.extend(self.artwork_rows(t, window, cx));
-        }
-        if !t.searching {
-            rows.push(self.design_theme_with_ai_row(&p, cx));
-            rows.push(self.describe_look_row(&p, cx));
-        }
-        settings_section(&t.p, "Themes", None, None, rows).map(IntoElement::into_any_element)
+        let row = self.appearance_row(t, cx);
+        settings_section(&t.p, "", None, None, vec![row]).map(IntoElement::into_any_element)
     }
 
     /// The "+" square: the custom colour for that mode, and its Pick Color dialog opened at the
@@ -1172,7 +1148,7 @@ impl ThemeTab {
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<customize::GroupBody> {
         let p = t.p;
         let values = t.values.clone();
         let visible_fn = t.visible.clone();
@@ -1194,7 +1170,9 @@ impl ThemeTab {
             }
             options
         };
-        if visible("terminalGhosttyTheme") {
+        // Only the setup on show's palette (CDXC:Theming 2026-12-03 in setups.rs).
+        let light = self.store.read(cx).setup_light();
+        if !light && visible("terminalGhosttyTheme") {
             let current = values.string("terminalGhosttyTheme");
             let options = with_current(&current);
             let shown_value = if current.is_empty() {
@@ -1208,7 +1186,7 @@ impl ThemeTab {
                 "terminalGhosttyTheme",
                 t.spec(
                     "terminalGhosttyTheme",
-                    "Terminal palette in dark mode",
+                    "Terminal palette",
                     "Uses the dark theme set in Ghostex's terminal config, or Ghostex Kanagawa Dragon when none is set.",
                 ),
                 Some(reset_key::<Self>("terminalGhosttyTheme")),
@@ -1227,7 +1205,7 @@ impl ThemeTab {
                 cx,
             ));
         }
-        if visible("terminalGhosttyLightTheme") {
+        if light && visible("terminalGhosttyLightTheme") {
             let current = values.string("terminalGhosttyLightTheme");
             let options: Vec<SettingOption> = with_current(&current)
                 .into_iter()
@@ -1239,7 +1217,7 @@ impl ThemeTab {
                 "terminalGhosttyLightTheme",
                 t.spec(
                     "terminalGhosttyLightTheme",
-                    "Terminal palette in light mode",
+                    "Terminal palette",
                     "Uses the light theme set in Ghostex's terminal config, or GitHub Light when none is set.",
                 ),
                 Some(reset_key::<Self>("terminalGhosttyLightTheme")),
@@ -1254,8 +1232,7 @@ impl ThemeTab {
             ));
         }
         rows.extend(self.terminal_background_rows(t, window, cx));
-        settings_section(&p, "Terminal colours", None, None, rows)
-            .map(IntoElement::into_any_element)
+        customize::GroupBody::of(None, rows)
     }
 }
 
@@ -1305,7 +1282,11 @@ impl Render for ThemeTab {
                     return false;
                 }
                 if searching {
-                    return theming_keys.get(key).copied().unwrap_or(false);
+                    // A hit on a light-mode twin row ("Dimming in light mode") shows the row the
+                    // page draws for it (CDXC:Theming 2026-12-03 in setups.rs).
+                    let twin = ghostex_settings_catalog::setups::setup_key(key, true);
+                    return theming_keys.get(key).copied().unwrap_or(false)
+                        || (twin != key && theming_keys.get(twin).copied().unwrap_or(false));
                 }
                 !ghostex_settings_catalog::is_power_user_flag(key)
             });
@@ -1369,32 +1350,26 @@ impl Render for ThemeTab {
                 );
             }
             _ => {
-                // Q4153's order: Themes (Appearance, the looks and presets, Describe a look),
-                // Colours, Glass, Chat colours, Fine-tune colours, Terminal colours.
+                // The 2026-12-06 redesign's order: the AI card, Ghostex uses (CDXC:Theming
+                // 2026-12-03), Themes (the setup on show: the library), Artwork, then Customize
+                // this look's folded groups (customize.rs).
+                blocks.extend(
+                    self.ai_section(&t, cx)
+                        .map(|section| PageBlock::section("designTheme", section)),
+                );
+                blocks.extend(
+                    self.appearance_section(&t, cx)
+                        .map(|section| PageBlock::section("appearance", section)),
+                );
                 blocks.extend(
                     self.themes_section(&t, window, cx)
                         .map(|section| PageBlock::section("themes", section)),
                 );
                 blocks.extend(
-                    self.colours_section(&t, window, cx)
-                        .map(|section| PageBlock::section("theming", section)),
+                    self.artwork_section(&t, window, cx)
+                        .map(|section| PageBlock::section("artwork", section)),
                 );
-                blocks.extend(
-                    self.transparency_section(&t, window, cx)
-                        .map(|section| PageBlock::section("transparency", section)),
-                );
-                blocks.extend(
-                    self.chat_colours_section(&t, window, cx)
-                        .map(|section| PageBlock::section("chatColours", section)),
-                );
-                blocks.extend(
-                    self.theme_colours_section(&t, window, cx)
-                        .map(|section| PageBlock::section("themeColours", section)),
-                );
-                blocks.extend(
-                    self.terminal_colours_section(&t, window, cx)
-                        .map(|section| PageBlock::section("terminalColours", section)),
-                );
+                blocks.extend(self.customize_blocks(&t, window, cx));
             }
         }
         // The Power User Flags of this page, in the fold at its bottom (CDXC:Settings 2026-11-27 in

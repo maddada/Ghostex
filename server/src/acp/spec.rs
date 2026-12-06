@@ -340,6 +340,8 @@ pub struct AcpLaunchProfile {
     pub kiro_agent: Option<String>,
     /// The folders `--add-dir` names in the owner's Claude command, as typed (claude_add_dirs.rs).
     pub claude_add_dirs: Vec<String>,
+    /// The custom agent whose own saved Command the host runs (acp/custom_command.rs).
+    pub custom_agent: Option<String>,
 }
 
 /// Build the `ghostex acp-host` launch command with Ghostex's server-generated structured profile.
@@ -527,6 +529,14 @@ fn build_acp_host_launch_command_for_platform(
             parts.push("--add-dir".to_string());
             parts.push(quote_acp_launch_arg(folder, windows));
         }
+    }
+    if let Some(id) = profile
+        .custom_agent
+        .as_deref()
+        .filter(|id| super::custom_command::is_valid_custom_agent_id(id))
+    {
+        parts.push("--custom-agent".to_string());
+        parts.push(quote_acp_launch_arg(id, windows));
     }
     parts.join(" ")
 }
@@ -774,19 +784,29 @@ pub(crate) fn is_valid_account_wrapper_slot(slot: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+pub(crate) fn account_wrapper_helper_name(family: &str) -> Option<&'static str> {
+    match family {
+        "claude" => Some("cswap"),
+        "codex" => Some("xswap"),
+        _ => None,
+    }
+}
+
 /// Resolve Ghostex's installed `cswap` or `xswap` executable strictly from Ghostex's own accounts
 /// helper (never from a caller-supplied command path). Falls back to the bare helper name on PATH.
 pub(crate) fn resolve_account_wrapper_executable(family: &str) -> Option<String> {
-    let helper = match family {
-        "claude" => "cswap",
-        "codex" => "xswap",
-        _ => return None,
-    };
-    let resolved = crate::accounts::launch::home()
-        .ok()
-        .and_then(|home| crate::accounts::helpers::executable(&home, helper))
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| helper.to_string());
+    let helper = account_wrapper_helper_name(family)?;
+    let resolved = match crate::accounts::launch::home() {
+        Ok(home) => crate::accounts::helpers::executable(&home, helper),
+        Err(_) => {
+            if helper == "cswap" {
+                crate::accounts::claude_swap_switch::wait_for_switch();
+            }
+            crate::platform::live_path::find(helper, &[])
+        }
+    }
+    .map(|p| p.to_string_lossy().to_string())
+    .unwrap_or_else(|| helper.to_string());
     Some(resolved)
 }
 
@@ -1174,6 +1194,12 @@ pub fn build_acp_server_argv(
         return super::local_command::argv_for(spec.family);
     }
     let (default_prog, acp_args) = spec.acp_argv.split_first()?;
+    // A custom agent's own Command, then the agent's Native arguments (acp/custom_command.rs).
+    if let Some(id) = profile.custom_agent.as_deref() {
+        let (envs, program, mut args) = super::custom_command::command_argv(id)?;
+        args.extend(acp_args.iter().map(|s| (*s).to_string()));
+        return Some((envs, program, args));
+    }
 
     let wrapper = profile
         .account_wrapper
@@ -1313,7 +1339,7 @@ fn xswap_real_codex_bin() -> Option<String> {
 ///
 /// CDXC:PlatformSupport 2026-11-24 WHY:
 /// GitHub #737: Rust's `Command::new("claude")` on Windows looks only for `claude.exe`, so on a PC where Claude Code came from npm (only `claude.cmd` on PATH) every Native session failed with "program not found". A batch file found this way is run by its path; Rust escapes its arguments for `cmd`, which carried Ghostex's `--settings` JSON through npm's `%*` intact (checked with Claude Code 2.1.331 on 2026-11-24).
-fn windows_batch_program(name: &str) -> Option<String> {
+pub(super) fn windows_batch_program(name: &str) -> Option<String> {
     if !cfg!(windows) || cfg!(test) {
         return None;
     }
@@ -1573,6 +1599,12 @@ pub fn build_cli_switch_argv_with_options(
         if let Some(flag) = super::claude_chrome::cli_switch_flag(profile) {
             inner_args.push(flag.to_string());
         }
+        // A coordinator switched to its terminal stays without its question tool
+        // (coordinators/question_ping.rs).
+        if crate::coordinators::launched_as_coordinator() {
+            inner_args.push("--disallowedTools".to_string());
+            inner_args.push(crate::coordinators::CLAUDE_QUESTION_TOOL.to_string());
+        }
     } else if spec.family == "codex" {
         if let Some(m) = model {
             inner_args.push("-m".to_string());
@@ -1782,6 +1814,17 @@ pub fn build_cli_switch_argv_with_options(
     }
     // Last, as on a Terminal-based launch: Claude's `--mcp-config` takes several values.
     inner_args.extend(crate::connectors::native_connector_tool_args(spec.family));
+
+    // A custom agent's terminal runs its own Command, as its Terminal-based launch does.
+    if let Some((custom_envs, program, mut args)) = profile
+        .custom_agent
+        .as_deref()
+        .and_then(super::custom_command::command_argv)
+    {
+        envs.extend(custom_envs);
+        args.extend(inner_args);
+        return (envs, program, args);
+    }
 
     if let Some(wrapper) = wrapper {
         let mut args = vec!["run".to_string(), wrapper.slot];

@@ -26,6 +26,11 @@ pub(crate) fn page() -> Page {
                 vec![row("updatesUpToDate", "Up to date", "Everything already current, and the agents Ghostex can't read the version of (such as Cursor), with a button that runs their own updater.")],
             ),
             section(
+                "releaseNotes",
+                "Release notes",
+                vec![row("updatesReleaseNotes", "Release notes on GitHub", "Opens the GitHub page where every version of Ghostex lists what changed (Open GitHub).")],
+            ),
+            section(
                 "checking",
                 "Checking for updates",
                 vec![

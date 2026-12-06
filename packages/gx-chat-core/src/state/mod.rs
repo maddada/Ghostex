@@ -19,7 +19,7 @@ mod transcript_view;
 
 pub use crate::state::chat::{ChatState, CoreState, PublishAwait};
 pub use crate::state::composer::{
-    ComposerState, FailedSend, SendRetry, Submission, UnsentSend, TAKEN_SEND_IDS,
+    ClearThen, ComposerState, FailedSend, SendRetry, Submission, UnsentSend, TAKEN_SEND_IDS,
 };
 pub use crate::state::context::{ChatContext, FormattedTime, FormattedTimeStyle};
 pub use crate::state::extras::{

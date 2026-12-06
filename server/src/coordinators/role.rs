@@ -49,6 +49,36 @@ use ghostex_settings_catalog::MarkedHandovers;
 /// SEE-ALSO: apps/desktop/src/bin/native_modal_demo/new_coordinator.rs (`demo_guide`).
 pub const COORDINATOR_PLAYBOOK_MD: &str = include_str!("playbook.md");
 
+/// The playbook's chapters, read only when one comes up (`ghostex coordinator guide <chapter>`).
+///
+/// CDXC:Coordinators 2026-12-04 DECISION:
+/// User (Q399 "Lean core"): the playbook a coordinator reads first keeps only what it needs every turn (about 3,400 tokens instead of 10,600), and rare situations (healing a thread, low usage, the full asking rules, work item statuses, start receipts, wide requests, a thread that looks busy after its work, memory verbs) move to chapters the core names and the coordinator reads when that happens. Chapters are not part of the guide's version: changing one sends no "playbook changed" note, since a coordinator reads it fresh each time.
+pub const COORDINATOR_PLAYBOOK_CHAPTERS_MD: &str = include_str!("playbook_chapters.md");
+
+/// The marker each chapter of [`COORDINATOR_PLAYBOOK_CHAPTERS_MD`] starts with.
+const CHAPTER_MARKER: &str = "<!-- chapter: ";
+
+/// Every chapter's name, in the file's order.
+pub fn coordinator_playbook_chapter_names() -> Vec<&'static str> {
+    COORDINATOR_PLAYBOOK_CHAPTERS_MD
+        .split(CHAPTER_MARKER)
+        .skip(1)
+        .filter_map(|part| part.split_once(" -->").map(|(name, _)| name.trim()))
+        .collect()
+}
+
+/// One chapter's text, without its marker; `None` for a name the playbook has no chapter for.
+pub fn coordinator_playbook_chapter(name: &str) -> Option<&'static str> {
+    let wanted = name.trim().to_ascii_lowercase();
+    COORDINATOR_PLAYBOOK_CHAPTERS_MD
+        .split(CHAPTER_MARKER)
+        .skip(1)
+        .find_map(|part| {
+            let (chapter, text) = part.split_once(" -->")?;
+            (chapter.trim() == wanted).then(|| text.trim())
+        })
+}
+
 /// The bundled skill every coordinator works by (the name is written once, in
 /// packages/gx-chat-core/src/composer/skill_invocation.rs).
 pub const COORDINATOR_SKILL_NAME: &str =
@@ -338,10 +368,15 @@ pub fn coordinator_role_again(
         }
         _ => return None,
     };
-    Some(format!(
+    let mut text = format!(
         "{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions. {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
         coordinator_skill_line(family)
-    ))
+    );
+    if let Some((summary, _)) = super::work::compaction_summary(db, key) {
+        text.push_str("\n\n");
+        text.push_str(&summary);
+    }
+    Some(text)
 }
 
 /// The line every new orchestrator's first message starts with: "run `ghostex coordinator guide`"

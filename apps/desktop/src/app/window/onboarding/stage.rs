@@ -11,12 +11,23 @@ pub(crate) const STAGE_HEIGHT: f32 = 941.0;
 /// CDXC:Onboarding 2026-11-24 DECISION:
 /// Streamlined 3-step Day-0 flow (Agents -> Preferences -> Start chatting) with Native Chat as the
 /// default and zero terminal-based chat choice.
-pub(crate) const PANEL_COUNT: usize = 3;
+/// CDXC:ChatImport 2026-12-06 DECISION:
+/// User (approved `trim_onboarding`): the automatic first run never shows Import chats, so a new
+/// user goes Agents -> Preferences -> Start chatting and lands in a live chat; the sidebar's import
+/// card and the ☰ menu's Import Chats... bring chats over afterwards. A reopen from Tips > Setup
+/// still shows it as step 2, right after Agents, on a computer where Claude Code, the Claude
+/// desktop app or T3 Code has chats (`GpuiOnboardingWindow::import_shown`, `step_number`).
+/// Supersedes the 2026-12-03 placement for the first run only.
+pub(crate) const PANEL_COUNT: usize = 4;
+pub(crate) const AGENTS_PANEL: usize = 1;
+pub(crate) const IMPORT_PANEL: usize = 2;
+pub(crate) const PREFERENCES_PANEL: usize = 3;
+pub(crate) const START_PANEL: usize = 4;
 /// x of the hairline between the copy column and the preview column, per panel.
-/// Panel 1 (Agents) and Panel 3 (Start chatting) use a split stage; Panel 2 (Preferences) spans full width.
-pub(crate) const PANEL_DIVIDER_X: [f32; PANEL_COUNT] = [796.0, STAGE_WIDTH, 756.0];
+/// Agents and Start chatting use a split stage; Import chats and Preferences span full width.
+pub(crate) const PANEL_DIVIDER_X: [f32; PANEL_COUNT] = [796.0, STAGE_WIDTH, STAGE_WIDTH, 756.0];
 /// x of the Ghostex lockup and the footer, per panel.
-pub(crate) const PANEL_LOCKUP_X: [f32; PANEL_COUNT] = [48.0, 44.0, 46.0];
+pub(crate) const PANEL_LOCKUP_X: [f32; PANEL_COUNT] = [48.0, 44.0, 44.0, 46.0];
 pub(crate) const VEIL_LEFT: f32 = 727.0;
 /// Footer row: the Back button and the panel's forward action share this top edge and height.
 pub(crate) const FOOT_TOP: f32 = 848.0;
@@ -72,10 +83,13 @@ mod tests {
 
     #[test]
     fn next_stays_put_across_split_panels() {
-        let split_right = foot_right_x(1);
-        assert_eq!(foot_right_x(3), split_right);
+        let split_right = foot_right_x(AGENTS_PANEL);
+        assert_eq!(foot_right_x(START_PANEL), split_right);
         assert_eq!(split_right, 756.0 - FOOT_RIGHT_INSET);
-        assert_eq!(foot_right_x(2), STAGE_WIDTH - FOOT_RIGHT_INSET);
+        assert_eq!(
+            foot_right_x(PREFERENCES_PANEL),
+            STAGE_WIDTH - FOOT_RIGHT_INSET
+        );
     }
 }
 

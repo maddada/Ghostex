@@ -88,6 +88,43 @@ pub(crate) fn home_project(
     Ok(project)
 }
 
+/// Whether `project` must never be parked in Recent Projects: the home project (Main Hub's header,
+/// always on), and the project holding this computer's Ghostex AI chat (a chat started before the
+/// home existed runs in the config folder's project).
+///
+/// CDXC:Chief 2026-12-03 WHY:
+/// Issue #1061: the home project had been parked in Recent Projects while Ghostex AI's live chat ran in it. A parked project and its sessions are left out of every presentation snapshot (`should_include_presentation_project`), so the desktop's store never held Ghostex AI's row: the Rail opened the chat by id, the store could only hold that selection for a while (`UNPLACED_HOLD`), and the next frame after it lapsed (the draft sync of the user typing in the chat box) published the store's own focus, a session of another project, and the workspace jumped there. The home and Ghostex AI's project now stay out of Recent Projects: Close is refused for them, and one parked by an older version is taken back out at start.
+pub(crate) fn stays_out_of_recent(db: &Connection, project: &Value) -> bool {
+    if is_home_project(project) {
+        return true;
+    }
+    let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
+        return false;
+    };
+    super::record::read_record(db).is_some_and(|record| record.project_id == project_id)
+}
+
+/// Takes the home project and Ghostex AI's project back out of Recent Projects once at start
+/// (`stays_out_of_recent`). Runs before the first snapshot, so nothing is published.
+pub(crate) fn unpark_home_at_startup(paths: &crate::paths::GxserverPaths, server_id: &str) {
+    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
+        return;
+    };
+    let repository = DomainRepository::new(&db, server_id);
+    let Ok(projects) = repository.list_projects_without_session_history() else {
+        return;
+    };
+    for project in projects {
+        let parked = project.get("isRecentProject").and_then(Value::as_bool) == Some(true);
+        if !parked || !stays_out_of_recent(&db, &project) {
+            continue;
+        }
+        if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
+            let _ = repository.restore_recent_project(project_id);
+        }
+    }
+}
+
 /// CDXC:Chief 2026-11-19 DECISION:
 /// User: "i dont like that we're showing ask ghostex here in this folder [the "ghostex" project]", then "i want it to show main hub when i ask a question like this pls even if main hub disabled". Ask Ghostex AI's chats (and Settings > Cloud Boxes' setup chat) still run in the Ghostex config folder's project (titlebar/help_menu.rs), which is never drawn as a project of its own any more: while Main Hub is off it is drawn as Main Hub (`isHome`), under the Spaces bar and only while it holds a chat, listing only its chats, never Chief of Staff (hidden while off, presentation.rs); while Main Hub is on its chats are listed in the home project's Main Hub (gx-core `lift_into_home`), so turning Main Hub on moves nothing. The chats keep their folder, so none of them starts at ~ and the home folder's secret-folder guard (agents/home_secret_folders.rs) is not involved; nothing is moved or deleted, and Chief of Staff's chat started there before 2026-11-08 stays.
 /// SEE-ALSO: packages/gx-core/src/sidebar_view/chief.rs (`lift_into_home`), sidebar_view/assemble.rs (an empty one is not drawn), ghostex_cli/sessions/mobile_summary.rs (the phone).

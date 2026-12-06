@@ -303,7 +303,7 @@ pub(crate) fn hosted_modal_select_menu_rows<V: 'static>(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(item.label.clone()),
+                        .child(tr_text(item.label.clone())),
                 )
                 .when_some(item.suffix.clone(), |this, suffix| {
                     this.child(
@@ -446,7 +446,7 @@ pub(crate) fn modal_select_menu_rows<V: 'static>(
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(item.label.clone()),
+                    .child(tr_text(item.label.clone())),
             )
             .when_some(item.suffix.clone(), |this, suffix| {
                 this.child(

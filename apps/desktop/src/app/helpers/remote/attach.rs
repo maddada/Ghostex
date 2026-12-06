@@ -264,7 +264,13 @@ pub(crate) fn gpui_validate_remote_attach_metadata(
     let attach = result
         .get("attach")
         .ok_or_else(|| "Remote attach metadata is unavailable.".to_string())?;
-    if attach.get("restoreBlocked").is_some() {
+    if let Some(blocked) = attach.get("restoreBlocked") {
+        if blocked["reason"] == "readOnlyImport" {
+            return Err(
+                "This imported chat continues here once you send it a message in its chat."
+                    .to_string(),
+            );
+        }
         return Err("Remote session restore is blocked on the remote machine.".to_string());
     }
     let attach_command = attach
@@ -325,10 +331,13 @@ pub(crate) fn gpui_noninteractive_login_shell_remote_command(command: &str) -> S
     source the user's interactive zsh configuration before zmx owns the PTY.
     On macOS, `zsh -lic` can spend hundreds of milliseconds initializing prompt
     plugins and completions for a shell that never becomes the terminal shell.
+
+    CDXC:RemoteMachines 2026-12-03 WHY (GitHub #1046):
+    Pick the shell first, then name the command once. Quoting it into each of the three branches tripled the attach command, and a Windows computer opening a Mac session with a long or non-Latin title passed the 32,767-character command-line limit and could not start the terminal.
     */
     let quoted_command = gpui_shell_single_quote(command);
     format!(
-        "if [ -x /bin/zsh ]; then exec /bin/zsh -lc {quoted_command}; elif command -v zsh >/dev/null 2>&1; then exec zsh -lc {quoted_command}; else exec /bin/sh -lc {quoted_command}; fi"
+        "gx_sh=/bin/sh; if [ -x /bin/zsh ]; then gx_sh=/bin/zsh; elif command -v zsh >/dev/null 2>&1; then gx_sh=zsh; fi; exec \"$gx_sh\" -lc {quoted_command}"
     )
 }
 

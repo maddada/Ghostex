@@ -68,6 +68,15 @@ impl MenuCommand {
         }))
     }
 
+    /// The Snooze submenu's Pick a time… row (`SNOOZE_PICK_TIME_ACTION`).
+    pub(crate) fn snooze_pick_time(session_id: &str) -> Self {
+        Self(json!({
+            "type": "sessionAction",
+            "sessionId": session_id,
+            "action": super::session::SNOOZE_PICK_TIME_ACTION,
+        }))
+    }
+
     /// The snooze command with the tag the submenu row would set (`null` clears it).
     pub(crate) fn snooze_with_tag(session_id: &str, preset: &str, tag: Option<&str>) -> Self {
         let mut object = Self::snooze(session_id, preset).0;
@@ -155,10 +164,6 @@ impl MenuCommand {
     /// Whether this is the project header's Rename (`rename_project`).
     pub fn is_rename_project(&self) -> bool {
         self.0.get("type").and_then(Value::as_str) == Some("renameProject")
-    }
-
-    pub(crate) fn confirm_close_group(group_id: &str) -> Self {
-        Self(json!({ "type": "confirmCloseGroup", "groupId": group_id }))
     }
 
     pub(crate) fn rename_collection(collection_id: &str) -> Self {

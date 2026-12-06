@@ -1,8 +1,12 @@
-//! Themes > Artwork: what is painted behind the sidebar and the work area in the appearance on
-//! screen. None, every theme's artwork, Your image… (a picture the user picks) and Live, in one
-//! sideways strip; under it, while an artwork or Your image shows, Strength, Dimming and Blur, and
-//! while Live shows, Live's gallery. The Window transparency card below (transparency.rs) is the
-//! see-through window, paused while an artwork is painted.
+//! Themes > Artwork, its own card: what is painted behind the sidebar and the work area in the
+//! setup on show. None, every theme's artwork, Your image… (a picture the user picks) and Animated,
+//! in one row of tiles paged with the arrows and "1 / 4" in the card's header; under it, while an
+//! artwork or Your image shows, Strength, Style, Dimming and Blur, and while Animated shows, its
+//! gallery. The Window transparency group (transparency.rs) is the see-through window, paused
+//! while an artwork is painted.
+//!
+//! CDXC:Theming 2026-12-06 DECISION:
+//! User, on the Themes page redesign, picked the Paged row for Artwork (Q699): one row of tiles that fills the card's width, None first, the artworks, then Your image and Animated at the end (the 2026-11-22 order), with the arrows and "N / M" in the Artwork header instead of a strip that scrolls sideways. It opens on the page holding the picked tile.
 //!
 //! CDXC:Theming 2026-11-22 DECISION:
 //! User, choosing proposal C ("art-in-themes") of the Themes and backdrop reorganisation page (Q4470 to Q4474): the Artwork strip stays in Themes, renamed from Backgrounds, and the Glass card becomes a slim Window transparency card (Transparency, Show behind with Fully transparent and Wallpaper as two small tiles, Strength, Blur). The duplicate Art behind the window dropdown and the theme's Background row go. One Blur slider at a time drives `windowArtBlur` under an artwork and `windowGlassBlurRadius` in Window transparency, each keeping its own value (Q4472). Dimming stays beside Strength (Q4474). Live becomes the strip's last tile ("keep Live at the end of the art options (merge the 2)", Q4473), Picture leaves the page (a saved one keeps working and Show behind says so), and Your image… before Live opens a file dialog: gxserver keeps a copy beside the downloaded artworks and it takes the same Strength, Dimming and Blur. Every key keeps working: Picture and the Live settings are untouched, and Live picked here writes the same `windowGlassSource` it always did.
@@ -11,25 +15,24 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
     ButtonVariant, SizedButtonSize, SizedButtonVariant, SliderBinding, reset_key, segmented_field,
-    select_field, settings_icon, settings_icon_button, settings_sized_button, slider_number_field,
-    toggle_field,
+    select_field, settings_icon, settings_icon_button, settings_section, settings_sized_button,
+    slider_number_field, toggle_field,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
-use super::colours::preview_scheme_dark;
 use super::controls::indented_row;
+use super::library::page_arrows;
 use super::presets::{TileSpec, theme_tile};
 use super::prompt_gallery::{gallery_themes, screenshot_preview};
-use super::transparency::{StrengthLocation, same_for_light_and_dark};
+use super::transparency::StrengthLocation;
 use super::{ThemeCx, ThemeTab, gallery};
 use ghostex_settings_catalog::{YOUR_IMAGE_ART_ID, artwork_by_id, your_image_key};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
-    div, img, point, px,
+    SharedString, Styled as _, StyledImage as _, Window, canvas, div, img, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::h_flex;
 use serde_json::{Map, json};
 use std::path::PathBuf;
 
@@ -133,13 +136,18 @@ impl ThemeTab {
             changes.insert(art_key(dark).into(), json!("none"));
         }
         changes.insert("windowGlassSource".into(), json!("live"));
+        // The page shows the setup's own On or Off; turning it on keeps the other setup's as it is
+        // (CDXC:Theming 2026-12-03 in the settings catalog's setups.rs).
         if glass == "opaque" {
+            let raw = self.store.read(cx).raw_values();
             changes.insert(
                 "windowGlass".into(),
-                json!(if dark { "auto" } else { "frosted" }),
+                json!(ghostex_settings_catalog::setups::window_glass_with(
+                    raw.map(),
+                    !dark,
+                    true
+                )),
             );
-        } else if glass == "auto" && !dark {
-            changes.insert("windowGlass".into(), json!("frosted"));
         }
         self.theme_call(
             "artwork-live",
@@ -174,7 +182,7 @@ impl ThemeTab {
     ) -> Vec<AnyElement> {
         let p = t.p;
         let values = t.values.clone();
-        let dark = preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark);
+        let dark = !self.store.read(cx).setup_light();
         let picked = backdrop(&values, dark);
         let mut rows = vec![self.artwork_strip(&p, &values, dark, &picked, cx)];
         match picked {
@@ -253,16 +261,14 @@ impl ThemeTab {
                 }
             }
             Backdrop::Live => {
-                let glass = values.string("windowGlass");
-                let single = glass == "auto" || same_for_light_and_dark(&values);
                 rows.push(indented_row(self.live_gallery(
                     &p,
                     &values,
-                    single,
+                    !dark,
                     t.native_picker,
                     cx,
                 )));
-                rows.extend(self.animated_control_rows(t, single, window, cx));
+                rows.extend(self.animated_control_rows(t, !dark, window, cx));
             }
             Backdrop::None => {}
         }
@@ -274,17 +280,14 @@ impl ThemeTab {
     fn animated_control_rows(
         &mut self,
         t: &ThemeCx,
-        single: bool,
+        light: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let p = t.p;
         let values = t.values.clone();
-        let appearances: Vec<bool> = if single {
-            vec![false]
-        } else {
-            vec![false, true]
-        };
+        // The setup on show's slot only (CDXC:Theming 2026-12-03 in setups.rs).
+        let appearances: Vec<bool> = vec![light];
         let slots: Vec<String> = appearances
             .iter()
             .map(|light| {
@@ -433,7 +436,9 @@ impl ThemeTab {
                     .text_size(px(12.0))
                     .line_height(px(17.14))
                     .text_color(hsla(p.muted))
-                    .child("No picture is chosen on this computer, so the window stays solid."),
+                    .child(ghostex_i18n::tr(
+                        "No picture is chosen on this computer, so the window stays solid.",
+                    )),
             )
             .child(settings_sized_button(
                 p,
@@ -451,7 +456,8 @@ impl ThemeTab {
             .into_any_element()
     }
 
-    /// The strip: None, the artworks, Your image… and Live, the picked one ringed.
+    /// The row: None, the artworks, Your image… and Animated, the picked one ringed, one page of
+    /// them at a time.
     fn artwork_strip(
         &mut self,
         p: &SettingsPalette,
@@ -614,98 +620,158 @@ impl ThemeTab {
             move |page, _window, cx| page.pick_live(dark, cx),
             cx,
         ));
-        let scroll = self.prompt_gallery.artworks_scroll.clone();
-        let wheel = strip_wheel_layer(&scroll, &self.prompt_gallery.artworks_wheel);
-        // The picked tile is brought into view once per appearance (Your image and Live sit past
-        // the 32 artworks); None needs no scrolling, and the settings arrive after the first render.
+        // One row of tiles, spread to fill it, paged with the arrows in the card's header.
+        let width = match self.prompt_gallery.artworks_width.get() {
+            measured if measured > 1.0 => measured,
+            _ => 640.0,
+        };
+        let per_page = artworks_per_page(width);
+        let gap = if per_page > 1 {
+            ((width - per_page as f32 * TILE_WIDTH) / (per_page - 1) as f32).max(TILE_GAP)
+        } else {
+            0.0
+        };
+        let pages = tiles.len().div_ceil(per_page).max(1);
+        // The row opens on the page holding the picked tile, once per setup (None is on the first).
         let artworks = ghostex_settings_catalog::ARTWORKS;
         let picked_slot = match picked {
-            Backdrop::None => None,
+            Backdrop::None => 0,
             Backdrop::Artwork(id) => artworks
                 .iter()
                 .position(|artwork| artwork.id == *id)
-                .map(|index| index + 1),
-            Backdrop::YourImage => Some(artworks.len() + 1),
-            Backdrop::Live => Some(artworks.len() + 2),
+                .map_or(0, |index| index + 1),
+            Backdrop::YourImage => artworks.len() + 1,
+            Backdrop::Live => artworks.len() + 2,
         };
-        if let Some(slot) = picked_slot
-            && self.prompt_gallery.artworks_revealed != Some(dark)
+        if self.prompt_gallery.artworks_opened_for != Some(dark)
+            && self.prompt_gallery.artworks_width.get() > 1.0
         {
-            self.prompt_gallery.artworks_revealed = Some(dark);
-            self.prompt_gallery.artworks_reveal.set(Some(slot));
+            self.prompt_gallery.artworks_opened_for = Some(dark);
+            self.prompt_gallery.artworks_page = picked_slot / per_page;
         }
-        let reveal = self.prompt_gallery.artworks_reveal.clone();
-        let measure = scroll.clone();
-        let page = cx.entity_id();
-        let mode = if dark { "dark" } else { "light" };
-        v_flex()
+        self.prompt_gallery.artworks_page = self.prompt_gallery.artworks_page.min(pages - 1);
+        let page = self.prompt_gallery.artworks_page;
+        let shown: Vec<AnyElement> = tiles
+            .into_iter()
+            .skip(page * per_page)
+            .take(per_page)
+            .collect();
+        let measured = self.prompt_gallery.artworks_width.clone();
+        let entity = cx.entity_id();
+        div()
+            .relative()
             .w_full()
             .min_w_0()
+            .px(px(16.0))
+            .pt(px(14.0))
+            .pb(px(12.0))
             .child(
-                v_flex()
-                    .px(px(16.0))
-                    .pt(px(12.0))
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(19.0))
-                            .text_color(hsla(p.foreground))
-                            .child("Artwork"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(18.57))
-                            .text_color(hsla(p.muted))
-                            .child(format!(
-                                "Painted behind the sidebar and the work area in {mode} mode, with any theme. An artwork downloads the first time it shows; Your image\u{2026} uses a picture of yours. Pick None to see through the window with Window transparency below."
-                            )),
-                    ),
+                h_flex()
+                    .id("theme-artworks-row")
+                    .w_full()
+                    .items_start()
+                    .gap(px(gap))
+                    .children(shown),
             )
             .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .id("theme-artworks-row")
-                            .w_full()
-                            .flex()
-                            .items_start()
-                            .overflow_x_scroll()
-                            .restrict_scroll_to_axis()
-                            .track_scroll(&scroll)
-                            .px(px(16.0))
-                            .pt(px(6.0))
-                            .pb(px(12.0))
-                            .gap(px(8.0))
-                            .children(tiles),
-                    )
-                    .child(wheel)
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |_, _, _, cx| {
-                                // The picked tile waits for its first layout, then centres.
-                                if let Some(slot) = reveal.get()
-                                    && let Some(tile) = measure.bounds_for_item(slot)
-                                {
-                                    reveal.set(None);
-                                    let view = measure.bounds();
-                                    let centre = tile.left() - view.left() + tile.size.width / 2.0;
-                                    let target = (view.size.width / 2.0 - centre)
-                                        .clamp(-measure.max_offset().x, px(0.0));
-                                    measure.set_offset(point(target, measure.offset().y));
-                                    cx.notify(page);
-                                }
-                            },
-                        )
-                        .absolute()
-                        .size_0(),
-                    ),
+                canvas(
+                    move |bounds, _, cx| {
+                        let next = f32::from(bounds.size.width) - 32.0;
+                        if (measured.replace(next) - next).abs() > 0.5 {
+                            cx.notify(entity);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             )
             .into_any_element()
     }
+
+    /// The Artwork card's header arrows: "1 / 4" between the previous and next page of tiles.
+    fn artworks_pager(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        let width = match self.prompt_gallery.artworks_width.get() {
+            measured if measured > 1.0 => measured,
+            _ => 640.0,
+        };
+        let pages = ARTWORK_TILES.div_ceil(artworks_per_page(width)).max(1);
+        let page = self.prompt_gallery.artworks_page.min(pages - 1);
+        page_arrows(
+            p,
+            "theme-artworks",
+            "Previous artworks",
+            "More artworks",
+            page,
+            pages,
+            |tab, step| {
+                tab.prompt_gallery.artworks_page =
+                    tab.prompt_gallery.artworks_page.saturating_add_signed(step);
+            },
+            cx,
+        )
+    }
+
+    /// Artwork, its own card: the paged row of tiles (arrows in the header) and, under it, the
+    /// picked one's controls (`artwork_rows`).
+    pub(super) fn artwork_section(
+        &mut self,
+        t: &ThemeCx,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let shown = !t.searching || ARTWORK_KEYS.iter().any(|key| t.visible(key));
+        if !shown {
+            return None;
+        }
+        let p = t.p;
+        let rows = self.artwork_rows(t, window, cx);
+        let pager = self.artworks_pager(&p, cx);
+        let mode = if self.store.read(cx).setup_light() {
+            "light"
+        } else {
+            "dark"
+        };
+        settings_section(
+            &p,
+            "Artwork",
+            Some(SharedString::from(format!(
+                "Painted behind the sidebar and the work area in {mode} mode, with any theme. Pick None to see through the window with Window transparency."
+            ))),
+            Some(pager),
+            rows,
+        )
+        .map(IntoElement::into_any_element)
+    }
 }
+
+/// A tile's width and the least gap between two (presets.rs `theme_tile`).
+const TILE_WIDTH: f32 = 80.0;
+const TILE_GAP: f32 = 8.0;
+/// None, the artworks, Your image and Animated.
+const ARTWORK_TILES: usize = ghostex_settings_catalog::ARTWORKS.len() + 3;
+
+/// How many tiles fit in a row `width` wide.
+fn artworks_per_page(width: f32) -> usize {
+    (((width + TILE_GAP) / (TILE_WIDTH + TILE_GAP)).floor() as usize).max(1)
+}
+
+/// The settings the Artwork card holds, so a search hit on one shows it.
+const ARTWORK_KEYS: &[&str] = &[
+    "windowArt",
+    "windowArtLight",
+    "windowArtDim",
+    "windowArtBlur",
+    "windowArtMonochrome",
+    "windowArtStyle",
+    "windowArtImage",
+    "windowArtImageLight",
+    "windowGlassLiveStyleDark",
+    "windowGlassLiveStyleLight",
+    "windowGlassLiveSpeed",
+    "windowGlassLiveBrightness",
+    "windowGlassVideoOnlyOnPower",
+    "windowGlassVideoDark",
+    "windowGlassVideoLight",
+    "windowGlassImagePlacement",
+];

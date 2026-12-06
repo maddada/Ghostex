@@ -16,7 +16,15 @@ impl GhostexGpuiApp {
             .iter()
             .find(|a| a["id"].as_str() == Some(account_id) && a["titlebarMachine"] == "local")
             .and_then(|a| ExtensionId::new(a["titlebarKey"].as_str().unwrap_or("")));
-        let anchor = self.titlebar_notification_bell_bounds.get();
+        // CDXC:Extensions 2026-12-03 WHY: the bell is off by default now (packages/settings-catalog
+        // defaults.rs), so a warning opened from its system notification has no bell to hang from,
+        // and the bell's last spot is stale once it is turned off. The popup then hangs from the
+        // sidebar's menu button instead of opening Settings > Accounts.
+        let anchor = if self.titlebar_notification_bell_visible() {
+            self.titlebar_notification_bell_bounds.get()
+        } else {
+            Some(self.sidebar_menu_panel_trigger_bounds())
+        };
         let (Some(id), Some(main), Some(anchor)) = (usage, self.main_window_handle, anchor) else {
             self.open_gpui_settings_accounts_page(None, cx);
             return;
@@ -86,13 +94,14 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// The usage panel's Refresh now: reads the account's usage again on the gxserver that owns it
-    /// (`readUsageNow`), then refreshes every account button and tells the panel.
+    /// The usage panel's Refresh now and Usage > Limits' Try again: reads the account's usage
+    /// again on the gxserver that owns it (`readUsageNow`), then refreshes every account button and
+    /// calls `done`.
     pub(crate) fn refresh_account_usage_now(
         &mut self,
         titlebar_key: &str,
-        panel: gpui::WeakEntity<AccountUsagePanel>,
         cx: &mut gpui::Context<Self>,
+        done: impl FnOnce(&mut gpui::AsyncApp) + 'static,
     ) {
         let account = self
             .titlebar_accounts
@@ -137,7 +146,7 @@ impl GhostexGpuiApp {
                     this.refresh_titlebar_accounts(cx);
                 });
             }
-            let _ = panel.update(cx, |panel, cx| panel.finish_refresh(cx));
+            done(cx);
         })
         .detach();
     }
@@ -149,6 +158,28 @@ impl GhostexGpuiApp {
         credit_id: String,
         request_id: String,
         panel: gpui::WeakEntity<AccountUsagePanel>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.redeem_account_reset_then(
+            titlebar_key,
+            credit_id,
+            request_id,
+            move |outcome, message, cx| {
+                let _ = panel.update(cx, |panel, cx| panel.finish_claim(&outcome, message, cx));
+            },
+            cx,
+        );
+    }
+
+    /// Claims a confirmed reset on the gxserver that owns the account (`redeemReset`), refreshes
+    /// every account button and calls `done` with the outcome and its sentence: the account pop-up
+    /// and Usage > Limits both claim through it.
+    pub(crate) fn redeem_account_reset_then(
+        &mut self,
+        titlebar_key: &str,
+        credit_id: String,
+        request_id: String,
+        done: impl FnOnce(String, String, &mut gpui::AsyncApp) + 'static,
         cx: &mut gpui::Context<Self>,
     ) {
         let account = self
@@ -213,7 +244,7 @@ impl GhostexGpuiApp {
                 this.titlebar_accounts_revision = this.titlebar_accounts_revision.wrapping_add(1);
                 this.refresh_titlebar_accounts(cx);
             });
-            let _ = panel.update(cx, |panel, cx| panel.finish_claim(&outcome, message, cx));
+            done(outcome, message, cx);
         })
         .detach();
     }

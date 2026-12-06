@@ -1,14 +1,13 @@
-//! The optional web runtime (CEF): whether it is on this computer, being installed, running or
-//! broken, and what a web view shows in its place. Every view that needs a browser engine (the
-//! Browser, Code, Files' HTML pages, drawings and media, website and extension views) asks here
-//! instead of calling into `cef`, and the Plugins row reads the same state.
+//! The web runtime (CEF): whether it is on this computer, being installed, running or broken, and
+//! what a web view shows in its place. Every view that needs a browser engine (the Browser, Code,
+//! Files' HTML pages, drawings, media and Live pages, website and extension views) asks here
+//! instead of calling into `cef`, and the Settings row reads the same state.
 //!
-//! CDXC:CefRuntime 2026-09-28 DECISION:
-//! User: "I want the user to be able to actually use almost all of the app without even installing or running the CEF browser (so we make the browser optional like we did for the code editor)". CEF is an optional component like the Code view's editor: nothing is downloaded until the user presses Install on a web view or in Plugins, and a runtime that cannot start shows its error on the web view instead of stopping the app. Only a web view about to be shown used to start it; since 2026-10-23 an installed runtime is also warmed up after launch (CDXC:CefRuntime 2026-10-23 in app/cef_deferred_startup.rs).
-//! SEE-ALSO: docs/2026-09-28/gpui-modals-migration/CEF-OPTIONAL.md, apps/desktop/src/app/web_runtime_install.rs (install, start, uninstall), apps/desktop/src/app/render/web_runtime_prompt.rs (the prompt card), apps/desktop/src/cef_component_window.rs (component checks), apps/desktop/src/cef/windows.rs (the delay-loaded libcef.dll).
+//! CDXC:CefRuntime 2026-12-03 DECISION:
+//! User (Q5978, "Yes, all platforms"): "On all three OSs we should just install it always because it's really required now", "it should be like running while the first user onboarding is happening", and "if the user opens any browser we just show a message saying the browser component is loading ... I don't want to show the users like the storage it takes". Chromium is required on macOS, Windows and Linux: when it is missing or this release needs a new CEF version, Ghostex downloads it by itself right after launch (`install_web_runtime_after_launch` in app/cef_deferred_startup.rs, no platform gate), with no prompt, setup window, size or Install button. A web view opened before it is ready says only `WEB_RUNTIME_LOADING_MESSAGE` (with the download's percentage once it is known); a failed or offline download is tried again on a backoff and at the next launch, and meanwhile the web views say it failed, with a Try again link (Q352, CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs). It stays a separate component so an app update never downloads it again: only a new CEF version does (component_store/). Supersedes the 2026-09-28 decision that CEF is optional and downloads only when the user presses Install; a runtime that cannot start still shows its error on the web view instead of stopping the app.
+//! SEE-ALSO: apps/desktop/src/app/web_runtime_install.rs (install, quiet retry, start), apps/desktop/src/app/cef_deferred_startup.rs (the launch-time install and warm-up), apps/desktop/src/app/render/web_runtime_prompt.rs (the card), apps/desktop/src/cef_component_window.rs (component checks), apps/desktop/src/cef/windows.rs (the delay-loaded libcef.dll).
 
 use std::sync::Mutex;
-use std::sync::OnceLock;
 
 use crate::component_store::ComponentStoreProgressPhase;
 
@@ -18,14 +17,16 @@ pub(crate) enum WebRuntimeState {
     /// No runtime on this computer: none next to the app, no `GHOSTEX_CEF_DIR`, and no current
     /// version in the component store.
     NotInstalled,
-    /// The user asked for it; the component store is fetching, verifying or unpacking it.
+    /// The component store is fetching, verifying or unpacking it.
     Installing(ComponentStoreProgressPhase),
     /// On disk and not started in this process; the first web view that is shown starts it.
     Installed,
     /// `cef::initialize` returned; pages are created once its context is up.
     Running,
-    /// Installing, verifying or starting failed before Chromium entered initialization; the
-    /// message is shown on the web views with Retry.
+    /// Verifying or starting the runtime on disk failed before Chromium entered initialization;
+    /// the message is shown on the web views with Retry. A failed download is not this: it goes
+    /// back to `NotInstalled` with `web_runtime_download_failure` set, and is tried again on a
+    /// backoff (app/web_runtime_install.rs).
     Failed(String),
     /// `cef::initialize` failed in this process and cannot be retried without restarting Ghostex;
     /// browser features stay off and every web view shows this notice with no Retry button.
@@ -85,15 +86,6 @@ pub(crate) fn web_runtime_start_failure_notice(
 }
 
 static WEB_RUNTIME_STATE: Mutex<WebRuntimeState> = Mutex::new(WebRuntimeState::NotInstalled);
-
-/// Whether the install that runs replaces an older runtime the user installed, so the web views
-/// say "Updating" rather than "Installing".
-static WEB_RUNTIME_INSTALL_IS_UPDATE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-pub(crate) fn set_web_runtime_install_is_update(update: bool) {
-    WEB_RUNTIME_INSTALL_IS_UPDATE.store(update, std::sync::atomic::Ordering::Relaxed);
-}
 
 /// Whether the failure the web views show came from starting the runtime (not from downloading
 /// it), so Retry knows the files on disk were tried and did not work.
@@ -159,11 +151,127 @@ pub(crate) fn web_runtime_available() -> bool {
     )
 }
 
+/// What a web view says while the runtime is not ready yet (missing, downloading or about to be
+/// downloaded again): no size and no button, the download's percentage once it is known
+/// (`web_runtime_loading_message`, CDXC:CefRuntime 2026-12-03 above).
+pub(crate) const WEB_RUNTIME_LOADING_MESSAGE: &str = "The browser component is loading…";
+
+/// What a web view says once a download failed, until the next one starts.
+pub(crate) const WEB_RUNTIME_DOWNLOAD_FAILED_TITLE: &str =
+    "Couldn't download the browser component";
+pub(crate) const WEB_RUNTIME_DOWNLOAD_RETRY_LATER: &str =
+    "Ghostex tries again by itself in a few minutes.";
+pub(crate) const WEB_RUNTIME_DOWNLOAD_OFFLINE: &str =
+    "You're offline. Ghostex tries again when you're back online.";
+/// The plain link under it that starts a download now.
+pub(crate) const WEB_RUNTIME_TRY_AGAIN: &str = "Try again";
+
+/// Whether the runtime is still on its way: not on disk yet or being installed. Web views show
+/// `WEB_RUNTIME_LOADING_MESSAGE`, or the failed download (`web_runtime_download_failure`), and
+/// wait.
+pub(crate) fn web_runtime_loading() -> bool {
+    matches!(
+        web_runtime_state(),
+        WebRuntimeState::NotInstalled | WebRuntimeState::Installing(_)
+    )
+}
+
+/// Why the last download of the runtime failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WebRuntimeDownloadFailure {
+    /// The download could not be reached (component_store's no-connection check, GitHub #889).
+    Offline,
+    Other,
+}
+
+/// The last download's failure (0 none, 1 offline, 2 other), kept until the next download starts
+/// (`set_web_runtime_download_failure(None)` in app/web_runtime_install.rs).
+static WEB_RUNTIME_DOWNLOAD_FAILURE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+pub(crate) fn set_web_runtime_download_failure(failure: Option<WebRuntimeDownloadFailure>) {
+    let value = match failure {
+        None => 0,
+        Some(WebRuntimeDownloadFailure::Offline) => 1,
+        Some(WebRuntimeDownloadFailure::Other) => 2,
+    };
+    WEB_RUNTIME_DOWNLOAD_FAILURE.store(value, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The failed download web views show instead of the loading line: only while no runtime is on
+/// disk and no download is running.
+pub(crate) fn web_runtime_download_failure() -> Option<WebRuntimeDownloadFailure> {
+    if web_runtime_state() != WebRuntimeState::NotInstalled {
+        return None;
+    }
+    match WEB_RUNTIME_DOWNLOAD_FAILURE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Some(WebRuntimeDownloadFailure::Offline),
+        2 => Some(WebRuntimeDownloadFailure::Other),
+        _ => None,
+    }
+}
+
+/// The line under the failed download's title.
+pub(crate) fn web_runtime_download_failure_line(
+    failure: WebRuntimeDownloadFailure,
+) -> &'static str {
+    match failure {
+        WebRuntimeDownloadFailure::Offline => WEB_RUNTIME_DOWNLOAD_OFFLINE,
+        WebRuntimeDownloadFailure::Other => WEB_RUNTIME_DOWNLOAD_RETRY_LATER,
+    }
+}
+
+/// What `ghostex browser open` (with or without `--background`) tells an agent while the runtime
+/// is not on this computer: that the download failed (and how it is tried again) when it did,
+/// otherwise that it is still loading.
+pub(crate) fn web_runtime_not_ready_agent_message() -> &'static str {
+    match web_runtime_download_failure() {
+        Some(WebRuntimeDownloadFailure::Offline) => {
+            "The Browser's web runtime could not be downloaded because this computer is offline. Ghostex tries again by itself once it is back online; the user can also press Try again in the Browser."
+        }
+        Some(WebRuntimeDownloadFailure::Other) => {
+            "The Browser's web runtime could not be downloaded. Ghostex tries again by itself in a few minutes; the user can also press Try again in the Browser."
+        }
+        None => {
+            "The Browser's web runtime is still loading; Ghostex installs it on its own. Open the page again in a minute."
+        }
+    }
+}
+
+/// How far the running download is, in whole percent (`u8::MAX` while unknown: not downloading
+/// yet, or the size is not known).
+static WEB_RUNTIME_DOWNLOAD_PERCENT: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(u8::MAX);
+
+/// Records the download's progress; true when the shown percentage changed.
+pub(crate) fn set_web_runtime_download_percent(percent: Option<u8>) -> bool {
+    let value = percent.map_or(u8::MAX, |percent| percent.min(100));
+    WEB_RUNTIME_DOWNLOAD_PERCENT.swap(value, std::sync::atomic::Ordering::Relaxed) != value
+}
+
+/// The loading line, in the current language, with the download's percentage while it is known
+/// ("The browser component is loading… 42%").
+pub(crate) fn web_runtime_loading_message() -> String {
+    let loading = ghostex_i18n::tr(WEB_RUNTIME_LOADING_MESSAGE);
+    let percent = WEB_RUNTIME_DOWNLOAD_PERCENT.load(std::sync::atomic::Ordering::Relaxed);
+    if percent != u8::MAX
+        && matches!(
+            web_runtime_state(),
+            WebRuntimeState::Installing(ComponentStoreProgressPhase::Downloading)
+        )
+    {
+        format!("{loading} {percent}%")
+    } else {
+        loading.to_string()
+    }
+}
+
 /// What the prompt's main button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WebRuntimePromptAction {
-    Install,
     Retry,
+    /// The failed download's Try again link: start a download now.
+    TryDownloadAgain,
 }
 
 /// The card a web view shows while it cannot show its page, in the Code view prompt's words.
@@ -177,35 +285,27 @@ pub(crate) struct WebRuntimePrompt {
     pub(crate) details_shown: Option<bool>,
 }
 
-/// The prompt for `subject` ("The Browser", "This file", an extension's name), or `None` while the
-/// runtime can show pages.
-pub(crate) fn web_runtime_install_prompt(subject: &str) -> Option<WebRuntimePrompt> {
+/// The card a web view shows in place of its page, or `None` while the runtime can show pages.
+pub(crate) fn web_runtime_install_prompt() -> Option<WebRuntimePrompt> {
     match web_runtime_state() {
         WebRuntimeState::Installed | WebRuntimeState::Running => None,
-        WebRuntimeState::NotInstalled => Some(WebRuntimePrompt {
-            title: None,
-            message: format!(
-                "{subject} needs the web runtime, {} optional install (one-time).\nWould you like to install it?",
-                web_runtime_install_size_label()
-                    .map(|size| format!("a ~{size}"))
-                    .unwrap_or_else(|| "an".to_string())
-            ),
-            action: Some(WebRuntimePromptAction::Install),
-            details_shown: None,
-        }),
-        WebRuntimeState::Installing(phase) => Some(WebRuntimePrompt {
-            title: Some(
-                if WEB_RUNTIME_INSTALL_IS_UPDATE.load(std::sync::atomic::Ordering::Relaxed) {
-                    "Updating web runtime"
-                } else {
-                    "Installing web runtime"
-                }
-                .to_string(),
-            ),
-            message: web_runtime_install_phase_label(phase).to_string(),
-            action: None,
-            details_shown: None,
-        }),
+        WebRuntimeState::NotInstalled | WebRuntimeState::Installing(_) => {
+            Some(match web_runtime_download_failure() {
+                Some(failure) => WebRuntimePrompt {
+                    title: Some(ghostex_i18n::tr(WEB_RUNTIME_DOWNLOAD_FAILED_TITLE).to_string()),
+                    message: ghostex_i18n::tr(web_runtime_download_failure_line(failure))
+                        .to_string(),
+                    action: Some(WebRuntimePromptAction::TryDownloadAgain),
+                    details_shown: None,
+                },
+                None => WebRuntimePrompt {
+                    title: None,
+                    message: web_runtime_loading_message(),
+                    action: None,
+                    details_shown: None,
+                },
+            })
+        }
         WebRuntimeState::Failed(message) => {
             let details = WEB_RUNTIME_FAILURE_DETAILS
                 .lock()
@@ -229,35 +329,4 @@ pub(crate) fn web_runtime_install_prompt(subject: &str) -> Option<WebRuntimeProm
             details_shown: None,
         }),
     }
-}
-
-pub(crate) fn web_runtime_install_phase_label(phase: ComponentStoreProgressPhase) -> &'static str {
-    match phase {
-        ComponentStoreProgressPhase::Checking => "Checking the component…",
-        ComponentStoreProgressPhase::Downloading => "Downloading the component…",
-        ComponentStoreProgressPhase::Verifying => "Verifying the download…",
-        ComponentStoreProgressPhase::Installing => "Installing the component…",
-        ComponentStoreProgressPhase::Pruning => "Finishing installation…",
-        ComponentStoreProgressPhase::Ready => "Starting the web runtime…",
-    }
-}
-
-/// The download size of this platform's sealed CEF component ("140 MB"), read once from the
-/// sealed manifest; `None` when this build has no manifest or no CEF entry for this platform.
-pub(crate) fn web_runtime_install_size_label() -> Option<String> {
-    static SIZE_BYTES: OnceLock<Option<u64>> = OnceLock::new();
-    let bytes = (*SIZE_BYTES.get_or_init(|| {
-        let path = crate::app::helpers::on_demand_component_manifest_path()?;
-        let manifest = crate::component_store::OnDemandManifest::load(&path).ok()?;
-        let platform = crate::component_store::current_platform().ok()?;
-        manifest
-            .components
-            .get("cef")?
-            .platforms
-            .get(&platform)
-            .map(|asset| asset.size_bytes)
-            .filter(|bytes| *bytes > 0)
-    }))?;
-    const MEBIBYTE: u64 = 1024 * 1024;
-    Some(format!("{} MB", bytes.div_ceil(MEBIBYTE)))
 }

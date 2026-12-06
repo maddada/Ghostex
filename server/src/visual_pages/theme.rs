@@ -61,6 +61,10 @@ macro_rules! light_tokens {
 /// User, shown four glass looks for the elements inside pages (issues-1027/page-element-looks, Q1213), picked a mix: "D but i want the tint to not be towards blue/purple like we have now that's all. Should be nutral color for the tint of the glass please but same degree for the glass transparency and color lightness", and "Neutral ink" for picks (Q1214). Every glass, edge, shadow and backdrop colour (the dusk and dawn, their glows, `--gx-card`, `--gx-surface`, the lines and borders, `--gx-bg`) is now a grey of the same luminance and alpha as before, and `--gx-pick` is the app's neutral ink (#e5e5e5 dark, #262626 light) instead of amber. Text, accent and status colours keep the app's own. Supersedes the warm amber of the 2026-11-02 decision above.
 /// CDXC:SessionChat 2026-11-05 DECISION:
 /// User: "pls make the bg of the actual body of the inline htmls not show this gray when i overscroll on macos". In the desktop's page window, scrolling past the top or bottom pulled the page away and showed a grey band: the browser view's own colour, which can't be the blurred wallpaper. A floating page (`data-gx-floating`) stops at its ends instead (`overscroll-behavior:none`), so nothing but the page's own backdrop ever shows. A page in the reader's own browser keeps the browser's bounce.
+/// CDXC:SessionChat 2026-12-04 DECISION:
+/// User, after a short page that painted its own `body` (#161616) covered the top of its window and left the blurred artwork below it: "i don't like the one where the artwork isn't showing ... usually i don't want them to set a fill except for areas", then picked "A. Artwork always shows" (Q398). On a v2 page (`<meta name="ghostex-page" content="v2">`) the theme ignores a background the page sets on `html`, `:root` or `body`, so the artwork, wallpaper, dusk or dawn always shows behind the page, short or tall; cards and panels keep their own colours. Ghostex Apps (`data-gx-app`, set by server/src/ghostex_apps/serve.rs `APP_API`), which carry the v2 marker but no kit, and pages not on the v2 style (slide decks, older pages) keep their own page colour as before. A card's thumbnail of a v2 page leaves the page's colour out too, so it matches the window. `ghostex visual check` and `ghostex show` warn a v2 page that colours its whole page, reading it in Chrome with these rules lifted (server/src/ghostex_cli/visual_page_fill.rs).
+/// CDXC:SessionChat 2026-12-04 WHY:
+/// Plain CSS keyed on the page's own v2 marker (`:has`), with `!important` and a selector stronger than any page's `html`/`body` rule, so it needs no script and nothing that watches the page; a script that read the body's computed colour and marked the page went stale when the page or the theme changed and misread colours such as `color(display-p3 …)`. The kit's "follow paint" still reads the colour the page asked for: it sets `data-gx-read-paint` while it reads, which lifts these rules for that synchronous read only.
 /// SEE-ALSO: kit.rs (`KIT_STYLE` uses the `--gx-*` tokens; the switch and "follow paint" are in `KIT_SCRIPT`), server/src/ghostex_cli/visual_guide.md (the tokens agents may use).
 pub(super) const THEME_STYLE: &str = concat!(
     "<style id=\"ghostex-theme\">",
@@ -113,6 +117,17 @@ pub(super) const THEME_STYLE: &str = concat!(
     // over (apps/desktop/src/app/window/visual_page_modal/glass.rs), dimmed under the page's cards.
     "html[data-gx-glass]:not([data-gx-thumbnail]){background-image:linear-gradient(var(--gx-glass-dim),var(--gx-glass-dim)),var(--gx-glass-picture);",
     "background-size:auto,var(--gx-glass-size,cover);background-position:0 0,var(--gx-glass-position,center);background-repeat:no-repeat;background-attachment:fixed}",
+    // A v2 page's own background on `html`, `:root` or `body` is ignored, so the backdrop above
+    // always shows behind it (CDXC:SessionChat 2026-12-04 DECISION above).
+    "html:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-thumbnail],[data-gx-read-paint],[data-gx-app]){background-color:var(--background)!important;",
+    "background-image:var(--gx-backdrop-fade,) var(--gx-backdrop,none)!important;background-size:auto!important;background-position:0 0!important;",
+    "background-repeat:repeat!important;background-attachment:fixed!important;background-clip:border-box!important;background-origin:padding-box!important}",
+    "html[data-gx-glass]:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-thumbnail],[data-gx-read-paint],[data-gx-app]){",
+    "background-image:linear-gradient(var(--gx-glass-dim),var(--gx-glass-dim)),var(--gx-glass-picture)!important;",
+    "background-size:auto,var(--gx-glass-size,cover)!important;background-position:0 0,var(--gx-glass-position,center)!important;background-repeat:no-repeat!important}",
+    "html:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-read-paint],[data-gx-app])>body{background:none!important}",
+    // A card's thumbnail is taken over a clear canvas, so the page's own colour stays off it too.
+    "html[data-gx-thumbnail]:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-read-paint],[data-gx-app]){background:none!important}",
     "body{margin:0;padding:16px}",
     // A page laid out by the template's container (kit.rs) has its own gutters.
     ":where(body:has(>gx-page,>gx-questions)){padding:0}",
@@ -122,6 +137,8 @@ pub(super) const THEME_STYLE: &str = concat!(
     // captures use the same compact top padding so card previews show content instead of a blank top band.
     "html[data-gx-floating] gx-page,html[data-gx-floating] gx-questions{padding-top:20px}",
     "html[data-gx-thumbnail] gx-page,html[data-gx-thumbnail] gx-questions{padding-top:20px}",
+    "html[data-gx-floating]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:20px}",
+    "html[data-gx-thumbnail]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:20px}",
     // macOS pulls a page past its ends with a rubber band, and what that shows is the browser's
     // own solid colour, never the page's picture (CDXC:SessionChat 2026-11-05 DECISION below).
     "html[data-gx-floating]{overscroll-behavior:none}",
@@ -159,6 +176,7 @@ pub(super) const PAGE_BOOTSTRAP: &str = concat!(
     "try{var h=location.hash,m=/[#&]gx-theme=(light|dark)/.exec(h),c=/[#&]gx-controls=(left|right)/.exec(h),ci=/[#&]gx-controls-inset=(\\d+(?:\\.\\d+)?)/.exec(h);",
     "d.setAttribute(\"data-gx-theme\",m?m[1]:d.getAttribute(\"data-gx-theme\")||(matchMedia(\"(prefers-color-scheme: light)\").matches?\"light\":\"dark\"));",
     "if(/[#&]gx-floating=1/.test(h))d.setAttribute(\"data-gx-floating\",\"\");",
+    "if(/[?&]gx-theme-menu=1(&|$)/.test(location.search))d.setAttribute(\"data-gx-theme-menu\",\"\");",
     "if(c)d.setAttribute(\"data-gx-controls\",c[1]);",
     "if(ci)d.style.setProperty(\"--gx-controls-inset\",ci[1]+\"px\");",
     "if(/[#&]gx-/.test(h))history.replaceState(history.state,\"\",location.pathname+location.search);}catch(e){}",
@@ -166,7 +184,7 @@ pub(super) const PAGE_BOOTSTRAP: &str = concat!(
     "if(!l)return;var r=(l.getAttribute(\"href\")||\"\").trim();",
     "if(/^\\/visual\\/[0-9a-f]{32}$/.test(location.pathname)&&/^https?:$/.test(location.protocol)",
     "&&!/^([a-z][a-z0-9+.-]*:|[\\/\\\\#?])/i.test(r)&&/\\.html?$/i.test(r.split(/[?#]/)[0])){",
-    "e.preventDefault();var q=location.search.slice(1).split(\"&\").filter(function(s){return s===\"gx-page-script=1\"||s===\"gx-readonly=1\";}),cs=d.getAttribute(\"data-gx-controls\"),cv=parseFloat(d.style.getPropertyValue(\"--gx-controls-inset\"));",
+    "e.preventDefault();var q=location.search.slice(1).split(\"&\").filter(function(s){return s===\"gx-page-script=1\"||s===\"gx-readonly=1\"||s===\"gx-theme-menu=1\";}),cs=d.getAttribute(\"data-gx-controls\"),cv=parseFloat(d.style.getPropertyValue(\"--gx-controls-inset\"));",
     "q.unshift(\"href=\"+encodeURIComponent(r));",
     "location.href=location.pathname+\"/link?\"+q.join(\"&\")+\"#gx-theme=\"+(d.getAttribute(\"data-gx-theme\")||\"dark\")+(d.hasAttribute(\"data-gx-floating\")?\"&gx-floating=1\":\"\")+(cs===\"left\"||cs===\"right\"?\"&gx-controls=\"+cs:\"\")+(isFinite(cv)&&cv>=0?\"&gx-controls-inset=\"+cv:\"\");return;}",
     "try{u=new URL(r,document.baseURI);}catch(x){return;}",
@@ -199,8 +217,10 @@ pub(crate) const PAGE_STATE_MARKER: &str = "<!--gx-page-state-->";
 /// (the kit hears this as `gx-draft`).
 /// The routes are answers.rs and drafts.rs; serve.rs injects the state.
 ///
-/// CDXC:SessionChat 2026-11-05 DECISION:
-/// User: "i typed a lot in the last text area on this one but lost all that text please bring it back for me" (issues-1027/page-draft-loss). Typed text in a page is never lost: a save goes out at most 250 ms after any change, a refused or failed save (anything but saved, no such page, or already answered) is tried again until it lands, and the desktop page window asks the page to `__flush()` before the app quits and before its Refresh reloads it.
+/// CDXC:SessionChat 2026-12-05 DECISION:
+/// User, after the long notes typed into a page of 35 questions on a laptop, viewing another computer's session, were gone when Ghostex on the laptop rebuilt and restarted: "we should NEVER lose the notes entered on a live page like this". Supersedes the 2026-11-05 decision ("i typed a lot in the last text area on this one but lost all that text please bring it back for me", issues-1027/page-draft-loss) and keeps all of it: a save goes out at most 250 ms after any change, a refused or failed save (anything but saved, no such page, or already answered) is tried again until it lands, and the desktop page window asks the page to `__flush()` before the app quits and before its Refresh reloads it. Now also: a page's draft and its answers can be as long as a person writes (1 MiB, answers.rs `ANSWERS_BODY_MAX_BYTES`), a save that hangs is given up after 30 s and tried again, and a save gxserver did not keep because another viewer's clock is ahead is sent again as the newest.
+/// CDXC:SessionChat 2026-12-05 WHY:
+/// The drafts stopped landing long before any limit of gxserver's: Chrome lets a page have at most 64 KiB of `keepalive` requests in flight and counts each one until the page reads its reply, and the page never read it, so once its saves added up to 64 KiB (a few saves of a long page) the browser refused every later one ("Failed to fetch") and the page retried them silently until the app restarted. A save now reads its reply and no longer asks for `keepalive`: the `pagehide` beacon and `__flush()` already cover a page that goes away mid-save, since the draft stays pending until a reply says it was kept. A single draft over 64 KiB was refused by gxserver too (413), and Send of answers that long would have been. A save whose connection hung (a link whose far end went away without closing it) kept `posting` set, so no later save was ever sent. `store_draft` keeps the draft with the later `editedAt`, and the page took its `kept: false` as saved; a reply saying the stored draft was edited later than this page's clock reads now can only come from a clock that runs ahead, so the page saves again after it. `__flush()` does the same synchronously, so a quit right after an edit keeps it too. A save as the page closes goes as a beacon, which Chromium caps at 64 KiB; a larger draft goes as a plain request instead, which a closing browser tab may cut off, so in a browser tab (not the desktop page window, which flushes) the last 250 ms of typing into a draft over 64 KiB can still be lost.
 /// CDXC:SessionChat 2026-11-05 WHY:
 /// The save used to wait for 300 ms without a keystroke, so steady typing sent nothing, and an app quit (`cargo xtask rebuild` relaunches the app) shuts Chromium down with the page still open: no `pagehide`, no beacon, so everything typed since the last pause was gone, and the reopened page showed the text from before it. A 4xx reply also counted as saved. The page cannot keep a copy of its own: it is sandboxed without `allow-same-origin` (serve.rs), so its origin is opaque and localStorage, sessionStorage and IndexedDB throw. A reload fetches the new document before the old one's `pagehide` beacon lands, so the reloaded page can be served the draft from before the last keystrokes; the read after load picks up the beacon's newer one.
 ///
@@ -225,17 +245,21 @@ pub(crate) const PAGE_STATE_MARKER: &str = "<!--gx-page-state-->";
 /// SEE-ALSO: apps/mobile/app/modules/ghostex-native/android/src/main/java/expo/modules/ghostexnative/GhostexPortForward.kt (the forward keeps its phone port across reconnects, so the page's address works again once the link is back), apps/mobile/app/src/chat/native/cards/PageSheet.tsx (reads `ghostex.__pending()`, the draft not yet saved, when the sheet closes or the page has to move to a new port, and keeps it until it can be posted: apps/mobile/app/src/chat/native/cards/pageDrafts.ts).
 pub(super) const PAGE_API: &str = r#"<script>(function(){var st=null,draft={},edited=0,servedAt=0,dirty=false,timer=0,posting=false,changes=0,pause=0,previewing=false,base=location.pathname.replace(/\/+$/,""),ex=window.__gxExported||null,sh=window.__gxShared||null,exKey=ex?"gx-exported:"+ex.page:sh?"gx-shared:"+sh.page:"",shNameKey="gx-shared-name";
 function later(wait){return Math.min(wait?wait*2:1000,10000);}
-function note(){if(!st||!st.answered||!document.body||document.getElementById("gx-answered"))return;var b=document.createElement("div");b.id="gx-answered";b.setAttribute("role","status");b.setAttribute("style","margin:0 0 12px;padding:8px 12px;border-radius:8px;font:500 12.5px/1.4 var(--font-sans);color:var(--success);background:color-mix(in srgb,var(--success) 12%,transparent);border:1px solid color-mix(in srgb,var(--success) 32%,transparent)");var when="";try{when=st.answeredAt?" on "+new Date(st.answeredAt).toLocaleString():"";}catch(e){}b.textContent=sh&&st.by?"Thanks, "+st.by+"! Your answers were sent"+when+".":st.answers&&st.answers.seen===true?(typeof st.answers.reply==="string"&&st.answers.reply.trim()?"Sent to the agent and archived"+when+".":"Archived"+when+". The agent was told."):"Answered"+when+". The agent has your answers.";var slot=document.querySelector("[data-gx-answered]"),kit=document.querySelector("gx-questions");if(slot)slot.appendChild(b);else if(kit){b.style.margin="0";kit.insertBefore(b,kit.firstChild);}else document.body.insertBefore(b,document.body.firstChild);}
+function note(){if(!st||!st.answered||(st.deliveryFailures&&st.deliveryFailures.owner)||!document.body||document.getElementById("gx-answered"))return;var b=document.createElement("div");b.id="gx-answered";b.setAttribute("role","status");b.setAttribute("style","margin:0 0 12px;padding:8px 12px;border-radius:8px;font:500 12.5px/1.4 var(--font-sans);color:var(--success);background:color-mix(in srgb,var(--success) 12%,transparent);border:1px solid color-mix(in srgb,var(--success) 32%,transparent)");var when="";try{when=st.answeredAt?" on "+new Date(st.answeredAt).toLocaleString():"";}catch(e){}b.textContent=st.deliveryPending?"Your answers are saved and on their way.":sh&&st.by?"Thanks, "+st.by+"! Your answers were sent"+when+".":st.answers&&st.answers.seen===true?(typeof st.answers.reply==="string"&&st.answers.reply.trim()?"Sent to the agent and archived"+when+".":"Archived"+when+"."):"Answered"+when+". The agent has your answers.";var slot=document.querySelector("[data-gx-answered]"),kit=document.querySelector("gx-questions");if(slot)slot.appendChild(b);else if(kit){b.style.margin="0";kit.insertBefore(b,kit.firstChild);}else document.body.insertBefore(b,document.body.firstChild);}
 function mountSharedName(){if(!sh||!sh.answerable||!document.body||document.getElementById("gx-shared-name-wrap"))return;if(!document.getElementById("gx-shared-style")){var css=document.createElement("style");css.id="gx-shared-style";css.textContent="\x23gx-shared-name-wrap{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px;margin:16px 0 10px;border-radius:12px;background:var(--gx-card);border:1px solid var(--gx-card-border);color:var(--gx-fg);font:13.5px/1.4 var(--font-sans);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}\x23gx-shared-name-wrap label{font-weight:600;color:var(--gx-fg);white-space:nowrap}\x23gx-shared-name{flex:1;min-width:180px;height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--gx-line-strong);background:var(--gx-option);color:var(--gx-fg);font:13.5px var(--font-sans);outline:none;box-sizing:border-box}\x23gx-shared-name:focus{border-color:var(--gx-pick)}\x23gx-shared-name-hint{flex-basis:100%;font-size:12px;color:var(--gx-muted)}";document.head.appendChild(css);}var w=document.createElement("div");w.id="gx-shared-name-wrap";w.setAttribute("data-gx-nodraft","1");var lbl=document.createElement("label");lbl.htmlFor="gx-shared-name";lbl.textContent="Your name";var inp=document.createElement("input");inp.id="gx-shared-name";inp.type="text";inp.maxLength=60;inp.required=true;inp.placeholder="Enter your name (required to send)";inp.autocomplete="name";try{var saved=localStorage.getItem(shNameKey);if(saved)inp.value=saved;}catch(e){}inp.addEventListener("input",function(){try{localStorage.setItem(shNameKey,inp.value.trim());}catch(e){}});var hint=document.createElement("div");hint.id="gx-shared-name-hint";hint.textContent="Your answers go back to the person who shared this page, labeled with your name.";w.append(lbl,inp,hint);var sendBar=document.querySelector("gx-questions .gx-send");if(sendBar&&sendBar.parentNode){sendBar.parentNode.insertBefore(w,sendBar);}else{var kit=document.querySelector("gx-questions");if(kit)kit.appendChild(w);else document.body.appendChild(w);}}
 function layoutNotice(){if(ex||sh||!st||!st.oldLayout||st.noticeDismissed||!document.body||document.getElementById("gx-layout-notice"))return;var b=document.createElement("div");b.id="gx-layout-notice";b.setAttribute("role","status");var t=document.createElement("span");t.innerHTML="<b>Made with an older Ghostex visuals guide.</b> This page uses the old layout. Agents read the current guide from Ghostex, so the agent&#39;s next page gets the new look.";var x=document.createElement("button");x.type="button";x.textContent="\u00d7";x.setAttribute("aria-label","Close this notice");x.setAttribute("data-gx-tip","Close");x.addEventListener("click",function(){b.remove();st.noticeDismissed=true;fetch(base+"/notice",{method:"POST",body:"{}",keepalive:true}).catch(function(){});});b.append(t,x);document.body.insertBefore(b,document.body.firstChild);}
 function body(){return JSON.stringify({draft:draft,editedAt:edited});}
+function beaconFits(b){try{return new Blob([b]).size<=65536;}catch(e){return b.length*3<=65536;}}
 function settled(status){return status>=200&&status<300||status===404||status===409;}
 function due(){timer=0;post();}
 function retry(){pause=later(pause);clearTimeout(timer);timer=setTimeout(due,pause);}
-function post(leaving){if(previewing||!dirty||(st&&st.answered))return;if(ex||sh){clearTimeout(timer);timer=0;try{localStorage.setItem(exKey,body());}catch(e){}dirty=false;return;}if(leaving){if(navigator.sendBeacon)navigator.sendBeacon(base+"/draft",body());return;}if(posting)return;clearTimeout(timer);timer=0;posting=true;var at=changes;
-fetch(base+"/draft",{method:"POST",body:body(),keepalive:true}).then(function(r){posting=false;if(!settled(r.status))throw r;pause=0;if(changes===at||!r.ok)dirty=false;else post();}).catch(function(){posting=false;retry();});}
+function post(leaving){if(previewing||!dirty||(st&&st.answered))return;if(ex||sh){clearTimeout(timer);timer=0;try{localStorage.setItem(exKey,body());}catch(e){}dirty=false;return;}if(leaving){var b=body();if(!(navigator.sendBeacon&&beaconFits(b)&&navigator.sendBeacon(base+"/draft",b)))fetch(base+"/draft",{method:"POST",body:b}).catch(function(){});return;}if(posting)return;clearTimeout(timer);timer=0;posting=true;var at=changes;
+reach({method:"POST",body:body()}).then(function(x){posting=false;if(!settled(x.r.status))throw x.r;pause=0;if(x.r.ok&&x.j.kept===false)ahead(at);else if(changes===at||!x.r.ok)dirty=false;else post();}).catch(function(){posting=false;retry();});}
+function reach(opts){var ctl=window.AbortController?new AbortController():null,hung=setTimeout(function(){if(ctl)ctl.abort();},30000);if(ctl)opts.signal=ctl.signal;return fetch(base+"/draft",opts).then(function(r){return r.json().catch(function(){return{};}).then(function(j){clearTimeout(hung);return{r:r,j:j};});},function(e){clearTimeout(hung);throw e;});}
+function ahead(at){posting=true;reach({}).then(function(x){posting=false;if(!settled(x.r.status))throw x.r;if(x.r.ok&&x.j.editedAt>Date.now()){edited=Math.max(edited,x.j.editedAt+1);post();}else if(changes===at||!x.r.ok||x.j.answered)dirty=false;else post();}).catch(function(){posting=false;retry();});}
 function save(part,value){if(previewing||(st&&st.answered))return;if(value==null)delete draft[part];else draft[part]=value;changes++;edited=Math.max(Date.now(),edited+1);dirty=true;if(!timer&&!posting)timer=setTimeout(due,250);}
-function flush(){if(previewing||!dirty||(st&&st.answered))return true;if(ex||sh){post();return true;}clearTimeout(timer);timer=0;try{var x=new XMLHttpRequest();x.open("POST",base+"/draft",false);x.send(body());if(settled(x.status)){dirty=false;pause=0;return true;}}catch(e){}retry();return false;}
+function sync(method,data){var x=new XMLHttpRequest();x.open(method,base+"/draft",false);x.send(data);var j={};try{j=JSON.parse(x.responseText)||{};}catch(e){}return{status:x.status,j:j};}
+function flush(){if(previewing||!dirty||(st&&st.answered))return true;if(ex||sh){post();return true;}clearTimeout(timer);timer=0;try{var x=sync("POST",body());if(x.status===200&&x.j.kept===false){var g=sync("GET",null);if(!settled(g.status))throw g;if(g.status===200&&g.j.editedAt>Date.now()){edited=Math.max(edited,g.j.editedAt+1);x=sync("POST",body());}else x={status:200,j:{}};}if(settled(x.status)&&x.j.kept!==false){dirty=false;pause=0;return true;}}catch(e){}retry();return false;}
 function newer(){if(previewing||ex||sh||changes||(st&&st.answered))return;fetch(base+"/draft").then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j||previewing||changes||(st&&st.answered)||!(j.editedAt>servedAt))return;draft=j.draft&&typeof j.draft==="object"?j.draft:{};edited=servedAt=j.editedAt;restoreFields();document.dispatchEvent(new Event("gx-draft"));}).catch(function(){});}
 addEventListener("pagehide",function(){post(true);});
 document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")post();});
@@ -257,17 +281,64 @@ w.addEventListener("click",function(e){if(e.target===w)close();});w.querySelecto
 w.querySelector(".gx-export-copy").addEventListener("click",function(){function done(){status.textContent="Copied.";}function by(){ta.focus();ta.select();try{if(!document.execCommand("copy"))throw 0;done();}catch(e){status.textContent="Select the text and copy it.";}}if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done,by);else by();});
 w.querySelector(".gx-export-save").addEventListener("click",function(){var url=URL.createObjectURL(new Blob([text],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},4000);status.textContent="Saved as "+name+".";});
 document.body.appendChild(w);w.querySelector(".gx-export-save").focus();}
+function sharedPost(payload){return fetch("/__gx_share/answers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});}
+function retryDelivery(id){
+  var payload={retryDeliveryId:id};
+  var request=sh?sharedPost(payload):fetch(base+"/answers",{method:"POST",body:JSON.stringify(payload)});
+  return request.then(function(r){return r.json().then(function(j){
+    if(!r.ok||!j.ok)throw new Error(j.error||"Could not send the saved answers again.");
+    if(st&&st.deliveryFailures)delete st.deliveryFailures[sh?"owner":id];
+    if(st&&(sh||id==="owner")){st.deliveryPending=true;note();}
+  });});
+}
+function sharedReceipt(){
+  if(!sh)return;
+  var id;try{id=localStorage.getItem(exKey+":receipt");}catch(e){}
+  if(!id)return;
+  sharedPost({checkDeliveryId:id}).then(function(r){return r.ok?r.json():null;}).then(function(j){
+    if(!j||!j.ok||(st&&st.answered))return;
+    st={answered:true,answers:j.answers,answeredAt:j.answeredAt,by:j.by,deliveryPending:j.deliveryPending,
+      deliveryFailures:j.failure?{owner:j.failure}:{},receipt:id};
+    var name=document.getElementById("gx-shared-name");if(name)name.disabled=true;
+    note();
+    document.dispatchEvent(new Event("gx-answers-restored"));
+  }).catch(function(){});
+}
 window.ghostex={get exported(){return ex;},get shared(){return sh;},get answered(){return!!(st&&st.answered);},get awaitsSeen(){return!!(st&&st.awaitsSeen);},get answers(){return st&&st.answered?st.answers:null;},get outsideAnswers(){return st&&Array.isArray(st.outsideAnswers)?st.outsideAnswers:[];},
+get deliveryPending(){return !!(st&&st.deliveryPending);},
+deliveryFailure:function(id){return st&&st.deliveryFailures&&st.deliveryFailures[id]||"";},
+retryDelivery:function(id){return retryDelivery(sh&&id==="owner"?st.receipt:id);},
 get draft(){return draft.page===undefined?null:draft.page;},saveDraft:function(value){save("page",value===undefined?null:value);},
 submit:function(answers,retrying){var body=JSON.stringify({answers:answers===undefined?null:answers}),tries=0,wait=0;return new Promise(function(resolve,reject){if(previewing){reject(new Error("You are previewing someone else's answers. Press Back to return to your page."));return;}if(window.__gxReadOnly){reject(new Error(window.__gxReadOnlyWhy||"This page was posted by a Worker, so it is read-only here. Nothing was sent: answer through your coordinator."));return;}
 if(ex){exportAnswers(answers);resolve({exported:true});return;}
-if(sh){if(!sh.answerable){reject(new Error("This shared page has no open questions to answer."));return;}var inp=document.getElementById("gx-shared-name");var name=(inp?inp.value:"").trim();if(!name){try{name=(localStorage.getItem(shNameKey)||"").trim();}catch(e){}}if(!name){if(inp){inp.focus();inp.scrollIntoView({behavior:"smooth",block:"center"});}reject(new Error("Please enter your name before sending your answers."));return;}try{localStorage.setItem(shNameKey,name);}catch(e){}fetch("/__gx_share/answers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name,answers:answers===undefined?null:answers})}).then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok){st={answered:true,answers:answers,answeredAt:j.answeredAt,by:j.by||name};draft={};dirty=false;clearTimeout(timer);try{localStorage.removeItem(exKey);}catch(e){}if(inp)inp.disabled=true;note();resolve(j);}else{reject(new Error(j.error||"Your answers were not sent."));}});},function(){reject(new Error("Could not reach the shared page. It may have expired or stopped."));});return;}
-function sent(j){st={answered:true,answers:answers,answeredAt:j.answeredAt};draft={};dirty=false;clearTimeout(timer);note();if(document.documentElement.hasAttribute("data-gx-floating"))setTimeout(function(){window.close();},700);resolve(j);}
+if(sh){
+  if(!sh.answerable){reject(new Error("This shared page has no open questions to answer."));return;}
+  var inp=document.getElementById("gx-shared-name"),name=(inp?inp.value:"").trim();
+  if(!name){try{name=(localStorage.getItem(shNameKey)||"").trim();}catch(e){}}
+  if(!name){if(inp){inp.focus();inp.scrollIntoView({behavior:"smooth",block:"center"});}reject(new Error("Please enter your name before sending your answers."));return;}
+  var id=crypto.randomUUID?crypto.randomUUID():null;
+  try{localStorage.setItem(shNameKey,name);if(id)localStorage.setItem(exKey+":receipt",id);}catch(e){}
+  var payload={name:name,answers:answers===undefined?null:answers,submissionId:id};
+  function sharedAttempt(){
+    sharedPost(payload).then(function(r){return r.json().catch(function(){return{};}).then(function(j){
+      if(r.ok&&j.ok){if(inp)inp.disabled=true;sent(j);}
+      else if(r.status>=500&&id){laterShared();}
+      else{reject(new Error(j.error||"Your answers were not sent."));}
+    });},function(){if(id)laterShared();else reject(new Error("Could not reach the shared page. Your answers are kept."));});
+  }
+  function laterShared(){
+    if(typeof retrying==="function")try{retrying("The shared page can't be reached. Trying again… Your answers are kept.");}catch(e){}
+    wait=later(wait);setTimeout(sharedAttempt,wait);
+  }
+  sharedAttempt();return;
+}
+
+function sent(j){st={answered:true,answers:answers,answeredAt:j.answeredAt,deliveryPending:!!j.deliveryPending,by:j.by};draft={};dirty=false;clearTimeout(timer);if(sh)try{localStorage.removeItem(exKey);}catch(e){}note();if(!sh&&document.documentElement.hasAttribute("data-gx-floating"))setTimeout(function(){window.close();},700);resolve(j);}
 function again(){if(typeof retrying==="function")try{retrying("Not sent yet: Ghostex can't be reached. Trying again… Your answers are kept.");}catch(e){}wait=later(wait);setTimeout(attempt,wait);}
 function attempt(){tries++;fetch(base+"/answers",{method:"POST",body:body}).then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok)sent(j);else if(r.status===409&&(tries>1||document.documentElement.hasAttribute("data-gx-floating")))sent(j);else if(r.status===409)location.reload();else if(r.status>=500)again();else reject(new Error(j.error||"Your answers were not sent."));});},again);}
 attempt();});},
-__draft:function(part){return draft[part]===undefined?null:draft[part];},__saveDraft:save,__pending:function(){return dirty&&!(st&&st.answered)?draft:null;},__flush:flush,__setPreview:function(on){previewing=!!on;},
-__state:function(s){st=s;draft=s&&!s.answered&&s.draft&&typeof s.draft==="object"?s.draft:{};edited=servedAt=s&&typeof s.draftEditedAt==="number"?s.draftEditedAt:0;if(ex||sh){try{var kept=JSON.parse(localStorage.getItem(exKey)||"null");if(kept&&kept.draft&&typeof kept.draft==="object"){draft=kept.draft;edited=servedAt=+kept.editedAt||0;}}catch(e){}}var ready=function(){note();restoreFields();layoutNotice();if(sh){mountSharedName();setTimeout(mountSharedName,120);}if(!(st&&st.answered))setTimeout(newer,600);};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",ready);else ready();}};})();</script>"#;
+__draft:function(part){return draft[part]===undefined?null:draft[part];},__saveDraft:save,__pending:function(){return dirty&&!(st&&st.answered)?draft:null;},__pendingAt:function(){return dirty&&!(st&&st.answered)?edited:null;},__flush:flush,__setPreview:function(on){previewing=!!on;},
+__state:function(s){st=s;draft=s&&!s.answered&&s.draft&&typeof s.draft==="object"?s.draft:{};edited=servedAt=s&&typeof s.draftEditedAt==="number"?s.draftEditedAt:0;if(ex||sh){try{var kept=JSON.parse(localStorage.getItem(exKey)||"null");if(kept&&kept.draft&&typeof kept.draft==="object"){draft=kept.draft;edited=servedAt=+kept.editedAt||0;}}catch(e){}}var ready=function(){note();restoreFields();layoutNotice();if(sh){mountSharedName();setTimeout(mountSharedName,120);sharedReceipt();}if(!(st&&st.answered))setTimeout(newer,600);};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",ready);else ready();}};})();</script>"#;
 
 #[cfg(test)]
 mod tests {
@@ -293,14 +364,14 @@ mod tests {
         assert!(PAGE_API.contains(
             "function settled(status){return status>=200&&status<300||status===404||status===409;}"
         ));
-        assert!(PAGE_API.contains("if(!settled(r.status))throw r;"));
+        assert!(PAGE_API.contains("if(!settled(x.r.status))throw x.r;"));
     }
 
     #[test]
     fn every_save_carries_the_time_of_its_edit_and_the_app_can_flush_it() {
         assert!(PAGE_API.contains("JSON.stringify({draft:draft,editedAt:edited})"));
         assert!(PAGE_API.contains("__flush:flush"));
-        assert!(PAGE_API.contains("x.open(\"POST\",base+\"/draft\",false)"));
+        assert!(PAGE_API.contains("x.open(method,base+\"/draft\",false)"));
     }
 
     /// The desktop's page window paints these behind its header (`PAGE_TOP_DARK` /

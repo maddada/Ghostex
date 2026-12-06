@@ -24,7 +24,11 @@ use crate::{
 };
 
 use super::{
-    answers::{answers_message, deliver, ANSWERS_BODY_MAX_BYTES},
+    answers::{
+        answers_message, deliver, is_seen_only_answers, mark_seen_locally, note_flow_page_seen,
+        too_long_for_agent, ANSWERS_BODY_MAX_BYTES,
+    },
+    questions::page_questions,
     store::{
         clip_chars, is_page_id, note_delivery, read_record, store_answers, StoreAnswersError,
         VISUAL_PAGE_TITLE_MAX_CHARS,
@@ -32,6 +36,21 @@ use super::{
 };
 
 pub(crate) const IMPORT_VISUAL_PAGE_ANSWERS_ENDPOINT: &str = "/api/importVisualPageAnswers";
+
+/// The longest exported answers text taken (the page's answers, its questions and the pretty
+/// printing around them). The desktop's Import answers (apps/desktop/src/app/window/visual_page_modal/more_menu.rs
+/// `ANSWERS_MAX_BYTES`) and the chat (packages/gx-chat-core/src/questions/page_import.rs
+/// `EXPORTED_MAX_BYTES`) use the same number.
+pub(crate) const EXPORTED_ANSWERS_MAX_BYTES: usize = 2 * ANSWERS_BODY_MAX_BYTES;
+
+/// The `/api` body that carries it: the text as a JSON string, where a quote or backslash takes
+/// two bytes, plus the call's other params.
+pub(crate) const IMPORT_VISUAL_PAGE_ANSWERS_BODY_LIMIT_BYTES: usize =
+    2 * EXPORTED_ANSWERS_MAX_BYTES + 64 * 1024;
+
+/// What someone importing answers is told when the message they make is longer than a send can
+/// type into the agent: unlike on the page, they have no notes to shorten here.
+const ANSWERS_TOO_LONG_TO_IMPORT: &str = "These answers are too long to send to the agent at once.";
 
 /// What an exported page's JSON says.
 struct Imported {
@@ -45,7 +64,7 @@ fn read_exported(value: &Value) -> Result<Imported, &'static str> {
     let parsed;
     let object = match value {
         Value::String(text) => {
-            if text.len() > ANSWERS_BODY_MAX_BYTES * 2 {
+            if text.len() > EXPORTED_ANSWERS_MAX_BYTES {
                 return Err("The answers are too large.");
             }
             parsed = serde_json::from_str::<Value>(text.trim())
@@ -64,7 +83,7 @@ fn read_exported(value: &Value) -> Result<Imported, &'static str> {
         .cloned()
         .ok_or("The file has no answers in it.")?;
     if answers.to_string().len() > ANSWERS_BODY_MAX_BYTES {
-        return Err("The answers are larger than 64 KiB.");
+        return Err("The answers are larger than 1 MiB.");
     }
     let page = object
         .get("page")
@@ -154,7 +173,22 @@ pub(crate) async fn handle_import_http(
         .map(str::to_string)
         .unwrap_or(imported.title);
     let page_id = imported.page.unwrap_or_else(|| "exported".to_string());
+    let seen_only = known
+        && is_seen_only_answers(&imported.answers)
+        && !page_questions(&state_dir, &page_id)
+            .is_some_and(|(_, questions)| !questions.is_empty());
+    let message = (!seen_only).then(|| answers_message(&page_id, &title, &imported.answers));
+    if let Some(message) = &message {
+        if too_long_for_agent(message) {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError::bad_request(ANSWERS_TOO_LONG_TO_IMPORT),
+            );
+        }
+    }
     let mut already_answered = false;
+    let mut stored_record = None;
     if known {
         let stored = {
             let state_dir = state_dir.clone();
@@ -162,9 +196,40 @@ pub(crate) async fn handle_import_http(
             let answers = imported.answers.clone();
             tokio::task::spawn_blocking(move || store_answers(&state_dir, &id, &answers)).await
         };
-        already_answered = matches!(stored, Ok(Err(StoreAnswersError::AlreadyAnswered(_))));
+        match stored {
+            Ok(Ok(record)) => stored_record = Some(record),
+            Ok(Err(StoreAnswersError::AlreadyAnswered(_))) => already_answered = true,
+            _ => {}
+        }
     }
-    let message = answers_message(&page_id, &title, &imported.answers);
+    if seen_only {
+        if let Some(record) = stored_record.or(record) {
+            let state = state.clone();
+            let id = page_id.clone();
+            let answers = imported.answers.clone();
+            tokio::task::spawn_blocking(move || {
+                note_flow_page_seen(&state, &record, &answers);
+                mark_seen_locally(&state, &record, &id);
+            });
+        }
+        return routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(
+                request_id,
+                json!({
+                    "pageId": page_id,
+                    "title": title,
+                    "known": known,
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                    "delivered": true,
+                    "queued": false,
+                    "alreadyAnswered": already_answered,
+                }),
+            ),
+        );
+    }
     let send_request_id = format!(
         "visual-page-import-{page_id}-{}",
         chrono::Utc::now().timestamp_millis()
@@ -173,7 +238,7 @@ pub(crate) async fn handle_import_http(
         state,
         project_id.clone(),
         session_id.clone(),
-        message,
+        message.unwrap_or_default(),
         send_request_id,
     )
     .await;

@@ -157,7 +157,8 @@ pub(crate) fn gpui_shell_hotkey_unbinds_from_settings(
         .collect()
 }
 
-/// Modifier bits of [`ANNOTATE_PAGE_CHORD`] and [`SETTINGS_PAGE_CHORD`].
+/// Modifier bits of [`ANNOTATE_PAGE_CHORD`], [`SETTINGS_PAGE_CHORD`] and
+/// [`QUESTION_STEP_PAGE_CHORDS`].
 pub(crate) const PAGE_CHORD_CONTROL: u32 = 1;
 pub(crate) const PAGE_CHORD_ALT: u32 = 2;
 pub(crate) const PAGE_CHORD_SHIFT: u32 = 4;
@@ -176,6 +177,25 @@ pub(crate) static ANNOTATE_PAGE_CHORD: std::sync::Mutex<Option<(i32, u32)>> =
 pub(crate) static SETTINGS_PAGE_CHORD: std::sync::Mutex<Option<(i32, u32)>> =
     std::sync::Mutex::new(None);
 
+/// The six question keys (Next, Back, Answer Above and Below, Pick, Note) as a page's key handler
+/// reads them, each with its hotkey id: a Live page's window steps its questions with them, and a
+/// Browser page passes them to the app, so they work while a page has the keyboard
+/// (CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs).
+pub(crate) static QUESTION_STEP_PAGE_CHORDS: std::sync::Mutex<Vec<(i32, u32, &'static str)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The hotkey id of the question key `code` and `modifiers` (the `PAGE_CHORD_*` bits) press.
+pub(crate) fn question_step_page_chord(code: i32, modifiers: u32) -> Option<&'static str> {
+    QUESTION_STEP_PAGE_CHORDS.lock().ok().and_then(|chords| {
+        chords
+            .iter()
+            .find(|(chord_code, chord_modifiers, _)| {
+                *chord_code == code && *chord_modifiers == modifiers
+            })
+            .map(|(_, _, id)| *id)
+    })
+}
+
 fn page_chord(
     snapshot: &shared_settings::SharedSidebarSettingsSnapshot,
     action_id: &str,
@@ -188,6 +208,19 @@ fn page_chord(
         [code] if code.is_ascii_alphanumeric() => *code as i32,
         // VK_OEM_COMMA, the key the Settings hotkey uses.
         [b','] => 0xBC,
+        // The question keys' arrows and Enter (VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN).
+        b"UP" => 0x26,
+        b"DOWN" => 0x28,
+        b"LEFT" => 0x25,
+        b"RIGHT" => 0x27,
+        b"ENTER" => 0x0D,
+        // F1 to F24 (VK_F1 is 0x70), which a macropad can send.
+        [b'F', digits @ ..] if !digits.is_empty() => {
+            match std::str::from_utf8(digits).ok()?.parse::<i32>().ok()? {
+                number @ 1..=24 => 0x6F + number,
+                _ => return None,
+            }
+        }
         _ => return None,
     };
     let mut modifiers = 0;
@@ -211,6 +244,19 @@ pub(crate) fn gpui_bind_hotkeys_from_settings(cx: &mut gpui::App) {
     }
     if let Ok(mut chord) = SETTINGS_PAGE_CHORD.lock() {
         *chord = page_chord(&snapshot, "openSettings");
+    }
+    if let Ok(mut chords) = QUESTION_STEP_PAGE_CHORDS.lock() {
+        *chords = [
+            "nextWaitingQuestion",
+            "previousWaitingQuestion",
+            "questionAnswerUp",
+            "questionAnswerDown",
+            "questionPick",
+            "questionNote",
+        ]
+        .into_iter()
+        .filter_map(|id| page_chord(&snapshot, id).map(|(code, modifiers)| (code, modifiers, id)))
+        .collect();
     }
     let shell_hotkeys = gpui_shell_hotkey_key_bindings_from_settings(cx);
     cx.bind_keys(shell_hotkeys);

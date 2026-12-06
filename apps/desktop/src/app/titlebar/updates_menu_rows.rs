@@ -10,7 +10,6 @@ use gpui::{
     Action, AnyElement, ElementId, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px, svg,
 };
-use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
@@ -136,10 +135,7 @@ pub(crate) fn updates_menu_header(
                     titlebar_inactive_text_color()
                 })
                 .child(subtitle)
-                .managed_tooltip_with_placement(
-                    ManagedTooltipPlacement::Auto,
-                    move |window, cx| titlebar_tooltip(tooltip_text.clone(), window, cx),
-                ),
+                .tooltip(move |window, cx| titlebar_tooltip(tooltip_text.clone(), window, cx)),
         )
 }
 
@@ -182,6 +178,9 @@ fn row_spinner() -> AnyElement {
 }
 
 /// `menu_width`: the menu's width; the name is cut to leave the version its room.
+///
+/// CDXC:Updates 2026-12-03 FIX:
+/// User, of a failed row's red icon: "i dont see the error when i hover on the i icon". The list is its own pop-up window with no GPUI Kit `Root` (titlebar_panels.rs), so a managed tooltip, which asks the window's `Root` for its tooltip overlay, never showed: not the reason, the name, Dismiss or the header line. The list's tooltips are the element's own (`.tooltip`), which the tooltip host window draws for this list (`host_window_tooltips_always`), as the links card's do.
 pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement {
     let id = text(item, "id").unwrap_or_default().to_string();
     let state = item["state"].as_str().unwrap_or_default();
@@ -208,10 +207,7 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
                 .text_size(px(13.0))
                 .text_color(titlebar_popup_menu_foreground())
                 .child(label)
-                .managed_tooltip_with_placement(
-                    ManagedTooltipPlacement::Auto,
-                    move |window, cx| titlebar_tooltip(label_tooltip.clone(), window, cx),
-                ),
+                .tooltip(move |window, cx| titlebar_tooltip(label_tooltip.clone(), window, cx)),
         )
         .child(
             h_flex()
@@ -233,10 +229,9 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
                                     .path(ICON_FAILED)
                                     .text_color(titlebar_popup_menu_destructive()),
                             )
-                            .managed_tooltip_with_placement(
-                                ManagedTooltipPlacement::Auto,
-                                move |window, cx| titlebar_tooltip(reason.clone(), window, cx),
-                            ),
+                            .tooltip(move |window, cx| {
+                                titlebar_tooltip(reason.clone(), window, cx)
+                            }),
                     )
                 })
                 .child(
@@ -280,10 +275,9 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
                                     .path(ICON_DISMISS)
                                     .text_color(titlebar_inactive_text_color()),
                             )
-                            .managed_tooltip_with_placement(
-                                ManagedTooltipPlacement::Auto,
-                                |window, cx| titlebar_tooltip("Dismiss", window, cx),
-                            ),
+                            .tooltip(|window, cx| {
+                                titlebar_tooltip(ghostex_i18n::tr("Dismiss"), window, cx)
+                            }),
                     )
                 }),
         );

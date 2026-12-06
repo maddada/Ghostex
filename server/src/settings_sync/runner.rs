@@ -16,6 +16,8 @@ use super::exchange::{ask, broadcast_notes, broadcast_spaces_named_apart, Asked}
 const EXCHANGE_EVERY: Duration = Duration::from_secs(15);
 /// How long an edit waits for the ones right after it before they go out together.
 const EDIT_SETTLE: Duration = Duration::from_millis(800);
+/// Short coalesce for an active-computer presence nudge so connected computers hear right away.
+const PRESENCE_SETTLE: Duration = Duration::from_millis(100);
 /// A computer whose gxserver has no settings sync is asked again after this long.
 const UNSUPPORTED_RETRY_MS: u64 = 10 * 60 * 1000;
 
@@ -24,9 +26,19 @@ fn wake() -> &'static Notify {
     WAKE.get_or_init(Notify::new)
 }
 
+fn presence_wake() -> &'static Notify {
+    static WAKE: OnceLock<Notify> = OnceLock::new();
+    WAKE.get_or_init(Notify::new)
+}
+
 /// A local edit to something that syncs: trade with the connected computers soon.
 pub(crate) fn nudge_settings_sync() {
     wake().notify_one();
+}
+
+/// Recent Ghostex interaction here: share our active presence with connected computers right away.
+pub(crate) fn nudge_presence_sync() {
+    presence_wake().notify_one();
 }
 
 pub(crate) fn start_settings_sync(state: Arc<AppState>) {
@@ -38,6 +50,7 @@ pub(crate) fn start_settings_sync(state: Arc<AppState>) {
                 _ = shutdown.recv() => break,
                 _ = tick.tick() => {}
                 () = wake().notified() => tokio::time::sleep(EDIT_SETTLE).await,
+                () = presence_wake().notified() => tokio::time::sleep(PRESENCE_SETTLE).await,
             }
             let round_state = state.clone();
             let _ = tokio::task::spawn_blocking(move || run_round(&round_state)).await;
@@ -105,10 +118,23 @@ fn run_round(state: &AppState) {
         return;
     };
     for (computer, probe) in due {
+        let outgoing_active_age_ms = state
+            .client_presence
+            .active_age_ms_excluding(Some(&computer.server_id));
         // CDXC:SettingsSync 2026-11-07 WHY:
         // Skills carry their files, so the whole set going both ways every 15 seconds became megabytes. A round first sends only a fingerprint of what both computers sync; the entries go only when it differs. A gxserver from before this answers the fingerprint as an empty exchange, and the full one follows.
-        if let Some(probe) = probe {
+        if let Some(mut probe) = probe {
+            if let Some(age_ms) = outgoing_active_age_ms {
+                if let Some(object) = probe.as_object_mut() {
+                    object.insert("activeAgeMs".to_string(), json!(age_ms));
+                }
+            }
             if let Asked::Answered(answer) = ask(&computer, &probe) {
+                if let Some(age_ms) = answer.get("activeAgeMs").and_then(Value::as_u64) {
+                    state
+                        .client_presence
+                        .record_peer_activity(&computer.server_id, age_ms);
+                }
                 if answer.get("same").and_then(Value::as_bool) == Some(true) {
                     let _ = with_engine(state, |engine| {
                         let record = engine
@@ -124,7 +150,20 @@ fn run_round(state: &AppState) {
                 }
             }
         }
-        let asked = ask(&computer, &body);
+        let mut peer_body = body.clone();
+        if let Some(age_ms) = outgoing_active_age_ms {
+            if let Some(object) = peer_body.as_object_mut() {
+                object.insert("activeAgeMs".to_string(), json!(age_ms));
+            }
+        }
+        let asked = ask(&computer, &peer_body);
+        if let Asked::Answered(ref answer) = asked {
+            if let Some(age_ms) = answer.get("activeAgeMs").and_then(Value::as_u64) {
+                state
+                    .client_presence
+                    .record_peer_activity(&computer.server_id, age_ms);
+            }
+        }
         let notes = with_engine(state, |engine| {
             let now = now_ms();
             let record = engine

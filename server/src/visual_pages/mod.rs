@@ -4,17 +4,22 @@
 //! kit), `publish` is the authenticated route that stores it, `serve` answers the page itself.
 
 mod answers;
+mod autofix;
 mod builtin;
+mod delivery;
 mod drafts;
 mod exported;
 mod file_page;
 mod fit;
 mod forward;
+mod guards;
 mod guest;
 mod images;
 mod import;
 mod kit;
 mod linked;
+mod markup;
+mod media;
 mod mentions;
 mod notice;
 mod pick_markdown;
@@ -26,6 +31,7 @@ mod scroll;
 mod serve;
 mod shared;
 mod source;
+mod status_page;
 mod store;
 mod theme;
 mod thumbnail;
@@ -33,8 +39,14 @@ mod version;
 
 pub(crate) use answers::{
     is_answers_route, mark_flow_page_seen, submit as submit_answers, submit_outside_answers,
+    ANSWERS_BODY_MAX_BYTES as VISUAL_PAGE_ANSWERS_BODY_MAX_BYTES,
 };
+pub(crate) use autofix::autofix_page;
 pub(crate) use builtin::with_app_block;
+pub(crate) use delivery::{
+    is_retried_answer_send, resume as resume_answer_deliveries, retry as retry_answer_delivery,
+    shared_status as shared_answer_status,
+};
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub(crate) use exported::{
     download as download_exported_page, handle_export_http as handle_export_visual_page_http,
@@ -42,22 +54,29 @@ pub(crate) use exported::{
 };
 pub(crate) use file_page::{linked_page_summary, page_for_file};
 pub(crate) use forward::{
-    forward_thread_pages, forwarded_note, handle_read_http as handle_read_visual_page_http,
-    has_page_blocks, page_question_tags, stored_page, ForwardPage, READ_VISUAL_PAGE_ENDPOINT,
+    forward_unpasted_thread_pages, forwarded_note,
+    handle_read_http as handle_read_visual_page_http, has_page_blocks, note_forwarded_thread_pages,
+    page_blocks, page_question_tags, read_forwarded_thread_pages, stored_page, ForwardPage,
+    READ_VISUAL_PAGE_ENDPOINT,
 };
-pub(crate) use guest::{guest_file_page, guest_page, guest_page_answers_message};
+pub(crate) use guards::{generic_title_refusal, question_placement_refusal};
+pub(crate) use guest::{
+    guest_file_page, guest_page, guest_page_answers_message, save_guest_answers,
+};
 pub(crate) use images::{is_image_route, read as read_page_image, save as save_page_image};
 pub(crate) use import::{
     handle_import_http as handle_import_visual_page_answers_http,
-    IMPORT_VISUAL_PAGE_ANSWERS_ENDPOINT,
+    IMPORT_VISUAL_PAGE_ANSWERS_BODY_LIMIT_BYTES, IMPORT_VISUAL_PAGE_ANSWERS_ENDPOINT,
 };
 pub(crate) use linked::{follow as follow_page_link, is_link_route};
+pub(crate) use markup::has_element;
 pub(crate) use mentions::{is_mentions_route, read as read_page_mentions};
 pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub(crate) use prepare::{page_too_large, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
+    handle_publish_visual_page_http, publish_page, published_page_summary,
+    visual_block_for_published_page, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
     PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{
@@ -75,10 +94,11 @@ pub(crate) use source::{
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
+pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{page_source_path, prune_old_pages, VISUAL_PAGE_MAX_BYTES};
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
     handle_store_http as handle_store_visual_page_thumbnail_http,
     READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT, STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT,
 };
-pub(crate) use version::{is_current_layout, PAGE_VERSION_META_TAG};
+pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};

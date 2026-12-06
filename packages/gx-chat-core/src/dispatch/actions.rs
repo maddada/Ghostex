@@ -126,6 +126,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::EditDraft
         | ActionKind::SaveDraft
         | ActionKind::RecallHistory
+        | ActionKind::AcceptNextMessage
+        | ActionKind::DismissNextMessage
         | ActionKind::OpenComposerReference
         | ActionKind::RefreshComposerChrome
         | ActionKind::Stash
@@ -146,6 +148,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::CompactPromptOpen
         | ActionKind::CompactPromptClose
         | ActionKind::CompactPromptDismiss
+        | ActionKind::ClearKeep
         | ActionKind::SendKey
         | ActionKind::Interrupt
         | ActionKind::Handoff
@@ -227,6 +230,9 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
+        | ActionKind::BeingBuilt
+        | ActionKind::InboxStatuses
+        | ActionKind::InboxCatchUp
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
         | ActionKind::ShowInChat
@@ -234,6 +240,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ShowWorkDock
         | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::LeaveAutopilotCard
         | ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
@@ -444,6 +451,9 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
+        | ActionKind::BeingBuilt
+        | ActionKind::InboxStatuses
+        | ActionKind::InboxCatchUp
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
         | ActionKind::ShowInChat
@@ -451,6 +461,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::LeaveAutopilotCard
         | ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
@@ -528,6 +539,9 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::SnoozeWorkAsk
             | ActionKind::SetWorkTopic
             | ActionKind::UnsnoozeWorkAsk
+            | ActionKind::BeingBuilt
+            | ActionKind::InboxStatuses
+            | ActionKind::InboxCatchUp
             | ActionKind::RunNeedsYouCommand
             | ActionKind::StopNeedsYouCommand
             | ActionKind::ShowInChat
@@ -535,6 +549,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
             | ActionKind::ToggleAutopilot
+            | ActionKind::LeaveAutopilotCard
             | ActionKind::ToggleBoost
             | ActionKind::SetBoostTab
             | ActionKind::RefreshBoosts

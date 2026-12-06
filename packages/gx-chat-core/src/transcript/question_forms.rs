@@ -9,8 +9,9 @@ use crate::state::ChatRow;
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 
 pub use ghostex_gx_visual::questions::{
-    answers_message, form_id, is_questions_language, notes_key, parse_form, resend_form_id,
-    takes_notes, FormChoice, FormQuestion, QuestionForm, NOTE_SUFFIX, OTHER_CHOICE, SKIPPED,
+    answers_message, form_id, is_other_choice, is_questions_language, notes_key, parse_form,
+    resend_form_id, takes_notes, FormChoice, FormQuestion, QuestionForm, NOTE_SUFFIX, OTHER_CHOICE,
+    SKIPPED,
 };
 
 use crate::transcript::jsstr::{js_trim, split_lf};

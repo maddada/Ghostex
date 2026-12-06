@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     io::{Read, Write},
-    net::{TcpStream, ToSocketAddrs},
+    net::ToSocketAddrs,
     path::Path,
     time::{Duration, Instant},
 };
@@ -139,6 +139,9 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
     if agent_key == "codex"
         && super::resolution::is_codex_subagent_transcript(transcript_path.as_deref())
     {
+        return Ok(None);
+    }
+    if agent_key == "antigravity" && antigravity_subagent_hook(&payload) {
         return Ok(None);
     }
     // A terminal parked on a daemon conversation reports under its own old id (claude_daemon.rs).
@@ -378,6 +381,46 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
     if has_state_path {
         write_hook_state(Path::new(state_path), &state)?;
     }
+    // A coordinator's question tool call went to the user's Needs you: the tool is refused with
+    // where it went, so the turn goes on (coordinators/question_ping.rs). gxserver answers with it
+    // only for a Claude-contract PreToolUse.
+    if event_name.eq_ignore_ascii_case("PreToolUse")
+        && matches!(agent_key.as_str(), "claude" | "openclaude")
+    {
+        if let Some(ping) = response_result_text(&response, "questionPing") {
+            let answer = json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": ping,
+                },
+            });
+            return Ok(Some(serde_json::to_string(&answer).map_err(|error| {
+                DomainStateError::bad_request(format!(
+                    "Could not serialize the question ping: {error}"
+                ))
+            })?));
+        }
+    }
+    // A coordinator or thread Stop guard blocked the turn so it puts a long reply on a Live page
+    // (coordinators/stop_guard.rs). Claude, OpenClaude and Codex read `{"decision":"block","reason":...}`.
+    if event_name.eq_ignore_ascii_case("Stop")
+        && matches!(agent_key.as_str(), "claude" | "openclaude" | "codex")
+    {
+        if let Some(reason) =
+            response_result_text(&response, crate::coordinators::STOP_BLOCK_RESULT_KEY)
+        {
+            let answer = json!({
+                "decision": "block",
+                "reason": reason,
+            });
+            return Ok(Some(serde_json::to_string(&answer).map_err(|error| {
+                DomainStateError::bad_request(format!(
+                    "Could not serialize the stop block: {error}"
+                ))
+            })?));
+        }
+    }
     let session_start = event_name.eq_ignore_ascii_case("SessionStart")
         || (agent_key == "kiro" && event_name.eq_ignore_ascii_case("agentSpawn"));
     if session_start {
@@ -434,6 +477,24 @@ fn is_actual_user_message_prompt(prompt: &str) -> bool {
     };
     !crate::agents::activity::is_first_prompt_claim_meta_prompt(&normalized)
         && !crate::agents::activity::is_first_prompt_claim_slash_command(Some(prompt), &normalized)
+}
+
+/// CDXC:SessionIdentity 2026-12-03 WHY:
+/// GitHub #1048: Antigravity runs an `invoke_subagent` child conversation inside the lead's own
+/// `agy` process, so the child fires the same hooks with the lead's GHOSTEX_* environment and the
+/// process-tree rule (nested_agent.rs) cannot tell them apart. Each child hook rebound the session
+/// to the child's conversation (the thread's report then read the child's transcript, so the
+/// lead's real end of turn was never reported), the child's Stop (`fullyIdle: true`) reported the
+/// thread as finished while the lead still waited on it, and the child's SessionStart got the
+/// coordinator and handover notes meant for the lead. Every agy hook payload names its own
+/// `conversationId` and the `rootConversationId` it belongs to (agy 1.5.22, print and ACP alike);
+/// only the root conversation is the session's agent. `ANTIGRAVITY_CONVERSATION_ID` in the hook's
+/// environment is not used: agy set the child's id on some of the lead's own hooks. A payload
+/// without both ids (an older agy) keeps today's behaviour.
+fn antigravity_subagent_hook(payload: &Value) -> bool {
+    let conversation = first_string([payload.get("conversationId")]);
+    let root = first_string([payload.get("rootConversationId")]);
+    matches!((conversation, root), (Some(conversation), Some(root)) if conversation != root)
 }
 
 /// CDXC:AgentHooks 2026-10-06 DECISION:
@@ -558,19 +619,51 @@ fn post_gxserver_hook_event(
     }
     // CDXC:Notifications 2026-09-15 SEE-ALSO:
     // The server re-derives Stop activity, so it needs the same background-work evidence as activity_for_hook_event.
-    if matches!(agent_key, "claude" | "openclaude")
+    if matches!(agent_key, "claude" | "openclaude" | "codex")
         && event_name.trim().eq_ignore_ascii_case("stop")
     {
-        if let Some(tasks) = payload
-            .get("background_tasks")
-            .filter(|value| value.is_array())
+        if matches!(agent_key, "claude" | "openclaude") {
+            if let Some(tasks) = payload
+                .get("background_tasks")
+                .filter(|value| value.is_array())
+            {
+                params.insert("background_tasks".to_string(), tasks.clone());
+            }
+        }
+        // Forward Stop-guard fields (coordinators/stop_guard.rs): `canBlockStop` tells gxserver
+        // this Stop came from a real blocking CLI hook (never from Native Chat or an observer),
+        // `stop_hook_active` prevents retry loops, and `last_assistant_message` lets the server
+        // inspect the reply immediately.
+        params.insert("canBlockStop".to_string(), json!(true));
+        if let Some(active) = payload
+            .get("stop_hook_active")
+            .or_else(|| payload.get("stopHookActive"))
+            .and_then(Value::as_bool)
         {
-            params.insert("background_tasks".to_string(), tasks.clone());
+            params.insert("stopHookActive".to_string(), json!(active));
+        }
+        if let Some(message) = payload
+            .get("last_assistant_message")
+            .or_else(|| payload.get("lastAssistantMessage"))
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+        {
+            const MAX_STOP_MESSAGE_BYTES: usize = 64 * 1024;
+            let capped = if message.len() > MAX_STOP_MESSAGE_BYTES {
+                let mut end = MAX_STOP_MESSAGE_BYTES;
+                while end > 0 && !message.is_char_boundary(end) {
+                    end -= 1;
+                }
+                &message[..end]
+            } else {
+                message
+            };
+            params.insert("lastAssistantMessage".to_string(), json!(capped));
         }
     }
-    // The server re-derives a Copilot Notification's activity from why it fired
-    // (CDXC:Notifications 2026-10-17 in event_mapping.rs).
-    if agent_key == "copilot" {
+    // The server re-derives a Copilot or Grok Notification's activity from why it fired
+    // (CDXC:Notifications 2026-10-17 and 2026-12-03 in event_mapping.rs).
+    if matches!(agent_key, "copilot" | "grok") {
         if let Some(kind) = first_string([
             payload.get("notification_type"),
             payload.get("notificationType"),
@@ -807,7 +900,7 @@ fn post_json_once(
         "Agent hook host resolved to no addresses",
     ));
     for address in addresses {
-        connection = TcpStream::connect_timeout(&address, remaining()?);
+        connection = ghostex_paths::loopback_connect::connect_timeout(&address, remaining()?);
         if connection.is_ok() {
             break;
         }
@@ -857,6 +950,17 @@ fn coordinator_additional_context(response: &str) -> Option<String> {
         .or_else(|| value.get("additionalContext"))
         .and_then(Value::as_str)
         .filter(|context| !context.trim().is_empty())
+        .map(str::to_string)
+}
+
+/// A non-empty text field of gxserver's `{ok, result: {…}}` answer.
+fn response_result_text(response: &str, key: &str) -> Option<String> {
+    let body = response.split_once("\r\n\r\n")?.1;
+    let value = serde_json::from_str::<Value>(body.trim()).ok()?;
+    value
+        .pointer(&format!("/result/{key}"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
         .map(str::to_string)
 }
 

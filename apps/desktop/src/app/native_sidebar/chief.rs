@@ -16,6 +16,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::ElementExt as _;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
 
 use super::actions::NativeSidebarAction;
@@ -57,6 +58,7 @@ pub(crate) fn native_home(
         group_id: view.group_id.clone(),
         machine_id: view.machine_id.clone(),
         machine_label: view.machine_label.clone(),
+        machine_short_label: view.machine_short_label.clone(),
         chief: view.chief.as_ref().map(native_chief),
     }
 }
@@ -162,6 +164,7 @@ impl GhostexGpuiApp {
             local.and_then(|chief| chief_status(chief, scale)),
         )
         .on_prepaint(super::menus::record_menu_owner(&owner))
+        .on_prepaint(self.main_hub_card_row_probe(STATIC_ROW_KEY))
         // Resting on the row opens Chief of Staff's card beside the sidebar.
         .on_hover({
             let owner = owner.clone();
@@ -330,6 +333,31 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// A prepaint callback for the Main Hub row `key`: while that row's card is open, it reports
+    /// the row as still under the pointer at the place the card opened, so the card stays up
+    /// (window/main_hub_card.rs). A scroll, the row going away or a hover-out that never came
+    /// leaves it unreported, and the card closes.
+    pub(crate) fn main_hub_card_row_probe(
+        &self,
+        key: &str,
+    ) -> impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static {
+        let opened_at = self
+            .native_sidebar
+            .main_hub_card_open
+            .as_ref()
+            .filter(|(open, _)| open == key)
+            .map(|(_, top)| *top);
+        let row = self.native_sidebar.main_hub_card_row.clone();
+        move |bounds, window, _| {
+            if let Some(top) = opened_at
+                && (bounds.top().as_f32() - top).abs() < 1.0
+                && bounds.contains(&window.mouse_position())
+            {
+                row.set(true);
+            }
+        }
+    }
+
     /// A press on the row: the chat or the menu takes over, so the card goes and stays gone until
     /// the pointer comes back.
     pub(crate) fn dismiss_main_hub_card(&mut self, cx: &mut gpui::Context<Self>) {
@@ -359,8 +387,15 @@ impl GhostexGpuiApp {
         let scale = appearance.scale;
         let command = chief_command("open", &home.machine_id);
         // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): under the Ghostex AI header each computer's
-        // row reads the computer's name, this one before its first open too.
-        let label = home.machine_label.clone();
+        // row reads the computer's name, this one before its first open too. Its short name
+        // (CDXC:RemoteMachines 2026-12-05 in gx-core computer_short_names.rs), the full name on hover.
+        let label = home.machine_short_label.clone();
+        let tooltip = format!(
+            "{} on {}",
+            super::chief_row_view::CHIEF_NAME,
+            home.machine_label
+        );
+        let tooltip_span = self.native_sidebar_tooltip_span(scale);
         let machine_icon = self
             .sidebar_machine_icon_asset(&home.machine_id)
             .unwrap_or("titlebar/device-desktop.svg");
@@ -390,18 +425,35 @@ impl GhostexGpuiApp {
                 ))
                 .child(
                     div()
+                        .id(format!(
+                            "native-sidebar-chief-placeholder-title-{}",
+                            home.machine_id
+                        ))
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .font_weight(gpui::FontWeight::LIGHT)
-                        .child(label),
+                        .child(label.clone())
+                        .managed_discrete_tooltip_with_placement(
+                            tooltip_span.placement(),
+                            appearance.tooltip_delay,
+                            move |window, cx| {
+                                super::tooltips::sidebar_tooltip(
+                                    tooltip.clone(),
+                                    tooltip_span,
+                                    scale,
+                                    window,
+                                    cx,
+                                )
+                            },
+                        ),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
                         .text_size(px(12.0 * scale))
                         .text_color(appearance.muted)
-                        .child("Start here"),
+                        .child(ghostex_i18n::tr("Start here")),
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     cx.stop_propagation();
@@ -1003,17 +1055,15 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Opens Ask Ghostex AI (creating its chat on the default agent if needed), focuses it, and
-    /// sends `prompt` right away (used by Settings > Themes' "Design a theme with Ask Ghostex AI").
-    pub(crate) fn open_chief_with_prompt(&mut self, prompt: String, cx: &mut gpui::Context<Self>) {
-        if prompt.trim().is_empty() {
-            return;
-        }
+    /// Opens Ask Ghostex AI with the theme-design request Settings > Themes' AI card sends; gxserver
+    /// writes it for the agent this computer has (server/src/chief/theme_design.rs).
+    pub(crate) fn open_chief_design_theme(&mut self, cx: &mut gpui::Context<Self>) {
         let machine = ghostex_gx_core::LOCAL_MACHINE_ID.to_string();
-        self.change_native_sidebar_chief(&machine, json!({ "op": "prompt", "prompt": prompt }), cx);
+        self.change_native_sidebar_chief(&machine, json!({ "op": "designTheme" }), cx);
     }
 
-    /// `open` (first open with the picked agent), `newChat`, `setAgent` or `prompt`, then opens the chat.
+    /// `open` (first open with the picked agent), `newChat`, `setAgent`, `prompt` or `designTheme`,
+    /// then opens the chat.
     fn change_native_sidebar_chief(
         &mut self,
         machine_id: &str,

@@ -676,6 +676,7 @@ async fn run_work(
             let uv = managed_tools::ensure_uv(home, log).await?;
             let owned_log = log.clone();
             tokio::task::spawn_blocking(move || {
+                let _install_lock = claude_swap_switch::hold_install_lock();
                 managed_tools::run::run(
                     &uv,
                     &["tool", "install", "claude-swap"],
@@ -694,6 +695,7 @@ async fn run_work(
             let owned_log = log.clone();
             tokio::task::spawn_blocking(move || {
                 let spec = claude_swap_build::install_spec(&owned_log)?;
+                let _install_lock = claude_swap_switch::hold_install_lock();
                 managed_tools::run::run(
                     &uv,
                     &claude_swap_build::uv_install_args(&spec),

@@ -33,6 +33,55 @@ pub(super) async fn route_control_http(
             StatusCode::OK,
             create_authenticated_health(&state),
         ),
+        crate::tray::TRAY_STATUS_ENDPOINT => {
+            if !caller.is_owner_device() {
+                return Ok(domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request("Only this computer's own apps can read it."),
+                ));
+            }
+            match crate::tray::tray_status(&state).await {
+                Ok(status) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, status),
+                ),
+                Err(message) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError {
+                        code: "internalError",
+                        message,
+                    },
+                ),
+            }
+        }
+        crate::tray::TRAY_SHOW_SESSION_ENDPOINT => {
+            if !caller.is_owner_device() {
+                return Ok(domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request("Only this computer's own apps can ask for it."),
+                ));
+            }
+            let params = match crate::domain::read_domain_rpc_params(&body_json) {
+                Ok(params) => serde_json::Value::Object(params),
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            match crate::tray::tray_show_session(&state, &params).await {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(message) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request(message),
+                ),
+            }
+        }
         super::shared_settings_watch::READ_SHARED_SETTINGS_ENDPOINT => {
             super::shared_settings_watch::handle_read_shared_settings_http(
                 &state,
@@ -50,6 +99,19 @@ pub(super) async fn route_control_http(
         "/api/queryLogs" => handle_query_logs_http(&state, endpoint.path, request_id, &body_json),
         "/api/draftFeedback" | "/api/sendFeedback" => {
             handle_feedback_http(endpoint.path, request_id, &body_json).await
+        }
+        crate::agent_memory::AGENT_MEMORY_ENDPOINT => {
+            match crate::domain::read_domain_rpc_params(&body_json) {
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+                Ok(params) => match crate::agent_memory::dispatch(&state, &caller, &params).await {
+                    Ok(result) => routed_json(
+                        Some(endpoint.path),
+                        StatusCode::OK,
+                        rpc_success(request_id, result),
+                    ),
+                    Err(error) => domain_error_response(endpoint.path, request_id, error),
+                },
+            }
         }
         crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => {
             match crate::domain::read_domain_rpc_params(&body_json) {
@@ -103,6 +165,14 @@ pub(super) async fn route_control_http(
                 &body_json,
             )
         }
+        crate::tailcat::helper_notice::EASY_CONNECT_HELPER_NOTICE_ENDPOINT => {
+            crate::tailcat::helper_notice::handle_http(
+                &state.paths,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+        }
         crate::audit::SECURITY_LOG_ENDPOINT => {
             crate::audit::handle_security_log_http(endpoint.path, request_id, &body_json).await
         }
@@ -129,6 +199,7 @@ pub(super) async fn route_control_http(
         | crate::remote_access::COMPUTER_EASY_CONNECT_KEYS_ENDPOINT
         | crate::remote_access::server_links::SERVER_LINK_ENDPOINT
         | crate::remote_access::server_links::SERVER_LINKS_ENDPOINT
+        | crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT
         | crate::remote_access::computer_link_keys::EASY_CONNECT_LINK_KEY_ENDPOINT => {
             handle_remote_access_http(&state, &caller, endpoint.path, request_id, &body_json).await
         }
@@ -148,6 +219,19 @@ pub(super) async fn route_control_http(
         path if super::AUTOPILOT_ENDPOINTS.contains(&path) => {
             super::handle_autopilot_http(&state, &caller, endpoint.path, request_id, &body_json)
                 .await
+        }
+        crate::languages::LANGUAGES_ENDPOINT => {
+            crate::languages::handle_http(endpoint.path, request_id, &body_json).await
+        }
+        path if crate::remote_screen::REMOTE_SCREEN_ENDPOINTS.contains(&path) => {
+            crate::remote_screen::handle_remote_screen_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
         }
         crate::boosts::BOOSTS_ENDPOINT => {
             super::handle_boosts_http(&state, endpoint.path, request_id, &body_json).await

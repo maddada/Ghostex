@@ -356,6 +356,23 @@ fn reread_signed_out_default_account(home: &Path, data: &mut Value) {
         *row = saved_row.clone();
     }
 }
+/// The login files a Claude account's token renews in (`runtime::watch_token_renewal`): its own
+/// Claude Swap profile's, whether it exists yet or not, and also the default profile's when the
+/// account is the one plain `claude` starts on. `.credentials.json` exists only on Linux and
+/// Windows; on macOS Claude keeps the token in the Keychain, so this watches nothing there.
+fn watch_claude_login(home: &Path, selector: &str, active: bool) {
+    let Ok(slot) = super::claude_resets::ClaudeSlot::read(home, selector) else {
+        return;
+    };
+    super::runtime::watch_token_renewal(
+        PathBuf::from(slot.session_dir()).join(".credentials.json"),
+    );
+    if active && slot.names_default_login(home) {
+        super::runtime::watch_token_renewal(
+            ghostex_paths::agent_homes::claude_default_home(home).join(".credentials.json"),
+        );
+    }
+}
 fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<DiscoveredAccount> {
     let number = row.get("number").and_then(Value::as_u64)?;
     let email = text(row, "email");
@@ -420,6 +437,9 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         } else {
             claude_usage_notice(&status, usage.is_object(), last_good_age)
         };
+        if status == "token_expired" {
+            watch_claude_login(home, &account.selector, row["active"] == true);
+        }
         // A session reported this login expired, and no reading of the saved login since says it works.
         if account.status == "ready"
             && super::store::login_expired(provider, &account.selector).is_some_and(|marked| {

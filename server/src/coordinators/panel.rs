@@ -103,6 +103,7 @@ fn cached_panel(
     lead: bool,
     previous: Option<&CachedPanel>,
 ) -> CachedPanel {
+    let (approvals, relayed_waits) = split_relayed_waits(approvals);
     threads.sort_by(|left, right| {
         panel_rank(left).cmp(&panel_rank(right)).then_with(|| {
             right["activeAt"]
@@ -120,6 +121,7 @@ fn cached_panel(
             && previous.summary["board"] == board
             && previous.summary["work"] == work
             && previous.summary["approvals"] == approvals
+            && previous.summary["relayedWaits"] == relayed_waits
             && (previous.summary.get("lead") == Some(&Value::Bool(true))) == lead
     }) {
         return CachedPanel {
@@ -151,6 +153,10 @@ fn cached_panel(
         "work": work,
         // The thread approval cards its chat relays, open and recently ended (relay.rs).
         "approvals": approvals,
+        // The other screens a thread waits on, relayed since 2026-12-05 (account, signIn, dialog,
+        // screen): apart from `approvals` so a chat core from before them, which draws an unknown
+        // kind as a Permission card with no buttons, never sees them (`split_relayed_waits`).
+        "relayedWaits": relayed_waits,
         // The How to use pill was removed; clients from before it went hide it on this.
         "introHidden": true,
     });
@@ -165,6 +171,26 @@ fn cached_panel(
         summary_digest,
         threads,
     }
+}
+
+/*
+CDXC:Coordinators 2026-12-05 WHY:
+Phones from 11.2.1 to 12.6.0 and every desktop or web chat core from before the screen waits were relayed read `approvals` alone and draw any kind they don't know as a "Permission" card with no buttons, which also took the place of the Needs you row's Open. Those phones get no over-the-air update from main (11.2.1 to 11.4.0 never will), so the new kinds ride in their own field (`relayedWaits`) that only a core that can answer them reads, and an older client keeps today's cards and its Open button.
+SEE-ALSO: packages/gx-chat-core/src/extras/relayed_approvals.rs (`relayed_cards`).
+*/
+/// Splits the relayed cards `track_approvals` gave into the kinds every client knows (Connectors,
+/// permission, folder trust) and the screen waits relayed since 2026-12-05.
+fn split_relayed_waits(cards: Value) -> (Value, Value) {
+    let (known, waits): (Vec<Value>, Vec<Value>) = match cards {
+        Value::Array(cards) => cards.into_iter().partition(|card| {
+            matches!(
+                card["kind"].as_str(),
+                Some("connector" | "permission" | "trust")
+            )
+        }),
+        _ => (Vec::new(), Vec::new()),
+    };
+    (Value::Array(known), Value::Array(waits))
 }
 
 /// The dedupe digest of a coordinator's thread list as a chat frame carries it, when it is the
@@ -189,6 +215,70 @@ pub fn read_coordinator_threads(key: &SessionKey) -> Value {
     }
 }
 
+/// The coordinators whose chat relays an open card of this thread (relay.rs), from their panels.
+fn coordinators_relaying(project_id: &str, session_id: &str) -> Vec<SessionKey> {
+    let Ok(panels) = panels().lock() else {
+        return Vec::new();
+    };
+    panels
+        .iter()
+        .filter(|(_, panel)| {
+            ["approvals", "relayedWaits"].iter().any(|field| {
+                panel.summary[*field].as_array().is_some_and(|cards| {
+                    cards.iter().any(|card| {
+                        card["status"] == "open"
+                            && card["projectId"] == project_id
+                            && card["sessionId"] == session_id
+                    })
+                })
+            })
+        })
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// A thread's Autopilot line changed (or the user took its card back): every coordinator chat
+/// that relays its card sends a frame with the new line (`insert_coordinator_threads`).
+pub(crate) fn republish_relaying_coordinators(
+    state: &crate::server::AppState,
+    project_id: &str,
+    session_id: &str,
+) {
+    for (coordinator_project, coordinator_session) in coordinators_relaying(project_id, session_id)
+    {
+        crate::server::republish_session_chat(state, &coordinator_project, &coordinator_session);
+    }
+}
+
+/// The relayed cards' Autopilot lines as they are now: the panel keeps the line it saw at its last
+/// rebuild, and a line that changed since (the user's "Leave it", Autopilot moving from
+/// looking to its supervisor) is written in here, so a frame never waits for the next rebuild.
+/// Unchanged lines leave the summary as it is, which keeps its digest.
+fn with_current_autopilot_lines(value: &mut Value) {
+    for field in ["approvals", "relayedWaits"] {
+        let Some(cards) = value.get_mut(field).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for card in cards.iter_mut().filter(|card| card["status"] == "open") {
+            let line = crate::autopilot::relayed_card_line(
+                card["projectId"].as_str().unwrap_or_default(),
+                card["sessionId"].as_str().unwrap_or_default(),
+            );
+            let shown = card.get("autopilot").filter(|line| !line.is_null());
+            if shown != line.as_ref() {
+                match line {
+                    Some(line) => card["autopilot"] = line,
+                    None => {
+                        if let Some(card) = card.as_object_mut() {
+                            card.remove("autopilot");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Adds `coordinatorThreads` to a chat frame or read result of a coordinator session.
 pub fn insert_coordinator_threads(
     frame: &mut Map<String, Value>,
@@ -201,6 +291,7 @@ pub fn insert_coordinator_threads(
             .map(|panel| panel.summary.clone())
     });
     if let Some(mut value) = value {
+        with_current_autopilot_lines(&mut value);
         // Chief of Staff's chat says what it is for (gx-chat-core extras/document.rs).
         let chief = crate::chief::chief_key(&crate::paths::get_gxserver_paths(None)).is_some_and(
             |(chief_project, chief_session)| {
@@ -275,6 +366,11 @@ struct PanelInputs {
     /// this cache on the next tick instead of waiting up to `PANEL_REBUILD_EVERY`.
     next_snooze_expiry: Option<chrono::DateTime<chrono::Utc>>,
     built_at: std::time::Instant,
+    /// Its Being built pages and when each one's thread last reported (coming_pages.rs).
+    coming: (
+        Vec<super::coming_pages::ComingPage>,
+        Vec<(i64, Option<String>)>,
+    ),
 }
 
 fn next_snooze_expiry(
@@ -730,7 +826,11 @@ fn build_row(
     }
     if state == ThreadState::Waiting && session.is_some_and(thread_needs_user_approval) {
         row["needsApproval"] = json!(true);
-        // The card the coordinator's chat relays; `track_approvals` takes it off the row.
+    }
+    // The card the coordinator's chat relays, for an approval and for every other screen the
+    // thread waits on (CDXC:Coordinators 2026-12-05 in relay.rs); `track_approvals` takes it off
+    // the row.
+    if state == ThreadState::Waiting {
         if let Some(card) = session.and_then(super::relay::relay_card) {
             row["relay"] = card;
         }
@@ -971,6 +1071,8 @@ fn build_remote_row(thread: &RemoteThreadRecord, now: chrono::DateTime<chrono::U
             }
         }
     }
+    // What its own computer read of the wait and the card it relays (remote_relay.rs).
+    super::decorate_remote_row(&mut row, &thread.key(), unreachable);
     if let Some(resolved_at) = &thread.resolved_at {
         row["resolvedAt"] = json!(resolved_at);
     }
@@ -992,6 +1094,38 @@ fn recent_until(row: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
     }
     let active_at = chrono::DateTime::parse_from_rfc3339(row["activeAt"].as_str()?).ok()?;
     Some(active_at.with_timezone(&chrono::Utc) + chrono::Duration::milliseconds(RECENT_THREAD_MS))
+}
+
+/// A coordinator's Being built pages with when each one's thread last reported.
+fn coming_pages_of(
+    pages: Vec<super::coming_pages::ComingPage>,
+    threads: &[&Arc<ThreadRecord>],
+    remote: &[&RemoteThreadRecord],
+) -> (
+    Vec<super::coming_pages::ComingPage>,
+    Vec<(i64, Option<String>)>,
+) {
+    if pages.is_empty() {
+        return (pages, Vec::new());
+    }
+    let local: HashMap<SessionKey, &ThreadRecord> = threads
+        .iter()
+        .map(|thread| (thread.key(), thread.as_ref()))
+        .collect();
+    let remote: HashMap<(String, SessionKey), &RemoteThreadRecord> = remote
+        .iter()
+        .map(|thread| {
+            (
+                (
+                    thread.server_id.clone(),
+                    (thread.project_id.clone(), thread.session_id.clone()),
+                ),
+                *thread,
+            )
+        })
+        .collect();
+    let reported = super::coming_pages::coming_pages_input(&pages, &local, &remote);
+    (pages, reported)
 }
 
 fn session_exists(db: &Connection, key: &SessionKey) -> bool {
@@ -1025,6 +1159,8 @@ pub fn refresh_coordinator_panels(
     let mut board_items = super::work::list_all_work_items(db);
     super::work::load_deliveries(db);
     let topics = super::session_work::read_topics(db);
+    // The Live pages each coordinator's user is waiting for (coming_pages.rs).
+    let mut coming_pages = super::coming_pages::list_open_coming_pages(db);
     let generated_at = now_iso();
     let now = chrono::Utc::now();
     let mut session_rows = db
@@ -1202,9 +1338,15 @@ pub fn refresh_coordinator_panels(
     for (key, row_ids, remote_rows, idle_floor) in built {
         let items = board_items.remove(&key).unwrap_or_default();
         let topic = super::session_work::topic_in(&topics, &key);
+        let coming = coming_pages_of(
+            coming_pages.remove(&key).unwrap_or_default(),
+            threads_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
+            remote_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
+        );
         if let Some(last) = inputs.remove(&key).filter(|last| {
             panels.contains_key(&key)
                 && last.topic == topic
+                && last.coming == coming
                 && last.built_at.elapsed() < PANEL_REBUILD_EVERY
                 && last.next_snooze_expiry.is_none_or(|expiry| now < expiry)
                 && last.custom_tags == custom_tags
@@ -1242,6 +1384,12 @@ pub fn refresh_coordinator_panels(
         super::work::add_work_tag_looks(&mut work, &custom_tags);
         // The line at the top of its Work panel (session_work.rs).
         work["topic"] = topic.clone();
+        // The Live pages being built for the user, for the Inbox's Being built row; left out when
+        // there are none, so a frame carries nothing new for a coordinator without any.
+        if !coming.0.is_empty() {
+            work["beingBuilt"] =
+                super::coming_pages::coming_pages_value(&coming.0, &panel_rows, &coming.1);
+        }
         let panel = cached_panel(panel_rows, board, work, approvals, false, panels.get(&key));
         next.insert(key.clone(), panel);
         let next_snooze_expiry = next_snooze_expiry(&items, now);
@@ -1256,6 +1404,7 @@ pub fn refresh_coordinator_panels(
                 idle_floor,
                 next_snooze_expiry,
                 built_at: std::time::Instant::now(),
+                coming,
             },
         );
     }

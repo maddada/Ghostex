@@ -189,7 +189,9 @@ pub struct ComposeKey {
     pub working: bool,
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
+    pub autopilot: AutopilotRunsKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
+    pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
     pub preview_text: Option<String>,
     pub sends: Vec<crate::state::PendingSend>,
     pub markers: Vec<crate::state::CommandMarker>,
@@ -275,7 +277,9 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         working,
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
+        autopilot: AutopilotRunsKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
+        worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
         preview_text: preview_text.map(str::to_string),
         sends: state.pending.sends.clone(),
         markers: state.pending.markers.clone(),
@@ -327,7 +331,28 @@ pub struct TranscriptPartKey {
     pub pending: Vec<ChatRow>,
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
+    pub autopilot: AutopilotRunsKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
+    pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
+}
+
+/// What Autopilot did in the chat (`transcript/autopilot_runs.rs`), and whether its cards offer
+/// "Turn off for this chat".
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct AutopilotRunsKey {
+    pub actions: Vec<crate::extras::autopilot_card::AutopilotAction>,
+    pub turn_off: bool,
+}
+
+impl AutopilotRunsKey {
+    fn of(state: &ChatState) -> Self {
+        let actions = crate::extras::autopilot_card::actions(state);
+        Self {
+            turn_off: !actions.is_empty()
+                && crate::extras::autopilot_card::can_turn_off_here(state),
+            actions,
+        }
+    }
 }
 
 /// The composed list's head as the last composition built it: what from, how many rows, and a
@@ -411,7 +436,9 @@ fn compose_after(
         pending: pending_messages.clone(),
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
+        autopilot: AutopilotRunsKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
+        worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
     };
     let kept = state
         .messages
@@ -433,7 +460,11 @@ fn compose_after(
             && part.key.pending == key.pending
             && part.key.async_questions_since == key.async_questions_since
             && part.key.agent_restarted_at == key.agent_restarted_at
+            && part.key.autopilot == key.autopilot
             && part.key.forked_from == key.forked_from
+            && part.key.worktree_ready == key.worktree_ready
+            // The ready line also waits for the first rows.
+            && (key.worktree_ready.is_none() || part.len > 0)
             // An empty head drew no line, which the first rows must bring.
             && (key.forked_from.is_none() || part.len > 0)
             // The line sits by time too, so a new row older than the fork is placed by a full build.
@@ -450,6 +481,12 @@ fn compose_after(
                 boundaried[*from..]
                     .iter()
                     .all(|message| message.timestamp.is_none_or(|at| at > *last))
+            })
+            // So does a run of Autopilot's actions.
+            && key.autopilot.actions.last().is_none_or(|last| {
+                boundaried[*from..]
+                    .iter()
+                    .all(|message| message.timestamp.is_none_or(|at| at > last.at_ms))
             })
             && !boundaried[*from..]
                 .iter()
@@ -491,15 +528,25 @@ fn compose_after(
             )
         }
         (None, None) => {
-            let mut transcript = crate::transcript::forked_from::with_forked_from_row(
-                crate::transcript::agent_restarts::with_agent_restart_rows(
-                    crate::transcript::local_command::without_shell_echo_queue_rows(
-                        reconcile_local_command_output(boundaried, &state.session.app_commands),
-                        &pending_messages,
+            let mut transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
+                crate::transcript::forked_from::with_forked_from_row(
+                    crate::transcript::autopilot_runs::with_autopilot_rows(
+                        crate::transcript::agent_restarts::with_agent_restart_rows(
+                            crate::transcript::local_command::without_shell_echo_queue_rows(
+                                reconcile_local_command_output(
+                                    boundaried,
+                                    &state.session.app_commands,
+                                ),
+                                &pending_messages,
+                            ),
+                            &state.session.agent_restarted_at,
+                        ),
+                        &key.autopilot.actions,
+                        key.autopilot.turn_off,
                     ),
-                    &state.session.agent_restarted_at,
+                    key.forked_from.as_ref(),
                 ),
-                key.forked_from.as_ref(),
+                key.worktree_ready.as_ref(),
             );
             retire_async_questions(state, &mut transcript);
             let len = transcript.len();

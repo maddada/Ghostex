@@ -251,9 +251,25 @@ impl GhostexGpuiApp {
             return gpui::Task::ready(state);
         }
         if options.publish_busy && !scope.is_remote() && self.git_scope_is_active(&scope) {
+            // CDXC:Git 2026-12-03 WHY: a busy read used to blank the state, so the Commit button
+            // lost its "↓4" for a spinner and the open menu said "Loading Git state..." until the
+            // read answered (seconds in a checkout with big submodules). It keeps this project's
+            // last read (any age) while it runs; a project never read starts empty as before.
+            let known = self
+                .gx_store
+                .git
+                .state_memo
+                .peek(&scope.project_id())
+                .cloned()
+                .map(
+                    |known| match self.gx_store.git.git_hub_memo.peek(&scope.project_id()) {
+                        Some(git_hub) if known.is_repo => known.with_git_hub(git_hub),
+                        _ => known,
+                    },
+                );
             self.gx_store.git.state = GitState {
                 is_busy: true,
-                ..base.clone()
+                ..known.unwrap_or_else(|| base.clone())
             };
             self.git_publish_menu_state(cx);
         }

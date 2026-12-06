@@ -203,6 +203,9 @@ pub fn run() -> Result<(), JsValue> {
         cx.text_system()
             .add_fonts(platform_fonts())
             .expect("Failed to load the platform fonts");
+        app::window::native_modal_kit::refresh_scrollbars_setting(
+            shared_settings::shared_sidebar_settings_snapshot().object(),
+        );
         app::helpers::apply_gpui_component_theme(cx);
         cx.global_mut::<Theme>().mono_font_family = "JetBrains Mono".into();
         // Fenced code reads this through the base theme: unsynced, it asked for a family the page
@@ -224,6 +227,16 @@ pub fn run() -> Result<(), JsValue> {
                     app.collab_guest_start(cx);
                 } else {
                     app.gx_store_start(cx);
+                    crate::app::gx_store::client_presence::watch_keystrokes(cx);
+                    if window.is_window_active() {
+                        crate::app::gx_store::client_presence::note_user_interaction(cx);
+                    }
+                    cx.observe_window_activation(window, |_, window, cx| {
+                        if window.is_window_active() {
+                            crate::app::gx_store::client_presence::note_user_interaction(cx);
+                        }
+                    })
+                    .detach();
                 }
                 app
             });

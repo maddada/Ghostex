@@ -1,12 +1,15 @@
 //! Preview host for the notice modal: every toast that used to carry a button, in the words the
 //! app raises it with. States: `approval-remote` (default, a plain Approve), `approval-local`,
 //! `approval-presence` (Settings > Security's switch on), `approval-pairing` (a computer joining,
-//! "Let m7-arch connect to M7-Desktop?"), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
+//! "Let m7-arch connect to M7-Desktop?"), `approval-link` (a server link, "Let m7-arch link its
+//! agents with this Mac?", opening with Deny focused; `GHOSTEX_NATIVE_MODAL_DEMO_KEYS=tab` shows
+//! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
 //! `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
-//! `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
+//! `file-too-big`, `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
 //! (three waiting: "1 of 3"), `copied` (Copy details just pressed). Every click is printed and the
-//! queue moves on, as in the app.
+//! queue moves on, as in the app. `remote-screen-ask` is Remote screen's ask-once prompt (Decline,
+//! Allow once, Always allow; app/remote_screen_state.rs).
 use super::notice_modal::*;
 use gpui::{App, AppContext as _};
 use std::rc::Rc;
@@ -26,8 +29,10 @@ fn item(
         message: Some(message.to_string()),
         source: Vec::new(),
         action_label: action.map(str::to_string),
+        deny_label: None,
         copy_text: copy.map(str::to_string),
         hint: None,
+        middle_label: None,
         pairing: None,
     }
 }
@@ -79,6 +84,7 @@ fn case(state: &str) -> NoticeModalItem {
         "approval-pairing" => NoticeModalItem {
             source: Vec::new(),
             message: Some("It can then open your chats and terminals on M7-Desktop.".to_string()),
+            middle_label: None,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -95,6 +101,30 @@ fn case(state: &str) -> NoticeModalItem {
                 None,
             )
         },
+        // A computer asking for a server link (`plain_ask`'s "link its agents" card).
+        "approval-link" => NoticeModalItem {
+            source: Vec::new(),
+            message: Some(
+                "Agents on m7-arch can then start, message and read agents on this Mac, and the two keep your synced settings the same. It gets no sign-in to this Mac."
+                    .to_string(),
+            ),
+            middle_label: None,
+            pairing: Some(NoticeModalPairing {
+                name: String::new(),
+                kind_label: String::new(),
+                phone: false,
+                words: vec!["harbor".into(), "koala".into(), "angle".into()],
+                check: "Approve only if m7-arch shows the same words.".to_string(),
+            }),
+            ..item(
+                "approval-link",
+                Approval,
+                "Let m7-arch link its agents with this Mac?",
+                "",
+                Some("Approve"),
+                None,
+            )
+        },
         // A phone asking to pair here.
         "approval-phone" => NoticeModalItem {
             source: Vec::new(),
@@ -102,6 +132,7 @@ fn case(state: &str) -> NoticeModalItem {
                 "It can then use Ghostex on this Mac from anywhere, and approve asks like this one."
                     .to_string(),
             ),
+            middle_label: None,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -115,6 +146,19 @@ fn case(state: &str) -> NoticeModalItem {
                 "Add iPhone 17 to this Mac?",
                 "",
                 Some("Approve"),
+                None,
+            )
+        },
+        // As app/notice_modal_host.rs builds it from the toast app/remote_screen_state.rs raises.
+        "remote-screen-ask" => NoticeModalItem {
+            deny_label: Some("Decline".to_string()),
+            middle_label: Some("Allow once".to_string()),
+            ..item(
+                "remote-screen-ask",
+                Approval,
+                "Allow screen control?",
+                "Pixel 9 Pro wants to view and control this computer's screen. You can stop sharing at any time.",
+                Some("Always allow"),
                 None,
             )
         },
@@ -172,6 +216,16 @@ fn case(state: &str) -> NoticeModalItem {
             "Lazygit needs lazygit",
             "Lazygit opens the lazygit command in a terminal, and this computer does not have it. Install it with Homebrew below, then open Lazygit again.",
             Some("Install with Homebrew"),
+            None,
+        ),
+        // A chat file on another computer over Files' 2 MB limit (remote_files.rs
+        // `report_remote_chat_file_too_large`).
+        "file-too-big" => item(
+            "file-too-big",
+            Warning,
+            "File too big for Files",
+            "This file is over 2 MB. Open it in VS Code instead.",
+            Some("Open in VS Code"),
             None,
         ),
         "remote-copy-path" => item(
@@ -283,9 +337,16 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     });
     let palette = demo.palette;
     let copied = demo.state == "copied";
+    // A headless snapshot keeps the first-frame height (the app fits the window on its first
+    // prepaint), so it starts tall enough for the three-button prompt.
+    let snapshot = std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT").is_some();
     let (_, view) = super::open_modal_window(
         NOTICE_MODAL_WIDTH,
-        NOTICE_MODAL_INITIAL_HEIGHT,
+        if snapshot {
+            260.0
+        } else {
+            NOTICE_MODAL_INITIAL_HEIGHT
+        },
         move |window, cx| {
             cx.new(|cx| {
                 let mut view = GpuiNoticeModalWindow::new(palette, host, items, window, cx);

@@ -369,3 +369,47 @@ pub fn theme_roles_value_allowed(value: &Value) -> bool {
             })
     })
 }
+
+/// The Your messages and Chat box fills the built-in themes saved before 2026-12-05 (Default's,
+/// then the clean fills every other built-in theme takes), each with what it became.
+const OLD_SOLID_CHAT_FILLS: &[(&str, &str, &str, &str)] = &[
+    ("dark", "userMessage", "base+12%", "base+12%/45%"),
+    ("dark", "chatBox", "base+6%/80%", "base+6%/45%"),
+    ("dark", "userMessage", "base+6%", "base+10%/45%"),
+    ("dark", "chatBox", "base+3%", "base+5%/45%"),
+    ("light", "userMessage", "#efebd4", "#efebd499"),
+    ("light", "userMessage", "base+4%", "base+7%/60%"),
+    ("light", "chatBox", "base-60%", "base-60%/60%"),
+];
+
+/// Moves a saved Your messages or Chat box fill that is exactly a built-in theme's old solid one
+/// (`OLD_SOLID_CHAT_FILLS`) to that theme's see-through one. Returns whether anything changed.
+///
+/// CDXC:Theming 2026-12-05 WHY: applying a theme saves its colours into `themeRoles`, so changing the built-in values alone would leave everyone who applied a theme on the solid fills (and Settings would stop naming the theme as applied). Only a value equal to a built-in one moves; any other colour is the user's own and stays. Run once behind a marker (`migrate_see_through_chat_fills_once` in apps/desktop/src/shared_settings/see_through_chat_fills.rs), so a value picked later is never moved.
+pub fn migrate_see_through_chat_fills(settings: &mut Map<String, Value>) -> bool {
+    let Some(roles) = settings
+        .get_mut(THEME_ROLES_SETTING)
+        .and_then(Value::as_object_mut)
+    else {
+        return false;
+    };
+    let same = |saved: &str, old: &str| match (parse_role_value(saved), parse_role_value(old)) {
+        (Ok(saved), Ok(old)) => format_role_value(saved) == format_role_value(old),
+        _ => false,
+    };
+    let mut changed = false;
+    for (appearance, role, old, new) in OLD_SOLID_CHAT_FILLS {
+        let Some(mode) = roles.get_mut(*appearance).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if mode
+            .get(*role)
+            .and_then(Value::as_str)
+            .is_some_and(|saved| same(saved, old))
+        {
+            mode.insert((*role).to_string(), Value::String((*new).to_string()));
+            changed = true;
+        }
+    }
+    changed
+}

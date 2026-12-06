@@ -1,8 +1,8 @@
 //! Another session named in a chat: a mention link (`[<title>](<Global Ref>)`, from Copy ID or the
 //! composer's `+` picker) and the other session of a message between agents, both drawn as that
 //! session's agent pill: its logo and `+<title>`, a click switches to it, muted when it is gone.
-//! Also the `+` picker's list: the project's agent sessions, then every other reachable one by
-//! computer.
+//! Also the `+` picker's list: every reachable agent session in one list, the closest match to
+//! what was typed first.
 //!
 //! CDXC:SessionChat 2026-10-28 DECISION:
 //! User: "we need to be able to do + to mention agents in the same project", the mention "Rendered like new Agent Pill look", and then "we should use this + thing to show agent pills in all of the messages from and to different agents. clicking on this +xyz in the chat transcript should switch me to that thread please". So a link whose destination is a Global Ref is a `session` reference, and the one-line cards of messages between agents (a message from another agent or a thread report, a message sent with `ghostex agents send`, `agents create --task` or `orchestrator start-thread`) carry a `pill` for the other session: the agent's logo and `+<session title>`, the title the host's session list shows now, else the text the link or the message carried. A click switches to that session as its sidebar row would (`openAgentSession`); a session the list no longer has draws the pill muted and the click does nothing. What the agents read is unchanged: this is only how the chat draws it. Typing `+` at the start of the draft or after a space opens a picker of the agent sessions in this chat's project, newest first and filtered as you type, the chat's own session left out, and a pick writes the same mention plus a space.
@@ -117,24 +117,17 @@ pub struct SessionChoice {
     /// `Working`, `Needs you`, `Idle` or `Sleeping`.
     pub state: String,
     pub active_at: String,
-    /// The computer's name, for a session outside the chat's project; empty for one in it. The
-    /// query matches it; the row's section heading shows it.
+    /// The name of the computer it runs on, as the host's machine tab spells it; empty when the host
+    /// does not name it. The query matches it, and the row's computer icon shows it on hover.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub computer: String,
+    /// The gxserver it runs on (`S8g` of `S8g:P5zq6:G4snt`), whose computer icon ends the row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server_id: String,
     /// The project's name, for a session outside the chat's project.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_name: String,
-    /// The heading of the part of the list the row sits in: [`HERE_SECTION`], a computer's name,
-    /// or [`OTHER_SECTION`].
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub section: String,
 }
-
-/// The `+` list's first part: the other agents of the chat's own project on its computer.
-pub const HERE_SECTION: &str = "Agents in this project";
-
-/// The `+` list's part for sessions whose computer the host does not name.
-pub const OTHER_SECTION: &str = "Other agents";
 
 /// The server part of a Global Ref (`S90` of `S90:P3lv0:G7hgi`); empty for anything else.
 fn server_of(global_ref: &str) -> &str {
@@ -164,15 +157,16 @@ pub(crate) fn chat_server<'a>(
         .unwrap_or_default()
 }
 
-/// The agent sessions the `+` picker offers, in sections: the other sessions of `project_id` on the
-/// chat's own computer ([`HERE_SECTION`]), then the chat's computer's other projects under its
-/// name, then each other connected computer under its name (by name), then the sessions of a
-/// computer the host does not name ([`OTHER_SECTION`]); each section newest first. `session_id`
+/// The agent sessions the `+` picker offers, in one list, newest first: the other sessions of
+/// `project_id` and every session on any connected computer, whatever its project. `session_id`
 /// (the chat's own) and a computer that is not connected now are left out. Nothing is capped: the
-/// popup scrolls.
+/// popup scrolls. Each row carries its computer's name and gxserver, which its computer icon at the
+/// row's end draws and names on hover.
 ///
+/// CDXC:SessionChat 2026-12-03 DECISION:
+/// User: "please fix doing + to mention a session grouping by machines. let's remove the machine grouping, i want the most closest match to be shown first, we can show the icon of the machine on the most right of the row". The `+` list is one flat list with no section headings, not this project's agents and then one section per computer: with nothing typed it is newest first, and as you type the closest match leads ([`filter_session_choices`]). Each row ends with its computer's own icon (the sidebar's, `computer_icon` in the desktop's session_directory.rs) and that computer's name as its tooltip, whenever the list holds sessions of more than one computer. Supersedes the sections of 2026-11-19 below; who is offered stays as it says.
 /// CDXC:SessionChat 2026-11-19 DECISION:
-/// User, in a chat of another project whose `+` list lacked their Ghostex coordinator on the same computer: "why this session can't mention you ( +Big Chungus )??". Every agent session the user can reach is offered: this computer's other projects too (the 2026-11-05 rule below had left them out), and every connected computer's, whatever the project. The list is honest about where each one is: this project's agents first under "Agents in this project", then one section per computer headed by its name (the chat's own computer first; CDXC:RemoteMachines 2026-11-19: never "This computer"), each row saying its project; "Other agents" when the host does not name the computer. Typing filters every section by title, project and computer, and keeps the sections. Supersedes the 2026-11-05 "this computer's other projects stay out" and the single "Agents in this project" heading over sessions of other projects.
+/// User, in a chat of another project whose `+` list lacked their Ghostex coordinator on the same computer: "why this session can't mention you ( +Big Chungus )??". Every agent session the user can reach is offered: this computer's other projects too (the 2026-11-05 rule below had left them out), and every connected computer's, whatever the project, each row of another project saying its project. (Its sections per computer were replaced on 2026-12-03 above.) Supersedes the 2026-11-05 "this computer's other projects stay out".
 /// CDXC:SessionChat 2026-11-05 DECISION:
 /// User: "also please let me mention threads from other machines that are connected when i use + thingy". A computer's project ids are its own gxserver's, so the project filter dropped every session on another computer, though the host's list already held them. Now a session whose Global Ref names another gxserver than the chat's is offered whatever its project, as long as its computer is connected (the sidebar's test: `offline` comes from the host), and its row says its project (`suggestions.rs`); the query also matches the computer and the project. The pick writes the same mention with the full ref, which `ghostex agents send` and `read-session-chat` route to that computer (server/src/ghostex_cli/computers.rs `ref_target`).
 pub fn session_choices(
@@ -182,8 +176,7 @@ pub fn session_choices(
 ) -> Vec<SessionChoice> {
     let own_server = chat_server(sessions, project_id, session_id);
     let mut seen = std::collections::HashSet::new();
-    // (section rank, computer name for ordering, choice)
-    let mut choices: Vec<((u8, String), SessionChoice)> = sessions
+    let mut choices: Vec<SessionChoice> = sessions
         .iter()
         .filter_map(|session| {
             let server = server_of(&session.global_ref);
@@ -201,33 +194,32 @@ pub fn session_choices(
             }
             let mut choice = session_choice(session, elsewhere);
             let computer = js_trim(&session.computer);
-            let rank = if here {
-                choice.project_name.clear();
-                choice.section = HERE_SECTION.to_string();
-                0
-            } else {
-                choice.project_name = js_trim(&session.project_name).to_string();
+            if !computer.is_empty() {
                 choice.computer = computer.to_string();
-                choice.section = if computer.is_empty() {
-                    OTHER_SECTION
-                } else {
-                    computer
-                }
-                .to_string();
-                match (computer.is_empty(), elsewhere) {
-                    (true, _) => 3,
-                    (false, false) => 1,
-                    (false, true) => 2,
-                }
+            }
+            choice.server_id = server.to_string();
+            choice.project_name = if here {
+                String::new()
+            } else {
+                js_trim(&session.project_name).to_string()
             };
-            Some(((rank, computer.to_lowercase()), choice))
+            Some(choice)
         })
         .collect();
-    // Section by section; ISO times sort as text, the newest first, ties in the list's order.
-    choices.sort_by(|(a_key, a), (b_key, b)| {
-        a_key.cmp(b_key).then_with(|| b.active_at.cmp(&a.active_at))
-    });
-    choices.into_iter().map(|(_, choice)| choice).collect()
+    // ISO times sort as text: the newest first, ties in the list's order.
+    choices.sort_by(|a, b| b.active_at.cmp(&a.active_at));
+    choices
+}
+
+/// Whether the `+` list holds sessions of more than one computer, so each row ends with its
+/// computer's icon (CDXC:SessionChat 2026-12-03 on [`session_choices`]).
+pub fn choices_span_computers(choices: &[SessionChoice]) -> bool {
+    let mut servers = choices
+        .iter()
+        .map(|choice| choice.server_id.as_str())
+        .filter(|server| !server.is_empty());
+    let first = servers.next();
+    first.is_some_and(|first| servers.any(|server| server != first))
 }
 
 fn session_choice(session: &KnownSession, elsewhere: bool) -> SessionChoice {
@@ -282,8 +274,8 @@ fn session_choice(session: &KnownSession, elsewhere: bool) -> SessionChoice {
         state: state.to_string(),
         active_at: session.active_at.clone(),
         computer,
+        server_id: String::new(),
         project_name,
-        section: String::new(),
     }
 }
 
@@ -384,16 +376,21 @@ pub fn mention_card_meta(card: &MentionCard) -> String {
     .join(" \u{b7} ")
 }
 
-/// The choices that have every word of the query in their title, project or computer, section by
-/// section in the list's order, titles that start with the query first within each.
+/// The choices that have every word of the query in their title, project or computer, the closest
+/// match first: the title is the query, then starts with it, then each word starts a word of the
+/// title, then each word is somewhere in the title, then the rest (a word only in the project or
+/// the computer's name). Ties keep the list's order, newest first.
+///
+/// CDXC:SessionChat 2026-12-03 WHY: the tiers are the ones the `@` file list ranks by
+/// (`filter_files` in composer/trigger.rs: prefix, then contains), with the title in place of a
+/// file's name; the match test itself is unchanged, so the same sessions are offered as before.
 pub fn filter_session_choices(choices: &[SessionChoice], query: &str) -> Vec<SessionChoice> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return choices.to_vec();
     }
     let words: Vec<&str> = query.split_whitespace().collect();
-    let mut sections: Vec<&str> = Vec::new();
-    let mut matched: Vec<(usize, bool, &SessionChoice)> = choices
+    let mut matched: Vec<(u8, &SessionChoice)> = choices
         .iter()
         .filter_map(|choice| {
             let title = choice.title.to_lowercase();
@@ -405,25 +402,37 @@ pub fn filter_session_choices(choices: &[SessionChoice], query: &str) -> Vec<Ses
             if !words.iter().all(|word| haystack.contains(word)) {
                 return None;
             }
-            let section = match sections.iter().position(|seen| *seen == choice.section) {
-                Some(index) => index,
-                None => {
-                    sections.push(&choice.section);
-                    sections.len() - 1
-                }
+            let title_words: Vec<&str> = title
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .collect();
+            let tier = if title == query {
+                0
+            } else if title.starts_with(&query) {
+                1
+            } else if words.iter().all(|word| {
+                title_words
+                    .iter()
+                    .any(|title_word| title_word.starts_with(word))
+            }) {
+                2
+            } else if words.iter().all(|word| title.contains(word)) {
+                3
+            } else {
+                4
             };
-            Some((section, !title.starts_with(&query), choice))
+            Some((tier, choice))
         })
         .collect();
-    matched.sort_by_key(|(section, later, _)| (*section, *later));
+    matched.sort_by_key(|(tier, _)| *tier);
     matched
         .into_iter()
-        .map(|(_, _, choice)| choice.clone())
+        .map(|(_, choice)| choice.clone())
         .collect()
 }
 
 /// What a `+` row says under its title: its project when outside the chat's, then its agent and
-/// state. The computer is its section's heading, so the row does not repeat it.
+/// state. The computer is the icon at the row's end, so the text does not repeat it.
 ///
 /// CDXC:Coordinators 2026-11-12 DECISION:
 /// User: "please dont' show Main for main coordinators, instead make the color of their icon gold", then "Yes, both" to the chat's `+` list following the sidebar. A main coordinator's row no longer starts its detail with "Main"; the row's `mainCoordinator` draws its crown gold instead (desktop native_chat/suggestions/render.rs, phone composer/Suggestions.tsx), in the sidebar's golds. This supersedes the "Main" word of 2026-11-10.
@@ -511,7 +520,6 @@ mod tests {
         let choices = session_choices(&sessions, "P3lv0", "Gme");
         let titles: Vec<&str> = choices.iter().map(|choice| choice.title.as_str()).collect();
         assert_eq!(titles, vec!["Fix login", "Older"]);
-        assert_eq!(choices[0].section, HERE_SECTION);
         assert_eq!(
             (choices[0].state.as_str(), choices[0].working),
             ("Working", true)
@@ -542,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_offers_every_reachable_agent_by_computer_after_this_project() {
+    fn the_picker_offers_every_reachable_agent_in_one_list_newest_first() {
         let mut offline = remote("G5off", "Offline one", "2026-10-28T11:00:00Z");
         offline.offline = true;
         offline.global_ref = "S7a:P2:G5off".to_string();
@@ -591,7 +599,7 @@ mod tests {
             .iter()
             .map(|choice| {
                 (
-                    choice.section.as_str(),
+                    choice.computer.as_str(),
                     choice.title.as_str(),
                     choice_detail(choice),
                 )
@@ -600,7 +608,11 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                (HERE_SECTION, "Local work", "Claude \u{b7} Idle".to_string()),
+                (
+                    "Win",
+                    "Win Chungus",
+                    "Ghostex \u{b7} Claude \u{b7} Idle".to_string()
+                ),
                 (
                     "Studio",
                     "Big Chungus",
@@ -611,20 +623,17 @@ mod tests {
                     "Remote build",
                     "dotfiles \u{b7} Claude \u{b7} Idle".to_string()
                 ),
-                (
-                    "Win",
-                    "Win Chungus",
-                    "Ghostex \u{b7} Claude \u{b7} Idle".to_string()
-                ),
+                ("Studio", "Local work", "Claude \u{b7} Idle".to_string()),
             ]
         );
+        assert!(choices_span_computers(&choices));
         assert!(choices[1].coordinator && choices[1].main_coordinator);
         // What the agent reads names the other computer's session by its full ref.
         assert_eq!(
             choice_mention(&choices[2]),
             "[Remote build](S8g:P5zq6:G4snt)"
         );
-        // The query reaches every section by title, project and computer, and keeps the sections.
+        // The query reaches every row by title, project and computer, the closest match first.
         let titles = |query: &str| -> Vec<String> {
             filter_session_choices(&choices, query)
                 .into_iter()
@@ -633,10 +642,10 @@ mod tests {
         };
         assert_eq!(titles("Big"), vec!["Big Chungus"]);
         assert_eq!(titles("big chungus"), vec!["Big Chungus"]);
-        assert_eq!(titles("chungus"), vec!["Big Chungus", "Win Chungus"]);
+        assert_eq!(titles("chungus"), vec!["Win Chungus", "Big Chungus"]);
         assert_eq!(titles("omarchy"), vec!["Remote build"]);
         assert_eq!(titles("dotfiles build"), vec!["Remote build"]);
-        assert_eq!(titles("ghostex"), vec!["Big Chungus", "Win Chungus"]);
+        assert_eq!(titles("ghostex"), vec!["Win Chungus", "Big Chungus"]);
         assert!(titles("omarchy local").is_empty());
     }
 
@@ -648,16 +657,13 @@ mod tests {
         assert_eq!(
             choices
                 .iter()
-                .map(|choice| (choice.section.as_str(), choice.title.as_str()))
+                .map(|choice| (choice.computer.as_str(), choice.title.as_str()))
                 .collect::<Vec<_>>(),
             vec![("Omarchy", "Remote build")]
         );
         let mut unnamed = remote("G4snt", "Remote build", "2026-10-28T11:30:00Z");
         unnamed.computer = String::new();
-        assert_eq!(
-            session_choices(&[unnamed], "P3lv0", "Gme")[0].section,
-            OTHER_SECTION
-        );
+        assert_eq!(session_choices(&[unnamed], "P3lv0", "Gme")[0].computer, "");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::IsTerminal,
     path::{Path, PathBuf},
 };
 
@@ -10,25 +11,51 @@ use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, resolve_local_gxserver_target, CliError,
     CliResult,
 };
-use crate::ghostex_cli::visual_page_check;
+use crate::ghostex_cli::{visual_page_check, visual_page_media};
 use crate::visual_pages::{
-    is_current_layout, page_too_large, prepare_page, PAGE_VERSION_META_TAG,
-    PUBLISH_VISUAL_PAGE_ENDPOINT, VISUAL_PAGE_MAX_BYTES,
+    autofix_page, generic_title_refusal, is_modern_page, page_too_large, prepare_page,
+    question_placement_refusal, PAGE_VERSION_META_TAG, PUBLISH_VISUAL_PAGE_ENDPOINT,
+    VISUAL_PAGE_MAX_BYTES,
 };
 
-/// `ghostex show <file.html> [--title <text>] [--json]`: publishes a self-contained HTML page
-/// through gxserver and prints the ```visual block that shows it as a card in the chat.
+/// Minimum non-whitespace character count for `--allow-broken --reason "..."` so the emergency
+/// skip flag always records a real explanation.
+const MIN_SKIP_REASON_CHARS: usize = 10;
+
+/// `ghostex show <file.html> [--title <text>] [--json]`: repairs safe mechanical slips, runs the
+/// full six-size check before publishing, publishes a self-contained HTML page through gxserver,
+/// and prints the ```visual block that shows it as a card in the chat.
 ///
 /// CDXC:SessionChat 2026-10-06 DECISION:
 /// User: "both": the chat's native ```visual blocks (charts, stats, tables, text) and HTML pages ship together. A page covers what a block cannot express, such as a UI mockup or a small interactive tool; this verb publishes it and prints the page block the agent pastes into its reply.
+/// CDXC:SessionChat 2026-12-06 DECISION:
+/// User (live-page-guards Q640 "A. Auto-fix safe slips, block broken pages" and Q644): `ghostex show` repairs safe mechanical slips first, then runs the full six-size check plus generic-title and question-placement guards BEFORE publishing (for both local pages and `--computer` remote pages) and refuses to publish or print a chat card when blocking defects remain. `--no-check` is refused so nothing skips the gate silently; `--allow-broken --reason "<why>"` is the rare emergency escape hatch.
 pub fn show_command(args: &[String]) -> CliResult<()> {
+    show_command_inner(args, false)
+}
+
+/// Internal entry point for built-in Ghostex pages (`ghostex coordinator explain`) so they do not
+/// require the CLI emergency skip flag or headless Chrome.
+pub(crate) fn show_shipped_page(args: &[String]) -> CliResult<()> {
+    show_command_inner(args, true)
+}
+
+fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     if matches!(args.first().map(String::as_str), Some("help")) {
         println!("{}", crate::ghostex_cli::usage::command_usage("show"));
         return Ok(());
     }
     let parsed = parse_args(args);
-    // `--browser` and `--no-check` take no value, but the shared parser reads the next word as one
-    // when the file comes after them.
+    // `parse_args` converts kebab-case flags to camelCase (`--no-check` -> `noCheck`,
+    // `--allow-broken` -> `allowBroken`).
+    if !shipped_page && (parsed.flags.contains("noCheck") || parsed.flags.contains("no-check")) {
+        return Err(CliError::Other(
+            "--no-check no longer skips the publish check. Fix what fails (run `ghostex visual check <file>`), or for a rare emergency pass --allow-broken --reason \"<why>\"."
+                .to_string(),
+        ));
+    }
+    // `--browser` and `--allow-broken` take no value, but the shared parser reads the next word as
+    // one when the file comes after them.
     let switch_value = |name: &str| {
         parsed
             .flags
@@ -41,7 +68,8 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         .first()
         .cloned()
         .or_else(|| switch_value("browser"))
-        .or_else(|| switch_value("no-check"));
+        .or_else(|| switch_value("allowBroken"))
+        .or_else(|| switch_value("allow-broken"));
     let popup = !parsed.flags.contains("browser");
     let Some(file) = file.as_ref() else {
         return Err(CliError::Other(
@@ -49,6 +77,33 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
                 .to_string(),
         ));
     };
+    let allow_broken =
+        parsed.flags.contains("allowBroken") || parsed.flags.contains("allow-broken");
+    let skip_reason = if shipped_page {
+        None
+    } else if allow_broken {
+        let reason = parsed
+            .flags
+            .text("reason")
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty() && value != "true");
+        let Some(reason) = reason else {
+            return Err(CliError::Other(
+                "--allow-broken requires --reason \"<why>\" explaining the emergency skip."
+                    .to_string(),
+            ));
+        };
+        let meaningful = reason.chars().filter(|c| !c.is_whitespace()).count();
+        if meaningful < MIN_SKIP_REASON_CHARS {
+            return Err(CliError::Other(format!(
+                "--allow-broken --reason must explain why (at least {MIN_SKIP_REASON_CHARS} characters)."
+            )));
+        }
+        Some(reason)
+    } else {
+        None
+    };
+    let skip_gate = shipped_page || skip_reason.is_some();
     let computer = parsed
         .flags
         .text("computer")
@@ -67,6 +122,43 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         .map(str::to_string)
         .or(page.title)
         .unwrap_or_else(|| file_stem(&path));
+
+    // Pre-publish gate: static guards (generic title, question placement) + full six-size Chrome
+    // layout/card check, for BOTH local files and `--computer` remote files, BEFORE publishing or
+    // printing a chat card.
+    let gate = if skip_gate {
+        visual_page_check::PublishGateReport::default()
+    } else {
+        if let Some(refusal) = generic_title_refusal(&title) {
+            return Err(CliError::Other(refusal));
+        }
+        if let Some(refusal) = question_placement_refusal(&page.html) {
+            return Err(CliError::Other(refusal));
+        }
+        let report = visual_page_check::check_for_show(&page.html).map_err(|error| {
+            CliError::Other(format!(
+                "Publish check could not run: {error}\nFix Chrome availability (set GHOSTEX_CHROME) or for a rare emergency pass --allow-broken --reason \"<why>\"."
+            ))
+        })?;
+        if !report.blocking.is_empty() {
+            return Err(CliError::Other(refusal_note(
+                &report.blocking,
+                file,
+                computer.as_deref(),
+            )));
+        }
+        report
+    };
+    let visual_page_check::PublishGateReport {
+        phone, picks, fill, ..
+    } = gate;
+    // Read from the page's HTML (works for local and `--computer` remote pages alike).
+    let media = if skip_gate {
+        Vec::new()
+    } else {
+        visual_page_media::media_warnings(&page.html)
+    };
+
     let mut params = json!({
         "title": title,
         "html": page.html,
@@ -123,16 +215,19 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         awaits_seen,
     );
     let hint = old_layout_hint(page.current_layout);
-    let visual_page_check::ShowFindings { phone, picks } =
-        if parsed.flags.contains("no-check") || computer.is_some() {
-            visual_page_check::ShowFindings::default()
-        } else {
-            visual_page_check::findings_for_show(&path)
-        };
     if parsed.flags.truthy("json") {
         let hint = hint
             .as_deref()
             .map(|hint| format!(",\"hint\":{}", json_string(hint)))
+            .unwrap_or_default();
+        let repairs = if page.repairs.is_empty() {
+            String::new()
+        } else {
+            format!(",\"repairs\":{}", json!(page.repairs))
+        };
+        let skipped = skip_reason
+            .as_deref()
+            .map(|reason| format!(",\"checksSkippedReason\":{}", json_string(reason)))
             .unwrap_or_default();
         let phone = if phone.is_empty() {
             String::new()
@@ -144,26 +239,114 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
         } else {
             format!(",\"picks\":{}", json!(picks))
         };
+        let media = if media.is_empty() {
+            String::new()
+        } else {
+            format!(",\"media\":{}", json!(media))
+        };
+        let fill = if fill.is_empty() {
+            String::new()
+        } else {
+            format!(",\"fill\":{}", json!(fill))
+        };
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{hint}{phone}{picks}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{hint}{repairs}{skipped}{phone}{picks}{media}{fill}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
             json_string(&block)
         );
     } else {
-        let hint = hint.map(|hint| format!("{hint}\n\n")).unwrap_or_default();
-        println!(
-            "Published \"{title}\".\n{hint}Put this block in your reply where the page should appear (the chat shows it as a Live page card that opens the page where the reader's Open Live pages in setting says, a floating window over the chat by default):\n\n{block}"
+        // Q679: keep stdout strictly to the 3-line ```visual block so callers have no reason to
+        // pipe or filter stdout (which stripped the opening/closing fences in the wild). All
+        // instructions, layout hints, and check warnings go to stderr.
+        let hint = hint.map(|hint| format!("{hint}\n")).unwrap_or_default();
+        eprintln!(
+            "Published \"{title}\".\n{hint}Put the ```visual block printed on stdout in your reply where the page should appear (the chat shows it as a Live page card that opens where the reader's Open Live pages in setting says, a floating window over the chat by default)."
         );
+        if !std::io::stdout().is_terminal() {
+            eprintln!(
+                "Note: stdout is piped or redirected; keep the full 3-line ```visual block intact (including both fences)."
+            );
+        }
+        println!("{block}");
+        if let Some(reason) = skip_reason.as_deref() {
+            eprintln!("\nWarning: publish checks were skipped (--allow-broken: {reason}).");
+        }
+        if !page.repairs.is_empty() {
+            eprintln!("\n{}", repairs_note(&page.repairs));
+        }
         if !phone.is_empty() {
-            println!("\n{}", phone_note(&phone, file));
+            eprintln!("\n{}", phone_note(&phone, file));
         }
         if !picks.is_empty() {
-            println!("\n{}", picks_note(&picks, file));
+            eprintln!("\n{}", picks_note(&picks, file));
+        }
+        if !media.is_empty() {
+            eprintln!("\n{}", media_note(&media));
+        }
+        if !fill.is_empty() {
+            eprintln!("\n{}", fill_note(&fill));
         }
     }
     Ok(())
+}
+
+/// Refusal message printed when the pre-publish gate blocks a broken page before any card is
+/// stored or printed.
+fn refusal_note(blocking: &[String], file: &str, computer: Option<&str>) -> String {
+    let check_hint = match computer {
+        Some(computer) => format!(
+            "Ask the thread on {computer} to fix these issues, verify with `ghostex visual check {file}`, and publish again."
+        ),
+        None => format!(
+            "Fix these issues, verify with `ghostex visual check {file}`, and run `ghostex show` again."
+        ),
+    };
+    let mut note = format!(
+        "Refused to publish: {} check failure{} found across the six screen sizes. {check_hint}",
+        blocking.len(),
+        if blocking.len() == 1 { "" } else { "s" }
+    );
+    for finding in blocking {
+        note.push_str("\n- ");
+        note.push_str(finding);
+    }
+    note
+}
+
+/// What the publishing agent is told when `ghostex show` auto-repaired safe mechanical slips.
+fn repairs_note(repairs: &[String]) -> String {
+    let mut note =
+        "Auto-fixed safe mechanical slips before publishing (fix them in the source file next time):"
+            .to_string();
+    for repair in repairs {
+        note.push_str("\n- ");
+        note.push_str(repair);
+    }
+    note
+}
+
+/// What the publishing agent is told when a video or audio on its page is a format Ghostex's page
+/// viewer can't play (visual_page_media.rs). A warning: the page is published.
+fn media_note(findings: &[String]) -> String {
+    let mut note = "Video and audio: the page is published, but the reader sees a blank video where it has one of these. Put WebM (VP9 or AV1, Opus sound) in its place, then run ghostex show again and reply with the new block.".to_string();
+    for finding in findings {
+        note.push_str("\n- ");
+        note.push_str(finding);
+    }
+    note
+}
+
+/// What the publishing agent is told when its v2 page colours the whole page, which Ghostex
+/// doesn't show (visual_page_fill.rs). A warning: the page is published.
+fn fill_note(findings: &[String]) -> String {
+    let mut note = "Page colour: the page is published, but Ghostex shows the reader's artwork or wallpaper behind it, not the colour it gives the whole page. Move that colour onto a card or panel, then run ghostex show again and reply with the new block.".to_string();
+    for finding in findings {
+        note.push_str("\n- ");
+        note.push_str(finding);
+    }
+    note
 }
 
 /// A page file ready to publish.
@@ -174,19 +357,22 @@ struct ShowPage {
     /// The tags it asks, or `None` when it asks nothing (`page_question_tags`).
     questions: Option<Vec<String>>,
     current_layout: bool,
+    repairs: Vec<String>,
 }
 
 fn local_page(file: &str) -> CliResult<ShowPage> {
     let path = absolute_path(file);
     let source = read_source(&path)?;
+    let fixed = autofix_page(&source);
     let base_dir = path.parent().unwrap_or(Path::new("/"));
-    let prepared = prepare_page(&source, base_dir).map_err(CliError::Other)?;
+    let prepared = prepare_page(&fixed.html, base_dir).map_err(CliError::Other)?;
     Ok(ShowPage {
-        questions: crate::visual_pages::page_question_tags(&source),
-        current_layout: is_current_layout(&source),
+        questions: crate::visual_pages::page_question_tags(&fixed.html),
+        current_layout: is_modern_page(&fixed.html),
         html: prepared.html,
         title: prepared.title,
         path,
+        repairs: fixed.repairs,
     })
 }
 
@@ -241,6 +427,17 @@ fn remote_page(
             })
         }),
         current_layout: answer.get("currentLayout").and_then(Value::as_bool) != Some(false),
+        repairs: answer
+            .get("repairs")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -252,9 +449,12 @@ fn remote_page(
 /// User: fix pages for phones "for customers and all future inline htmls like we did previously for light dark etc". The kit fits any page, and the agent is told right where it reads `ghostex show`'s result when its page needed fitting, so its next page is written for a phone; `--no-check` skips the check.
 fn phone_note(findings: &[String], file: &str) -> String {
     let mut note = format!(
-        "Narrow-screen check ({}px, {}px, and {}px with text at {:.0}%): the page needs work to read well on a phone or foldable. Fix it, look with `ghostex visual check {file}` (every size, with screenshots), then run ghostex show again and reply with the new block.",
+        "Responsive fit notes ({}px, {}px, {}px, {}px, and {}px/{}px with text at {:.0}%): the page passed the publish gate, but the kit had to adjust these on narrow screens. Clean them up and verify with `ghostex visual check {file}` when you update the page.",
         visual_page_check::PHONE_WIDTH,
         visual_page_check::SMALL_TABLET_WIDTH,
+        visual_page_check::FOLDABLE_WIDTH,
+        visual_page_check::DESKTOP_WIDTH,
+        visual_page_check::PHONE_WIDTH,
         visual_page_check::FOLDABLE_WIDTH,
         visual_page_check::LARGE_TEXT_SCALE * 100.0
     );
@@ -408,7 +608,7 @@ mod tests {
 
     #[test]
     fn a_page_without_the_v2_marker_gets_the_old_layout_hint() {
-        let hint = old_layout_hint(is_current_layout(
+        let hint = old_layout_hint(is_modern_page(
             "<html><head><title>t</title></head><body></body></html>",
         ))
         .expect("a hint");
@@ -418,7 +618,7 @@ mod tests {
 
     #[test]
     fn a_v2_page_gets_no_hint() {
-        assert!(old_layout_hint(is_current_layout(
+        assert!(old_layout_hint(is_modern_page(
             "<html><head><meta name=\"ghostex-page\" content=\"v2\"></head><body><gx-page></gx-page></body></html>"
         ))
         .is_none());

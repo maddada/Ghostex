@@ -48,24 +48,23 @@ use crate::json::J;
 /// CDXC:Coordinators 2026-11-09 DECISION:
 /// User: "i still don't know how a user can see the coordinator playbook". The Coordinator
 /// playbook row (`orchestratorPlaybook`: View playbook and Edit overrides) shows on the Chat page
-/// itself, out of its Advanced section, superseding the Q30-Q32 move above for that one row.
+/// itself, out of its Advanced section, superseding the Q30-Q32 move above for that one row. Since
+/// 2026-12-04 it is on Settings > Coordinators (pages/coordinators.rs).
 /// CDXC:Settings 2026-11-18: the window buttons and Close buttons on the right left this list for the Window & Layout page (general/theme.rs).
 /// CDXC:Settings 2026-11-19: the Interface pages draw every row without an Advanced fold, so the
 /// rows that moved onto them (general/theme.rs) and the active pane outline left this list too.
 /// CDXC:Settings 2026-11-27 DECISION:
 /// A page's Power User Flags (`crate::power_user_flags`, the rows the user picked) fold at its
 /// bottom, only on Experience > Advanced; the rows of this list the user did not pick show with
-/// their page's other rows. The coordinator rows stay as they were, in the page's Advanced fold that
-/// always shows: user, "don't change coordinator or autopilot thx i'l check later keep them as is
-/// pls". So this list holds only them now (Autopilot's Supervisor section marks its own rows,
-/// pages/autopilot.rs).
+/// their page's other rows. What is left here keeps its page's Advanced fold, which always shows
+/// (Autopilot's Supervisor section marks its own rows, pages/autopilot.rs).
+/// CDXC:Coordinators 2026-12-04 DECISION:
+/// User (Q402): the coordinator playbook, every effort level, board view and Quiet View for coordinators rows move from the Chat page to Settings > Coordinators (pages/coordinators.rs). Supersedes the 2026-11-27 "keep coordinator rows as is".
 pub const ADVANCED_MAIN_SETTING_KEYS: &[&str] = &[
-    "chatQuietViewCoordinators",
     "sessionsBoldCoordinatorTitle",
     "markedHandoversStyle",
     "markedHandoversEmoji",
     "markedHandoversHeadingStrength",
-    "orchestratorAllEfforts",
 ];
 
 /// CDXC:MarkedHandovers 2026-10-17 DECISION:
@@ -118,6 +117,7 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("openCommandsPanel"),
                 J::Str("openCommandsPanelSecondKey"),
                 J::Str("openSettings"),
+                J::Str("toggleUsageWindow"),
                 J::Str("openExtensions"),
                 J::Str("openGhostexHelp"),
                 J::Str("toggleScreenshotMode"),
@@ -136,6 +136,7 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("toggleViewPanel"),
                 J::Str("expandViewPanel"),
                 J::Str("expandViewPanelFully"),
+                J::Str("popOutSidePanel"),
                 J::Str("zoomInFocusedView"),
                 J::Str("zoomOutFocusedView"),
                 J::Str("resetFocusedViewZoom"),
@@ -164,6 +165,23 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("deferNotificationAndJumpNext"),
                 J::Str("acceptSwitchRequestToast"),
                 J::Str("openSwitchRequestExternal"),
+            ]),
+        ),
+    ]),
+    // The keys that walk waiting pages and forms (CDXC:Hotkeys 2026-12-03 DECISION in
+    // hotkey_definitions.rs).
+    J::Obj(&[
+        ("id", J::Str("questions")),
+        ("title", J::Str("Questions and pages")),
+        (
+            "ids",
+            J::Arr(&[
+                J::Str("nextWaitingQuestion"),
+                J::Str("previousWaitingQuestion"),
+                J::Str("questionAnswerUp"),
+                J::Str("questionAnswerDown"),
+                J::Str("questionPick"),
+                J::Str("questionNote"),
             ]),
         ),
     ]),
@@ -323,6 +341,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "experience",
         &[
+            "language",
             "experiencePreset",
             "experienceChatBox",
             "experienceChat",
@@ -403,7 +422,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatUserMessageStyle",
             "chatComposerMatchesTranscriptWidth",
             "chatMessageSpacing",
-            "chatQuietViewCoordinators",
             "chatQuietViewChats",
             "chatQuietViewExpandLast",
             "chatQuietViewCalm",
@@ -422,11 +440,9 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatSendOnPick",
             "chatAnswersWaitForIdle",
             "chatCopyOnSelect",
+            "chatBranchChangedCard",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
-            "coordinatorBoardView",
-            "orchestratorAllEfforts",
-            "orchestratorPlaybook",
             "readAloudVoice",
             "readAloudRate",
             "readAloudUnavailable",
@@ -451,6 +467,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "unifiedWorkingSection",
             "unifiedGroupByProject",
             "unifiedSessionOrder",
+            "projectSessionOrder",
             "showProjectIcons",
             "hideSessionAgentIconUntilHover",
             "hideBrowserFaviconUntilHover",
@@ -471,6 +488,8 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "closeEmptySessionsOnNew",
             "enableSessionParking",
             "sleepSessionWhenParking",
+            "autoParkIdleSessions",
+            "autoParkWhenPullRequestMerges",
             "showTagMenuWhenParking",
             "unparkAfterSendingMessage",
             "renameSessionOnDoubleClick",
@@ -529,6 +548,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "codeServerNewWindowsAsTabs",
             "terminalDevServerDetectionEnabled",
             "terminalDevServerIgnoredPortRules",
+            "browserFileOpenTarget",
             "documentFileOpenTarget",
             "otherFileOpenTarget",
             "videoFileOpenTarget",
@@ -563,6 +583,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "showAppIconUnreadBadge",
             "attentionAlertsFor",
             "workerNotifications",
+            "quietPhoneWhileActive",
             "showFinishedWorkBorder",
             "finishedWorkBorderColor",
             "resetExpirySystemNotifications",
@@ -693,6 +714,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "windowLayout",
             "showWindowButtonsWhenSidebarCollapsed",
             "closeButtonsOnRight",
+            "scrollbars",
             "showActivePaneOutline",
             "workspaceActivePaneBorderColor",
             "panelAnimationSpeed",
@@ -746,6 +768,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "fileOpening",
         &[
+            "browserFileOpenTarget",
             "documentFileOpenTarget",
             "otherFileOpenTarget",
             "videoFileOpenTarget",
@@ -835,6 +858,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "showAppIconUnreadBadge",
             "attentionAlertsFor",
             "workerNotifications",
+            "quietPhoneWhileActive",
             "showFinishedWorkBorder",
             "finishedWorkBorderColor",
             "resetExpirySystemNotifications",
@@ -857,6 +881,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "experience",
         &[
+            "language",
             "experiencePreset",
             "experienceChatBox",
             "experienceChat",
@@ -934,6 +959,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "windowLayout",
             "showWindowButtonsWhenSidebarCollapsed",
             "closeButtonsOnRight",
+            "scrollbars",
             "panelAnimationSpeed",
             "sidebarCollapseAnimationDurationMs",
             "closeSidePanelWithLastTab",
@@ -952,7 +978,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatUserMessageStyle",
             "chatComposerMatchesTranscriptWidth",
             "chatMessageSpacing",
-            "chatQuietViewCoordinators",
             "chatQuietViewChats",
             "chatQuietViewExpandLast",
             "chatQuietViewCalm",
@@ -971,11 +996,9 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatSendOnPick",
             "chatAnswersWaitForIdle",
             "chatCopyOnSelect",
+            "chatBranchChangedCard",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
-            "coordinatorBoardView",
-            "orchestratorAllEfforts",
-            "orchestratorPlaybook",
             "readAloudVoice",
             "readAloudRate",
             "readAloudUnavailable",
@@ -1000,6 +1023,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "unifiedWorkingSection",
             "unifiedGroupByProject",
             "unifiedSessionOrder",
+            "projectSessionOrder",
             "showProjectIcons",
             "hideSessionAgentIconUntilHover",
             "hideBrowserFaviconUntilHover",
@@ -1020,6 +1044,8 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "closeEmptySessionsOnNew",
             "enableSessionParking",
             "sleepSessionWhenParking",
+            "autoParkIdleSessions",
+            "autoParkWhenPullRequestMerges",
             "showTagMenuWhenParking",
             "unparkAfterSendingMessage",
             "renameSessionOnDoubleClick",
@@ -1074,6 +1100,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "codeServerNewWindowsAsTabs",
             "terminalDevServerDetectionEnabled",
             "terminalDevServerIgnoredPortRules",
+            "browserFileOpenTarget",
             "documentFileOpenTarget",
             "otherFileOpenTarget",
             "videoFileOpenTarget",
@@ -1108,6 +1135,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "showAppIconUnreadBadge",
             "attentionAlertsFor",
             "workerNotifications",
+            "quietPhoneWhileActive",
             "showFinishedWorkBorder",
             "finishedWorkBorderColor",
             "resetExpirySystemNotifications",

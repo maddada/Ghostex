@@ -169,6 +169,7 @@ fn bounds(checks: &mut Checks) {
         // Eight days, one past the seven-day bound.
         saved_at: (NOW_MS as i64) - 8 * 24 * 60 * 60 * 1_000,
         requested_window: Some(300),
+        pending_sends: Vec::new(),
         snapshot: serde_json::from_value(transcript(&["old"])).expect("the fixture folds"),
     })
     .expect("the record serializes");

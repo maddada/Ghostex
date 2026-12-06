@@ -3,10 +3,10 @@
 //! the door side: what this computer pinned for each computer it let link here, and its answer to
 //! that computer's signed asks (`/api/serverLink`). The dialing side is `server_link_dialer.rs`.
 //!
-//! CDXC:ServerLinks 2026-11-19 DECISION:
+//! CDXC:ServerLinks 2026-12-05 DECISION:
 //! User (issue #674, "make sure to build in a way that doesn't open any new security holes in our
 //! pairing and connecting flow"), with their answers 1A (both ways, a second approval card for the
-//! other server's door), 1A on Fable 5.2's review (no SSH key: the Easy Connect tunnel and the
+//! other server's door; narrowed on 2026-12-05, below), 1A on Fable 5.2's review (no SSH key: the Easy Connect tunnel and the
 //! agents' grant only), 2A (all of Fable 5.2's tighter rules), 3A (removing on one server ends both
 //! directions) and 4B (a Paired computers list in Settings > Remote). How it works:
 //! - `ghostex computers add <code>` on B pairs B with A like any computer (`/api/pairDevice`, three
@@ -20,7 +20,14 @@
 //!   to rotate. A answers with the same `gxpeer_` grant the app's link gets (`issue_grant`: the
 //!   agent allowlist, 180 s), never more.
 //! - Then B asks A to pair back (`connectBack`) with a code that only A's device key can spend;
-//!   B's owner approves that second card.
+//!   B's owner approves that second card. User, 2026-12-05 (after pairing a headless server took
+//!   two approvals on two computers): "One approval if I own both." When the app that approves the
+//!   first card on A also owns B (it holds B's owner session), the same click approves the second
+//!   card on B: the app tells B with B's owner session (`/api/approveServerLinkBack`), and B
+//!   approves only the card that spent the code it made for A's pinned key
+//!   (server_link_back.rs). A's word never counts on B. An approver that doesn't own B leaves the
+//!   second card waiting for B's owner, as before. This supersedes the second card being always
+//!   needed (2026-11-19).
 //! - Removing either side's row, or `ghostex computers remove`, drops the pin, the grant and this
 //!   side's own link, and tells the other side (`unlink`, signed), which drops only the row whose
 //!   key signed it. Agent access off is kept on disk (`access_off`).
@@ -105,6 +112,33 @@ pub struct ReverseAsk {
     pub asked_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Not asked: this computer has no owner yet, so the link back could not be approved here
+    /// (`error` says what to do). Asked once it has one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_for_owner: bool,
+    /// Its card was denied here (`note_link_back_ended`): settled, nothing waits and it isn't
+    /// asked again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub denied: bool,
+    /// Its card was approved here but the link was refused (approved in a terminal, or in an app
+    /// too old to show it as a link; `error` says why): settled like `denied`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
+}
+
+impl ReverseAsk {
+    /// Denied or refused here: nothing waits for it and it isn't asked again.
+    pub fn settled(&self) -> bool {
+        self.denied || self.refused
+    }
+}
+
+/// How the other computer's ask to link back ended on this computer.
+pub enum LinkBackEnd<'a> {
+    /// Its card was denied.
+    Denied,
+    /// Its card was approved, but the link was refused, for this reason.
+    Refused(&'a str),
 }
 
 /// This side's own link to a computer (the dialing side).
@@ -281,26 +315,91 @@ pub fn access_off(paths: &GxserverPaths, server_id: &str) -> bool {
     read(paths).access_off.contains(server_id)
 }
 
+/// The two computers a server link's pairing names, for the words a refusal says.
+pub struct LinkSides<'a> {
+    /// This computer, which approves (the door).
+    pub here: &'a str,
+    /// The computer asking to link (it ran `ghostex computers add`, or it asks to link back).
+    pub asking: &'a str,
+    /// Whether this computer has an owner device (`SecurityState::has_owner_device`).
+    pub here_has_owner: bool,
+}
+
+/*
+CDXC:ServerLinks 2026-12-03 DECISION:
+User (pairing a fresh headless Linux server, Warchief, with their Mac took about 30 minutes): "when a link is rejected as a terminal approval because the target has no owner, say so and say what to do, e.g. 'Warchief has no owner yet. Connect it from <computer>'s Settings > Remote > Connect a Computer with this code.' Don't just say 'approve in the app'. Keep the real-user-input safety check." With no owner device the only approval a computer takes is its terminal's (or an app reaching it over SSH, the same token file), which `link_approval` refuses, so the advice to approve in the app could never succeed. The words now name both computers and the way that works. `begin_pairing` (pair_device.rs) refuses such a link before any card, and the dialer doesn't ask for a link back while this computer has no owner (`maybe_connect_back`); this wording also covers a card made before those checks. `link_approval` still takes only "owner" and "device".
+*/
+/// Why a server link can't be approved on `no_owner`, a computer with no owner device yet, and
+/// what to do: connect it from `other`'s app with `no_owner`'s code.
+pub fn no_owner_refusal(no_owner: &str, other: &str) -> String {
+    format!(
+        "{no_owner} has no owner yet, so a server link can't be approved there: only Ghostex on a computer or phone that owns {no_owner} can approve one, and {no_owner}'s terminal (or an app that reaches it over SSH) counts as a terminal. Connect {no_owner} from {other}'s Settings › Remote › Connect a Computer instead: paste {no_owner}'s code there (ghostex computer-code on {no_owner} prints it) and type y in that terminal on {no_owner} when the words match. If {other} has no Ghostex app, pair your phone with {no_owner} first so it has an owner, then run ghostex computers add again."
+    )
+}
+
 /// Whether a server link's approval lets the link in, or why not (review of #674, findings 4 and
 /// 9): only an approval on one of the owner's own devices (an allow list of caller kinds: the
 /// app's owner session or key, a paired phone), from an app whose card worded the ask as a server
 /// link (`understands`; an older app showed it as a plain connection). Otherwise the pairing is
-/// undone and the asking computer is told why.
+/// undone and the asking computer is told why, in words that name both computers.
 pub fn link_approval(
     request: &ghostex_gx_protocol::approval::ApprovalRequest,
-) -> Result<(), &'static str> {
+    sides: &LinkSides<'_>,
+) -> Result<(), String> {
     let kind = request.decided_by_kind.as_deref().unwrap_or_default();
     if !matches!(kind, "owner" | "device") {
-        return Err("It was approved in a terminal, not in the Ghostex app or on your phone, so the computers were not linked. Approve it in the app or on your phone to link them.");
+        let here = sides.here;
+        if !sides.here_has_owner {
+            return Err(no_owner_refusal(here, sides.asking));
+        }
+        return Err(terminal_approval_refusal(here));
     }
     if !request
         .decided_understanding
         .iter()
         .any(|word| word == ghostex_gx_protocol::approval::UNDERSTANDS_SERVER_LINK)
     {
-        return Err("It was approved in an older Ghostex app or phone app, which shows it as a plain connection, so the computers were not linked. Update Ghostex there (or approve on a device that is up to date), then run ghostex computers add again.");
+        return Err("It was approved in an older Ghostex app or phone app, which shows it as a plain connection, so the computers were not linked. Update Ghostex there (or approve on a device that is up to date), then run ghostex computers add again.".to_string());
     }
     Ok(())
+}
+
+/// The other computer's ask to link back (its pairing with `device_public_key`, the key this
+/// computer's bound code was made for) was denied or refused here: its link's `reverse` stops
+/// waiting, and the refusal's reason is kept for `ghostex computers add` to say.
+pub fn note_link_back_ended(paths: &GxserverPaths, device_public_key: &str, end: LinkBackEnd<'_>) {
+    if device_public_key.is_empty() {
+        return;
+    }
+    let asked = read(paths).outgoing.iter().any(|link| {
+        link.peer_device_key.as_deref() == Some(device_public_key)
+            && link.reverse.as_ref().is_some_and(|r| !r.settled())
+    });
+    if !asked {
+        return;
+    }
+    update(paths, |file| {
+        for link in file.outgoing.iter_mut() {
+            if link.peer_device_key.as_deref() == Some(device_public_key) {
+                if let Some(reverse) = link.reverse.as_mut().filter(|r| !r.settled()) {
+                    match end {
+                        LinkBackEnd::Denied => reverse.denied = true,
+                        LinkBackEnd::Refused(why) => {
+                            reverse.refused = true;
+                            reverse.error = Some(why.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// A server link approved by `here`'s terminal although `here` has an owner who could approve it.
+pub fn terminal_approval_refusal(here: &str) -> String {
+    format!(
+        "It was approved in {here}'s terminal, not in Ghostex or on a phone that owns {here}, so the computers were not linked. Run ghostex computers add again and approve it in Ghostex on a computer that owns {here}, or on your phone under Settings › {here} › Approvals."
+    )
 }
 
 /// What `/api/pairDevice` offers a computer asking for a server link.
@@ -749,16 +848,14 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
                 );
             }
             let had_grant = crate::connected_computers::has_grant(&pin.server_id);
-            match crate::connected_computers::issue_grant(
+            // A server link the user approved, asked for with its pinned key: owner-issued like
+            // the desktop app's grant (a renewal here never clears what the app said of it), but
+            // not app-connected, so it can't switch CLIProxyAPI or GBots here.
+            match crate::connected_computers::issue_server_link_grant(
                 &pin.server_id,
                 &pin.name,
-                true,
                 ask.rotate,
                 crate::connected_computers::DEFAULT_REGISTRATION_TTL,
-                false,
-                // A server link the user approved, asked for with its pinned key: the desktop
-                // app's grant, so a renewal here never clears what the app said of it.
-                true,
             ) {
                 Ok(Some(token)) => {
                     if !had_grant {
@@ -875,3 +972,7 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
         _ => Err(refusal(400, "badRequest", "Unknown server link op.")),
     }
 }
+
+#[cfg(test)]
+#[path = "server_links_tests.rs"]
+mod tests;

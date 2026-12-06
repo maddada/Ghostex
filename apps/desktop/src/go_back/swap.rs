@@ -73,35 +73,25 @@ rm -rf "$aside"
 
 #[cfg(target_os = "macos")]
 fn spawn_swap(kept: &std::path::Path) -> Result<(), String> {
-    use std::os::unix::process::CommandExt as _;
+    use std::ffi::OsString;
     let app = super::keep::running_app_bundle().ok_or("can't tell where Ghostex runs from")?;
     let bundle_id = bundle_identifier(&app).unwrap_or_default();
     // The build to skip is the running one: the kept file names the one going back to.
     let skip_build = running_build(&app).unwrap_or_default();
-    let mut command = std::process::Command::new("/bin/sh");
-    command
-        .arg("-c")
-        .arg(SWAP_SCRIPT)
-        .arg("ghostex-go-back")
-        .arg(std::process::id().to_string())
-        .arg(&app)
-        .arg(kept)
-        .arg(kept_dir())
-        .arg(log_path())
-        .arg(bundle_id)
-        .arg(skip_build)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    // SAFETY: setsid only detaches the child from this process's session; it allocates nothing.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    command
-        .spawn()
+    let args: Vec<OsString> = vec![
+        "-c".into(),
+        SWAP_SCRIPT.into(),
+        "ghostex-go-back".into(),
+        std::process::id().to_string().into(),
+        app.into_os_string(),
+        kept.as_os_str().to_owned(),
+        kept_dir().into_os_string(),
+        log_path().into_os_string(),
+        bundle_id.into(),
+        skip_build.into(),
+    ];
+    // Its own session, started without forking the app (spawn_without_fork.rs).
+    crate::spawn_without_fork::spawn_detached_session(std::path::Path::new("/bin/sh"), &args)
         .map(|_| ())
         .map_err(|error| format!("Could not start going back: {error}"))
 }
@@ -128,7 +118,9 @@ fn running_build(app: &std::path::Path) -> Option<String> {
 }
 
 /// Windows: `-ProcessId` Ghostex's pid, `-App` the folder it runs from (Velopack's `current`),
-/// `-Kept` the kept folder, `-Log`. Windows renames a folder whose programs still run, so the move
+/// `-Kept` the kept folder, `-Log`, `-Pause` the tray helper's pause file
+/// (`ghostex_paths::windows_tray_pause`: the helper is stopped and gxserver starts no new one from
+/// the folder until the script starts Ghostex). Windows renames a folder whose programs still run, so the move
 /// aside works while gxserver and the other helpers of the version being left are still up; they
 /// are then stopped before the kept version starts, which starts its own.
 ///
@@ -136,9 +128,18 @@ fn running_build(app: &std::path::Path) -> Option<String> {
 /// The script waited only for Ghostex itself. After the swap the folder moved aside still held GhostexEditor.exe and gxserver.exe: the editor helper of the version gone back from kept running with nobody using it, Windows would not delete a running program's file, and the leftover folder made the next Go back fail to move the app aside. What still runs from the moved folder is now stopped before the kept version starts, found by the path of its program and never by its name, so nothing outside it is touched. Windows goes on reporting the path a program was started from after its folder is renamed, so both the app's path and the moved folder's are looked at; nothing of the kept version runs yet at that point. The session hosts (resources\native\wmx.exe) and the agent hosts and connectors they start (resources\native\ghostex.exe, e.g. `acp-host` and `connectors mcp`) are the exception: they hold a session's terminal and its running agent, so they keep running, their folder stays until they end, and a later Go back removes it and moves the app aside under a new name.
 #[cfg(target_os = "windows")]
 const SWAP_SCRIPT: &str = r#"
-param([int]$ProcessId, [string]$App, [string]$Kept, [string]$Log)
+param([int]$ProcessId, [string]$App, [string]$Kept, [string]$Log, [string]$Pause)
 function Note($text) { Add-Content -LiteralPath $Log -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $text) }
 $sep = [IO.Path]::DirectorySeparatorChar
+$trayHelper = [IO.Path]::Combine($App, 'resources', 'native', 'ghostex-tray.exe')
+function PauseTray {
+  if ($Pause) { Set-Content -LiteralPath $Pause -NoNewline -Value ([DateTimeOffset]::UtcNow.AddMinutes(10).ToUnixTimeMilliseconds()) -ErrorAction SilentlyContinue }
+  @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.Equals($trayHelper, [StringComparison]::OrdinalIgnoreCase) }) | ForEach-Object { Note "stopping the tray icon ($($_.Id))"; Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue; Wait-Process -InputObject $_ -Timeout 5 -ErrorAction SilentlyContinue }
+}
+function StartGhostex {
+  if ($Pause) { Remove-Item -LiteralPath $Pause -Force -ErrorAction SilentlyContinue }
+  Start-Process -FilePath (Join-Path $App 'Ghostex.exe')
+}
 function RunningFrom($folder) {
   $inside = $folder.TrimEnd($sep) + $sep
   @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) })
@@ -150,6 +151,7 @@ function LeftOver($folder) {
 }
 Note "going back: $Kept -> $App"
 try { Wait-Process -Id $ProcessId -Timeout 180 -ErrorAction Stop } catch { if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { Note 'Ghostex did not quit; nothing changed'; exit 1 } }
+PauseTray
 $asideName = (Split-Path -Leaf $App) + '.going-back-from'
 Get-ChildItem -LiteralPath (Split-Path -Parent $App) -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name.StartsWith($asideName, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 $aside = "$App.going-back-from"
@@ -164,15 +166,15 @@ for ($i = 0; $i -lt 40 -and -not $moved; $i++) {
     Start-Sleep -Milliseconds 500
   }
 }
-if (-not $moved) { Note 'could not move the running app aside; nothing changed'; Start-Process -FilePath (Join-Path $App 'Ghostex.exe'); exit 1 }
+if (-not $moved) { Note 'could not move the running app aside; nothing changed'; StartGhostex; exit 1 }
 try { Move-Item -LiteralPath $Kept -Destination $App -ErrorAction Stop }
-catch { Note "could not put the kept app in place ($_); putting the running one back"; Rename-Item -LiteralPath $aside -NewName (Split-Path -Leaf $App); Start-Process -FilePath (Join-Path $App 'Ghostex.exe'); exit 1 }
+catch { Note "could not put the kept app in place ($_); putting the running one back"; Rename-Item -LiteralPath $aside -NewName (Split-Path -Leaf $App); StartGhostex; exit 1 }
 Remove-Item -LiteralPath (Join-Path (Split-Path -Parent $Kept) 'kept.json') -Force -ErrorAction SilentlyContinue
 function OldVersion { @(LeftOver $App) + @(LeftOver $aside) }
 OldVersion | ForEach-Object { Note "stopping $($_.Name) ($($_.Id)), left running by the version gone back from"; Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue }
 for ($i = 0; $i -lt 40 -and (OldVersion).Count -gt 0; $i++) { Start-Sleep -Milliseconds 250 }
 Note "went back; starting $App"
-Start-Process -FilePath (Join-Path $App 'Ghostex.exe')
+StartGhostex
 for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $aside); $i++) {
   Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
   if (Test-Path -LiteralPath $aside) { Start-Sleep -Milliseconds 500 }
@@ -213,6 +215,8 @@ fn spawn_swap(kept: &std::path::Path) -> Result<(), String> {
         .arg(kept)
         .arg("-Log")
         .arg(log_path())
+        .arg("-Pause")
+        .arg(ghostex_paths::windows_tray_pause::pause_file(&app).unwrap_or_default())
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

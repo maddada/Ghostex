@@ -19,7 +19,7 @@ Show things in the chat (use these names with the user; older words mean the sam
 - Ghostex visuals (gx visuals; \"inline graphs\"): charts, stat tiles, tables, in a ```visual block.
 - A Ghostex form (gx form; \"inline questions\"): questions with choices, a ```questions block; link what each is about (full-URL Markdown or file path link).
 - A Live page (\"gx page\", \"inline HTML\"): mockups, small tools, picture questions; publish a self-contained HTML file with `ghostex show page.html`, paste the block it prints.
-- A report over a few lines (results, findings, research, tests, comparisons) goes in a Live page, not chat: long messages go unread. It waits in their Needs you until read; end it with a question if something is to decide (often \"What next?\" with choices). Your reply just says it's there; short news (pushed, still running) stays in chat. A coordinator's thread doesn't publish: its final report gives the page file's path.
+- A report over a few lines (results, findings, research, tests, comparisons) goes in a Live page, not chat: long messages go unread. One that asks nothing is a status and waits under Statuses in their Inbox until read: build it with `ghostex visual build` from a status spec (`--example status`): a title that says the outcome, a one-line summary, chips (Merged, 4 PRs, Nothing needs you), two to four short bullets with PRs as links, what's left only when something is, the full report under Details; product words, no commit hashes, paths or internal ids outside Details; end it with a question if something is to decide (then it waits among their asks) (often \"What next?\" with choices). A short status without pictures (what shipped, what's left, in a few lines) needs no page: send it with `ghostex needs-you status \"<outcome>\" --detail \"<markdown>\"`, which shows like a to-do under Statuses with a Seen button and never pings; keep Live pages for long reports, mockups, pictures and anything that asks. Your reply just says it's there; short news (pushed, still running) stays in chat. A coordinator's thread doesn't publish: its final report gives the page file's path.
 - Check first with `ghostex visual check <file>`.
 - Read `ghostex visual guide visuals|forms|pages` before your first. A Boost note: do what it asks.
 
@@ -40,7 +40,7 @@ Secrets
 
 Steps only the user can do
 - Never ask the user to run or paste a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
-- For a step only they can do (owner-only command, phone tap, check by eye): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` and list it under Needs you. Their Done arrives as \"Q<n>: Done\"; close it with `ghostex needs-you done Q<n>`, or `drop Q<n>` if not needed.
+- For a step only they can do (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` and list it under Needs you. Decision: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in --detail. Close: `needs-you done|drop Q<n>`.
 
 Guides (read the one for the job)
 - `ghostex agents guide` (other agents, threads, renaming), `ghostex coordinator guide` (if you are one), `ghostex help guide` (explaining Ghostex, its settings), `ghostex board guide` (Project Board beads), `ghostex secret guide`, `ghostex spaceo guide` (a Mac app on a hidden display).

@@ -5,8 +5,10 @@
 //! CDXC:RemotePairing 2026-11-14 DECISION:
 //! User, on the Easy Connect page ("the flow we have now for connecting my machine to another pc is super confusing and dumb... there's no clear guidance, we have 2 windows for it"): Q1 "A. One window, both ways": both computers open the same Connect a computer window, which opens on this computer's code with a box for the other computer's code under it; pasting there pairs this computer with that one, the other approves its three words, and one progress list shows each step until "<computer> is connected". Q2 "Connect back after", named "Connect both ways": that Done screen offers Connect both ways, which makes the other computer connect back with no second code (server/src/remote_access/connect_back.rs). Q3 "Key first, password fallback": no password is asked unless the other computer runs an older Ghostex that didn't keep this computer's key; then the window asks for that computer's password once. Q4 "Two items": Connect a Phone and Connect a Computer are separate items in the sidebar menu and on Settings > Remote, and Add a computer opens this window too, with SSH details one quiet link away. Errors follow the card wording rule: a short title, at most two sentences, one button that fixes it.
 //! SEE-ALSO: apps/desktop/src/app/connect_computer_lifecycle.rs (the gxserver calls), server/src/remote_access/computer_pairing.rs.
+use super::unreachable::{approved_unreachable, lost_touch_unreachable};
 use super::*;
 use gpui_component::input::{InputEvent, InputState};
+use std::time::Instant;
 
 const ICON_ALERT_COMPUTER: &str = "modals/settings/alert-triangle.svg";
 const ICON_STEP_DONE: &str = "modals/settings/circle-check-filled.svg";
@@ -15,6 +17,8 @@ const JOIN_POLL_EVERY: Duration = Duration::from_secs(1);
 /// How many asks a failure left from the attempt before a password or Reconnect is not taken as
 /// the new attempt's answer (the new attempt starts within a second or two).
 const STALE_FAILURE_POLLS: u8 = 8;
+/// How long signing in to a computer that let this one in may only wait (not install).
+const SIGN_IN_PATIENCE: Duration = Duration::from_secs(90);
 
 /// What the headless server's terminal runs to print its code.
 const HEADLESS_COMMAND: &str = "ghostex computer-code";
@@ -84,6 +88,8 @@ pub(crate) struct JoinFailure {
     pub(crate) title: String,
     pub(crate) message: String,
     pub(crate) fix: JoinFix,
+    /// Also offers Use SSH details (unreachable.rs).
+    pub(crate) ssh_details: bool,
 }
 
 /// The pairing this computer started by entering the other computer's code.
@@ -99,6 +105,8 @@ pub(crate) enum JoinStep {
     /// Approved: saved here and signing in.
     SigningIn {
         remote_machine_id: String,
+        /// When this sign-in started, for [`SIGN_IN_PATIENCE`].
+        since: Instant,
     },
     /// The other computer runs an older Ghostex: its password, once.
     NeedsPassword {
@@ -307,13 +315,20 @@ impl GpuiConnectDeviceWindow {
                         new_code_hint(&name)
                     ),
                     fix: JoinFix::NewCode,
+                    ssh_details: false,
                 });
+            }
+            // gxserver asked again for a minute and heard nothing: it may have been approved there
+            // (CDXC:RemotePairing 2026-12-06 in server/src/remote_access/computer_pairing.rs).
+            (Some("unreachable"), _) => {
+                flow.step = JoinStep::Failed(lost_touch_unreachable(&name));
             }
             (_, Err(message)) => {
                 flow.step = JoinStep::Failed(JoinFailure {
                     title: format!("Lost touch with {name}"),
                     message: format!("{message} {}", new_code_hint(&name)),
                     fix: JoinFix::NewCode,
+                    ssh_details: false,
                 });
             }
             _ => {
@@ -321,6 +336,7 @@ impl GpuiConnectDeviceWindow {
                     title: "Nobody approved in time".to_string(),
                     message: new_code_hint(&name),
                     fix: JoinFix::NewCode,
+                    ssh_details: false,
                 });
             }
         }
@@ -340,7 +356,10 @@ impl GpuiConnectDeviceWindow {
             return;
         };
         if key_installed {
-            flow.step = JoinStep::SigningIn { remote_machine_id };
+            flow.step = JoinStep::SigningIn {
+                remote_machine_id,
+                since: Instant::now(),
+            };
         } else {
             let user = flow
                 .target
@@ -370,10 +389,15 @@ impl GpuiConnectDeviceWindow {
         let Some(flow) = self.join.as_mut() else {
             return;
         };
-        let JoinStep::SigningIn { remote_machine_id } = &flow.step else {
+        let JoinStep::SigningIn {
+            remote_machine_id,
+            since,
+        } = &flow.step
+        else {
             return;
         };
         let remote_machine_id = remote_machine_id.clone();
+        let since = *since;
         let name = flow.computer_name.clone();
         // Right after a password or a Reconnect the last attempt's failure still stands until the
         // new attempt starts: it is not this attempt's answer.
@@ -410,6 +434,10 @@ impl GpuiConnectDeviceWindow {
                     saving: false,
                 };
             }
+            // That computer let this one in, and it can't be reached to sign in.
+            Some("sshFailed" | "tunnelFailed") => {
+                flow.step = JoinStep::Failed(approved_unreachable(&name, remote_machine_id));
+            }
             Some(state) if ghostex_gx_core::machine_state_is_failure(state) => {
                 let (_, reason) = ghostex_gx_core::machine_state_copy(state);
                 flow.step = JoinStep::Failed(JoinFailure {
@@ -418,7 +446,14 @@ impl GpuiConnectDeviceWindow {
                         .or_else(|| reason.map(str::to_string))
                         .unwrap_or_else(|| "The connection didn't work.".to_string()),
                     fix: JoinFix::Reconnect(remote_machine_id),
+                    ssh_details: false,
                 });
+            }
+            // Installing gxserver there takes as long as it takes; a sign-in that only waits
+            // stops at `SIGN_IN_PATIENCE` (CDXC:RemotePairing 2026-12-06 at `approved_unreachable`).
+            Some("installing" | "downloadingRemoteServerPackage") => {}
+            _ if since.elapsed() >= SIGN_IN_PATIENCE => {
+                flow.step = JoinStep::Failed(approved_unreachable(&name, remote_machine_id));
             }
             _ => {}
         }
@@ -456,6 +491,7 @@ impl GpuiConnectDeviceWindow {
                 },
                 message,
                 fix: JoinFix::ConnectBackAgain(remote_machine_id),
+                ssh_details: false,
             }),
         };
         cx.notify();
@@ -562,7 +598,9 @@ impl GpuiConnectDeviceWindow {
             Some(JoinStep::Waiting { pending_id, .. }) => ConnectDeviceCommand::JoinStatus {
                 pending_id: pending_id.clone(),
             },
-            Some(JoinStep::SigningIn { remote_machine_id }) => ConnectDeviceCommand::ReadSignIn {
+            Some(JoinStep::SigningIn {
+                remote_machine_id, ..
+            }) => ConnectDeviceCommand::ReadSignIn {
                 remote_machine_id: remote_machine_id.clone(),
             },
             Some(JoinStep::Asking | JoinStep::NeedsPassword { .. }) => return true,
@@ -610,6 +648,7 @@ impl GpuiConnectDeviceWindow {
         }
         flow.step = JoinStep::SigningIn {
             remote_machine_id: remote_machine_id.clone(),
+            since: Instant::now(),
         };
         self.stale_failure_polls = STALE_FAILURE_POLLS;
         self.start_join_polling(cx);
@@ -632,6 +671,7 @@ impl GpuiConnectDeviceWindow {
             JoinStep::Connected { remote_machine_id } => remote_machine_id.clone(),
             JoinStep::Failed(JoinFailure {
                 fix: JoinFix::ConnectBackAgain(remote_machine_id),
+                ssh_details: false,
                 ..
             }) => remote_machine_id.clone(),
             _ => return,
@@ -653,7 +693,7 @@ impl GpuiConnectDeviceWindow {
         );
     }
 
-    fn apply_fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(JoinStep::Failed(failure)) = self.join.as_ref().map(|flow| flow.step.clone())
         else {
             return;
@@ -671,6 +711,7 @@ impl GpuiConnectDeviceWindow {
                 if let Some(flow) = self.join.as_mut() {
                     flow.step = JoinStep::SigningIn {
                         remote_machine_id: remote_machine_id.clone(),
+                        since: Instant::now(),
                     };
                 }
                 self.stale_failure_polls = STALE_FAILURE_POLLS;
@@ -1389,20 +1430,7 @@ impl GpuiConnectDeviceWindow {
                         )
                         .child(self.muted(failure.message.clone()).flex_1().min_w_0()),
                 )
-                .child(modal_footer(vec![modal_action_button(
-                    &p,
-                    "connect-computer-fix",
-                    match failure.fix {
-                        JoinFix::NewCode => "Try another code",
-                        JoinFix::Reconnect(_) => "Reconnect",
-                        JoinFix::ConnectBackAgain(_) => "Try again",
-                    },
-                    None,
-                    ModalButtonTone::Primary,
-                    false,
-                    |this: &mut Self, window, cx| this.apply_fix(window, cx),
-                    cx,
-                )]))
+                .child(self.failure_footer(&failure, cx))
                 .into_any_element(),
         }
     }
@@ -1443,6 +1471,7 @@ fn start_failure(name: &str, message: &str) -> JoinFailure {
                 new_code_hint(name)
             ),
             fix: JoinFix::NewCode,
+            ssh_details: false,
         };
     }
     if message.contains("expired")
@@ -1456,6 +1485,7 @@ fn start_failure(name: &str, message: &str) -> JoinFailure {
                 new_code_hint(name)
             ),
             fix: JoinFix::NewCode,
+            ssh_details: false,
         };
     }
     if message.contains("did not answer") || message.contains("tunnel") {
@@ -1465,11 +1495,13 @@ fn start_failure(name: &str, message: &str) -> JoinFailure {
                 "Keep Connect a Computer open on {name} (or ghostex computer-code running, if it has no screen), check both computers are online, then try again."
             ),
             fix: JoinFix::NewCode,
+            ssh_details: false,
         };
     }
     JoinFailure {
         title: format!("Can't connect to {name}"),
         message: message.to_string(),
         fix: JoinFix::NewCode,
+        ssh_details: false,
     }
 }

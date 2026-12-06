@@ -90,6 +90,9 @@ pub(crate) enum QuickAccessRow {
         icon: QuickAccessIcon,
         #[serde(default)]
         hotkey: String,
+        /// Reads "Are you sure?" after its first press (gx-core confirm_in_place.rs).
+        #[serde(default)]
+        armed: bool,
     },
     #[serde(rename_all = "camelCase")]
     Project {
@@ -362,6 +365,9 @@ pub(crate) struct QuickAccessMenuItem {
     pub(crate) hotkey: String,
     #[serde(default)]
     pub(crate) danger: bool,
+    /// Asks "Are you sure?" in its own place before it runs (gx-core confirm_in_place.rs).
+    #[serde(default)]
+    pub(crate) confirm: bool,
     #[serde(default)]
     pub(crate) disabled: bool,
     #[serde(default)]

@@ -403,6 +403,7 @@ impl GhostexGpuiApp {
             // A click anywhere in the pane makes it the one the header acts on, without taking
             // the click from the chat or terminal under it.
             .capture_any_mouse_down(move |_: &MouseDownEvent, _, cx| {
+                crate::app::gx_store::client_presence::note_user_interaction(cx);
                 let _ = view.update(cx, |app, cx| app.session_popup_focus_pane(id, pane, cx));
             })
             .children(strip)
@@ -421,7 +422,7 @@ impl GhostexGpuiApp {
         let title = self.session_popup_title(key);
         let chat = shell.is_some_and(|id| self.agents_chat_mode_sessions.contains(&id));
         let body = match shell {
-            Some(session_id) if chat => self.render_session_chat_surface_content(session_id),
+            Some(session_id) if chat => self.render_session_chat_surface_content(session_id, cx),
             Some(session_id) => self.render_session_popup_terminal(&row_id, session_id, cx),
             None if !self.gx_store_sidebar_list_ready() => self.render_session_chat_skeleton(),
             None => self.render_session_popup_card(

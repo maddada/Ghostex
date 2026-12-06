@@ -31,6 +31,7 @@ const REGISTER_FIELDS: &[&str] = &[
     "hideProjectNames",
     "alerts",
     "sounds",
+    "quietWhileActive",
 ];
 const UNREGISTER_FIELDS: &[&str] = &["action", "machineId"];
 
@@ -44,6 +45,7 @@ enum PushTokenRequest {
         hide_project_names: bool,
         alerts: Option<AlertChoices>,
         sounds: Option<PushSounds>,
+        quiet_while_active: Option<bool>,
     },
     Unregister {
         machine_id: String,
@@ -176,6 +178,14 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
                         })?,
                 ),
             };
+            // Optional phone-side "Quiet the phone while I'm at a computer" switch; a phone that
+            // sends none follows the computer's setting (default on).
+            let quiet_while_active = match params.get("quietWhileActive") {
+                None => None,
+                Some(value) => Some(value.as_bool().ok_or_else(|| {
+                    PushTokenError::bad_request("quietWhileActive must be a boolean.")
+                })?),
+            };
             Ok(PushTokenRequest::Register {
                 token: token.to_string(),
                 machine_id,
@@ -185,6 +195,7 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
                 hide_project_names,
                 alerts,
                 sounds,
+                quiet_while_active,
             })
         }
         Some("unregister") => {
@@ -341,6 +352,7 @@ fn apply_push_token_request(
             hide_project_names,
             alerts,
             sounds,
+            quiet_while_active,
         } => {
             let device_id = match (caller_device, device_id) {
                 (Some(caller), Some(sent)) if sent != caller => {
@@ -395,6 +407,7 @@ fn apply_push_token_request(
                 session_names,
                 hide_project_names,
                 alerts,
+                quiet_while_active,
                 registered_at: chrono::Utc::now()
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             };

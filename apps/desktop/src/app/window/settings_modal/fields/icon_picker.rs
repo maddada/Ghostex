@@ -140,6 +140,41 @@ fn app_tones(p: &SettingsPalette) -> (Rgba, Rgba, Rgba) {
 /// The page's picker state.
 pub(crate) type SearchableListAccess<V> = fn(&mut V) -> &mut SearchableList;
 
+/// What the "no icon" choice draws in its place.
+#[derive(Clone)]
+pub(crate) enum NoIconMark {
+    /// A glyph asset (the person for Browser's Default profile).
+    Glyph(&'static str),
+    /// A short text (a Browser profile's number).
+    Text(SharedString),
+}
+
+/// A first row that clears the icon, for a field where "no icon" is a choice of its own
+/// (a Browser profile without an icon wears its number).
+#[derive(Clone)]
+pub(crate) struct NoIconChoice {
+    pub(crate) label: SharedString,
+    pub(crate) mark: NoIconMark,
+}
+
+fn no_icon_mark(mark: &NoIconMark, color: Rgba) -> AnyElement {
+    let tile = div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(16.0));
+    match mark {
+        NoIconMark::Glyph(asset) => tile.child(modal_icon(asset, 16.0, color)),
+        NoIconMark::Text(text) => tile
+            .text_size(px(12.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(hsla(color))
+            .child(text.clone()),
+    }
+    .into_any_element()
+}
+
 /// The labelled icon field with its popover. `access` reaches the page's picker state;
 /// `on_choose` runs with the chosen icon id after the popover closed.
 #[allow(clippy::too_many_arguments)]
@@ -153,19 +188,85 @@ pub(crate) fn command_icon_picker_field<V: 'static>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    command_icon_dropdown(
+        page,
+        p,
+        id,
+        access,
+        Some(selected),
+        None,
+        move |page, icon, window, cx| {
+            if let Some(icon) = icon {
+                on_choose(page, icon, window, cx);
+            }
+        },
+        window,
+        cx,
+    )
+}
+
+/// The same field with a "no icon" choice first (`none`): `selected` is `None` while it is
+/// chosen, and `on_choose` gets `None` when it is picked.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn command_icon_dropdown<V: 'static>(
+    page: &mut V,
+    p: &SettingsPalette,
+    id: &str,
+    access: SearchableListAccess<V>,
+    selected: Option<&str>,
+    none: Option<NoIconChoice>,
+    on_choose: impl Fn(&mut V, Option<&'static str>, &mut Window, &mut Context<V>) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let (app_muted, card_active, app_background) = app_tones(p);
     let list = access(page);
     list.sync_query(cx);
     let query = list.query(cx);
-    let labels: Vec<String> = SPACE_EDITOR_ICONS
+    // Each choice in order: `None` is the "no icon" row, `Some(index)` an icon of the list.
+    let choices: Vec<Option<usize>> = none
         .iter()
-        .map(|icon| icon.label.to_string())
+        .map(|_| None)
+        .chain((0..SPACE_EDITOR_ICONS.len()).map(Some))
         .collect();
-    let results = filter_by_score(&labels, &query);
+    let labels: Vec<String> = choices
+        .iter()
+        .map(|choice| match choice {
+            Some(index) => SPACE_EDITOR_ICONS[*index].label.to_string(),
+            None => none
+                .as_ref()
+                .map(|none| none.label.to_string())
+                .unwrap_or_default(),
+        })
+        .collect();
+    let results: Vec<Option<usize>> = filter_by_score(&labels, &query)
+        .into_iter()
+        .map(|position| choices[position])
+        .collect();
+    let selected_choice: Option<usize> = match (selected, &none) {
+        (None, Some(_)) => None,
+        (selected, _) => Some(icon_index(selected.unwrap_or_default())),
+    };
+    list.reveal_chosen(results.iter().position(|choice| *choice == selected_choice));
     let (highlight, focus, trigger_bounds) =
         (list.highlight, list.focus.clone(), list.trigger.clone());
     let focused = focus.is_focused(window);
-    let selected_index = icon_index(selected);
+    let choice_mark = |choice: Option<usize>| match choice {
+        Some(index) => command_icon(SPACE_EDITOR_ICONS[index].id, 16.0, p.foreground),
+        None => none
+            .as_ref()
+            .map(|none| no_icon_mark(&none.mark, p.foreground))
+            .unwrap_or_else(|| div().into_any_element()),
+    };
+    let choice_label = |choice: Option<usize>| -> SharedString {
+        match choice {
+            Some(index) => SPACE_EDITOR_ICONS[index].label.into(),
+            None => none
+                .as_ref()
+                .map(|none| none.label.clone())
+                .unwrap_or_default(),
+        }
+    };
     let chevron = css_mix(app_muted, 0.84, p.foreground);
     let trigger = h_flex()
         .id(SharedString::from(format!("{id}-trigger")))
@@ -199,18 +300,14 @@ pub(crate) fn command_icon_picker_field<V: 'static>(
                 .min_w_0()
                 .items_center()
                 .gap(px(8.0))
-                .child(command_icon(
-                    SPACE_EDITOR_ICONS[selected_index].id,
-                    16.0,
-                    p.foreground,
-                ))
+                .child(choice_mark(selected_choice))
                 .child(
                     div()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(SPACE_EDITOR_ICONS[selected_index].label),
+                        .child(choice_label(selected_choice)),
                 ),
         )
         .child(
@@ -221,28 +318,29 @@ pub(crate) fn command_icon_picker_field<V: 'static>(
     let rows: Vec<AnyElement> = results
         .iter()
         .enumerate()
-        .map(|(position, index)| {
-            let index = *index;
-            let icon = &SPACE_EDITOR_ICONS[index];
-            let checked = index == selected_index;
+        .map(|(position, choice)| {
+            let choice = *choice;
+            let checked = choice == selected_choice;
             let on_choose = on_choose.clone();
-            let icon_id = icon.id;
+            let icon_id = choice.map(|index| SPACE_EDITOR_ICONS[index].id);
+            // The "no icon" row keys after every icon so the icons keep their element ids.
+            let key = choice.unwrap_or(SPACE_EDITOR_ICONS.len());
             let row = searchable_row(
                 p,
-                (SharedString::from(format!("{id}-option")), index),
+                (SharedString::from(format!("{id}-option")), key),
                 32.0,
                 6.0,
                 8.0,
                 position == highlight,
                 checked,
                 vec![
-                    command_icon(icon.id, 16.0, p.foreground),
+                    choice_mark(choice),
                     div()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(icon.label)
+                        .child(choice_label(choice))
                         .into_any_element(),
                 ],
                 move |page: &mut V, window, cx| {
@@ -315,7 +413,7 @@ pub(crate) fn command_icon_picker_field<V: 'static>(
                 .text_size(px(11.0))
                 .line_height(px(15.7))
                 .text_color(hsla(app_muted))
-                .child("ICON"),
+                .child(ghostex_i18n::tr("ICON")),
         )
         .child(
             div()
@@ -336,8 +434,9 @@ pub(crate) fn command_icon_picker_field<V: 'static>(
                         match list.handle_key(event, key_results.len(), window, cx) {
                             SearchableListKey::Choose(position) => {
                                 list.close(window, cx);
-                                if let Some(index) = key_results.get(position) {
-                                    key_choose(page, SPACE_EDITOR_ICONS[*index].id, window, cx);
+                                if let Some(choice) = key_results.get(position) {
+                                    let icon = choice.map(|index| SPACE_EDITOR_ICONS[index].id);
+                                    key_choose(page, icon, window, cx);
                                 }
                             }
                             SearchableListKey::Close => list.close(window, cx),

@@ -23,6 +23,7 @@ pub(super) struct AsyncAnswerEcho {
     pub(super) pending: usize,
     pub(super) error: Option<String>,
     pub(super) hovered_image: Option<String>,
+    placeholder: &'static str,
     caret: Option<usize>,
     _observer: Option<gpui::Subscription>,
 }
@@ -174,6 +175,19 @@ impl NativeChatView {
             body = body.child(choices);
         }
         let answer = text(&state["draft"], "other");
+        let has_options = options.is_some_and(|options| !options.is_empty());
+        let has_pick = state["selected"]
+            .as_array()
+            .is_some_and(|values| !values.is_empty());
+        let hint = if has_options {
+            if has_pick {
+                "Add a note (optional)"
+            } else {
+                "Or type your own answer"
+            }
+        } else {
+            "Write your answer…"
+        };
         if self
             .async_answer_input
             .as_ref()
@@ -184,11 +198,7 @@ impl NativeChatView {
                     .submit_on_enter(true)
                     .auto_grow(1, 5)
                     .auto_text_direction(true)
-                    .placeholder(if options.is_some_and(|options| !options.is_empty()) {
-                        "Or write your own answer…"
-                    } else {
-                        "Write your answer…"
-                    })
+                    .placeholder(hint)
                     .default_value(answer.clone())
             });
             let question_key = key.clone();
@@ -232,12 +242,17 @@ impl NativeChatView {
             self.async_answer_echo = AsyncAnswerEcho {
                 sent: Vec::new(),
                 seen: answer.clone(),
+                placeholder: hint,
                 pending: self.async_answer_echo.pending,
                 _observer: Some(observer),
                 ..Default::default()
             };
         }
         let input = self.async_answer_input.as_ref().unwrap().1.clone();
+        if self.async_answer_echo.placeholder != hint {
+            self.async_answer_echo.placeholder = hint;
+            input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        }
         if self.async_answer_echo.seen != answer {
             self.async_answer_echo.seen = answer.clone();
             let echo = &mut self.async_answer_echo.sent;

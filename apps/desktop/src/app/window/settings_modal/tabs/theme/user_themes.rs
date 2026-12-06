@@ -1,9 +1,9 @@
-//! Themes > Your themes: looks the user saved, to switch between with one click. Save current
-//! theme names the look on screen and keeps every Themes setting it is made of (`savedThemes`);
-//! each saved look is a tile showing a small Ghostex window in its own colours (sidebar, work
-//! area, accent, and its artwork when it has one); its … button opens Rename, Update to current
-//! look, Submit to Community themes (submit.rs) and Delete under the strip; switching keeps Undo
-//! until the next switch.
+//! Themes > Your themes, the library's third tab: looks the user saved, to switch between with one
+//! click. The Save this look card names the look on screen and keeps every Themes setting it is
+//! made of (`savedThemes`); each saved look is a card showing a little Ghostex window in its own
+//! colours (sidebar, work area, accent, and its artwork when it has one); the ⋯ on its picture
+//! opens Rename, Update to current look, Submit to Community themes (submit.rs) and Delete.
+//! Switching to one is trying it, like any library card (library.rs, the trial bar).
 //!
 //! CDXC:Theming 2026-11-22 DECISION:
 //! User (Q4473 note on the Themes reorganisation): "let the user save his current theme so he can return to it later and switch between themes; show a small preview for his themes: a low-fidelity Ghostex window in the theme's colours so he recognises it". A saved theme is a snapshot of the Themes page's own settings (the `theming` catalog section and the custom colours' depths), without the per-computer files a look does not own (the glass picture and videos, the terminal background image) and without Your themes itself. They are one `savedThemes` setting in the Appearance sync category, so they follow the user to their other computers; a Your image picture stays on the computer it was picked on (`windowArtImage` is left out of sync), so there a theme that uses it paints a solid window until a picture is chosen. Switching saves the snapshot in one settings save; nothing else on the page changes. There was no stored user theme before this (the theme editor and the agent-made looks write the settings directly), so this is the first schema: `[{ id, name, savedAt, settings: { <key>: <value> } }]`.
@@ -11,22 +11,23 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::settings_catalog;
 use super::super::super::fields::{
-    ButtonVariant, SizedButtonSize, SizedButtonVariant, settings_icon_button,
+    ButtonVariant, SizedButtonSize, SizedButtonVariant, settings_icon, settings_icon_button,
     settings_sized_button, settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
 use super::artwork::{Backdrop, backdrop, file_preview, your_image_path};
-use super::colours::{Rgb, accent_for_tint, preset_controls, preview_colours, preview_scheme_dark};
-use super::presets::{TileSpec, theme_tile};
+use super::colours::{Rgb, accent_for_tint, preset_controls, preview_colours};
+use super::library::LibraryTab;
 use super::prompt_gallery::screenshot_preview;
 use super::role_defaults::role_default;
 use super::roles::{hex_of, saved_role};
 use super::{ThemeTab, gallery};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, anchored, deferred, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
@@ -38,8 +39,8 @@ const SAVED_THEMES_KEY: &str = "savedThemes";
 /// The look from before the user tried themes in the library: `{ savedAt, settings }`, the same
 /// settings a saved theme keeps. It has no row and stays on this computer.
 ///
-/// CDXC:Theming 2026-11-30 DECISION:
-/// User, on the Community themes Ship-it page (Q5542 note): "I don't like apply button on every theme there, make clicking once apply a theme but we need to save the user's theme fully first so he can go back to it". One click on a library card applies it. Before the first one, every setting a saved theme keeps is stored here; later clicks leave it alone, so it is always the look from before trying. The Your theme card, first in the grid, puts it back; Keep this theme on the applied line, switching to one of Your themes or saving the look as one of them forgets it.
+/// CDXC:Theming 2026-12-06 DECISION:
+/// User, on the Community themes Ship-it page (Q5542 note, 2026-11-30): "I don't like apply button on every theme there, make clicking once apply a theme but we need to save the user's theme fully first so he can go back to it". One click on a library card (built-in, community or one of Your themes) applies it. Before the first one, every setting a saved theme keeps is stored here; later clicks leave it alone, so it is always the look from before trying. Then the user picked the Trial bar under the cards (Q697, Themes page redesign): while it is kept, the bar says Trying <name> and "Your look, <its saved name>, is kept until you choose." with Go back (puts it back) and Keep <name> (forgets it); saving the look under Your themes forgets it too. Supersedes the 2026-11-30 Your theme card first in the grid and its Keep this theme on the applied line.
 const BEFORE_TRYING_KEY: &str = "themeBeforeTrying";
 
 /// Themes page settings a saved theme leaves out: the files that belong to the computer, and the
@@ -70,6 +71,11 @@ pub(super) struct SavedTheme {
 }
 
 impl SavedTheme {
+    /// When it was saved or last updated (RFC 3339).
+    pub(super) fn saved_at(&self) -> &str {
+        &self.saved_at
+    }
+
     fn to_json(&self) -> Value {
         json!({
             "id": self.id,
@@ -166,7 +172,7 @@ pub(super) fn same_value(a: &Value, b: &Value) -> bool {
 }
 
 /// Whether the look on screen is saved theme `theme`.
-fn is_current(theme: &SavedTheme, values: &SettingsValues) -> bool {
+pub(super) fn is_current(theme: &SavedTheme, values: &SettingsValues) -> bool {
     theme
         .settings
         .iter()
@@ -264,14 +270,9 @@ fn mini_colours(values: &SettingsValues, dark: bool, backdrop_shows: bool) -> Mi
     }
 }
 
-/// A low-fidelity Ghostex window in a theme's colours: the sidebar with its rows, the work area
-/// with a reply, your message in the accent and the chat box, over the theme's backdrop.
-fn mini_window(colours: &MiniColours, backdrop: Option<AnyElement>) -> AnyElement {
-    mini_window_scaled(colours, backdrop, 1.0, 7.0)
-}
-
-/// [`mini_window`] drawn `scale` times as large, with `corner` rounding (the Your theme card fills
-/// its picture with one, square, as the other cards' pictures do).
+/// A low-fidelity Ghostex window in a theme's colours, drawn `scale` times its 48-tall size with
+/// `corner` rounding: the sidebar with its rows, the work area with a reply, your message in the
+/// accent and the chat box, over the theme's backdrop.
 fn mini_window_scaled(
     colours: &MiniColours,
     backdrop: Option<AnyElement>,
@@ -362,18 +363,25 @@ fn mini_window_scaled(
         .into_any_element()
 }
 
-/// What Your themes is doing: naming a theme (a new one, or renaming `Some(id)`), the theme whose
-/// actions show, the look before the last switch (for Undo), and the strip's scroll.
+/// What Your themes is doing: naming a theme (a new one, or renaming `Some(id)`) and the saved
+/// theme whose ⋯ menu is open.
 #[derive(Default)]
 pub(super) struct UserThemes {
     naming: Option<Option<String>>,
     name_input: Option<Entity<InputState>>,
     focus_name: bool,
     _name_subscription: Option<Subscription>,
-    managing: Option<String>,
-    before_switch: Option<(String, Map<String, Value>)>,
-    scroll: ScrollHandle,
-    wheel: StripWheelLock,
+    menu: Option<String>,
+}
+
+/// One row of a saved theme's ⋯ menu.
+struct MenuRow {
+    label: &'static str,
+    icon: &'static str,
+    danger: bool,
+    separator_before: bool,
+    enabled: bool,
+    press: fn(&mut ThemeTab, &SavedTheme, bool, &mut Window, &mut Context<ThemeTab>),
 }
 
 impl ThemeTab {
@@ -382,14 +390,15 @@ impl ThemeTab {
         self.save(SAVED_THEMES_KEY, Value::Array(list), cx);
     }
 
-    /// Opens the name field: for a new theme (`target` `None`) or to rename one.
-    fn start_naming(
+    /// Opens the name field under the cards: for a new theme (`target` `None`, the Save this look
+    /// card) or to rename one.
+    pub(super) fn start_naming(
         &mut self,
         target: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let themes = saved_themes(&values);
         let initial = match &target {
             Some(id) => themes
@@ -413,6 +422,8 @@ impl ThemeTab {
                 }
             },
         );
+        self.submit = Default::default();
+        self.user_themes.menu = None;
         self.user_themes.naming = Some(target);
         self.user_themes.name_input = Some(input);
         self.user_themes._name_subscription = Some(subscription);
@@ -420,28 +431,34 @@ impl ThemeTab {
         cx.notify();
     }
 
-    /// The preview binary's states: the name field of Save current theme open, or the first saved
-    /// theme's actions.
+    /// Whether the name field is open for a new theme (Save this look's card then steps aside).
+    pub(super) fn naming_new_theme(&self) -> bool {
+        self.user_themes.naming == Some(None)
+    }
+
+    /// The preview binary's states, on the Your themes tab: the name field of Save this look
+    /// open, or the first saved theme's ⋯ menu.
     pub(super) fn preview_user_themes(
         &mut self,
         naming: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.library.tab = LibraryTab::Yours;
         if naming {
             self.start_naming(None, window, cx);
         } else {
-            let values = self.store.read(cx).values();
-            self.user_themes.managing = saved_themes(&values).first().map(|theme| theme.id.clone());
+            let values = self.store.read(cx).raw_values();
+            self.user_themes.menu = saved_themes(&values).first().map(|theme| theme.id.clone());
         }
     }
 
-    /// Shows saved theme `id`'s actions (the preview binary's `theme-submit`).
-    pub(super) fn user_themes_manage(&mut self, id: &str) {
-        self.user_themes.managing = Some(id.to_string());
+    /// Shows the Your themes tab (the preview binary's `theme-submit`).
+    pub(super) fn user_themes_manage(&mut self, _id: &str) {
+        self.library.tab = LibraryTab::Yours;
     }
 
-    fn cancel_naming(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cancel_naming(&mut self, cx: &mut Context<Self>) {
         self.user_themes.naming = None;
         self.user_themes.name_input = None;
         self.user_themes._name_subscription = None;
@@ -462,7 +479,7 @@ impl ThemeTab {
         if name.is_empty() {
             return;
         }
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let mut themes = saved_themes(&values);
         match target {
             Some(id) => {
@@ -485,10 +502,10 @@ impl ThemeTab {
         self.cancel_naming(cx);
     }
 
-    /// Switches to saved theme `id` in one save, keeping the look before it for Undo.
+    /// Switches to saved theme `id` in one save; like any library card, the look on screen is kept
+    /// first, so the trial bar can put it back.
     pub(super) fn switch_to_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.forget_look_before_trying(cx);
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let Some(theme) = saved_themes(&values)
             .into_iter()
             .find(|theme| theme.id == id)
@@ -505,14 +522,14 @@ impl ThemeTab {
         if patch.is_empty() {
             return;
         }
-        self.user_themes.before_switch = Some((theme.name.clone(), snapshot(&values)));
-        self.save_patch(patch, cx);
+        self.keep_look_before_trying(cx);
+        self.save_look(patch, cx);
     }
 
     /// Before a library card applies a theme: keeps the look on screen, unless the look from
     /// before trying is kept already.
     pub(super) fn keep_look_before_trying(&mut self, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         if look_before_trying(&values).is_some() {
             return;
         }
@@ -523,9 +540,9 @@ impl ThemeTab {
         self.save(BEFORE_TRYING_KEY, kept, cx);
     }
 
-    /// The Your theme card: the look from before trying, in one save, and it is forgotten.
+    /// The trial bar's Go back: the look from before trying, in one save, and it is forgotten.
     pub(super) fn back_to_look_before_trying(&mut self, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let Some(kept) = look_before_trying(&values) else {
             return;
         };
@@ -535,47 +552,20 @@ impl ThemeTab {
             .filter(|(key, _)| keys.contains(key))
             .collect();
         patch.insert(BEFORE_TRYING_KEY.into(), Value::Null);
-        self.save_patch(patch, cx);
+        self.save_look(patch, cx);
     }
 
-    /// Keep this theme: the look on screen is the user's, so the one from before trying goes.
+    /// The trial bar's Keep <name>: the look on screen is the user's, so the one from before
+    /// trying goes.
     pub(super) fn forget_look_before_trying(&mut self, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         if !values.value(BEFORE_TRYING_KEY).is_null() {
             self.save(BEFORE_TRYING_KEY, Value::Null, cx);
         }
     }
 
-    /// The Your theme card's picture: the look from before trying as a Ghostex window over its
-    /// backdrop, filling a picture `height` tall, and whether it is dark.
-    pub(super) fn look_before_trying_preview(
-        &mut self,
-        kept: &Map<String, Value>,
-        values: &SettingsValues,
-        height: f32,
-    ) -> (AnyElement, bool) {
-        let mut map = values.map().clone();
-        map.extend(kept.clone());
-        let kept_values = SettingsValues::from_map(map);
-        let dark = preview_scheme_dark(&kept_values.string("sidebarTheme"), self.scheme_dark);
-        let backdrop_element = self.mini_backdrop(&kept_values, dark);
-        let colours = mini_colours(&kept_values, dark, backdrop_element.is_some());
-        // Your themes' tiles draw it 48 tall.
-        let scale = (height / 48.0).max(1.0);
-        (
-            mini_window_scaled(&colours, backdrop_element, scale, 0.0),
-            dark,
-        )
-    }
-
-    fn undo_switch(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, before)) = self.user_themes.before_switch.take() {
-            self.save_patch(before, cx);
-        }
-    }
-
     fn update_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let mut themes = saved_themes(&values);
         if let Some(theme) = themes.iter_mut().find(|theme| theme.id == id) {
             theme.settings = snapshot(&values);
@@ -585,12 +575,14 @@ impl ThemeTab {
     }
 
     fn delete_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         let themes: Vec<SavedTheme> = saved_themes(&values)
             .into_iter()
             .filter(|theme| theme.id != id)
             .collect();
-        self.user_themes.managing = None;
+        if self.submit.theme() == Some(id) {
+            self.close_submit(cx);
+        }
         self.save_saved_themes(&themes, cx);
     }
 
@@ -617,16 +609,208 @@ impl ThemeTab {
         }
     }
 
-    /// Your themes: the heading with Save current theme, the name field while naming, the strip
-    /// of saved themes and the actions of the one whose … was pressed.
-    pub(super) fn user_themes_rows(
+    /// A saved theme's card picture: the theme as a little Ghostex window in the setup on show
+    /// (`light` or dark), over its backdrop, filling a picture `height` tall.
+    pub(super) fn saved_theme_preview(
+        &mut self,
+        theme: &SavedTheme,
+        values: &SettingsValues,
+        light: bool,
+        height: f32,
+    ) -> AnyElement {
+        let mut map = values.map().clone();
+        map.extend(theme.settings.clone());
+        let theme_values = SettingsValues::from_map(map);
+        let dark = !light;
+        let backdrop_element = self.mini_backdrop(&theme_values, dark);
+        let colours = mini_colours(&theme_values, dark, backdrop_element.is_some());
+        mini_window_scaled(&colours, backdrop_element, (height / 48.0).max(1.0), 0.0)
+    }
+
+    /// Whether saved theme `id`'s ⋯ menu is open (its ⋯ then stays on its picture).
+    pub(super) fn saved_menu_open(&self, id: &str) -> bool {
+        self.user_themes.menu.as_deref() == Some(id)
+    }
+
+    /// The ⋯ on a saved theme's picture and, while open, its menu: Rename, Update to current look,
+    /// Submit to Community themes, then Delete, in rows like the sidebar's context menu.
+    pub(super) fn saved_theme_menu(
+        &mut self,
+        p: &SettingsPalette,
+        theme: &SavedTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.saved_menu_open(&theme.id);
+        let toggle_id = theme.id.clone();
+        let button = click_shield(div().rounded(px(7.0)).bg(hsla(p.popup_background)).child(
+            settings_icon_button(
+                p,
+                SharedString::from(format!("theme-saved-more-{}", theme.id)),
+                "modals/settings/dots.svg",
+                12.0,
+                22.0,
+                ButtonVariant::Outline,
+                Some(format!("{} options", theme.name).into()),
+                false,
+                move |page: &mut Self, _window, cx| {
+                    page.user_themes.menu = if page.saved_menu_open(&toggle_id) {
+                        None
+                    } else {
+                        Some(toggle_id.clone())
+                    };
+                    cx.notify();
+                },
+                cx,
+            ),
+        ));
+        let values = self.store.read(cx).raw_values();
+        let current = is_current(theme, &values);
+        let popup = open.then(|| {
+            let rows = [
+                MenuRow {
+                    label: "Rename",
+                    icon: "modals/settings/pencil.svg",
+                    danger: false,
+                    separator_before: false,
+                    enabled: true,
+                    press: |page, theme, _current, window, cx| {
+                        page.start_naming(Some(theme.id.clone()), window, cx)
+                    },
+                },
+                MenuRow {
+                    label: "Update to current look",
+                    icon: "modals/settings/refresh.svg",
+                    danger: false,
+                    separator_before: false,
+                    // The look on screen is this theme already.
+                    enabled: !current,
+                    press: |page, theme, _current, _window, cx| {
+                        page.update_saved_theme(&theme.id, cx)
+                    },
+                },
+                MenuRow {
+                    label: "Submit to Community themes\u{2026}",
+                    icon: "modals/settings/users-group.svg",
+                    danger: false,
+                    separator_before: false,
+                    enabled: true,
+                    press: |page, theme, current, window, cx| {
+                        page.cancel_naming(cx);
+                        page.start_submit(theme, current, window, cx)
+                    },
+                },
+                MenuRow {
+                    label: "Delete",
+                    icon: "modals/settings/trash.svg",
+                    danger: true,
+                    separator_before: true,
+                    enabled: true,
+                    press: |page, theme, _current, _window, cx| {
+                        page.delete_saved_theme(&theme.id, cx)
+                    },
+                },
+            ];
+            let items = rows.into_iter().enumerate().map(|(index, row)| {
+                let colour = if row.danger {
+                    p.destructive
+                } else {
+                    p.foreground
+                };
+                let target = theme.clone();
+                let press = row.press;
+                div()
+                    .w_full()
+                    .when(row.separator_before, |this| {
+                        this.mt(px(4.0))
+                            .pt(px(4.0))
+                            .border_t_1()
+                            .border_color(hsla(p.hairline))
+                    })
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!(
+                                "theme-saved-menu-{}-{index}",
+                                theme.id
+                            )))
+                            .role(gpui::Role::MenuItem)
+                            .aria_label(SharedString::from(row.label))
+                            .w_full()
+                            .min_h(px(34.0))
+                            .px(px(10.0))
+                            .gap(px(8.0))
+                            .items_center()
+                            .rounded(px(6.0))
+                            .text_size(px(13.0))
+                            .text_color(hsla(colour))
+                            .when(!row.enabled, |this| this.opacity(0.42))
+                            .when(row.enabled, |this| {
+                                this.cursor_pointer()
+                                    .hover(move |this| this.bg(hsla(p.popup_hover)))
+                                    .on_click(cx.listener(
+                                        move |page, _: &gpui::ClickEvent, window, cx| {
+                                            page.user_themes.menu = None;
+                                            press(page, &target, current, window, cx);
+                                            cx.notify();
+                                        },
+                                    ))
+                            })
+                            .child(settings_icon(row.icon, 16.0, colour).flex_shrink_0())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(row.label),
+                            ),
+                    )
+            });
+            div().absolute().top_full().right_0().child(
+                deferred(
+                    anchored()
+                        .anchor(gpui::Anchor::TopRight)
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(
+                            v_flex()
+                                .id(SharedString::from(format!("theme-saved-menu-{}", theme.id)))
+                                .occlude()
+                                .mt(px(4.0))
+                                .w(px(268.0))
+                                .p(px(4.0))
+                                .rounded(px(MODAL_RADIUS_CONTROL))
+                                .border_1()
+                                .border_color(hsla(p.popup_border))
+                                .bg(hsla(p.popup_background))
+                                .shadow_md()
+                                .on_mouse_down_out(cx.listener(
+                                    |page, _: &gpui::MouseDownEvent, _window, cx| {
+                                        page.user_themes.menu = None;
+                                        cx.notify();
+                                    },
+                                ))
+                                .children(items),
+                        ),
+                )
+                .with_priority(1),
+            )
+        });
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(button)
+            .children(popup)
+            .into_any_element()
+    }
+
+    /// Under the library's cards: the name field while naming, or the Submit to Community themes
+    /// form while one of Your themes is being submitted.
+    pub(super) fn user_themes_under_grid(
         &mut self,
         p: &SettingsPalette,
         values: &SettingsValues,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let themes = saved_themes(values);
+    ) -> Option<AnyElement> {
         if self.user_themes.focus_name
             && let Some(input) = &self.user_themes.name_input
         {
@@ -634,201 +818,30 @@ impl ThemeTab {
             let input = input.clone();
             input.update(cx, |input, cx| input.focus(window, cx));
         }
-        let mut rows = Vec::new();
-        let current = themes
-            .iter()
-            .find(|theme| is_current(theme, values))
-            .map(|theme| theme.id.clone());
-        let undo = self
-            .user_themes
-            .before_switch
-            .as_ref()
-            .map(|(name, _)| name.clone());
-        let current_name = current
-            .as_ref()
-            .and_then(|id| themes.iter().find(|theme| &theme.id == id))
-            .map(|theme| theme.name.clone());
-        let description = match (&undo, themes.is_empty()) {
-            (Some(name), _) => format!("Switched to {name}. Undo goes back to the look you had before."),
-            // Save current theme is off while the look on screen is already saved; this says why.
-            (None, false) if let Some(name) = &current_name => format!("The look on screen is saved as {name}. Click another to switch to it; its \u{2026} button renames, updates, deletes or submits it."),
-            (None, true) => "Save the look you have now, with its colours, artwork and transparency, to switch back to it later.".to_string(),
-            (None, false) => "Your saved looks. Click one to switch to it; its \u{2026} button renames, updates, deletes or submits it.".to_string(),
-        };
-        let mut actions: Vec<AnyElement> = Vec::new();
-        if undo.is_some() {
-            actions.push(settings_sized_button(
-                p,
-                "theme-user-undo",
-                "Undo",
-                Some("modals/settings/arrow-back-up.svg"),
-                None,
-                SizedButtonVariant::Secondary,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                |page: &mut Self, _window, cx| page.undo_switch(cx),
-                cx,
-            ));
-        }
-        actions.push(settings_sized_button(
-            p,
-            "theme-user-save",
-            "Save current theme",
-            Some("modals/settings/plus.svg"),
-            None,
-            SizedButtonVariant::Secondary,
-            SizedButtonSize::Sm,
-            current.is_some() || self.user_themes.naming.is_some(),
-            None,
-            |page: &mut Self, window, cx| page.start_naming(None, window, cx),
-            cx,
-        ));
-        rows.push(
-            h_flex()
-                .w_full()
-                .gap(px(16.0))
-                .px(px(16.0))
-                .pt(px(12.0))
-                .pb(px(
-                    if themes.is_empty() && self.user_themes.naming.is_none() {
-                        12.0
-                    } else {
-                        2.0
-                    },
-                ))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .line_height(px(19.0))
-                                .text_color(hsla(p.foreground))
-                                .child("Your themes"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .line_height(px(18.57))
-                                .text_color(hsla(p.muted))
-                                .child(description),
-                        ),
-                )
-                .child(h_flex().gap(px(6.0)).children(actions))
-                .into_any_element(),
-        );
-        if self.user_themes.naming == Some(None) {
-            rows.push(self.name_row(p, "Name this theme", window, cx));
-        }
-        if !themes.is_empty() {
-            let mut tiles = Vec::new();
-            for theme in &themes {
-                let mut map = values.map().clone();
-                map.extend(theme.settings.clone());
-                let theme_values = SettingsValues::from_map(map);
-                let dark =
-                    preview_scheme_dark(&theme_values.string("sidebarTheme"), self.scheme_dark);
-                let backdrop_element = self.mini_backdrop(&theme_values, dark);
-                let colours = mini_colours(&theme_values, dark, backdrop_element.is_some());
-                let preview = mini_window(&colours, backdrop_element);
-                let id = theme.id.clone();
-                let manage_id = theme.id.clone();
-                let managing = self.user_themes.managing.as_deref() == Some(theme.id.as_str());
-                let more = click_shield(div().rounded(px(7.0)).bg(hsla(p.popup_background)).child(
-                    settings_icon_button(
-                        p,
-                        SharedString::from(format!("theme-user-more-{}", theme.id)),
-                        "modals/settings/dots.svg",
-                        12.0,
-                        22.0,
-                        ButtonVariant::Outline,
-                        Some("Rename, update, delete or submit".into()),
-                        false,
-                        move |page: &mut Self, _window, cx| {
-                            page.user_themes.managing = if managing {
-                                None
-                            } else {
-                                Some(manage_id.clone())
-                            };
-                            page.cancel_naming(cx);
-                            page.close_submit(cx);
-                        },
-                        cx,
-                    ),
-                ));
-                let selected = current.as_deref() == Some(theme.id.as_str());
-                tiles.push(theme_tile(
-                    p,
-                    TileSpec {
-                        id: SharedString::from(format!("theme-user-{}", theme.id)),
-                        name: theme.name.clone().into(),
-                        label: theme.name.clone().into(),
-                        dark,
-                        caption: None,
-                        selected,
-                        cut: false,
-                    },
-                    vec![preview],
-                    Some(more),
-                    move |page, _window, cx| {
-                        if !selected {
-                            page.switch_to_saved_theme(&id, cx);
-                        }
-                    },
-                    cx,
-                ));
+        let themes = saved_themes(values);
+        match self.user_themes.naming.clone() {
+            Some(None) => return Some(self.name_row(p, "Name this look".to_string(), window, cx)),
+            Some(Some(id)) => {
+                let name = themes
+                    .iter()
+                    .find(|theme| theme.id == id)
+                    .map(|theme| theme.name.clone())
+                    .unwrap_or_default();
+                return Some(self.name_row(p, format!("Rename {name}"), window, cx));
             }
-            let scroll = self.user_themes.scroll.clone();
-            let wheel = strip_wheel_layer(&scroll, &self.user_themes.wheel);
-            rows.push(
-                div()
-                    .relative()
-                    .w_full()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .id("theme-user-row")
-                            .w_full()
-                            .flex()
-                            .items_start()
-                            .overflow_x_scroll()
-                            .restrict_scroll_to_axis()
-                            .track_scroll(&scroll)
-                            .px(px(16.0))
-                            .pt(px(6.0))
-                            .pb(px(12.0))
-                            .gap(px(8.0))
-                            .children(tiles),
-                    )
-                    .child(wheel)
-                    .into_any_element(),
-            );
+            None => {}
         }
-        if let Some(id) = self.user_themes.managing.clone()
-            && let Some(theme) = themes.iter().find(|theme| theme.id == id)
-        {
-            if self.user_themes.naming == Some(Some(id.clone())) {
-                rows.push(self.name_row(p, "Rename", window, cx));
-            } else if self.submit.theme() == Some(id.as_str()) {
-                let theme = theme.clone();
-                let current = current.as_deref() == Some(id.as_str());
-                rows.push(self.submit_rows(p, &theme, current, window, cx));
-            } else {
-                let current = current.as_deref() == Some(id.as_str());
-                rows.push(self.manage_row(p, theme, current, cx));
-            }
-        }
-        rows
+        let id = self.submit.theme()?.to_string();
+        let theme = themes.into_iter().find(|theme| theme.id == id)?;
+        let current = is_current(&theme, values);
+        Some(self.submit_rows(p, &theme, current, window, cx))
     }
 
     /// The name field with Save and Cancel.
     fn name_row(
         &mut self,
         p: &SettingsPalette,
-        label: &'static str,
+        label: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -838,12 +851,16 @@ impl ThemeTab {
         h_flex()
             .w_full()
             .gap(px(8.0))
-            .px(px(16.0))
-            .pb(px(12.0))
+            .items_center()
             .child(
                 div()
-                    .text_size(px(12.0))
-                    .line_height(px(17.14))
+                    .min_w_0()
+                    .max_w(px(220.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(12.5))
+                    .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .child(label),
             )
@@ -861,7 +878,7 @@ impl ThemeTab {
                 "Save",
                 None,
                 None,
-                SizedButtonVariant::Primary,
+                SizedButtonVariant::Secondary,
                 SizedButtonSize::Sm,
                 false,
                 None,
@@ -881,115 +898,6 @@ impl ThemeTab {
                 |page: &mut Self, _window, cx| page.cancel_naming(cx),
                 cx,
             ))
-            .into_any_element()
-    }
-
-    /// The actions of the theme whose … was pressed.
-    fn manage_row(
-        &mut self,
-        p: &SettingsPalette,
-        theme: &SavedTheme,
-        current: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let rename_id = theme.id.clone();
-        let update_id = theme.id.clone();
-        let delete_id = theme.id.clone();
-        let button = |id: &'static str,
-                      label: &'static str,
-                      icon: &'static str,
-                      variant: SizedButtonVariant,
-                      press: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
-                      cx: &mut Context<Self>| {
-            settings_sized_button(
-                p,
-                id,
-                label,
-                Some(icon),
-                None,
-                variant,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                move |page: &mut Self, window, cx| press(page, window, cx),
-                cx,
-            )
-        };
-        let rename = button(
-            "theme-user-rename",
-            "Rename",
-            "modals/settings/pencil.svg",
-            SizedButtonVariant::Secondary,
-            Box::new(move |page, window, cx| {
-                page.start_naming(Some(rename_id.clone()), window, cx)
-            }),
-            cx,
-        );
-        let update = button(
-            "theme-user-update",
-            "Update to current look",
-            "modals/settings/refresh.svg",
-            SizedButtonVariant::Secondary,
-            Box::new(move |page, _window, cx| page.update_saved_theme(&update_id, cx)),
-            cx,
-        );
-        let delete = button(
-            "theme-user-delete",
-            "Delete",
-            "modals/settings/trash.svg",
-            SizedButtonVariant::Destructive,
-            Box::new(move |page, _window, cx| page.delete_saved_theme(&delete_id, cx)),
-            cx,
-        );
-        let submit_theme = theme.clone();
-        let submit = settings_sized_button(
-            p,
-            "theme-user-submit",
-            "Submit to Community themes\u{2026}",
-            Some("modals/settings/users-group.svg"),
-            None,
-            SizedButtonVariant::Secondary,
-            SizedButtonSize::Sm,
-            false,
-            None,
-            move |page: &mut Self, window, cx| {
-                page.start_submit(&submit_theme, current, window, cx)
-            },
-            cx,
-        );
-        let done = button(
-            "theme-user-done",
-            "Done",
-            "modals/settings/check.svg",
-            SizedButtonVariant::Outline,
-            Box::new(|page, _window, cx| {
-                page.user_themes.managing = None;
-                cx.notify();
-            }),
-            cx,
-        );
-        h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap(px(8.0))
-            .px(px(16.0))
-            .pb(px(12.0))
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(px(220.0))
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(13.0))
-                    .line_height(px(28.0))
-                    .text_color(hsla(p.foreground))
-                    .child(theme.name.clone()),
-            )
-            .child(rename)
-            .child(update)
-            .child(submit)
-            .child(delete)
-            .child(done)
             .into_any_element()
     }
 }

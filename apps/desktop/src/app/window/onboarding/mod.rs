@@ -19,6 +19,7 @@ mod extension;
 mod first_chat;
 pub(crate) mod fonts;
 mod get_started;
+mod import_chats;
 mod install_guide;
 mod interact;
 mod intro_video;
@@ -109,6 +110,8 @@ pub(crate) type ArtPreviewSource =
 pub(crate) enum FinishTarget {
     /// Close only.
     None,
+    /// Close and open a new Native Chat with this agent, its composer focused (Start chatting).
+    Chat(String),
     /// Settings, optionally on one of its pages (`theme`).
     Settings(Option<&'static str>),
 }
@@ -292,6 +295,8 @@ pub(crate) struct GpuiOnboardingWindow {
     agents_panel: AgentsPanelState,
     get_started: GetStartedState,
     first_chat: FirstChatState,
+    /// Step 2, Import chats, and whether it shows (import_chats.rs).
+    import_step: import_chats::ImportStepState,
     /// `MoreMenu` open on the Workspace preview.
     menu_open: bool,
     workspace_menu_opened: Instant,
@@ -374,6 +379,7 @@ impl GpuiOnboardingWindow {
             agents_panel: AgentsPanelState::new(now),
             get_started: GetStartedState::default(),
             first_chat: FirstChatState::new(now),
+            import_step: import_chats::ImportStepState::new(),
             menu_open: false,
             workspace_menu_opened: now,
             workspace_menu_dismissed: None,
@@ -438,6 +444,11 @@ impl GpuiOnboardingWindow {
         this.send(OnboardingCommand::TelemetryStep("started"), cx);
         this.send(OnboardingCommand::RescanAgents, cx);
         this.send(OnboardingCommand::RequestCliStatus, cx);
+        // Whether step 2 (Import chats) shows depends on what gxserver finds on this computer; the
+        // first run never shows it, so it asks nothing.
+        if !this.first_run {
+            this.count_import_chats(true, cx);
+        }
         this.mount_panel(now, cx);
         this.start_backdrop(cx);
         if intro_video {
@@ -465,12 +476,20 @@ impl GpuiOnboardingWindow {
 
     /// `go(next)`: switch panel.
     fn go(&mut self, next: usize, cx: &mut Context<Self>) {
-        let next = next.clamp(1, PANEL_COUNT);
+        let mut next = next.clamp(1, PANEL_COUNT);
+        // Import chats is skipped, both ways, where no app with chats was found.
+        if next == IMPORT_PANEL && !self.import_shown() {
+            next = if self.panel > IMPORT_PANEL {
+                AGENTS_PANEL
+            } else {
+                PREFERENCES_PANEL
+            };
+        }
         let changed = next != self.panel;
-        if changed && self.panel == 1 {
+        if changed && self.panel == AGENTS_PANEL {
             self.save_shown_default_agent(cx);
         }
-        if changed && self.panel == 2 {
+        if changed && self.panel == PREFERENCES_PANEL {
             self.keep_experience(cx);
             self.persist_analytics_choice(cx);
         }
@@ -484,12 +503,35 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
+    /// The panels this onboarding shows, in order: Import chats only where an app has chats, and
+    /// never on the automatic first run (CDXC:ChatImport 2026-12-06 in stage.rs).
+    fn visible_panels(&self) -> Vec<usize> {
+        (1..=PANEL_COUNT)
+            .filter(|panel| *panel != IMPORT_PANEL || self.import_shown())
+            .collect()
+    }
+
+    /// Whether Import chats is one of the steps: a reopen from Tips > Setup on a computer where an
+    /// app has chats. The first run leaves it to the sidebar's import card and ☰ Import Chats.
+    fn import_shown(&self) -> bool {
+        !self.first_run && self.import_step.available()
+    }
+
+    /// `panel`'s place among the panels shown, from 1: the "Step N" and "0N / 0M" numbers.
+    pub(super) fn step_number(&self, panel: usize) -> usize {
+        self.visible_panels()
+            .iter()
+            .position(|shown| *shown == panel)
+            .map_or(panel, |index| index + 1)
+    }
+
     /// Resets the local state of the panel that is now shown, the way React remounts it.
     fn mount_panel(&mut self, now: Instant, cx: &mut Context<Self>) {
         self.cli_rows.clear();
         match self.panel {
-            1 => self.mount_agents_panel(now, cx),
-            2 => self.get_started.reset(&self.settings, self.system_light),
+            AGENTS_PANEL => self.mount_agents_panel(now, cx),
+            IMPORT_PANEL => {}
+            PREFERENCES_PANEL => self.get_started.reset(&self.settings, self.system_light),
             _ => self.first_chat = FirstChatState::new(now),
         }
     }
@@ -626,7 +668,7 @@ impl GpuiOnboardingWindow {
     }
 
     fn close_popup(&mut self, cx: &mut Context<Self>) {
-        if self.panel == 1 && self.agents_panel.guide_open {
+        if self.panel == AGENTS_PANEL && self.agents_panel.guide_open {
             self.agents_panel.guide_open = false;
             self.cli_rows.clear_lazy();
         }
@@ -804,7 +846,7 @@ impl GpuiOnboardingWindow {
         }
         self.tick_cli_rows(now, cx);
         self.tick_intro_video(cx);
-        if self.panel == 1 {
+        if self.panel == AGENTS_PANEL {
             self.tick_agents(now, cx);
             self.tick_sign_in(now, cx);
         }
@@ -914,6 +956,12 @@ impl GpuiOnboardingWindow {
             cx.notify();
             return;
         }
+        // Escape, like Continue, skips the intro video into setup (CDXC:Onboarding 2026-12-03 in intro_video.rs).
+        if self.intro_video_active() && intro_video::leaves_intro_video(key, &modifiers) {
+            self.leave_intro_video(cx);
+            cx.stop_propagation();
+            return;
+        }
         if key != "right" && key != "left" {
             return;
         }
@@ -921,9 +969,6 @@ impl GpuiOnboardingWindow {
             return;
         }
         if self.intro_video_active() {
-            if key == "right" {
-                self.leave_intro_video(cx);
-            }
             cx.stop_propagation();
             return;
         }
@@ -1076,7 +1121,7 @@ impl GpuiOnboardingWindow {
                 .child(
                     sans(s, 17.0, 500.0, hex(0xe5e9f1))
                         .line_height(s.px(17.0))
-                        .child("Ghostex"),
+                        .child(ghostex_i18n::tr("Ghostex")),
                 )
                 .into_any_element(),
         );
@@ -1086,7 +1131,7 @@ impl GpuiOnboardingWindow {
                 .justify_end()
                 .child(tracked_text(
                     s,
-                    format!("{:02}", self.panel),
+                    format!("{:02}", self.step_number(self.panel)),
                     fonts::PLEX_MONO,
                     400.0,
                     17.0,
@@ -1106,7 +1151,7 @@ impl GpuiOnboardingWindow {
                 ))
                 .child(tracked_text(
                     s,
-                    format!("/ 0{PANEL_COUNT}"),
+                    format!("/ 0{}", self.visible_panels().len()),
                     fonts::PLEX_MONO,
                     400.0,
                     17.0,
@@ -1149,7 +1194,7 @@ impl GpuiOnboardingWindow {
                             .cursor_pointer()
                             .text_color(color)
                             .child(icon(s, "arrowL", 18.0, 1.6, color))
-                            .child(sans(s, 17.0, 400.0, color).child("Back")),
+                            .child(sans(s, 17.0, 400.0, color).child(ghostex_i18n::tr("Back"))),
                         "onboarding-back",
                         interact::Ring::new(0.0, 0.0),
                         interact::Keys::EnterSpace,
@@ -1171,18 +1216,20 @@ impl GpuiOnboardingWindow {
     fn render_dots(&self, s: S, now: Instant, cx: &mut Context<Self>) -> AnyElement {
         let divider_target = self.divider_x();
         // Just right of the divider; the full-width last panel has no right half, so they centre there.
-        let dots_width = (0..PANEL_COUNT)
-            .map(|index| {
+        let panels = self.visible_panels();
+        let dots_width = panels
+            .iter()
+            .map(|panel| {
                 self.transitions.value(
-                    &format!("dot-w-{index}"),
-                    if index + 1 == self.panel { 22.0 } else { 6.0 },
+                    &format!("dot-w-{panel}"),
+                    if *panel == self.panel { 22.0 } else { 6.0 },
                     (Duration::from_millis(300), Ease::Ease),
                     now,
                 )
             })
             .collect::<Vec<_>>();
         let row_width: f32 = dots_width.iter().map(|width| width + 10.0).sum::<f32>()
-            + 4.0 * (PANEL_COUNT as f32 - 1.0);
+            + 4.0 * (panels.len() as f32 - 1.0);
         let target_left = if divider_target < STAGE_WIDTH {
             divider_target + DOTS_INSET
         } else {
@@ -1194,11 +1241,11 @@ impl GpuiOnboardingWindow {
         abs(s, left, 27.0, None, None)
             .flex()
             .gap(s.px(4.0))
-            .children((0..PANEL_COUNT).map(|index| {
+            .children(panels.iter().copied().enumerate().map(|(index, panel)| {
                 let key = format!("onboarding-dot-{index}");
-                let state = if index + 1 == self.panel {
+                let state = if panel == self.panel {
                     hex(0x8c98c2)
-                } else if index + 1 < self.panel {
+                } else if panel < self.panel {
                     hex(0x565e72)
                 } else {
                     hex(0x363c49)
@@ -1224,7 +1271,7 @@ impl GpuiOnboardingWindow {
                     interact::Ring::new(0.0, 0.0),
                     interact::Keys::EnterSpace,
                     cx,
-                    move |this, _, cx| this.go(index + 1, cx),
+                    move |this, _, cx| this.go(panel, cx),
                 )
             }))
             .into_any_element()
@@ -1297,8 +1344,9 @@ impl GpuiOnboardingWindow {
             self.render_intro_video(s, now, cx)
         } else {
             match self.panel {
-                1 => self.render_agents(s, now, window, cx),
-                2 => self.render_get_started(s, now, cx),
+                AGENTS_PANEL => self.render_agents(s, now, window, cx),
+                IMPORT_PANEL => self.render_import_chats(s, now, cx),
+                PREFERENCES_PANEL => self.render_get_started(s, now, cx),
                 _ => self.render_first_chat(s, now, cx),
             }
         };
@@ -1401,6 +1449,7 @@ impl Render for GpuiOnboardingWindow {
                 }
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_any_mouse_down(cx.listener(|this, _, _, _| this.focus.pointer_used()))
             .size_full()
             .relative()
             .overflow_hidden()
@@ -1461,7 +1510,8 @@ impl GpuiOnboardingWindow {
 
 impl super::native_modal_kit::ModalCornerClose for GpuiOnboardingWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        // Escape never closes onboarding; the corner button is the window's close.
+        // Escape never closes onboarding (on the intro video page it only skips the video); the
+        // corner button is the window's close.
         self.close_from_chrome(cx);
     }
 }

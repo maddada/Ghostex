@@ -402,6 +402,13 @@ pub(crate) async fn draft_worktree(
     }
     if params.get("start").is_some_and(Value::is_object) {
         let request = DraftMoveRequest::read(params)?;
+        // Asked before the move starts in the background, so the refusal reaches the caller.
+        if request.mode == DraftWorktreeMode::NewWorktree {
+            let mut context_params = Map::new();
+            context_params.insert("projectId".to_string(), json!(request.project_id));
+            let context = resolve_project_worktree_operation_context(state, &context_params)?;
+            refuse_untrusted_project_file(&context, params)?;
+        }
         start_draft_move(state, request, from_user)?;
         return Ok(json!({ "move": move_value(&project_id, &session_id) }));
     }
@@ -454,7 +461,16 @@ pub(crate) async fn draft_worktree(
 fn move_value(project_id: &str, session_id: &str) -> Value {
     read_move(project_id, session_id)
         .map(|status| {
-            super::draft_cloud_box::decorate_move(project_id, session_id, status.to_value())
+            let mut value =
+                super::draft_cloud_box::decorate_move(project_id, session_id, status.to_value());
+            // The setup card's steps (draft_move_steps.rs); a Cloud Box start has none.
+            if let (Some(steps), Some(object)) = (
+                super::draft_move_steps::steps_value(project_id, session_id),
+                value.as_object_mut(),
+            ) {
+                object.insert("steps".to_string(), steps);
+            }
+            value
         })
         .unwrap_or(Value::Null)
 }
@@ -758,19 +774,84 @@ async fn run_draft_move(
     let context =
         resolve_project_worktree_operation_context(state, &context_params).map_err(user_message)?;
     let mut made = MadeForMove::default();
+    let (project_id, session_id) = (request.project_id.as_str(), request.session_id.as_str());
+    super::draft_move_steps::plan(&context, request, draft);
     let result = async {
         let worktree_project =
             prepare_worktree_for_move(state, &context, request, &mut made).await?;
+        super::draft_move_steps::advance(
+            project_id,
+            session_id,
+            super::draft_move_steps::STEP_AGENT,
+            None,
+        );
         start_moved_session(state, &worktree_project, request, draft, from_user).await
     }
     .await;
     match result {
-        Ok(created) => Ok(created),
+        Ok(created) => {
+            super::draft_move_steps::finish(project_id, session_id);
+            // Before the move reads as done, so the new chat finds its ready line when it opens.
+            if let Some(record) = super::draft_move_steps::ready_record(project_id, session_id) {
+                if let Err(error) =
+                    write_worktree_setup_record(state, &created.0, &created.1, record)
+                {
+                    super::sessions::log_worktree_session_failure(
+                        state,
+                        "draftWorktree.setupRecordFailed",
+                        &created.0,
+                        &created.1,
+                        &error.message,
+                    );
+                }
+            }
+            Ok(created)
+        }
         Err(error) => {
+            let message = user_message(error);
+            super::draft_move_steps::fail(project_id, session_id, &message);
             rollback_draft_move(state, &context, made).await;
-            Err(user_message(error))
+            Err(message)
         }
     }
+}
+
+/// The new session's runtime settings key for its "Worktree ready" line's record
+/// (`draft_move_steps::ready_record`), read by presentation/fork_branches.rs.
+pub(crate) const WORKTREE_SETUP_RUNTIME_SETTINGS_KEY: &str = "worktreeSetup";
+
+/// Keeps a finished move's setup record on the session it started, the rest of its runtime
+/// settings kept.
+fn write_worktree_setup_record(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    record: Value,
+) -> std::result::Result<(), DomainStateError> {
+    let db = open_repository(state)?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let session = repository
+        .get_session(project_id, session_id)?
+        .ok_or_else(|| {
+            DomainStateError::not_found(format!(
+                "Session {project_id}/{session_id} does not exist."
+            ))
+        })?;
+    let mut runtime_settings = session
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    runtime_settings.insert(WORKTREE_SETUP_RUNTIME_SETTINGS_KEY.to_string(), record);
+    let mut update = Map::new();
+    update.insert("projectId".to_string(), json!(project_id));
+    update.insert("sessionId".to_string(), json!(session_id));
+    update.insert(
+        "runtimeSettings".to_string(),
+        Value::Object(runtime_settings),
+    );
+    repository.update_session(&update)?;
+    Ok(())
 }
 
 /// The worktree project the draft moves into: a new one, or an existing worktree's. What it made
@@ -822,6 +903,7 @@ async fn create_new_for_move(
     );
     let hint = normalize_project_slug_label(&hint, "nameHint")?;
     let target = resolve_unique_project_worktree_target(context, &hint).await?;
+    super::draft_move_steps::name_base(&request.project_id, &request.session_id, &base_ref);
     let mut create_params = Map::new();
     create_params.insert("baseRef".to_string(), Value::String(base_ref));
     create_params.insert("branch".to_string(), Value::String(target.branch.clone()));
@@ -863,6 +945,15 @@ async fn create_new_for_move(
         "projectAdded",
     )?;
     made.registered_project_id = Some(value_text(&project, "projectId")?);
+    super::draft_move_steps::advance(
+        &request.project_id,
+        &request.session_id,
+        super::draft_move_steps::STEP_SETUP,
+        project
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    );
     prepare_registered_worktree_project(state, &project, Some(&context.source_project_id)).await?;
     Ok(project)
 }
@@ -907,7 +998,7 @@ async fn start_moved_session(
     let project = worktree_project.clone();
     let draft = draft.clone();
     let text = request.text.clone();
-    let created = tokio::task::spawn_blocking(move || {
+    let (project_id, session_id, model_queued) = tokio::task::spawn_blocking(move || {
         create_and_start_moved_session(&blocking_state, &project, &draft, &text)
     })
     .await
@@ -915,7 +1006,45 @@ async fn start_moved_session(
         code: "internalError",
         message: format!("Worktree session task failed: {error}"),
     })??;
-    let (project_id, session_id) = created.clone();
+    if model_queued {
+        // The first message and its images must follow the startup model through the same queue.
+        let params = Map::from_iter([
+            ("projectId".into(), json!(project_id)),
+            ("sessionId".into(), json!(session_id)),
+            ("text".into(), json!(request.text)),
+            ("imagePaths".into(), json!(request.image_paths)),
+            ("startupSend".into(), json!(true)),
+        ]);
+        if from_user {
+            crate::session_chat_send::sender_mark::note_user_send(
+                &state.paths,
+                &project_id,
+                &session_id,
+                &request.text,
+            );
+        }
+        match crate::session_chat_queue::handle_session_chat_queue_endpoint(
+            &state.paths,
+            state.metadata.server_id.as_str(),
+            "/api/queueSessionChatPrompt",
+            &params,
+        ) {
+            Ok(_) => crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                state,
+                &project_id,
+                &session_id,
+            ),
+            Err(error) => log_worktree_session_failure(
+                state,
+                "draftWorktreeFirstMessageFailed",
+                &project_id,
+                &session_id,
+                &error.message,
+            ),
+        }
+        return Ok((project_id, session_id));
+    }
+    let created = (project_id.clone(), session_id.clone());
     let (state, text, images) = (
         state.clone(),
         request.text.clone(),
@@ -973,7 +1102,7 @@ fn create_and_start_moved_session(
     worktree_project: &Value,
     draft: &Value,
     text: &str,
-) -> std::result::Result<(String, String), ProjectWorktreeOperationError> {
+) -> std::result::Result<(String, String, bool), ProjectWorktreeOperationError> {
     let db = open_repository(state)?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let project_id = value_text(worktree_project, "projectId")?;
@@ -999,9 +1128,10 @@ fn create_and_start_moved_session(
             Ok((
                 value_text(&session, "projectId")?,
                 value_text(&session, "sessionId")?,
+                session,
             ))
         });
-    let (project_id, session_id) = match identity {
+    let (project_id, session_id, session) = match identity {
         Ok(identity) => identity,
         Err(error) => {
             remove_created_worktree_session_row(&repository, &created);
@@ -1034,8 +1164,10 @@ fn create_and_start_moved_session(
         let _ = repository.remove_session(&lifecycle);
         return Err(worktree_session_zmx_error(error).into());
     }
+    let model_queued =
+        crate::session_chat_opencode::queue_start_model(&db, worktree_project, &session);
     let _ = schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id);
-    Ok((project_id, session_id))
+    Ok((project_id, session_id, model_queued))
 }
 
 /// Takes back what a failed move made: the project it registered, then the checkout and the

@@ -120,7 +120,7 @@ The NixOS logo is the NixOS project's, from <https://brand.nixos.org/logos/nixos
 
 ## JetBrains Mono
 
-The JetBrains Mono Regular 2.304 font the browser build bundles (`apps/gpui-web/fonts/JetBrainsMono-Regular.ttf`), and the 13 character bitmaps the desktop app draws theme artwork with in the ASCII style (`ASCII_GLYPHS` in `apps/desktop/src/app/helpers/window_art.rs`, rendered from that font and scaled down). <https://github.com/JetBrains/JetBrainsMono>, SIL Open Font License 1.1:
+The JetBrains Mono Regular 2.304 font the browser build bundles (`apps/gpui-web/fonts/JetBrainsMono-Regular.ttf`), and the 13 character bitmaps the desktop app draws theme artwork with in the ASCII style (`ASCII_GLYPHS` in `apps/desktop/src/app/helpers/window_art.rs`, rendered from that font and scaled down), and the digits of JetBrains Mono Bold (as patched by Nerd Fonts) the tray icon draws its badge with (`apps/tray-helper/assets/JetBrainsMonoNerdFont-Bold-Digits.ttf`, a subset holding only 0 to 9). <https://github.com/JetBrains/JetBrainsMono>, SIL Open Font License 1.1:
 
 ```
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
@@ -255,6 +255,13 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## voxl and x264 (the remote screen helper only)
+
+`ghostex-screen` (apps/screen-helper), the separate program that streams a computer's screen for Remote screen, is built on voxl and links x264. It is started by gxserver as its own process and is not part of gxserver or the app. It is not in any release yet.
+
+- voxl, <https://github.com/tembo/voxl>, MIT, Copyright (c) 2026 Tembo. The helper builds a modified copy of voxl-server 0.4.0 (apps/screen-helper/vendor/voxl-server-0.4.0, its changes in GHOSTEX-CHANGES.md there), with voxl's LICENSE beside it.
+- x264, <https://www.videolan.org/developers/x264.html>, GPL-2.0-or-later. Because the helper links x264, the helper binary as a whole is distributed under the GPL (version 2 or later); its complete source is apps/screen-helper in this repository plus voxl and x264 at the versions its Cargo.lock and build record. The full GPL text ships beside the helper when it ships.
 
 ## Ghostex terminal palettes
 

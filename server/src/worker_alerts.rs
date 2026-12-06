@@ -30,6 +30,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
+use serde_json::Value;
 
 /// The setting's key in the shared settings file.
 pub(crate) const WORKER_NOTIFICATIONS_SETTING: &str = "workerNotifications";
@@ -134,6 +135,108 @@ pub(crate) fn worker_coordinator(
 /// Whether the session is an open thread under a coordinator.
 pub(crate) fn is_worker(db: &Connection, project_id: &str, session_id: &str) -> bool {
     worker_coordinator(db, project_id, session_id).is_some()
+}
+
+/// Whether `session` is a coordinator's thread for finished-turn suppression: linked in
+/// `coordinator_threads` (open or resolved, until unlinked), started by a coordinator on another
+/// computer (`remoteCoordinatorThreadOf`), or started as a thread (`coordinatorThread`) when not a
+/// standalone coordinator itself.
+///
+/// CDXC:Notifications 2026-12-06 DECISION:
+/// User: "Please don't show any done notifications from worker threads" (W262; a thread started by
+/// a coordinator on another computer still showed a Finished row in Notifications because that
+/// computer keeps no `coordinator_threads` row, only `remoteCoordinatorThreadOf`/`coordinatorThread`,
+/// and a resolved local thread stopped matching `worker_coordinator`). Recognizing local open,
+/// local resolved, and remote threads here keeps every worker thread's finished turns out of
+/// Notifications, pushes, sounds, and Live Activity while leaving needs-input waits, approvals,
+/// errors, coordinators, and plain sessions unchanged.
+/// SEE-ALSO: server/src/coordinators/quiet_turn_end.rs (`quiet_thread_turn_end`),
+/// server/src/notification_feed/producer.rs (`record_attention_row`),
+/// server/src/presentation/attention_alerts.rs (`recorded_alert_role`, `insert_attention_alerts`),
+/// server/src/live_activity/content.rs (`candidate_for`),
+/// packages/gx-core/src/alert_rule.rs (`presentation_role`).
+pub(crate) fn is_worker_session(db: &Connection, session: &Value) -> bool {
+    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    let project_id = text("projectId");
+    let session_id = text("sessionId");
+    if crate::coordinators::read_thread(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return true;
+    }
+    if crate::coordinators::remote_coordinator_of_session(session).is_some() {
+        return true;
+    }
+    if crate::coordinators::started_as_thread(session) {
+        return crate::coordinators::read_coordinator(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .is_none();
+    }
+    false
+}
+
+/// Marks a Ghostex Help session started by `ghostex help ask` (another agent asking for help), so
+/// its finished turns stay quiet like other Ghostex background sessions.
+pub(crate) const HELP_ASK_SESSION_KEY: &str = "ghostexHelpAsk";
+
+fn is_help_ask_session(session: &Value) -> bool {
+    session
+        .pointer(&format!("/runtimeSettings/{HELP_ASK_SESSION_KEY}"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// Whether `session` is Ghostex's own background session whose finished turns never notify on any
+/// computer (no dot, Notifications row, sound, system banner, phone push or Live Activity finished
+/// row), regardless of `Alert me for` or `Workers`:
+/// - Autopilot's supervisor (`autopilot-supervisor.json`, the Autopilot system project, or its
+///   launch mark),
+/// - An agent-started `ghostex help ask` helper (`runtimeSettings.ghostexHelpAsk`).
+///
+/// Waits that need the user (asks/Needs input, approvals, stuck, blocked) are not finished turns
+/// and still notify.
+///
+/// CDXC:Notifications 2026-12-06 DECISION:
+/// User (W282, showing a phone Notifications list full of Autopilot supervisor "Finished" rows):
+/// "How can I get rid of the unnecessary notifications here please...". Ghostex's own background
+/// sessions (the Autopilot supervisor and agent-started `ghostex help ask` helpers) are not the
+/// user's chats: their finished turns never notify anywhere. What the supervisor decides already
+/// reaches the user through the asks it answers or leaves, and if it ever needs the user, that
+/// stays an ask/Needs input which still notifies.
+/// SEE-ALSO: packages/gx-core/src/alert_rule.rs (`AlertRole::Background`, `should_alert`),
+/// server/src/coordinators/quiet_turn_end.rs (`quiet_background_turn_end`),
+/// server/src/notification_feed/producer.rs (`record_attention_row`),
+/// server/src/presentation/attention_alerts.rs (`recorded_alert_role`, `insert_attention_alerts`),
+/// server/src/push/events.rs (`announce_feed_row`),
+/// server/src/live_activity/content.rs (`candidate_for`).
+pub(crate) fn is_background_session_for_paths(
+    paths: &crate::paths::GxserverPaths,
+    repository: &crate::domain::DomainRepository<'_>,
+    session: &Value,
+) -> bool {
+    is_help_ask_session(session)
+        || crate::autopilot::is_supervisor_session_for_paths(paths, repository, session)
+}
+
+/// [`is_background_session_for_paths`] resolved against this gxserver's own paths.
+pub(crate) fn is_background_session(
+    repository: &crate::domain::DomainRepository<'_>,
+    session: &Value,
+) -> bool {
+    is_help_ask_session(session) || crate::autopilot::is_supervisor_session(repository, session)
+}
+
+/// [`is_background_session`] when the caller already knows whether the session's project is the
+/// Autopilot system project (for presentation snapshots and deltas without extra DB reads).
+pub(crate) fn is_background_session_in_project(
+    in_supervisor_project: bool,
+    session: &Value,
+) -> bool {
+    is_help_ask_session(session)
+        || crate::autopilot::is_supervisor_session_in_project(in_supervisor_project, session)
 }
 
 /// Whether a worker's event that is the coordinator's to handle (Q3242, Q3244, Q3245) gets a

@@ -85,7 +85,7 @@ fn settings_modal_http_get(url: &str) -> Result<Vec<u8>, String> {
         .http_status_as_error(false)
         .tls_config(tls_config)
         .build();
-    let mut response = ureq::Agent::new_with_config(config)
+    let mut response = ghostex_gx_client::loopback_safe_agent(config)
         .get(&url)
         .call()
         .map_err(|error| error.to_string())?;
@@ -176,6 +176,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.clear_theme_editor_queued_after_add_project();
+        // The Theme Editor takes the Settings window's place (Q4386), even with Settings in a slot
+        // of its own now.
+        self.remove_settings_window(cx);
         let kind = GpuiAppModalKind::ThemeEditor;
         crate::app::window::settings_modal::tabs::theme::role_defaults::set_role_default_resolver(
             crate::app::helpers::theme_role_defaults::theme_role_default_rgba,
@@ -269,6 +272,13 @@ impl GhostexGpuiApp {
             } => {
                 self.dispatch_gpui_workspace_action_toast(&level, &title, &description, cx);
             }
+            SettingsModalCommand::PreviewAppearance(light) => {
+                // Auto draws in the previewed mode until it ends; the settings refresh redraws
+                // everything that follows the computer's mode (chrome_colors.rs).
+                set_appearance_preview(light);
+                self.refresh_sidebar_runtime_settings_if_changed(cx);
+                cx.notify();
+            }
             SettingsModalCommand::PickSystemColor { key, initial } => {
                 self.open_settings_system_color_panel(kind, key, &initial, cx);
             }
@@ -296,13 +306,24 @@ impl GhostexGpuiApp {
                 .detach();
             }
             SettingsModalCommand::ApproveRequest { id, reply } => {
-                // The system prompt, then the signed approval; never on the main thread.
+                // The system prompt, then the signed approval; never on the main thread. A server
+                // link's link back goes with the same click where this app owns the computer that
+                // asked (CDXC:ServerLinks 2026-12-05 in owner_security/server_link_back.rs).
+                let candidates: Vec<crate::app::owner_security::Transport> = self
+                    .remote_gxserver_connections
+                    .values()
+                    .map(|connection| {
+                        crate::app::owner_security::Transport::Remote(connection.request_target())
+                    })
+                    .collect();
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |_, cx| {
                     let result = background
                         .spawn(async move {
-                            crate::app::owner_security::approve_local_request_id(&id)
-                                .map(|()| serde_json::json!({ "approved": true }))
+                            crate::app::owner_security::approve_local_request_id_and_link_back(
+                                &id, candidates,
+                            )
+                            .map(|()| serde_json::json!({ "approved": true }))
                         })
                         .await;
                     cx.update(|cx| reply(result, cx));
@@ -469,8 +490,7 @@ impl GhostexGpuiApp {
     }
 
     fn native_settings_modal_kind(&self) -> Option<GpuiAppModalKind> {
-        self.native_app_modal_kind()
-            .filter(|kind| kind.is_settings_modal_entry())
+        self.settings_window_kind()
     }
 
     /// A fresh `sidebarState` hydrate (after a save anywhere) for the open native Settings modal
@@ -480,19 +500,19 @@ impl GhostexGpuiApp {
         message: serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.native_app_modal_kind() == Some(GpuiAppModalKind::ThemeEditor) {
-            return self
-                .update_native_app_modal(
-                    GpuiAppModalKind::ThemeEditor,
-                    cx,
-                    move |modal: &mut GpuiThemeEditorWindow, _window, cx| {
-                        modal.receive_sidebar_state(message, cx);
-                    },
-                )
-                .is_some();
-        }
+        let theme_editor = self.native_app_modal_kind() == Some(GpuiAppModalKind::ThemeEditor) && {
+            let message = message.clone();
+            self.update_native_app_modal(
+                GpuiAppModalKind::ThemeEditor,
+                cx,
+                move |modal: &mut GpuiThemeEditorWindow, _window, cx| {
+                    modal.receive_sidebar_state(message, cx);
+                },
+            )
+            .is_some()
+        };
         let Some(kind) = self.native_settings_modal_kind() else {
-            return false;
+            return theme_editor;
         };
         self.update_native_app_modal(
             kind,
@@ -502,6 +522,7 @@ impl GhostexGpuiApp {
             },
         )
         .is_some()
+            || theme_editor
     }
 
     /// CDXC:Settings 2026-11-05 WHY:
@@ -518,7 +539,6 @@ impl GhostexGpuiApp {
                 },
             );
             self.refresh_native_app_modal_frame_palette(GpuiAppModalKind::ThemeEditor, cx);
-            return;
         }
         let Some(kind) = self.native_settings_modal_kind() else {
             return;
@@ -553,6 +573,7 @@ impl GhostexGpuiApp {
                 )
                 .is_some();
         }
+        // Settings, open in its own slot whatever other dialog is up (`settings_window`).
         let Some(kind) = self.native_settings_modal_kind() else {
             return false;
         };

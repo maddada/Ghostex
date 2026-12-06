@@ -194,8 +194,24 @@ impl NativeChatView {
     ) {
         // React dropped a pending pill open on any key press (`onKeyDownCapture` on its composer).
         self.cancel_composer_reference_open();
+        // The question keys (Control+Option+Enter, the arrows) reach their app hotkeys, never the
+        // chat box's own Enter and arrow handling (question_steps.rs).
+        if is_question_step_keystroke(&event.keystroke) {
+            return;
+        }
         // The Work panel's Topic field owns Escape while it has focus: it cancels the rewrite.
         if self.work_topic_key_down(event, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        // Catch up's card takes ←, →, Enter, Z and Escape while it shows and the chat box is empty
+        // (inbox_catch_up.rs), so typing is never taken.
+        let draft_typed = self
+            .input
+            .as_ref()
+            .is_some_and(|input| !input.read(cx).value().is_empty());
+        if !draft_typed && self.inbox_catch_up_key_down(event, cx) {
             cx.stop_propagation();
             window.prevent_default();
             return;
@@ -399,7 +415,11 @@ impl NativeChatView {
             return;
         };
         let input_focused = input.read(cx).focus_handle(cx).is_focused(window);
-        if !input_focused || !this.composer_painted_focused() {
+        // A background Enter that `composer_background_key` forwards here after focusing the
+        // composer is the composer's own Enter: routing it back there would recurse (#1065).
+        if !super::edit_shortcuts::forwarding_background_enter()
+            && (!input_focused || !this.composer_painted_focused())
+        {
             // Another chat field (find bar, note, answer, secret card) owns its own typing.
             // Until `Textarea::paint` has actually painted `input` focused, its
             // PlatformInputHandler is not installed on the window yet, so every key arriving
@@ -635,6 +655,27 @@ impl NativeChatView {
             // Escape cancels Dictate's recording or transcription first (the recording is kept).
             cx.stop_propagation();
             window.prevent_default();
+        } else if (key.key == "tab" || key.key == "escape")
+            && !key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.control
+            && !key.modifiers.platform
+            && this.draft.trim().is_empty()
+            && this.snapshot["composerNextMessage"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+            && prompt_suggestions_on()
+        {
+            // The suggested next message (gx-chat-core composer/next_message.rs): Tab puts it in
+            // the box, Escape hides it.
+            let action = if key.key == "tab" {
+                "acceptNextMessage"
+            } else {
+                "dismissNextMessage"
+            };
+            this.invoke(json!({ "type": action }), cx);
+            cx.stop_propagation();
+            window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift {
             // Shift+Esc opens the Commands panel (openCommandsPanelSecondKey), never an interrupt.
             if this.maximized_window.is_some() {
@@ -709,9 +750,9 @@ impl NativeChatView {
         {
             return self.focus_inbox_from_hotkey(window, cx);
         }
-        let Some(current) = self.board.inbox_focus else {
+        if self.board.inbox_focus.is_none() {
             return false;
-        };
+        }
         let focused = self
             .board
             .inbox_focus_handle
@@ -749,34 +790,63 @@ impl NativeChatView {
             cx.notify();
             return false;
         }
+        for action_id in [
+            "inboxNextItem",
+            "inboxPreviousItem",
+            "inboxOpenItem",
+            "inboxSnooze",
+        ] {
+            if matches_configured_inbox_hotkey(action_id, &event.keystroke) {
+                return self.run_inbox_action(action_id, window, cx);
+            }
+        }
+        false
+    }
+
+    /// One Inbox key on the highlighted row (`inbox_key_down`, and Cmd+Shift+P's Inbox rows
+    /// through `run_inbox_hotkey_from_palette` in focused_chat_hotkeys.rs).
+    pub(crate) fn run_inbox_action(
+        &mut self,
+        action_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(current) = self.board.inbox_focus else {
+            return false;
+        };
+        let dock = &self.snapshot["workDock"];
+        let rows: Vec<serde_json::Value> = dock["rows"].as_array().cloned().unwrap_or_default();
+        let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
+        let visible_count = if self.expanded.contains("dock-rows:all") {
+            rows.len()
+        } else {
+            rows.len().min(limit)
+        };
+        if visible_count == 0 {
+            return false;
+        }
         let index = current.min(visible_count - 1);
-        if matches_configured_inbox_hotkey("inboxNextItem", &event.keystroke) {
+        if action_id == "inboxNextItem" {
             self.board.inbox_focus = Some((index + 1) % visible_count);
             cx.notify();
             return true;
         }
-        if matches_configured_inbox_hotkey("inboxPreviousItem", &event.keystroke) {
+        if action_id == "inboxPreviousItem" {
             self.board.inbox_focus = Some((index + visible_count - 1) % visible_count);
             cx.notify();
             return true;
         }
         let row = &rows[index];
-        if matches_configured_inbox_hotkey("inboxOpenItem", &event.keystroke) {
+        if action_id == "inboxOpenItem" {
             let key = row["key"].as_str().unwrap_or_default().to_string();
-            if row["kind"] == "pageBundle" {
-                let fold_key = format!("dock-bundle:{key}");
-                if !self.expanded.remove(&fold_key) {
-                    self.expanded.insert(fold_key);
-                }
-                cx.notify();
-            } else if row["open"].is_object() {
+            if row["open"].is_object() {
                 self.open_work_target(row["open"].clone(), window, cx);
             } else if row["settled"] != true && !key.is_empty() {
                 self.open_dock_ask_modal(&key, window, cx);
             }
             return true;
         }
-        if matches_configured_inbox_hotkey("inboxSnooze", &event.keystroke) {
+        if action_id == "inboxSnooze" {
             let snooze: Vec<serde_json::Value> = row["snooze"]
                 .as_array()
                 .into_iter()
@@ -798,6 +868,21 @@ impl NativeChatView {
         }
         false
     }
+}
+
+/// Whether `keystroke` is one of the question keys (Next, Back, Answer Above and Below, Pick,
+/// Note) as Settings > Hotkeys binds them.
+pub(super) fn is_question_step_keystroke(keystroke: &gpui::Keystroke) -> bool {
+    [
+        "nextWaitingQuestion",
+        "previousWaitingQuestion",
+        "questionAnswerUp",
+        "questionAnswerDown",
+        "questionPick",
+        "questionNote",
+    ]
+    .into_iter()
+    .any(|action_id| matches_configured_inbox_hotkey(action_id, keystroke))
 }
 
 /// Whether `keystroke` matches the user's configured chord for `action_id` in Settings > Hotkeys
@@ -883,6 +968,17 @@ pub(super) fn tab_queues() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("chatTabQueues")
+        .and_then(serde_json::Value::as_bool)
+        != Some(false)
+}
+
+/// Settings > Agents > Claude Code > Suggested prompts (`claudePromptSuggestions`); a missing key
+/// reads as its default, on. Off, the box shows no guess at once, before gxserver's next read of
+/// the chat drops it (CDXC:SessionChat 2026-12-03 in server/src/agents/claude_prompt_suggestions.rs).
+pub(super) fn prompt_suggestions_on() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("claudePromptSuggestions")
         .and_then(serde_json::Value::as_bool)
         != Some(false)
 }

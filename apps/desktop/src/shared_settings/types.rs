@@ -31,7 +31,7 @@ pub enum SharedChatFileOpenView {
 }
 
 /// Where a file opens from Quick Access, a chat link or a terminal link
-/// (`documentFileOpenTarget`, `otherFileOpenTarget`).
+/// (`browserFileOpenTarget`, `documentFileOpenTarget`, `otherFileOpenTarget`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SharedFileOpenTarget {
     /// The Files view.
@@ -42,6 +42,9 @@ pub enum SharedFileOpenTarget {
     Editor(String),
     /// The operating system's own app for the file.
     SystemApp,
+    /// A browser: Ghostex's Browser or the computer's default browser, where Settings > Browser >
+    /// Open links in says (`browserFileOpenTarget` only).
+    Browser,
 }
 
 impl SharedFileOpenTarget {
@@ -49,6 +52,7 @@ impl SharedFileOpenTarget {
         match value.map(str::trim) {
             Some("code") => Self::Code,
             Some("system-app") => Self::SystemApp,
+            Some("browser") => Self::Browser,
             Some(id)
                 if !id.is_empty()
                     && id != "files"
@@ -144,6 +148,9 @@ pub struct SharedGpuiTerminalEngineSettings {
     pub color_scheme: String,
     pub light_theme: String,
     pub terminal_background: SharedTerminalBackground,
+    /// The Light setup's Terminal background (CDXC:Theming 2026-12-03 in the settings catalog's
+    /// setups.rs); `terminal_background` is the Dark setup's.
+    pub terminal_background_light: SharedTerminalBackground,
     pub background_image_path: String,
     pub background_image_opacity: f32,
     pub background_image_fit: String,
@@ -168,9 +175,13 @@ impl SharedGpuiTerminalEngineSettings {
     /// terminal's appearance, or the theme's colour when that choice follows the theme. The pane
     /// body paints this same colour around the grid (`GPUI_TERMINAL_PADDING_BACKGROUND_RGB`).
     pub fn grid_background_rgb(&self, light: bool, theme_background: [u8; 3]) -> [u8; 3] {
-        self.terminal_background
-            .override_rgb(light)
-            .unwrap_or(theme_background)
+        if light {
+            self.terminal_background_light
+        } else {
+            self.terminal_background
+        }
+        .override_rgb(light)
+        .unwrap_or(theme_background)
     }
 }
 

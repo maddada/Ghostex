@@ -14,7 +14,7 @@ use super::{
     prepare::PAGE_CONTENT_SECURITY_POLICY,
     store::{is_page_id, read_page, read_record},
     theme::PAGE_STATE_MARKER,
-    version::is_current_layout,
+    version::is_modern_page,
 };
 
 pub(crate) const VISUAL_PAGE_ROUTE_PREFIX: &str = "/visual/";
@@ -22,6 +22,11 @@ pub(crate) const VISUAL_PAGE_ROUTE_PREFIX: &str = "/visual/";
 /// The query that asks for [`PAGE_SCRIPT`] in the page: `/visual/<id>?gx-page-script=1`.
 pub(crate) const PAGE_SCRIPT_QUERY: &str = "gx-page-script=1";
 
+/// The query a viewer that holds the reader's Dark / Light choice in its own ⋯ menu loads a page
+/// with: `/visual/<id>?gx-theme-menu=1` (the desktop's page window and Files view, the phone's page
+/// sheet). The page then draws no Dark / Light switch of its own (kit.rs `addThemeSwitch`); a
+/// viewer that does not ask (a browser, an older app or phone) keeps the switch on the page.
+pub(crate) const THEME_MENU_QUERY: &str = "gx-theme-menu=1";
 /// The query that opens a page read-only: `/visual/<id>?gx-readonly=1`. The Resources list of a
 /// coordinator opens the pages its threads posted this way (gx-chat-core `READ_ONLY_QUERY`).
 pub(crate) const READ_ONLY_QUERY: &str = "gx-readonly=1";
@@ -249,6 +254,29 @@ pub(super) fn with_page_state(
             "draftEditedAt": record.as_ref().and_then(|record| record.get("draftEditedAt")).cloned(),
         }),
     };
+    if let Some(record) = &record {
+        // Only reader-facing status crosses into the page. The on-disk jobs also contain
+        // internal send data and may include submissions by other visitors.
+        if let Some(jobs) = record["answerDeliveries"].as_object() {
+            let failures: serde_json::Map<String, serde_json::Value> = jobs
+                .iter()
+                .filter_map(|(key, job)| {
+                    job["failure"]
+                        .as_str()
+                        .map(|reason| (key.clone(), serde_json::json!(reason)))
+                })
+                .collect();
+            if !failures.is_empty() {
+                state["deliveryFailures"] = serde_json::Value::Object(failures);
+            }
+            if jobs
+                .get(super::delivery::OWNER)
+                .is_some_and(|job| job["failure"].is_null())
+            {
+                state["deliveryPending"] = serde_json::Value::Bool(true);
+            }
+        }
+    }
     // A page that asks nothing and waits to be marked seen ends with the kit's Mark as read
     // footer (publish.rs), answered or not.
     if record
@@ -271,7 +299,7 @@ pub(super) fn with_page_state(
     }
     // A page written without the v2 marker shows the page API's old-layout notice until the
     // reader closes it (version.rs, notice.rs).
-    if !is_current_layout(&html) {
+    if !is_modern_page(&html) {
         state["oldLayout"] = serde_json::Value::Bool(true);
         state["noticeDismissed"] = serde_json::Value::Bool(
             record
@@ -320,10 +348,11 @@ mod tests {
         // The page API's submit (every page `ghostex show` publishes carries it) checks the flag
         // before it posts anything.
         let api = super::super::theme::PAGE_API;
-        let check = api
+        let submit = &api[api.find("submit:").expect("PAGE_API defines submit")..];
+        let check = submit
             .find("if(window.__gxReadOnly){reject(")
             .expect("submit checks the flag");
-        let post = api
+        let post = submit
             .find("fetch(base+\"/answers\"")
             .expect("submit posts the answers");
         assert!(

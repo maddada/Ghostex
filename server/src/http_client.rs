@@ -1,6 +1,5 @@
 use std::{
     io::{Read, Write},
-    net::TcpStream,
     time::Duration,
 };
 
@@ -132,6 +131,16 @@ fn fetch_local_json(
     fetch_local_json_with_body(path, method, token, timeout_ms, &body)
 }
 
+/// The status and JSON body of whatever answers health on the selected port; `None` when nothing
+/// does in time or the answer is not JSON.
+#[cfg(target_os = "linux")]
+pub(crate) fn fetch_local_health_answer(
+    token: Option<&str>,
+    timeout_ms: u64,
+) -> Result<Option<(u16, Value)>> {
+    fetch_local_response("/api/health/server", "GET", token, timeout_ms, "")
+}
+
 /// What a gxserver that holds the port but is still starting answers on health
 /// (`{state:"starting", step, startingForMs}`, HTTP 503; see server/src/server/startup_gate.rs), or `None`
 /// when nothing answers or the answer is anything else.
@@ -228,7 +237,8 @@ fn fetch_local_response(
             socket_address.port(),
         )?;
     }
-    let Ok(mut stream) = TcpStream::connect_timeout(&socket_address, timeout) else {
+    let Ok(mut stream) = ghostex_paths::loopback_connect::connect_timeout(&socket_address, timeout)
+    else {
         return Ok(None);
     };
     stream.set_read_timeout(Some(timeout))?;

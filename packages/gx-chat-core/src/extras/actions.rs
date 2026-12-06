@@ -100,6 +100,19 @@ pub fn handle_with_ids(
             crate::extras::coordinator_board::insert_reference(&action.params)
         }
         ActionKind::ToggleAutopilot => crate::extras::autopilot::toggle(state, next_request_id()),
+        // A relayed card's "Leave it" names its thread (`autopilot_card::relayed_line`).
+        ActionKind::LeaveAutopilotCard if !text(action, "sessionId").is_empty() => {
+            crate::extras::autopilot_card::leave_relayed(
+                state,
+                text(action, "projectId"),
+                text(action, "sessionId"),
+                text(action, "key"),
+                next_request_id(),
+            )
+        }
+        ActionKind::LeaveAutopilotCard => {
+            crate::extras::autopilot_card::leave(state, next_request_id())
+        }
         ActionKind::DismissCoordinatorQuality => crate::extras::coordinator_quality::dismiss(state),
         ActionKind::SetCollabGuest => crate::extras::collab::set_guest(state, action),
         ActionKind::ResolveCollabMessage => {
@@ -177,6 +190,19 @@ pub fn handle_with_ids(
                 })),
             }]
         }
+        // The Inbox's Being built list: open it, close it, Drop or Restart a page (being_built.rs).
+        ActionKind::BeingBuilt => {
+            crate::extras::being_built::handle(state, &action.params, &mut next_request_id)
+        }
+        // The Inbox's Statuses section: fold it, unfold it, show all or the first few.
+        ActionKind::InboxStatuses => {
+            crate::extras::inbox_statuses::handle(state, &action.params);
+            Vec::new()
+        }
+        // Catch up: one status at a time, then each ask (inbox_catch_up.rs).
+        ActionKind::InboxCatchUp => {
+            crate::extras::inbox_catch_up::handle(state, context, &action.params)
+        }
         ActionKind::RunNeedsYouCommand => {
             crate::extras::needs_you_command::handle_run(state, action, next_request_id())
         }
@@ -238,7 +264,9 @@ pub fn handle_with_ids(
             };
             let page_ids = list("pageIds");
             let todo_tags = list("todoTags");
-            if page_ids.is_empty() && todo_tags.is_empty() {
+            // To-do style statuses (`S3`, extras/inbox_statuses.rs); an older renderer sends none.
+            let status_ids = list("statusIds");
+            if page_ids.is_empty() && todo_tags.is_empty() && status_ids.is_empty() {
                 return Vec::new();
             }
             let refs: Vec<&str> = page_ids.iter().map(String::as_str).collect();
@@ -257,14 +285,27 @@ pub fn handle_with_ids(
                     cleared_tags.push(tag.clone());
                 }
             }
-            if pages.is_empty() && cleared_tags.is_empty() {
+            let mut seen_statuses = Vec::new();
+            for id in &status_ids {
+                if let Some(effect) = crate::extras::inbox_statuses::mark_note_seen(
+                    state,
+                    id,
+                    true,
+                    next_request_id(),
+                ) {
+                    effects.push(effect);
+                    seen_statuses.push(id.clone());
+                }
+            }
+            if pages.is_empty() && cleared_tags.is_empty() && seen_statuses.is_empty() {
                 return effects;
             }
-            let label = undo_label(pages.len(), cleared_tags.len());
+            let label = undo_label(pages.len() + seen_statuses.len(), cleared_tags.len());
             state.extras.panels.last_mark_all_read = Some(crate::state::MarkAllReadUndo {
                 id: next_request_id(),
                 pages,
                 todo_tags: cleared_tags,
+                status_ids: seen_statuses,
                 label,
                 expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
             });
@@ -294,6 +335,14 @@ pub fn handle_with_ids(
             let mut effects = Vec::new();
             for (id, name) in &undo.pages {
                 effects.extend(crate::questions::later::restore(state, id, Some(name)));
+            }
+            for id in &undo.status_ids {
+                effects.extend(crate::extras::inbox_statuses::mark_note_seen(
+                    state,
+                    id,
+                    false,
+                    next_request_id(),
+                ));
             }
             for tag in &undo.todo_tags {
                 let key = format!("needs-you:{tag}");
@@ -365,7 +414,7 @@ pub fn handle_with_ids(
         }
 
         ActionKind::AnswerRelayedApproval => {
-            crate::extras::relayed_approvals::answer(state, action, next_request_id())
+            crate::extras::relayed_approvals::answer(state, action, context, next_request_id())
                 .into_iter()
                 .collect()
         }
@@ -526,8 +575,9 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
 /// for the time that is left (work_cards.rs `undoToast`).
 pub(crate) const UNDO_TOAST_MS: i64 = 6_000;
 
-/// What the Undo toast says for a press that cleared `pages` pages and `todos` to-dos: "Marked 1
-/// page seen", "Marked 2 to-dos not needed", "Marked 2 pages seen and 1 to-do not needed".
+/// What the Undo toast says for a press that cleared `pages` statuses (pages that ask nothing and
+/// to-do style statuses) and `todos` to-dos: "Marked 1 status seen", "Marked 2 to-dos not needed",
+/// "Marked 2 statuses seen and 1 to-do not needed".
 fn undo_label(pages: usize, todos: usize) -> String {
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
@@ -536,7 +586,7 @@ fn undo_label(pages: usize, todos: usize) -> String {
             format!("{n} {many}")
         }
     };
-    let pages = (pages > 0).then(|| format!("{} seen", count(pages, "page", "pages")));
+    let pages = (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses")));
     let todos = (todos > 0).then(|| format!("{} not needed", count(todos, "to-do", "to-dos")));
     match (pages, todos) {
         (Some(pages), Some(todos)) => format!("Marked {pages} and {todos}"),

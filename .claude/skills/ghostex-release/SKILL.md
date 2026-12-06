@@ -44,13 +44,15 @@ marked **(unverified)** were inferred and not confirmed from that evidence.
 
 ### Who runs it, and where
 
-Releases are started by the **Main Coordinator on the Mac**
-(`/Users/madda/dev/_active/Ghostex`). Two other computers work on the same
-repository and push to the same `main`, each with its own coordinator:
+Since 2026-12-05 Ghostex has **one PM** (user decision Q551): **Arch PM** on
+m7-arch (Linux, `/home/madda/dev/ghostex`) runs releases and starts threads on
+the other computers itself (`ghostex coordinator start-thread --computer
+<id>`, e.g. the Mac's smoke test in step 3a). The Mac and Windows computers no
+longer run their own coordinators. Three computers push to the same `main`:
 
-- **m7-arch** (Linux, `/home/madda/dev/ghostex`): **Arch Chungus**.
-- **M7-DESKTOP** (Windows, `C:\dev\Ghostex`): **Win Chungus**. It is often
-  off for days.
+- **m7-arch** (Linux, `/home/madda/dev/ghostex`): where Arch PM runs.
+- **The MacBook** (macOS, `/Users/madda/dev/_active/Ghostex`).
+- **M7-DESKTOP** (Windows, `C:\dev\Ghostex`). It is often off for days.
 
 Their uncommitted or unpushed work must be in the release (user, 2026-11-15:
 "I don't want you to push a release and miss including things from the other
@@ -172,19 +174,19 @@ tree:
    computer (found by its origin, whatever the folder is called): uncommitted
    files, commits not on origin, stashes, and each submodule and worktree, and
    lists a computer that is offline as `not checked, offline, last seen ...`.
-   - For every other computer with work in its row, ask its coordinator to
-     commit and push it: `ghostex agents send --main-coordinator --project-id
-     <its project id> --computer <name> "..."` (Arch Chungus on m7-arch, Win
-     Chungus on M7-DESKTOP; `ghostex projects --computer <name>` lists the
-     ids). Name the files and commits the table shows. Wait for the report,
-     run `ghostex project status` again, and go on only when that row is clean
-     (stashes may stay if their coordinator says they are not release work).
+   - For every other computer with work in its row, start a thread there to
+     find whose work it is and commit and push it:
+     `ghostex coordinator start-thread --computer <id> --project-id <its
+     project id> ...` (`ghostex projects --computer <id>` lists the ids). Name
+     the files and commits the table shows. Wait for the report, run
+     `ghostex project status` again, and go on only when that row is clean
+     (stashes may stay if they are not release work).
    - An **offline** computer doesn't hold the release (user decision Q3297,
      2026-11-15): release without it, and say so in the report (step 10) with
      the last-seen time the table printed. Its work goes in the next release.
    - A row that says `needs a newer Ghostex on <computer>` can't be read until
-     that computer (or, for "this computer", the Mac) runs a Ghostex released
-     after 11.7.1. Ask its coordinator to run `git status` and
+     that computer runs a Ghostex released after 11.7.1. Start a thread
+     there to run `git status` and
      `git log --branches --not --remotes` in its checkout and report, and say
      in the report that the computer was checked by hand.
 3. Commit and push every sub-repo with pending work (`apps/mobile/app`,

@@ -42,6 +42,14 @@ pub(crate) fn run_startup_hooks() {
         .run();
     crate::windows_cli_link::link_installed_cli();
     adopt_release_app_user_model_id();
+    // An update, Setup or Go back that swapped this folder is over once its app starts: the tray
+    // icon may come back (CDXC:Tray 2026-12-06 in packages/paths/src/windows_tray_pause.rs).
+    if let Some(app_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+    {
+        ghostex_paths::windows_tray_pause::resume(&app_dir);
+    }
 }
 
 /// The id `VelopackApp::run` gives a release install (`velopack.<packId>`, packId Ghostex), which its Start Menu shortcut carries.
@@ -128,9 +136,29 @@ impl WindowsUpdater {
         Ok(update.info.TargetFullRelease.clone())
     }
 
+    /// Update.exe replaces the app folder once Ghostex quits, so the tray helper running from it
+    /// is stopped first and gxserver holds off starting it again until the updated app starts
+    /// (CDXC:Tray 2026-12-06 in packages/paths/src/windows_tray_pause.rs).
     pub(crate) fn apply_after_exit(&self, asset: &VelopackAsset) -> Result<(), Error> {
-        self.manager
-            .wait_exit_then_apply_updates(asset, false, true, Vec::<OsString>::new())
+        use ghostex_paths::windows_tray_pause;
+        let app_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+        if let Some(app_dir) = &app_dir {
+            if let Err(error) = windows_tray_pause::pause(app_dir) {
+                eprintln!("Ghostex could not pause the tray icon for the update: {error}");
+            }
+            windows_tray_pause::stop_helper(app_dir);
+        }
+        let applied =
+            self.manager
+                .wait_exit_then_apply_updates(asset, false, true, Vec::<OsString>::new());
+        if applied.is_err()
+            && let Some(app_dir) = &app_dir
+        {
+            windows_tray_pause::resume(app_dir);
+        }
+        applied
     }
 }
 

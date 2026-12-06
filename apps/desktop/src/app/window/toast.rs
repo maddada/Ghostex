@@ -205,10 +205,17 @@ pub(crate) struct GpuiChatUndoToast {
     /// The button's words when they say more than Undo (`chatUndoLabel`): "Keep inline" on a long
     /// paste the chat box saved as a file (native_chat/long_paste.rs).
     pub(crate) label: Option<String>,
+    /// An Undo that is not a chat's: the chat list's (native_sidebar/undo.rs). Run instead of the
+    /// chat's command; `chat` is then an invalid handle and `command` names the Undo.
+    pub(crate) run: Option<std::rc::Rc<dyn Fn(&mut gpui::App)>>,
 }
 
 impl GpuiChatUndoToast {
     pub(crate) fn run(&self, cx: &mut gpui::App) {
+        if let Some(run) = &self.run {
+            run(cx);
+            return;
+        }
         let command = self.command.clone();
         let _ = self.chat.update(cx, |chat, cx| chat.invoke(command, cx));
     }
@@ -255,6 +262,7 @@ pub(crate) fn gpui_chat_undo_toast_from_bridge_message(
         chat,
         command: command.clone(),
         label,
+        run: None,
     })));
     Some(toast)
 }
@@ -278,6 +286,9 @@ pub(crate) enum GpuiAppToastAction {
     /// Settings > Agents, where an agent that isn't installed is installed or another one picked
     /// (gx_store/create/agent.rs `show_agent_not_installed_notice`).
     OpenAgentSettings,
+    /// Set up Grok Build on the note that Cursor CLI is now Grok Build: Grok Build turned on and
+    /// Settings > Agents (app/cursor_retired_note.rs).
+    SetUpGrokBuild,
     /// The release page of the update a failed AppImage update was installing (Linux).
     #[cfg_attr(not(all(target_os = "linux", not(ghostex_web))), allow(dead_code))]
     OpenUpdateDownloadPage,
@@ -326,6 +337,49 @@ pub(crate) enum GpuiAppToastAction {
         machine_id: String,
         request: Box<ghostex_gx_protocol::approval::ApprovalRequest>,
     },
+    /// "Allow screen control?": Decline, Allow once or Always allow on a device's request to see
+    /// this computer's screen (app/remote_screen_state.rs); the notice sets `decision`.
+    RemoteScreenApproval {
+        approval_id: String,
+        decision: RemoteScreenDecision,
+    },
+    /// "Trust <project>'s project file?": Not now or Trust this project, answered to the call
+    /// waiting on it (app/project_file_trust.rs).
+    ProjectFileTrust { ask_id: String },
+    /// Open in VS Code on "File too big for Files": the file a chat on another computer linked,
+    /// in the VS Code view (session_chat_context_menu/remote_files.rs).
+    OpenChatFileInCode {
+        remote_machine_id: String,
+        project_id: String,
+        session_id: String,
+        path: String,
+    },
+}
+
+/// The answer to a Remote screen ask, as `/api/remoteScreenApprove` spells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RemoteScreenDecision {
+    Decline,
+    Once,
+    Always,
+}
+
+impl RemoteScreenDecision {
+    pub(crate) fn wire(self) -> &'static str {
+        match self {
+            Self::Decline => "decline",
+            Self::Once => "once",
+            Self::Always => "always",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Decline => "Decline",
+            Self::Once => "Allow once",
+            Self::Always => "Always allow",
+        }
+    }
 }
 
 impl GpuiAppToastAction {
@@ -336,11 +390,15 @@ impl GpuiAppToastAction {
             Self::OpenViewSettings => "Open Settings",
             Self::OpenCanvas => "Open Canvas",
             Self::OpenAgentSettings => "Install or pick another agent",
+            Self::SetUpGrokBuild => "Set up Grok Build",
             Self::OpenUpdateDownloadPage => "Open download page",
             Self::ChatUndo(undo) => undo.label.as_deref().unwrap_or("Undo"),
             Self::UndoSyncedChange { .. } => "Undo",
             Self::ResetInterfaceScale => "Set to 100%",
             Self::RepairSpaceo => "Repair",
+            Self::ProjectFileTrust { .. } => "Trust this project",
+            Self::OpenChatFileInCode { .. } => "Open in VS Code",
+            Self::RemoteScreenApproval { decision, .. } => decision.label(),
             Self::SecurityApproval { deny: false, .. } => "Approve",
             Self::SecurityApproval { deny: true, .. } => "Deny",
             Self::NativeProjectPathAction { label, .. }
@@ -1001,7 +1059,7 @@ impl GpuiAppToastWindow {
                         });
                     }),
                 )
-                .child("Always")
+                .child(ghostex_i18n::tr("Always"))
         });
         if sr.external_url.is_some() {
             // CDXC:SwitchRequests 2026-11-26 DECISION: User (Q5026 = A, Q5027 = A, #762): the
@@ -1084,7 +1142,7 @@ impl GpuiAppToastWindow {
                                 .bg(knob_bg),
                         ),
                 )
-                .child("External browser")
+                .child(ghostex_i18n::tr("External browser"))
                 .when(show_external_hotkey, |button| {
                     button.when_some(external_hotkey.clone(), |button, hotkey| {
                         button.child(

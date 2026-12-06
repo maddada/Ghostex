@@ -4,7 +4,7 @@
 //!
 //! SEE-ALSO: server/src/server/autopilot_runtime.rs (when it is called), server/src/accounts/recovery.rs (the pass that switches on its own when the policy says so).
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map};
 
 use super::{cli, launch, model::*, recovery, store};
 use crate::{domain::DomainRepository, domain::DomainStateError, server::AppState};
@@ -74,7 +74,12 @@ pub(crate) fn switch_at_limit(
     params.insert("sessionId".into(), json!(session_id));
     params.insert("account".into(), json!(target));
     params.insert("force".into(), json!(true));
-    let result = cli::switch_session(state, &params)?;
+    let result = SWITCHING.with(|switching| {
+        switching.set(true);
+        let result = cli::switch_session(state, &params);
+        switching.set(false);
+        result
+    })?;
     if result["status"].as_str() == Some("failed") {
         return Err(DomainStateError::bad_request(
             result["error"]
@@ -84,18 +89,20 @@ pub(crate) fn switch_at_limit(
                 .to_string(),
         ));
     }
-    let account = &result["account"];
-    let number = match &account["number"] {
-        Value::String(number) => number.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    };
-    let name = match account["email"].as_str().filter(|email| !email.is_empty()) {
-        Some(email) if !number.is_empty() => format!("account {number} ({email})"),
-        Some(email) => email.to_string(),
-        None if !number.is_empty() => format!("account {number}"),
-        None => "another account".to_string(),
-    };
+    // "account ST": by its short name or email, never its slot number (CDXC:AgentProviders
+    // 2026-12-03 on `SavedAccount::display_name`).
+    let name = registry
+        .accounts
+        .iter()
+        .find(|account| account.id == target)
+        .map(launch::saved_account_label)
+        .or_else(|| {
+            result["account"]["email"]
+                .as_str()
+                .filter(|email| !email.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "another account".to_string());
     Ok(AutopilotSwitch::Moved(name))
 }
 
@@ -292,4 +299,17 @@ pub(crate) fn agent_has_room(
         return true;
     };
     provider_has_eligible_room_for_model(&registry, &snapshot, provider, model)
+}
+
+thread_local! {
+    static SWITCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread is in Autopilot's own switch, so the switch card names Autopilot
+/// (`accountSwitch.source: "autopilot"`, endpoint.rs).
+///
+/// CDXC:Autopilot 2026-12-05 DECISION:
+/// User (Q513 A, Q524 A): the usage-limit switch card names Autopilot while it switches and after ("Autopilot is switching to Work", then "Autopilot switched to Work"). Autopilot's switch was filed as one the user made, so its card also said "Send your next message" although Autopilot already sent one. An older chat core reads the new source as a switch made by hand, as before.
+pub(crate) fn switching() -> bool {
+    SWITCHING.with(std::cell::Cell::get)
 }

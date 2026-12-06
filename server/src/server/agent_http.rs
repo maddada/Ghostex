@@ -54,7 +54,7 @@ pub(crate) fn dispatch_agent_http_blocking(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
-    params: Map<String, Value>,
+    mut params: Map<String, Value>,
 ) -> RoutedResponse {
     let db = match open_gxserver_database(&state.paths) {
         Ok(db) => db,
@@ -69,20 +69,46 @@ pub(crate) fn dispatch_agent_http_blocking(
             );
         }
     };
+    // A coordinator or thread Stop hook can block a turn before it finishes (e.g., long reply with
+    // no Live page, coordinators/stop_guard.rs). Short-circuit before activity transition so the
+    // session stays working and raises no premature notification or thread report.
+    if endpoint_path == "/api/ingestAgentHookEvent" {
+        if let Some(reason) = crate::coordinators::hook_stop_block(state, &db, &params) {
+            return routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(
+                    request_id,
+                    json!({
+                        "changed": false,
+                        "enteredAttention": false,
+                        "reason": "stop-blocked-by-guard",
+                        crate::coordinators::STOP_BLOCK_RESULT_KEY: reason,
+                    }),
+                ),
+            );
+        }
+    }
+    // A coordinator's own question tool call becomes a Needs you ping, refused through the hook
+    // with where it went, before any card is stored (coordinators/question_ping.rs).
+    let question_ping = (endpoint_path == "/api/ingestAgentHookEvent")
+        .then(|| crate::coordinators::hook_question_ping(state, &db, &mut params))
+        .flatten();
     // A hook superseded by its agent's hook-free watcher is only compared (hookless_activity/drive.rs).
     if crate::hookless_activity::hook_superseded(state, &endpoint_path, &params) {
         crate::hookless_activity::observe_hook_event(state, &endpoint_path, &params, &Value::Null);
+        let mut result = json!({
+            "changed": false,
+            "enteredAttention": false,
+            "reason": "hook-superseded",
+        });
+        if let Some(ping) = question_ping {
+            result[crate::coordinators::QUESTION_PING_RESULT_KEY] = json!(ping);
+        }
         return routed_json(
             Some(endpoint_path),
             StatusCode::OK,
-            rpc_success(
-                request_id,
-                json!({
-                    "changed": false,
-                    "enteredAttention": false,
-                    "reason": "hook-superseded",
-                }),
-            ),
+            rpc_success(request_id, result),
         );
     }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -123,17 +149,32 @@ pub(crate) fn dispatch_agent_http_blocking(
             crate::session_chat_open_questions::observe_activity(state, &params, &result);
             if endpoint_path == "/api/ingestAgentHookEvent" {
                 crate::agent_prompt_search::observe_hook_turn_end(&state.paths, &params, &result);
+                // A coordinator's question card from any other route is answered with the ping.
+                crate::coordinators::observe_question_card(state, &result);
+                if let Some(ping) = question_ping.as_deref() {
+                    if let Some(object) = result.as_object_mut() {
+                        object.insert(
+                            crate::coordinators::QUESTION_PING_RESULT_KEY.to_string(),
+                            json!(ping),
+                        );
+                    }
+                }
             }
+            let flag = |key: &str| result.get(key).and_then(Value::as_bool) == Some(true);
+            // A turn that ended, or a card the hooks just stored: Autopilot looks at once instead
+            // of at its next sweep (CDXC:Autopilot 2026-12-05 in autopilot_answers.rs).
+            let card_stored = flag("sessionChatPromptChanged");
             if endpoint_path == "/api/ingestAgentHookEvent"
-                && result
-                    .get("sessionChatActivityChanged")
-                    .and_then(Value::as_bool)
-                    == Some(true)
+                && (flag("sessionChatActivityChanged") || card_stored)
             {
                 if let (Some(project_id), Some(session_id)) = (
                     params.get("projectId").and_then(Value::as_str),
                     params.get("sessionId").and_then(Value::as_str),
                 ) {
+                    if card_stored {
+                        crate::autopilot::card::card_stored(project_id, session_id);
+                        super::never_stop::card_stored(state, project_id, session_id);
+                    }
                     crate::autopilot::signal_turn_ended(project_id, session_id);
                 }
             }

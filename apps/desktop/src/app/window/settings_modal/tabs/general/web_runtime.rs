@@ -1,13 +1,14 @@
-//! The Chromium runtime (CEF) row of the Browser page (its Web runtime section): status, Install /
-//! Reinstall / Uninstall, and the undo while a change waits for the next launch.
+//! The Chromium runtime (CEF) row of the Browser page (its Web runtime section): status, Reinstall,
+//! and the undo while a change waits for the next launch. The runtime is required and installs on
+//! its own, so the row has no Install or Uninstall (CDXC:CefRuntime 2026-12-03 in
+//! app/helpers/web_runtime.rs).
 //!
 //! CDXC:CefRuntime 2026-10-29 DECISION:
 //! User: "A small row in Settings > Integrations". The web runtime left the Extensions store, so
 //! its management lives here as one compact row beside the Tools, in the Embedded browser section (tool_sections.rs); it installs from the first view
 //! that needs it too (CDXC:CefRuntime 2026-09-28 in app/helpers/web_runtime.rs). The status comes
-//! from plugins_modal.rs (`pluginSettingsStatus`); the actions are its `reinstallPlugin`,
-//! `uninstallPlugin` and `cancelPluginChange` handlers (delayed_send/app_modal_sidebar_command/
-//! settings_tools.rs).
+//! from plugins_modal.rs (`pluginSettingsStatus`); the actions are its `reinstallPlugin` and
+//! `cancelPluginChange` handlers (delayed_send/app_modal_sidebar_command/settings_tools.rs).
 //! CDXC:Settings 2026-11-26: the row moved from Integrations > Embedded browser to Settings >
 //! Browser (CDXC:Settings 2026-11-26 at `SettingsTabId::RAIL_ORDER` in model.rs); Integrations keeps
 //! a line pointing here.
@@ -28,10 +29,9 @@ use serde_json::{Value, json};
 
 const ICON_DEVICE_DESKTOP: &str = "modals/settings/device-desktop.svg";
 const ICON_REFRESH: &str = "modals/settings/refresh.svg";
-const ICON_TRASH: &str = "modals/settings/trash.svg";
 
 pub(crate) const TITLE: &str = "Chromium runtime (CEF)";
-pub(crate) const DESCRIPTION: &str = "The optional web runtime for the Browser, the VS Code view, website and extension views, and HTML files in Files. It also installs from the first view that needs it.";
+pub(crate) const DESCRIPTION: &str = "The web runtime behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own.";
 
 /// The row's detail line: the status label, the version, a change waiting for the next launch, and
 /// the last error.
@@ -100,7 +100,7 @@ impl GeneralTab {
                 TITLE,
                 Some(
                     div()
-                        .child("Checking what is installed…")
+                        .child(ghostex_i18n::tr("Checking what is installed…"))
                         .into_any_element(),
                 ),
                 None,
@@ -149,26 +149,7 @@ impl GeneralTab {
                 },
                 cx,
             ));
-        } else if status == Some("notInstalled") {
-            controls.push(settings_sized_button(
-                p,
-                "browser-web-runtime-install",
-                "Install",
-                Some("modals/settings/download.svg"),
-                None,
-                SizedButtonVariant::Outline,
-                SizedButtonSize::Xs,
-                busy || !available,
-                Some(unavailable),
-                |page: &mut Self, _window, cx| {
-                    page.post_web_runtime_message(
-                        json!({ "pluginId": "cef", "type": "reinstallPlugin" }),
-                        cx,
-                    )
-                },
-                cx,
-            ));
-        } else {
+        } else if status != Some("notInstalled") {
             controls.push(settings_square_button(
                 p,
                 "browser-web-runtime-reinstall",
@@ -187,26 +168,6 @@ impl GeneralTab {
                 },
                 cx,
             ));
-            if runtime["canUninstall"].as_bool() == Some(true) {
-                controls.push(settings_square_button(
-                    p,
-                    "browser-web-runtime-uninstall",
-                    ICON_TRASH,
-                    None,
-                    SizedButtonVariant::Ghost,
-                    32.0,
-                    Some(format!("Uninstall {TITLE}").into()),
-                    busy,
-                    Some(format!("{TITLE} is being installed.").into()),
-                    |page: &mut Self, _window, cx| {
-                        page.post_web_runtime_message(
-                            json!({ "pluginId": "cef", "type": "uninstallPlugin" }),
-                            cx,
-                        )
-                    },
-                    cx,
-                ));
-            }
         }
         let list_status = match status {
             Some("installed") => ListItemStatus::Success,

@@ -1060,6 +1060,13 @@ fn handle(
             // Settings > Security: the approving device checks Touch ID, Windows Hello, its
             // password or the phone's Face ID first (`approvalsRequirePresence`, off by default).
             "requirePresence": approvals_require_presence(state),
+            // Settings > Agents > Never stop for approvals, on and confirmed: the phone's page for
+            // this computer shows the switch only when it is here, since an older gxserver neither
+            // takes the phone's turn-on nor answers the cards (packages/settings-catalog/src/never_stop.rs).
+            "nativeNeverStopApprovals": crate::session_lifecycle::read_sidebar_settings(&state.paths)
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_some_and(ghostex_settings_catalog::never_stop::never_stop_on),
             "caller": caller,
             // Whether this caller may make pairing codes and approve new devices here (the token
             // file only until this computer has an owner device): `ghostex computer-code` asks
@@ -1271,7 +1278,7 @@ fn note_terminal_handover(
 }
 
 /// The Settings > Security switch, read from this computer's settings file.
-fn approvals_require_presence(state: &AppState) -> bool {
+pub(crate) fn approvals_require_presence(state: &AppState) -> bool {
     crate::shared_settings_file::read_shared_settings(&state.paths)
         .and_then(|settings| settings.get(APPROVALS_REQUIRE_PRESENCE)?.as_bool())
         .unwrap_or(false)
@@ -1509,7 +1516,7 @@ fn log_read_when_changed(state: &AppState, caller: &Principal, id: &str, answer:
 }
 
 /// How a click that approved is named in the security log: what kind of device it came from.
-fn approved_on(caller: &Principal) -> String {
+pub(crate) fn approved_on(caller: &Principal) -> String {
     match caller {
         Principal::Owner { .. } => "Approved in the Ghostex app (its owner session)".to_string(),
         Principal::Device { .. } => "Approved on a paired phone".to_string(),

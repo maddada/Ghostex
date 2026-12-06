@@ -57,6 +57,8 @@ pub struct MenuItem {
     /// The second line of an agent launcher account row.
     pub detail: Option<String>,
     pub suffix: Option<String>,
+    /// A small chip after the label ("New" on Import Chats...).
+    pub tag: Option<String>,
     pub image_data_url: Option<String>,
     pub agent_icon: Option<String>,
     /// Set by the host when it opens a panel whose contents arrive later.
@@ -76,6 +78,8 @@ pub struct MenuItem {
     pub checked: bool,
     pub disabled: bool,
     pub danger: bool,
+    /// The row asks "Are you sure?" in its own place before it runs (crate::confirm_in_place).
+    pub confirm: bool,
     pub separator: bool,
     /// `presentation: 'page'`: the submenu replaces the panel rather than opening beside it.
     pub page: bool,
@@ -144,6 +148,13 @@ impl MenuItem {
         self
     }
 
+    /// The row takes a second press, at least 200 ms after the first, before it runs
+    /// (crate::confirm_in_place): a destructive row that acted at once or asked a plain yes/no.
+    pub(crate) fn with_confirm(mut self) -> Self {
+        self.confirm = true;
+        self
+    }
+
     pub(crate) fn with_disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -156,6 +167,11 @@ impl MenuItem {
 
     pub(crate) fn with_hotkey(mut self, action_id: &str) -> Self {
         self.hotkey = Some(action_id.to_string());
+        self
+    }
+
+    pub(crate) fn with_tag(mut self, tag: &str) -> Self {
+        self.tag = Some(tag.to_string());
         self
     }
 
@@ -198,6 +214,7 @@ impl MenuItem {
         text("color", &self.color);
         text("detail", &self.detail);
         text("suffix", &self.suffix);
+        text("tag", &self.tag);
         text("imageDataUrl", &self.image_data_url);
         text("agentIcon", &self.agent_icon);
         text("menuOwner", &self.menu_owner);
@@ -212,6 +229,7 @@ impl MenuItem {
         flag("keepOpen", self.keep_open);
         flag("heading", self.heading);
         flag("danger", self.danger);
+        flag("confirm", self.confirm);
         flag("separator", self.separator);
         flag("primary", self.primary);
         flag("badge", self.badge);

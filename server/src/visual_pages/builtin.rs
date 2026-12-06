@@ -6,8 +6,10 @@
 use super::{
     fit::{FIT_SCRIPT, FIT_STYLE},
     kit::{KIT_SCRIPT, KIT_STYLE},
+    media::MEDIA_SCRIPT,
     prepare::{read_prologue, PAGE_CONTENT_SECURITY_POLICY},
     theme::{PAGE_API, PAGE_BOOTSTRAP, PAGE_STATE_MARKER, THEME_STYLE},
+    version::{is_current_layout, uses_standard_layout, PAGE_VERSION_META_TAG},
 };
 
 /// Where the built-in block starts and ends in a page published since 2026-10-26.
@@ -36,6 +38,7 @@ fn block_with_policy(policy: &str) -> String {
             + KIT_SCRIPT.len()
             + FIT_STYLE.len()
             + FIT_SCRIPT.len()
+            + MEDIA_SCRIPT.len()
             + 4096,
     );
     block.push_str(BUILTIN_START);
@@ -44,6 +47,7 @@ fn block_with_policy(policy: &str) -> String {
     block.push_str("\">");
     block.push_str(THEME_STYLE);
     block.push_str(PAGE_BOOTSTRAP);
+    block.push_str(MEDIA_SCRIPT);
     block.push_str(PAGE_API);
     block.push_str(PAGE_STATE_MARKER);
     block.push_str(KIT_STYLE);
@@ -67,6 +71,12 @@ pub(super) fn with_current_block(html: String, policy: &str) -> String {
     let mut out = String::with_capacity(html.len() + 64 * 1024);
     out.push_str(&html[..range.start]);
     out.push_str(&block_with_policy(policy));
+    // A page laid out with the template's containers that forgot the v2 marker is served as a v2
+    // page (CDXC:SessionChat 2026-12-06 DECISION in version.rs): the theme's CSS and the kit read
+    // the marker from the document, so it goes in with the block.
+    if !is_current_layout(&html) && uses_standard_layout(&html) {
+        out.push_str(PAGE_VERSION_META_TAG);
+    }
     out.push_str(&html[range.end..]);
     out
 }
@@ -74,7 +84,8 @@ pub(super) fn with_current_block(html: String, policy: &str) -> String {
 /// A Ghostex App's version with an app's built-in block in place of the page block `prepare` wrote:
 /// the policy tag with `policy`, the theme, `app_api` (which must come before the bootstrap, since
 /// the bootstrap drops the `#gx-…` fragment the app API reads its launch token from), the bootstrap,
-/// the kit's look and the narrow-screen fit. No page API and no question kit: an app has no
+/// the media guard (media.rs: video and audio play only when the reader starts them), the kit's
+/// look and the narrow-screen fit. No page API and no question kit: an app has no
 /// questions or answers, it has `window.ghostex.app` (server/src/ghostex_apps/serve.rs).
 pub(crate) fn with_app_block(html: String, policy: &str, app_api: &str) -> String {
     let Some(range) = published_block(&html) else {
@@ -89,6 +100,7 @@ pub(crate) fn with_app_block(html: String, policy: &str, app_api: &str) -> Strin
     out.push_str(THEME_STYLE);
     out.push_str(app_api);
     out.push_str(PAGE_BOOTSTRAP);
+    out.push_str(MEDIA_SCRIPT);
     out.push_str(KIT_STYLE);
     out.push_str(FIT_STYLE);
     out.push_str(FIT_SCRIPT);

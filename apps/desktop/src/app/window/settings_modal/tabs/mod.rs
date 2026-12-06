@@ -8,9 +8,11 @@ pub(crate) mod autopilot;
 mod autopilot_log;
 pub(crate) mod beads;
 mod boosts;
+pub(crate) mod browser_profiles;
 pub(crate) mod cloud_boxes;
 pub(crate) mod collab;
 pub(crate) mod connectors;
+pub(crate) mod coordinators;
 pub(crate) mod debugging;
 pub(crate) mod extensions;
 pub(crate) mod general;
@@ -58,6 +60,9 @@ pub(crate) fn settings_tab_view(
         | SettingsTabId::PowerSleep => cx
             .new(|cx| general::GeneralTab::new(store.clone(), tab, window, cx))
             .into(),
+        SettingsTabId::BrowserProfiles => {
+            browser_profiles::browser_profiles_tab_view(store, window, cx)
+        }
         SettingsTabId::Updates => updates::updates_tab_view(store, cx),
         SettingsTabId::Remote => remote::remote_tab_view(store, window, cx),
         SettingsTabId::Sync => sync::sync_tab_view(store, cx),
@@ -79,6 +84,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::OsIntegration => os_integration::os_integration_tab_view(store, cx),
         SettingsTabId::Extensions => extensions::extensions_tab_view(store, window, cx),
         SettingsTabId::Accounts => accounts::accounts_tab_view(store, window, cx),
+        SettingsTabId::Coordinators => coordinators::coordinators_tab_view(store, window, cx),
         SettingsTabId::Autopilot => autopilot::autopilot_tab_view(store, cx),
         SettingsTabId::Boosts => boosts::boosts_tab_view(store, cx),
         SettingsTabId::Collab => collab::collab_tab_view(store, cx),
@@ -133,4 +139,5 @@ pub(crate) fn settings_tab_holds_unsaved_input(view: &AnyView, cx: &App) -> bool
         || holds::<remote::RemoteTab>(view, cx)
         || holds::<secrets::SecretsTab>(view, cx)
         || holds::<grok_bot::GrokBotTab>(view, cx)
+        || holds::<browser_profiles::BrowserProfilesTab>(view, cx)
 }

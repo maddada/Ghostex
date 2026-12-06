@@ -315,11 +315,21 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
             .find(|asker| asker.id == cover)
             .map(|asker| asker.message_id.clone())
             .unwrap_or_default();
+        // A page published and never pasted that asks nothing is a status even when its record
+        // lacks the `awaitsSeen` mark, as gxserver counts it (`unpasted_published_pages`).
+        //
+        // CDXC:Coordinators 2026-12-06 WHY:
+        // User, on the phone: "Even the status ones are showing me as ping." A page that asks
+        // nothing reached the Inbox without the mark (a thread's page forwarded from a computer on
+        // an older Ghostex, whose answer has no `awaitsSeen`, or a page published without it), so
+        // it waited among the pings as "1 question" while gxserver left it out of the pink dot and
+        // notified nothing. A cover's section keeps the mark alone: its index entry lists no tags.
+        let seen_only = entry.awaits_seen || (cover == "published" && entry.tags.is_empty());
         askers.push(Asker {
             id: entry.id.clone(),
             kind: AskerKind::Page,
             message_id,
-            tags: Vec::new(),
+            tags: entry.tags.clone(),
             answered: false,
             obsolete: false,
             withdrawn: Vec::new(),
@@ -327,7 +337,7 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
             skipped: Vec::new(),
             superseded: Vec::new(),
             inherited: false,
-            seen_only: entry.awaits_seen,
+            seen_only,
             source: entry.source.clone(),
             replaced: false,
             said: Vec::new(),
@@ -339,6 +349,14 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
             outside_answered_at: None,
         });
     }
+}
+
+/// Whether `id` is a published Live page auto-surfaced into Needs you because its card was never
+/// pasted into the chat (`linkedFrom: "published"`, work-items review Card 2 & Q637).
+pub fn is_unpasted_published(index: &ResourceIndex, id: &str) -> bool {
+    index.view().records.iter().any(|entry| {
+        entry.kind == "page" && entry.id == id && entry.linked_from.as_deref() == Some("published")
+    })
 }
 
 /// Whether the index records the form's answers in the transcript itself (where its answers

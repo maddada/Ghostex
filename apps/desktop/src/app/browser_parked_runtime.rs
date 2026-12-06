@@ -124,6 +124,7 @@ impl GhostexGpuiApp {
             | cef::BrowserPageMetadataEvent::FindRequested
             | cef::BrowserPageMetadataEvent::AnnotateRequested
             | cef::BrowserPageMetadataEvent::SettingsRequested
+            | cef::BrowserPageMetadataEvent::QuestionStepRequested(_)
             | cef::BrowserPageMetadataEvent::ContextMenuRequested(_) => {}
             cef::BrowserPageMetadataEvent::AddressChanged(url) => {
                 let Some(parked_tabs) = self.parked_browser_tabs_by_project.get_mut(project_id)
@@ -141,6 +142,9 @@ impl GhostexGpuiApp {
             }
             cef::BrowserPageMetadataEvent::CopyToClipboard(item) => {
                 gpui_copy_to_clipboard(item, cx);
+            }
+            cef::BrowserPageMetadataEvent::CopyFailed(message) => {
+                gpui_copy_failed_feedback(message, cx);
             }
             cef::BrowserPageMetadataEvent::TitleChanged(title) => {
                 let Some(parked_tabs) = self.parked_browser_tabs_by_project.get_mut(project_id)

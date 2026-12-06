@@ -109,6 +109,18 @@ pub(super) fn resource_card_fill() -> gpui::Hsla {
         .into()
 }
 
+/// A notice card on one of these pages (Resources, Notifications, Dev servers): their card fill and
+/// hairline, with their title and muted inks.
+pub(super) fn resource_notice_colors() -> super::native_modal_kit::NoticeColors {
+    super::native_modal_kit::NoticeColors::new(
+        chrome_uses_light_appearance(),
+        resource_card_fill().into(),
+        resource_card_border(),
+        chrome_ink().opacity(0.92),
+        chrome_ink().opacity(0.58),
+    )
+}
+
 pub(super) fn resource_row_frame() -> gpui::Div {
     v_flex()
         .w_full()

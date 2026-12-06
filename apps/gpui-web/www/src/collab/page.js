@@ -128,13 +128,17 @@ export function installGuestPages(guest) {
         } catch {
           return answer(400, { ok: false, error: 'The answers could not be read.' });
         }
-        const sent = await rpc('/api/collabGuestPageAnswers', { ...params, pageId: page.pageId, answers });
+        const sent = await rpc('/api/collabGuestPageAnswers', { ...params, pageId: page.pageId, answers, submissionId: crypto.randomUUID?.() });
         if (!sent.ok) return answer(sent.status || 502, { ok: false, error: sent.message });
         const held = Boolean(sent.result?.collab?.held);
-        // The page's own note says the agent has the answers; while the owner still has to approve
-        // them, the bar says so.
+        const deliveryPending = Boolean(sent.result?.collab?.deliveryPending);
         note.textContent = held ? `Sent. Waiting for ${guest.owner} to approve it.` : 'Sent to the chat.';
-        return answer(200, { ok: true, answeredAt: new Date().toISOString(), delivered: !held });
+        return answer(200, {
+          ok: true,
+          answeredAt: sent.result?.answeredAt || new Date().toISOString(),
+          delivered: !held,
+          deliveryPending,
+        });
       }
       if (kind === 'image') {
         const saved = await rpc('/api/saveSessionChatImage', { projectId: guest.projectId, sessionId: guest.sessionId, base64Data: payload });

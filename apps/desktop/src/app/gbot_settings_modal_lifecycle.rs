@@ -107,6 +107,7 @@ impl GhostexGpuiApp {
             skips_asking_agents: gbot_skips_asking_agents(status.as_ref()),
             codex_agents: gbot_codex_agents(status.as_ref()),
             never_asks_agents: gbot_never_asks_agents(status.as_ref()),
+            remote: remote.is_some(),
             record,
             palette: self.gpui_native_panel_palette(),
             tab,
@@ -206,6 +207,9 @@ impl GhostexGpuiApp {
             GbotSettingsModalCommand::Reveal { path } => {
                 app.reveal_gbot_memory_file(remote.is_some(), &path, cx)
             }
+            GbotSettingsModalCommand::OpenRemoteSettings => {
+                app.open_gbot_remote_settings(remote.is_some(), cx)
+            }
             GbotSettingsModalCommand::Cancel => {
                 app.release_native_app_modal_window(GpuiAppModalKind::GbotSettings, cx);
             }
@@ -217,6 +221,25 @@ impl GhostexGpuiApp {
             move |window, cx| {
                 cx.new(|cx| GpuiGbotSettingsModalWindow::new(config, host, window, cx))
             },
+            cx,
+        );
+    }
+
+    /// The Computer tab's Agent access card: Settings > Remote here, where the switch for a
+    /// computer connected to this one is. A GBot on another computer uses the computers connected
+    /// to that one, whose switches are in Ghostex there.
+    fn open_gbot_remote_settings(&mut self, remote: bool, cx: &mut gpui::Context<Self>) {
+        if remote {
+            self.dispatch_gpui_app_modal_toast(
+                "info",
+                "It's on the GBot's computer",
+                "Turn on Agent access in Settings > Remote in Ghostex on the GBot's computer.",
+                cx,
+            );
+            return;
+        }
+        self.open_app_modal_from_bridge(
+            json!({ "type": "open", "modal": "settings", "initialTab": "remote" }),
             cx,
         );
     }

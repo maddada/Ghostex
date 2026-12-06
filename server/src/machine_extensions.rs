@@ -9,8 +9,11 @@
 //!   file holds it, then answers the status.
 //!
 //! CDXC:Extensions 2026-11-21 WHY:
-//! Main Hub's and CLIProxyAPI's switches are user-only: `ghostex settings set` and `updateSettingsPatch` refuse them for every API caller (settings_agent_writable.rs), so a headless server's Main Hub could never be turned on (GitHub #695). GBots' switch is not: agents may turn it on through those routes, as decided on 10 Nov, and it only matters once Main Hub is on; it is here so the picked computer's GBots card works. This route changes only these three, and only for the owner's own apps on this computer's token: the owner session (`gxo_`) or the token file, which is what a desktop connected through Settings > Remote holds here. An agent's session token and a paired phone (it has no Extensions page) reach this handler and are refused here, with a security-log entry. Another computer's agents, a Collab guest and an extension are stopped earlier by their own allow-lists (connected_computers/scope.rs, collab_shim/registry.rs, the extension registry), with no entry here; this handler would refuse them too. The token file is the same door the user's own terminal uses, so an agent that bypasses its session token to read it is outside what this check can tell apart, as for every other owner-device route.
+//! Main Hub's and CLIProxyAPI's switches are user-only: `ghostex settings set` and `updateSettingsPatch` refuse them for every API caller (settings_agent_writable.rs), so a headless server's Main Hub could never be turned on (GitHub #695). GBots' switch is not: agents may turn it on through those routes, as decided on 10 Nov, and it only matters once Main Hub is on; it is here so the picked computer's GBots card works. This route changes only these three, and only for the owner's own apps on this computer's token: the owner session (`gxo_`) or the token file, which is what a desktop connected through Settings > Remote holds here. An agent's session token and a paired phone (it has no Extensions page) reach this handler and are refused here, with a security-log entry. A Collab guest and an extension are stopped earlier by their own allow-lists (collab_shim/registry.rs, the extension registry), with no entry here; this handler would refuse them too. The token file is the same door the user's own terminal uses, so an agent that bypasses its session token to read it is outside what this check can tell apart, as for every other owner-device route. Since 2026-12-03 (the DECISION below) the `ghostex` CLI uses this route too, the token file from a Ghostex pane is refused, and another computer reaches it through its relay.
 //! SEE-ALSO: packages/settings-catalog/src/built_in_extensions.rs (CDXC:Extensions 2026-11-21), apps/desktop/src/app/remote_conn/settings_rpc.rs, apps/desktop/src/app/window/settings_modal/tabs/extensions/remote_machine.rs.
+//!
+//! CDXC:Extensions 2026-12-03 DECISION:
+//! User: a new headless Linux computer had no way to turn CLIProxyAPI on ("`gx accounts hub add` fails with CLIProxyAPI is turned off on that computer … there is no way to flip the switch from a terminal or over SSH"), so "create a PR that lets the CLI turn the CLIProxyAPI built-in extension on and off … also a `--computer <name>` variant … if agent sessions must be refused, still allow it from the user's own terminal or SSH". `ghostex extensions builtin <id> on|off` (ghostex_cli/extensions_builtin.rs) sends `set` here. Who may: the owner's own app as before, and the `ghostex` CLI in your own terminal or over SSH (the token file, naming no session). Refused, with a security-log entry: an agent's session token, the token file from a Ghostex terminal pane (`Principal::is_users_own_caller`, the same rule as `ghostex accounts hub add`), a paired phone, and another computer unless its relay vouches the call came from the user there. With `--computer` the call goes through that computer's relay (connected_computers/relay.rs), which sets [`RELAYED_FROM_USER_HEADER`] only for one of the user's own callers on it; this computer takes a connected computer's `set` only with that header ([`mark_relayed_from_user`]), and since 2026-12-04 (user decision Q453, "Keep --computer, add the owner check") only when the owner's app connected that computer here (`app_connected`), not for a server link from `ghostex computers add`, whose card only asked to link the two computers' agents. An older relay forwards none of this route, so it can never pass the mark on. The switch stays out of `ghostex settings set` and `updateSettingsPatch` (`user_only` in the settings catalog), which can't tell your terminal from an agent's.
 
 use std::time::{Duration, Instant};
 
@@ -23,6 +26,15 @@ use crate::server::AppState;
 
 pub(crate) const MACHINE_EXTENSIONS_ENDPOINT: &str = "/api/machineExtensions";
 
+/// The header a computer's relay sends with a `/api/machineExtensions` call one of the user's own
+/// callers there made (connected_computers/relay.rs). The receiving computer trusts a connected
+/// computer's `set` only with it.
+pub(crate) const RELAYED_FROM_USER_HEADER: &str = "x-ghostex-relayed-from-user";
+
+/// The parameter [`mark_relayed_from_user`] sets from that header; one a caller sends itself is
+/// always dropped.
+const RELAYED_FROM_USER: &str = "relayedFromUser";
+
 /// What the app's settings save records as the writer.
 const SETTINGS_SOURCE: &str = "settings:machineExtensions";
 const SAVE_TIMEOUT_MS: u64 = 15_000;
@@ -34,8 +46,72 @@ pub(crate) fn may_set(caller: &Principal) -> bool {
     matches!(caller, Principal::Owner { .. } | Principal::LocalAgent)
 }
 
+/// Whether `caller` is the user on this computer: [`may_set`], but not the token file from a
+/// Ghostex terminal pane (the `ghostex` CLI there names its session). The relay asks this before it
+/// vouches for a call to another computer.
+pub(crate) fn may_switch(caller: &Principal) -> bool {
+    may_set(caller) && caller.is_users_own_caller()
+}
+
+/// Whether `set` from `caller` with `params` (after [`mark_relayed_from_user`]) is the user's. A
+/// connected computer's call counts only when the owner's app connected it here
+/// (`app_connected`), not only vouched for by its relay: a server link (`ghostex computers add`)
+/// was approved only to link the two computers' agents.
+fn may_switch_with(caller: &Principal, params: &Map<String, Value>) -> bool {
+    match caller {
+        Principal::Peer { server_id, .. } => {
+            params.get(RELAYED_FROM_USER) == Some(&Value::Bool(true))
+                && crate::connected_computers::app_connected(server_id)
+        }
+        _ => may_switch(caller),
+    }
+}
+
+/// Drops any `relayedFromUser` a caller put in a `/api/machineExtensions` body, then sets it for a
+/// connected computer's call that carries [`RELAYED_FROM_USER_HEADER`] (route_http/dispatch.rs).
+pub(crate) fn mark_relayed_from_user(
+    caller: &Principal,
+    path: &str,
+    headers: &axum::http::HeaderMap,
+    body: &mut Value,
+) {
+    if path != MACHINE_EXTENSIONS_ENDPOINT {
+        return;
+    }
+    let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) else {
+        return;
+    };
+    params.remove(RELAYED_FROM_USER);
+    let relayed = matches!(caller, Principal::Peer { .. })
+        && headers
+            .get(RELAYED_FROM_USER_HEADER)
+            .is_some_and(|value| value.as_bytes() == b"1");
+    if relayed {
+        params.insert(RELAYED_FROM_USER.into(), Value::Bool(true));
+    }
+}
+
+/// The name `ghostex extensions builtin` takes for switch `id` (`cliproxyapi`, `gbots`).
+pub(crate) fn cli_name(id: &str) -> String {
+    id.to_ascii_lowercase()
+}
+
+/// " From a terminal: …": the command that turns switch `id` on for `computer`, from a terminal
+/// there or (with `--computer`) from a computer connected to it.
+pub(crate) fn terminal_hint(id: &str, computer: &str) -> String {
+    let computer = if computer.contains(char::is_whitespace) {
+        format!("\"{computer}\"")
+    } else {
+        computer.to_string()
+    };
+    format!(
+        " From a terminal there: `ghostex extensions builtin {name} on` (from another computer, add `--computer {computer}`).",
+        name = cli_name(id)
+    )
+}
+
 /// The refusal for any other caller.
-const REFUSAL: &str = "Only your own Ghostex app can turn these on or off, in Settings > Extensions with this computer picked.";
+const REFUSAL: &str = "Only you can turn these on or off: in Settings > Extensions with this computer picked, or with `ghostex extensions builtin <id> on|off` from a terminal outside Ghostex (or over SSH). Agent sessions and Ghostex terminal panes can't.";
 
 fn settings(state: &AppState) -> Option<Value> {
     crate::shared_settings_file::read_shared_settings(&state.paths)
@@ -170,7 +246,7 @@ async fn set(
         .get("on")
         .and_then(Value::as_bool)
         .ok_or_else(|| DomainStateError::bad_request("Say whether to turn it on or off."))?;
-    if !may_set(caller) {
+    if !may_switch_with(caller, params) {
         audit(&id, on, crate::audit::Outcome::Refused(REFUSAL.to_string()));
         return Err(DomainStateError {
             code: "forbidden",

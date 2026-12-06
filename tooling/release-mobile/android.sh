@@ -73,6 +73,9 @@ node apps/mobile/app/scripts/generate-settings-search-words.mjs
 # which its menus use when the chat core cannot answer. Regenerate it from the release checkout
 # too, so a stale copy can never ship.
 node apps/mobile/app/scripts/generate-session-menu-layout.mjs
+# The phone's language files (not in the bundle: it downloads the picked one from the update
+# server) and their fingerprints, which the bundle carries (src/i18n/languageFiles.json).
+node apps/mobile/app/scripts/build-language-files.mjs
 
 # The release workflow sets GHOSTEX_ANDROID_ABIS (space separated); every ABI
 # listed must have its gomobile and chat-core libraries staged.

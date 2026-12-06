@@ -28,6 +28,7 @@ pub(crate) fn request_deep_links(request: &SettingsOpenRequest) -> bool {
         || request.initial_remote_section.is_some()
         || request.initial_agents_section.is_some()
         || request.initial_custom_view_id.is_some()
+        || request.initial_extensions_tab.is_some()
         || request.initial_view_scope_key.is_some()
         || request.open_color_picker.is_some()
         || request.open_select.is_some()

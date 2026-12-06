@@ -25,6 +25,15 @@
 //! Notifications row and no dot, while Settings > Notifications > Workers is Off (the default;
 //! server/src/worker_alerts.rs). It is stored as already seen the same way; its report still
 //! reaches the coordinator, which reads the thread's state, not its attention.
+//!
+//! CDXC:Notifications 2026-12-06 DECISION:
+//! User (W282, showing a phone Notifications list full of Autopilot supervisor "Finished" rows):
+//! "How can I get rid of the unnecessary notifications here please...". Ghostex's own background
+//! sessions (the Autopilot supervisor and agent-started `ghostex help ask` helpers;
+//! `worker_alerts::is_background_session`) settle finished turns as already seen on every computer,
+//! regardless of `Alert me for` or `Workers`, leaving no blue dot, Notifications row, sound,
+//! banner or phone push. Waits that need the user (asks/Needs input, approvals, stuck, blocked)
+//! are left alone so they still notify.
 //! SEE-ALSO: server/src/agents/activity.rs and server/src/agents/session_state_ingest.rs (where it
 //! is applied), packages/gx-core/src/alert_rule.rs (the alert rule).
 
@@ -41,19 +50,45 @@ use crate::session_status::{
     settle_entered_turn_end_as_seen, update_enters_turn_complete_attention, ActivityUpdate,
 };
 
-/// Stores a finished turn as already seen when nobody should hear of it: a coordinator's while its
-/// threads still work (`quiet_coordinator_turn_end`), or a thread's while Workers is Off
-/// (`quiet_thread_turn_end`). Returns whether it did (`quietTurnEnd` on the endpoint's result).
+/// Stores a finished turn as already seen when nobody should hear of it: a Ghostex background
+/// session's (`quiet_background_turn_end`), a coordinator's while its threads still work
+/// (`quiet_coordinator_turn_end`), or a thread's while Workers is Off (`quiet_thread_turn_end`).
+/// Returns whether it did (`quietTurnEnd` on the endpoint's result).
 pub(crate) fn quiet_turn_end(
     repository: &DomainRepository<'_>,
     session: &Value,
     update: &mut ActivityUpdate,
 ) -> bool {
-    quiet_coordinator_turn_end(repository, session, update)
+    quiet_background_turn_end(repository, session, update)
+        || quiet_coordinator_turn_end(repository, session, update)
         || quiet_thread_turn_end(repository, session, update)
 }
 
-/// Stores a thread's finished turn `update` enters as already seen while Workers is Off. A turn
+/// Stores a Ghostex background session's finished turn `update` enters as already seen on every
+/// computer (the Autopilot supervisor, agent-started `ghostex help ask` helpers), regardless of
+/// `Alert me for` or `Workers`. A turn that ends on a question or approval is not a finished turn
+/// and is left alone so it still notifies.
+pub(crate) fn quiet_background_turn_end(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    update: &mut ActivityUpdate,
+) -> bool {
+    if !update_enters_turn_complete_attention(update)
+        || update.activity.get("sessionChatPrompt").is_some()
+        || crate::agents::session_chat_prompt_setting(session).is_some()
+        || crate::session_approval::session_has_question(session)
+    {
+        return false;
+    }
+    if !crate::worker_alerts::is_background_session(repository, session) {
+        return false;
+    }
+    settle_entered_turn_end_as_seen(update);
+    true
+}
+
+/// Stores a thread's finished turn `update` enters as already seen while Workers is Off (local
+/// open or resolved threads, and threads started by a coordinator on another computer). A turn
 /// that ends on a question or approval is not a finished turn and is left alone.
 pub(crate) fn quiet_thread_turn_end(
     repository: &DomainRepository<'_>,
@@ -68,12 +103,7 @@ pub(crate) fn quiet_thread_turn_end(
     {
         return false;
     }
-    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
-    if !crate::worker_alerts::is_worker(
-        repository.connection(),
-        text("projectId"),
-        text("sessionId"),
-    ) {
+    if !crate::worker_alerts::is_worker_session(repository.connection(), session) {
         return false;
     }
     settle_entered_turn_end_as_seen(update);

@@ -32,7 +32,7 @@ use super::tabs::theme::artwork::{
 use super::tabs::theme::colours::{
     COLOURFULNESS_LAST_POSITION, STRENGTH_MAX, STRENGTH_MIN, STRENGTH_STEP,
     area_colourfulness_patch, colourfulness_display_step, colourfulness_name, colourfulness_patch,
-    colourfulness_points, colourfulness_step_index, paired_preset, preset_label, preset_options,
+    colourfulness_points, colourfulness_step_index, preset_label, preset_options,
     preview_scheme_dark, strength_from_settings, strength_gaps, strength_patch, swatch_paint,
 };
 use super::tabs::theme::gallery::poster as live_poster;
@@ -45,7 +45,7 @@ use super::tabs::theme::roles::{
 };
 use super::tabs::theme::swatches::swatch_colour;
 use super::tabs::theme::transparency::{
-    SHOW_BEHIND, same_for_light_and_dark, transparency_choices,
+    SHOW_BEHIND, same_for_light_and_dark, setup_transparency_choices,
 };
 use ghostex_settings_catalog::theme_roles::{
     RoleValue, THEME_ROLES_SETTING, format_role_value, parse_role_value,
@@ -147,8 +147,6 @@ pub(crate) struct GpuiThemeEditorWindow {
     scroll: ScrollHandle,
     focus_handle: FocusHandle,
     scheme_dark: bool,
-    picked_dark: bool,
-    picked_light: bool,
     all_themes: bool,
     artworks_scroll: ScrollHandle,
     artworks_wheel: StripWheelLock,
@@ -226,8 +224,6 @@ impl GpuiThemeEditorWindow {
             scroll: ScrollHandle::new(),
             focus_handle,
             scheme_dark,
-            picked_dark: false,
-            picked_light: false,
             all_themes: false,
             artworks_scroll: ScrollHandle::new(),
             artworks_wheel: StripWheelLock::default(),
@@ -459,11 +455,14 @@ impl GpuiThemeEditorWindow {
         };
         let values = self.store.read(cx).values();
         let mut changes = theme.apply_changes();
-        if !theme.dark {
-            self.picked_light = true;
-        } else if !preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark) {
+        if theme.dark && !preview_scheme_dark(&values.string("sidebarTheme"), self.scheme_dark) {
             changes.insert("sidebarTheme".into(), json!("dark-2"));
         }
+        // A light theme fills the Light setup (CDXC:Theming 2026-12-03 in the settings catalog's
+        // setups.rs).
+        let raw = self.store.read(cx).raw_values();
+        let changes =
+            ghostex_settings_catalog::setups::setup_changes(&changes, !theme.dark, raw.map());
         if self.store.read(cx).request().gxserver_rpc_available {
             self.theme_rpc(
                 id,
@@ -629,29 +628,15 @@ impl GpuiThemeEditorWindow {
     }
 
     fn select_colour_square(&mut self, dark: bool, preset: String, cx: &mut Context<Self>) {
-        let (own_key, other_key) = if dark {
-            ("darkThemePreset", "lightThemePreset")
+        // Each setup keeps its own colour (CDXC:Theming 2026-12-03 in setups.rs): the other no
+        // longer follows.
+        let own_key = if dark {
+            "darkThemePreset"
         } else {
-            ("lightThemePreset", "darkThemePreset")
+            "lightThemePreset"
         };
         let mut patch = Map::new();
-        let other_picked = if dark {
-            self.picked_light
-        } else {
-            self.picked_dark
-        };
-        if !other_picked
-            && preset != "custom"
-            && let Some(paired) = paired_preset(dark, &preset)
-        {
-            patch.insert(other_key.into(), json!(paired));
-        }
         patch.insert(own_key.into(), json!(preset));
-        if dark {
-            self.picked_dark = true;
-        } else {
-            self.picked_light = true;
-        }
         self.apply_tracked_patch(patch, cx);
     }
 
@@ -671,11 +656,6 @@ impl GpuiThemeEditorWindow {
             self.push_undo(UndoEntry::Patch(snapshot));
             let mut patch = Map::new();
             patch.insert(own_key.to_string(), json!("custom"));
-            if dark {
-                self.picked_dark = true;
-            } else {
-                self.picked_light = true;
-            }
             let store = self.store.clone();
             store.update(cx, |store, cx| {
                 store.apply_patch(patch, "settings:control", cx)
@@ -1168,7 +1148,7 @@ impl GpuiThemeEditorWindow {
                     .text_size(px(13.5))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
-                    .child("Theme"),
+                    .child(ghostex_i18n::tr("Theme")),
             );
         h_flex()
             .flex_shrink_0()
@@ -1226,7 +1206,7 @@ impl GpuiThemeEditorWindow {
                         store.update(cx, |store, cx| store.open_theme_settings(cx));
                     }))
                     .child(settings_icon(ICON_SETTINGS, 12.5, p.muted))
-                    .child("All theme settings"),
+                    .child(ghostex_i18n::tr("All theme settings")),
             )
             .child(
                 h_flex()
@@ -1241,7 +1221,7 @@ impl GpuiThemeEditorWindow {
                         editor.reset_to_default(cx);
                     }))
                     .child(settings_icon(ICON_RESET, 11.5, p.muted))
-                    .child("Reset"),
+                    .child(ghostex_i18n::tr("Reset")),
             )
             .into_any_element()
     }
@@ -1631,7 +1611,7 @@ impl GpuiThemeEditorWindow {
                                     .min_w_0()
                                     .text_size(px(11.0))
                                     .text_color(hsla(p.muted))
-                                    .child("No picture chosen yet."),
+                                    .child(ghostex_i18n::tr("No picture chosen yet.")),
                             )
                             .child(
                                 div()
@@ -1649,7 +1629,7 @@ impl GpuiThemeEditorWindow {
                                     .on_click(cx.listener(move |editor, _, _, cx| {
                                         editor.pick_your_image(dark, true, cx);
                                     }))
-                                    .child("Choose picture…"),
+                                    .child(ghostex_i18n::tr("Choose picture…")),
                             )
                             .into_any_element(),
                     );
@@ -2513,7 +2493,7 @@ impl GpuiThemeEditorWindow {
                                 .on_click(cx.listener(move |editor, _, _, cx| {
                                     editor.pick_no_artwork(dark, true, cx);
                                 }))
-                                .child("Use transparency"),
+                                .child(ghostex_i18n::tr("Use transparency")),
                         )
                         .into_any_element(),
                 ],
@@ -2522,7 +2502,8 @@ impl GpuiThemeEditorWindow {
 
         let glass = values.string("windowGlass");
         let source = values.string("windowGlassSource");
-        let choices = transparency_choices();
+        // Off or On for the setup on show (CDXC:Theming 2026-12-03 in transparency.rs).
+        let choices = setup_transparency_choices();
         let active_bg = hsla(p.foreground_alpha(if p.light { 0.14 } else { 0.16 }));
         let hover_bg = hsla(p.foreground_alpha(0.09));
         let fg = hsla(p.foreground);
@@ -2664,7 +2645,7 @@ impl GpuiThemeEditorWindow {
                         .text_size(px(11.0))
                         .line_height(px(14.5))
                         .text_color(hsla(p.muted))
-                        .child("Animated is active in Artwork above. Pick one of these to see through the window instead.")
+                        .child(ghostex_i18n::tr("Animated is active in Artwork above. Pick one of these to see through the window instead."))
                         .into_any_element(),
                 );
             }
@@ -2777,7 +2758,9 @@ impl GpuiThemeEditorWindow {
                     .text_size(px(11.0))
                     .line_height(px(14.5))
                     .text_color(hsla(p.muted))
-                    .child("Transparency is set to Dark only. Pick Always for light mode too.")
+                    .child(ghostex_i18n::tr(
+                        "Transparency is set to Dark only. Pick Always for light mode too.",
+                    ))
                     .into_any_element(),
             );
         }
@@ -2805,7 +2788,7 @@ impl GpuiThemeEditorWindow {
                         div()
                             .text_size(px(11.5))
                             .text_color(hsla(p.muted))
-                            .child("Chat theme"),
+                            .child(ghostex_i18n::tr("Chat theme")),
                     )
                     .child(self.segmented(
                         p,
@@ -2826,7 +2809,7 @@ impl GpuiThemeEditorWindow {
                         div()
                             .text_size(px(11.5))
                             .text_color(hsla(p.muted))
-                            .child("Terminal theme"),
+                            .child(ghostex_i18n::tr("Terminal theme")),
                     )
                     .child(self.segmented(
                         p,

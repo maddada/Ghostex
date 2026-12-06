@@ -40,6 +40,9 @@ pub(crate) struct SyncStore {
     pub(crate) peers: BTreeMap<String, PeerRecord>,
     /// The times one sync step moved several projects between Spaces here, newest last.
     pub(crate) moves: Vec<MoveNote>,
+    /// The stamp of the primary pick this computer last took over for as the primary
+    /// (primary.rs `take_over_when_picked`).
+    pub(crate) primary_taken: Option<String>,
 }
 
 /// A line for Settings > Sync saying which projects one sync step moved, and when.

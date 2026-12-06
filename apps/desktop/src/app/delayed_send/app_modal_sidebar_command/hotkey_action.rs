@@ -63,6 +63,15 @@ impl GhostexGpuiApp {
                     let _ = self.toggle_gpui_switch_request_external_browser(cx);
                     return;
                 }
+                // Cmd+Shift+P's Inbox rows put the keyboard in the Session Inbox first
+                // (focused_chat_hotkeys.rs).
+                if matches!(
+                    action_id,
+                    "inboxNextItem" | "inboxPreviousItem" | "inboxOpenItem" | "inboxSnooze"
+                ) {
+                    self.run_inbox_hotkey_from_palette(action_id, window, cx);
+                    return;
+                }
                 if gpui_focused_chat_hotkey_action_id(action_id) {
                     self.run_focused_chat_hotkey(action_id, window, cx);
                     return;
@@ -205,6 +214,11 @@ impl GhostexGpuiApp {
                     self.toggle_view_panel(window, cx);
                     return;
                 }
+                // Open Usage does what the rail's Usage button does (window/usage_window/).
+                if action_id == "toggleUsageWindow" {
+                    self.toggle_usage_takeover(cx);
+                    return;
+                }
                 // Toggle Voice Agent does what the header's Voice button does.
                 if action_id == "toggleVoiceAgent" {
                     self.toggle_voice_agent_conversation(cx);
@@ -226,6 +240,10 @@ impl GhostexGpuiApp {
                 }
                 if action_id == "expandViewPanelFully" {
                     self.toggle_view_panel_fully_expanded(cx);
+                    return;
+                }
+                if action_id == "popOutSidePanel" {
+                    self.toggle_side_panel_popped_out(cx);
                     return;
                 }
                 if action_id == "openExtensions" {
@@ -447,7 +465,15 @@ impl GhostexGpuiApp {
                                 .is_some()
                                     || self.focused_view_mode().is_some()
                                 {
+                                    // Quick Access's row already asked "Are you sure?" in its
+                                    // place (gx-core quick_access/commands.rs), so a busy close
+                                    // does not ask again.
+                                    let confirmed = self.gx_store.session_close_confirmed;
+                                    self.gx_store.session_close_confirmed |= command
+                                        .get(ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE)
+                                        == Some(&serde_json::Value::Bool(true));
                                     self.close_focused_surface(window, cx);
+                                    self.gx_store.session_close_confirmed = confirmed;
                                 }
                             }
                         }

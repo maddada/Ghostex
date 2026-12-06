@@ -14,7 +14,9 @@ use std::{
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
-use super::store::{self, NewSecretRequest, SecretAnswer, SecretRequestError, SecretRequestStatus};
+use super::store::{
+    self, NewSecretRequest, SecretAnswer, SecretKeep, SecretRequestError, SecretRequestStatus,
+};
 use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::protocol::{rpc_error, rpc_success};
 use crate::security::{Capability, Principal};
@@ -121,7 +123,8 @@ pub(crate) fn secret_requests_identity(project_id: &str, session_id: &str) -> u6
     hasher.finish()
 }
 
-/// Deletes saved files older than a day; gxserver runs it when it starts. On Windows it also makes
+/// Deletes saved files whose time is up (CDXC:Secrets 2026-12-05 in store.rs); gxserver runs it
+/// when it starts. On Windows it also makes
 /// the folder (and the files an older gxserver left in it) this account's only.
 pub(crate) fn sweep_saved_files(paths: &crate::paths::GxserverPaths) -> usize {
     let dir = store::files_dir(paths);
@@ -228,6 +231,11 @@ async fn wait(
     if let Some(file) = outcome.file {
         result["file"] = json!(file.to_string_lossy());
     }
+    // How long the file is kept, for the CLI's "saved" line; an older CLI ignores it.
+    if let Some(kept) = outcome.kept {
+        result["keep"] = json!(kept.keep.as_str());
+        result["fileExpiresAtMs"] = json!(kept.expires_at_ms);
+    }
     Ok(result)
 }
 
@@ -283,6 +291,13 @@ async fn answer(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
+            // An older phone or app sends no choice: no expiry (CDXC:Secrets 2026-12-05).
+            match answer.get("keep").and_then(Value::as_str) {
+                None => SecretKeep::default(),
+                Some(keep) => SecretKeep::parse(keep).ok_or_else(|| {
+                    DomainStateError::bad_request("answer.keep must be always, week or month.")
+                })?,
+            },
         ),
         _ => {
             return Err(DomainStateError::bad_request(
@@ -295,11 +310,11 @@ async fn answer(
         (project_id.clone(), session_id.clone(), id.clone());
     tokio::task::spawn_blocking(move || {
         let reply = match reply {
-            SecretAnswer::Save(value) => {
+            SecretAnswer::Save(value, keep) => {
                 match crate::secret_providers::resolve_typed_reference(&paths, &value) {
-                    Some(Ok(read)) => SecretAnswer::Save(read),
+                    Some(Ok(read)) => SecretAnswer::Save(read, keep),
                     Some(Err(message)) => return Err(DomainStateError::bad_request(message)),
-                    None => SecretAnswer::Save(value),
+                    None => SecretAnswer::Save(value, keep),
                 }
             }
             decline => decline,

@@ -38,6 +38,8 @@ struct GroupKey {
     storage_id: String,
     /// Identity of the project facts; a changed project gives a new one.
     project: Option<usize>,
+    /// The project tooltip writes paths under it as `~`.
+    home_folder: Option<String>,
     is_active: bool,
     /// Focus only matters for the active group; every other group draws no focused row.
     focused_session_id: Option<String>,
@@ -60,6 +62,10 @@ struct GroupKey {
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
+    /// Pinned order orders the Pinned section (`order_rows_for_display`), so a change re-sorts it.
+    pinned_session_order: super::inputs::PinnedSessionOrder,
+    /// Session order orders Working and Sessions, so a change re-sorts them.
+    project_session_order: super::inputs::ProjectSessionOrder,
     /// The machine's stream dropped while its rows are held, which fades the whole group.
     is_stale: bool,
     /// The remote machine's name as the settings spell it; it rides in the group's Copy Details.
@@ -807,6 +813,13 @@ impl SidebarViewModel {
             {
                 drawn_focus.active_group_id = Some(entry.clone());
             }
+            // A thread drawn under another computer's coordinator: that coordinator's entry.
+            if let Some((_, _, to)) = outcome.thread_moves.iter().find(|(from, session, _)| {
+                drawn_focus.focused_session_id.as_deref() == Some(session.as_str())
+                    && drawn_focus.active_group_id.as_deref() == Some(from.as_str())
+            }) {
+                drawn_focus.active_group_id = Some(to.clone());
+            }
             project_copies = outcome.copies;
             merged_project_rows = outcome.rows;
         }
@@ -821,6 +834,9 @@ impl SidebarViewModel {
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
         super::chief::name_home_chief_rows(&mut plans, effective);
+        // Autopilot's rows leave the Ghostex AI entry, or are all the list shows in its mode
+        // (`chief.rs`).
+        let autopilot = super::chief::split_autopilot_rows(&mut plans, effective);
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -866,6 +882,7 @@ impl SidebarViewModel {
                         &effective.settings,
                         &thread_tallies,
                         &coordinator_titles,
+                        effective.host.home_folder.as_deref(),
                         now_ms,
                     )
                 }
@@ -930,6 +947,7 @@ impl SidebarViewModel {
             spaces: merged_documents.0,
             joined_spaces: super::workspaces::joined_space_workspaces(store, effective, &machine),
             spaces_enabled: super::machine_spaces::spaces_enabled_on(store, effective, &machine),
+            autopilot,
             collections: merged_documents.1,
             local_machine_loaded: store.loaded(&MachineId::Local).is_some(),
             machine_summaries: &state.machine_summaries,
@@ -1163,6 +1181,33 @@ fn foreign_session_row(
     inputs: &SidebarInputs,
     context: &RowContext<'_>,
 ) -> Option<RowRef> {
+    borrowed_session_row(
+        &mut state.box_rows,
+        &mut state.next_row_id,
+        &mut state.work,
+        store,
+        own_machine,
+        parent,
+        thread,
+        inputs,
+        context,
+    )
+}
+
+/// [`foreign_session_row`] with its row cache and counters passed in, for the one list of every
+/// computer (`merged.rs`), which keeps its own.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn borrowed_session_row(
+    rows: &mut BTreeMap<SessionKey, RowRef>,
+    next_row_id: &mut u64,
+    work: &mut SidebarUpdateWork,
+    store: &PresentationStore,
+    own_machine: &MachineId,
+    parent: Option<&SessionKey>,
+    thread: &ghostex_gx_protocol::presentation::PresentationRemoteThread,
+    inputs: &SidebarInputs,
+    context: &RowContext<'_>,
+) -> Option<RowRef> {
     let machine = store
         .machine_for_server_session(&thread.server_id, &thread.project_id, &thread.session_id)
         .filter(|machine| machine != own_machine)?;
@@ -1190,7 +1235,7 @@ fn foreign_session_row(
         .machine(machine_id)
         .map(|tab| tab.short_name.trim().to_string())
         .filter(|short| !short.is_empty());
-    if let Some(row) = state.box_rows.get(&key).filter(|row| {
+    if let Some(row) = rows.get(&key).filter(|row| {
         row.row.coordinator_parent.as_ref() == parent
             && row.row.thread_state == thread.thread_state
             && row.row.computer_name.as_deref() == Some(computer_name.as_str())
@@ -1213,13 +1258,13 @@ fn foreign_session_row(
     row.thread_state = thread.thread_state.clone();
     row.computer_name = Some(computer_name);
     row.machine_short_name = short_name;
-    state.next_row_id += 1;
-    state.work.rows_built += 1;
+    *next_row_id += 1;
+    work.rows_built += 1;
     let row = RowRef {
-        id: state.next_row_id,
+        id: *next_row_id,
         row: Arc::new(row),
     };
-    state.box_rows.insert(key, row.clone());
+    rows.insert(key, row.clone());
     Some(row)
 }
 
@@ -1374,6 +1419,7 @@ fn group_key(
             .project
             .as_ref()
             .map(|project| Arc::as_ptr(project) as usize),
+        home_folder: inputs.host.home_folder.clone(),
         is_active,
         focused_session_id: is_active
             .then(|| focus.focused_session_id.clone())
@@ -1463,6 +1509,8 @@ fn group_key(
             .unwrap_or_default(),
         enable_parking: inputs.settings.enable_session_parking,
         sort_mode: inputs.settings.sort_mode,
+        pinned_session_order: inputs.settings.pinned_session_order,
+        project_session_order: inputs.settings.project_session_order,
         is_stale: plan.is_stale,
         machine_name: plan
             .remote_machine

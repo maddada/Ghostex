@@ -61,7 +61,7 @@ impl AccountsTab {
                     Some(
                         div()
                             .text_color(hsla(p.muted))
-                            .child("No accounts added")
+                            .child(ghostex_i18n::tr("No accounts added"))
                             .into_any_element(),
                     ),
                     move |page, cx| page.select_pane(Pane::Add(provider), cx),
@@ -292,7 +292,7 @@ impl AccountsTab {
             if signing_in {
                 div()
                     .text_color(hsla(p.muted))
-                    .child("Waiting for sign-in…")
+                    .child(ghostex_i18n::tr("Waiting for sign-in…"))
                     .into_any_element()
             } else {
                 // CDXC:Accounts 2026-11-08 WHY: a bright Reconnect button in each narrow list row
@@ -335,7 +335,7 @@ impl AccountsTab {
                     .into_any_element(),
                 None => div()
                     .text_color(hsla(p.muted))
-                    .child("No usage yet")
+                    .child(ghostex_i18n::tr("No usage yet"))
                     .into_any_element(),
             }
         };

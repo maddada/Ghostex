@@ -40,6 +40,7 @@ pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/coordinatorBoard",
     "/api/coordinatorWork",
     "/api/setMainCoordinator",
+    super::remote_relay::READ_REMOTE_THREAD_WAIT_ENDPOINT,
 ];
 
 fn text(params: &Map<String, Value>, key: &str) -> Option<String> {
@@ -74,14 +75,30 @@ pub fn handle_coordinator_endpoint(
         "/api/readCoordinator" => {
             let key = required_ids(params, "projectId", "sessionId")?;
             let coordinator = resolve_coordinator(db, &key)?;
+            let mut result = coordinator_view(db, repository, &coordinator)?;
+            // `ghostex coordinator status` asks for a new coordinator's first reply line, once
+            // (settings.rs `take_first_reply_line`).
+            if params.get("firstReply").and_then(Value::as_bool) == Some(true) {
+                result["firstReplyLine"] =
+                    json!(super::take_first_reply_line(db, repository, &key)?);
+            }
             Ok(CoordinatorEndpointOutput {
-                result: coordinator_view(db, repository, &coordinator)?,
+                result,
                 changed_sessions: Vec::new(),
             })
         }
         // The board: read it, or add, move, note, mark done or drop an item (board.rs).
         "/api/coordinatorBoard" => {
             let key = required_ids(params, "projectId", "sessionId")?;
+            // A coordinator's thread keeps none: an item it added here used to land under the
+            // thread's own session where no panel reads it (W32, work-items review Card 1).
+            if read_coordinator(db, &key.0, &key.1)?.is_none()
+                && read_thread(db, &key.0, &key.1)?.is_some()
+            {
+                return Err(DomainStateError::bad_request(
+                    super::session_work::THREAD_KEEPS_NONE,
+                ));
+            }
             // An ordinary session's Work panel answers, finishes and drops its own items too.
             if resolve_coordinator(db, &key).is_err() {
                 super::session_work::require_session_work(repository, &key)?;
@@ -95,6 +112,14 @@ pub fn handle_coordinator_endpoint(
                 let topic = super::session_work::write_topic(db, &key, words, true)?;
                 return Ok(CoordinatorEndpointOutput {
                     result: json!({ "topic": topic }),
+                    changed_sessions: Vec::new(),
+                });
+            }
+            // The Being built list: the coordinator adds its own coming page, lists them, or the
+            // user drops one (coming_pages.rs).
+            if let Some(result) = super::coming_pages::handle_coming_pages_op(db, &key, params) {
+                return Ok(CoordinatorEndpointOutput {
+                    result: result?,
                     changed_sessions: Vec::new(),
                 });
             }
@@ -151,15 +176,35 @@ pub fn handle_coordinator_endpoint(
             let ask_floor =
                 crate::session_chat_open_questions::highest_question_tag(&key.0, &key.1)
                     .max(crate::session_needs_you::highest_tag(db, &key));
-            // `fromThread` is gxserver's own mark (session_needs_you/thread.rs), never a caller's.
+            // `fromThread` (session_needs_you/thread.rs) and `byUser` (board.rs user card clicks)
+            // are gxserver's own marks, never a caller's.
             let mut params = params.clone();
             params.remove("fromThread");
+            params.remove("byUser");
             let (mut result, _) = super::work::handle_work_request(
                 db, &key, &threads, &params, ask_floor, &chat_tags,
             )?;
             if params.get("op").and_then(Value::as_str).unwrap_or("list") == "list" {
                 result["topic"] = super::session_work::read_topic(db, &key);
                 result["ordinary"] = json!(ordinary);
+                // CDXC:Coordinators 2026-12-04 DECISION: Q400 "Repeat until read": the turn-end
+                // check (`item list --check`) repeats the "playbook changed" line at the end of
+                // every turn until the coordinator re-reads its guide; the note under a message
+                // still comes once.
+                if !ordinary {
+                    super::work::attach_unpasted_pages(&mut result, db, &key);
+                    if let Ok(items) = super::work::list_work_items(db, &key) {
+                        super::work_requests::attach_unlinked_requests(
+                            &mut result,
+                            db,
+                            &key,
+                            &items,
+                        );
+                    }
+                    result["playbookNotice"] = json!(super::playbook::playbook_status_notice(
+                        db, repository, &key
+                    )?);
+                }
             }
             if ordinary {
                 super::session_work::name_agent_owner(&mut result);
@@ -246,10 +291,20 @@ pub fn handle_coordinator_endpoint(
         "/api/updateCoordinator" => {
             let key = required_ids(params, "projectId", "sessionId")?;
             let mut coordinator = resolve_coordinator(db, &key)?;
-            apply_update(&mut coordinator, params)?;
+            let memory_info = apply_update(&mut coordinator, params)?;
             write_coordinator(db, &coordinator)?;
+            let mut view = coordinator_view(db, repository, &coordinator)?;
+            if let Some(number) = memory_info.saved_number {
+                view["savedNoteNumber"] = json!(number);
+            }
+            if !memory_info.replaced_notes.is_empty() {
+                view["replacedNotes"] = json!(memory_info.replaced_notes);
+            }
+            if !memory_info.overlapping_notes.is_empty() {
+                view["overlappingNotes"] = json!(memory_info.overlapping_notes);
+            }
             Ok(CoordinatorEndpointOutput {
-                result: coordinator_view(db, repository, &coordinator)?,
+                result: view,
                 changed_sessions: vec![coordinator.key()],
             })
         }
@@ -350,6 +405,8 @@ pub fn handle_coordinator_endpoint(
                 &coordinator_key.1,
                 &task,
             )?;
+            // What the thread starts with, so a later change reaches it (thread_rules.rs).
+            super::record_thread_rules(db, &thread_key, &coordinator_key)?;
             super::keep_thread_under_coordinator(
                 repository,
                 &thread_key.0,
@@ -379,6 +436,35 @@ pub fn handle_coordinator_endpoint(
                     ],
                 )
                 .map_err(super::records::sql_error)?;
+            }
+            // A thread started for a Live page puts it on the user's Being built list
+            // (coming_pages.rs): named by `--page`, or found in its brief. A session linked by
+            // `coordinator link` adds one only when `--page` names it.
+            let started = params
+                .get(STARTED_BY_COORDINATOR_KEY)
+                .and_then(Value::as_bool)
+                == Some(true);
+            let page = text(params, "page");
+            if started || page.is_some() {
+                let thread_title = text(params, "title")
+                    .or_else(|| {
+                        repository
+                            .get_session(&thread_key.0, &thread_key.1)
+                            .ok()
+                            .flatten()
+                            .map(|session| session_title_of(&session))
+                    })
+                    .unwrap_or_default();
+                super::coming_pages::note_thread_page(
+                    db,
+                    &coordinator_key,
+                    None,
+                    &thread_key,
+                    &task,
+                    page.as_deref(),
+                    text(params, "pageAsk").as_deref(),
+                    &thread_title,
+                );
             }
             let watching = watch_pending_message(db, &thread_key, params)?;
             Ok(CoordinatorEndpointOutput {
@@ -472,6 +558,10 @@ pub fn handle_coordinator_endpoint(
         }),
         "/api/checkAgentSessionWrite" => Ok(CoordinatorEndpointOutput {
             result: super::thread_messages::read_agent_session_write_check(db, params)?,
+            changed_sessions: Vec::new(),
+        }),
+        super::remote_relay::READ_REMOTE_THREAD_WAIT_ENDPOINT => Ok(CoordinatorEndpointOutput {
+            result: super::remote_relay::read_remote_thread_wait(repository, params)?,
             changed_sessions: Vec::new(),
         }),
         _ => Err(DomainStateError::not_found(format!(
@@ -671,10 +761,264 @@ fn resolve_coordinator(
     ))
 }
 
+#[derive(Default)]
+struct MemoryUpdateInfo {
+    saved_number: Option<usize>,
+    replaced_notes: Vec<Value>,
+    overlapping_notes: Vec<Value>,
+}
+
+/// Parses `replaces` (either a single 1-based number or an array of 1-based numbers) on
+/// `/api/updateCoordinator` alongside `remember` (work-items review Card 8).
+fn parse_replace_numbers(params: &Map<String, Value>) -> Result<Vec<usize>, DomainStateError> {
+    let Some(raw) = params.get("replaces") else {
+        return Ok(Vec::new());
+    };
+    let mut nums = Vec::new();
+    match raw {
+        Value::Number(n) => {
+            let v = n.as_u64().filter(|v| *v > 0).ok_or_else(|| {
+                DomainStateError::bad_request("--replaces needs a positive note number.")
+            })?;
+            nums.push(v as usize);
+        }
+        Value::String(s) => {
+            for part in s.split(',') {
+                let trimmed = part.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let v = trimmed
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or_else(|| {
+                        DomainStateError::bad_request(format!(
+                            "--replaces value \"{trimmed}\" is not a note number."
+                        ))
+                    })?;
+                if !nums.contains(&v) {
+                    nums.push(v);
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                let v = item
+                    .as_u64()
+                    .or_else(|| item.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                    .filter(|v| *v > 0)
+                    .ok_or_else(|| {
+                        DomainStateError::bad_request("--replaces needs positive note numbers.")
+                    })? as usize;
+                if !nums.contains(&v) {
+                    nums.push(v);
+                }
+            }
+        }
+        Value::Null => {}
+        _ => {
+            return Err(DomainStateError::bad_request(
+                "--replaces needs a note number or list of note numbers.",
+            ));
+        }
+    }
+    Ok(nums)
+}
+
+/// Significant keywords and domain topic buckets for matching a new memory rule against older
+/// notes that it may supersede (work-items review Card 8).
+fn note_match_tokens(text: &str) -> std::collections::HashSet<String> {
+    const STOP_WORDS: &[&str] = &[
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "this",
+        "from",
+        "into",
+        "when",
+        "only",
+        "never",
+        "always",
+        "use",
+        "using",
+        "keep",
+        "make",
+        "dont",
+        "don",
+        "not",
+        "all",
+        "any",
+        "are",
+        "was",
+        "were",
+        "have",
+        "has",
+        "will",
+        "should",
+        "must",
+        "can",
+        "after",
+        "before",
+        "about",
+        "more",
+        "most",
+        "very",
+        "just",
+        "also",
+        "then",
+        "than",
+        "them",
+        "they",
+        "their",
+        "your",
+        "you",
+        "our",
+        "user",
+        "coordinator",
+        "thread",
+        "threads",
+        "rule",
+        "rules",
+        "note",
+        "notes",
+        "work",
+        "item",
+        "items",
+    ];
+    const TOPIC_BUCKETS: &[(&str, &[&str])] = &[
+        (
+            "topic:models",
+            &[
+                "claude",
+                "opus",
+                "sonnet",
+                "haiku",
+                "codex",
+                "neon",
+                "gemini",
+                "opencode",
+                "agy",
+                "antigravity",
+                "model",
+                "models",
+                "effort",
+                "xhigh",
+            ],
+        ),
+        (
+            "topic:smoke",
+            &[
+                "smoke",
+                "smokes",
+                "smoketest",
+                "cleanup",
+                "trash",
+                "test-server",
+            ],
+        ),
+        (
+            "topic:merge",
+            &["merge", "pr", "prs", "push", "draft", "review", "changelog"],
+        ),
+        (
+            "topic:release",
+            &[
+                "release",
+                "releases",
+                "ota",
+                "phone",
+                "mobile",
+                "testflight",
+                "apk",
+            ],
+        ),
+        (
+            "topic:pages",
+            &[
+                "page",
+                "pages",
+                "live",
+                "mockup",
+                "mockups",
+                "screenshot",
+                "screenshots",
+                "table",
+            ],
+        ),
+    ];
+
+    let mut tokens = std::collections::HashSet::new();
+    let lower = text.to_ascii_lowercase();
+    for raw in lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
+        let word = raw.trim_matches('-');
+        if word.len() < 3 || STOP_WORDS.contains(&word) {
+            continue;
+        }
+        tokens.insert(word.to_string());
+        for (bucket, members) in TOPIC_BUCKETS {
+            if members.contains(&word) {
+                tokens.insert((*bucket).to_string());
+            }
+        }
+    }
+    tokens
+}
+
+fn find_overlapping_notes(
+    memory: &[CoordinatorMemoryNote],
+    new_text: &str,
+    skip_index: Option<usize>,
+) -> Vec<Value> {
+    let incoming = note_match_tokens(new_text);
+    if incoming.is_empty() {
+        return Vec::new();
+    }
+    let mut matches: Vec<(usize, usize, Value)> = Vec::new();
+    for (idx, existing) in memory.iter().enumerate() {
+        if Some(idx) == skip_index || existing.text.eq_ignore_ascii_case(new_text) {
+            continue;
+        }
+        let existing_tokens = note_match_tokens(&existing.text);
+        let mut shared: Vec<String> = incoming.intersection(&existing_tokens).cloned().collect();
+        if shared.is_empty() {
+            continue;
+        }
+        let has_topic = shared.iter().any(|t| t.starts_with("topic:"));
+        let word_matches = shared.iter().filter(|t| !t.starts_with("topic:")).count();
+        if !has_topic && word_matches < 2 {
+            continue;
+        }
+        shared.sort();
+        let display_shared: Vec<String> = shared
+            .into_iter()
+            .map(|t| {
+                t.strip_prefix("topic:")
+                    .map_or(t.clone(), |b| b.to_string())
+            })
+            .collect();
+        let score = word_matches * 2 + usize::from(has_topic);
+        matches.push((
+            score,
+            idx,
+            json!({
+                "number": idx + 1,
+                "text": existing.text,
+                "shared": display_shared,
+            }),
+        ));
+    }
+    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    matches.into_iter().take(5).map(|(_, _, v)| v).collect()
+}
+
 fn apply_update(
     coordinator: &mut CoordinatorRecord,
     params: &Map<String, Value>,
-) -> Result<(), DomainStateError> {
+) -> Result<MemoryUpdateInfo, DomainStateError> {
+    let mut info = MemoryUpdateInfo::default();
     if let Some(goal) = params.get("goal").and_then(Value::as_str) {
         let goal = goal.trim();
         if goal.chars().count() > COORDINATOR_GOAL_MAX_CHARS {
@@ -738,20 +1082,70 @@ fn apply_update(
                 "Keep a note to one line under {COORDINATOR_MEMORY_NOTE_MAX_CHARS} characters."
             )));
         }
-        if coordinator.memory.len() >= COORDINATOR_MEMORY_MAX_NOTES {
-            return Err(DomainStateError::bad_request(format!(
-                "Memory holds {COORDINATOR_MEMORY_MAX_NOTES} notes. Forget or merge old ones first."
-            )));
-        }
-        if !coordinator
-            .memory
-            .iter()
-            .any(|existing| existing.text.eq_ignore_ascii_case(&note))
-        {
-            coordinator.memory.push(CoordinatorMemoryNote {
-                text: note,
-                created_at: now_iso(),
-            });
+        let replace_nums = parse_replace_numbers(params)?;
+        if !replace_nums.is_empty() {
+            for &number in &replace_nums {
+                if number == 0 || number > coordinator.memory.len() {
+                    return Err(DomainStateError::bad_request(format!(
+                        "There is no note {number}. Run ghostex coordinator status memory to see the numbers."
+                    )));
+                }
+            }
+            let mut sorted = replace_nums.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            for &number in &sorted {
+                info.replaced_notes.push(json!({
+                    "number": number,
+                    "text": coordinator.memory[number - 1].text,
+                }));
+            }
+            let insert_at = sorted[0] - 1;
+            for &number in sorted.iter().rev() {
+                coordinator.memory.remove(number - 1);
+            }
+            let existing_idx = coordinator
+                .memory
+                .iter()
+                .position(|existing| existing.text.eq_ignore_ascii_case(&note));
+            let final_idx = if let Some(idx) = existing_idx {
+                idx
+            } else {
+                let pos = insert_at.min(coordinator.memory.len());
+                coordinator.memory.insert(
+                    pos,
+                    CoordinatorMemoryNote {
+                        text: note.clone(),
+                        created_at: now_iso(),
+                    },
+                );
+                pos
+            };
+            info.saved_number = Some(final_idx + 1);
+            info.overlapping_notes =
+                find_overlapping_notes(&coordinator.memory, &note, Some(final_idx));
+        } else {
+            let existing_idx = coordinator
+                .memory
+                .iter()
+                .position(|existing| existing.text.eq_ignore_ascii_case(&note));
+            let final_idx = if let Some(idx) = existing_idx {
+                idx
+            } else {
+                if coordinator.memory.len() >= COORDINATOR_MEMORY_MAX_NOTES {
+                    return Err(DomainStateError::bad_request(format!(
+                        "Memory holds {COORDINATOR_MEMORY_MAX_NOTES} notes. Replace an older note with `--replaces <n>` or forget one first."
+                    )));
+                }
+                coordinator.memory.push(CoordinatorMemoryNote {
+                    text: note.clone(),
+                    created_at: now_iso(),
+                });
+                coordinator.memory.len() - 1
+            };
+            info.saved_number = Some(final_idx + 1);
+            info.overlapping_notes =
+                find_overlapping_notes(&coordinator.memory, &note, Some(final_idx));
         }
     }
     if let Some(number) = params.get("forget").and_then(Value::as_u64) {
@@ -765,7 +1159,7 @@ fn apply_update(
         };
         coordinator.memory.remove(index);
     }
-    Ok(())
+    Ok(info)
 }
 
 pub(crate) fn session_title_of(session: &Value) -> String {

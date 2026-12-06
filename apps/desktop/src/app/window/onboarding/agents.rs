@@ -4,8 +4,8 @@
 use super::agent_cli::InstallEvent;
 use super::interact;
 use super::model::{
-    PRIMARY_AGENTS, all_installed_have_hooks, catalog_agent_name, default_agent_id,
-    installed_agents,
+    PRIMARY_AGENTS, agents_without_helper, all_installed_have_hooks, catalog_agent_name,
+    default_agent_id, installed_agents,
 };
 use super::primitives::*;
 use super::scan_log::{ExtraTone, ScanExtra, ScanLog};
@@ -80,7 +80,7 @@ type Phase = &'static str;
 
 impl GpuiOnboardingWindow {
     fn agents_mounted(&self) -> bool {
-        self.panel == 1
+        self.panel == AGENTS_PANEL
     }
 
     fn add_extra(&mut self, id: String, text: String, tone: ExtraTone) {
@@ -310,7 +310,7 @@ impl GpuiOnboardingWindow {
             (true, None) => self.agents_panel.connected_since = Some(now),
             (true, Some(since)) if now.saturating_duration_since(since) >= CONNECTED_HOLD => {
                 self.agents_panel.connected_since = None;
-                self.go(2, cx);
+                self.go(IMPORT_PANEL, cx);
             }
             (false, Some(_)) => self.agents_panel.connected_since = None,
             _ => {}
@@ -337,13 +337,33 @@ impl GpuiOnboardingWindow {
         self.update_settings(patch, cx);
     }
 
+    /// A connect attempt ended with an installed agent still missing Ghostex's helper: Next goes on
+    /// without it (Try again stays beside it).
+    fn connect_failed(&self) -> bool {
+        !self.agents_panel.connect_errors.is_empty()
+            && !self.agents_panel.connecting
+            && !self.agents_connected()
+    }
+
     fn connect_and_continue(&mut self, cx: &mut Context<Self>) {
+        // A failed connect never traps setup on this step (CDXC:Onboarding 2026-12-06 in
+        // `render_agents`).
+        if self.connect_failed() {
+            self.go(IMPORT_PANEL, cx);
+            return;
+        }
+        self.retry_connect(cx);
+    }
+
+    /// Installs Ghostex's helper for every installed agent that lacks it, then moves on once all
+    /// report it (`tick_agents`).
+    fn retry_connect(&mut self, cx: &mut Context<Self>) {
         let installed: Vec<String> = installed_agents(&self.agents)
             .into_iter()
             .map(|agent| agent.agent_id.clone())
             .collect();
         if self.agents_connected() || installed.is_empty() {
-            self.go(2, cx);
+            self.go(IMPORT_PANEL, cx);
             return;
         }
         self.set_right_tab(RightTab::Scan);
@@ -433,7 +453,7 @@ impl GpuiOnboardingWindow {
         );
         out.push(
             sub(s, 48.0, 212.0, 720.0, 16.0, false)
-                .child("Ghostex finds the agents already installed, installs the ones you are missing, and asks which one should be your default.")
+                .child(ghostex_i18n::tr("Ghostex finds the agents already installed, installs the ones you are missing, and asks which one should be your default."))
                 .into_any_element(),
         );
         let mut list = abs(s, 48.0, 264.0, Some(706.0), Some(228.0))
@@ -576,7 +596,7 @@ impl GpuiOnboardingWindow {
                             .flex()
                             .items_center()
                             .gap(s.px(8.0))
-                            .child(nm(s, 17.0, 500.0).child("Other agents"))
+                            .child(nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Other agents")))
                             .when(!other_missing.is_empty(), |row| {
                                 row.child(crate::app::element::count_badge_sized(
                                     other_missing.len().to_string(),
@@ -609,8 +629,8 @@ impl GpuiOnboardingWindow {
             )
             .into_any_element(),
         );
-        // CDXC:Onboarding 2026-11-11 DECISION:
-        // User, on the first-run page (step 13, Connect Ghostex to the agent), picked "Install in setup; ask here only for agents added later". Setup connects every installed agent when the user goes on (no switch, no Skip for now), so the Connect dialog at an agent's start is left for an agent installed after setup, and its Not now is remembered for that agent (gx_store/create/agent.rs).
+        // CDXC:Onboarding 2026-12-06 DECISION:
+        // User (approved `unblock_step1`, superseding the 2026-11-11 "no switch, no Skip for now"): setup still connects every installed agent when the user goes on ("Install in setup; ask here only for agents added later"), but when one of them fails to connect (an outdated CLI, a config it can't write), Next turns into "Continue without <Agent>" beside Try again, with a note that it can be connected later in Settings → Agents. One broken agent never keeps a new user on this step. The Connect dialog at an agent's start still covers agents added later, and its Not now is remembered for that agent (gx_store/create/agent.rs).
         // The agents that still need Ghostex's helper, in list order.
         let needs_helper: Vec<String> = installed
             .iter()
@@ -650,7 +670,7 @@ impl GpuiOnboardingWindow {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(nm(s, 17.0, 500.0).child("Ghostex integration"))
+                .child(nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Ghostex integration")))
                 .child(ss(s, 12.5).child(integration_detail)),
         )
         .when(connected && !installed.is_empty(), |this| {
@@ -675,9 +695,21 @@ impl GpuiOnboardingWindow {
             )
             .into_any_element(),
         );
-        // Named after what it does: Next when nothing needs a helper, else the agent it connects.
+        // Named after what it does: Next when nothing needs a helper, else the agent it connects,
+        // or, after a failed connect, the agents setup goes on without.
+        let connect_failed = self.connect_failed();
+        let not_connected: Vec<String> = agents_without_helper(&self.agents)
+            .into_iter()
+            .map(|agent| agent.name.clone())
+            .collect();
         let next_label = if connected || installed.is_empty() {
             "Next".to_string()
+        } else if connect_failed {
+            if not_connected.len() == 1 {
+                format!("Continue without {}", not_connected[0])
+            } else {
+                format!("Continue without {} agents", not_connected.len())
+            }
         } else if connecting {
             "Connecting…".to_string()
         } else if needs_helper.len() == 1 {
@@ -688,6 +720,21 @@ impl GpuiOnboardingWindow {
         out.extend(self.render_sign_in_line(s, now, window, cx));
         out.push(
             foot_actions(s, 1)
+                .when(connect_failed && !scanning, |row| {
+                    row.child(self.control(
+                        s,
+                        ghost(s, "agents-retry-connect", "Try again", 15.5, false),
+                        "agents-retry-connect",
+                        interact::Ring::new(8.0, 1.0),
+                        interact::Keys::EnterSpace,
+                        cx,
+                        |this, _, cx| {
+                            if !(this.agents_loading || this.agents_panel.connecting) {
+                                this.retry_connect(cx);
+                            }
+                        },
+                    ))
+                })
                 .child({
                     let next = cta(
                         s,
@@ -719,20 +766,44 @@ impl GpuiOnboardingWindow {
                 })
                 .into_any_element(),
         );
-        if !self.agents_panel.connect_errors.is_empty() && !connected {
+        // What failed stays in the tooltip and the scan log; the line itself says what to do.
+        if connect_failed && !not_connected.is_empty() {
             let joined = self.agents_panel.connect_errors.join("\n");
+            let names = join_names(&not_connected);
+            let note = format!(
+                "{names} didn't connect. You can go on without {} and connect {} later in Settings → Agents.",
+                if not_connected.len() == 1 {
+                    "it"
+                } else {
+                    "them"
+                },
+                if not_connected.len() == 1 {
+                    "it"
+                } else {
+                    "them"
+                },
+            );
             out.push(
                 abs(s, 48.0, 812.0, Some(706.0), None)
                     .id("agents-connect-errors")
+                    .flex()
+                    .items_center()
+                    .gap(s.px(8.0))
                     .font_family(super::fonts::dm_sans())
                     .text_size(s.px(13.0))
                     .line_height(s.px(18.0))
-                    .text_color(hex(0xff6b62))
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis()
+                    .text_color(hex(0xf2c46d))
                     .tooltip(move |window, cx| Tooltip::new(joined.clone()).build(window, cx))
-                    .child(self.agents_panel.connect_errors.join(" · "))
+                    .child(icon(s, "warn", 14.0, 1.6, hex(0xf2c46d)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(note),
+                    )
                     .into_any_element(),
             );
         }

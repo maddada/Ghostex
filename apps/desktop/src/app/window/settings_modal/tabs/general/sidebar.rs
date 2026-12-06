@@ -353,6 +353,20 @@ fn sidebar_section(
             false,
             cx,
         ));
+        // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs (Recent activity by
+        // default); the Unified sidebar's own row is `unifiedSessionOrder`.
+        rows.extend(page.select(
+            g,
+            s,
+            "projectSessionOrder",
+            "Session order",
+            "Order the Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu.",
+            g.options("PROJECT_SESSION_ORDER_OPTIONS"),
+            Some(256.0),
+            false,
+            window,
+            cx,
+        ));
         // CDXC:Worktrees 2026-11-06 DECISION in gx-core sidebar_view/worktree_fold.rs (an
         // advanced row, on by default); the Unified sidebar groups worktrees by repository itself.
         rows.extend(page.bool_choice(
@@ -444,6 +458,29 @@ fn sidebar_section(
             "sleepSessionWhenParking",
             "Sleep session when parking",
             "Sleep a session through its normal lifecycle immediately after it is parked.",
+            true,
+            cx,
+        ));
+        // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs (Q5429, tidy idle
+        // chats; two rows under parking, options page Q5883, user's pick: "two rows"; on at 7 days, Q5884, "on, 7 days").
+        rows.extend(page.select(
+            g,
+            s,
+            "autoParkIdleSessions",
+            "Park idle sessions after",
+            "Move a session to Parked when nothing has happened in it for this long. Never a session that is working or waiting for you, pinned, snoozed, or a coordinator's.",
+            g.options("AUTO_PARK_IDLE_OPTIONS"),
+            Some(160.0),
+            true,
+            window,
+            cx,
+        ));
+        rows.extend(page.toggle(
+            g,
+            s,
+            "autoParkWhenPullRequestMerges",
+            "Park a session when its pull request merges",
+            "Move a session to Parked when the pull request shown on its row is merged.",
             true,
             cx,
         ));

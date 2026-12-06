@@ -64,6 +64,11 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Result<Value, RendererCommandError> {
+        if command.action == "focusSession"
+            && let Some(server_id) = command.payload.get("serverId").and_then(Value::as_str)
+        {
+            return self.gx_store_focus_connected_computer_session(server_id, &command.payload, cx);
+        }
         let payload = super::project_path::with_registered_project_folder(
             &self.gx_store.core,
             &command.payload,
@@ -170,6 +175,15 @@ impl GhostexGpuiApp {
             RendererVerb::ReadResourcesSnapshot => {
                 Ok(self.gpui_native_resources_snapshot_export(cx))
             }
+            RendererVerb::OpenRemoteScreen {
+                machine_id,
+                viewer_url,
+            } => match self.open_remote_screen_window(machine_id, viewer_url, cx) {
+                Ok(()) => Ok(json!({ "accepted": true, "action": action, "ok": true })),
+                Err(error) => {
+                    Ok(json!({ "accepted": false, "action": action, "ok": false, "error": error }))
+                }
+            },
             RendererVerb::ReadFocusedSession => {
                 // This computer's sessions in `focused`/`onScreen`; a connected machine's go in
                 // `focusedElsewhere`/`onScreenElsewhere` with its gxserver's server id, which the
@@ -358,10 +372,15 @@ impl GhostexGpuiApp {
                         && self.renderer_open_remote_machine_id(&message).is_none()
                     {
                         self.open_browser_url_behind_install_prompt(message, window, cx);
+                        // After a failed download the Browser says so with Try again
+                        // (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs), and the agent
+                        // is told the same instead of "still loading".
+                        let error =
+                            crate::app::helpers::web_runtime::web_runtime_not_ready_agent_message();
                         return Ok(json!({
                             "accepted": false,
                             "action": action,
-                            "error": "The Browser's web runtime is not installed. Press Install in Ghostex's Browser, then open the page again.",
+                            "error": error,
                             "ok": false,
                         }));
                     }

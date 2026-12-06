@@ -111,11 +111,19 @@ fn start_work_command(args: &[String]) -> CliResult<()> {
             Value::String(absolute_project_path(&project_path)),
         );
     }
-    let result = call_gxserver_rpc(
-        "/api/startBoardWork",
-        &Value::Object(payload),
-        &parsed.flags,
-    )?;
+    // `--coordinator`: the bead goes to the project's main coordinator instead of a new session
+    // (server/src/board_start_work_target.rs), which needs the project to be named.
+    let endpoint = if parsed.flags.truthy("coordinator") {
+        if !payload.contains_key("projectId") && !payload.contains_key("projectPath") {
+            return Err(CliError::Other(
+                "board start-work --coordinator needs the project: --project-id <id> or --project-path <folder>.".to_string(),
+            ));
+        }
+        "/api/sendBoardWorkToCoordinator"
+    } else {
+        "/api/startBoardWork"
+    };
+    let result = call_gxserver_rpc(endpoint, &Value::Object(payload), &parsed.flags)?;
     print_json(&result);
     if is_failed_cli_result(&result) {
         crate::ghostex_cli::set_exit_code(1);

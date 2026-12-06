@@ -638,7 +638,13 @@ fn row_differences(check: &dyn Fn(&str, bool, String)) {
         view.groups
             .iter()
             .find(|group| group.core.group_id == group_id)
-            .and_then(|group| group.core.title_tooltip.clone())
+            .and_then(|group| {
+                group
+                    .core
+                    .title_tooltip
+                    .as_ref()
+                    .map(|tooltip| tooltip.text())
+            })
     };
     check(
         "a local parent project counts its worktree",
@@ -649,7 +655,7 @@ fn row_differences(check: &dyn Fn(&str, bool, String)) {
     check(
         "a remote parent project counts none, exactly as the projection does",
         worktrees_in(&remote, &format!("remote:{MACHINE}:group:R1"))
-            .is_some_and(|tooltip| tooltip.contains("0 worktrees")),
+            .is_some_and(|tooltip| !tooltip.contains("worktree")),
         format!(
             "{:?}",
             worktrees_in(&remote, &format!("remote:{MACHINE}:group:R1"))

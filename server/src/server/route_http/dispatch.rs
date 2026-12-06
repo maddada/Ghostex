@@ -539,6 +539,13 @@ async fn route_http_unboxed(
     };
     let mut body_json = body_json;
     drop_unrelayed_user_send(&caller, &parts.headers, &mut body_json);
+    drop_unrelayed_card_answer(&caller, &parts.headers, &mut body_json);
+    crate::machine_extensions::mark_relayed_from_user(
+        &caller,
+        &endpoint.path,
+        &parts.headers,
+        &mut body_json,
+    );
     // A session moved to another project keeps answering to its old project + session pair
     // (no_project/moved_refs.rs). The ids a connected computer names for its own sessions (a
     // thread's note, the coordinator of a rename, the sender of a check) are that computer's,
@@ -686,6 +693,14 @@ async fn route_http_unboxed(
             caller_token_hash,
         )
         .await;
+    }
+    if endpoint.path == crate::client_presence::REPORT_CLIENT_ACTIVITY_ENDPOINT {
+        return crate::client_presence::handle_report_client_activity_http(
+            &state,
+            &caller,
+            endpoint.path,
+            request_id,
+        );
     }
     if let Some(response) = super::super::security_http::route_security_http(
         &state,
@@ -839,7 +854,8 @@ fn peer_foreign_ref_keys(caller: &Principal, path: &str) -> &'static [&'static s
     }
     match path {
         crate::coordinators::THREAD_NOTE_ENDPOINT => &["projectId"],
-        crate::coordinators::RENAME_THREAD_ENDPOINT => &["coordinatorProjectId"],
+        crate::coordinators::RENAME_THREAD_ENDPOINT
+        | crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT => &["coordinatorProjectId"],
         "/api/checkAgentSessionWrite" | crate::session_chat_send::HELD_WITH_NEXT_ENDPOINT => {
             &["senderProjectId"]
         }
@@ -867,6 +883,28 @@ pub(in crate::server) fn drop_unrelayed_user_send(
     }
     if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
         params.remove(crate::session_chat_send::sender_mark::RELAYED_USER_SEND);
+    }
+}
+
+/// Drops `params.peerRelay` (an answer the user picked on a thread's card in a coordinator's chat
+/// on another computer, coordinators/remote_relay.rs) unless a connected computer sent it with the
+/// header only that computer's gxserver sets on its own call (`RELAYED_CARD_ANSWER_HEADER`), so
+/// neither an agent there, through its relay, nor any caller here can pass an answer on as the
+/// user's click.
+pub(in crate::server) fn drop_unrelayed_card_answer(
+    caller: &Principal,
+    headers: &axum::http::HeaderMap,
+    body: &mut Value,
+) {
+    if matches!(caller, Principal::Peer { .. })
+        && headers
+            .get(crate::coordinators::RELAYED_CARD_ANSWER_HEADER)
+            .is_some_and(|value| value.as_bytes() == b"1")
+    {
+        return;
+    }
+    if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
+        params.remove(crate::coordinators::PEER_RELAY_PARAM);
     }
 }
 

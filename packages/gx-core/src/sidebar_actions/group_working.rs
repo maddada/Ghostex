@@ -48,15 +48,30 @@ pub const SESSION_ORDER_ALPHABETICAL_ACTION: &str = "unifiedSessionOrderAlphabet
 /// `unifiedSessionOrder: created`.
 pub const SESSION_ORDER_CREATED_ACTION: &str = "unifiedSessionOrderCreated";
 
-/// The Session order row's value, for one of its three rows.
-fn session_order_value(command: &Value) -> Option<&'static str> {
+/// `projectSessionOrder: recent` (CDXC:Sidebar 2026-12-03 in sidebar_view/ordering.rs).
+pub const PROJECT_SESSION_ORDER_RECENT_ACTION: &str = "projectSessionOrderRecent";
+/// `projectSessionOrder: alphabetical`.
+pub const PROJECT_SESSION_ORDER_ALPHABETICAL_ACTION: &str = "projectSessionOrderAlphabetical";
+/// `projectSessionOrder: created`.
+pub const PROJECT_SESSION_ORDER_CREATED_ACTION: &str = "projectSessionOrderCreated";
+/// `projectSessionOrder: manual`.
+pub const PROJECT_SESSION_ORDER_MANUAL_ACTION: &str = "projectSessionOrderManual";
+
+/// The Session order row's setting key and value, for one of its seven rows (three for Unified, four for Project).
+fn session_order_value(command: &Value) -> Option<(&'static str, &'static str)> {
     if text_field(command, "type") != Some("sidebarAction") {
         return None;
     }
+    let unified = crate::sidebar_view::UNIFIED_SESSION_ORDER_SETTING_KEY;
+    let project = crate::sidebar_view::PROJECT_SESSION_ORDER_SETTING_KEY;
     match text_field(command, "action")? {
-        SESSION_ORDER_RECENT_ACTION => Some("recent"),
-        SESSION_ORDER_ALPHABETICAL_ACTION => Some("alphabetical"),
-        SESSION_ORDER_CREATED_ACTION => Some("created"),
+        SESSION_ORDER_RECENT_ACTION => Some((unified, "recent")),
+        SESSION_ORDER_ALPHABETICAL_ACTION => Some((unified, "alphabetical")),
+        SESSION_ORDER_CREATED_ACTION => Some((unified, "created")),
+        PROJECT_SESSION_ORDER_RECENT_ACTION => Some((project, "recent")),
+        PROJECT_SESSION_ORDER_ALPHABETICAL_ACTION => Some((project, "alphabetical")),
+        PROJECT_SESSION_ORDER_CREATED_ACTION => Some((project, "created")),
+        PROJECT_SESSION_ORDER_MANUAL_ACTION => Some((project, "manual")),
         _ => None,
     }
 }
@@ -145,13 +160,13 @@ pub fn plan_group_working_sessions(
             }),
         }));
     }
-    // So is the Unified sidebar's Session order, the one Settings > Sidebar picks.
-    if let Some(value) = session_order_value(command) {
+    // So is either sidebar's Session order, the one Settings > Sidebar picks.
+    if let Some((key, value)) = session_order_value(command) {
         return Some(SidebarActionPlan::one(ActionEffect::UpdateSettingsPatch {
             message: json!({
                 "type": "updateSettingsPatch",
-                "source": "sidebar:unifiedSessionOrder",
-                "patch": { crate::sidebar_view::UNIFIED_SESSION_ORDER_SETTING_KEY: value },
+                "source": format!("sidebar:{key}"),
+                "patch": { key: value },
             }),
         }));
     }

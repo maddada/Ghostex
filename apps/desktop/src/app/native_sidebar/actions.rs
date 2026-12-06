@@ -63,40 +63,6 @@ impl GhostexGpuiApp {
             if let Some(id) = action.command["groupId"].as_str() {
                 self.begin_native_sidebar_rename("project", id, window, cx);
             }
-        } else if action.command["type"] == "confirmCloseGroup" {
-            if let Some(id) = action.command["groupId"].as_str() {
-                let id = id.to_owned();
-                if let Some(group) =
-                    self.native_sidebar.snapshot.as_ref().and_then(|snapshot| {
-                        snapshot.groups.iter().find(|group| group.group_id == id)
-                    })
-                {
-                    let detail = if group.sessions.len() == 1 {
-                        format!("This will close 1 session in {}.", group.title)
-                    } else {
-                        format!(
-                            "This will close all {} sessions in {}.",
-                            group.sessions.len(),
-                            group.title
-                        )
-                    };
-                    let confirmation = ghostex_gx_core::CloseConfirmation {
-                        title: "Close group?".to_owned(),
-                        message: detail,
-                        confirm_label: "Close Group".to_owned(),
-                    };
-                    self.gx_store_confirm_in_app(
-                        confirmation,
-                        Box::new(move |app, cx| {
-                            app.dispatch_native_sidebar_command(
-                                json!({"type": "closeGroup", "groupId": id}),
-                                cx,
-                            )
-                        }),
-                        cx,
-                    );
-                }
-            }
         } else if action.command["type"] == "claudeCloudSessionAction" {
             // A Claude cloud session's Open on claude.ai and Bring to This Computer
             // (native_sidebar/claude_cloud.rs).
@@ -165,6 +131,11 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // The Snooze submenu's Pick a time… row opens the Snooze until window
+        // (snooze_until_modal_lifecycle.rs, Q5401).
+        if self.gx_store_run_snooze_pick_time(&command, cx) {
+            return;
+        }
         // Move to project on a chat in No project (move_to_project.rs): a gxserver call of its
         // own, then the moved chat opens.
         if command["type"] == "command" && command["message"]["type"] == "moveSessionToProject" {
@@ -187,6 +158,11 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // Undo for chat list actions (undo.rs): the reverse is read from the row as it is drawn
+        // now, before the action changes it, and remembered once the action goes ahead (after a
+        // Close's confirmation below).
+        #[cfg(not(ghostex_web))]
+        let undo = self.sidebar_undo_before(&command);
         // A pin call that carries a place in Pinned (a pinned drop in either sidebar, gx-core
         // sidebar_drag/pinned_order.rs) moves the local row first, on whichever machine the
         // session is, so the row lands under the pointer before gxserver answers.
@@ -206,6 +182,10 @@ impl GhostexGpuiApp {
         if self.gx_store_ask_before_sidebar_close(&command, cx) {
             return;
         }
+        #[cfg(not(ghostex_web))]
+        if let Some(undo) = undo {
+            self.sidebar_undo_record(undo, cx);
+        }
         // A row's context menu is built for the row the user opened, and since M4c the store
         // builds it: the panel is filled in this frame instead of after a round trip through the
         // old runtime (gx_store/sidebar_menus.rs).
@@ -219,6 +199,13 @@ impl GhostexGpuiApp {
         // A project menu's Clone on… row (background_jobs/clone_on.rs).
         if command["type"] == ghostex_gx_core::CLONE_PROJECT_ON_MACHINE {
             self.clone_project_on_machine(&command, cx);
+            return;
+        }
+        // A machine tab's Open Screen item (app/remote_screen_state.rs).
+        if command["type"] == "openRemoteScreen" {
+            if let Some(machine_id) = command["machineId"].as_str() {
+                self.remote_screen_open(machine_id.to_string(), cx);
+            }
             return;
         }
         // A machine tab's Update item (remote_conn/app_update.rs).

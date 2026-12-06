@@ -19,9 +19,6 @@ use std::{cell::Cell, rc::Rc};
 pub(super) const PROJECT_HEADER_CHEVRON_GUTTER: f32 = 18.0;
 /// How far the header box reaches left of where its parent places a row: the chevron slot minus the old 3px side margin, so the icon and name stay where they were.
 pub(super) const PROJECT_HEADER_CHEVRON_INSET: f32 = PROJECT_HEADER_CHEVRON_GUTTER - 3.0;
-/// The repo count's flex shrink against the name's 1: flex shrinks in proportion to it, so the
-/// count is clipped to nothing before the name loses a letter.
-const REPO_COUNT_SHRINK: f32 = 1000.0;
 
 impl GhostexGpuiApp {
     /// CDXC:Projects 2026-09-17 DECISION:
@@ -85,7 +82,8 @@ impl GhostexGpuiApp {
             .and_then(Value::as_str)
             .and_then(super::images::sidebar_image);
         // CDXC:MultiRepo 2026-11-27: a project that spans several repos draws stacked folders in
-        // its icon's place (a favicon still wins) and its repo count after the name.
+        // its icon's place (a favicon still wins). Its repo count is on the title's tooltip
+        // (CDXC:MultiRepo 2026-12-05 in gx-core sidebar_view/project_tooltip.rs), not after the name.
         let repo_count = group
             .project_context
             .as_ref()
@@ -127,23 +125,26 @@ impl GhostexGpuiApp {
             panes_only: false,
         };
         // The chips draw each computer's icon (CDXC:RemoteMachines 2026-11-12 in gx-core
-        // computer_icons.rs); the title's tooltip names the computers.
-        let tooltip = if group.machine_names.is_empty() {
-            group.title_tooltip.clone()
-        } else {
-            let computers = group
-                .machine_names
-                .iter()
-                .map(|chip| match chip.hidden {
-                    true => format!("On {} (sessions hidden)", chip.name),
-                    false => format!("On {}", chip.name),
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            Some(match &group.title_tooltip {
-                Some(title) => format!("{title}\n\n{computers}"),
-                None => format!("{}\n\n{computers}", group.title),
+        // computer_icons.rs); the title's tooltip names the computers on its "On" row, each with
+        // that icon (CDXC:Projects 2026-12-06 in gx-core sidebar_view/project_tooltip.rs).
+        let computers: Vec<super::project_tooltip::TooltipComputer> = group
+            .machine_names
+            .iter()
+            .map(|chip| super::project_tooltip::TooltipComputer {
+                name: chip.name.clone(),
+                icon: self
+                    .sidebar_machine_icon_asset(&chip.machine_id)
+                    .unwrap_or("titlebar/device-desktop.svg"),
+                hidden: chip.hidden,
             })
+            .collect();
+        let tooltip = match &group.title_tooltip {
+            Some(tooltip) => Some(tooltip.clone()),
+            None if !computers.is_empty() => Some(ghostex_gx_core::ProjectTooltip {
+                title: group.title.clone(),
+                ..Default::default()
+            }),
+            None => None,
         };
         let title = if let Some(editor) =
             self.native_sidebar.name_editor.as_ref().filter(|editor| {
@@ -178,22 +179,6 @@ impl GhostexGpuiApp {
                         .truncate()
                         .child(home_title.clone().unwrap_or_else(|| group.title.clone())),
                 )
-                // CDXC:MultiRepo 2026-11-29 WHY:
-                // The repo count gives way before the name does. With a fixed width it squeezed the name of Ghostex (a repo with 11 submodules, "12 repos") down to "…" on a computer whose header also drew three computer icons and its git stats.
-                .when(repo_count > 0 && home.is_none(), |title| {
-                    title.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .map(|mut count| {
-                                count.style().flex_shrink = Some(REPO_COUNT_SHRINK);
-                                count
-                            })
-                            .text_size(px(11.5 * scale))
-                            .text_color(appearance.muted)
-                            .child(format!("{repo_count} repos")),
-                    )
-                })
                 // CDXC:RemoteMachines 2026-11-21 DECISION:
                 // User, of Main Hub's header: "why dont i see the machine icons here so i can click to toggle each machine pls". Main Hub's header draws the same per-computer icons as a project's (the homes are one merged entry since Q1993, so gx-core fills its chips and hides a computer's chats there, its Chief of Staff included), with the same rules: shown while another computer is in the list, clickable only when more than one computer has a Main Hub. Main Hub's title keeps no tooltip of its own; its card opens on hover.
                 .children(group.machine_names.iter().filter_map(|chip| {
@@ -230,8 +215,9 @@ impl GhostexGpuiApp {
                                 tooltip_span.placement(),
                                 appearance.tooltip_delay,
                                 move |window, cx| {
-                                    super::tooltips::sidebar_tooltip(
+                                    super::project_tooltip::project_tooltip(
                                         tooltip.clone(),
+                                        computers.clone(),
                                         tooltip_span,
                                         scale,
                                         window,
@@ -294,11 +280,12 @@ impl GhostexGpuiApp {
             .when(home.is_some(), |row| {
                 let header_bounds = header_bounds.clone();
                 let card_key = id.clone();
-                row.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
-                    let top = header_bounds.get().map(|bounds| bounds.top().as_f32());
-                    app.hover_main_hub_row(card_key.clone(), top, *hovered, cx);
-                }))
-                .on_any_mouse_down(cx.listener(|app, _, _, cx| app.dismiss_main_hub_card(cx)))
+                row.on_prepaint(self.main_hub_card_row_probe(&card_key))
+                    .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                        let top = header_bounds.get().map(|bounds| bounds.top().as_f32());
+                        app.hover_main_hub_row(card_key.clone(), top, *hovered, cx);
+                    }))
+                    .on_any_mouse_down(cx.listener(|app, _, _, cx| app.dismiss_main_hub_card(cx)))
             })
             .child(self.native_sidebar.header_hover.probe(hover_id))
             // Its popover hangs under the list's header, not the pinned copy (folder_mark.rs).
@@ -390,8 +377,19 @@ impl GhostexGpuiApp {
                 row.child(super::bots::bot_status_dot(status, appearance))
             })
             .when(!hovered && bot_status.is_none(), |row| {
+                // The status dots' ring is the fill the header sits on (status.rs
+                // `session_row_ring`): the sidebar, a collapsed active project's selection or a
+                // drop target's blue.
+                let base = titlebar_background();
+                let ring = if self.native_sidebar_group_drop_target(&id) {
+                    base.blend(rgb(0x60a5fa).opacity(0.18).into())
+                } else if collapsed_active {
+                    base.blend(appearance.selected)
+                } else {
+                    base
+                };
                 row.children(super::project_status::project_status(
-                    group, hud, appearance,
+                    group, hud, appearance, ring,
                 ))
             })
             .when(hovered, |row| {

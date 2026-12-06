@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     body::{to_bytes, Body},
@@ -9,14 +9,36 @@ use serde_json::{json, Value};
 use crate::server::{AppState, RoutedResponse};
 
 use super::{
+    delivery::{self, Delivery},
     questions::page_questions,
     serve::VISUAL_PAGE_ROUTE_PREFIX,
-    store::{note_delivery, store_answers, store_outside_answers, StoreAnswersError},
+    store::{
+        page_exists, read_record, store_answers_with_delivery, store_outside_answers,
+        StoreAnswersError,
+    },
 };
 
 pub(crate) const VISUAL_PAGE_ANSWERS_SUFFIX: &str = "/answers";
-/// The page's `{answers}` body; answers are form fields, not files.
-pub(super) const ANSWERS_BODY_MAX_BYTES: usize = 64 * 1024;
+/// The page's `{answers}` body, and its `{draft}` (drafts.rs): picks and what the reader typed, not
+/// files (pasted images go through the `/image` route).
+///
+/// CDXC:SessionChat 2026-12-05 WHY:
+/// 1 MiB is about 19 hours of nonstop dictation or 36 hours of typing into one page, so no reader reaches it, while a runaway page still cannot grow a record without end. The 64 KiB it replaced was reached by a page of long notes: the draft stopped saving and Send was refused (CDXC:SessionChat 2026-12-05 DECISION in theme.rs).
+pub(crate) const ANSWERS_BODY_MAX_BYTES: usize = 1024 * 1024;
+
+/// What the reader is told when the message their answers make is longer than a send can type
+/// into the agent.
+pub(super) const ANSWERS_TOO_LONG: &str =
+    "Your answers are too long to send to the agent at once. Shorten the longest notes, then send again.";
+
+/// Whether the message the agent would get is longer than a send can type into it
+/// (`GXSERVER_ZMX_SEND_TEXT_LIMIT_BYTES`, which `sendSessionChatMessage` refuses past).
+///
+/// CDXC:SessionChat 2026-12-05 WHY:
+/// A draft can hold 1 MiB, but the answers reach the agent as one message (`<ghostex-page-answers>` around the answers as pretty JSON, a few hundred bytes more for a 35-question page), and a send refuses anything over 512 KiB. Answers stored first and refused at that send left the page answered and closed and the chat with a failed card whose Retry failed again. So the message is measured, exactly, before anything is stored: Send is refused with the reason, the page stays open with the reader's text, and they can shorten it. Import answers (import.rs) and a shared link's answers (`submit_outside_answers`) are checked the same way.
+pub(super) fn too_long_for_agent(message: &str) -> bool {
+    message.len() > crate::zmx::GXSERVER_ZMX_SEND_TEXT_LIMIT_BYTES
+}
 
 /// Whether `POST <path>` is a page's answers route, `/visual/<id>/answers`.
 pub(crate) fn is_answers_route(path: &str) -> bool {
@@ -37,6 +59,8 @@ pub(crate) async fn submit(
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .and_then(|rest| rest.strip_suffix(VISUAL_PAGE_ANSWERS_SUFFIX))
+        // Before the body is read: this route answers before the auth gate.
+        .filter(|id| page_exists(&state.paths.root_dir, id))
         .map(str::to_string)
     else {
         return reply(
@@ -47,10 +71,18 @@ pub(crate) async fn submit(
     let Ok(bytes) = axum::body::to_bytes(body, ANSWERS_BODY_MAX_BYTES).await else {
         return reply(
             StatusCode::PAYLOAD_TOO_LARGE,
-            json!({"ok": false, "error": "The answers are larger than 64 KiB."}),
+            json!({"ok": false, "error": "The answers are larger than 1 MiB."}),
         );
     };
-    let answers = match serde_json::from_slice::<Value>(&bytes) {
+    let started = Instant::now();
+    let body = serde_json::from_slice::<Value>(&bytes);
+    if let Ok(body) = &body {
+        if let Some(key) = body["retryDeliveryId"].as_str() {
+            let (status, result) = delivery::retry(state, id, key.to_string()).await;
+            return reply(status, result);
+        }
+    }
+    let answers = match body {
         Ok(Value::Object(mut body)) if body.contains_key("answers") => {
             body.remove("answers").unwrap_or(Value::Null)
         }
@@ -62,11 +94,54 @@ pub(crate) async fn submit(
         }
     };
     let state_dir = state.paths.root_dir.clone();
+    // The message the agent will get, built once (it reads the page's record and questions from
+    // disk) and measured before anything is stored. A seen-only acknowledgement on a page with no
+    // questions sends nothing to the chat (`is_seen_only_answers`).
+    let prepared = {
+        let (state_dir, id, answers) = (state_dir.clone(), id.clone(), answers.clone());
+        tokio::task::spawn_blocking(move || {
+            let has_questions =
+                page_questions(&state_dir, &id).is_some_and(|(_, questions)| !questions.is_empty());
+            if !has_questions && is_seen_only_answers(&answers) {
+                return None;
+            }
+            let title = read_record(&state_dir, &id)
+                .and_then(|record| {
+                    record
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| "Live page".to_string());
+            Some(tagged_answers_message(&state_dir, &id, &title, &answers))
+        })
+        .await
+    };
+    let Ok(message) = prepared else {
+        return reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok": false, "error": "The answers could not be saved."}),
+        );
+    };
+    let seen_only = message.is_none();
+    if let Some(message) = &message {
+        if too_long_for_agent(message) {
+            return reply(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"ok": false, "error": ANSWERS_TOO_LONG}),
+            );
+        }
+    }
+    let checked = started.elapsed();
     let stored = {
         let state_dir = state_dir.clone();
         let id = id.clone();
         let answers = answers.clone();
-        tokio::task::spawn_blocking(move || store_answers(&state_dir, &id, &answers)).await
+        let delivery = message.map(|message| Delivery::new(message, true));
+        tokio::task::spawn_blocking(move || {
+            store_answers_with_delivery(&state_dir, &id, &answers, delivery.as_ref())
+        })
+        .await
     };
     let record = match stored {
         Ok(Ok(record)) => record,
@@ -96,116 +171,114 @@ pub(crate) async fn submit(
         }
     };
     let answered_at = record["answeredAt"].clone();
-    {
-        let (state, record, answers) = (state.clone(), record.clone(), answers.clone());
-        let _ = tokio::task::spawn_blocking(move || note_flow_page_seen(&state, &record, &answers))
-            .await;
-    }
-    let session = record
-        .get("sessionRef")
-        .and_then(Value::as_str)
-        .map(crate::agent_hooks::probing::parse_global_session_ref);
-    let Some((Some(project_id), Some(session_id))) = session else {
-        note_delivery(&state_dir, &id, Some("The page has no publishing session."));
+    delivery::log_timing(
+        &state,
+        "visualPageAnswersSaved",
+        started.elapsed(),
+        json!({
+            "pageId": id, "seenOnly": seen_only, "validationMs": checked.as_millis(), "storeMs": (started.elapsed() - checked).as_millis(),
+        }),
+    );
+    if seen_only {
+        tokio::task::spawn_blocking(move || {
+            let started = Instant::now();
+            note_flow_page_seen(&state, &record, &answers);
+            mark_seen_locally(&state, &record, &id);
+            delivery::log_timing(
+                &state,
+                "visualPageQuestionsRefreshed",
+                started.elapsed(),
+                json!({"pageId": id, "seenOnly": true}),
+            );
+        });
         return reply(
             StatusCode::OK,
-            json!({"ok": true, "answeredAt": answered_at, "delivered": false,
-                   "error": "Saved, but the session that published this page is unknown, so no agent was told."}),
+            json!({"ok": true, "answeredAt": answered_at, "queued": false,
+                   "delivered": true, "deliveryPending": false}),
         );
-    };
-    let title = record
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("Live page")
-        .to_string();
-    let message = tagged_answers_message(&state_dir, &id, &title, &answers);
-    // The stored answers already settle the page (`page_answered`): every client drops it from its
-    // lists now, and the page's window closes on this reply, while the answers are still being
-    // typed into the agent below.
-    //
-    // CDXC:SessionStatus 2026-11-26 DECISION:
-    // User: "I wanted it to be gone as soon as I answer", on the phone and the computer. The reply
-    // no longer waits for the agent to be told (typing into a terminal can take many seconds), so
-    // the page window and the phone's page sheet close at once. A failure to tell the agent is kept
-    // with the page (`note_delivery`), as before, when the window also closed. Supersedes the
-    // 2026-10-11 timing in apps/desktop/src/app/window/visual_page_modal.rs only in when gxserver
-    // answers: the window still stays open when gxserver cannot take the answers.
-    {
-        let (refresh_state, project_id, session_id) =
-            (state.clone(), project_id.clone(), session_id.clone());
-        let _ = tokio::task::spawn_blocking(move || {
-            crate::session_chat_open_questions::refresh(
-                &refresh_state,
-                &project_id,
-                &session_id,
-                None,
-            );
-        })
-        .await;
     }
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
-    tokio::spawn(async move {
-        let (error, _) = deliver(
+    delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
+    tokio::task::spawn_blocking(move || {
+        let started = Instant::now();
+        note_flow_page_seen(&state, &record, &answers);
+        delivery::refresh(&state, &record);
+        delivery::log_timing(
             &state,
-            project_id.clone(),
-            session_id.clone(),
-            message.clone(),
-            format!("visual-page-{id}"),
-        )
-        .await;
-        let state_dir = state.paths.root_dir.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            note_delivery(&state_dir, &id, error.as_deref());
-            if let Some(error) = error.as_deref() {
-                keep_undelivered(&state, &project_id, &session_id, &message, error);
-            }
-            crate::session_chat_open_questions::refresh(&state, &project_id, &session_id, None);
-        })
-        .await;
+            "visualPageQuestionsRefreshed",
+            started.elapsed(),
+            json!({"pageId": id}),
+        );
     });
+    // Existing clients use ok/answeredAt to close the page. deliveryPending describes where
+    // "delivered" is an acceptance acknowledgement for those clients.
     reply(
         StatusCode::OK,
-        json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle, "delivered": true}),
+        json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
+               "delivered": true, "deliveryPending": true}),
     )
 }
 
-/// Answers the agent could not be told after the reply went back to the page: kept in the session's
-/// chat as a failed message with the reason, as a failed chat send is (`queue_failed_send`), so they
-/// are never lost silently. False when the session is gone, so nothing can hold them; the page's
-/// record still says why (`note_delivery`).
+/// Whether `answers` is only a seen/archive acknowledgement with no typed reply, note, or other
+/// answer.
 ///
-/// CDXC:SessionChat 2026-11-26 DECISION:
-/// User, through the coordinator, once a page's Send stopped waiting for the agent to be typed to: "what happens if that typing then fails (agent gone, session closed, terminal busy, remote computer offline)? The answers must not be lost silently." A busy, starting, sleeping or asking agent was already handled by the send itself, which queues the answers and sends them when the agent can take them. Any other failure (the paste never showed, Enter did not submit, the terminal is gone) keeps the answers as the chat's failed message card: the real reason, Retry and Fix it, the sidebar's dot and a notification (CDXC:SessionChat 2026-10-31 in session_chat_send_failure.rs), and the card retires itself if the transcript turns out to hold them. The page stays answered and out of Needs you; the failed card is what asks for the user.
-fn keep_undelivered(
-    state: &AppState,
-    project_id: &str,
-    session_id: &str,
-    message: &str,
-    error: &str,
-) -> bool {
-    let mut params = serde_json::Map::new();
-    params.insert("projectId".to_string(), json!(project_id));
-    params.insert("sessionId".to_string(), json!(session_id));
-    let Ok(target) = crate::session_chat_send::resolve_session_chat_send_target(
-        state,
-        &params,
-        "sendSessionChatMessage",
-    ) else {
+/// CDXC:SessionChat 2026-12-06 DECISION:
+/// User: "for every status page when i mark it seen we shouldn't send a message to the
+/// coordinator. I think same for pings (needs you / asks) that don't ask any questions: if i
+/// just selected archive at the bottom then we just remove the page from the dock but don't send
+/// anything to the coordinator (we need to mark it as read)". A seen-only submission on a page
+/// with no questions records `answeredAt` and marks the page read without sending a
+/// `<ghostex-page-answers>` chat message that would wake the agent; any typed reply, note, or
+/// answer keeps sending as before.
+pub(super) fn is_seen_only_answers(answers: &Value) -> bool {
+    let Some(map) = answers.as_object() else {
         return false;
     };
-    // `deliver` hands back the send's reply body; its `message` is the reason the card shows.
-    let reason = serde_json::from_str::<Value>(error)
-        .ok()
-        .and_then(|reply| {
-            reply
-                .get("message")
-                .or_else(|| reply.get("error"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| error.to_string());
-    crate::session_chat_send_wake::queue_failed_send(state, &target, message, &reason).is_ok()
+    if map.get("seen") != Some(&Value::Bool(true)) {
+        return false;
+    }
+    map.iter().all(|(key, value)| {
+        key == "seen"
+            || match value {
+                Value::Null => true,
+                Value::String(text) => text.trim().is_empty(),
+                _ => false,
+            }
+    })
+}
+
+/// Records a silent seen/archive on the publishing session so every client (including phones
+/// already installed) drops the page from Needs you and the dock, shows it as Seen, and remembers
+/// it as read without sending a chat message.
+pub(super) fn mark_seen_locally(state: &AppState, record: &Value, id: &str) {
+    let reference = record["sessionRef"].as_str().unwrap_or_default();
+    if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
+        return;
+    }
+    let (Some(project), Some(session)) =
+        crate::agent_hooks::probing::parse_global_session_ref(reference)
+    else {
+        return;
+    };
+    let _ = crate::session_chat_open_questions::set_removed(state, &project, &session, id);
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let title: String = record
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace('"', "'");
+        let name = if title.is_empty() {
+            "an untitled form or page (marked read)".to_string()
+        } else {
+            format!("\"{title}\" (marked read)")
+        };
+        crate::session_chat_dismissed::record(&db, &project, &session, &name);
+    }
+    crate::session_chat_open_questions::refresh(state, &project, &session, None);
 }
 
 /// Whether a page's record was published from the coordinator flow page's file (`ghostex
@@ -223,7 +296,7 @@ fn is_flow_page(state: &AppState, record: &Value) -> bool {
 
 /// A coordinator flow page marked seen: no coordinator sends it again (coordinators/setup.rs
 /// `flow_page_seen`).
-fn note_flow_page_seen(state: &AppState, record: &Value, answers: &Value) {
+pub(super) fn note_flow_page_seen(state: &AppState, record: &Value, answers: &Value) {
     if answers["seen"] != Value::Bool(true) || !is_flow_page(state, record) {
         return;
     }
@@ -236,13 +309,10 @@ fn note_flow_page_seen(state: &AppState, record: &Value, answers: &Value) {
     }
 }
 
-/// The Inbox's Seen on a coordinator flow page: sent as the page's own Archive sends it (`{"seen":
-/// true}` through its answers route), so the coordinator hears at once and no coordinator sends
-/// the page again. `false` for any other page, or one already answered, which Seen dismisses
-/// quietly as before (session_chat_dismissed.rs).
-///
-/// CDXC:Coordinators 2026-11-26 DECISION:
-/// The user, of the flow page a coordinator sends after its setup is saved: "Only when the user marks it seen, send the last question (the Live page suggestions offer)". Seen in the Inbox is silent for every other page (CDXC:SessionChat 2026-11-17 in session_chat_dismissed.rs), which would leave that question waiting for the user's next message, so on this one page Seen does what the page's Archive does.
+/// The Inbox's Seen on a coordinator flow page: records `{"seen": true}` on the page's record
+/// (and `flow_page_seen`) through `submit`, silently without sending a chat message (CDXC:SessionChat
+/// 2026-12-06 DECISION). `false` for any other page, or one already answered, which Seen dismisses
+/// quietly via `set_removed` (session_chat_dismissed.rs).
 pub(crate) async fn mark_flow_page_seen(state: &AppState, id: &str) -> bool {
     let record = {
         let state_dir = state.paths.root_dir.clone();
@@ -277,53 +347,79 @@ pub(super) async fn deliver(
     message: String,
     send_request_id: String,
 ) -> (Option<String>, bool) {
-    let wait_for_idle =
-        crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
+    deliver_message(
+        state,
+        project_id,
+        session_id,
+        message,
+        send_request_id,
+        true,
+        false,
+    )
+    .await
+}
+
+pub(super) async fn deliver_message(
+    state: &Arc<AppState>,
+    project_id: String,
+    session_id: String,
+    message: String,
+    send_request_id: String,
+    as_user: bool,
+    collab: bool,
+) -> (Option<String>, bool) {
+    let wait_for_idle = !collab
+        && crate::session_chat_catch_up::chat_setting_enabled(
+            &state.paths,
+            "chatAnswersWaitForIdle",
+        );
     let error = if wait_for_idle {
         // The user's own answers, queued until the agent is idle: recorded as theirs like the
         // send below, so the queued send settles what they answer (security review of #996:
         // only recorded sends act as the user's words, session_chat_queue_runtime/send.rs
         // `users_own_words`).
-        crate::session_chat_send::sender_mark::note_user_send(
-            &state.paths,
-            &project_id,
-            &session_id,
-            &message,
-        );
+        if as_user {
+            crate::session_chat_send::sender_mark::note_user_send(
+                &state.paths,
+                &project_id,
+                &session_id,
+                &message,
+            );
+        }
+        let body = json!({"params": {
+            "projectId": project_id,
+            "sessionId": session_id,
+            "text": message,
+            "sendRequestId": send_request_id,
+        }});
         let queue_state = state.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut params = serde_json::Map::new();
-            params.insert("projectId".to_string(), json!(project_id));
-            params.insert("sessionId".to_string(), json!(session_id));
-            params.insert("text".to_string(), json!(message));
-            crate::session_chat_queue::handle_session_chat_queue_endpoint(
-                &queue_state.paths,
-                queue_state.metadata.server_id.as_str(),
-                "/api/queueSessionChatPrompt",
-                &params,
-            )
-            .map(|result| {
-                if result.broadcast {
-                    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-                        &queue_state,
-                        &project_id,
-                        &session_id,
-                    );
-                }
-            })
-            .map_err(|error| error.message)
-        })
-        .await
-        .unwrap_or_else(|_| Err("The answers could not be queued.".to_string()))
-        .err()
+        let queued = crate::session_chat_send_requests::send_once(
+            state,
+            "/api/queueSessionChatPrompt".to_string(),
+            send_request_id,
+            &body,
+            move |_, endpoint, request_id, body| async move {
+                crate::session_chat_queue_runtime::handle_session_chat_queue_http(
+                    &queue_state,
+                    endpoint,
+                    request_id,
+                    &body,
+                )
+                .await
+            },
+        )
+        .await;
+        send_error(queued).await
     } else {
         // The user's own answers on a page: they settle the asks they name.
-        crate::session_chat_send::sender_mark::note_user_send(
-            &state.paths,
-            &project_id,
-            &session_id,
-            &message,
-        );
+        if as_user {
+            crate::session_chat_send::sender_mark::note_user_send(
+                &state.paths,
+                &project_id,
+                &session_id,
+                &message,
+            );
+        }
         let body = json!({"params": {
             "projectId": project_id,
             "sessionId": session_id,
@@ -337,16 +433,19 @@ pub(super) async fn deliver(
             &body,
         )
         .await;
-        if sent.response.status().is_success() {
-            None
-        } else {
-            let bytes = to_bytes(sent.response.into_body(), 64 * 1024)
-                .await
-                .unwrap_or_default();
-            Some(String::from_utf8_lossy(&bytes).to_string())
-        }
+        send_error(sent).await
     };
     (error, wait_for_idle)
+}
+
+async fn send_error(response: RoutedResponse) -> Option<String> {
+    if response.response.status().is_success() {
+        return None;
+    }
+    let bytes = to_bytes(response.response.into_body(), 64 * 1024)
+        .await
+        .unwrap_or_default();
+    Some(String::from_utf8_lossy(&bytes).to_string())
 }
 
 /// The message the publishing agent receives.
@@ -379,8 +478,11 @@ pub(crate) fn tagged_answers_message(
 
 /// Maximum sanitized length of an outside visitor's display name.
 const OUTSIDE_NAME_MAX_CHARS: usize = 60;
-/// Maximum length of a single string answer value from an outside visitor.
-const OUTSIDE_VALUE_MAX_CHARS: usize = 8 * 1024;
+/// Maximum length of a single string answer value from an outside visitor: as long as a send
+/// can type into the agent, so a long note is limited by the exact check on the whole message
+/// in `submit_outside_answers` (the 8 Ki characters this replaced refused a long note on a
+/// shared review page).
+const OUTSIDE_VALUE_MAX_CHARS: usize = crate::zmx::GXSERVER_ZMX_SEND_TEXT_LIMIT_BYTES;
 /// Maximum number of entries in an outside answers payload.
 const OUTSIDE_MAX_FIELDS: usize = 80;
 /// Maximum items in a multi-select answer array from an outside visitor.
@@ -470,6 +572,7 @@ pub(crate) async fn submit_outside_answers(
     id: &str,
     raw_name: &str,
     answers: Value,
+    submission_id: Option<uuid::Uuid>,
 ) -> Result<Value, (StatusCode, String)> {
     let Some(name) = sanitize_outside_name(raw_name) else {
         return Err((
@@ -500,12 +603,31 @@ pub(crate) async fn submit_outside_answers(
     if let Err(reason) = validate_outside_answers(&answers, &questions) {
         return Err((StatusCode::BAD_REQUEST, reason.to_string()));
     }
+    let keys: Vec<(String, String)> = questions
+        .into_iter()
+        .map(|question| (question.key, question.tag))
+        .collect();
+    let message = ghostex_gx_visual::questions::page_answers_message_outside(
+        id, &title, &answers, &keys, &name,
+    );
+    if too_long_for_agent(&message) {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, ANSWERS_TOO_LONG.to_string()));
+    }
+    let started = Instant::now();
     let state_dir = state.paths.root_dir.clone();
     let id_owned = id.to_string();
     let name_owned = name.clone();
-    let answers_owned = answers.clone();
+    let delivery_id = submission_id.unwrap_or_else(uuid::Uuid::new_v4).to_string();
+    let key = delivery_id.clone();
     let stored = tokio::task::spawn_blocking(move || {
-        store_outside_answers(&state_dir, &id_owned, &name_owned, &answers_owned)
+        store_outside_answers(
+            &state_dir,
+            &id_owned,
+            &name_owned,
+            &answers,
+            &key,
+            &Delivery::new(message, false),
+        )
     })
     .await
     .map_err(|_| {
@@ -514,8 +636,8 @@ pub(crate) async fn submit_outside_answers(
             "The answers could not be saved.".to_string(),
         )
     })?;
-    let record = match stored {
-        Ok(record) => record,
+    let answered_at = match stored {
+        Ok(answered_at) => answered_at,
         Err(StoreAnswersError::NotFound) => {
             return Err((StatusCode::NOT_FOUND, "No such page.".to_string()));
         }
@@ -532,126 +654,19 @@ pub(crate) async fn submit_outside_answers(
             ));
         }
     };
-    let session = record
-        .get("sessionRef")
-        .and_then(Value::as_str)
-        .map(crate::agent_hooks::probing::parse_global_session_ref);
-    let Some((Some(project_id), Some(session_id))) = session else {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "This page is not linked to an active session.".to_string(),
-        ));
-    };
-    let keys: Vec<(String, String)> = questions
-        .into_iter()
-        .map(|question| (question.key, question.tag))
-        .collect();
-    let message = ghostex_gx_visual::questions::page_answers_message_outside(
-        id, &title, &answers, &keys, &name,
-    );
-    let send_id = format!("visual-page-outside-{id}-{}", uuid::Uuid::new_v4());
-    let (error, wait_for_idle) = deliver_outside(
+    delivery::log_timing(
         &state,
-        project_id.clone(),
-        session_id.clone(),
-        message,
-        send_id,
-    )
-    .await;
-    let refresh_state = state.clone();
-    let refresh_project = project_id.clone();
-    let refresh_session = session_id.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        crate::session_chat_open_questions::refresh(
-            &refresh_state,
-            &refresh_project,
-            &refresh_session,
-            None,
-        );
-    })
-    .await;
-    let answered_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    match error {
-        None => Ok(json!({
-            "ok": true,
-            "by": name,
-            "answeredAt": answered_at,
-            "queued": wait_for_idle,
-            "delivered": true,
-        })),
-        Some(error) => Ok(json!({
-            "ok": true,
-            "by": name,
-            "answeredAt": answered_at,
-            "queued": false,
-            "delivered": false,
-            "error": format!("Saved, but the agent was not told: {error}"),
-        })),
-    }
-}
-
-/// Delivers an outside visitor's `<ghostex-page-answers>` message to the publishing session
-/// without calling `note_user_send`, so gxserver never treats it as the user's own send.
-async fn deliver_outside(
-    state: &Arc<AppState>,
-    project_id: String,
-    session_id: String,
-    message: String,
-    send_request_id: String,
-) -> (Option<String>, bool) {
+        "sharedVisualPageAnswersSaved",
+        started.elapsed(),
+        json!({"pageId": id}),
+    );
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
-    let error = if wait_for_idle {
-        let queue_state = state.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut params = serde_json::Map::new();
-            params.insert("projectId".to_string(), json!(project_id));
-            params.insert("sessionId".to_string(), json!(session_id));
-            params.insert("text".to_string(), json!(message));
-            crate::session_chat_queue::handle_session_chat_queue_endpoint(
-                &queue_state.paths,
-                queue_state.metadata.server_id.as_str(),
-                "/api/queueSessionChatPrompt",
-                &params,
-            )
-            .map(|result| {
-                if result.broadcast {
-                    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-                        &queue_state,
-                        &project_id,
-                        &session_id,
-                    );
-                }
-            })
-            .map_err(|error| error.message)
-        })
-        .await
-        .unwrap_or_else(|_| Err("The answers could not be queued.".to_string()))
-        .err()
-    } else {
-        let body = json!({"params": {
-            "projectId": project_id,
-            "sessionId": session_id,
-            "text": message,
-            "sendRequestId": send_request_id,
-        }});
-        let sent = crate::session_chat_send::handle_send_session_chat_message_http(
-            state,
-            "/api/sendSessionChatMessage".to_string(),
-            send_request_id,
-            &body,
-        )
-        .await;
-        if sent.response.status().is_success() {
-            None
-        } else {
-            let bytes = to_bytes(sent.response.into_body(), 64 * 1024)
-                .await
-                .unwrap_or_default();
-            Some(String::from_utf8_lossy(&bytes).to_string())
-        }
-    };
-    (error, wait_for_idle)
+    delivery::start(state, id.to_string(), delivery_id);
+    Ok(json!({
+        "ok": true, "by": name, "answeredAt": answered_at, "queued": wait_for_idle,
+        "delivered": true, "deliveryPending": true,
+    }))
 }
 
 pub(super) fn reply(status: StatusCode, body: Value) -> RoutedResponse {

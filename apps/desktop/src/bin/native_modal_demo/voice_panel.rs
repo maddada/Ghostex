@@ -22,8 +22,8 @@ use super::voice_panel_layout as layout;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    point, px, rgba, size, svg,
+    Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
+    rgba, size, svg,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -143,10 +143,20 @@ impl Render for VoicePanelDemo {
         } else {
             HoldLook::Ready
         };
-        let tooltip: SharedString = match state {
-            "muted" => "Unmute to talk (or hold Space)".into(),
-            "regular" => "Hold to talk while muted (or hold Space)".into(),
-            _ => "Hold to talk (or hold Space)".into(),
+        // As the panel's `voice_agent_hold_tooltip`, with a Hold to Talk hotkey set (it has none
+        // by default).
+        let tooltip = controls::HoldTip {
+            label: match state {
+                "muted" => "Unmute to talk",
+                "regular" => "Hold to talk while muted",
+                _ => "Hold to talk",
+            }
+            .into(),
+            hotkey: Some(if cfg!(target_os = "macos") {
+                "⌃⌥Space".into()
+            } else {
+                "Ctrl+Alt+Space".into()
+            }),
         };
         let strip = match state {
             "speaking" => StripContent::StopTalking,

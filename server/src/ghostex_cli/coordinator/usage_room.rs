@@ -50,7 +50,7 @@ const SHORT_PERCENT: f64 = 95.0;
 const SHORT_RESET_HOURS: i64 = 1;
 
 /// The agents whose accounts report usage, in the order status lists them. The key is the
-/// roster's `provider`; Antigravity's is what the Antigravity CLI's status line reports on this computer.
+/// roster's `provider`; Antigravity's is what the Antigravity CLI on this computer reports (`agy usage`).
 const AGENTS: [(&str, &str); 5] = [
     ("claude", "Claude"),
     ("codex", "Codex"),
@@ -93,6 +93,9 @@ pub(super) fn read(view: &Value, flags: &Flags) -> Value {
 /// One account as the summary weighs it.
 struct Account {
     name: String,
+    /// The short name the user gave it (ST, 70), for the text the user reads; `name` (`#2`) is
+    /// the agents' handle.
+    nickname: String,
     email: String,
     state: String,
     usable: bool,
@@ -228,6 +231,7 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
             })
         });
     Account {
+        nickname: agents::text(row, "name").trim().to_string(),
         name,
         email,
         state,
@@ -338,6 +342,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             .map(|account| {
                 let mut detail = json!({
                     "account": account.name,
+                    "nickname": account.nickname,
                     "email": account.email,
                     "state": account.state,
                     "usable": account.usable,
@@ -681,7 +686,7 @@ fn print_room(room: &Value, compact: bool) {
         if compact {
             // Who runs on it and the manual-only room are on the agent's line above.
             println!(
-                "{}: {}: {why}.{frees}{} Raise the held ask: which other agent takes new work{reset_option} ({note}). Ghostex moves threads between accounts; you never do unless the user asks, and you never use a limit reset yourself.",
+                "{}: {}: {why}.{frees}{} Raise the held ask: which other agent takes new work{reset_option} ({note}). Ghostex moves threads between accounts; you never do unless the user asks, and you never use a limit reset on your own (only when the user asks, with ghostex accounts use-reset).",
                 if agent["flag"] == "out" { "OUT" } else { "LOW" },
                 agents::text(agent, "label"),
                 sign_in_text(agent),
@@ -689,7 +694,7 @@ fn print_room(room: &Value, compact: bool) {
             continue;
         }
         println!(
-            "{}: {}, which {} run{} on: {why}.{frees}{}{} Raise the held ask now: which other agent takes new work{reset_option} ({note}). Ghostex moves threads between accounts; you never do unless the user asks, and you never use a limit reset yourself.",
+            "{}: {}, which {} run{} on: {why}.{frees}{}{} Raise the held ask now: which other agent takes new work{reset_option} ({note}). Ghostex moves threads between accounts; you never do unless the user asks, and you never use a limit reset on your own (only when the user asks, with ghostex accounts use-reset).",
             if agent["flag"] == "out" { "OUT" } else { "LOW" },
             agents::text(agent, "label"),
             users_text(agent),
@@ -699,7 +704,9 @@ fn print_room(room: &Value, compact: bool) {
         );
     }
     if !compact {
-        println!("Limit resets are the user's to use: never spend them.");
+        println!(
+            "Limit resets: never spend one on your own; only run ghostex accounts use-reset when the user asks."
+        );
     }
 }
 

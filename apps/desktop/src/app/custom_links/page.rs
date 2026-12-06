@@ -165,6 +165,9 @@ impl GhostexGpuiApp {
             cef::BrowserPageMetadataEvent::CopyToClipboard(item) => {
                 gpui_copy_to_clipboard(item, cx);
             }
+            cef::BrowserPageMetadataEvent::CopyFailed(message) => {
+                gpui_copy_failed_feedback(message, cx);
+            }
             _ => return,
         }
         cx.notify();
@@ -402,8 +405,9 @@ impl GhostexGpuiApp {
             }),
         );
         for profile_id in self.browser_profiles.profile_ids() {
-            menu = menu.menu_with_check(
-                profile_id.display_label(),
+            menu = self.browser_profile_menu_row(
+                menu,
+                profile_id,
                 selected == Some(profile_id),
                 Box::new(SelectBrowserProfile {
                     pane_id: CUSTOM_LINK_PAGE_PANE.0,
@@ -418,6 +422,7 @@ impl GhostexGpuiApp {
                     pane_id: CUSTOM_LINK_PAGE_PANE.0,
                 }),
             )
+            .menu("Modify...", Box::new(ModifyBrowserProfiles))
             .toggle_below(trigger_bounds, window, cx);
     }
 
@@ -600,7 +605,7 @@ impl GhostexGpuiApp {
                 }),
             )
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, |window, cx| {
-                titlebar_tooltip("Close", window, cx)
+                titlebar_tooltip(ghostex_i18n::tr("Close"), window, cx)
             })
             .into_any_element()
     }

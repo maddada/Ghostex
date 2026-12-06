@@ -1,15 +1,16 @@
-//! The Chat colours group of the Themes page: Chat theme, a live chat preview, then Your
-//! messages (its colour and how see-through it is), Chat box, Cards and Accent, each the theme
-//! role's editor (roles.rs) with its Reset. Theme colours leaves these four out.
+//! The Chat colours group of the Themes page: Chat theme and a live chat preview. The chat's four
+//! colour rows (Your messages, Chat box, Cards, Accent) open first under More theme colours in
+//! Fine-tune colours (roles.rs `CHAT_COLOUR_ROWS`).
 //!
 //! CDXC:Theming 2026-11-18 DECISION:
 //! User: "Ex i see chat bubble is this color but i can't change it in ui at all", then Q3980 "all": a Chat colours group high on the Interface page, led by Your messages with a See-through slider and a live preview, then Chat box, Cards and Accent. It sits right under Theme it in your words. "Show each thing once" keeps these four roles out of Theme colours below.
-//! SEE-ALSO: packages/settings-catalog/src/theme_roles.rs (the roles and the rest of the decision), roles.rs (the editor).
+//!
+//! CDXC:Theming 2026-12-05 DECISION:
+//! User: "please hide these under more theme colors, they're advanced" (Your messages, Chat box, Cards and Accent). The four rows moved into More theme colours (Fine-tune colours, roles.rs), first in the fold, so they stay hidden until it is opened; Chat theme and the live preview stay here. Supersedes the four rows' place in this group from 2026-11-18; the rest of that decision holds.
+//! SEE-ALSO: packages/settings-catalog/src/theme_roles.rs (the roles and the rest of the decision), roles.rs (the editor and the four rows).
 
-use super::super::super::fields::{RowSpec, setting_row, settings_section};
 use super::chat_preview::chat_colours_preview;
-use super::controls::{ICON_CHAT, ICON_COLOURFULNESS, ICON_TRANSPARENCY};
-use super::roles::SliderReads;
+use super::customize::GroupBody;
 use super::{ThemeCx, ThemeTab};
 use ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING;
 use gpui::{
@@ -17,59 +18,18 @@ use gpui::{
     px,
 };
 
-const ICON_CHAT_BOX: &str = "modals/settings/keyboard.svg";
-
-/// The group's rows: the role, its title, what it colours, its icon and how its slider reads.
-const ROWS: [(&str, &str, &str, &str, SliderReads); 4] = [
-    (
-        "userMessage",
-        "Your messages",
-        "Your bubble. Drag See-through so the glass shows through it.",
-        ICON_CHAT,
-        SliderReads::SeeThrough,
-    ),
-    (
-        "chatBox",
-        "Chat box",
-        "The box you type in.",
-        ICON_CHAT_BOX,
-        SliderReads::Opacity,
-    ),
-    (
-        "surface",
-        "Cards",
-        "Tool calls, questions and the other cards in chat and panels.",
-        ICON_TRANSPARENCY,
-        SliderReads::Opacity,
-    ),
-    (
-        "accent",
-        "Accent",
-        "Links, switches and sliders that are on, and other marks of the theme colour.",
-        ICON_COLOURFULNESS,
-        SliderReads::Opacity,
-    ),
-];
-
 impl ThemeTab {
     pub(super) fn chat_colours_section(
         &mut self,
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<GroupBody> {
         // Chat theme leads the group (Q4153: "Chat colours: Chat theme, Chat colours preview, …").
         let chat_theme = self.appearance_override_row(t, "sessionChatTheme", window, cx);
-        if chat_theme.is_none() && !t.visible(THEME_ROLES_SETTING) {
-            return None;
-        }
         let p = t.p;
         let mut rows: Vec<AnyElement> = chat_theme.into_iter().collect();
-        if !t.visible(THEME_ROLES_SETTING) {
-            return settings_section(&p, "Chat colours", None, None, rows)
-                .map(IntoElement::into_any_element);
-        }
-        if !t.searching {
+        if t.visible(THEME_ROLES_SETTING) && !t.searching {
             rows.push(
                 div()
                     .w_full()
@@ -79,30 +39,13 @@ impl ThemeTab {
                     .into_any_element(),
             );
         }
-        for (role, title, about, icon, reads) in ROWS {
-            let (control, reset) = self.role_editor(t, role, reads, window, cx);
-            rows.push(setting_row(
-                &p,
-                format!("chat-colour-{role}"),
-                RowSpec::new(title)
-                    .description(about)
-                    .icon(icon)
-                    .modified(reset.is_some())
-                    .marker_after_label(),
-                reset,
-                control,
-                cx,
-            ));
-        }
-        settings_section(
-            &p,
-            "Chat colours",
-            Some(SharedString::from(
-                "Your messages, the box you type in, cards and the accent. A colour not set keeps the theme's own.",
-            )),
-            None,
+        GroupBody::of(
+            t.visible(THEME_ROLES_SETTING).then(|| {
+                SharedString::from(
+                    "How the chat looks. Your messages, the box you type in, cards and the accent are in Fine-tune colours, under More theme colours.",
+                )
+            }),
             rows,
         )
-        .map(IntoElement::into_any_element)
     }
 }

@@ -23,6 +23,9 @@ fn named_row(place: &str, mut row: Value) -> Value {
         if entry.danger {
             row["danger"] = json!(true);
         }
+        if entry.confirm {
+            row["confirm"] = json!(true);
+        }
     }
     row
 }
@@ -45,7 +48,7 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
     if let Some(hotkey) = item["hotkey"].as_str() {
         row["hotkeyAction"] = json!(hotkey);
     }
-    for flag in ["checked", "disabled", "danger"] {
+    for flag in ["checked", "disabled", "danger", "confirm"] {
         if item[flag] == true {
             row[flag] = json!(true);
         }
@@ -287,8 +290,9 @@ impl NativeChatView {
                         }));
                     }
                 }
-                // Only the project menu's layout has named submenus.
-                LayoutNode::Submenu(..) => {}
+                // Only the project menu's layout has named submenus, and only the phone chat's More
+                // has groups.
+                LayoutNode::Submenu(..) | LayoutNode::Group(..) => {}
             }
         }
         let rows = tidy_separators(rows, is_separator);
@@ -720,6 +724,13 @@ impl NativeChatView {
         } else if action.command["type"] == ghostex_gx_chat_core::extras::boosts::PILL_COMMAND {
             // Expand, Edit Boost or Remove on a chat box Boost pill's right-click menu (boosts.rs).
             self.boost_pill_command(&action.command, cx);
+        } else if action.command["type"] == super::rich_markdown::TABLE_PICTURE_COMMAND {
+            // Copy as picture on a table's ⋯ menu (rich_markdown.rs).
+            let source = action.command["source"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            self.copy_table_picture(source, cx);
         } else if action.command["type"] == "copyText" {
             // Copy Path, Copy URL and the transcript's Copy, with the feedback every other chat copy gives.
             if let Some(text) = action.command["text"].as_str() {

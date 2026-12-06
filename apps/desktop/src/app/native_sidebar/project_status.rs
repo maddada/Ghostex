@@ -1,7 +1,7 @@
 use super::{appearance::SidebarAppearance, model::NativeSidebarGroup};
 use crate::app::helpers::chrome_color;
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px, rgb};
+use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
 use serde_json::Value;
 
@@ -26,19 +26,22 @@ pub(crate) fn compact_count(value: u64) -> String {
 /// The opacity the project header draws its diff numbers at (the 2026-09-22 decision below).
 pub(crate) const PROJECT_DIFF_OPACITY: f32 = 0.7;
 
-/// A collapsed project header draws its sessions' status counts in place of its diff numbers.
-fn collapsed_header_shows_counts(group: &NativeSidebarGroup) -> bool {
-    let count = |key: &str| group.summary[key].as_u64().unwrap_or_default();
-    group.collapsed
-        && [
-            "workingCount",
-            "attentionCount",
-            "questionCount",
-            "approvalCount",
-            "awakeCount",
-        ]
-        .iter()
-        .any(|key| count(key) > 0)
+/// The flags of a project header's overlapping status dots: working, attention, background work,
+/// question, approval.
+fn header_status_flags(group: &NativeSidebarGroup) -> [bool; 5] {
+    let any = |key: &str| group.summary[key].as_u64().unwrap_or_default() > 0;
+    [
+        any("workingCount"),
+        any("attentionCount"),
+        any("backgroundWorkCount"),
+        any("questionCount"),
+        any("approvalCount"),
+    ]
+}
+
+/// A collapsed project header draws its sessions' status dots in place of its diff numbers.
+fn collapsed_header_shows_status(group: &NativeSidebarGroup) -> bool {
+    group.collapsed && header_status_flags(group).contains(&true)
 }
 
 /// The "+N -N" a project header draws, `None` when it draws none (hidden by setting, nothing
@@ -67,74 +70,32 @@ fn header_diff_stats<'a>(
 /// header's Commit button keeps its plain label while this holds (CDXC:Titlebar 2026-11-16 in
 /// render/workarea_header/action_buttons.rs).
 pub(crate) fn project_header_shows_diff_stats(group: &NativeSidebarGroup, hud: &Value) -> bool {
-    !collapsed_header_shows_counts(group) && header_diff_stats(group, hud).is_some()
+    !collapsed_header_shows_status(group) && header_diff_stats(group, hud).is_some()
 }
 
+/// What a project header draws at its right edge: a collapsed project's status dots, else its
+/// "+N -N". `ring` is the colour the header sits on, the dots' 1px ring.
+///
+/// CDXC:Sidebar 2026-12-03 DECISION:
+/// User, of a collapsed project header's "dot 1 dot 1 dot 1": "pls make the dots on the right here look like they do here [a coordinator row]. no need to show numbers etc". A collapsed project header draws the coordinator row's overlapping stack (`status::folded_status_indicator`: same size, ring and most-urgent-in-front order, grey shell dot only while nothing works), with no counts. A collapsed project with awake sessions but no dot (the old grey number alone) now shows its "+N -N" like an expanded one. The phone's project rows are unchanged.
 pub(crate) fn project_status(
     group: &NativeSidebarGroup,
     hud: &Value,
     appearance: &SidebarAppearance,
+    ring: gpui::Hsla,
 ) -> Option<AnyElement> {
     let scale = appearance.scale;
-    let count = |key: &str| group.summary[key].as_u64().unwrap_or_default();
-    let working = count("workingCount");
-    let attention = count("attentionCount");
-    let background_work = count("backgroundWorkCount");
-    let question = count("questionCount");
-    let approval = count("approvalCount");
-    let awake = count("awakeCount");
-    if collapsed_header_shows_counts(group) {
-        let count_badge = |count: u64, color, dot: bool| {
-            h_flex()
-                .gap(px(3.0 * scale))
-                .when(dot, |row| {
-                    row.child(div().size(px(6.0 * scale)).rounded_full().bg(color))
-                })
-                .child(count.to_string())
-        };
-        return Some(
-            h_flex()
-                .flex_shrink_0()
-                .gap(px(7.0 * scale))
-                .text_size(px(10.0 * scale))
-                .text_color(appearance.foreground)
-                .when(working > 0, |row| {
-                    row.child(count_badge(
-                        working,
-                        rgb(super::status::WORKING_COLOR),
-                        true,
-                    ))
-                })
-                .when(attention > 0, |row| {
-                    row.child(count_badge(attention, rgb(0x95d7f6), true))
-                })
-                .when(question > 0, |row| {
-                    row.child(count_badge(
-                        question,
-                        rgb(super::status::QUESTION_COLOR),
-                        true,
-                    ))
-                })
-                .when(approval > 0, |row| {
-                    row.child(count_badge(
-                        approval,
-                        rgb(super::status::APPROVAL_COLOR),
-                        true,
-                    ))
-                })
-                .when(working == 0 && background_work > 0, |row| {
-                    row.child(count_badge(
-                        background_work,
-                        super::status::background_work_color(),
-                        true,
-                    ))
-                })
-                .when(
-                    working == 0 && attention == 0 && question == 0 && approval == 0 && awake > 0,
-                    |row| row.child(count_badge(awake, rgb(0xaaaaaa), false)),
-                )
-                .into_any_element(),
-        );
+    if collapsed_header_shows_status(group) {
+        let [working, attention, background_work, question, approval] = header_status_flags(group);
+        return Some(super::status::folded_status_indicator(
+            working,
+            attention,
+            background_work,
+            question,
+            approval,
+            scale,
+            ring,
+        ));
     }
     let (stats, additions, deletions) = header_diff_stats(group, hud)?;
     // CDXC:Theming 2026-09-22 DECISION: User: make the text have 70% opacity.

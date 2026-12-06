@@ -68,22 +68,57 @@ ghostex-gx-protocol = { path = "../../packages/gx-protocol" }
 ghostex-owner-keys = { path = "../../packages/owner-keys" }
 ghostex-client-storage = { path = "../../packages/client-storage-native" }
 ghostex-gx-chat-core = { path = "../../packages/gx-chat-core" }
+# The panic hook asks it whether a panic is one the Markdown parser catches (.dependencies/markdown-rs).
+markdown = "1"
 ghostex-gx-chat-client = { path = "../../packages/gx-chat-client" }
 ghostex-gx-client = { path = "../../packages/gx-client" }
 ghostex-gx-core = { path = "../../packages/gx-core" }
 ghostex-settings-catalog = { path = "../../packages/settings-catalog" }
+ghostex-i18n = { path = "../../packages/i18n" }
 ghostex-agent-sync = { path = "../../packages/agent-sync" }
 ghostex-docs = { path = "../../packages/project-docs" }
 # CDXC:Docs 2026-09-24 DECISION: User: build native Docs on zorite-editor, the MIT crate from packetThrower/zorite ("you can look at the gpl code but dont copy it verbatim"). The live-preview editor, math (RaTeX) and Mermaid (mermaid-rs-renderer, rasterized by resvg) are the prototype the user reviewed ("ok this looks AWESOME ... let's keep going this way").
 zorite-editor = { path = "../../.dependencies/zorite/zorite-editor" }
 ratex-gpui = { path = "../../.dependencies/zorite/ratex-gpui" }
+# CDXC:SessionChat 2026-12-03 WHY: the chat's maths (native_chat/math_render.rs) typesets a formula inside a sentence in text style and needs its baseline, which `ratex_gpui::render` does not give, so it drives the same RaTeX crates ratex-gpui uses directly (already in the lock file at these versions).
+ratex-parser = "0.1"
+ratex-layout = "0.1"
+ratex-render = { version = "0.1", features = ["embed-fonts"] }
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 similar = "3"
 gpui = { git = "https://github.com/zed-industries/zed" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 # CDXC:SessionChat 2026-09-18 WHY: every tree-sitter grammar in gpui-component sits behind an off-by-default feature, and `TextView` silently renders an unhighlighted fence when the language cannot be resolved. Without this the native transcript shows plain grey code while the React one colours the same fence through Shiki, so the feature list is part of chat parity, not an optional extra.
-gpui-component = { path = "../../.dependencies/gpui-component/crates/component", features = ["tree-sitter-languages"] }
+# CDXC:Highlighting 2026-12-03 DECISION: User (Q5947, "Do it"): the ten heaviest grammars (SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir, and PowerShell from native_docs/grammars.rs; about 42 MB of the installed program) are no longer built in. They download, signed, the first time a file, chat fence or diff needs one (the `code-grammars` component, tooling/code-grammars; native_docs/code_grammars.rs), so chat parity still holds once they arrive and the text is plain until then, as an unknown language is. The list below is `tree-sitter-languages` without those nine features; keep it in step with gpui-component's umbrella when the fork adds a grammar.
+gpui-component = { path = "../../.dependencies/gpui-component/crates/component", features = [
+    "tree-sitter-astro",
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-cmake",
+    "tree-sitter-css",
+    "tree-sitter-diff",
+    "tree-sitter-ejs",
+    "tree-sitter-erb",
+    "tree-sitter-go",
+    "tree-sitter-graphql",
+    "tree-sitter-html",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-jsdoc",
+    "tree-sitter-lua",
+    "tree-sitter-make",
+    "tree-sitter-markdown",
+    "tree-sitter-proto",
+    "tree-sitter-python",
+    "tree-sitter-rust",
+    "tree-sitter-svelte",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+    "tree-sitter-zig",
+] }
 gpui-component-assets = { package = "gpui-kit-assets", path = "../../.dependencies/gpui-component/crates/assets" }
 # CDXC:Settings 2026-09-28 WHY: the native Settings slider is drawn on GPUI-Kit's unstyled slider primitives (`gpui_base::{Slider, SliderTrack, SliderIndicator, SliderThumb}`); `gpui_component::slider::Slider` fixes a 6px track tinted from the bar colour, which cannot match the React 4px track. gpui-base was already in the graph through gpui-component.
 gpui-base = { path = "../../.dependencies/gpui-component/crates/base" }
@@ -92,7 +127,10 @@ csv = "1"
 tree-sitter = "0.26"
 tree-sitter-containerfile = "0.9"
 tree-sitter-hcl = "1.1"
-tree-sitter-powershell = "0.26"
+# The downloaded grammars (native_docs/code_grammars.rs): the library is opened with libloading and
+# each parser's C entry point becomes a `tree_sitter::Language` through tree-sitter-language.
+tree-sitter-language = "0.1"
+libloading = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif", "bmp", "tiff"] }
 # CDXC:SessionTitles 2026-09-15 WHY: the native Rename Session dialog ports `normalizeSessionRenameTitle` (NFKC + a Unicode-class glyph filter); both crates were already in the graph through gpui and url, so this is a direct-dependency promotion, not a new download.
 icu_normalizer = "2"
@@ -167,6 +205,14 @@ oo7 = { version = "0.6", default-features = false, features = ["async-std", "nat
 # signal for the Linux app icon unread badge (app_icon_badge.rs); zbus 5 is already in the graph
 # through gpui_platform/oo7, so this is a direct-dependency promotion, not a new download.
 zbus = { version = "5", default-features = false, features = ["blocking-api"] }
+# CDXC:CefRuntime 2026-12-03 WHY: already in the graph through `cef`; named here only so build.rs gets its `DEP_CEF_DLL_WRAPPER_CEF_DIR` and reads the exact Linux API hash the libcef loader checks (src/cef/linux_libcef_loader.rs).
+cef-dll-sys = { path = "../../.dependencies/cef-rs/sys", default-features = false }
+# CDXC:RemoteScreen 2026-12-06 WHY: Linux native GPUI remote screen viewer (app/window/remote_screen/native_viewer.rs).
+# Ghostex's CEF omits H.264 and GPUI on Wayland cannot reparent a GTK/WebKitGTK child view, so the
+# Linux viewer decodes voxl's H.264 stream directly with OpenH264 (BSD-2-Clause, compiled from source,
+# zero external runtime libraries) over tungstenite (already in the lockfile via tokio-tungstenite).
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 # CDXC:CefRuntime 2026-07-04: the Windows CEF adapter (src/cef/windows.rs)
 # drives a message-only pump HWND and child-HWND frame/visibility/focus through
@@ -231,6 +277,8 @@ gpui_util = { path = "../../.dependencies/zed/crates/gpui_util" }
 sum_tree = { path = "../../.dependencies/zed/crates/sum_tree" }
 
 [patch.crates-io]
+# The chat's Markdown parser with its crash fixes (.dependencies/markdown-rs/GHOSTEX-PATCH.md).
+markdown = { path = "../../.dependencies/markdown-rs" }
 blob-decoder = { path = "../../.dependencies/blob-decoder" }
 # AXShowMenu for elements with a right-click menu (.dependencies/accesskit_macos/GHOSTEX-PATCH.md).
 accesskit_macos = { path = "../../.dependencies/accesskit_macos" }

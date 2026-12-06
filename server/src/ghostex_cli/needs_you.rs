@@ -27,17 +27,29 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
     params.insert("sessionId".into(), json!(session_id));
     match subcommand {
         "add" => {
+            // `--free-text`: the user answers in their own words (stored camel-cased by args.rs).
+            // A bare `--free-text "Title"` takes the title as its value, so give it back.
+            let (free_text, swallowed) = match parsed.flags.0.get("freeText") {
+                Some(crate::ghostex_cli::args::FlagValue::Text(value)) => {
+                    (true, Some(value.clone()))
+                }
+                _ => (parsed.flags.truthy("freeText"), None),
+            };
             let title = parsed
                 .rest
                 .first()
                 .cloned()
+                .or(swallowed)
                 .or_else(|| flag(&parsed, "title"))
                 .ok_or_else(|| {
                     usage_error("add needs what the user should do, as a short title.")
                 })?;
             params.insert("op".into(), json!("add"));
             params.insert("title".into(), json!(title));
-            for key in ["detail", "command"] {
+            if free_text {
+                params.insert("freeText".into(), json!(true));
+            }
+            for key in ["detail", "command", "recommended"] {
                 if let Some(value) = flag(&parsed, key) {
                     params.insert(key.into(), json!(value));
                 }
@@ -48,15 +60,29 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 params.insert("answers".into(), json!(answers));
             }
         }
+        "status" => {
+            let title = parsed
+                .rest
+                .first()
+                .cloned()
+                .or_else(|| flag(&parsed, "title"))
+                .ok_or_else(|| usage_error("status needs what it reports, as a short title."))?;
+            params.insert("op".into(), json!("status"));
+            params.insert("title".into(), json!(title));
+            if let Some(detail) = flag(&parsed, "detail") {
+                params.insert("detail".into(), json!(detail));
+            }
+        }
         "list" => {
             params.insert("op".into(), json!("list"));
             params.insert("all".into(), json!(parsed.flags.truthy("all")));
         }
         "done" | "drop" => {
-            let tag =
-                parsed.rest.first().cloned().ok_or_else(|| {
-                    usage_error(&format!("{subcommand} needs the to-do's tag: Q61."))
-                })?;
+            let tag = parsed.rest.first().cloned().ok_or_else(|| {
+                usage_error(&format!(
+                    "{subcommand} needs the to-do's tag (Q61) or a status's id (S3)."
+                ))
+            })?;
             params.insert("op".into(), json!(subcommand));
             params.insert("tag".into(), json!(tag));
         }
@@ -94,18 +120,108 @@ fn print_answer(subcommand: &str, answer: &Value) {
             text("tag"),
             text("tag"),
         ),
+        "status" if answer["coordinator"] == true => println!(
+            "{} added under Statuses in your coordinator's Inbox. It never pings; the user marks it Seen.",
+            text("id"),
+        ),
+        "status" => println!(
+            "{} added under Statuses in the Inbox above the chat box. It never pings; the user marks it Seen.",
+            text("id"),
+        ),
         "list" => {
             let items = answer["items"].as_array().cloned().unwrap_or_default();
-            if items.is_empty() {
-                println!("No open to-dos for the user.");
+            let asks = answer["asks"].as_array().cloned().unwrap_or_default();
+            let pages = answer["pages"].as_array().cloned().unwrap_or_default();
+            let forms = answer["forms"].as_array().cloned().unwrap_or_default();
+            let statuses = answer["statuses"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() && asks.is_empty() && pages.is_empty() && forms.is_empty() {
+                println!("No open items in Needs you.");
             }
-            for item in items {
+            for item in &items {
                 let field = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
                 let mut line = format!("{} {}", field("tag"), field("title"));
                 if !field("command").is_empty() {
                     line.push_str(&format!("  [{}]", field("command")));
                 }
                 println!("{line}");
+            }
+            if !asks.is_empty() {
+                println!("Work item asks:");
+                for ask in &asks {
+                    let field =
+                        |key: &str| ask.get(key).and_then(Value::as_str).unwrap_or_default();
+                    let holds = if ask["holds"] == true {
+                        " [holds]"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "  {} {} {}{holds}",
+                        field("tag"),
+                        field("item"),
+                        field("title")
+                    );
+                }
+            }
+            if !pages.is_empty() {
+                println!("Live pages:");
+                for page in &pages {
+                    let field =
+                        |key: &str| page.get(key).and_then(Value::as_str).unwrap_or_default();
+                    let short_id: String = field("id").chars().take(8).collect();
+                    let tags: Vec<String> = page["tags"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                    let tag_label = if tags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " ({})",
+                            ghostex_gx_chat_core::transcript::open_questions::tag_range(&tags)
+                        )
+                    };
+                    let unpasted = if page["unpasted"] == true {
+                        " [unpasted]"
+                    } else {
+                        ""
+                    };
+                    println!("  {short_id} \"{}\"{tag_label}{unpasted}", field("title"));
+                }
+            }
+            if !forms.is_empty() {
+                println!("Forms:");
+                for form in &forms {
+                    let field =
+                        |key: &str| form.get(key).and_then(Value::as_str).unwrap_or_default();
+                    let tags: Vec<String> = form["tags"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                    let tag_label = if tags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " ({})",
+                            ghostex_gx_chat_core::transcript::open_questions::tag_range(&tags)
+                        )
+                    };
+                    println!("  \"{}\"{tag_label}", field("title"));
+                }
+            }
+            if !statuses.is_empty() {
+                println!("Statuses not seen yet:");
+                for note in &statuses {
+                    let field =
+                        |key: &str| note.get(key).and_then(Value::as_str).unwrap_or_default();
+                    println!("  {} {}", field("id"), field("title"));
+                }
             }
             for settled in answer["settled"].as_array().into_iter().flatten() {
                 let field =

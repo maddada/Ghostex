@@ -1667,6 +1667,18 @@ impl ReplyPopover {
             let detail = row["detail"].as_str().unwrap_or_default().to_owned();
             let section = row["section"].as_str().map(str::to_owned);
             let working = row["working"] == true;
+            // Its computer's icon at the row's end, as the chat box's `+` list draws it
+            // (suggestions/render.rs).
+            let computer_mark =
+                sessions
+                    .then(|| row["serverId"].as_str())
+                    .flatten()
+                    .map(|server| {
+                        (
+                            crate::app::gx_chat::session_directory::computer_icon(server),
+                            row["computer"].as_str().map(str::to_owned),
+                        )
+                    });
             let logo = sessions.then(|| {
                 let (logo, color) = super::markdown_links::session_pill_icon(
                     row["agentIcon"].as_str().unwrap_or_default(),
@@ -1742,6 +1754,25 @@ impl ReplyPopover {
                         })
                         .child(detail),
                 )
+                .when_some(computer_mark, |el, (icon, name)| {
+                    el.child(
+                        div()
+                            .id(("reply-mention-computer", index))
+                            .flex_shrink_0()
+                            .when_some(name, |mark, name| {
+                                mark.aria_label(name.clone()).tooltip(move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(name.clone())
+                                        .build(window, cx)
+                                })
+                            })
+                            .child(
+                                gpui::svg()
+                                    .path(icon)
+                                    .size(px(13.0 * s))
+                                    .text_color(p.muted),
+                            ),
+                    )
+                })
                 .on_mouse_move(cx.listener(move |popover, _, _, cx| {
                     if let Some(menu) = popover.mention_menu.as_mut()
                         && menu.selected != index

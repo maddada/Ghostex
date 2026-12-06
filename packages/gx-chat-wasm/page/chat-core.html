@@ -37,6 +37,14 @@
                                        The optional session is ignored. Identity, account filtering,
                                        policy and switching remain outside this call.
                                        Invalid JSON or time answers badArguments.
+    limitsCards [rows, nowMs]       -> [{index, limits: LimitBar[], tryAgain, resetsLeft,
+                                       resets: LimitReset[]}, ...]
+                                       (no handle; rows is a JSON array of account rows with their
+                                       usage windows; cards come closest to a limit first, then the
+                                       accounts with no readable limit. LimitBar is
+                                       {name, used, value, usedUp, nearlyUsedUp,
+                                       resetIn: string|null}; LimitReset is {key, id, expiresAt,
+                                       expiresIn, note, confirm}.)
     new                             -> H
     dispose        H                -> null
     handle         H [event, ctx]   -> the effects array          (event and ctx are JSON texts)
@@ -52,6 +60,8 @@
     beadsTree      [args]           -> the Beads view's Tree for the phone ({"ok": ...}), packages/gx-core
                                        `beads_view::json_api::tree` (args is a JSON text)
     beadsBead      [args]           -> one bead as the phone's Bead screen shows it, `json_api::bead`
+    typesetMath    [args]           -> one maths formula as SVG ({"ok": {svg, width, height, baseline}}),
+                                       packages/gx-chat-wasm `math::typeset` (args is a JSON text)
     sessionMenuLayout               -> the one session menu's layout (rows' names and icons, each
                                        spot's order), packages/gx-core `session_menu_layout::layout_json`
   A core answer of {"error":{...}} (bad event, panicked core...) arrives as ok:false with that
@@ -141,6 +151,11 @@
           return { error: { code: 'badArguments', message: 'nowMs must be a finite epoch-millisecond date.' } };
         }
         return { raw: callText('gx_account_usage_columns', [args[1]], [str(args[0])]) };
+      case 'limitsCards':
+        if (typeof args[1] !== 'number') {
+          return { error: { code: 'badArguments', message: 'nowMs must be a finite epoch-millisecond date.' } };
+        }
+        return { raw: callText('gx_limits_cards', [args[1]], [str(args[0])]) };
       case 'new': {
         var created = wasm.gx_core_new();
         live.add(created);
@@ -175,6 +190,8 @@
         return { raw: callText('gx_beads_tree', [], [str(args[0])]) };
       case 'beadsBead':
         return { raw: callText('gx_beads_bead', [], [str(args[0])]) };
+      case 'typesetMath':
+        return { raw: callText('gx_typeset_math', [], [str(args[0])]) };
       case 'sessionMenuLayout':
         return { raw: callText('gx_session_menu_layout', [], []) };
       default:

@@ -58,9 +58,12 @@ impl NativeChatView {
             .and_then(|runtime| {
                 runtime.query_for_gesture(
                     "transcriptMenu",
-                    vec![
-                        json!({"href":href,"selection":selection,"questionActive":question_active}),
-                    ],
+                    vec![json!({
+                        "href": href,
+                        "selection": selection,
+                        "questionActive": question_active,
+                        "agentText": self.selection_is_agent_text(selection),
+                    })],
                     Duration::from_millis(250),
                 )
             })

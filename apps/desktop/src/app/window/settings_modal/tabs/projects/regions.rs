@@ -78,7 +78,7 @@ impl ProjectsTab {
             .any(|id| should_show_section(&search.section(id), None));
         if project_matches {
             match selected {
-                None => blocks.push(PageBlock::plain(no_projects(p))),
+                None => blocks.push(PageBlock::section("noProjects", no_projects(p, cx))),
                 Some(project) => {
                     let header = self.project_header(p, projects, &project, window, cx);
                     let custom_views = values.value("customViews");
@@ -124,7 +124,7 @@ impl ProjectsTab {
                     .text_size(px(12.0))
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
-                    .child("Project"),
+                    .child(ghostex_i18n::tr("Project")),
             )
             .child(dropdown)
             .into_any_element()

@@ -246,6 +246,21 @@ cleanup_windows_build_batch() {
 	rm -f -- "$WINDOWS_BUILD_BATCH"
 }
 trap cleanup_windows_build_batch EXIT
+# A local build bundles the grammar library of the ten heaviest languages, as
+# build-windows-app.ps1 does, so they colour with nothing to download
+# (CDXC:Highlighting 2026-12-03 in apps/desktop/src/app/native_docs/code_grammars.rs).
+# Built from its own folder so its .cargo/config.toml links the C runtime statically.
+LOCAL_CODE_GRAMMARS=0
+CODE_GRAMMARS_BATCH=()
+if [[ "$ON_DEMAND_COMPONENTS" != "1" && "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]]; then
+	LOCAL_CODE_GRAMMARS=1
+	CODE_GRAMMARS_BATCH=(
+		"cd /d \"$REPO_ROOT_WIN\\tooling\\code-grammars\""
+		'if errorlevel 1 exit /b %errorlevel%'
+		"\"$WINDOWS_CARGO_WIN\" build --release --locked --target $RUST_TARGET --lib"
+		'if errorlevel 1 exit /b %errorlevel%'
+	)
+fi
 # Keep the native build independent of user PATH entries, which may point at
 # disconnected or BitLocker-locked volumes. VsDevCmd adds the MSVC and SDK
 # directories before the pinned Ghostex tools are prepended.
@@ -272,8 +287,12 @@ printf '%s\r\n' \
 	'if errorlevel 1 exit /b %errorlevel%' \
 	"\"$WINDOWS_CARGO_WIN\" build --release --locked --manifest-path \"$REPO_ROOT_WIN\\.dependencies\\wmx\\Cargo.toml\" --target $RUST_TARGET" \
 	'if errorlevel 1 exit /b %errorlevel%' \
+	"\"$WINDOWS_CARGO_WIN\" build --release --locked --manifest-path \"$REPO_ROOT_WIN\\apps\\tray-helper\\Cargo.toml\" --target $RUST_TARGET" \
+	'if errorlevel 1 exit /b %errorlevel%' \
 	"\"$WINDOWS_CARGO_WIN\" build --release --manifest-path \"$REPO_ROOT_WIN\\apps\\editor\\desktop\\Cargo.toml\" --target $RUST_TARGET" \
-	'exit /b %errorlevel%' \
+	'if errorlevel 1 exit /b %errorlevel%' \
+	${CODE_GRAMMARS_BATCH[@]+"${CODE_GRAMMARS_BATCH[@]}"} \
+	'exit /b 0' \
 	>"$WINDOWS_BUILD_BATCH"
 report_build_phase "Building the native Windows GPUI shell..."
 $CMD_EXE /d /c call "$WINDOWS_BUILD_BATCH_WIN" 2>&1 | cat
@@ -450,6 +469,8 @@ mkdir -p "$APP_DIR/resources/native"
 for native_binary in gxserver.exe wmx.exe; do
 	cp "$RUST_RELEASE_DIR/$native_binary" "$APP_DIR/resources/native/$native_binary"
 done
+# The tray icon's helper, which gxserver starts from beside itself (CDXC:Tray in server/src/tray/supervisor.rs).
+cp "$RUST_RELEASE_DIR/ghostex-tray.exe" "$APP_DIR/resources/native/ghostex-tray.exe"
 # Keep this seal identical to build-windows-app.ps1; gxserver reads the identity one directory above its native binaries.
 NATIVE_FINGERPRINT="sha256:$(for native_binary in gxserver.exe wmx.exe; do sha256sum "$APP_DIR/resources/native/$native_binary" | awk '{print $1}'; done | sha256sum | awk '{print $1}')"
 printf '{"buildIdentity":"gxserver:0.1.0:%s","fingerprint":"%s","packageVersion":"0.1.0"}\n' "$NATIVE_FINGERPRINT" "$NATIVE_FINGERPRINT" >"$APP_DIR/resources/build-identity.json"
@@ -484,6 +505,17 @@ mkdir -p "$APP_DIR/resources/sounds"
 cp "$REPO_ROOT"/media/sounds/*.mp3 "$APP_DIR/resources/sounds/"
 # The licence notices of the bundled third-party parts (the theme preset palettes among them).
 cp "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/resources/"
+if [[ "$LOCAL_CODE_GRAMMARS" == "1" ]]; then
+	"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "windows-$RELEASE_ARCH" \
+		--library "$RUST_RELEASE_DIR/ghostex_code_grammars.dll" \
+		--stage-only "$APP_DIR/resources/code-grammars" >/dev/null
+fi
+# A local build carries its own copy of every language file, since it has no sealed record to
+# download one from (CDXC:Languages 2026-12-03 in build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.
+if [[ "$ON_DEMAND_COMPONENTS" != "1" && "${GHOSTEX_LOCAL_LANGUAGE_FILES:-1}" == "1" ]]; then
+	node "$REPO_ROOT/tooling/i18n/build-language-files.mjs" --files-only --out "$APP_DIR/resources/languages" >/dev/null
+	rm -f "$APP_DIR/resources/languages/languages.json"
+fi
 
 COMPONENT_ROOT="${GHOSTEX_ON_DEMAND_COMPONENT_ROOT:-$REPO_ROOT/build/on-demand-components}"
 COMPONENT_ASSET_DIR="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$COMPONENT_ROOT/assets}"

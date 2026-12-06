@@ -37,6 +37,9 @@ pub fn has_items(state: &ChatState) -> bool {
         || value["settled"]
             .as_array()
             .is_some_and(|items| !items.is_empty())
+        || value["statuses"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
 }
 
 /// The description an opened row shows: the agent's detail (the command itself is rendered in its
@@ -81,10 +84,12 @@ pub fn rows_split(
             continue;
         }
         let at = at_ms(text(item, "askedAt")).unwrap_or(now_ms);
+        // `needs-you add --recommended`: its answer is starred as an `item ask`'s is.
+        let recommended = text(item, "recommended");
         let button = |label: &str| {
             json!({
                 "label": label,
-                "recommended": false,
+                "recommended": !recommended.is_empty() && label.eq_ignore_ascii_case(recommended),
                 "picked": picked == Some(label),
                 "command": {
                     "type": "coordinatorBoardAnswer",
@@ -208,24 +213,29 @@ pub fn answered_rows(
             }
             let tag = text(item, "tag");
             let key = format!("answered:needs-you:{tag}");
-            let outcome = match text(item, "answer").trim() {
-                "" => "",
-                answer
-                    if answer.eq_ignore_ascii_case("answered")
-                        || answer.eq_ignore_ascii_case("handled")
-                        || answer.eq_ignore_ascii_case("done") =>
-                {
-                    ""
-                }
-                answer => answer,
-            };
+            let outcome = super::recent_answers::outcome(text(item, "answer"));
             let mut row = json!({
                 "key": key,
                 "kind": "answered",
+                // A to-do's open row is a checkbox (`row_mark`), with or without answers.
+                "askKind": "todo",
                 "title": text(item, "title"),
+                "titleRuns": crate::questions::form_links::word_runs(text(item, "title")),
                 "outcome": outcome,
                 "age": crate::transcript::message_time::age_label(now_ms, at),
+                "at": at,
+                "tag": tag,
+                // Its read-only view (`recent_answers`): a to-do settled before 2026-12-04 kept
+                // its details and answers too (server/src/session_needs_you/store.rs).
+                "body": crate::transcript::native_markdown::ask_markdown(text(item, "detail")),
+                "readOnly": super::recent_answers::read_only(
+                    &super::recent_answers::labels_of(&item["answers"]),
+                    text(item, "answer"),
+                ),
             });
+            if !text(item, "command").is_empty() {
+                row["readOnly"]["command"] = json!(text(item, "command"));
+            }
             row["showInChat"] = show_in_chat(turns, at, &key);
             Some((at, row))
         })

@@ -131,6 +131,10 @@ pub(crate) struct PushRegistration {
     /// The phone's choice for each kind; none from a phone older than the choices, which keeps `kinds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) alerts: Option<AlertChoices>,
+    /// Optional phone-side "Quiet the phone while I'm at a computer" switch (`None` from older
+    /// phones, which follow the computer's default-on setting; `Some(false)` opts that phone out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) quiet_while_active: Option<bool>,
     pub(crate) registered_at: String,
 }
 
@@ -145,6 +149,7 @@ impl fmt::Debug for PushRegistration {
             .field("device_id", &self.device_id)
             .field("session_names", &self.session_names)
             .field("alerts", &self.alerts)
+            .field("quiet_while_active", &self.quiet_while_active)
             .field("registered_at", &self.registered_at)
             .finish()
     }

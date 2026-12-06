@@ -50,6 +50,19 @@ fn target_project(
 /// `status` can say when it changes; `--changes` prints only what changed since its last read
 /// when gxserver still has that text (coordinators/guide_changes.rs), and the full guide otherwise.
 pub(super) fn guide(parsed: &ParsedArgs) -> CliResult<()> {
+    // `guide <chapter>`: one chapter the core names, built into this CLI (Q399 "Lean core").
+    if let Some(name) = parsed.rest.first() {
+        return match crate::coordinators::coordinator_playbook_chapter(name) {
+            Some(text) => {
+                println!("{text}");
+                Ok(())
+            }
+            None => Err(CliError::Other(format!(
+                "No playbook chapter \"{name}\". Chapters: {}.",
+                crate::coordinators::coordinator_playbook_chapter_names().join(", ")
+            ))),
+        };
+    }
     let (project_id, mut flags, mut caller) = target_project(parsed, true)?;
     if caller.is_none() && flags.string_value("server").is_none() {
         if let Some((own_flags, own)) = project_id.as_deref().and_then(caller_in_project) {

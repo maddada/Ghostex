@@ -33,6 +33,10 @@ pub(crate) enum AlertKind {
     Failed,
     /// A sensitive action recorded in the security log (server/src/audit/notify.rs).
     Security,
+    /// A device or computer waiting for your approval to pair or link here
+    /// (CDXC:Security 2026-12-05 in server/src/audit/notify.rs): `security` on the wire, so phones
+    /// of every version show it, with words that say it waits; its tap opens Approvals (`url`).
+    ApprovalWaiting,
     /// A session not moving that nobody heals (the red dot): the phone's Error switch, as `failed`.
     Stuck,
     /// A session blocked on every account being out of usage (the red dot): the phone's Error
@@ -52,7 +56,7 @@ pub(crate) enum AlertKind {
 }
 
 impl AlertKind {
-    fn wire(self) -> &'static str {
+    pub(crate) fn wire(self) -> &'static str {
         match self {
             Self::Finished => "finished",
             // Approvals, questions and plain waits share the `needsInput` wire kind so older
@@ -63,7 +67,7 @@ impl AlertKind {
             Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
                 "failed"
             }
-            Self::Security => "security",
+            Self::Security | Self::ApprovalWaiting => "security",
             Self::ThreadReport => "threadReport",
         }
     }
@@ -76,12 +80,19 @@ impl AlertKind {
             Self::NeedsInput => "Waiting for you",
             Self::Failed => "Ended with an error",
             Self::Security => "Security: check this was you",
+            Self::ApprovalWaiting => "Waiting for your approval: tap to open Approvals",
             Self::Stuck => "Not moving: it may be stuck",
             Self::Blocked => "Blocked: out of usage on every account",
             Self::ThreadReport => "Reported to its coordinator",
             Self::OutOfMemory => "Stopped to free memory",
             Self::UsageLow => "Running low: sign in to another account on your computer",
         }
+    }
+
+    /// Security alerts (sensitive actions and device/computer pairing waits) always push to the
+    /// phone immediately, even while active at a computer (CDXC:Notifications 2026-12-06).
+    pub(crate) fn bypasses_quiet_while_active(self) -> bool {
+        matches!(self, Self::Security | Self::ApprovalWaiting)
     }
 
     /// The phone's switch for this kind: finished, waiting (needs input) or error (failed).
@@ -93,7 +104,7 @@ impl AlertKind {
                 kinds.error
             }
             // CDXC:Security 2026-11-08 WHY: the point of the notice is that the owner sees every sensitive action at once, so no per-kind switch turns it off.
-            Self::Security => true,
+            Self::Security | Self::ApprovalWaiting => true,
             // A phone older than the choices never asked for thread reports.
             Self::ThreadReport => false,
         }
@@ -104,7 +115,7 @@ impl AlertKind {
     /// CDXC:Notifications 2026-11-27 DECISION:
     /// The phone's Sound, Silent or Off for each kind (apps/mobile/app/src/notifications/settings.ts) decides here, so the computer sends nothing the phone would drop and a Silent kind without its sound.
     /// Approvals, Questions and Waiting are separate choices on phones that send them; an older registration that sent only `needs_you` uses it for all three.
-    /// The security notice is never Off: it takes Approvals' sound, silent when Approvals is Off.
+    /// The security notice, also a pairing or server link waiting for approval, is never Off: it takes Approvals' sound, silent when Approvals is Off.
     /// This replaces the 2026-11-11 entry, where one Needs you choice covered approvals, questions and waits and the security notice took its sound.
     pub(crate) fn delivery(self, registration: &PushRegistration) -> AlertChoice {
         let Some(alerts) = registration.alerts else {
@@ -123,7 +134,7 @@ impl AlertKind {
                 alerts.errors
             }
             Self::ThreadReport => alerts.thread_reports,
-            Self::Security => match alerts.approvals_choice() {
+            Self::Security | Self::ApprovalWaiting => match alerts.approvals_choice() {
                 AlertChoice::Off => AlertChoice::Silent,
                 choice => choice,
             },

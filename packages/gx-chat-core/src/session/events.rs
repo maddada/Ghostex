@@ -54,6 +54,10 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     if state.messages.persisted_revision != state.messages.authoritative_revision {
         state.messages.persisted_revision = state.messages.authoritative_revision;
         crate::session::persistence::schedule(state, context);
+    } else if kept_sends_changed(state) {
+        // A message sent or recorded since the last write: the record keeps the echoes of the
+        // ones the agent has not recorded yet (`session::persistence::kept_sends`, #1050).
+        crate::session::persistence::schedule(state, context);
     }
     effects
         .into_iter()
@@ -61,6 +65,27 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         .chain(crate::session::persistence::flush_due(state, context))
         .chain(crate::session::presentation::settle(state, context))
         .collect()
+}
+
+/// Whether the echoes the record should keep differ from those the last write was asked to keep.
+fn kept_sends_changed(state: &ChatState) -> bool {
+    if state.pending.sends.is_empty() {
+        return !state.messages.persisted_send_ids.is_empty();
+    }
+    let mut kept = state
+        .pending
+        .sends
+        .iter()
+        .filter(|send| crate::session::persistence::keeps(send))
+        .map(|send| &send.id);
+    let mut written = state.messages.persisted_send_ids.iter();
+    loop {
+        match (kept.next(), written.next()) {
+            (None, None) => return false,
+            (Some(kept), Some(written)) if kept == written => {}
+            _ => return true,
+        }
+    }
 }
 
 /// `useEffect(() => { options.onDeliveredDrafts(syncedDraft?.deliveredDrafts ?? []) },
@@ -145,6 +170,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             }
             if let Some(send_on_pick) = settings.send_on_pick {
                 state.core.send_on_pick_enabled = send_on_pick;
+            }
+            if let Some(enabled) = settings.branch_changed_card {
+                state.core.branch_changed_card_enabled = enabled;
             }
             if let Some(wait) = settings.answers_wait_for_idle {
                 state.core.answers_wait_for_idle = wait;
@@ -300,6 +328,9 @@ pub fn boot_read(
         if let Some(send_on_pick) = settings.send_on_pick {
             state.core.send_on_pick_enabled = send_on_pick;
         }
+        if let Some(enabled) = settings.branch_changed_card {
+            state.core.branch_changed_card_enabled = enabled;
+        }
         if let Some(wait) = settings.answers_wait_for_idle {
             state.core.answers_wait_for_idle = wait;
         }
@@ -401,6 +432,7 @@ pub fn boot_read(
         state.messages.authoritative_revision += 1;
         // The host handed this fold over; writing it straight back would only restamp it.
         state.messages.persisted_revision = state.messages.authoritative_revision;
+        crate::extras::saved_copy::painted(state, context.now_ms);
     }
 
     // The stall watchdog runs for as long as the chat is open. Nothing below the socket reports a
@@ -801,6 +833,12 @@ fn light_seed_settled(
     {
         return request_resync(state, context);
     }
+    // A saved copy at the very place Ghostex reports is the chat as it is now, even when no
+    // snapshot follows (a resumed subscription that was already current sends none).
+    if state.messages.position.epoch == Some(read.epoch) && state.messages.position.seq == read.seq
+    {
+        crate::extras::saved_copy::confirmed(state);
+    }
     let before = FrameIdentity::capture(state);
     let moved = carries_new_agents(read);
     apply_draft_agent_carriage(state, read);
@@ -979,7 +1017,13 @@ fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         effects.extend(expire_overdue_reads(state, context));
     }
     if state.core.timer_fired(TIMER_SEED_RETRY) {
-        effects.push(issue_read(state, context, ReadKind::Seed, None));
+        // Once a frame has landed the transcript is on screen, and the seed is asked again only
+        // for the agent (`reads::fail_read`): one row is enough.
+        effects.push(if state.messages.position.frame_arrived {
+            crate::session::reads::issue_light_seed(state, context)
+        } else {
+            issue_read(state, context, ReadKind::Seed, None)
+        });
     }
     // A light seed's fallback has nothing to bring once a frame has landed.
     if state

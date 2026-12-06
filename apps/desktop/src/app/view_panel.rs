@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
     /// a view or the picker; this supersedes the 2026-09-20 rule that the picker put the sessions
     /// column back. Closing the panel still does, rather than leaving the window with nothing in it.
     pub(crate) fn view_panel_maximized(&self) -> bool {
-        self.view_panel_maximized && self.view_panel_open()
+        self.view_panel_maximized && self.view_panel_open() && !self.side_panel_popped_out()
     }
 
     /// CDXC:Workarea 2026-09-20 DECISION:
@@ -79,6 +79,11 @@ impl GhostexGpuiApp {
     /// The header's view-panel toggle: close the panel when it is open, otherwise come back to this
     /// project's last tab, or open the picker when it has none.
     pub(crate) fn toggle_view_panel(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        // While the panel is in its own window, the toggle goes there (app/side_panel_window/).
+        if self.side_panel_popped_out() {
+            self.focus_side_panel_window(cx);
+            return;
+        }
         if self.view_panel_open() {
             self.close_view_panel(cx);
             return;

@@ -8,6 +8,7 @@ use std::{
 use serde_json::{json, Value};
 
 use crate::{
+    client_presence::{quiet_phone_while_active_enabled, ActivePresence, ClientPresence},
     domain::DomainRepository,
     logging::{GxserverLogInput, GxserverLogger, LogLevel},
     paths::GxserverPaths,
@@ -90,6 +91,7 @@ struct Shared {
     clock: Arc<dyn PushClock>,
     client: ExpoClient,
     logger: Arc<GxserverLogger>,
+    presence: Arc<ClientPresence>,
 }
 
 impl Shared {
@@ -108,6 +110,44 @@ impl Shared {
             error: None,
             details: Some(json!({ "code": code })),
         });
+    }
+
+    fn info(&self, event: &str, details: Value) {
+        let _ = self.logger.log_record(GxserverLogInput {
+            level: LogLevel::Info,
+            event: event.to_string(),
+            server_id: None,
+            request_id: None,
+            client: None,
+            duration_ms: None,
+            error: None,
+            details: Some(details),
+        });
+    }
+
+    fn log_skipped_active(&self, event: &AlertEvent, machine_id: &str, active: &ActivePresence) {
+        let details = match active {
+            ActivePresence::Local { age_ms } => json!({
+                "reason": "computerActive",
+                "activeSource": "local",
+                "activeAgeMs": age_ms,
+                "kind": event.kind.wire(),
+                "sessionId": event.session_id,
+                "notificationId": event.notification_id,
+                "machineId": machine_id,
+            }),
+            ActivePresence::Peer { server_id, age_ms } => json!({
+                "reason": "computerActive",
+                "activeSource": "peer",
+                "peerServerId": server_id,
+                "activeAgeMs": age_ms,
+                "kind": event.kind.wire(),
+                "sessionId": event.session_id,
+                "notificationId": event.notification_id,
+                "machineId": machine_id,
+            }),
+        };
+        self.info("pushAlertSkipped", details);
     }
 
     /// A refusal from the push service: its code and its own words, as it gave them (never a token; the log's
@@ -141,15 +181,42 @@ pub(crate) struct PushRuntime {
 }
 
 impl PushRuntime {
-    pub(crate) fn start(paths: GxserverPaths, logger: Arc<GxserverLogger>) -> Self {
-        Self::start_with(paths, logger, Arc::new(SystemClock), ExpoClient::new())
+    pub(crate) fn start(
+        paths: GxserverPaths,
+        logger: Arc<GxserverLogger>,
+        presence: Arc<ClientPresence>,
+    ) -> Self {
+        Self::start_with_presence(
+            paths,
+            logger,
+            Arc::new(SystemClock),
+            ExpoClient::new(),
+            presence,
+        )
     }
 
+    #[cfg(test)]
     pub(crate) fn start_with(
         paths: GxserverPaths,
         logger: Arc<GxserverLogger>,
         clock: Arc<dyn PushClock>,
         client: ExpoClient,
+    ) -> Self {
+        Self::start_with_presence(
+            paths,
+            logger,
+            clock,
+            client,
+            Arc::new(ClientPresence::new()),
+        )
+    }
+
+    pub(crate) fn start_with_presence(
+        paths: GxserverPaths,
+        logger: Arc<GxserverLogger>,
+        clock: Arc<dyn PushClock>,
+        client: ExpoClient,
+        presence: Arc<ClientPresence>,
     ) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue::default()),
@@ -159,6 +226,7 @@ impl PushRuntime {
             clock,
             client,
             logger,
+            presence,
         });
         let (done_tx, done_rx) = mpsc::channel();
         let worker_shared = shared.clone();
@@ -360,6 +428,10 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
     if data.registrations.is_empty() {
         return;
     }
+    let computer_quiet_on = quiet_phone_while_active_enabled(&shared.paths);
+    let active_presence = computer_quiet_on
+        .then(|| shared.presence.active_source())
+        .flatten();
     let mut jobs = Vec::new();
     for event in events {
         let expires_at = event.occurred_at_ms.min(now) + ALERT_TTL_MS;
@@ -369,16 +441,28 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
         let effective_kind = alert_kind_at_send(shared, &event, false);
         let event = Arc::new(event);
         for registration in &data.registrations {
-            if event.delivery_at_send(effective_kind, registration) != AlertChoice::Off {
-                jobs.push(AlertJob {
-                    event: event.clone(),
-                    machine_id: registration.machine_id.clone(),
-                    token_hash: token_fingerprint(&registration.token),
-                    sends: 0,
-                    not_before: now,
-                    expires_at,
-                });
+            if event.delivery_at_send(effective_kind, registration) == AlertChoice::Off {
+                continue;
             }
+            // CDXC:Notifications 2026-12-06 DECISION (W281, Q713-Q716): drop alert pushes (no
+            // backfill) while the user interacted with Ghostex on this or any connected computer
+            // in the last 2 minutes and the setting is on. Security alerts always go through.
+            if !event.kind.bypasses_quiet_while_active()
+                && registration.quiet_while_active.unwrap_or(true)
+            {
+                if let Some(active) = active_presence.as_ref() {
+                    shared.log_skipped_active(&event, &registration.machine_id, active);
+                    continue;
+                }
+            }
+            jobs.push(AlertJob {
+                event: event.clone(),
+                machine_id: registration.machine_id.clone(),
+                token_hash: token_fingerprint(&registration.token),
+                sends: 0,
+                not_before: now,
+                expires_at,
+            });
         }
     }
     let silent_jobs: Vec<SilentJob> = start
@@ -462,10 +546,19 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         return;
     }
     let effective_kind = alert_kind_at_send(shared, &job.event, true);
+    let active_presence = (!job.event.kind.bypasses_quiet_while_active()
+        && quiet_phone_while_active_enabled(&shared.paths))
+    .then(|| shared.presence.active_source())
+    .flatten();
+    let mut skipped_active = false;
     let admission = charge_budget(shared, &job.machine_id, &job.token_hash, |data| {
         let registration = data.registration(&job.machine_id)?;
         let delivery = job.event.delivery_at_send(effective_kind, registration);
         if delivery == AlertChoice::Off {
+            return None;
+        }
+        if active_presence.is_some() && registration.quiet_while_active.unwrap_or(true) {
+            skipped_active = true;
             return None;
         }
         let chose_choices = registration.alerts.is_some();
@@ -514,7 +607,14 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
             requeue(shared, |queue| queue.jobs.push(job));
             return;
         }
-        Admission::Drop => return,
+        Admission::Drop => {
+            if skipped_active {
+                if let Some(active) = active_presence.as_ref() {
+                    shared.log_skipped_active(&job.event, &job.machine_id, active);
+                }
+            }
+            return;
+        }
     };
     let ttl_secs = remaining_secs(job.expires_at, now);
     let Some(message) = alert_message(
@@ -531,6 +631,15 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         return;
     };
     drop(token);
+    shared.info(
+        "pushAlertSending",
+        json!({
+            "kind": job.event.kind.wire(),
+            "sessionId": job.event.session_id,
+            "notificationId": job.event.notification_id,
+            "machineId": job.machine_id,
+        }),
+    );
     let outcome = shared.client.send(&message);
     drop(message);
     job.sends += 1;

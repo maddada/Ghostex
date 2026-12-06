@@ -50,6 +50,9 @@ impl Render for SuggestionPanel {
         // The `+` list (gx-chat-core `transcript/session_mentions.rs`): each row leads with its
         // agent's logo, and a working session's state reads in the working amber.
         let sessions = data["kind"] == "session";
+        // The `#` list (gx-chat-core `composer/pull_requests.rs`): two-line rows with the state's
+        // icon first and its word last, and a note pinned under the rows.
+        let pull_requests = data["kind"] == "pullRequest";
         /*
         CDXC:SessionChat 2026-09-23 DECISION:
         User: the `$`, `@` and `/` list "looks out of place" above the frosted composer ("can we make this look more fitting please?"): a heavy near-black card whose rows each carried their own outline, so the list read as separate black blocks with thick seams. Under window glass the card is the chat's frosted menu surface in a blurred window, its edge the composer's soft ink border, and the rows are one continuous list: no per-row outline, and the selected row is a wash of the menu's ink. Row corners still follow the 2026-09-19 rule (only the list's outer corners round). The opaque card keeps React's `bg-popover`, `bg-accent` and the legacy row outline.
@@ -92,7 +95,9 @@ impl Render for SuggestionPanel {
         let heading = data["heading"].as_str().unwrap_or_default().to_uppercase();
         // The list's heading, and a section's inside the `/` list (skills, custom commands, the
         // agent's built-in commands): small capitals in the muted colour.
-        let heading_row = |id: gpui::ElementId, text: String| {
+        // The `@` list's model headings lead with their agent's logo (gx-chat-core
+        // model_mentions.rs).
+        let heading_row = |id: gpui::ElementId, text: String, icon: Option<&str>| {
             // GPUI text has no letter spacing, so React's `tracking-[0.14em]` is laid out one
             // glyph at a time, each followed by the same advance CSS adds after every letter.
             div()
@@ -100,7 +105,20 @@ impl Render for SuggestionPanel {
                 .role(gpui::Role::Heading)
                 .aria_label(text.clone())
                 .flex()
+                .items_center()
                 .overflow_hidden()
+                .when_some(icon, |row, icon| {
+                    let (logo, color) =
+                        super::super::markdown_links::session_pill_icon(icon, false, &p);
+                    row.child(
+                        gpui::svg()
+                            .path(logo)
+                            .size(px(spec.heading_font_size_px * s))
+                            .flex_shrink_0()
+                            .mr(px(5.0 * s))
+                            .text_color(color),
+                    )
+                })
                 .px(inline)
                 .pt(px(spec.heading_padding_top_px * s))
                 .pb(px(spec.heading_padding_bottom_px * s))
@@ -123,13 +141,20 @@ impl Render for SuggestionPanel {
                 Some("skill") => "Available skills",
                 Some("session") => "Agents",
                 Some("boost") => "Boosts",
+                Some("pullRequest") => "Pull requests",
                 _ => "Project files",
             })
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .p(px(spec.list_padding_px * s))
-            .child(heading_row("suggestion-heading".into(), heading.clone()));
+            .child(heading_row(
+                "suggestion-heading".into(),
+                heading.clone(),
+                data["headingIcon"].as_str(),
+            ));
         if let Some(status) = data["status"].as_str() {
             let retry = data["retry"] == true;
             body = body.child(
@@ -205,18 +230,50 @@ impl Render for SuggestionPanel {
                 (logo, color)
             });
             let working = row["working"] == true;
+            let computer_mark =
+                sessions
+                    .then(|| row["serverId"].as_str())
+                    .flatten()
+                    .map(|server| {
+                        (
+                            crate::app::gx_chat::session_directory::computer_icon(server),
+                            row["computer"].as_str().map(str::to_owned),
+                        )
+                    });
             let section = row["section"].as_str().map(str::to_uppercase);
+            let section_icon = row["sectionIcon"].as_str().map(str::to_owned);
+            // A model under its agent's heading draws no file icon.
+            let file_row = files && !row["agentIcon"].is_string();
+            let pull_request = pull_requests.then(|| {
+                let state = row["state"].as_str().unwrap_or("open");
+                (
+                    pull_request_state_icon(state),
+                    pull_request_state_color(state, &p),
+                    row["number"].as_str().unwrap_or_default().to_owned(),
+                    row["stateLabel"].as_str().unwrap_or_default().to_owned(),
+                )
+            });
             let option = div()
                 .id(("suggestion", index))
                 .role(gpui::Role::ListBoxOption)
                 .aria_selected(index == selected)
-                .aria_label(format!("{label} {detail}"))
+                .aria_label(match &pull_request {
+                    // A `#` row reads its number and state too (`#1081 Side panel fix, Open`).
+                    Some((_, _, number, state_label)) => {
+                        format!("{number} {label}, {state_label} {detail}")
+                    }
+                    None => format!("{label} {detail}"),
+                })
                 .flex()
                 .items_center()
                 .gap(gap)
                 .w_full()
                 .min_w_0()
-                .h(spec.row_height(s))
+                .h(if pull_requests {
+                    spec.two_line_row_height(s)
+                } else {
+                    spec.row_height(s)
+                })
                 .px(inline)
                 .when(round_top, |row| row.rounded_t(row_radius))
                 .when(round_bottom, |row| row.rounded_b(row_radius))
@@ -234,7 +291,7 @@ impl Render for SuggestionPanel {
                             .text_color(super::super::boosts::accent(p.light)),
                     )
                 })
-                .when(files, |row| {
+                .when(file_row, |row| {
                     row.child(
                         gpui::svg()
                             .path("titlebar/file.svg")
@@ -252,37 +309,104 @@ impl Render for SuggestionPanel {
                             .text_color(color),
                     )
                 })
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .map(|text| {
-                            if sessions {
-                                text.flex_1()
+                .when_some(pull_request, |row, (icon, color, number, state_label)| {
+                    row.child(
+                        gpui::svg()
+                            .path(icon)
+                            .size(px(spec.icon_px * s))
+                            .flex_shrink_0()
+                            .text_color(color),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(spec.two_line_gap_px * s))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(6.0 * s))
+                                    .min_w_0()
+                                    .child(div().flex_shrink_0().text_color(p.muted).child(number))
+                                    .child(div().min_w_0().truncate().child(label.clone())),
+                            )
+                            .when(!detail.is_empty(), |lines| {
+                                lines.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(spec.detail_font_size_px * s))
+                                        .line_height(px(spec.detail_line_height_px * s))
+                                        .text_color(p.muted)
+                                        .child(detail.clone()),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(spec.detail_font_size_px * s))
+                            .text_color(color)
+                            .child(state_label),
+                    )
+                })
+                .when(!pull_requests, |row| {
+                    row.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .map(|text| {
+                                if sessions {
+                                    text.flex_1()
+                                } else {
+                                    text.flex_shrink_0()
+                                }
+                            })
+                            // A long name (`/plugin:skill`) widens its own row up to the phone's 60%.
+                            .when(!files && !sessions, |text| {
+                                text.min_w(px(spec.label_column_px * s))
+                                    .max_w(gpui::relative(0.6))
+                            })
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when(sessions, |text| text.flex_none().max_w(px(160.0 * s)))
+                            .text_color(if working {
+                                rgb(super::super::chat_pills::ATTENTION_COLOR).into()
                             } else {
-                                text.flex_shrink_0()
-                            }
-                        })
-                        // A long name (`/plugin:skill`) widens its own row up to the phone's 60%.
-                        .when(!files && !sessions, |text| {
-                            text.min_w(px(spec.label_column_px * s))
-                                .max_w(gpui::relative(0.6))
-                        })
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .when(sessions, |text| text.flex_none().max_w(px(160.0 * s)))
-                        .text_color(if working {
-                            rgb(super::super::chat_pills::ATTENTION_COLOR).into()
-                        } else {
-                            p.muted
-                        })
-                        .child(detail),
-                )
+                                p.muted
+                            })
+                            .child(detail),
+                    )
+                })
+                // A `+` row ends with its computer's own icon, named on hover, while the list holds
+                // more than one computer's sessions (CDXC:SessionChat 2026-12-03 in gx-chat-core
+                // session_mentions.rs `session_choices`).
+                .when_some(computer_mark, |row, (icon, name)| {
+                    row.child(
+                        div()
+                            .id(("suggestion-computer", index))
+                            .flex_shrink_0()
+                            .when_some(name, |mark, name| {
+                                mark.aria_label(name.clone()).tooltip(move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(name.clone())
+                                        .build(window, cx)
+                                })
+                            })
+                            .child(
+                                gpui::svg()
+                                    .path(icon)
+                                    .size(px(spec.icon_px * s))
+                                    .text_color(p.muted),
+                            ),
+                    )
+                })
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
                     let core = this.selected;
                     let moved = this.chat.update(cx, |chat, cx| {
@@ -318,7 +442,11 @@ impl Render for SuggestionPanel {
                         .flex()
                         .flex_col()
                         .w_full()
-                        .child(heading_row(("suggestion-section", index).into(), section))
+                        .child(heading_row(
+                            ("suggestion-section", index).into(),
+                            section,
+                            section_icon.as_deref(),
+                        ))
                         .child(option),
                 ),
                 None => body.child(option),
@@ -334,7 +462,29 @@ impl Render for SuggestionPanel {
             .text_size(px(spec.row_font_size_px * s))
             .line_height(px(spec.row_line_height_px * s))
             .overflow_hidden()
-            .child(body);
+            .flex()
+            .flex_col()
+            .child(body)
+            // The `#` list's note (the user's words, gx-chat-core `PULL_REQUEST_LIST_NOTE`), pinned
+            // under the scrolling rows behind a hairline so it never scrolls away.
+            .when_some(data["note"].as_str().map(str::to_owned), |card, note| {
+                card.child(
+                    div()
+                        .id("suggestion-note")
+                        .role(gpui::Role::Note)
+                        .flex_shrink_0()
+                        .h(spec.note_height(s))
+                        .flex()
+                        .items_center()
+                        .px(inline + px(spec.list_padding_px * s))
+                        .border_t(px(spec.border_px))
+                        .border_color(card_border)
+                        .text_size(px(spec.note_font_size_px * s))
+                        .line_height(px(spec.note_line_height_px * s))
+                        .text_color(p.muted)
+                        .child(div().min_w_0().truncate().child(note)),
+                )
+            });
         match inset {
             Some(inset) => div()
                 .size_full()
@@ -406,6 +556,25 @@ fn row_outline() -> Hsla {
     } else {
         Hsla::from(rgb(0xffffff)).opacity(0.11)
     }
+}
+
+/// A `#` row's icon: the merge glyph for a merged pull request, the pull request glyph otherwise.
+fn pull_request_state_icon(state: &str) -> &'static str {
+    match state {
+        "merged" => "titlebar/git-merge.svg",
+        _ => crate::app::consts::TITLEBAR_ICON_GIT_PULL_REQUEST,
+    }
+}
+
+/// A `#` row's state colour, GitHub's own: green open, purple merged, red closed, muted draft.
+fn pull_request_state_color(state: &str, p: &ChatAppearance) -> Hsla {
+    let (light, dark) = match state {
+        "merged" => (0x8250df, 0xa371f7),
+        "closed" => (0xcf222e, 0xf85149),
+        "draft" => return p.muted,
+        _ => (0x1a7f37, 0x3fb950),
+    };
+    rgb(if p.light { light } else { dark }).into()
 }
 
 /// React's `IconLoader2` beside "Loading skills…" and "Listing project files…", still when the

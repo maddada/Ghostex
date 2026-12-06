@@ -35,6 +35,12 @@ pub(crate) fn is_service_unreachable(error: &str) -> bool {
     error == SERVICE_UNREACHABLE
 }
 
+/// The colours of a [`NoticeCard`] on a Settings page: the raised fill and hairline of a
+/// [`super::row::settings_section`] card, so a notice reads as one more card of the page.
+pub(crate) fn settings_notice_colors(p: &SettingsPalette) -> NoticeColors {
+    NoticeColors::new(p.light, p.raised, p.hairline, p.foreground, p.muted)
+}
+
 /// The empty state of a page whose data comes from the service while it does not answer: an icon,
 /// what is wrong, one line, and Try again.
 pub(crate) fn service_unreachable_state<V: 'static>(
@@ -61,7 +67,7 @@ pub(crate) fn service_unreachable_state<V: 'static>(
                 .line_height(px(20.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(p.foreground))
-                .child("Can't reach Ghostex's service"),
+                .child(ghostex_i18n::tr("Can't reach Ghostex's service")),
         )
         .child(
             div()

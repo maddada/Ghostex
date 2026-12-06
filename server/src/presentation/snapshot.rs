@@ -37,7 +37,27 @@ pub fn read_presentation_snapshot(
     let families = read_session_fork_families(db, server_id)?;
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let revision = read_presentation_revision(db)?;
+    let mut background_sessions = std::collections::HashSet::new();
     let mut snapshot = repository.with_projects(|projects| {
+        let supervisor_projects: std::collections::HashSet<&str> = projects
+            .iter()
+            .filter(|project| crate::autopilot::is_supervisor_project(project))
+            .filter_map(|project| project.get("projectId").and_then(Value::as_str))
+            .collect();
+        for session in &sessions {
+            let project_id = session
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if crate::worker_alerts::is_background_session_in_project(
+                supervisor_projects.contains(project_id),
+                session,
+            ) {
+                if let Some(session_id) = session.get("sessionId").and_then(Value::as_str) {
+                    background_sessions.insert((project_id.to_string(), session_id.to_string()));
+                }
+            }
+        }
         project_snapshot_with_families(projects, sessions, &families, revision, sidebar_v2_selected)
     })?;
     insert_attention_notification_ids_presentation_payload(
@@ -51,7 +71,7 @@ pub fn read_presentation_snapshot(
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
     crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
     // After the coordinator fields: the verdict reads the session's role from them.
-    insert_attention_alerts_presentation_payload(&mut snapshot);
+    insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
     insert_session_chat_queue_presentation_payload(&mut snapshot, db);
     insert_session_chat_draft_presentation_payload(&mut snapshot, db);
     insert_session_agent_note_presentation_payload(&mut snapshot, db);
@@ -95,8 +115,45 @@ pub fn list_previous_sessions_with_chat_matches(
     let mut previous_params = params.clone();
     previous_params.insert("includeActive".to_string(), Value::Bool(false));
     previous_params.insert("includePrevious".to_string(), Value::Bool(true));
+    // Coordinator threads are left out of Previous Sessions and its search, chat matches included
+    // (CDXC:Coordinators 2026-12-05 DECISION in coordinators/user_lists.rs). A query that is the
+    // session's own id still finds it: that is how every lookup by id asks (the restore of a
+    // thread, a coordinator's `reopen`, a session link), on this version and older clients alike.
+    let id_query = params
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    let threads = crate::coordinators::ThreadSessions::read(db);
+    let is_hidden_thread = |session: &Value| {
+        string_field(session, "sessionId").as_deref() != Some(id_query.as_str())
+            && threads.contains(session)
+    };
+    let hidden_keys = sessions
+        .iter()
+        .filter(|session| is_hidden_thread(session))
+        .map(|session| {
+            (
+                string_field(session, "projectId").unwrap_or_default(),
+                string_field(session, "sessionId").unwrap_or_default(),
+            )
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let chat_matches = chat_matches
+        .iter()
+        .filter(|found| {
+            !hidden_keys.contains(&(
+                string_field(found, "projectId").unwrap_or_default(),
+                string_field(found, "sessionId").unwrap_or_default(),
+            ))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let chat_matches = chat_matches.as_slice();
     let session_project_ids = sessions
         .iter()
+        .filter(|session| !is_hidden_thread(session))
         .filter_map(|session| session.get("projectId").and_then(Value::as_str))
         .collect::<std::collections::HashSet<_>>();
     let project_options = projects
@@ -119,6 +176,7 @@ pub fn list_previous_sessions_with_chat_matches(
         sessions,
         &previous_params,
         chat_matches,
+        &is_hidden_thread,
     )?;
     result["projects"] = json!(project_options);
     if !chat_matches.is_empty() {
@@ -211,7 +269,11 @@ pub fn build_presentation_session_delta(
     );
     crate::agents::lead_links::insert_lead_session_projection(&mut presentation_session, db);
     crate::chief::insert_chief_session_projection(&mut presentation_session, db);
-    insert_attention_alerts(&mut presentation_session);
+    let is_background = crate::worker_alerts::is_background_session_in_project(
+        crate::autopilot::is_supervisor_project(&project),
+        &session,
+    );
+    insert_attention_alerts(&mut presentation_session, is_background);
     insert_session_chat_queue_session_projection(
         &mut presentation_session,
         db,
@@ -458,6 +520,12 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         "sessionGitStatus": sidebar_v2_selected,
         "sessionSettlement": true,
         "sessionSnooze": true,
+        /*
+        CDXC:Sidebar 2026-12-05 DECISION:
+        User (Q507, "A, hide"): the phone offers the Project sidebar's Session order (`projectSessionOrder`) only for a computer that can take it, and otherwise keeps recent activity and says what to update. `projectSessionOrder` promises this computer orders its Project sidebar by that setting and syncs it (Sidebar organization sync); a phone ignores a flag it does not know.
+        SEE-ALSO: apps/mobile/app/src/settingsSync/sidebarOrganization.ts (`takesProjectSessionOrder`).
+        */
+        "projectSessionOrder": true,
         /*
         CDXC:Spaces 2026-08-27:
         `spaces` promises `/api/readSidebarSpaces` and `/api/updateSidebarSpaces`

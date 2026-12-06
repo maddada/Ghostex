@@ -69,13 +69,16 @@ impl QuickAccessClock for LocalClock {
 impl GhostexGpuiApp {
     fn with_quick_access(
         &mut self,
+        cx: &gpui::App,
         run: impl FnOnce(
             &mut QuickAccessController,
             &mut QuickAccessContext<'_>,
         ) -> Vec<QuickAccessEffect>,
     ) -> Vec<QuickAccessEffect> {
         let now = now_ms();
-        let data = self.gx_store_quick_access_data(now.max(0) as u64);
+        let mut data = self.gx_store_quick_access_data(now.max(0) as u64);
+        // The Questions and pages group's count, and its place at the top while it is above zero.
+        data.waiting_questions = self.focused_chat_waiting_count(cx);
         let mut storage = DesktopQuickAccessStorage { now_ms: now };
         let clock = LocalClock { now_ms: now };
         let mut context = QuickAccessContext {
@@ -88,16 +91,18 @@ impl GhostexGpuiApp {
 
     /// One command from the Quick Access window (open, a keystroke, a click, a menu item).
     pub(crate) fn quick_access_command(&mut self, command: Value, cx: &mut gpui::Context<Self>) {
-        let effects =
-            self.with_quick_access(|controller, context| controller.command(&command, context));
+        let effects = self.with_quick_access(cx, |controller, context| {
+            controller.command(&command, context)
+        });
         self.perform_quick_access_effects(effects, cx);
     }
 
     /// An answer to a request Quick Access posted (recent projects, a sessions page, transcript
     /// sizes, saved prompts and their tags).
     pub(crate) fn quick_access_receive(&mut self, message: Value, cx: &mut gpui::Context<Self>) {
-        let effects =
-            self.with_quick_access(|controller, context| controller.receive(&message, context));
+        let effects = self.with_quick_access(cx, |controller, context| {
+            controller.receive(&message, context)
+        });
         self.perform_quick_access_effects(effects, cx);
     }
 
@@ -116,12 +121,12 @@ impl GhostexGpuiApp {
 
     fn flush_quick_access_publish(&mut self, cx: &mut gpui::Context<Self>) {
         let effects =
-            self.with_quick_access(|controller, context| controller.flush_publish(context));
+            self.with_quick_access(cx, |controller, context| controller.flush_publish(context));
         self.perform_quick_access_effects(effects, cx);
     }
 
     fn fire_quick_access_sessions_timer(&mut self, token: u64, cx: &mut gpui::Context<Self>) {
-        let effects = self.with_quick_access(|controller, context| {
+        let effects = self.with_quick_access(cx, |controller, context| {
             controller.sessions_timer_fired(token, context)
         });
         self.perform_quick_access_effects(effects, cx);
@@ -166,6 +171,18 @@ impl GhostexGpuiApp {
                             .await;
                         let _ = this.update(cx, |app, cx| {
                             app.fire_quick_access_sessions_timer(token, cx)
+                        });
+                    })
+                    .detach();
+                }
+                QuickAccessEffect::RepublishAfter { delay_ms } => {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(delay_ms))
+                            .await;
+                        let _ = this.update(cx, |app, cx| {
+                            let effects = app.quick_access.controller.store_changed();
+                            app.perform_quick_access_effects(effects, cx);
                         });
                     })
                     .detach();

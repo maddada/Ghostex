@@ -21,7 +21,10 @@
 //! connection), and the deep links `remote-deeplink-ec` / `remote-deeplink-tailscale`
 //! (`initialRemoteSection`: the card opens and scrolls to the top), `remote-machine-failed` (the
 //! Remote machines tab with Macbook's setup failed: its tile's short status) and
-//! `remote-machine-failed-sheet` (Macbook's sheet with the status panel, Reinstall included). The page reads the other
+//! `remote-machine-failed-sheet` (Macbook's sheet with the status panel, Reinstall included),
+//! `remote-screen` (the Remote screen row open with it on, shared with a phone, two always allowed
+//! devices and a saved desktop permission), `remote-screen-off` (the same row with the switch off)
+//! and `remote-screen-machine` (the connected machine's dialog with Open screen). The page reads the other
 //! states from `preview_state` (settings_modal/tabs/remote/mod.rs `apply_preview_state`).
 //! Since the 2026-11-10 redesign (no tabs) the page draws the same states without picking a tab:
 //! `remote-this-computer`, `remote-ssh-off` and `remote-ssh-popover` open This computer, the
@@ -40,6 +43,8 @@ struct RemoteFixture {
     devices: Vec<Value>,
     /// Phones waiting for approval (`/api/pairedDevices`'s `pending`).
     pending: Vec<Value>,
+    /// `/api/remoteScreenStatus` (tabs/remote/remote_screen.rs).
+    screen: Value,
 }
 
 thread_local! {
@@ -104,6 +109,23 @@ fn fixture_for(state: &str) -> RemoteFixture {
         "remote-ssh-off" | "remote-ssh-popover" | "remote-ssh-link"
     );
     RemoteFixture {
+        screen: json!({
+            "enabled": state != "remote-screen-off",
+            "helperInstalled": true,
+            "running": state == "remote-screen",
+            "locked": false,
+            "viewerDeviceId": "dev-1",
+            "viewerName": "Pixel 9 Pro",
+            "platform": "linux-wayland-portal",
+            "portalTokenSaved": true,
+            "fileTransferEnabled": true,
+            "agentAccessEnabled": false,
+            "approvedDevices": [
+                { "deviceId": "dev-1", "deviceName": "Pixel 9 Pro", "approvedAtMs": 0 },
+                { "deviceId": "dev-2", "deviceName": "Studio", "approvedAtMs": 0 },
+            ],
+            "pendingApprovals": [],
+        }),
         easy_connect: json!({
             "allowedClientKeys": [],
             "binaryFound": true,
@@ -179,6 +201,12 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     }
     FIXTURE.with(|fixture| *fixture.borrow_mut() = Some(fixture_for(state)));
     STATE.with(|stored| *stored.borrow_mut() = state.to_string());
+    if state.starts_with("remote-screen") {
+        settings.insert(
+            "remoteScreenEnabled".into(),
+            json!(state != "remote-screen-off"),
+        );
+    }
     if state.starts_with("remote-machine-failed") {
         settings.insert(
             "remoteMachines".into(),
@@ -199,6 +227,10 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             | "remote-ec-off"
             | "remote-ec-off-waiting"
             | "remote-empty"
+            // The Remote screen row's states leave them out, so the page is short enough to show
+            // the whole row.
+            | "remote-screen"
+            | "remote-screen-off"
     ) {
         settings.insert(
             "remoteMachines".into(),
@@ -225,6 +257,7 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             message["initialRemoteMachineId"] = json!("remote-1")
         }
         "remote-machine-failed-sheet" => message["initialRemoteMachineId"] = json!("remote-2"),
+        "remote-screen-machine" => message["initialRemoteMachineId"] = json!("remote-1"),
         _ => {}
     }
     Some(message)
@@ -276,6 +309,18 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                 Ok(json!({ "status": fixture.easy_connect }))
             }
             "/api/remoteAccessStatus" => Ok(fixture.access.clone()),
+            "/api/remoteScreenStatus" => Ok(fixture.screen.clone()),
+            "/api/remoteScreenRevoke" => {
+                let id = params.get("deviceId").cloned().unwrap_or(Value::Null);
+                if let Some(devices) = fixture.screen["approvedDevices"].as_array_mut() {
+                    devices.retain(|device| device.get("deviceId") != Some(&id));
+                }
+                Ok(json!({ "removed": true, "deviceId": id }))
+            }
+            "/api/remoteScreenResetPortalToken" => {
+                fixture.screen["portalTokenSaved"] = json!(false);
+                Ok(json!({ "cleared": true }))
+            }
             "/api/enableSshAccess" => Ok(json!({
                 "message": "The admin prompt was cancelled.",
                 "outcome": "cancelled",
@@ -330,15 +375,28 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                     .retain(|device| device.get("id").and_then(Value::as_str) != Some(id));
                 Ok(json!({ "devices": fixture.devices }))
             }
-            // Settings > Security's log with the Security logs switch on (tabs/security.rs).
-            "/api/securityLog" => Ok(json!({
-                "check": { "intact": true, "entries": 3 },
-                "entries": [
-                    { "summary": "Pair an iPhone that calls itself \"Mo's iPhone\"", "outcome": "approved", "atMs": 1794268800000_i64, "actor": { "kind": "device", "label": "Mo's iPhone" } },
-                    { "summary": "Turn on Easy Connect", "outcome": "approved", "atMs": 1794265200000_i64, "actor": { "kind": "session", "label": "Fix login bug" } },
-                    { "summary": "Let one more device connect through Easy Connect", "outcome": "denied", "atMs": 1794261600000_i64, "actor": { "kind": "session", "label": "Release checks" } },
-                ],
-            })),
+            // Settings > Security's log (tabs/security.rs): 2,110 entries, the newest three listed
+            // once it is unfolded (`limit` above 0). `GHOSTEX_NATIVE_MODAL_DEMO_SECURITY_LOG_BROKEN=1`
+            // answers with a broken chain.
+            "/api/securityLog" => {
+                let check = if std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SECURITY_LOG_BROKEN")
+                    .is_ok_and(|value| value == "1")
+                {
+                    json!({ "intact": false, "entries": 2110, "problem": { "message": "Entry 1,482 no longer matches the one after it." } })
+                } else {
+                    json!({ "intact": true, "entries": 2110 })
+                };
+                let entries = if params.get("limit").and_then(Value::as_u64).unwrap_or(100) == 0 {
+                    json!([])
+                } else {
+                    json!([
+                        { "summary": "Pair an iPhone that calls itself \"Mo's iPhone\"", "outcome": "approved", "atMs": 1794268800000_i64, "actor": { "kind": "device", "label": "Mo's iPhone" } },
+                        { "summary": "Turn on Easy Connect", "outcome": "approved", "atMs": 1794265200000_i64, "actor": { "kind": "session", "label": "Fix login bug" } },
+                        { "summary": "Let one more device connect through Easy Connect", "outcome": "denied", "atMs": 1794261600000_i64, "actor": { "kind": "session", "label": "Release checks" } },
+                    ])
+                };
+                Ok(json!({ "check": check, "entries": entries }))
+            }
             other => Err(format!("Story gxserver has no handler for {other}.")),
         }
     })
@@ -389,6 +447,7 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
         return vec![json!({
             "type": "remoteMachineConnectStates",
             "states": { "remote-1": "connected", "remote-2": "sshFailed" },
+            "remoteScreen": ["remote-1"],
         })];
     }
     if message.get("type").and_then(Value::as_str) != Some("probeRemoteGxserverInstall") {

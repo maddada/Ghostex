@@ -198,6 +198,7 @@ fn log_network(state: &AppState, gate: &NetworkGate, now: i64) {
             saw,
             did,
             rule: "offline".to_string(),
+            why: String::new(),
             outcome: Outcome::Waited,
         },
     );
@@ -213,6 +214,14 @@ struct Plan {
     act: Act,
     /// The quiet stretch it acts on, for a stuck session.
     quiet_since: Option<i64>,
+    /// Why it did it, in the user's words, for the chat's "Autopilot did" rows.
+    why: String,
+    /// When it decided (ms). Its log line carries this time, not the time the answer went out, so
+    /// the chat's "Autopilot did" card sits before what the agent did with the answer.
+    decided_ms: i64,
+    /// The waiting card it decides about (its fingerprint), so "Leave it" pressed after the
+    /// decision still stops it (`execute`).
+    card: Option<String>,
 }
 
 enum Act {
@@ -404,6 +413,9 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
                         did: "Picked Skip; the update waits for you.".to_string(),
                     },
                     quiet_since: None,
+                    why: String::new(),
+                    decided_ms: now,
+                    card: None,
                 });
             }
             continue;
@@ -416,7 +428,15 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
             continue;
         }
         let pilot = memory.pilots.entry(key.clone()).or_default();
-        if pilot.busy || autopilot::user_has_it(&key.0, &key.1, now) {
+        if pilot.busy {
+            // A card stored while Autopilot still answers the one before (the agent asks again
+            // right after a decline): look again once that answer is done, not at the next sweep.
+            if signalled.contains(&key) {
+                requeue_after(key.clone(), 2_000);
+            }
+            continue;
+        }
+        if autopilot::user_has_it(&key.0, &key.1, now) {
             continue;
         }
         // Its agent's API stopped answering although the computer is online: nothing sent to it
@@ -558,23 +578,29 @@ fn requeue_after_settle(key: SessionKey) {
     requeue_after(key, coordinators::test_scaled(SETTLE_MS) + 2_000);
 }
 
-/// Signals a session again after `after_ms`, once per session at a time.
+/// Signals a session again after `after_ms`. A wake already due as soon or sooner covers it; a
+/// sooner one (the 2 second retry while Autopilot is busy) is not held back by a later one (a
+/// question's wait), which still fires when it is due.
 fn requeue_after(key: SessionKey, after_ms: i64) {
-    static WAITING: OnceLock<std::sync::Mutex<HashSet<SessionKey>>> = OnceLock::new();
+    static WAITING: OnceLock<std::sync::Mutex<HashMap<SessionKey, i64>>> = OnceLock::new();
     let waiting = WAITING.get_or_init(Default::default);
-    if !waiting
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key.clone())
+    let after_ms = after_ms.max(0);
+    let due = now_ms() + after_ms;
     {
-        return;
+        let mut waiting = waiting.lock().unwrap_or_else(|e| e.into_inner());
+        if waiting.get(&key).is_some_and(|pending| *pending <= due) {
+            return;
+        }
+        waiting.insert(key.clone(), due);
     }
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(after_ms.max(0) as u64)).await;
-        waiting
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&key);
+        tokio::time::sleep(Duration::from_millis(after_ms as u64)).await;
+        {
+            let mut waiting = waiting.lock().unwrap_or_else(|e| e.into_inner());
+            if waiting.get(&key) == Some(&due) {
+                waiting.remove(&key);
+            }
+        }
         autopilot::signal_turn_ended(&key.0, &key.1);
     });
 }
@@ -700,6 +726,9 @@ fn decide(
             saw,
             act,
             quiet_since: None,
+            why: String::new(),
+            decided_ms: now,
+            card: None,
         })
     };
     // A question, a form or an approval waits on the user: what the user's choices allow, else
@@ -714,6 +743,24 @@ fn decide(
         now,
     ) {
         use super::autopilot_answers::PromptAct;
+        use crate::autopilot::card::{self, Line};
+        let fingerprint = super::autopilot_answers::current_fingerprint(&pilot.prompts);
+        let mut changed = card::seen(&key.0, &key.1, fingerprint.as_deref());
+        let line = match &prompt.act {
+            PromptAct::Wait | PromptAct::Forms => None,
+            PromptAct::Hold { after_ms } => Some(Line::AnswersAt(now + after_ms)),
+            PromptAct::Answer { .. } | PromptAct::Decline { .. } => Some(Line::Looking),
+            PromptAct::Leave { note } => Some(Line::WontRun(card::wont_run_reason(note))),
+            PromptAct::Judge { .. } | PromptAct::Check { .. } => Some(Line::Supervisor),
+        };
+        if let (Some(line), Some(fingerprint)) = (line, fingerprint.as_deref()) {
+            changed |= card::set_line(&key.0, &key.1, fingerprint, line);
+        }
+        if changed {
+            crate::server::republish_session_chat(state, &key.0, &key.1);
+            crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
+        }
+        let why = pilot.prompts.why.take().unwrap_or_default();
         let act = match prompt.act {
             PromptAct::Wait => return None,
             PromptAct::Hold { after_ms } => {
@@ -737,8 +784,18 @@ fn decide(
             PromptAct::Judge { why, detail } => Act::Judge { why, detail },
             PromptAct::Check { why, detail, check } => Act::Check { why, detail, check },
         };
-        pilot.deciding = super::autopilot_answers::current_fingerprint(&pilot.prompts);
-        return plan(prompt.rule, prompt.saw, act);
+        let mut decided = plan(prompt.rule, prompt.saw, act);
+        if let Some(decided) = decided.as_mut() {
+            decided.why = why;
+            decided.card = fingerprint.clone();
+        }
+        pilot.deciding = fingerprint;
+        return decided;
+    }
+    // Nothing waits on the user: no line to show.
+    if crate::autopilot::card::seen(&key.0, &key.1, None) {
+        crate::server::republish_session_chat(state, &key.0, &key.1);
+        crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
     }
     let lifecycle = effective_lifecycle_state(session);
     // The terminal ended under the agent and Ghostex's own restarts gave up.
@@ -778,11 +835,17 @@ fn decide(
             pilot.limit_parked = true;
             return None;
         }
-        return plan(
+        let mut switch = plan(
             "limit",
             "It reached its account's usage limit.".to_string(),
             Act::Switch,
         );
+        if let Some(switch) = switch.as_mut() {
+            switch.why =
+                "Its account reached its usage limit, and another signed-in account had room."
+                    .to_string();
+        }
+        return switch;
     }
     // If this session's bound account is at 100% and zero eligible auto-switchable accounts have
     // room for its provider, park quietly until an account resets rather than sending blind
@@ -969,6 +1032,17 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
     let key = plan.key.clone();
     let now = now_ms();
     let kind = plan_kind(&plan.act);
+    // "Leave it" pressed between the decision and now: the card is the user's, so nothing is
+    // answered, declined or handed to the supervisor, and nothing is logged.
+    if plan
+        .card
+        .as_deref()
+        .is_some_and(|card| crate::autopilot::card::taken_back(&key.0, &key.1, card))
+    {
+        mark_prompt_done(&memory, &key);
+        finish(&memory, &key, None, now, |_| {});
+        return;
+    }
     let result: std::result::Result<String, String> = match &plan.act {
         Act::Send { text, interrupt } => send(&state, &key, text, *interrupt).await.map(|()| {
             if *interrupt {
@@ -1153,6 +1227,20 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                     ))
                 }
                 Ok(AutopilotForms::NeedsJudgment(questions)) => {
+                    // The forms' card says the supervisor is asked, with "Leave it".
+                    if let Some(card) = plan.card.as_deref() {
+                        if crate::autopilot::card::set_line(
+                            &key.0,
+                            &key.1,
+                            card,
+                            crate::autopilot::card::Line::Supervisor,
+                        ) {
+                            crate::server::republish_session_chat(&state, &key.0, &key.1);
+                            crate::coordinators::republish_relaying_coordinators(
+                                &state, &key.0, &key.1,
+                            );
+                        }
+                    }
                     super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
                         key: key.clone(),
                         title: plan.title.clone(),
@@ -1367,7 +1455,9 @@ fn log(state: &AppState, plan: &Plan, did: &str, outcome: Outcome) {
     autopilot::append_log(
         &state.paths,
         &LogEntry {
-            at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            at: chrono::DateTime::from_timestamp_millis(plan.decided_ms)
+                .unwrap_or_else(chrono::Utc::now)
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             project_id: plan.key.0.clone(),
             session_id: plan.key.1.clone(),
             title: plan.title.clone(),
@@ -1375,9 +1465,16 @@ fn log(state: &AppState, plan: &Plan, did: &str, outcome: Outcome) {
             saw: plan.saw.clone(),
             did: did.to_string(),
             rule: plan.rule.to_string(),
+            why: if outcome == Outcome::Done {
+                plan.why.clone()
+            } else {
+                String::new()
+            },
             outcome,
         },
     );
+    // The chat's "Autopilot did" rows (autopilot/card.rs).
+    crate::server::republish_session_chat(state, &plan.key.0, &plan.key.1);
     let _ = state.logger.log_routine(
         crate::logging::DiagnosticLogScenario::ServerLifecycle,
         GxserverLogInput {

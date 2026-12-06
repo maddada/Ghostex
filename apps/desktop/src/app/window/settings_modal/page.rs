@@ -51,11 +51,11 @@ impl PageBlock {
 /// Space above the page title, below the search field.
 const HEADER_TOP: f32 = 20.0;
 
-/// The page's intro: the catalog's line, and on Security, while its log shows (Security logs on),
-/// a sentence about the log (CDXC:Security 2026-11-10 in store.rs `security_logs_on`).
-fn page_intro(store: &Entity<SettingsStore>, tab: SettingsTabId, cx: &App) -> Option<String> {
+/// The page's intro: the catalog's line, and on Security a sentence about its log (the fold at the
+/// bottom of the page, CDXC:Security 2026-12-06 in tabs/security.rs).
+fn page_intro(tab: SettingsTabId) -> Option<String> {
     let intro = ghostex_settings_catalog::page_intro(tab.id())?.to_string();
-    if tab == SettingsTabId::Security && store.read(cx).security_logs_on() {
+    if tab == SettingsTabId::Security {
         return Some(format!(
             "{intro} Below, the log of what was asked and approved, and whether anyone changed it."
         ));
@@ -84,7 +84,7 @@ fn with_page_header(
                 .line_height(px(26.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(hsla(p.foreground))
-                .child(tab.title()),
+                .child(ghostex_i18n::tr(tab.title())),
         )
         .when_some(intro, |header, intro| {
             header.child(
@@ -92,7 +92,7 @@ fn with_page_header(
                     .text_size(px(13.5))
                     .line_height(px(19.0))
                     .text_color(hsla(p.muted))
-                    .child(intro),
+                    .child(ghostex_i18n::tr(&intro).to_string()),
             )
         });
     let mut blocks = blocks;
@@ -154,7 +154,7 @@ pub(crate) fn settings_page(
     blocks: Vec<PageBlock>,
     cx: &mut App,
 ) -> AnyElement {
-    let intro = page_intro(store, tab, cx);
+    let intro = page_intro(tab);
     let blocks = with_page_header(tab, p, intro, blocks);
     let (handle, tracker) = store.update(cx, |store, _| {
         (store.scroll_handle(tab), store.tracker(tab))
@@ -168,7 +168,10 @@ pub(crate) fn settings_page(
             .w_full()
             .max_w(px(CONTENT_MAX_WIDTH))
             .flex_shrink_0()
-            .when(block.margin_top > 0.0, |this| this.mt(px(block.margin_top)))
+            // A negative margin joins a block to the one above it (Themes' Customize this look).
+            .when(block.margin_top != 0.0, |this| {
+                this.mt(px(block.margin_top))
+            })
             .child(block.element)
     });
     let column = v_flex()

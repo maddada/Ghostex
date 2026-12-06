@@ -210,20 +210,20 @@ const COORDINATOR_LOG: [LogLine; 5] = [
     (1, "", "Planning it as three threads"),
     (2, "acc", "Claude Code: the API"),
     (3, "acc", "Codex: the tests"),
-    (4, "acc", "Cursor Agent: the page"),
+    (4, "acc", "Grok Build: the page"),
     (6, "ok", "All three done. Reporting back."),
 ];
 /// The coordinator's threads: agent, name, session, the frame it starts and the frame it is done.
 const THREADS: [(&str, &str, &str, usize, usize); 3] = [
     ("claude", "Claude Code", "billing-api", 2, 5),
     ("codex", "Codex", "billing-tests", 3, 5),
-    ("cursor", "Cursor Agent", "billing-page", 4, 6),
+    ("grok", "Grok Build", "billing-page", 4, 6),
 ];
 
 const MONITOR_SESSIONS: [(&str, &str); 3] = [
     ("claude", "refactor-auth"),
     ("codex", "port-legacy-tests"),
-    ("cursor", "tokens-to-css-vars"),
+    ("grok", "tokens-to-css-vars"),
 ];
 
 impl GpuiOnboardingWindow {
@@ -842,15 +842,17 @@ impl GpuiOnboardingWindow {
                                 .opacity(detail_fade)
                                 .when((1..4).contains(&frame), |this| {
                                     this.child(agent_logo(s, &self.catalog, "codex", 14.0))
-                                        .child("Keep the global fixtures, or inline them?")
+                                        .child(ghostex_i18n::tr(
+                                            "Keep the global fixtures, or inline them?",
+                                        ))
                                 })
                                 .when(frame >= 4, |this| {
                                     this.child(
                                         div()
                                             .text_color(hex(0x3be3a2))
-                                            .child("Replied from your phone:"),
+                                            .child(ghostex_i18n::tr("Replied from your phone:")),
                                     )
-                                    .child("Inline them")
+                                    .child(ghostex_i18n::tr("Inline them"))
                                 }),
                         ),
                 )
@@ -944,8 +946,11 @@ impl GpuiOnboardingWindow {
                 .child(agent_logo(s, &self.catalog, "codex", 13.0))
                 .child(
                     sans(s, 10.0, 400.0, hex(0xc9d0dc))
-                        .child(sans(s, 11.0, 700.0, gpui::white()).child("Codex needs you"))
-                        .child("Keep global, or inline?"),
+                        .child(
+                            sans(s, 11.0, 700.0, gpui::white())
+                                .child(ghostex_i18n::tr("Codex needs you")),
+                        )
+                        .child(ghostex_i18n::tr("Keep global, or inline?")),
                 )
         });
         let body: AnyElement = if frame < 2 {
@@ -1104,7 +1109,7 @@ impl GpuiOnboardingWindow {
                     .px(s.px(14.0))
                     .pb(s.px(10.0))
                     .child(ghostex_logo(s, 16.0, false))
-                    .child(sans(s, 13.0, 600.0, hex(0xeef1f7)).child("Ghostex")),
+                    .child(sans(s, 13.0, 600.0, hex(0xeef1f7)).child(ghostex_i18n::tr("Ghostex"))),
             )
             .child(body)
             .children(banner)

@@ -90,8 +90,6 @@ fn form_height(form: &serde_json::Value) -> f32 {
                         height += DETAIL_LINE * lines(&detail, DETAIL_CHAR, CHOICE_WIDTH);
                     }
                 }
-                // Other / none of these.
-                height += ITEM_GAP + CHOICE_ROW;
             }
             if open {
                 height += ITEM_GAP + NOTE_BOX;
@@ -331,6 +329,7 @@ impl NativeChatView {
                         .min_h_0()
                         .min_w_0()
                         .overflow_y_scroll()
+                        .track_scroll(&self.modal_form_scroll)
                         .child(content),
                 )
                 .into_any_element(),

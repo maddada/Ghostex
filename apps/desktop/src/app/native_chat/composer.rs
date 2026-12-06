@@ -168,8 +168,9 @@ impl NativeChatView {
         };
         // The coordinator's guide line makes this a new text: the draft's next revision (above).
         let revision = self.draft_revision.max(1) + u64::from(starting_coordinator);
+        // `clearArm`: this chat box draws the waiting `/clear` line (clear_armed.rs).
         let mut submission = json!({"type":mode,"text":outgoing_text,"interrupt":interrupt,
-            "sendRequestId":send_request_id,
+            "sendRequestId":send_request_id,"clearArm":true,
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
         // The pictures still on their way go where the caret is, as a paste that lands writes
         // them (packages/gx-chat-core/src/composer/attaching.rs).
@@ -507,6 +508,8 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         self.sync_composer_references(p, cx);
+        self.sync_composer_code(p, cx);
+        let code_outset = self.composer_code_outset(s);
         let maximized = self.maximized_window.is_some();
         // CDXC:SessionChat 2026-09-19 SEE-ALSO:
         // The chat box's tween, React's `use-session-chat-composer-transition.ts`. Timing, easing and
@@ -816,11 +819,26 @@ impl NativeChatView {
         } else {
             metrics.expanded_line_height_px
         } * s;
-        let placeholder_line = input
-            .read(cx)
-            .value()
-            .is_empty()
-            .then(|| self.input_placeholder.lines().next().unwrap_or_default())
+        // The suggested next message stands in the hint's place, with the Tab key that takes it
+        // (CDXC:SessionChat 2026-12-03 in gx-chat-core composer/next_message.rs).
+        let next_message = self.snapshot["composerNextMessage"]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+        let input_empty = input.read(cx).value().is_empty();
+        let next_message =
+            next_message.filter(|_| input_empty && super::keyboard::prompt_suggestions_on());
+        let placeholder_line = input_empty
+            .then(|| {
+                next_message.clone().unwrap_or_else(|| {
+                    self.input_placeholder
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+            })
             .filter(|line| !line.is_empty());
         let content = div()
             .flex()
@@ -904,17 +922,28 @@ impl NativeChatView {
                         // gpui-component's TextElement shapes placeholder lines without ellipsis;
                         // TextareaState keeps the placeholder string for accessibility with transparent ink.
                         .when_some(placeholder_line, |this, line| {
+                            let suggested = next_message.is_some();
                             this.child(
                                 div()
                                     .absolute()
                                     .top_0()
                                     .left_0()
                                     .right(px(2.0 * s))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0 * s))
                                     .text_size(px(14.0 * s))
                                     .line_height(px(editor_line_height))
                                     .text_color(p.muted.opacity(0.6))
-                                    .truncate()
-                                    .child(line.to_owned()),
+                                    .child(div().min_w_0().flex_1().truncate().child(line))
+                                    .when(suggested, |row| {
+                                        row.child(super::ask_card::keycap(
+                                            "Tab".to_owned(),
+                                            false,
+                                            false,
+                                            p,
+                                        ))
+                                    }),
                             )
                         })
                         .child(
@@ -935,6 +964,11 @@ impl NativeChatView {
                                 .scrollbar_show(gpui_component::scroll::ScrollbarMode::Scrolling)
                                 .w_full()
                                 .p_0()
+                                // A draft with a code panel gives the panel room on both sides
+                                // (`composer_code_outset` in composer_code.rs); the text stays put.
+                                .when(code_outset > px(0.0), |this| {
+                                    this.px(code_outset).mx(-code_outset)
+                                })
                                 .text_size(px(14.0 * s))
                                 .text_color(p.primary)
                                 .line_height(px(editor_line_height))
@@ -987,12 +1021,20 @@ impl NativeChatView {
                     .when(!collapsed, |this| this.child(measurement)),
             )
             .when(!maximized, |this| this.child(content_measure));
+        // The saved copy's "Updating" line (saved_copy_line.rs).
+        if !maximized && let Some(line) = self.render_saved_copy_line(p, cx) {
+            waiting.push(line);
+        }
         if !maximized && let Some(run_location) = self.render_run_location(p, cx) {
             waiting.push(run_location.into_any_element());
         }
         // The worktree tray sits last, right on top of the box it is attached to.
         if !maximized && let Some(tray) = self.render_worktree_tray(p, window, cx) {
             waiting.push(tray);
+        }
+        // A typed `/clear` waiting for the next message sits in the same place (clear_armed.rs).
+        if !maximized && let Some(line) = self.render_clear_armed(p, cx) {
+            waiting.push(line);
         }
         // The box's own lead-in on top of the stack's 8px gap.
         let lead_in = if !waiting.is_empty() {

@@ -9,6 +9,7 @@ pub(crate) mod panel;
 pub(crate) mod process;
 pub(crate) mod registry;
 pub(crate) mod serve;
+pub(crate) mod server_record;
 pub(crate) mod sidebar;
 pub(crate) mod skills;
 pub(crate) mod store;

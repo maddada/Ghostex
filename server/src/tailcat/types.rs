@@ -114,7 +114,7 @@ pub fn default_tailcat_state() -> TailcatState {
 /// The port this daemon's local API listens on, which the Easy Connect code advertises.
 pub fn tailcat_gxserver_api_port() -> u16 {
     crate::config::read_selected_local_api_port()
-        .unwrap_or(crate::constants::GXSERVER_LOCAL_API_PORT)
+        .unwrap_or_else(|_| crate::config::default_local_api_port())
 }
 
 /// CDXC:RemotePairing 2026-10-02 WHY: Native Windows gxserver listens on 58746, not 58744, and both the Easy Connect code and the stored port list hardcoded 58744, so the phone's tunnel reached a port nothing listened on and pairing failed with "unexpected end of stream". The API port is always served because the pairing code always points at it; a stored list written with the wrong port, or a user edit that drops it, must not break pairing.

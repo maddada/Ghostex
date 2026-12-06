@@ -103,6 +103,8 @@ pub struct SessionMenuEntry {
     /// The hotkey catalog action whose key the row shows.
     pub hotkey: Option<&'static str>,
     pub danger: bool,
+    /// The row asks "Are you sure?" in its own place before it runs (crate::confirm_in_place).
+    pub confirm: bool,
 }
 
 const fn row(id: &'static str, label: &'static str, icon: &'static str) -> SessionMenuEntry {
@@ -114,6 +116,7 @@ const fn row(id: &'static str, label: &'static str, icon: &'static str) -> Sessi
         alt_icon: None,
         hotkey: None,
         danger: false,
+        confirm: false,
     }
 }
 
@@ -139,6 +142,12 @@ const fn keyed(mut entry: SessionMenuEntry, hotkey: &'static str) -> SessionMenu
 const fn danger(mut entry: SessionMenuEntry) -> SessionMenuEntry {
     entry.danger = true;
     entry
+}
+
+/// A destructive row that acts at once: it asks "Are you sure?" in its own place first.
+const fn confirmed(mut entry: SessionMenuEntry) -> SessionMenuEntry {
+    entry.confirm = true;
+    danger(entry)
 }
 
 const fn host(id: &'static str) -> SessionMenuEntry {
@@ -178,7 +187,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("branches", "Branches", "git-branch"),
     row("makeCoordinator", "Make Coordinator", "users-group"),
     row("postponeBy", "Postpone By", "clock"),
-    keyed(danger(row("close", "Close", "x")), "closeFocusedSession"),
+    keyed(confirmed(row("close", "Close", "x")), "closeFocusedSession"),
     // A spot's own.
     keyed(
         toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
@@ -220,7 +229,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "layout-sidebar-right-expand",
     ),
     row("sleepBelow", "Sleep Below", "moon"),
-    danger(row("closeBelow", "Close Below", "x")),
+    confirmed(row("closeBelow", "Close Below", "x")),
     // A pinned session's place among the pinned sessions drawn with it (the phone's long-press).
     row("moveToTop", "Move to Top", "arrow-bar-to-up"),
     row("moveUp", "Move Up", "arrow-up"),
@@ -266,8 +275,8 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "player-play",
     ),
     row("autopilot", "Autopilot", "plane"),
-    danger(row("closeInactive", "Close Inactive", "x")),
-    danger(row("closeProject", "Close Project", "x")),
+    confirmed(row("closeInactive", "Close Inactive", "x")),
+    confirmed(row("closeProject", "Close Project", "x")),
     danger(row("deleteWorktree", "Delete Worktree", "trash")),
     row("moveProjectUp", "Move Project Up", "arrow-up"),
     row("moveProjectDown", "Move Project Down", "arrow-down"),
@@ -301,6 +310,10 @@ pub enum LayoutNode {
     /// A submenu named by its entry (the project menu's Copy and Organise). A submenu left with
     /// one row shows that row in its place.
     Submenu(&'static str, Vec<LayoutNode>),
+    /// A named group of rows inside More (only the phone chat's: Write, Files and code, Chat),
+    /// which the phone draws as a heading over a grid of tiles. Elsewhere it reads as a heading
+    /// and its rows.
+    Group(&'static str, Vec<LayoutNode>),
 }
 
 const SEP: &str = "-";
@@ -390,6 +403,8 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
                 "closeBelow",
             ],
         },
+        // The phone chat's More is grouped instead (`phone_chat_more`); these are only the
+        // rows it holds, in the flat order an older phone page draws them.
         SessionMenuSpot::PhoneChat => SpotRows {
             tiles: &["filesLinks", "sideChat"],
             rows: &[
@@ -401,7 +416,6 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
             ],
             more: &[
                 "voiceCall",
-                "promptEditor",
                 "catchUp",
                 "files",
                 "changes",
@@ -413,7 +427,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
             ],
         },
         SessionMenuSpot::PhoneTerminal => SpotRows {
-            tiles: &["searchConversation", "promptEditor"],
+            tiles: &["searchConversation"],
             rows: &["terminalLeading"],
             more: &[
                 "files",
@@ -443,14 +457,65 @@ fn nodes(ids: &[&'static str]) -> Vec<LayoutNode> {
         .collect()
 }
 
+/// CDXC:ContextMenus 2026-12-06 DECISION:
+/// User (phone menus survey, Q670 B): a phone chat's More sheet is a grid of tiles, four to a row,
+/// in three groups by what you do (Write, Files and code, Chat), with Kill Session alone as a row
+/// at the bottom, so it fits a phone screen without scrolling. Every row of the old list stays.
+/// With it the user said "remove prompt editor from the phone fully": the phone's chat and
+/// terminal menus have no Prompt Editor (the desktop keeps its own). Supersedes the phone chat's
+/// flat More of 2026-11-20 (Q4292); the other spots keep theirs.
+fn phone_chat_more() -> Vec<LayoutNode> {
+    use LayoutNode::{Group, Row, Separator};
+    vec![
+        Group(
+            "Write",
+            nodes(&[
+                "stashPrompt",
+                "skills",
+                "voiceCall",
+                "catchUp",
+                "delayedSend",
+                "note",
+            ]),
+        ),
+        Group(
+            "Files and code",
+            nodes(&["files", "changes", "newTerminal", "branches"]),
+        ),
+        Group(
+            "Chat",
+            nodes(&[
+                "fork",
+                "switchAccount",
+                "linkTo",
+                "export",
+                "fullReload",
+                "sleep",
+                "bringBackToParent",
+                "closeAfterDone",
+                "makeCoordinator",
+                "postponeBy",
+                "chatOptions",
+            ]),
+        ),
+        Separator,
+        Row("killSession"),
+    ]
+}
+
 /// The menu a spot shows: its tiles, its own rows, a line, the shared rows, More, a line, Close.
 pub fn session_menu_layout(spot: SessionMenuSpot) -> Vec<LayoutNode> {
     let own = spot_rows(spot);
     let mut tiles: Vec<&'static str> = SHARED_TILES.to_vec();
     tiles.extend_from_slice(own.tiles);
-    let mut more = nodes(SHARED_MORE);
-    more.push(LayoutNode::Separator);
-    more.extend(nodes(own.more));
+    let more = if spot == SessionMenuSpot::PhoneChat {
+        phone_chat_more()
+    } else {
+        let mut more = nodes(SHARED_MORE);
+        more.push(LayoutNode::Separator);
+        more.extend(nodes(own.more));
+        more
+    };
     let mut layout = vec![LayoutNode::Tiles(tiles)];
     layout.extend(nodes(own.rows));
     layout.push(LayoutNode::Separator);
@@ -479,6 +544,13 @@ pub fn tidy_separators<T>(items: Vec<T>, is_separator: impl Fn(&T) -> bool) -> V
 /// The project menu a spot shows (CDXC:ContextMenus 2026-11-20, Q4313 A): its tiles, Copy ›,
 /// Organise ›, Hide, More ›, then the two Close rows. The phone has no Rename Project, Add
 /// Worktree, Hide or Close Project of its own, and adds its own rows to More.
+///
+/// CDXC:ContextMenus 2026-12-06 DECISION:
+/// User, about the phone's project menu opening on a big New Terminal tile: "Wtf is this very ugly
+/// man. Remove terminal button from here please". The phone's project header already has its own
+/// terminal button, so the phone's project menu has no tiles: New Terminal is gone and Actions… is
+/// a plain row. Supersedes Q4313's New Terminal tile for the phone only; the desktop sidebar keeps
+/// its tiles, since its project header has no terminal button of its own.
 pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
     use LayoutNode::{More, Row, Separator, Submenu, Tiles};
     match spot {
@@ -508,7 +580,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
             Row("deleteWorktree"),
         ],
         ProjectMenuSpot::Phone => vec![
-            Tiles(vec!["newTerminal", "projectActions"]),
+            Row("projectActions"),
             Submenu("copy", nodes(&["copyPath"])),
             Submenu("organise", nodes(&["projectGroup"])),
             Row("files"),
@@ -543,6 +615,15 @@ pub fn assemble_menu(
             .iter()
             .flat_map(|child| match child {
                 LayoutNode::Row(id) => fill(id),
+                LayoutNode::Group(label, rows) => {
+                    let rows = rows_of(rows, fill);
+                    if rows.is_empty() {
+                        return Vec::new();
+                    }
+                    let mut items = vec![MenuItem::separator(), MenuItem::heading(label)];
+                    items.extend(rows);
+                    items
+                }
                 _ => vec![MenuItem::separator()],
             })
             .collect();
@@ -565,6 +646,7 @@ pub fn assemble_menu(
                     items.push(MenuItem::submenu(MORE.label, MORE.icon, rows));
                 }
             }
+            LayoutNode::Group(..) => items.extend(rows_of(std::slice::from_ref(node), fill)),
             LayoutNode::Submenu(id, children) => {
                 let mut rows = rows_of(children, fill);
                 if rows.len() == 1 {
@@ -618,6 +700,9 @@ pub(crate) fn entry_row(id: &str, alt: bool, command: super::commands::MenuComma
     if entry.danger {
         item = item.with_danger();
     }
+    if entry.confirm {
+        item = item.with_confirm();
+    }
     item
 }
 
@@ -626,9 +711,33 @@ fn node_json(node: &LayoutNode) -> Value {
         LayoutNode::Tiles(ids) => json!({ "tiles": ids }),
         LayoutNode::Row(id) => json!({ "row": id }),
         LayoutNode::Separator => json!({ "separator": true }),
+        // A More with groups also lists its rows flat under `more` (a line between groups), so a
+        // phone page from before groups still draws every row; a newer one reads `groups`.
+        LayoutNode::More(children)
+            if children.iter().any(|c| matches!(c, LayoutNode::Group(..))) =>
+        {
+            let mut flat = Vec::new();
+            for child in children {
+                match child {
+                    LayoutNode::Group(_, rows) => {
+                        flat.push(json!({ "separator": true }));
+                        flat.extend(rows.iter().map(node_json));
+                    }
+                    other => flat.push(node_json(other)),
+                }
+            }
+            json!({
+                "more": flat,
+                "groups": children.iter().map(node_json).collect::<Vec<_>>(),
+            })
+        }
         LayoutNode::More(children) => {
             json!({ "more": children.iter().map(node_json).collect::<Vec<_>>() })
         }
+        LayoutNode::Group(label, rows) => json!({
+            "group": label,
+            "rows": rows.iter().map(node_json).collect::<Vec<_>>(),
+        }),
         LayoutNode::Submenu(id, children) => json!({
             "submenu": id,
             "rows": children.iter().map(node_json).collect::<Vec<_>>(),
@@ -661,7 +770,8 @@ fn entry_json(entry: &SessionMenuEntry) -> Value {
 /// The whole list as JSON, for the phone: `{ entries: {id: {label, icon, altLabel?, altIcon?,
 /// hotkey?, danger?, host?}}, more: {label, icon}, spots: {phoneRow: [node…], …, project: […],
 /// phoneProject: […]} }`, where a node is `{tiles: [id…]}`, `{row: id}`, `{separator: true}`,
-/// `{more: [node…]}` or `{submenu: id, rows: [node…]}`.
+/// `{more: [node…], groups?: [node…]}`, `{group: label, rows: [node…]}` (inside `groups` only) or
+/// `{submenu: id, rows: [node…]}`.
 pub fn session_menu_layout_json() -> Value {
     let entries: Map<String, Value> = ENTRIES
         .iter()
@@ -782,7 +892,7 @@ mod project_layout_tests {
         assert_eq!(
             filled(ProjectMenuSpot::Phone, &every),
             [
-                "[New Terminal, Actions…]",
+                "Actions…",
                 "Copy Path",
                 "Project Group",
                 "Files",
@@ -803,7 +913,9 @@ mod project_layout_tests {
                         LayoutNode::Tiles(ids) => ids
                             .iter()
                             .for_each(|id| assert!(entry(id).is_some(), "{id}")),
-                        LayoutNode::More(children) => walk(children),
+                        LayoutNode::More(children) | LayoutNode::Group(_, children) => {
+                            walk(children)
+                        }
                         LayoutNode::Submenu(id, children) => {
                             assert!(entry(id).is_some(), "{id}");
                             walk(children);

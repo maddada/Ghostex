@@ -165,6 +165,16 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
         .ok_or_else(|| {
             CliError::Other("start-thread needs --task \"<brief>\" or --body-file <path>.".into())
         })?;
+    // `--page`: the thread's Live page is on the user's Being built list under that title, so the
+    // thread gives its page that <title> and the coordinator's show of it takes it off
+    // (coordinators/coming_pages.rs).
+    let task = match flag_text(&parsed.flags, "page") {
+        Some(page) => format!(
+            "{}\n\nThe Live page you make is on the user's Being built list as \"{page}\": give the page's <title> exactly that.",
+            task.trim_end()
+        ),
+        None => task,
+    };
     let (coordinator_row, flags) = target_coordinator(parsed)?;
     let view = read_view(&coordinator_row, &flags)?;
     let coordinator = &view["coordinator"];
@@ -201,7 +211,14 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
         (None, None) => agents::text(coordinator, "projectId").to_string(),
         (None, Some(_)) => remote_project_like(&coordinator_row, &flags)?,
     };
+    // `--work`: the shared setup's pick for that kind of work (work_pick.rs).
+    let work_pick = super::work_pick::resolve(parsed, &view, &local_flags)?;
+    super::work_pick::check_computer(
+        flag_text(&parsed.flags, "computer").as_deref(),
+        &local_flags,
+    )?;
     let agent_id = flag_text(&parsed.flags, "agent")
+        .or_else(|| work_pick.as_ref().map(|pick| pick.agent.clone()))
         .unwrap_or_else(|| agents::text(coordinator, "agentId").to_string());
     let agent_row =
         agents::require_launchable_agent(&agent_id, parsed.flags.truthy("allowHidden"), &flags)?;
@@ -220,12 +237,21 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
             create["projectPath"] = json!(folder);
         }
     }
-    if let Some(model) = flag_text(&parsed.flags, "model") {
+    // The pick's model and effort, unless the coordinator named another agent or its own.
+    let picked = work_pick.as_ref().filter(|pick| pick.agent == agent_id);
+    if let Some(model) = flag_text(&parsed.flags, "model")
+        .or_else(|| picked.map(|pick| pick.model.clone()))
+        .filter(|model| !model.is_empty())
+    {
         create["agentModel"] = json!(model);
     }
-    if let Some(effort) = flag_text(&parsed.flags, "effort") {
+    if let Some(effort) = flag_text(&parsed.flags, "effort")
+        .or_else(|| picked.map(|pick| pick.effort.clone()))
+        .filter(|effort| !effort.is_empty())
+    {
         create["agentEffort"] = json!(effort);
     }
+    let work_note = picked.map(|pick| pick.note.clone());
     // gxserver resolves and checks it the way switch-account does (accounts/launch.rs `requested_account`).
     // `--user-named`: the user named this account, so a manual-only one is allowed (refused
     // otherwise, as switch-account refuses it).
@@ -312,6 +338,9 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
         if let Some(account) = &account_receipt {
             result["account"] = account.clone();
         }
+        if let Some(work) = &work_note {
+            result["work"] = json!(work);
+        }
         if parsed.flags.truthy("json") {
             print_json(&result);
         } else {
@@ -324,6 +353,9 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
             }
             if let Some(account) = &account_receipt {
                 compact["account"] = account.clone();
+            }
+            if let Some(work) = &work_note {
+                compact["work"] = json!(work);
             }
             println!("{compact}");
         }
@@ -424,6 +456,9 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
                 "sessionId": session_id,
                 "task": task.trim(),
                 "title": title,
+                // The Live page it makes, for the user's Being built list (coming_pages.rs).
+                "page": flag_text(&parsed.flags, "page"),
+                "pageAsk": flag_text(&parsed.flags, "pageAsk"),
             }),
             &local_flags,
         )?,
@@ -438,6 +473,11 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
                 "pendingMessage": task.trim(),
                 "sendRequestId": brief_send_id,
                 crate::coordinators::STARTED_BY_COORDINATOR_KEY: true,
+                // The Live page it makes, for the user's Being built list (coming_pages.rs): the
+                // title `--page` names, else gxserver finds it in the brief and uses `title`.
+                "title": title,
+                "page": flag_text(&parsed.flags, "page"),
+                "pageAsk": flag_text(&parsed.flags, "pageAsk"),
             }),
             &flags,
         )?,
@@ -537,6 +577,9 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
     if let Some(account) = &account_receipt {
         result["account"] = account.clone();
     }
+    if let Some(work) = &work_note {
+        result["work"] = json!(work);
+    }
     if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
         result["thread"]["branch"] = json!(branch);
     }
@@ -566,8 +609,10 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
         if status == "pending" {
             compact["note"] = json!(note);
         }
-        if let Some(account) = result.get("account") {
-            compact["account"] = account.clone();
+        for key in ["account", "work"] {
+            if let Some(value) = result.get(key) {
+                compact[key] = value.clone();
+            }
         }
         println!("{compact}");
     }
@@ -696,7 +741,7 @@ pub(crate) fn created_or_late(
     });
     match handed_over {
         Ok(_) => Ok(Err(format!(
-            "Still starting on {computer}. {message} Ghostex keeps waiting here: when {computer} answers it finishes the start ({rest}) and tells you if a step fails. Check with `ghostex coordinator status` or `ghostex sessions --computer {computer}`; do not start another."
+            "Still starting on {computer}. {message} Ghostex keeps waiting here: when {computer} answers it finishes the start ({rest}) and sends you a message with the new session's ref, or what failed. Until then, check with `ghostex coordinator status` or `ghostex sessions --computer {computer}`; do not start another."
         ))),
         Err(error) => Err(CliError::Other(format!(
             "{message} Ghostex could not keep watching this start ({error}), so a session it still creates on {computer} has no brief and no link to you. Check `ghostex sessions --computer {computer}` before starting another."

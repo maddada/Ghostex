@@ -505,6 +505,29 @@ impl GhostexGpuiApp {
         }
         let has_title = title.is_some();
         let project_view = matches!(mode, TitlebarMode::Extension(id) if gpui_custom_view(id).is_some_and(|v| v.definition.get("source").is_some()));
+        // The failed download's Try again is a link under the message, not a button in the row.
+        let try_again = actions
+            .contains(&ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain)
+            .then(|| {
+                crate::app::render::web_runtime_prompt::web_runtime_try_again_link(
+                    format!("ghostex-gpui-web-runtime-try-again-{}", mode.element_slug()),
+                    chrome_ink().opacity(0.9).into(),
+                    px(12.5),
+                )
+                .mt(px(10.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.try_web_runtime_download_again(cx);
+                    }),
+                )
+            });
+        let actions: Vec<_> = actions
+            .into_iter()
+            .filter(|action| *action != ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain)
+            .collect();
         let has_actions = !actions.is_empty();
         // A loading state carries at most a progress title ("Starting Storybook…", "Loading source...") and no explanation; it is drawn as the view's skeleton. Errors, prompts, and explanations keep their words and buttons.
         let loading = message.is_empty()
@@ -520,7 +543,6 @@ impl GhostexGpuiApp {
             .justify_center()
             .gap(px(8.0));
         for action in actions {
-            let hide_view_tab_label;
             let (id, label) = match action {
                 ProjectEditorPlaceholderAction::ProjectViewRetry => {
                     ("project-view-retry", "Start / Retry")
@@ -548,16 +570,6 @@ impl GhostexGpuiApp {
                     "ghostex-gpui-source-close-port-holder",
                     "Close it and retry",
                 ),
-                ProjectEditorPlaceholderAction::HideViewTab => {
-                    hide_view_tab_label = format!("Hide “{}” tab", mode.tab_label());
-                    (
-                        "ghostex-gpui-web-runtime-hide-view-tab",
-                        hide_view_tab_label.as_str(),
-                    )
-                }
-                ProjectEditorPlaceholderAction::InstallWebRuntime => {
-                    ("ghostex-gpui-web-runtime-install", "Install")
-                }
                 ProjectEditorPlaceholderAction::RetryWebRuntime => {
                     ("ghostex-gpui-web-runtime-retry", "Retry")
                 }
@@ -567,6 +579,7 @@ impl GhostexGpuiApp {
                         crate::app::helpers::web_runtime::web_runtime_details_shown(),
                     ),
                 ),
+                ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain => continue,
             };
             action_row = action_row.child(
                 view_card_button(label.to_string())
@@ -575,7 +588,6 @@ impl GhostexGpuiApp {
                         matches!(
                             action,
                             ProjectEditorPlaceholderAction::InstallSourceComponent
-                                | ProjectEditorPlaceholderAction::InstallWebRuntime
                         ),
                         |this| this.bg(chrome_ink().opacity(0.14)),
                     )
@@ -628,18 +640,14 @@ impl GhostexGpuiApp {
                                 ProjectEditorPlaceholderAction::CloseSourcePortHolderAndRetry => {
                                     this.close_source_code_server_port_holder_and_retry(cx);
                                 }
-                                ProjectEditorPlaceholderAction::HideViewTab => {
-                                    let _ = this
-                                        .set_project_workarea_titlebar_mode_hidden(mode, true, cx);
-                                }
-                                ProjectEditorPlaceholderAction::InstallWebRuntime => {
-                                    this.install_web_runtime(false, cx);
-                                }
                                 ProjectEditorPlaceholderAction::RetryWebRuntime => {
                                     this.retry_web_runtime(cx);
                                 }
                                 ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails => {
                                     this.toggle_web_runtime_details(cx);
+                                }
+                                ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain => {
+                                    this.try_web_runtime_download_again(cx);
                                 }
                             }
                         }),
@@ -717,6 +725,7 @@ impl GhostexGpuiApp {
                                 .child(message),
                         )
                     })
+                    .children(try_again)
                     .when(has_actions, |this| this.child(action_row)),
             )
             .into_any_element()

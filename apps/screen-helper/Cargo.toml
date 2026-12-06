@@ -1,0 +1,33 @@
+[package]
+name = "ghostex-screen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Remote screen helper: streams this computer's screen to a Ghostex viewer and applies its mouse and keyboard (voxl)"
+# The binary links x264 (GPL-2.0-or-later), so the helper as a whole is GPL. It is its own program,
+# started by gxserver as a separate process and never compiled into gxserver or the app (deny.toml).
+license = "GPL-2.0-or-later"
+
+[[bin]]
+name = "ghostex-screen"
+path = "src/main.rs"
+
+[dependencies]
+# Desktop audio on Linux (PulseAudio) stays out until the first version needs sound.
+voxl-server = { version = "=0.4.0", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# posix_spawn with responsibility disclaimed (src/main.rs, become_own_privacy_identity).
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+
+# CDXC:RemoteScreen 2026-11-26 DECISION: voxl 0.4.0 with one change, Windows `--max-capture-pixels`
+# (a phone gets a ~1080p copy of a 4K display instead of the full size, which phones decode badly or
+# not at all). The change is listed in vendor/voxl-server-0.4.0/GHOSTEX-CHANGES.md and is meant to go
+# upstream to tembo/voxl; drop this patch once a release has it.
+[patch.crates-io]
+voxl-server = { path = "vendor/voxl-server-0.4.0" }

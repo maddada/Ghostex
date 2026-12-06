@@ -56,8 +56,8 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 
     if cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0).is_null() {
         let message = unsupported_cef_api_message(loaded_library.as_deref());
-        // The refused library stays loaded (Windows cannot swap a loaded DLL, Linux linked it at
-        // load), and nothing may call into it with this build's API, so this is the end of the
+        // The refused library stays loaded (Windows cannot swap a loaded DLL, and Linux cannot
+        // unload libcef), and nothing may call into it with this build's API, so this is the end of the
         // web runtime for this process, like a failed `cef::initialize` (GitHub #724).
         CEF_INIT_FAILED.store(true, Ordering::Release);
         *CEF_LIBRARY_REFUSED
@@ -185,7 +185,7 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 /// Why CEF cannot start when the loaded libcef refuses this build's API version.
 ///
 /// CDXC:CefRuntime 2026-10-27 WHY:
-/// A libcef from an older CEF answers `cef_api_hash(CEF_API_VERSION_LAST)` with NULL ("Request for unsupported CEF API version"), and the `cef_execute_process` call after it then aborts the whole app with SIGTRAP (GitHub #339). Checking the answer turns that into the web runtime's start error. On Linux the library is the one the loader picked, which can be a stray libcef.so found through the executable's `$ORIGIN` runpath when the runtime is started without the bootstrap, so the message names it.
+/// A libcef from an older CEF answers `cef_api_hash(CEF_API_VERSION_LAST)` with NULL ("Request for unsupported CEF API version"), and the `cef_execute_process` call after it then aborts the whole app with SIGTRAP (GitHub #339). Checking the answer turns that into the web runtime's start error. On Linux the library is the one the runtime chose and loaded by path (cef/linux_libcef_loader.rs), which can be a stray libcef.so in a folder `GHOSTEX_CEF_DIR` names, so the message names it.
 ///
 /// CDXC:CefRuntime 2026-11-30 WHY:
 /// GitHub #889: on Windows the message named no file ("The loaded Chromium runtime does not support CEF …"), so nobody could tell that the library came from the previous version's folder. Every platform now knows the file it loaded (`PlatformCefRuntime::library_path`, logged with every failed start), and the message says what to do by where that file is: the component Ghostex downloaded is reinstalled from Settings > Browser, and any other copy is a stray one, named so it can be removed. Either way it takes a restart, so the web views show it without Retry (`refused_library_notice`).
@@ -232,11 +232,10 @@ pub fn loaded_library_path() -> Option<std::path::PathBuf> {
         .clone()
 }
 
-/// Whether this process has loaded libcef (Linux links it at load). Its files cannot be replaced
-/// under it (Windows keeps a loaded DLL locked), and a start that got this far did not fail on a
-/// missing or damaged file.
+/// Whether this process has loaded libcef. Its files cannot be replaced under it (Windows keeps a
+/// loaded DLL locked), and a start that got this far did not fail on a missing or damaged file.
 pub fn library_held_by_process() -> bool {
-    cfg!(target_os = "linux") || loaded_library_path().is_some()
+    loaded_library_path().is_some()
 }
 
 /// What the web views say when the loaded libcef is not this build's CEF: which file it is and
@@ -462,6 +461,15 @@ wrap_browser_process_handler! {
                 command_line.append_switch(Some(&CefString::from(
                     "disable-backgrounding-occluded-windows",
                 )));
+                // The helper loads libcef.so from this folder (src/bin/ghostex_gpui_cef_helper.rs;
+                // CDXC:CefRuntime 2026-12-03 in cef_component_window.rs, `LINUX_CEF_RUNTIME_DIR`).
+                #[cfg(target_os = "linux")]
+                if let Some(runtime_dir) = crate::cef_component_window::cef_runtime_dir() {
+                    command_line.append_switch_with_value(
+                        Some(&CefString::from("ghostex-cef-dir")),
+                        Some(&CefString::from(runtime_dir.to_string_lossy().as_ref())),
+                    );
+                }
             }
         }
 
@@ -690,6 +698,22 @@ wrap_keyboard_handler! {
                 }
                 if pressed(&SETTINGS_PAGE_CHORD) {
                     handler(BrowserPageMetadataEvent::SettingsRequested);
+                    return 1;
+                }
+                // The question keys (CDXC:Hotkeys 2026-12-03 DECISION in
+                // packages/settings-catalog/src/hotkey_definitions.rs): caught before the page,
+                // so a Live page's window steps its questions with them while its page has the
+                // keyboard, on every platform.
+                let bit = |flag: u32, bit: u32| if modifiers & flag != 0 { bit } else { 0 };
+                let chord_modifiers = bit(control, PAGE_CHORD_CONTROL)
+                    | bit(alt, PAGE_CHORD_ALT)
+                    | bit(shift, PAGE_CHORD_SHIFT)
+                    | bit(command, PAGE_CHORD_COMMAND);
+                if let Some(action_id) = crate::app::shell_hotkeys::question_step_page_chord(
+                    event.windows_key_code,
+                    chord_modifiers,
+                ) {
+                    handler(BrowserPageMetadataEvent::QuestionStepRequested(action_id));
                     return 1;
                 }
             }

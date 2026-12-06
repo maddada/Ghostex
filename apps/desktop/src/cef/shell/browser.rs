@@ -25,7 +25,9 @@ pub struct CefBrowser {
     pub(crate) _request_context: cef::RequestContext,
     pub(crate) last_bounds: RefCell<Option<(f32, f32, f32, f32, f32)>>,
     pub(crate) last_visible: Cell<Option<bool>>,
-    motion_hidden: Cell<bool>,
+    pub(crate) motion_hidden: Cell<bool>,
+    /// The view is see-through until the page paints (`hold_until_first_paint`).
+    pub(crate) first_paint_held: Cell<bool>,
     /// Something GPUI draws covers the page (`set_covered`).
     covered: Cell<bool>,
     /// The corner radii the native view was last clipped to (`set_corner_radii`).
@@ -390,6 +392,7 @@ impl CefBrowser {
             last_bounds: RefCell::new(None),
             last_visible: Cell::new(None),
             motion_hidden: Cell::new(false),
+            first_paint_held: Cell::new(false),
             covered: Cell::new(false),
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             corner_radii: Cell::new(([0.0; 4], 0.0)),
@@ -562,6 +565,11 @@ impl CefBrowser {
             return;
         }
         self.motion_hidden.set(hidden);
+        // macOS holds an unpainted page with the same opacity (`hold_until_first_paint`), which
+        // the slide's end must not lift.
+        if cfg!(target_os = "macos") && self.first_paint_held.get() {
+            return;
+        }
         // Outside macOS the slide's end would show a view that something still covers.
         if cfg!(not(target_os = "macos")) && !hidden && self.covered.get() {
             return;
@@ -643,7 +651,6 @@ impl CefBrowser {
         }
     }
 
-    #[cfg(target_os = "macos")]
     pub(crate) fn reparent_native_view(&self, parent: *mut c_void, from: *mut c_void) {
         if self
             .native_view()
@@ -871,6 +878,7 @@ impl Drop for CefBrowser {
         self.app_initiated_close.set(true);
         forget_page_keep_awake_probe(self.identifier());
         forget_claude_cloud_page_probe(self.identifier());
+        forget_first_paint_hold(self.identifier());
         forget_page_bridge_wait(self.identifier());
         site_prompts_browser_closed(self.identifier());
         #[cfg(target_os = "macos")]
@@ -993,6 +1001,34 @@ pub(crate) fn cef_request_context_for_profile(profile: &str) -> Result<cef::Requ
             .insert(profile_segment, context.clone());
         Ok(context)
     })
+}
+
+/// Clears a generated Browser profile ("Profile N", memory-backed) as it is deleted: its cookies
+/// and sign-ins, saved HTTP logins, cache and open connections, and drops its context, so its
+/// history and site answers go with it and a later page never reuses them. Its pages must be
+/// closed or moved first. Default, workspace, remote and app-UI profiles are left alone.
+pub(crate) fn clear_memory_browser_profile(profile: &str) {
+    if cef_profile_is_workspace(profile) || profile.starts_with("remote-") {
+        return;
+    }
+    let Some(segment) = cef_profile_cache_segment(profile) else {
+        return;
+    };
+    if segment == "default" || cef_profile_is_app_ui(segment) {
+        return;
+    }
+    let Some(context) =
+        CEF_REQUEST_CONTEXTS_BY_PROFILE.with(|contexts| contexts.borrow_mut().remove(segment))
+    else {
+        return;
+    };
+    use cef::{ImplCookieManager as _, ImplRequestContext as _};
+    if let Some(cookies) = context.cookie_manager(None) {
+        cookies.delete_cookies(None, None, None);
+    }
+    context.clear_http_auth_credentials(None);
+    context.clear_http_cache(None);
+    context.close_all_connections(None);
 }
 
 pub(crate) fn cef_profile_is_app_ui(profile_segment: &str) -> bool {

@@ -53,7 +53,7 @@ pub(super) fn fetch_session_list_result(flags: &Flags, write_cache: bool) -> Cli
         );
         insert_present(&mut cache, "revision", result.get("revision"));
         cache.insert("sessions".to_string(), Value::Array(sessions.clone()));
-        selector::write_session_alias_cache(&Value::Object(cache))?;
+        selector::write_session_alias_cache(&Value::Object(cache));
     }
     let mut merged = result.as_object().cloned().unwrap_or_default();
     merged.insert("sessions".to_string(), Value::Array(sessions));
@@ -246,6 +246,14 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
         .filter(|order| matches!(*order, "alphabetical" | "created"))
     {
         map.insert("unifiedSessionOrder".to_string(), json!(order));
+    }
+    // CDXC:Sidebar 2026-12-05 SEE-ALSO: packages/gx-core/src/sidebar_view/ordering.rs (Session order); the phone's Project list orders Working and Sessions as the computer does (apps/mobile/app/src/contract/grouping.ts). Sent only when it is Alphabetical, Created or Manual (the default is Recent activity); an older phone ignores it and keeps Recent.
+    if let Some(order) = settings
+        .get("projectSessionOrder")
+        .and_then(Value::as_str)
+        .filter(|order| matches!(*order, "alphabetical" | "created" | "manual"))
+    {
+        map.insert("projectSessionOrder".to_string(), json!(order));
     }
     // CDXC:Worktrees 2026-11-06 SEE-ALSO: packages/gx-core/src/sidebar_view/worktree_fold.rs; the phone's Project list follows the computer's Worktree sessions show in their project (apps/mobile/app/src/contract/grouping.ts). Sent only when off (the default is on).
     if settings
@@ -911,6 +919,13 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "coordinatorRole", &[s("coordinatorRole")]);
     // Its project's main coordinator (coordinators/main_coordinator.rs): the phone's "Main" tag.
     insert_js(&mut map, "isMainCoordinator", &[s("isMainCoordinator")]);
+    // The phone's session search leaves a coordinator's thread out, also one a coordinator on
+    // another computer started here (CDXC:Coordinators 2026-12-05 DECISION in coordinators/user_lists.rs).
+    insert_js(
+        &mut map,
+        "startedByCoordinator",
+        &[s("startedByCoordinator")],
+    );
     // The same second-whitelist trap for Chief's flag (cli_session.rs).
     insert_js(&mut map, "isChief", &[s("isChief")]);
     insert_js(&mut map, "chiefEarlier", &[s("chiefEarlier")]);
@@ -1023,6 +1038,12 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     // dot beside the send-failure dot; absent while not blocked, which is also what an older daemon sends.
     insert_js(&mut map, "blockedSince", &[s("blockedSince")]);
     insert_js(&mut map, "blockedReason", &[s("blockedReason")]);
+    // Who handles a blocked or stuck red dot instead of the user (server/src/presentation/
+    // attention_alerts.rs): the phone turns a coordinator red only for a worker's wait nobody else
+    // handles (CDXC:Coordinators 2026-12-04 in packages/gx-core/src/sidebar_view/view.rs
+    // `SessionRow::is_worker`). Absent while the user handles it, as from an older gxserver.
+    insert_js(&mut map, "blockedAlertedBy", &[s("blockedAlertedBy")]);
+    insert_js(&mut map, "stuckHandledBy", &[s("stuckHandledBy")]);
     insert_js(&mut map, "quotaResetsAt", &[s("quotaResetsAt")]);
     insert_js(&mut map, "quotaWaitState", &[s("quotaWaitState")]);
     insert_js(

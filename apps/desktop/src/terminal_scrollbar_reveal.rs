@@ -81,6 +81,11 @@ impl ScrollbarReveal {
         self.note_hold_change(hovered, now);
     }
 
+    /// The pointer is on the track or drags the thumb: the bar is drawn at its widened size.
+    pub(crate) fn held(&self) -> bool {
+        self.hovered || self.dragging
+    }
+
     pub(crate) fn set_dragging(&mut self, dragging: bool, now: Instant) {
         if self.dragging == dragging {
             return;

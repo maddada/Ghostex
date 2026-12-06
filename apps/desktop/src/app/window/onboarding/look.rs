@@ -465,7 +465,7 @@ impl GpuiOnboardingWindow {
     }
 
     pub(super) fn look_slider_key(&mut self, right: bool, cx: &mut Context<Self>) -> bool {
-        if self.panel != 2 {
+        if self.panel != PREFERENCES_PANEL {
             return false;
         }
         let Some(&id) = LOOK_SLIDER_IDS
@@ -732,7 +732,7 @@ impl GpuiOnboardingWindow {
         );
         out.push(
             sub(s, left_x, 194.0, left_w, 16.0, false)
-                .child("Pick a theme, artwork or transparency, and your colours. You can change any of it later.")
+                .child(ghostex_i18n::tr("Pick a theme, artwork or transparency, and your colours. You can change any of it later."))
                 .into_any_element(),
         );
 
@@ -1055,7 +1055,10 @@ impl GpuiOnboardingWindow {
                 .items_center()
                 .gap(s.px(8.0))
                 .mt(s.px(6.0))
-                .child(sans(s, 12.0, 400.0, hex(0x9aa3b8)).child("Custom (uncapped):"))
+                .child(
+                    sans(s, 12.0, 400.0, hex(0x9aa3b8))
+                        .child(ghostex_i18n::tr("Custom (uncapped):")),
+                )
                 .children(CUSTOM_SWATCHES.iter().map(|&hex_str| {
                     let key = SharedString::from(format!("look-custom-pick-{hex_str}"));
                     let rgb = parse_rgb(hex_str, 0x1b5e3f);
@@ -1202,7 +1205,7 @@ impl GpuiOnboardingWindow {
             },
         );
         out.push(
-            foot_actions(s, 2)
+            foot_actions(s, PREFERENCES_PANEL)
                 .gap(s.px(14.0))
                 .child(all_options)
                 .child(self.control(
@@ -1220,7 +1223,7 @@ impl GpuiOnboardingWindow {
                     interact::Ring::new(10.0, 1.0),
                     interact::Keys::EnterSpace,
                     cx,
-                    |this, _, cx| this.go(3, cx),
+                    |this, _, cx| this.go(START_PANEL, cx),
                 ))
                 .into_any_element(),
         );
@@ -1481,10 +1484,9 @@ impl GpuiOnboardingWindow {
                         .justify_between()
                         .gap(s.px(10.0))
                         .mb(s.px(4.0))
-                        .child(
-                            sans(s, 12.0, 400.0, hex(0x9aa3b8))
-                                .child("No picture chosen yet, so the window stays solid."),
-                        )
+                        .child(sans(s, 12.0, 400.0, hex(0x9aa3b8)).child(ghostex_i18n::tr(
+                            "No picture chosen yet, so the window stays solid.",
+                        )))
                         .child(
                             self.control(
                                 s,
@@ -1499,7 +1501,7 @@ impl GpuiOnboardingWindow {
                                     .cursor_pointer()
                                     .child(
                                         sans(s, 12.0, 500.0, hex(0xeef1f7))
-                                            .child("Choose picture…"),
+                                            .child(ghostex_i18n::tr("Choose picture…")),
                                     ),
                                 "look-artwork-choose-pic",
                                 interact::Ring::new(7.0, 1.0),
@@ -1674,7 +1676,10 @@ impl GpuiOnboardingWindow {
                     .justify_between()
                     .h(s.px(26.0))
                     .mt(s.px(2.0))
-                    .child(sans(s, 12.5, 400.0, hex(0xd5dce8)).child("Play only when plugged in"))
+                    .child(
+                        sans(s, 12.5, 400.0, hex(0xd5dce8))
+                            .child(ghostex_i18n::tr("Play only when plugged in")),
+                    )
                     .child(self.control(
                         s,
                         toggle(
@@ -1803,7 +1808,7 @@ impl GpuiOnboardingWindow {
                                 .border_color(rgba(124, 148, 232, 0.45))
                                 .cursor_pointer()
                                 .child(
-                                    sans(s, 12.0, 500.0, hex(0xeef1f7)).child("Use transparency"),
+                                    sans(s, 12.0, 500.0, hex(0xeef1f7)).child(ghostex_i18n::tr("Use transparency")),
                                 ),
                             "look-transparency-resume",
                             interact::Ring::new(7.0, 1.0),
@@ -2318,20 +2323,20 @@ impl GpuiOnboardingWindow {
                                     .rounded(s.px(7.0))
                                     .bg(selection_bg)
                                     .child(
-                                        sans(s, 12.5, 500.0, fg).child("Build floating editor"),
+                                        sans(s, 12.5, 500.0, fg).child(ghostex_i18n::tr("Build floating editor")),
                                     ),
                             )
                             .child(
                                 div()
                                     .px(s.px(8.0))
                                     .py(s.px(5.0))
-                                    .child(sans(s, 12.0, 400.0, muted).child("Refine dark tints")),
+                                    .child(sans(s, 12.0, 400.0, muted).child(ghostex_i18n::tr("Refine dark tints"))),
                             )
                             .child(
                                 div()
                                     .px(s.px(8.0))
                                     .py(s.px(5.0))
-                                    .child(sans(s, 12.0, 400.0, muted).child("Update onboarding")),
+                                    .child(sans(s, 12.0, 400.0, muted).child(ghostex_i18n::tr("Update onboarding"))),
                             ),
                     )
                     // Work area
@@ -2352,14 +2357,14 @@ impl GpuiOnboardingWindow {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .child(sans(s, 12.5, 500.0, fg).child("Ghostex"))
+                                    .child(sans(s, 12.5, 500.0, fg).child(ghostex_i18n::tr("Ghostex")))
                                     .child(
                                         div()
                                             .px(s.px(9.0))
                                             .py(s.px(3.0))
                                             .rounded(s.px(6.0))
                                             .bg(ctl_bg)
-                                            .child(sans(s, 11.5, 500.0, fg).child("Commit")),
+                                            .child(sans(s, 11.5, 500.0, fg).child(ghostex_i18n::tr("Commit"))),
                                     ),
                             )
                             .child(
@@ -2381,7 +2386,7 @@ impl GpuiOnboardingWindow {
                                                 .border_color(line)
                                                 .child(
                                                     sans(s, 12.5, 400.0, fg)
-                                                        .child("Make the window colours shift smoothly."),
+                                                        .child(ghostex_i18n::tr("Make the window colours shift smoothly.")),
                                                 ),
                                         ),
                                     )
@@ -2408,7 +2413,7 @@ impl GpuiOnboardingWindow {
                                                     .justify_between()
                                                     .child(
                                                         sans(s, 12.0, 500.0, fg)
-                                                            .child("Updated theme roles"),
+                                                            .child(ghostex_i18n::tr("Updated theme roles")),
                                                     )
                                                     .child(
                                                         div()
@@ -2435,7 +2440,7 @@ impl GpuiOnboardingWindow {
                                                             )
                                                             .child(
                                                                 sans(s, 11.0, 600.0, fg)
-                                                                    .child("Ready"),
+                                                                    .child(ghostex_i18n::tr("Ready")),
                                                             ),
                                                     ),
                                             ),
@@ -2455,7 +2460,7 @@ impl GpuiOnboardingWindow {
                                             .justify_between()
                                             .child(
                                                 sans(s, 12.0, 400.0, muted)
-                                                    .child("Ask an agent to build something..."),
+                                                    .child(ghostex_i18n::tr("Ask an agent to build something...")),
                                             )
                                             .child(
                                                 div()
@@ -2464,7 +2469,7 @@ impl GpuiOnboardingWindow {
                                                     .justify_between()
                                                     .child(
                                                         sans(s, 11.5, 500.0, muted)
-                                                            .child("Claude · Default"),
+                                                            .child(ghostex_i18n::tr("Claude · Default")),
                                                     )
                                                     .child(
                                                         div()
@@ -2490,7 +2495,10 @@ impl GpuiOnboardingWindow {
             .flex_col()
             .gap(s.px(14.0))
             .child(window_card)
-            .child(sans(s, 13.5, 400.0, hex(0x9aa3b8)).child("Your Ghostex, as you change it."))
+            .child(
+                sans(s, 13.5, 400.0, hex(0x9aa3b8))
+                    .child(ghostex_i18n::tr("Your Ghostex, as you change it.")),
+            )
             .into_any_element()
     }
 }

@@ -77,10 +77,22 @@ pub(crate) fn message_is_after_pending_timestamp(
         // first message a coordinator's Start delivered was recorded once, yet its echo never
         // matched and sat under the work as a second copy with a spinner. A whole-second stamp is
         // compared with the send's own second.
-        None => stamp >= boundary || (stamp % 1000 == 0 && stamp >= boundary - boundary % 1000),
+        None => stamp >= boundary || same_whole_second(stamp, boundary),
         // A transcript-clock boundary describes an EXISTING message, so it is exclusive.
-        Some(_) => stamp > boundary,
+        //
+        // CDXC:SessionChat 2026-12-03 WHY: GitHub #1049. Antigravity writes every row's time in
+        // whole seconds, so the prompt it records and the row the send was measured after (here
+        // looked up by time, because the read no longer holds that row) can carry the same second.
+        // A strict `>` left the recorded prompt out, the echo never matched, and the message
+        // showed twice. A whole-second stamp counts from the boundary's own second.
+        Some(_) => stamp > boundary || same_whole_second(stamp, boundary),
     }
+}
+
+/// A whole-second transcript stamp that falls in the boundary's own second: the agent wrote the
+/// time without its milliseconds, so it may read as before a boundary it came after.
+fn same_whole_second(stamp: i64, boundary: i64) -> bool {
+    stamp % 1000 == 0 && stamp >= boundary.saturating_sub(boundary.rem_euclid(1000))
 }
 
 /// `messagesAfterPendingBoundary`.
@@ -135,6 +147,12 @@ fn shell_command_key(normalized: String) -> String {
 /// (`session/appended_notes.rs`).
 fn user_message_text(message: &ChatMessage) -> String {
     shell_command_prompt_text(message).unwrap_or_else(|| without_notes(&block_text(message, "\n")))
+}
+
+/// The content key a recorded user row is matched by, for a host that holds only the built rows
+/// (`composer::delivery::rows_reading_as`).
+pub fn user_row_content_key(message: &ChatMessage) -> String {
+    user_message_content_key(message)
 }
 
 fn user_message_content_key(message: &ChatMessage) -> String {
@@ -221,12 +239,33 @@ fn user_texts(messages: &[&ChatMessage], advanced: bool) -> Vec<String> {
     texts
 }
 
+/// A user-role row the chat box never sends: a background task's end, a harness note or another
+/// session's message. The user's own slash command is a prompt.
+///
+/// CDXC:SessionChat 2026-12-03 WHY: GitHub #1050 and #1049. An echo whose words no turn shows is
+/// retired by order, by the user turns that follow its send (`filter_sent_pending_sends`). Claude's
+/// `<task-notification>` rows and Antigravity's background-task rows are user rows too, so during a
+/// long turn with background tasks a message still waiting in the agent's own queue lost its echo
+/// and vanished from the chat. Only a row that could be the message itself counts.
+fn is_harness_user_row(message: &ChatMessage) -> bool {
+    use crate::transcript::noise::{classify_suppressed_turn, is_command_turn};
+    if classify_suppressed_turn(message).is_some() && !is_command_turn(message) {
+        return true;
+    }
+    crate::transcript::agent_message::parse_cross_session_message(&block_text(message, "\n"))
+        .is_some()
+}
+
 /// User rows as (id, normalized text); with `answered`, only those a later non-user turn follows.
+/// Harness rows are neither ([`is_harness_user_row`]).
 fn user_rows<'a>(messages: &[&'a ChatMessage], answered: bool) -> Vec<(&'a str, String)> {
     let mut rows = Vec::new();
     let mut waiting = Vec::new();
     for message in messages {
         if matches!(message.role, ChatRole::User) {
+            if is_harness_user_row(message) {
+                continue;
+            }
             waiting.push((
                 message.id.as_str(),
                 shell_command_key(normalize_pending_text(&user_message_text(message))),

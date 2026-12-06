@@ -25,14 +25,14 @@ pub(crate) fn modal_header(
             div()
                 .text_size(px(16.0))
                 .line_height(px(20.8))
-                .child(title.into()),
+                .child(tr_text(title)),
         )
         .children(description.map(|description| {
             div()
                 .text_size(px(13.0))
                 .line_height(px(20.15))
                 .text_color(hsla(p.muted))
-                .child(description.into())
+                .child(tr_text(description))
         }))
         .into_any_element()
 }
@@ -44,7 +44,7 @@ pub(crate) fn modal_section_title(p: &ModalPalette, text: impl Into<SharedString
         .line_height(px(17.14))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(tr_text(text))
 }
 
 /// 12px muted helper copy with the 1.45 line height the modals use for hints.
@@ -53,7 +53,7 @@ pub(crate) fn modal_hint(p: &ModalPalette, text: impl Into<SharedString>) -> Div
         .text_size(px(12.0))
         .line_height(px(17.4))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(tr_text(text))
 }
 
 /// `.export-transcript-error` and friends: 12px destructive copy, line-height 1.5.
@@ -62,7 +62,7 @@ pub(crate) fn modal_error(p: &ModalPalette, text: impl Into<SharedString>) -> An
         .text_size(px(12.0))
         .line_height(px(18.0))
         .text_color(hsla(p.destructive))
-        .child(text.into())
+        .child(tr_text(text))
         .into_any_element()
 }
 
@@ -113,14 +113,14 @@ pub(crate) fn modal_panel_row(
                         .text_size(px(13.0))
                         .line_height(px(18.57))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(label.into()),
+                        .child(tr_text(label)),
                 )
                 .children(description.map(|description| {
                     div()
                         .text_size(px(12.0))
                         .line_height(px(17.14))
                         .text_color(hsla(p.muted))
-                        .child(description.into())
+                        .child(tr_text(description))
                 })),
         )
         .child(control)
@@ -355,42 +355,6 @@ impl From<BoundPress> for RowToggle {
 
 impl<E: gpui::StatefulInteractiveElement + gpui::Styled> SwitchRowExt for E {}
 
-/// The app's vertical scrollbar, the look of the chat transcript's: gpui-component's own geometry
-/// (a 16px strip, a 6px thumb 4px in from the edge that grows to 8px on hover or drag, the theme's
-/// radius and colours) and shown only while its content scrolls or the pointer is on it. Add
-/// nothing that changes its geometry (`thickness`, a thumb inset) at a call site, or that bar
-/// stops looking like this one.
-///
-/// CDXC:AppModal 2026-10-14 DECISION:
-/// User: "give the scrollbar in Settings margin from the right and make it look just like the one we have in the chat view instead of what we have now." The modal scroll areas along a window's edge (`modal_edge_scrollbar`, the Settings rail) and the chat transcript (`transcript_scrollbar` in native_chat/scrollbar.rs) build their bar here, so they cannot drift apart.
-#[track_caller]
-pub(crate) fn app_vertical_scrollbar<H: gpui_component::scroll::ScrollbarHandle + Clone>(
-    handle: &H,
-) -> gpui_component::scroll::Scrollbar {
-    gpui_component::scroll::Scrollbar::vertical(handle)
-        .mode(gpui_component::scroll::ScrollbarMode::Scrolling)
-}
-
-/// The vertical scrollbar of a scroll area that runs along the modal window's right edge: mount it
-/// beside the scroll area (never inside it) and let that area reach the window's edge, keeping a
-/// text gutter of at least the bar's 16px strip as padding inside it. It is the chat transcript's
-/// bar (CDXC:AppModal 2026-10-14 on `app_vertical_scrollbar`, which supersedes the 2026-10-08
-/// decision that put the thumb 1px from the border), so its thumb sits 4px in from that border.
-#[track_caller]
-pub(crate) fn modal_edge_scrollbar<H: gpui_component::scroll::ScrollbarHandle + Clone>(
-    handle: &H,
-) -> gpui_component::scroll::Scrollbar {
-    app_vertical_scrollbar(handle)
-}
-
-/// A 1px gap from the window border, for an edge bar with its own thickness (the account usage
-/// popup's). Apply it after `.thickness()`, which resets the inset.
-pub(crate) fn with_modal_edge_gap(
-    scrollbar: gpui_component::scroll::Scrollbar,
-) -> gpui_component::scroll::Scrollbar {
-    scrollbar.styles(|styles| styles.thumb(|thumb| thumb.inset(px(1.0))))
-}
-
 /// A rotating loader icon for busy primary buttons.
 pub(crate) fn modal_spinner(color: Rgba) -> AnyElement {
     modal_icon(ICON_LOADER, 15.0, color)
@@ -433,14 +397,55 @@ pub(crate) fn modal_action_button<V: 'static>(
     modal_action_button_bound(
         p,
         id,
-        label.into(),
+        tr_text(label),
         leading,
         tone,
         disabled,
         bind_press(cx, on_click),
+        None,
+        false,
     )
 }
 
+/// [`modal_action_button`] that is a keyboard stop: it takes focus through `focus` and shows the
+/// focus ring whenever it has focus (not only after a key press, so a keyboard-only user sees
+/// where they are as soon as the dialog opens). With `keys_press`, GPUI presses it on Enter or
+/// Space while it is focused; without, Enter and Space do nothing on it and only a click (or an
+/// accessibility press) runs `on_click` (an approval's Approve, CDXC:AppModal 2026-12-06 in
+/// window/notice_modal.rs). The caller decides how focus moves between its buttons. With
+/// `natural_width` it keeps its label's width (at least
+/// [`MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH`]) instead of sharing the row equally, to leave room
+/// for something else on the footer row.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn modal_focusable_action_button<V: 'static>(
+    p: &ModalPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    tone: ModalButtonTone,
+    focus: &gpui::FocusHandle,
+    keys_press: bool,
+    natural_width: bool,
+    on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    modal_action_button_bound(
+        p,
+        id,
+        tr_text(label),
+        None,
+        tone,
+        false,
+        bind_press(cx, on_click),
+        Some((focus.clone(), keys_press)),
+        natural_width,
+    )
+}
+
+/// The narrowest a natural-width footer button gets ([`modal_focusable_action_button`] with
+/// `natural_width`), so Deny and Approve still read as a pair of real buttons.
+pub(crate) const MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH: f32 = 112.0;
+
+#[allow(clippy::too_many_arguments)]
 fn modal_action_button_bound(
     p: &ModalPalette,
     id: &'static str,
@@ -449,24 +454,28 @@ fn modal_action_button_bound(
     tone: ModalButtonTone,
     disabled: bool,
     on_click: BoundPress,
+    focus: Option<(gpui::FocusHandle, bool)>,
+    natural_width: bool,
 ) -> AnyElement {
     let p = *p;
     let (fills, text) = match tone {
         ModalButtonTone::Neutral => (neutral_button_fills(p.light), p.foreground),
         ModalButtonTone::Primary => (p.primary_button_fills(), p.primary_button_text()),
-        ModalButtonTone::Danger => (
-            destructive_button_fills(p.destructive, p.light),
-            p.destructive,
-        ),
+        ModalButtonTone::Danger => (destructive_button_fills(p.light), p.destructive),
     };
     h_flex()
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .accessibility_id(id)
-        .flex_1()
-        .flex_basis(px(0.0))
-        .min_w_0()
+        .map(|this| {
+            if natural_width {
+                this.flex_none()
+                    .min_w(px(MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH))
+            } else {
+                this.flex_1().flex_basis(px(0.0)).min_w_0()
+            }
+        })
         .h(px(MODAL_FOOTER_BUTTON_HEIGHT))
         .px(px(12.0))
         .gap(px(6.0))
@@ -482,10 +491,39 @@ fn modal_action_button_bound(
         .whitespace_nowrap()
         .when(disabled, |this| this.opacity(0.5).cursor_default())
         .when(!disabled, |this| {
-            this.cursor_pointer()
+            let this = this
+                .cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
-                .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_bound_press(on_click)
+                .active(move |this| this.bg(hsla(fills.pressed)));
+            if focus.as_ref().is_some_and(|(_, keys_press)| !keys_press) {
+                // GPUI turns Enter or Space on a focused element into a keyboard click; this
+                // button answers only a pointer click or an accessibility press.
+                let click = Rc::clone(&on_click);
+                this.on_click(move |event: &ClickEvent, window, app| {
+                    if !event.is_keyboard() {
+                        click(window, app);
+                    }
+                })
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, app| {
+                    on_click(window, app)
+                })
+            } else {
+                this.on_bound_press(on_click)
+            }
+        })
+        .when_some(focus.filter(|_| !disabled), |this, (focus, _)| {
+            // The ring stays on the edge (the border plus an inset line): an outer shadow shows
+            // through the neutral fill, which made a focused Deny look like the primary button.
+            let ring = p.focus_border;
+            this.track_focus(&focus).focus(move |this| {
+                this.border_color(hsla(ring)).shadow(vec![gpui::BoxShadow {
+                    color: hsla(ring),
+                    offset: gpui::point(px(0.0), px(0.0)),
+                    blur_radius: px(0.0),
+                    spread_radius: px(1.0),
+                    inset: true,
+                }])
+            })
         })
         .children(leading)
         .child(label)

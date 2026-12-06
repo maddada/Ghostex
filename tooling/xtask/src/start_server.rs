@@ -19,13 +19,16 @@ const LAUNCHD_LABEL: &str = "com.madda.ghostex.gxserver";
 /// zmx (its bundle and its link) is left as installed: a changed zmx needs the full start.
 /// The bundled skills are left as installed too: build-macos-app.sh stages them into the package
 /// (`Web/gxserver/skills`, which `CLI/skills` links to), and the gxserver-only build has none.
-const INSTALL_RSYNC_ARGS: [&str; 8] = [
+/// The tray helper's bundle is left as installed too: only GhostexServer.app is signed here.
+const INSTALL_RSYNC_ARGS: [&str; 10] = [
     "-a",
     "--delete",
     "--exclude",
     "/bin/zmx",
     "--exclude",
     "/GhostexSessions.app",
+    "--exclude",
+    "/GhostexTray.app",
     "--exclude",
     "/skills",
 ];

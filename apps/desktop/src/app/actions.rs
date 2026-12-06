@@ -363,6 +363,13 @@ pub(crate) struct SleepBrowserTabInPane {
     pub(crate) tab_id: u64,
 }
 
+/// Pop Out on a browser tab's right-click menu (side_panel_window/tab_window.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct PopOutBrowserTab {
+    pub(crate) tab_id: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct RunBrowserFeedbackTool;
@@ -600,6 +607,11 @@ pub(crate) struct CreateBrowserProfile {
     pub(crate) pane_id: u64,
 }
 
+/// A Profile menu's Modify… row: Settings > Browser Profiles (app/browser_profile_settings.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct ModifyBrowserProfiles;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct CloseCommandPaneTabsByScope {
@@ -701,3 +713,10 @@ impl CommandPaneTabSleepScope {
         }
     }
 }
+
+/// The Try again link an extension's web block shows while the browser component's download has
+/// failed (app/extensions/web_blocks.rs): the block draws without the app's context, so its press
+/// reaches the app as this action (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct TryWebRuntimeDownloadAgain;

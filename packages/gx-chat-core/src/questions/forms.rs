@@ -3,12 +3,13 @@
 //!
 //! A choice question's picks follow the page kit (`server/src/visual_pages/kit.rs`): its
 //! recommended choices start picked (`FormQuestion::preselected`, the SessionChat 2026-11-28
-//! DECISION in packages/gx-visual/src/questions.rs), clicking a pick again clears it, one of N replaces the pick while many of N toggles, and
-//! "Other / none of these" (the row after the last choice) is a pick of its own whose note says
-//! what instead. A question left blank when the form is sent goes to the agent as `"skipped"`, and
-//! Skip all (`skip_all`) sends at once. The `<ghostex-page-answers>` message uses the normal chat
-//! send unless the Advanced setting asks to wait for the turn to end. The form reads Answered once
-//! the transcript carries the message.
+//! DECISION in packages/gx-visual/src/questions.rs), clicking a pick again clears it, one of N
+//! replaces the pick while many of N toggles, and typing in the box under the choices without
+//! picking one sends `"Other"` with that text as its note (picking a choice plus typing sends the
+//! choice with the text as its note). A question left blank when the form is sent goes to the agent
+//! as `"skipped"`, and Skip all (`skip_all`) sends at once. The `<ghostex-page-answers>` message
+//! uses the normal chat send unless the Advanced setting asks to wait for the turn to end. The form
+//! reads Answered once the transcript carries the message.
 
 use std::collections::BTreeMap;
 
@@ -20,7 +21,8 @@ use crate::event::StorageKey;
 use crate::questions::drafts::{decode_drafts, encode_drafts, form_drafts_key, AnswerDrafts};
 use crate::state::{ChatContext, ChatState, FormSend, FormState, PendingSend, Stamped};
 use crate::transcript::question_forms::{
-    answers_message, notes_key, takes_notes, QuestionForm, NOTE_SUFFIX, OTHER_CHOICE, SKIPPED,
+    answers_message, is_other_choice, notes_key, takes_notes, QuestionForm, NOTE_SUFFIX,
+    OTHER_CHOICE, SKIPPED,
 };
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
@@ -244,8 +246,7 @@ fn save(state: &ChatState, id: &str) -> Vec<Effect> {
     }]
 }
 
-/// `formChoice {form, question, choice}`: a click on a choice, where `choice` one past the last
-/// choice is "Other / none of these".
+/// `formChoice {form, question, choice}`: a click on a choice.
 pub fn pick(
     state: &mut ChatState,
     context: &ChatContext,
@@ -262,7 +263,7 @@ pub fn pick(
     else {
         return Vec::new();
     };
-    if asked.text || choice > asked.choices.len() {
+    if asked.text || choice >= asked.choices.len() {
         return Vec::new();
     }
     let Some(entry) = state.questions.forms.get_mut(id) else {
@@ -272,15 +273,11 @@ pub fn pick(
     let Some(draft) = entry.drafts.get_mut(question) else {
         return Vec::new();
     };
-    // A pick takes back a Skip all that failed to send.
+    // A pick takes back a Skip all that failed to send, and clears any legacy Other pick.
     draft.skipped = false;
+    draft.other_picked = false;
     let index = choice as u32;
-    if choice == asked.choices.len() {
-        draft.other_picked = !draft.other_picked;
-        if draft.other_picked && !asked.multiple {
-            draft.indices.clear();
-        }
-    } else if asked.multiple {
+    if asked.multiple {
         match draft.indices.iter().position(|picked| *picked == index) {
             Some(at) => {
                 draft.indices.remove(at);
@@ -294,12 +291,11 @@ pub fn pick(
         draft.indices.clear();
     } else {
         draft.indices = vec![index];
-        draft.other_picked = false;
     }
-    let picked_choice = choice < asked.choices.len() && draft.indices == [index];
+    let picked_choice = draft.indices == [index];
     state.core.request_publish();
     let mut effects = save(state, id);
-    // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default. and in case this is enabled and here's only 1 question in the card then just seelcting sends in that case", "make it an advanced setting". With Send when you pick an answer on (`chatSendOnPick`), picking a choice sends the form at once, but only for a form of exactly one single-choice question: never two or more, a multi-select, "Other / none of these" or a text question. It goes through `send`, the form's one send path. The same rule sends an agent's async question card (`async_question_option_picked` in questions/actions.rs).
+    // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default. and in case this is enabled and here's only 1 question in the card then just seelcting sends in that case", "make it an advanced setting". With Send when you pick an answer on (`chatSendOnPick`), picking a choice sends the form at once, but only for a form of exactly one single-choice question: never two or more, a multi-select, or a text question. It goes through `send`, the form's one send path. The same rule sends an agent's async question card (`async_question_option_picked` in questions/actions.rs).
     if state.core.send_on_pick_enabled
         && picked_choice
         && !asked.multiple
@@ -310,13 +306,14 @@ pub fn pick(
     effects
 }
 
-/// `formText {form, question, text}`: the question's note, or a text question's answer.
+/// `formText {form, question, text}`: the question's custom answer / note, or a text question's
+/// answer.
 pub fn write(state: &mut ChatState, id: &str, question: usize, text: &str) -> Vec<Effect> {
     if !open(state, id) {
         return Vec::new();
     }
-    // Typing a text question's answer takes back a Skip all that failed to send; a choice question's note does not.
-    let unskips = asked_text(state, id, question) && !text.trim().is_empty();
+    // Typing an answer takes back a Skip all that failed to send.
+    let unskips = !text.trim().is_empty();
     let Some(entry) = state.questions.forms.get_mut(id) else {
         return Vec::new();
     };
@@ -325,6 +322,7 @@ pub fn write(state: &mut ChatState, id: &str, question: usize, text: &str) -> Ve
         return Vec::new();
     };
     draft.other = text.to_string();
+    draft.other_picked = false;
     if unskips {
         draft.skipped = false;
     }
@@ -386,12 +384,6 @@ pub(crate) fn box_text<'a>(state: &'a ChatState, id: &str, slot: FormBox) -> Opt
     }
 }
 
-fn asked_text(state: &ChatState, id: &str, question: usize) -> bool {
-    form(state, id)
-        .and_then(|form| form.questions.get(question))
-        .is_some_and(|asked| asked.text)
-}
-
 /// `formSkipAll {form}`: sends the form at once with every question as `"skipped"` and no notes,
 /// whatever the reader picked or typed in it (see `send_answers`).
 pub fn skip_all(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
@@ -445,7 +437,7 @@ pub fn answers(form: &QuestionForm, drafts: &[QuestionDraft], notes: &str) -> Va
             .filter_map(|index| asked.choices.get(*index as usize))
             .map(|choice| json!(choice.value))
             .collect();
-        if draft.other_picked {
+        if draft.other_picked || (picked.is_empty() && !note.is_empty()) {
             picked.push(json!(OTHER_CHOICE));
         }
         let value = if asked.multiple {
@@ -982,7 +974,7 @@ fn drafts_from_answers(form: &QuestionForm, answers: &Value) -> Vec<QuestionDraf
                     .map(|(index, _)| index as u32)
                     .collect(),
                 other: note.to_string(),
-                other_picked: values.contains(&OTHER_CHOICE),
+                other_picked: values.iter().any(|value| is_other_choice(value)),
                 skipped: false,
             }
         })
@@ -1314,7 +1306,6 @@ fn project_each(state: &ChatState) -> BTreeMap<String, Value> {
                             && !crate::questions::resource_modal::is_open_for(state, &form.id)
                     ),
                 );
-                object.insert("otherLabel".to_string(), json!(OTHER_CHOICE));
                 // Put off For later while it still waits (`questions/later.rs`).
                 object.insert(
                     "later".to_string(),

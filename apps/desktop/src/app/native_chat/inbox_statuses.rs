@@ -1,0 +1,307 @@
+//! The Inbox's Statuses section (gx-chat-core `extras::inbox_statuses`, the dock's `statuses`):
+//! the Live pages that ask nothing and the to-do style statuses, under the asks, each with a gray
+//! mark (a page, or a to-do's checkbox), its title, the thread that sent it and when. Its header
+//! folds it; a page's row opens its page, which moves it to Recent, and a to-do style one opens the
+//! to-do's floating card (dock_ask_modal.rs) with Seen in place of Done; under the pointer a row's
+//! time gives way to its Seen check; "N more" shows the rest in place; Mark all read clears them
+//! all with the Inbox's Undo toast. No right-click menu. The GPUI web build compiles this file too.
+//!
+//! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
+//! packages/gx-chat-core/src/extras/inbox_statuses.rs; the phone draws the same section
+//! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
+
+use super::work_cards::{DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label, dock_group_line};
+use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use crate::app::native_chat::cursor::ChatCursor as _;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px, svg,
+};
+use serde_json::Value;
+
+/// The section's fold, as the chat's disclosure motion knows it (`dock_fold`).
+const STATUSES_MOTION: &str = "work-dock:statuses";
+/// A status's page mark, gray where an ask's is pink.
+pub(super) const STATUS_ICON: &str = "titlebar/file.svg";
+/// A to-do style status's mark: the to-do's checkbox, gray.
+pub(super) const NOTE_ICON: &str = "titlebar/checkbox.svg";
+/// The Seen check's slot at a row's end, where its time shows until the pointer is over the row.
+const SEEN_SLOT: f32 = 26.0;
+
+impl NativeChatView {
+    /// The Statuses header and, unfolded, its rows and "N more". With rows `above` it, the groups'
+    /// hairline runs along its top edge while it is open or moving.
+    pub(super) fn work_dock_statuses(
+        &self,
+        value: &Value,
+        above: bool,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let s = p.scale;
+        let open = value["folded"] != true;
+        let (motion, turn) = self.dock_fold(STATUSES_MOTION, open, cx);
+        let toggle = value["toggle"].clone();
+        let mark_all = value["markAllRead"]["command"].clone();
+        let mark_all_label = text(&value["markAllRead"], "label");
+        let header = div()
+            .id("work-dock-statuses")
+            .role(gpui::Role::Button)
+            .aria_label(format!("Statuses, {}", text(value, "countLabel")))
+            .aria_expanded(open)
+            .relative()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(DOCK_GAP * s))
+            .px(px(DOCK_ROW_PAD_X * s))
+            .py(px(6.0 * s))
+            .rounded(px(8.0 * s))
+            .text_color(p.muted)
+            .chat_cursor_pointer()
+            .hover(|style| {
+                style
+                    .bg(p.foreground.opacity(0.04))
+                    .text_color(p.foreground)
+            })
+            .child(
+                svg()
+                    .path(STATUS_ICON)
+                    .flex_shrink_0()
+                    .size(px(13.0 * s))
+                    .text_color(p.card_muted),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0 * s))
+                    .child(dock_group_label(&text(value, "label"), p))
+                    .child(crate::app::element::count_badge(
+                        value["count"].as_u64().unwrap_or(0).to_string(),
+                        p.foreground,
+                        s,
+                    )),
+            )
+            .when(open && mark_all.is_object(), |header| {
+                header.child(
+                    div()
+                        .id("work-dock-statuses-mark-all")
+                        .role(gpui::Role::Button)
+                        .flex_shrink_0()
+                        .text_color(p.muted)
+                        .chat_cursor_pointer()
+                        .hover(|style| style.text_color(p.foreground))
+                        .child(mark_all_label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.invoke(mark_all.clone(), cx);
+                        })),
+                )
+            })
+            .child(
+                super::disclosure_motion::turned_chevron(turn, false)
+                    .flex_shrink_0()
+                    .size(px(12.0 * s))
+                    .text_color(p.card_muted),
+            )
+            .when(above && (open || motion.is_some()), |header| {
+                header.child(dock_group_line(p))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.invoke(toggle.clone(), cx);
+            }));
+        let mut out = vec![header.into_any_element()];
+        if open || motion.is_some() {
+            let mut body = div().w_full().min_w_0().flex().flex_col();
+            let shown = value["shown"]
+                .as_u64()
+                .map_or(usize::MAX, |shown| shown as usize);
+            for (index, row) in value["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(shown)
+                .enumerate()
+            {
+                body = body.child(self.dock_status_row(row, index, p, cx));
+            }
+            if value["more"].is_object() {
+                let more = value["more"]["command"].clone();
+                body = body.child(
+                    div()
+                        .w_full()
+                        .px(px(DOCK_ROW_PAD_X * s))
+                        .pt(px(4.0 * s))
+                        .pb(px(5.0 * s))
+                        .child(
+                            div()
+                                .id("work-dock-statuses-more")
+                                .role(gpui::Role::Button)
+                                .pl(px(23.0 * s))
+                                .text_color(p.muted)
+                                .chat_cursor_pointer()
+                                .hover(|style| style.text_color(p.foreground))
+                                .aria_expanded(value["more"]["expanded"] == true)
+                                .child(text(&value["more"], "label"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.invoke(more.clone(), cx);
+                                })),
+                        ),
+                );
+            }
+            out.push(self.disclosure_body_motion(
+                STATUSES_MOTION,
+                motion,
+                0.0,
+                body.into_any_element(),
+            ));
+        }
+        out
+    }
+
+    /// One status: the gray mark, its title, the thread that sent it and when. A click opens the
+    /// page (which moves it to Recent), or a to-do style status's floating card; under the pointer
+    /// the time gives way to the Seen check.
+    fn dock_status_row(
+        &self,
+        row: &Value,
+        index: usize,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let key = text(row, "key");
+        let note = row["note"] == true;
+        let open = row["open"].clone();
+        let seen = row["seen"].clone();
+        let seen_label = Some(text(row, "seenLabel"))
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| "Seen".to_string());
+        let thread = text(row, "thread");
+        let sent = text(row, "sent");
+        let sent_title = text(row, "sentTitle");
+        let hover = gpui::SharedString::from(format!("dock-status-hover:{key}"));
+        // The time, and over it the Seen check that takes its place under the pointer, the way a
+        // pinged row's ⋯ takes its age's (work_cards.rs `row_age_menu`).
+        let end = div()
+            .relative()
+            .flex_shrink_0()
+            .min_w(px(SEEN_SLOT * s))
+            .flex()
+            .items_center()
+            .justify_end()
+            .when(!sent.is_empty(), |slot| {
+                slot.child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "dock-status-sent:{index}"
+                        )))
+                        .text_color(p.muted)
+                        .font_features(gpui::FontFeatures(vec![("tnum".into(), 1)].into()))
+                        .when(seen.is_object(), |stamp| {
+                            stamp.group_hover(hover.clone(), |style| style.opacity(0.0))
+                        })
+                        .child(sent)
+                        .when(!sent_title.is_empty(), |stamp| {
+                            stamp.tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(sent_title.clone())
+                                    .build(window, cx)
+                            })
+                        }),
+                )
+            })
+            .when(seen.is_object(), |slot| {
+                slot.child(
+                    div()
+                        .id(gpui::SharedString::from(format!("dock-status-seen:{key}")))
+                        .role(gpui::Role::Button)
+                        .aria_label(seen_label.clone())
+                        .absolute()
+                        .right(px(-2.0 * s))
+                        .top_0()
+                        .bottom_0()
+                        .w(px(SEEN_SLOT * s))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0 * s))
+                        .opacity(0.0)
+                        .group_hover(hover.clone(), |style| style.opacity(1.0))
+                        .chat_cursor_pointer()
+                        .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(seen_label.clone())
+                                .build(window, cx)
+                        })
+                        .child(
+                            svg()
+                                .path("titlebar/check.svg")
+                                .size(px(14.0 * s))
+                                .text_color(p.card_muted),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.invoke(seen.clone(), cx);
+                        })),
+                )
+            });
+        let modal_key = key.clone();
+        div()
+            .id(gpui::SharedString::from(format!(
+                "dock-status:{key}:{index}"
+            )))
+            .group(hover)
+            .role(gpui::Role::Button)
+            .aria_label(text(row, "title"))
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(DOCK_GAP * s))
+            .px(px(DOCK_ROW_PAD_X * s))
+            .py(px(6.0 * s))
+            .rounded(px(8.0 * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.04)))
+            .child(
+                svg()
+                    .path(if note { NOTE_ICON } else { STATUS_ICON })
+                    .flex_shrink_0()
+                    .size(px(13.0 * s))
+                    .text_color(p.card_muted),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(p.foreground)
+                    .child(text(row, "title")),
+            )
+            .when(!thread.is_empty(), |line| {
+                line.child(
+                    div()
+                        .flex_shrink_1()
+                        .max_w(px(180.0 * s))
+                        .min_w_0()
+                        .truncate()
+                        .text_color(p.muted)
+                        .child(thread),
+                )
+            })
+            .child(end)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if note {
+                    this.open_dock_ask_modal(&modal_key, window, cx);
+                } else {
+                    this.open_work_target(open.clone(), window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+}

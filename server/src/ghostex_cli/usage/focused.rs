@@ -49,6 +49,11 @@ Commands:
                                         session's). From an agent the user gets an Open toast
                                         first, unless they let agents open pages without
                                         asking; --background adds the tab without showing it
+  builtin [<id> [on|off]] [--computer <name>] [--json]
+                                        Read or turn on/off a computer's CLIProxyAPI and GBots
+                                        built-in extensions (on/off: the user only, from a
+                                        terminal outside Ghostex or over SSH;
+                                        ghostex extensions builtin --help)
 
 Only the user installs extensions, from Settings > Extensions, where Ghostex shows what each
 one may do before it is installed. The CLI, agents and other computers are refused: tell the
@@ -326,7 +331,7 @@ Behavior:
   unless --allow-hidden is passed.
   --model and --effort start a new Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo or Antigravity worker
   on that model and effort for this session only (a Pi, OMP or Empryo model is <provider>/<model>, a Pi or OMP effort a
-  thinking level; Cursor CLI takes --model only); your default
+  thinking level); your default
   model is unchanged, and a resumed worker keeps them. A reused worker keeps
   whatever it already runs.
   Pass --project-path <repo> (or --project-id) to start the worker in the project the card is
@@ -353,6 +358,10 @@ pub fn server_usage() -> String {
         format_help_command(
             "server stop [--json]",
             "Stop only the gxserver control plane",
+        ),
+        format_help_command(
+            "server restart [--json]",
+            "Stop the control plane and start it again (sessions keep running)",
         ),
         format_help_command(
             "server stop-all [--json]",
@@ -637,6 +646,8 @@ Usage:
   gx visual --help
   gx visual check <file.json|-> [--width N] [--light] [--out file.png]
   gx visual check <page.html> [--width N] [--text-scale P] [--light] [--out file.png]
+  gx visual build <spec.json> [--out page.html]
+  gx visual build --example
   gx visual export <file.html|page id|page URL> [--out file.html] [--json]
   gx visual guide <visuals|forms|pages|example|all>
   gx visual boosts [list|show <id>|set <id> <prompt|->|reset <id>|on|off] [--json]
@@ -647,7 +658,8 @@ Guide:
   kind: what to write, the layout, the look, how to check and publish it.
   Read it once per conversation before you make one; it always matches this
   Ghostex. `gx visual guide example` prints a complete Live page to copy the
-  shape of.
+  shape of. `gx visual build` writes an options or report page from a short
+  JSON spec, with the Pick buttons and the layout already right.
 
 Boosts:
   A Boost is a pill the user adds to a chat message (Live page, Chart it,
@@ -960,10 +972,11 @@ computer, any session but the agent's own. Each clear is in the security log wit
 
 pub fn needs_you_usage() -> String {
     r#"Usage:
-  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--session <alias|id|title>]
+  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--recommended <label>] [--free-text] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
-  ghostex needs-you drop Q<n> [--session <alias|id|title>]
+  ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
 
 A session holds at most 100 open to-dos; add is refused at the limit until done or drop clears some.
 add: when a step can only be done by the user (an owner-only command, a phone tap, a browser
@@ -976,17 +989,30 @@ Done or you clear it, even if the chat is cleared. The user reads it with nothin
 often in another chat: its title names what it is about ("Run the signing setup on this computer"),
 never "it", "this" or "that" without the thing. --command shows as a chip the user clicks to copy.
 --detail says what it is about and why, always, and holds everything the user needs to do it: the
-text to paste or post (in a ``` block, which gets a Copy button), the link, the code, the steps.
-The row above the chat shows the title only; the detail is in Details. A to-do whose title starts
-with paste, post, copy, send, reply, run, type, enter, sign in or open is refused until --detail
-holds a ``` block, a link or `code`, or --command is set. --answer (repeated) offers choices such
-as "Works" and "Something's off" instead of a single Done. Also name it (its tag and title, never
+text to paste or post somewhere else (in a ``` block, which gets a Copy button), the link, the
+code, the steps. The row above the chat shows the title only; the detail is in Details. A to-do
+whose title starts with paste, post, copy, send, reply, run, type, enter, sign in or open is
+refused until --detail holds a ``` block, a link or `code`, or --command is set.
+A decision gets buttons: --answer (repeated) puts each choice on its own button instead of a single
+Done ("Keep jump", "No jump"; "Works", "Something's off"), and --recommended "<label>" stars the
+one you recommend. Never type the choices into --detail, not even as ``` blocks to copy back:
+--detail says what each choice does and why you recommend one. A to-do whose title asks a question
+or a decision (ends with "?", or starts with Decide, Choose, Pick, Should, Which, Do you want,
+Want) is refused without --answer, and so is one whose --detail lists choices. --free-text: the
+user answers in their own words ("Tell me the tester count"), so no answers are needed. Also name it (its tag and title, never
 its content) under Needs you in your reply. The user's answer arrives as a message: "Q61: Done" (or the answer they picked, or their
 own words). Inside a coordinator's thread the to-do goes to the coordinator's Needs you list,
 and the user's answer still reaches you.
-list: the open to-dos (--all adds the ones settled lately and how).
+status: a short report that asks nothing ("Settings search fixed and pushed"), shown under
+Statuses in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
+sound and never counts as Needs you. --detail is Markdown (text, bullets, links, ``` blocks), up to
+4000 characters, no pictures. Use it for a short status without pictures; publish a Live page
+(`ghostex visual guide`) for a long report, a mockup, pictures or anything that asks. It takes its
+own id (S3); the user's Seen reaches you with your next message. Inside a coordinator's thread it
+goes to the coordinator's Inbox, named by the thread.
+list: the open to-dos and unseen statuses (--all adds the to-dos settled lately and how).
 done: you saw it happen yourself (the port answers now), so it leaves the user's list.
-drop: it is no longer needed.
+drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).
 --session: the session the to-do belongs to. Without it the calling session is used, read from
 the variables every Ghostex pane exports, or, when the agent hides them (a Codex whose
 shell_environment_policy is inherit = "core"), from the Ghostex pane the agent runs in."#

@@ -132,6 +132,9 @@ pub(super) struct ChatOptionMenuPanel {
     pub(super) card_radius: Pixels,
     /// It fades in and rises as it opens (`panel_opens_animated`).
     pub(super) opens_animated: bool,
+    /// The row that asks "Are you sure?" in its own place (`confirm`) after its first press, and
+    /// when (gx-core confirm_in_place.rs).
+    pub(super) armed: Option<(usize, web_time::Instant)>,
     was_active: bool,
     _activation: Subscription,
     _press: Subscription,
@@ -165,6 +168,31 @@ impl ChatOptionMenu {
     /// The working-row pill (or Files and links) this menu belongs to.
     pub(in crate::app::native_chat) fn pill(&self) -> Option<&'static str> {
         self.pill
+    }
+
+    /// Puts the keyboard in the deepest panel's window: in `input`, a text box drawn there (the
+    /// Resources modal's form boxes), or back on the panel itself with `None`. A box focused in
+    /// the chat's window instead would take the keyboard from the panel, which closes it.
+    pub(in crate::app::native_chat) fn focus_in_panel(
+        &self,
+        input: Option<FocusHandle>,
+        cx: &mut gpui::App,
+    ) {
+        let Some(handle) = self.windows.last().copied() else {
+            return;
+        };
+        let _ = handle.update(cx, |root, window, cx| {
+            let focus = input.or_else(|| {
+                root.view()
+                    .clone()
+                    .downcast::<ChatOptionMenuPanel>()
+                    .ok()
+                    .map(|panel| panel.read(cx).focus.clone())
+            });
+            if let Some(focus) = focus {
+                focus.focus(window, cx);
+            }
+        });
     }
 
     /// Whether the panel at `depth`, now at `panel`, hangs above the trigger it opened from, so a
@@ -950,6 +978,7 @@ impl ChatOptionMenu {
                                 model_menu,
                                 card_radius,
                                 opens_animated: fade_in,
+                                armed: None,
                                 was_active: window.is_window_active(),
                                 _activation: activation,
                                 _press: press,

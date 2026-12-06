@@ -1,0 +1,14 @@
+//! Agent CLIs the Linux distribution's package manager installed (pacman, apt, dnf): Update asks
+//! for the system password and the package manager installs the newer package.
+mod apt;
+mod dnf;
+mod origin;
+mod owner;
+mod pacman;
+mod plan;
+mod programs;
+mod root;
+
+pub(crate) use origin::{request_grant, PromptGrant};
+pub(crate) use plan::{plan_again, plan_for, Manager, Plan};
+pub(crate) use root::{run_root, RootOutcome};

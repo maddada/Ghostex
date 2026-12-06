@@ -90,7 +90,7 @@ pub(crate) fn needs_you_identity(project_id: &str, session_id: &str) -> String {
         .lock()
         .ok()
         .and_then(|frames| frames.get(&frame_key(project_id, session_id)).cloned())
-        .map(|value| value["items"].to_string())
+        .map(|value| format!("{}{}", value["items"], value["statuses"]))
         .unwrap_or_default();
     let runs = super::runner::identity_for_session(project_id, session_id);
     if runs.is_empty() {
@@ -136,6 +136,35 @@ pub(crate) fn todo_tags(
         )
         .filter(|tag| !tag.is_empty())
         .collect()
+}
+
+/// Whether `tag` (`Q12`) is a to-do of `key`: `Some(false)` when still open, `Some(true)` when
+/// settled, `None` when no to-do holds it.
+pub(crate) fn todo_tag_state(
+    db: &rusqlite::Connection,
+    key: &crate::coordinators::SessionKey,
+    tag: &str,
+) -> Option<bool> {
+    let session = DomainRepository::new(db, "")
+        .get_session(&key.0, &key.1)
+        .ok()
+        .flatten()?;
+    let record = NeedsYouRecord::of(&session);
+    if record
+        .open
+        .iter()
+        .any(|item| item.tag.eq_ignore_ascii_case(tag))
+    {
+        return Some(false);
+    }
+    if record
+        .settled
+        .iter()
+        .any(|item| item.tag.eq_ignore_ascii_case(tag))
+    {
+        return Some(true);
+    }
+    None
 }
 
 /// One of the session's to-dos, open or settled, as `ghostex question show` and the quote of a
@@ -284,6 +313,9 @@ fn item_json(item: &store::NeedsYouItem) -> Value {
         "answers": item.answers,
         "askedAt": item.asked_at,
     });
+    if !item.recommended.is_empty() {
+        value["recommended"] = json!(item.recommended);
+    }
     if store::is_snooze_active(item.snoozed_until.as_deref()) {
         if let Some(until) = &item.snoozed_until {
             value["snoozedUntil"] = json!(until);
@@ -324,6 +356,8 @@ pub(crate) fn handle_needs_you_request(
                     .filter_map(Value::as_str)
                     .map(str::to_string)
                     .collect(),
+                recommended: text(params, "recommended"),
+                free_text: params.get("freeText").and_then(Value::as_bool) == Some(true),
             }
             .checked()?;
             if let Some(thread) = thread {
@@ -367,6 +401,42 @@ pub(crate) fn handle_needs_you_request(
             changed(state, db, repository, &project_id, &session_id, &record);
             Ok(json!({ "tag": item.tag, "title": item.title, "coordinator": false }))
         }
+        "status" => {
+            // A to-do style status: it asks nothing, so a thread's goes straight onto its
+            // coordinator's own record (named by the thread), never onto a work item as an ask.
+            let (owner, from_thread) = match &thread {
+                Some(thread) => {
+                    let name = repository
+                        .get_session(&project_id, &session_id)?
+                        .and_then(|session| {
+                            session
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                        })
+                        .unwrap_or_default();
+                    (thread.coordinator_key(), name)
+                }
+                None => (key.clone(), String::new()),
+            };
+            let _lock = store::write_lock();
+            let session = session_of(repository, &owner.0, &owner.1)?;
+            let mut record = NeedsYouRecord::of(&session);
+            let note = record.add_status(
+                &text(params, "title"),
+                &text(params, "detail"),
+                &from_thread,
+                &crate::coordinators::now_iso(),
+            )?;
+            store::write(db, &owner.0, &owner.1, &record)?;
+            changed(state, db, repository, &owner.0, &owner.1, &record);
+            Ok(json!({
+                "id": note.id,
+                "title": note.title,
+                "status": true,
+                "coordinator": thread.is_some(),
+            }))
+        }
         "list" => {
             if let Some(thread) = thread {
                 return Ok(json!({
@@ -374,9 +444,107 @@ pub(crate) fn handle_needs_you_request(
                     "coordinator": true,
                 }));
             }
-            let record = NeedsYouRecord::of(&session_of(repository, &project_id, &session_id)?);
+            let session = session_of(repository, &project_id, &session_id)?;
+            let record = NeedsYouRecord::of(&session);
+            // Q678: also report open Live pages (marking unpasted ones), forms, and coordinator
+            // work-item asks as additive arrays so `ghostex needs-you list` matches Needs you.
+            let removed = crate::session_chat_open_questions::removed_ids(&session);
+            let later = crate::session_chat_open_questions::later_ids(&session);
+            let mut pages: Vec<Value> = Vec::new();
+            let mut forms: Vec<Value> = Vec::new();
+            for asker in
+                crate::session_chat_open_questions::open_askers(state, &project_id, &session_id)
+            {
+                if removed.iter().any(|id| id == &asker.id)
+                    || later.iter().any(|id| id == &asker.id)
+                {
+                    continue;
+                }
+                match asker.kind {
+                    ghostex_gx_chat_core::transcript::open_questions::AskerKind::Page => {
+                        let summary = crate::visual_pages::published_page_summary(
+                            &state.paths.root_dir,
+                            &asker.id,
+                            &project_id,
+                            &session_id,
+                        );
+                        if summary.as_ref().is_some_and(|s| s.retired || s.answered) {
+                            continue;
+                        }
+                        let title = summary
+                            .as_ref()
+                            .map(|s| s.title.clone())
+                            .or_else(|| {
+                                crate::visual_pages::page_questions(
+                                    &state.paths.root_dir,
+                                    &asker.id,
+                                )
+                                .map(|(title, _)| title)
+                            })
+                            .unwrap_or_else(|| "Live page".to_string());
+                        let awaits_seen = summary.as_ref().is_some_and(|s| s.awaits_seen);
+                        pages.push(json!({
+                            "id": asker.id,
+                            "title": title,
+                            "tags": asker.waiting_tags(),
+                            "questions": asker.count(),
+                            "unpasted": asker.unpasted_published,
+                            "awaitsSeen": awaits_seen,
+                        }));
+                    }
+                    ghostex_gx_chat_core::transcript::open_questions::AskerKind::Form => {
+                        let title = asker
+                            .form
+                            .as_ref()
+                            .map(|form| {
+                                if form.questions.len() == 1 {
+                                    form.questions[0].title.clone()
+                                } else {
+                                    form.title.clone()
+                                }
+                            })
+                            .filter(|title| !title.trim().is_empty())
+                            .unwrap_or_else(|| "Ghostex form".to_string());
+                        forms.push(json!({
+                            "id": asker.id,
+                            "title": title,
+                            "tags": asker.waiting_tags(),
+                            "questions": asker.count(),
+                        }));
+                    }
+                }
+            }
+            let asks: Vec<Value> = crate::coordinators::list_work_items(db, &key)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|item| item.dropped_at.is_none())
+                .flat_map(|item| {
+                    let item_ref = item.reference();
+                    item.asks
+                        .into_iter()
+                        .filter(|ask| ask.is_open())
+                        .map(move |ask| {
+                            json!({
+                                "item": item_ref,
+                                "tag": ask.tag,
+                                "title": ask.text,
+                                "holds": ask.holds,
+                            })
+                        })
+                })
+                .collect();
             let mut out = json!({
                 "items": record.open.iter().map(item_json).collect::<Vec<_>>(),
+                // The to-do style statuses the user has not marked seen yet.
+                "statuses": record
+                    .statuses
+                    .iter()
+                    .filter(|note| note.seen_at.is_empty())
+                    .map(|note| json!({ "id": note.id, "title": note.title, "sentAt": note.sent_at }))
+                    .collect::<Vec<_>>(),
+                "pages": pages,
+                "forms": forms,
+                "asks": asks,
                 "coordinator": false,
             });
             if params.get("all").and_then(Value::as_bool) == Some(true) {
@@ -388,6 +556,21 @@ pub(crate) fn handle_needs_you_request(
             let tag = text(params, "tag").to_ascii_uppercase();
             if tag.is_empty() {
                 return Err(bad("Name the to-do: Q61."));
+            }
+            // `drop S3` takes back a to-do style status (on the coordinator's record for a thread).
+            if store::is_status_reference(&tag) {
+                let owner = thread
+                    .as_ref()
+                    .map_or_else(|| key.clone(), |thread| thread.coordinator_key());
+                let _lock = store::write_lock();
+                let session = session_of(repository, &owner.0, &owner.1)?;
+                let mut record = NeedsYouRecord::of(&session);
+                if !record.drop_status(&tag) {
+                    return Err(bad(format!("{tag} is not a status of this session.")));
+                }
+                store::write(db, &owner.0, &owner.1, &record)?;
+                changed(state, db, repository, &owner.0, &owner.1, &record);
+                return Ok(json!({ "tag": tag, "settled": true }));
             }
             if let Some(thread) = thread {
                 let Some(item) = super::thread::settle_for_thread(db, &thread, &tag, op == "drop")?
@@ -437,7 +620,7 @@ pub(crate) fn handle_needs_you_request(
             Ok(json!({ "tag": tag, "settled": true }))
         }
         other => Err(bad(format!(
-            "Unknown needs-you request {other}. Use add, list, done or drop."
+            "Unknown needs-you request {other}. Use add, status, list, done or drop."
         ))),
     }
 }
@@ -468,10 +651,50 @@ pub(crate) fn add_ghostex_item(
             detail: detail.to_string(),
             command: String::new(),
             answers: Vec::new(),
+            recommended: String::new(),
+            free_text: false,
         },
         floor,
         &crate::coordinators::now_iso(),
     )?;
+    store::write(db, project_id, session_id, &record)?;
+    changed(state, db, repository, project_id, session_id, &record);
+    Ok(item.tag)
+}
+
+/// A question a coordinator asked with its own question tool, filed as the to-do `ghostex
+/// needs-you add` would make of it: the same checks, its choices as answer buttons, and the
+/// recommended one starred (coordinators/question_ping.rs). Returns its tag, or the check's refusal.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_question_item(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+    answers: Vec<String>,
+    recommended: &str,
+) -> Result<String, DomainStateError> {
+    let free_text = answers.is_empty();
+    let new = NewItem {
+        title: title.to_string(),
+        detail: detail.to_string(),
+        command: String::new(),
+        answers,
+        recommended: recommended.to_string(),
+        free_text,
+    }
+    .checked()?;
+    crate::session_chat_open_questions::read_up_to_date(
+        state, db, repository, project_id, session_id,
+    );
+    let _lock = store::write_lock();
+    let session = session_of(repository, project_id, session_id)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let floor = tag_floor(db, project_id, session_id);
+    let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
     store::write(db, project_id, session_id, &record)?;
     changed(state, db, repository, project_id, session_id, &record);
     Ok(item.tag)
@@ -578,6 +801,10 @@ pub(crate) fn route_board_answer(
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> Result<Option<Value>, DomainStateError> {
+    if endpoint_path == "/api/coordinatorBoard" && store::is_status_reference(&text(params, "item"))
+    {
+        return status_seen(state, db, repository, params).map(Some);
+    }
     if endpoint_path != "/api/coordinatorBoard" || !is_todo_reference(&text(params, "item")) {
         return Ok(None);
     }
@@ -670,6 +897,52 @@ pub(crate) fn route_board_answer(
     Ok(Some(
         json!({ "item": tag, "answered": words, "settled": true }),
     ))
+}
+
+/// Seen on a to-do style status (`op: "seen"`, from its row's check, its card's Seen, the Statuses
+/// section's Mark all read or Clear Inbox) and the Inbox toast's Undo of it (`op: "restore"`). Seen
+/// tells the agent nothing now: its next message says so, as a page's Seen does
+/// (session_chat_dismissed.rs); an undone Seen is never told.
+fn status_seen(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let (project_id, session_id) = (text(params, "projectId"), text(params, "sessionId"));
+    let id = text(params, "item").to_ascii_uppercase();
+    let restore = match text(params, "op").as_str() {
+        "seen" => false,
+        "restore" => true,
+        other => return Err(bad(format!("A status takes no {other}."))),
+    };
+    let _lock = store::write_lock();
+    let session = session_of(repository, &project_id, &session_id)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let title = record
+        .statuses
+        .iter()
+        .find(|note| note.id.eq_ignore_ascii_case(&id))
+        .map(|note| {
+            note.title
+                .replace('"', "'")
+                .chars()
+                .take(80)
+                .collect::<String>()
+        })
+        .ok_or_else(|| bad(format!("{id} is not a status of this session.")))?;
+    let name = format!("{id} \"{}\" (status seen)", title.trim());
+    let now = crate::coordinators::now_iso();
+    if record.set_status_seen(&id, (!restore).then_some(now.as_str())) {
+        store::write(db, &project_id, &session_id, &record)?;
+        changed(state, db, repository, &project_id, &session_id, &record);
+        if restore {
+            crate::session_chat_dismissed::forget(db, &project_id, &session_id, &[name]);
+        } else {
+            crate::session_chat_dismissed::record(db, &project_id, &session_id, &name);
+        }
+    }
+    Ok(json!({ "item": id, "seen": !restore }))
 }
 
 /// The to-dos a message answers with Reply in chat box pills (`[<title>](answering:Q61) words`,

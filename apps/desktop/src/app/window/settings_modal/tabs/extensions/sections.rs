@@ -559,7 +559,7 @@ impl ExtensionsTab {
             && self.page_tab(cx) == super::page_tabs::PageTab::Installed;
         if installed_tab {
             let description = div()
-                .child("Extensions you installed, and Collab, which Ghostex downloads when you turn it on.")
+                .child(ghostex_i18n::tr("Extensions you installed, and Collab, which Ghostex downloads when you turn it on."))
                 .into_any_element();
             return plain_section(p, "", description, Some(from_folder), body);
         }
@@ -999,7 +999,7 @@ impl ExtensionsTab {
             p,
             "Your views",
             div()
-                .child("Websites, project dev servers, and HTML reports. Add from a template or configure your own.")
+                .child(ghostex_i18n::tr("Websites, project dev servers, and HTML reports. Add from a template or configure your own."))
                 .into_any_element(),
             None,
             v_flex().w_full().children(body).into_any_element(),

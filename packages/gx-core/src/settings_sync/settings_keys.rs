@@ -53,6 +53,7 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
     "agentAcceptAllEnabled",
     "agentSessionMode",
     "agentDefaultModels",
+    "agentDefaultEfforts",
     "nativeSwitchOfferDismissedAgents",
     "showQuickModelPickerInTerminal",
 ];
@@ -74,6 +75,9 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
 /// the Read chats from outside Ghostex switch (`readChatsOutsideGhostex`) sync the same way. User
 /// (Q191, on Q5481): "make that accept work accross all my machines not just 1 machine pls"; the
 /// switch is one global switch (Q5482), so it holds on every computer too.
+/// CDXC:Notifications 2026-12-06 DECISION: `quietPhoneWhileActive` (W281, Q716) syncs the same
+/// way so turning it on or off on one connected computer applies across every connected computer
+/// without requiring Settings > Sync > Sounds and notifications to be enabled.
 pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "memoryGuardEnabled",
     "memoryGuardNotify",
@@ -82,6 +86,7 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "chatEnterSends",
     "agentSignIns",
     "readChatsOutsideGhostex",
+    "quietPhoneWhileActive",
 ];
 
 /// Sidebar organization: the settings that change how the sidebar is organized, synced with the
@@ -105,6 +110,7 @@ pub const SIDEBAR_ORGANIZATION_KEYS: &[&str] = &[
     "unifiedWorkingSection",
     "unifiedGroupByProject",
     "unifiedSessionOrder",
+    "projectSessionOrder",
     "groupSessionsByTags",
     "unifiedProjectOrder",
     "sidebarSessionTagListItems",
@@ -139,12 +145,21 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
             .filter(|key| !APPEARANCE_LEFT_OUT.contains(key))
             .chain(APPEARANCE_WITHOUT_ROWS.iter().copied())
             .collect(),
-        "sounds" => section("sounds"),
+        "sounds" => section("sounds")
+            .into_iter()
+            .filter(|key| !ALWAYS_SYNCED_KEYS.contains(key))
+            .collect(),
         "agents" => AGENT_DEFAULT_KEYS.to_vec(),
         "keybindings" => vec!["hotkeys"],
         "coordinator" => COORDINATOR_KEYS.to_vec(),
         "spaces" => SIDEBAR_ORGANIZATION_KEYS.to_vec(),
         super::ALWAYS_CATEGORY => ALWAYS_SYNCED_KEYS.to_vec(),
+        // Settings > Sync's own switches, shared while a primary computer is set (primary.rs).
+        super::PRIMARY_CATEGORY => super::SYNC_CATEGORIES
+            .iter()
+            .filter(|category| category.available)
+            .map(|category| category.setting_key)
+            .collect(),
         _ => Vec::new(),
     }
 }

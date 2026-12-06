@@ -5,6 +5,10 @@
 //! CDXC:SessionChat 2026-11-13 DECISION:
 //! User: "Add the ability to reply or add to chat any part of the text by just selecting it in the chat transcript. We need to show buttons just like the ones we show when we hover over a command." A drag, double or triple click that leaves text selected in the main transcript (replies, the user's own messages, tool output, code) shows the bar by the point the press was released. Its buttons are the core's selection rows (`transcript_menu_rows` in packages/gx-chat-core/src/composer/transcript_menu.rs), so they run exactly what the menu's rows run and are left out when the menu disables them. It goes when the selection is cleared (any press outside it), the transcript scrolls, or on Escape; it never takes Cmd+C or the drag itself.
 //!
+//! Save as Boost shows only for words selected inside one of the user's own prompts, never the
+//! agent's (CDXC:Boosts 2026-12-03 in the core's `transcript_menu.rs`): `own_prompt_row` notes a
+//! press and release on a prompt, and the release is read once the event has gone out.
+//!
 //! CDXC:SessionChat 2026-11-13 WHY:
 //! CDXC:Boosts 2026-11-20 DECISION:
 //! User: "selecting text in the chat box doesn't show 'Save as Boost' until right-click ... Make
@@ -39,6 +43,19 @@ pub(in crate::app::native_chat) struct SelectionBarState {
     /// The left press now held began on the bar: the selection it cleared keeps the bar up until
     /// the release, which may be the bar's own click.
     press_on_bar: bool,
+    /// Where the last left press and release in the window were, to match them with the prompt
+    /// they landed on (`prompt_press`, `prompt_release`).
+    press_at: Option<Point<Pixels>>,
+    release_at: Option<Point<Pixels>>,
+    /// The user's own prompt the last left press and release landed on, with where they were:
+    /// the prompt's listeners and the window's run in no set order, so the place ties them to the
+    /// same press.
+    prompt_press: Option<(String, Point<Pixels>)>,
+    prompt_release: Option<(String, Point<Pixels>)>,
+    /// The selected words, trimmed, when the press and release that made them were both in the same
+    /// prompt of the user's own: only those offer Save as Boost (CDXC:Boosts 2026-12-03 in the
+    /// core's `transcript_menu.rs`).
+    own_prompt_selection: Option<String>,
 }
 
 struct OpenBar {
@@ -65,6 +82,7 @@ impl NativeChatView {
                         return;
                     }
                     let _ = down.update(cx, |chat, _| {
+                        chat.selection_bar.press_at = Some(event.position);
                         chat.selection_bar.press_in_transcript =
                             chat.in_main_transcript(event.position);
                         chat.selection_bar.press_in_composer =
@@ -79,7 +97,13 @@ impl NativeChatView {
                         return;
                     }
                     let _ = up.update(cx, |chat, cx| {
-                        chat.selection_bar_release(event.position, window, cx)
+                        chat.selection_bar.release_at = Some(event.position);
+                        // After the whole release has gone out: a prompt's own listener
+                        // (`own_prompt_row`) may run after this one.
+                        let at = event.position;
+                        cx.defer_in(window, move |chat, window, cx| {
+                            chat.selection_bar_release(at, window, cx)
+                        });
                     });
                 });
                 let scroll = chat.clone();
@@ -139,6 +163,16 @@ impl NativeChatView {
         }
         let selected = gpui_component::TextSelection::selected_text(window, cx);
         let selection = selected.trim().to_owned();
+        let bar = &mut self.selection_bar;
+        let in_prompt = match (&bar.prompt_press, &bar.prompt_release) {
+            (Some((pressed, press_at)), Some((released, release_at))) => {
+                pressed == released
+                    && Some(*press_at) == bar.press_at
+                    && Some(*release_at) == bar.release_at
+            }
+            _ => false,
+        };
+        bar.own_prompt_selection = (in_prompt && !selection.is_empty()).then(|| selection.clone());
         if selection.is_empty() {
             return;
         }
@@ -164,6 +198,7 @@ impl NativeChatView {
             &selection,
             question_active,
             self.snapshot["quotePills"] == true,
+            self.selection_is_agent_text(&selection),
         );
         let rows: Vec<Value> = serde_json::to_value(rows)
             .ok()
@@ -181,6 +216,38 @@ impl NativeChatView {
             composer: false,
         });
         cx.notify();
+    }
+
+    /// Whether `selection` is anything but words selected inside one prompt of the user's own: an
+    /// agent's reply, tool output, code, a card, or a selection that spans several rows.
+    pub(super) fn selection_is_agent_text(&self, selection: &str) -> bool {
+        self.selection_bar.own_prompt_selection.as_deref() != Some(selection)
+    }
+
+    /// A prompt of the user's own (`id`), with listeners that note a left press or release on it,
+    /// so a selection made inside it keeps Save as Boost.
+    pub(super) fn own_prompt_row(
+        &self,
+        id: String,
+        row: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let release_id = id.clone();
+        div()
+            .w_full()
+            .min_w_0()
+            .capture_any_mouse_down(cx.listener(move |chat, event: &MouseDownEvent, _, _| {
+                if event.button == MouseButton::Left {
+                    chat.selection_bar.prompt_press = Some((id.clone(), event.position));
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(move |chat, event: &MouseUpEvent, _, _| {
+                if event.button == MouseButton::Left {
+                    chat.selection_bar.prompt_release = Some((release_id.clone(), event.position));
+                }
+            }))
+            .child(row)
+            .into_any_element()
     }
 
     pub(super) fn close_selection_bar(&mut self, cx: &mut Context<Self>) {

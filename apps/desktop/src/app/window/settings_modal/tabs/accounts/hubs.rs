@@ -264,7 +264,7 @@ impl AccountsTab {
                         .line_height(px(18.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child("CLIProxyAPI"),
+                        .child(ghostex_i18n::tr("CLIProxyAPI")),
                 )
                 .into_any_element(),
         ];
@@ -496,7 +496,7 @@ impl AccountsTab {
                             .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("Add a CLIProxyAPI hub"),
+                            .child(ghostex_i18n::tr("Add a CLIProxyAPI hub")),
                     )
                     .child(guide_btn),
             )
@@ -786,7 +786,7 @@ impl AccountsTab {
                             .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("Accounts on this hub"),
+                            .child(ghostex_i18n::tr("Accounts on this hub")),
                     )
                     .child(muted(p, summary)),
             );
@@ -848,7 +848,7 @@ impl AccountsTab {
                             .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("Choose a provider to sign in to this hub"),
+                            .child(ghostex_i18n::tr("Choose a provider to sign in to this hub")),
                     )
                     .child(
                         h_flex()
@@ -1713,7 +1713,7 @@ impl AccountsTab {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.foreground))
-                    .child("Remove this hub?"),
+                    .child(ghostex_i18n::tr("Remove this hub?")),
             )
             .child(muted(p, "Sessions already on it keep their folder and conversations, but can't reach the hub once its key is gone. The hub and its accounts are not touched."))
             .child(h_flex().gap(px(8.0)).child(confirm).child(cancel))
@@ -1937,7 +1937,7 @@ impl AccountsTab {
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child("Remove this account from the hub?"),
+                                .child(ghostex_i18n::tr("Remove this account from the hub?")),
                         )
                         .child(muted(p, "Deletes the saved credential file from CLIProxyAPI. You can sign it in again later from the hub pane."))
                         .child(

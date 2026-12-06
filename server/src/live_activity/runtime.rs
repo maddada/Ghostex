@@ -441,7 +441,11 @@ fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>), Stri
 
 /// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone keeps
 /// them) and the launchers that name its custom agents, from its projects and sessions.
-fn rows_of(projects: &[Value], sessions: &[Value], now: i64) -> (Vec<Value>, Vec<Value>) {
+pub(crate) fn rows_of(
+    projects: &[Value],
+    sessions: &[Value],
+    now: i64,
+) -> (Vec<Value>, Vec<Value>) {
     let launchers = crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
         .as_array()
         .cloned()

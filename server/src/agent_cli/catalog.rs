@@ -63,6 +63,9 @@ pub(crate) struct NpmCompanion {
 pub(crate) struct Native {
     install: String,
     update: Option<String>,
+    /// CDXC:AgentProviders 2026-12-05 WHY:
+    /// User: "pls fix this on my macbook, can't update this" (Updates showed Grok Build failing with `unknown channel "unified"`). `grok update --channel unified` is a channel switch Grok allows only after it confirms the signed-in account is on its unified rollout, so a signed-out Grok already on the unified build failed every update, while plain `grok update` follows the channel the install is on. An installed version whose text has `versionMarker` is already on the channel `update` switches to, and updates with `onChannel.update` instead.
+    on_channel: Option<OnChannel>,
     windows_install: Option<String>,
     /// CDXC:AgentProviders 2026-10-25 WHY:
     /// The Windows update when the CLI's own updater breaks there: OpenCode 2.0.16's `opencode upgrade` hands bash a Windows path with its backslashes stripped (`/bin/bash: C:Usersmadda.cacheopencode…install: No such file`), so on Windows OpenCode updates by running its install script again, which installs the latest release over `~/.opencode/bin`.
@@ -89,6 +92,14 @@ pub(crate) struct Native {
     /// installer does nothing over an existing install.
     #[serde(default)]
     updates_itself: bool,
+}
+
+/// The update for an install already on the release channel the catalog's `update` switches to.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OnChannel {
+    version_marker: String,
+    update: String,
 }
 
 /// Folders the official installer puts the binary in, `~` and `%VAR%` expanded. An installer that does not
@@ -137,6 +148,28 @@ impl Definition {
             .as_ref()
             .and_then(Native::update_command)
             .or(self.self_update.as_deref())
+    }
+
+    /// Points the CLI's own updater at `onChannel.update` when the installed `version` text shows the
+    /// install is already on the channel `update` switches to (Grok's `[unified]`), tooltip included.
+    pub(crate) fn update_on_channel(&self, version: &str, methods: &mut [Method]) {
+        let Some(updater) = self.self_updater() else {
+            return;
+        };
+        let Some(on_channel) = self.native.as_ref().and_then(|native| {
+            native
+                .on_channel
+                .as_ref()
+                .filter(|on| version.contains(on.version_marker.as_str()))
+        }) else {
+            return;
+        };
+        for method in methods.iter_mut().filter(|method| {
+            matches!(method.id.as_str(), "native" | "self") && method.command == updater
+        }) {
+            method.command = on_channel.update.clone();
+            method.plan = method.plan.replace(updater, &on_channel.update);
+        }
     }
 
     /// The CLI updates itself while it runs and Ghostex has no update to run.
@@ -196,11 +229,11 @@ pub(crate) struct Method {
     /// Run in terminal's id (server/src/shown_commands/) for the command `unavailable_reason`
     /// names (`bun upgrade`); absent from an older gxserver, so clients show the button only with it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub run_in_terminal: Option<&'static str>,
+    pub run_in_terminal: Option<String>,
 }
 
 impl Method {
-    fn new(id: &str, label: &str, command: String, plan: String) -> Self {
+    pub(super) fn new(id: &str, label: &str, command: String, plan: String) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
@@ -347,7 +380,7 @@ pub(crate) fn methods(
                     .as_deref()
                     .and_then(|minimum| bun_too_old(&definition.binary, minimum, home));
                 if method.unavailable_reason.is_some() {
-                    method.run_in_terminal = Some(crate::shown_commands::BUN_UPGRADE);
+                    method.run_in_terminal = Some(crate::shown_commands::BUN_UPGRADE.to_string());
                 }
             }
             methods.push(method);
@@ -776,10 +809,53 @@ fn brew_package(path: &str) -> Option<String> {
     .then(|| name.to_string())
 }
 
+/// Omarchy's account dispatchers: one small script per agent CLI that picks the selected
+/// subscription account and runs the CLI PATH finds past this folder.
+const OMARCHY_DISPATCHERS: &str = "/.local/share/omarchy/agent-accounts/bin/";
+
+/// The CLI an Omarchy account dispatcher at `path` runs (`omarchy-agent-account-exec`: the same
+/// name, first on PATH without the dispatchers' folder), or `None` when `path` is no dispatcher.
+///
+/// CDXC:Updates 2026-12-03 FIX:
+/// User, of the top bar's Updates list showing Codex failed on a connected Omarchy (Arch Linux) computer. Codex there is `~/.local/share/omarchy/agent-accounts/bin/codex`, a dispatcher in front of `/usr/bin/codex` from the `openai-codex` pacman package. The dispatcher's `/.local/` folder read as Codex's own installer, so the update ran `codex update`, which answered "Could not detect the Codex installation method" and exited 1. The install method is now read from the CLI the dispatcher runs; launches keep the dispatcher, so the selected account still applies.
+pub(super) fn omarchy_dispatched_cli(path: &str) -> Option<PathBuf> {
+    let is_dispatchers = |folder: &Path| {
+        let folder = folder.to_string_lossy().replace('\\', "/");
+        format!("{}/", folder.trim_end_matches('/')).ends_with(OMARCHY_DISPATCHERS)
+    };
+    let file = Path::new(path);
+    if !is_dispatchers(file.parent()?) {
+        return None;
+    }
+    let name = file.file_name()?.to_str()?;
+    let past: Vec<PathBuf> = crate::platform::live_path::directories()
+        .into_iter()
+        .filter(|directory| !is_dispatchers(directory))
+        .collect();
+    // Past Ghostex's own session-bin `codex` wrapper too (process.rs `resolve_agent`).
+    crate::platform::live_path::find_in_matching(name, &past, |cli| {
+        !crate::zmx::is_codex_wrapper(cli)
+    })
+}
+
+/// Whether `normalized` (a resolved, lowercased path) is in the system's own program folders on
+/// Linux, where only the distribution's package manager (pacman, apt, dnf) installs: Ghostex
+/// updates it only through that manager (system_package/), and the CLI's own updater refuses it
+/// (`codex update` on Arch's `openai-codex`). A global npm install under `/usr` resolves into
+/// `node_modules` and is detected as npm before this.
+pub(super) fn linux_system_package(normalized: &str) -> bool {
+    cfg!(target_os = "linux")
+        && ["/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
+            .iter()
+            .any(|folder| normalized.starts_with(folder))
+}
+
 /// CDXC:AgentProviders 2026-09-14 WHY:
 /// A global npm install can leave a second CLI behind a Homebrew or native binary on PATH.
 /// Resolve symlinks before choosing an updater. An unknown installation never gets a package manager's updater (that installs a second copy); since 2026-10-17 it updates through the CLI's own updater when it has one (`copilot update`, `pi update self`, see `Definition::self_updater`), which knows how it was installed, and only a CLI without one needs an explicit method selection.
 pub(crate) fn detected_method(path: &str, definition: &Definition) -> Option<String> {
+    let dispatched = omarchy_dispatched_cli(path).map(|cli| cli.to_string_lossy().into_owned());
+    let path = dispatched.as_deref().unwrap_or(path);
     if super::mise::looks_managed(path) {
         // Unresolved shims must not offer a native self-updater that would modify mise's installation.
         return Some("manual".into());
@@ -816,6 +892,9 @@ pub(crate) fn detected_method(path: &str, definition: &Definition) -> Option<Str
         {
             return Some("npm".into());
         }
+    }
+    if linux_system_package(&normalized) {
+        return Some("manual".into());
     }
     if let Some(native) = &definition.native {
         if native.path_markers.iter().any(|marker| {

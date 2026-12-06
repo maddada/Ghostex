@@ -5,7 +5,9 @@
 //! agent), shows a confirmation first, on every way to close it; idle sessions close as today, and
 //! the dialog names what will close ("Close Main Coordinator and its 3 open threads?"). No "don't
 //! ask again": no other confirmation here has one. A Main Coordinator closed by a stray tab close
-//! on 2026-11-02 is what asked for it.
+//! on 2026-11-02 is what asked for it. Since 2026-12-06 a Close row in a right-click or ⋯ menu asks
+//! "Are you sure?" in its own row instead, busy or not, and this dialog then stays away
+//! (CDXC:ContextMenus 2026-12-06 in confirm_in_place.rs); every other way to close still asks it.
 //! SEE-ALSO: apps/desktop/src/app/gx_store/sidebar_close_confirm.rs (the desktop and web doors that
 //! ask), apps/mobile/app/src/screens/sessions-screen/close-confirm.ts (the phone's words), server/src/server/coordinator_close.rs
 //! (closing a coordinator closes its open threads).
@@ -30,9 +32,11 @@ pub struct CloseConfirmation {
 /// Why one session asks before it closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Busy {
-    /// A coordinator always asks: its open threads close with it.
+    /// A coordinator always asks: its open threads close with it. `done_threads` of them are
+    /// Done, which its restore leaves closed.
     Coordinator {
         open_threads: usize,
+        done_threads: usize,
     },
     Working,
     Waiting,
@@ -42,13 +46,24 @@ enum Busy {
 /// A coordinator's threads that are open in the sidebar: the ones closing it closes.
 const OPEN_THREAD_STATES: [&str; 4] = ["waiting", "working", "finished", "sleeping"];
 
-fn open_thread_count(core: &Core, coordinator: &SessionKey) -> usize {
-    super::bulk::coordinator_thread_keys(core, coordinator, |row| {
+/// How many of a coordinator's threads are open in the sidebar, and how many of those are Done.
+/// Closing it closes Done ones too (CDXC:Coordinators 2026-12-05 DECISION in
+/// server/src/server/coordinator_close.rs); its restore brings back only the others.
+fn open_thread_counts(core: &Core, coordinator: &SessionKey) -> (usize, usize) {
+    let is_done =
+        |row: &PresentationSession| row.coordinator_thread_state.as_deref() == Some("done");
+    let open = super::bulk::coordinator_thread_keys(core, coordinator, |row| {
         row.coordinator_thread_state
             .as_deref()
             .is_some_and(|state| OPEN_THREAD_STATES.contains(&state))
+            || (is_done(row) && row.lifecycle_state != LifecycleState::Stopped)
     })
-    .len()
+    .len();
+    let done = super::bulk::coordinator_thread_keys(core, coordinator, |row| {
+        is_done(row) && row.lifecycle_state != LifecycleState::Stopped
+    })
+    .len();
+    (open, done)
 }
 
 fn busy(core: &Core, session: &SessionKey, row: &PresentationSession) -> Option<Busy> {
@@ -56,8 +71,10 @@ fn busy(core: &Core, session: &SessionKey, row: &PresentationSession) -> Option<
         return None;
     }
     if row.coordinator_role.as_deref() == Some("coordinator") {
+        let (open_threads, done_threads) = open_thread_counts(core, session);
         return Some(Busy::Coordinator {
-            open_threads: open_thread_count(core, session),
+            open_threads,
+            done_threads,
         });
     }
     if row.lifecycle_state != LifecycleState::Running
@@ -104,9 +121,18 @@ fn threads(count: usize) -> String {
 /// One line saying what closing this session stops.
 fn reason(name: &str, busy: Busy) -> String {
     match busy {
-        Busy::Coordinator { open_threads: 0 } => format!("{name} is a coordinator."),
-        Busy::Coordinator { open_threads } => format!(
+        Busy::Coordinator {
+            open_threads: 0, ..
+        } => format!("{name} is a coordinator."),
+        Busy::Coordinator {
+            open_threads,
+            done_threads: 0,
+        } => format!(
             "{name} and its {} close together. Restoring {name} from Previous Sessions brings them back.",
+            threads(open_threads)
+        ),
+        Busy::Coordinator { open_threads, .. } => format!(
+            "{name} and its {} close together. Restoring {name} from Previous Sessions brings back the ones that aren't Done.",
             threads(open_threads)
         ),
         Busy::Working => format!("{name} is in the middle of a turn, which stops."),
@@ -129,13 +155,13 @@ pub fn close_confirmation(core: &Core, sessions: &[SessionKey]) -> Option<CloseC
     const KEEP: &str = "Conversations stay in Previous Sessions, where you can restore them.";
     if sessions.len() == 1 {
         let title = match first_busy {
-            Busy::Coordinator { open_threads } if open_threads > 0 => {
+            Busy::Coordinator { open_threads, .. } if open_threads > 0 => {
                 format!("Close {first_name} and its {}?", threads(open_threads))
             }
             _ => format!("Close {first_name}?"),
         };
         let message = match first_busy {
-            Busy::Coordinator { open_threads } if open_threads > 0 => {
+            Busy::Coordinator { open_threads, .. } if open_threads > 0 => {
                 reason(&first_name, first_busy)
             }
             _ => format!(
@@ -313,8 +339,12 @@ mod tests {
         let asked = close_confirmation(&core(), &[key("Main Coordinator")]).expect("asks");
         assert_eq!(
             asked.title,
-            "Close Main Coordinator and its 3 open threads?"
+            "Close Main Coordinator and its 4 open threads?"
         );
+        // The open Done thread closes too, and its restore leaves it closed.
+        assert!(asked
+            .message
+            .ends_with("brings back the ones that aren't Done."));
         assert_eq!(asked.confirm_label, "Close");
     }
 

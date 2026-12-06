@@ -653,6 +653,24 @@ impl GhostexGpuiApp {
             ghostex_gx_protocol::approval::SensitiveAction::ComputerGrant
                 | ghostex_gx_protocol::approval::SensitiveAction::ComputerRegister
         );
+        // Where a server link's first card may have come from, for its link back with the same
+        // click (CDXC:ServerLinks 2026-12-05 in owner_security/server_link_back.rs): this computer
+        // and every other connected one.
+        let link_back_candidates: Vec<Transport> = if !deny
+            && ghostex_gx_protocol::plain_ask::server_link_asking_server_id(&request).is_some()
+        {
+            std::iter::once(Transport::Local)
+                .filter(|_| machine_id.is_some())
+                .chain(
+                    self.remote_gxserver_connections
+                        .iter()
+                        .filter(|(id, _)| Some(id.as_str()) != machine_id)
+                        .map(|(_, connection)| Transport::Remote(connection.request_target())),
+                )
+                .collect()
+        } else {
+            Vec::new()
+        };
         let decided = cx.background_executor().spawn(async move {
             // The unlock card ("Let this Mac in on …?"): a click after a lost answer finds its
             // request approved, and the key already in there; it still finishes (third review,
@@ -670,7 +688,14 @@ impl GhostexGpuiApp {
             if deny {
                 super::deny_request(&transport, &request.id)
             } else {
-                super::approve_request(&transport, &request)
+                super::approve_request(&transport, &request).map(|()| {
+                    // One approval links both ways where this app owns the asking computer too.
+                    super::server_link_back::approve_link_back_too_in_background(
+                        transport.clone(),
+                        request.clone(),
+                        link_back_candidates,
+                    );
+                })
             }
             .map(|()| !UNLOCKED)
             .map_err(Decided::Failed)

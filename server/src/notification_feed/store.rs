@@ -87,7 +87,7 @@ pub(crate) fn insert_notification_feed_row(
     // A newer row of any other kind (finished, needs input, failed) therefore sits next to an unread
     // Not sent row: a session can hold two unread rows, Not sent and the newer one.
     db.execute(
-        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4",
+        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'",
         params![
             row.session_id,
             NOTIFICATION_FEED_KIND_SEND_FAILED,
@@ -141,7 +141,7 @@ pub(crate) fn insert_notification_feed_row_beside(
     row: NewNotificationFeedRow,
 ) -> DomainResult<Value> {
     db.execute(
-        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND kind = ?2 AND title = ?3 AND COALESCE(attentionEventId, '') <> ?4",
+        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND kind = ?2 AND title = ?3 AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'",
         params![
             row.session_id,
             row.kind,
@@ -154,7 +154,7 @@ pub(crate) fn insert_notification_feed_row_beside(
 }
 
 /// Inserts the row as it is, removing no other row, then prunes past the retention limit.
-fn insert_row_superseding_nothing(
+pub(crate) fn insert_row_superseding_nothing(
     db: &Connection,
     row: NewNotificationFeedRow,
 ) -> DomainResult<Value> {
@@ -227,7 +227,7 @@ fn prune_notification_feed(db: &Connection) -> DomainResult<()> {
 /// Rows whose session was deleted have nothing to open; drop them before listing.
 fn drop_orphaned_notification_feed_rows(db: &Connection) -> DomainResult<()> {
     db.execute(
-        "DELETE FROM notification_feed WHERE sessionId NOT IN (SELECT sessionId FROM sessions) AND substr(sessionId, 1, length(?1)) <> ?1 AND substr(sessionId, 1, length(?2)) <> ?2",
+        "DELETE FROM notification_feed WHERE sessionId NOT IN (SELECT sessionId FROM sessions) AND substr(sessionId, 1, length(?1)) <> ?1 AND substr(sessionId, 1, length(?2)) <> ?2 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'",
         params![ACCOUNT_NOTIFICATION_SESSION_PREFIX, SECURITY_NOTIFICATION_SESSION_PREFIX],
     )
     .map_err(sql_error)?;
@@ -256,7 +256,7 @@ pub(crate) fn mark_session_send_failure_read(
     session_id: &str,
 ) -> DomainResult<usize> {
     db.execute(
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND kind = ?3 AND COALESCE(attentionEventId, '') <> ?4",
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND kind = ?3 AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'",
         params![
             now_iso(),
             session_id,

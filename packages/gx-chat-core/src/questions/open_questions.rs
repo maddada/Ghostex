@@ -298,7 +298,14 @@ pub fn waiting(state: &ChatState) -> Vec<&Asker> {
         .filter(|asker| !crate::extras::work_cards::covered_by_cards(&asker.tags, &cards))
         .filter(|asker| match asker.kind {
             AskerKind::Form => !settled_forms.contains_key(asker.id.as_str()),
-            AskerKind::Page => !settled_pages.contains_key(asker.id.as_str()),
+            AskerKind::Page => {
+                !settled_pages.contains_key(asker.id.as_str())
+                    && !state
+                        .extras
+                        .panels
+                        .answered_page_ids
+                        .contains(&asker.id.to_ascii_lowercase())
+            }
         })
         .filter(|asker| !removed.contains(&asker.id))
         .filter(|asker| {
@@ -411,6 +418,8 @@ fn status_of(
         Some("canceled")
     } else if asker.obsolete || withdrawn_by_index {
         Some("withdrawn")
+    } else if asker.seen_only {
+        Some(SEEN_STATUS)
     } else {
         Some("answered")
     }
@@ -465,11 +474,16 @@ fn indexed_status(
     later: &std::collections::BTreeSet<String>,
     removed: &std::collections::BTreeSet<String>,
     cards: &std::collections::BTreeSet<String>,
+    answered_pages: &std::collections::BTreeSet<String>,
 ) -> String {
     // A page that only waited to be seen (`asker_from_entry`): cleared or seen, it reads Seen.
     let seen_only = entry.kind == "page" && (entry.awaits_seen || entry.tags.is_empty());
+    let server_answered =
+        entry.kind == "page" && answered_pages.contains(&entry.id.to_ascii_lowercase());
     match entry.status.as_str() {
         "waiting" | "answered" if seen_only && removed.contains(&entry.id) => SEEN_STATUS,
+        "waiting" if server_answered && seen_only => SEEN_STATUS,
+        "waiting" if server_answered => "answered",
         "answered" if seen_only => SEEN_STATUS,
         "withdrawn" if seen_only => "withdrawn",
         "waiting" if removed.contains(&entry.id) => "canceled",
@@ -536,6 +550,7 @@ pub(crate) fn all_waiting(state: &ChatState) -> Vec<Asker> {
     let later = crate::questions::later::later_ids(state);
     let removed = crate::questions::later::removed_ids(state);
     let cards = crate::extras::work_cards::card_tags(state);
+    let answered_pages = &state.extras.panels.answered_page_ids;
     let on_the_way: Vec<String> = answers_on_the_way(state)
         .into_iter()
         .map(|answers| answers.page_id)
@@ -547,7 +562,7 @@ pub(crate) fn all_waiting(state: &ChatState) -> Vec<Asker> {
         .filter(|entry| matches!(entry.kind.as_str(), "form" | "page"))
         .filter(|entry| {
             matches!(
-                indexed_status(entry, &later, &removed, &cards).as_str(),
+                indexed_status(entry, &later, &removed, &cards, answered_pages).as_str(),
                 "waiting" | "later"
             )
         })
@@ -568,6 +583,7 @@ fn indexed_waiting_at<'a>(
     let later = crate::questions::later::later_ids_at(state, now_ms);
     let removed = crate::questions::later::removed_ids(state);
     let cards = crate::extras::work_cards::card_tags(state);
+    let answered_pages = &state.extras.panels.answered_page_ids;
     let on_the_way: Vec<String> = answers_on_the_way(state)
         .into_iter()
         .map(|answers| answers.page_id)
@@ -575,7 +591,9 @@ fn indexed_waiting_at<'a>(
     index_only(state, entries)
         .into_iter()
         .filter(|entry| entry.thread.is_none())
-        .filter(|entry| indexed_status(entry, &later, &removed, &cards) == "waiting")
+        .filter(|entry| {
+            indexed_status(entry, &later, &removed, &cards, answered_pages) == "waiting"
+        })
         .filter(|entry| !on_the_way.contains(&entry.id))
         .collect()
 }
@@ -696,8 +714,9 @@ fn list_rows(state: &ChatState, context: &ChatContext, labels: bool) -> Vec<Ques
     let mut thread_pages: Vec<QuestionListRow> = Vec::new();
     let entries = indexed_entries(state);
     let cards = crate::extras::work_cards::card_tags(state);
+    let answered_pages = &state.extras.panels.answered_page_ids;
     for entry in index_only(state, &entries) {
-        let mut status = indexed_status(entry, &later, &removed, &cards);
+        let mut status = indexed_status(entry, &later, &removed, &cards, answered_pages);
         // Answers sent from the modal wait in the queue: the form reads answered at once.
         if status == "waiting" && on_the_way.contains(&entry.id) {
             status = "answered".to_string();
@@ -895,6 +914,8 @@ pub struct ListInputs {
     /// The tags work items ask, which take a question off the list (`waiting`); read from the
     /// coordinator threads, so a work item that starts or stops asking a tag lists the rows again.
     card_tags: crate::questions::forms::CardTags,
+    /// Pages reported `answered: true` by `readVisualPageSource` (`PanelsState::answered_page_ids`).
+    answered_page_ids: std::collections::BTreeSet<String>,
 }
 
 fn expired_snoozes_at(state: &ChatState, now_ms: i64) -> usize {
@@ -922,6 +943,7 @@ impl ListInputs {
             expired_snoozes: expired_snoozes_at(state, now_ms),
             removed_question_ids: state.session.removed_question_ids.clone(),
             card_tags: crate::questions::forms::CardTags::of(state),
+            answered_page_ids: state.extras.panels.answered_page_ids.clone(),
         }
     }
 
@@ -941,8 +963,10 @@ impl ListInputs {
             expired_snoozes,
             removed_question_ids,
             card_tags,
+            answered_page_ids,
         } = self;
         card_tags.matches(state)
+            && *answered_page_ids == state.extras.panels.answered_page_ids
             && askers.same_as(&state.transcript_view.askers)
             && questions.matches(&state.questions)
             && content.same_as(&state.questions.content.items)

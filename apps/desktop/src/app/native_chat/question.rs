@@ -8,7 +8,7 @@ use super::{
     transcript::text,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
-use crate::app::window::native_modal_kit::app_vertical_scrollbar;
+use crate::app::window::native_modal_kit::app_vertical_scrollbar_for;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -27,6 +27,7 @@ impl NativeChatView {
         if self.snapshot["questionCard"]["visible"] != true {
             self.collapsed.retain(|key| !key.starts_with("question:"));
             self.answer_input = None;
+            self.answer_placeholder = "";
             self.answer_subscription = None;
             return None;
         }
@@ -101,9 +102,9 @@ impl NativeChatView {
                     multiple,
                     key: (option_index < 9).then(|| (option_index + 1).to_string()),
                     recommended: false,
-                    other: false,
                     enabled: !busy,
                     answered: false,
+                    stepped: false,
                     action: json!({"type":"questionOption","index":option_index}),
                 },
                 p,
@@ -198,7 +199,10 @@ impl NativeChatView {
                         }
                         block
                     })
-                    .child(app_vertical_scrollbar(&question_scroll).id("question-text-scrollbar")),
+                    .child(
+                        app_vertical_scrollbar_for(&question_scroll, self.scrollbar_light())
+                            .id("question-text-scrollbar"),
+                    ),
             )
             .when(multiple, |body| {
                 body.child(
@@ -219,13 +223,22 @@ impl NativeChatView {
                     .min_w_0()
                     .child(options)
                     .child(
-                        app_vertical_scrollbar(&options_scroll).id("question-options-scrollbar"),
+                        app_vertical_scrollbar_for(&options_scroll, self.scrollbar_light())
+                            .id("question-options-scrollbar"),
                     ),
             )
             .when(
                 self.snapshot["questionCard"]["reconnecting"] == true,
                 |body| body.child(reconnecting_note(p)),
             )
+            // Autopilot's line, at the bottom of the card (`autopilot_cards.rs`).
+            .children(self.autopilot_card_line(
+                "question",
+                &self.snapshot["questionCard"]["autopilot"],
+                Vec::new(),
+                p,
+                cx,
+            ))
             .into_any_element();
         let mut footer = Vec::new();
         if index > 0 {
@@ -243,6 +256,14 @@ impl NativeChatView {
             );
         }
         if question["allowCustom"] != false {
+            let has_pick = draft["indices"]
+                .as_array()
+                .is_some_and(|indices| !indices.is_empty());
+            let hint = if has_pick {
+                "Add a note (optional)"
+            } else {
+                "Or type your own answer"
+            };
             let key = format!("{}:{index}", prompt);
             if self
                 .answer_input
@@ -254,7 +275,7 @@ impl NativeChatView {
                         .submit_on_enter(true)
                         .auto_grow(1, 4)
                         .auto_text_direction(true)
-                        .placeholder("Or write your own answer…")
+                        .placeholder(hint)
                         .default_value(text(&draft, "other"))
                 });
                 self.answer_subscription = Some(cx.subscribe_in(&input,window,|this,input,event:&InputEvent,window,cx| match event {
@@ -264,6 +285,12 @@ impl NativeChatView {
                     _=>{},
                 }));
                 self.answer_input = Some((key, input));
+                self.answer_placeholder = hint;
+            } else if let Some((_, input)) = &self.answer_input
+                && self.answer_placeholder != hint
+            {
+                self.answer_placeholder = hint;
+                input.update(cx, |state, cx| state.set_placeholder(hint, window, cx));
             }
             footer.push(
                 div()

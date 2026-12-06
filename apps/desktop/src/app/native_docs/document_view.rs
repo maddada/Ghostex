@@ -342,7 +342,11 @@ impl GhostexGpuiApp {
                                     p,
                                 )
                                 .tooltip(|window, cx| {
-                                    titlebar_tooltip("Open in browser", window, cx)
+                                    titlebar_tooltip(
+                                        ghostex_i18n::tr("Open in browser"),
+                                        window,
+                                        cx,
+                                    )
                                 })
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -374,7 +378,9 @@ impl GhostexGpuiApp {
                                     .absolute()
                                     .size_full(),
                                 )
-                                .tooltip(|window, cx| titlebar_tooltip("Open with", window, cx))
+                                .tooltip(|window, cx| {
+                                    titlebar_tooltip(ghostex_i18n::tr("Open with"), window, cx)
+                                })
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| {
                                         this.show_native_docs_open_with_menu(
@@ -435,11 +441,43 @@ impl GhostexGpuiApp {
                                 p,
                             )
                             .tooltip(|window, cx| {
-                                titlebar_tooltip("Open in system app", window, cx)
+                                titlebar_tooltip(ghostex_i18n::tr("Open in system app"), window, cx)
                             })
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.native_docs_open_with_system_app(&open_path, cx);
+                                },
+                            )),
+                        )
+                    })
+                    // The page's Dark and Light, which the page no longer draws itself here
+                    // (CDXC:SessionChat 2026-12-06 DECISION in server/src/visual_pages/kit.rs).
+                    .when(published_page || page_file, |this| {
+                        this.child(
+                            header_tile(
+                                "native-docs-page-more",
+                                header_icon("titlebar/dots.svg", false, p),
+                                false,
+                                false,
+                                p,
+                            )
+                            .child(
+                                gpui::canvas(
+                                    |bounds, _, _| {
+                                        super::page_theme_menu::PAGE_MORE_MENU_ANCHOR
+                                            .with(|cell| cell.set(bounds))
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                            .tooltip(|window, cx| {
+                                titlebar_tooltip(ghostex_i18n::tr("More"), window, cx)
+                            })
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.native_docs_show_page_theme_menu(window, cx);
                                 },
                             )),
                         )
@@ -455,7 +493,9 @@ impl GhostexGpuiApp {
                                 false,
                                 p,
                             )
-                            .tooltip(|window, cx| titlebar_tooltip("Open in browser", window, cx))
+                            .tooltip(|window, cx| {
+                                titlebar_tooltip(ghostex_i18n::tr("Open in browser"), window, cx)
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.native_docs_open_page_in_browser(cx);
                             })),
@@ -468,7 +508,9 @@ impl GhostexGpuiApp {
                                 false,
                                 p,
                             )
-                            .tooltip(|window, cx| titlebar_tooltip("Close page", window, cx))
+                            .tooltip(|window, cx| {
+                                titlebar_tooltip(ghostex_i18n::tr("Close page"), window, cx)
+                            })
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.native_docs_close(&close_path, cx);
@@ -486,7 +528,7 @@ impl GhostexGpuiApp {
                                 p,
                             )
                             .tooltip(|window, cx| {
-                                titlebar_tooltip("Close reply review", window, cx)
+                                titlebar_tooltip(ghostex_i18n::tr("Close reply review"), window, cx)
                             })
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.native_docs_drop_reviews(cx)),
@@ -659,16 +701,11 @@ impl GhostexGpuiApp {
             | DocsFileKind::BrowserImage
             | DocsFileKind::Font
             | DocsFileKind::Page => {
-                // The web runtime prompt (app/render/web_runtime_prompt.rs) with this file's Open
-                // in system app beside Install (a published page has no file to open).
+                // The web runtime card (app/render/web_runtime_prompt.rs) with this file's Open in
+                // system app (a published page has no file to open).
                 let published_page = document.kind == DocsFileKind::Page;
-                if let Some(prompt) = crate::app::helpers::web_runtime::web_runtime_install_prompt(
-                    if published_page {
-                        "This page"
-                    } else {
-                        "This file"
-                    },
-                ) {
+                if let Some(prompt) = crate::app::helpers::web_runtime::web_runtime_install_prompt()
+                {
                     let path = (!published_page).then(|| document.path.to_string());
                     return self.render_web_runtime_prompt_card(
                         "native-docs-web-runtime-prompt",

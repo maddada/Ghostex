@@ -1,4 +1,5 @@
-//! One drawn group: its rows in display order, its sections, its counts, and its header tooltip.
+//! One drawn group: its rows in display order, its sections, its counts, and its header tooltip
+//! (project_tooltip.rs).
 //!
 //! Ported from the deleted sidebar page's `project-sections.ts` and `createSidebarGroups` (the focus
 //! and browser-row overrides) in the deleted `gxserver-runtime/sidebar-groups.ts`.
@@ -63,8 +64,8 @@ pub(crate) struct ProjectContextInput {
     /// Ask Ghostex AI's project (`PresentationProject::is_help_home`): its chats are listed in
     /// Main Hub (`chief.rs` `lift_into_home`) and its own group is never drawn empty.
     pub(crate) is_help_home: bool,
-    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, with
-    /// its New Chat row, and its menu offers only New Chat and Hide (Q5282 A).
+    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, and
+    /// its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
@@ -160,6 +161,7 @@ pub(crate) fn build_group(
     settings: &SidebarSettings,
     thread_tallies: &HashMap<SessionKey, ThreadTally>,
     coordinator_titles: &HashMap<SessionKey, String>,
+    home_folder: Option<&str>,
     now_ms: u64,
 ) -> GroupBuild {
     let rows: Vec<Arc<SessionRow>> = plan.rows.iter().map(|row| row.row.clone()).collect();
@@ -243,10 +245,14 @@ pub(crate) fn build_group(
         group_id: plan.group_id.clone(),
         storage_id: plan.storage_id.clone(),
         title: plan.title.clone(),
-        title_tooltip: plan
-            .project
-            .as_ref()
-            .map(|project| project_title_tooltip(plan, project, sessions.len())),
+        title_tooltip: plan.project.as_ref().map(|project| {
+            super::project_tooltip::project_title_tooltip(
+                plan,
+                project,
+                sessions.len(),
+                home_folder,
+            )
+        }),
         is_active,
         project_context: plan.project.as_deref().map(project_context_view),
         summary,
@@ -355,10 +361,12 @@ pub(crate) fn lay_out_group_rows(
     let ordered = order_rows_for_display(
         &rows,
         settings.sort_mode,
+        settings.project_session_order,
         settings.pinned_session_order,
         settings.enable_session_parking,
         settings.group_working_sessions,
         &held,
+        crate::keys::parse_workspace_subgroup_id(storage_id).is_none(),
         now_ms,
     );
     let sessions: Vec<SessionView> = ordered
@@ -390,12 +398,17 @@ pub(crate) fn lay_out_group_rows(
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);
-    let section_collapse = ui
+    let mut section_collapse = ui
         .collapse
         .section_collapse
         .get(storage_id)
         .copied()
         .unwrap_or_default();
+    // Autopilot's rows reach the home group only in Autopilot's own list, which draws no heading
+    // to unfold them by (CDXC:Autopilot 2026-12-05 in chief.rs `split_autopilot_rows`).
+    if is_home {
+        section_collapse.autopilot = false;
+    }
     let layout =
         project_session_sections(&sessions, &section_by_session, is_active, section_collapse);
     GroupLayout {
@@ -411,16 +424,17 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     let mut summary = GroupSummary::default();
     for session in sessions {
         let row = &session.row;
-        if row.activity == "working" {
+        // A worker adds only its red dot (CDXC:Coordinators 2026-12-04 in view.rs `is_worker`).
+        if row.counted_working() {
             summary.working_count += 1;
         }
-        match row.needs_you() {
+        match row.counted_needs_you() {
             Some(NeedsYou::Approval) => summary.approval_count += 1,
             Some(NeedsYou::Question) => summary.question_count += 1,
             Some(NeedsYou::Attention) => summary.attention_count += 1,
             None => {}
         }
-        if row.shows_background_work() {
+        if row.counted_background_work() {
             summary.background_work_count += 1;
         }
         let is_terminal_or_browser = row.is_browser
@@ -434,76 +448,6 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
         }
     }
     summary
-}
-
-/// The project header tooltip: title, kind, path, git numbers, and the session and worktree
-/// counts. A bot's has no git or worktree line, because a bot is not a repo, and names its
-/// gateway state, which its row's dot shows.
-fn project_title_tooltip(
-    plan: &GroupPlan,
-    project: &ProjectContextInput,
-    session_count: usize,
-) -> String {
-    if project.bot_profile.is_some() {
-        let gateway = if project.bot_gateway_running {
-            "running"
-        } else {
-            "stopped"
-        };
-        return format!(
-            "{}\nHermes bot · gateway {gateway}\n{}\n{session_count} {}",
-            plan.title,
-            project.path,
-            count_label(session_count as i64, "session"),
-        );
-    }
-    let kind = if project.worktree.is_some() {
-        "Worktree project"
-    } else {
-        "Repository project"
-    };
-    format!(
-        "{}\n{kind}\n{}\n{}\n{session_count} {} · {} {}",
-        plan.title,
-        project.path,
-        format_project_tooltip_git_stats(&project.diff_stats),
-        count_label(session_count as i64, "session"),
-        project.worktree_count,
-        count_label(project.worktree_count as i64, "worktree"),
-    )
-}
-
-/// `formatProjectTooltipGitStats`.
-fn format_project_tooltip_git_stats(stats: &super::inputs::ProjectDiffStats) -> String {
-    if stats.is_loading {
-        return "Git: loading changes".to_string();
-    }
-    if !stats.is_repo {
-        return "Git: not a repository".to_string();
-    }
-    let files = stats.files.max(0);
-    let changed_lines = stats.additions.max(0) + stats.deletions.max(0);
-    format!(
-        "{files} {} changed  +{}  -{} {}",
-        count_label(files, "file"),
-        format_line_count(stats.additions),
-        format_line_count(stats.deletions),
-        count_label(changed_lines, "line"),
-    )
-}
-
-/// `formatProjectEditorLineCount`.
-fn format_line_count(lines: i64) -> String {
-    lines.clamp(0, 9999).to_string()
-}
-
-/// `formatCountLabel`.
-fn count_label(count: i64, singular: &str) -> String {
-    if count.abs() == 1 {
-        singular.to_string()
-    } else {
-        format!("{singular}s")
-    }
 }
 
 #[cfg(test)]

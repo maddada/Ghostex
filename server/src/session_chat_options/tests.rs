@@ -515,6 +515,8 @@ fn terminal_values_override_transcript_values_per_option() {
         pi_status: None,
         checkout_status: None,
         model_catalog: None,
+        prompt_suggestion: None,
+        claude_ultracode: None,
     };
     let terminal = claude("Ctx Used: 1% | Opus 4.8").unwrap();
     let merged = merge_session_chat_option_selections(None, Some(transcript), None, Some(terminal))
@@ -576,6 +578,8 @@ fn detected_options_serialize_to_the_shared_contract_shape() {
             pi_status: None,
             checkout_status: None,
             model_catalog: None,
+            prompt_suggestion: None,
+            claude_ultracode: None,
         },
         detected_at: "2026-08-01T12:00:00.000Z".to_string(),
     };

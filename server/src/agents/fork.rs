@@ -335,6 +335,11 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
                     .collect()
             })
             .unwrap_or_default(),
+        custom_agent: plan
+            .get("acpCustomAgent")
+            .and_then(Value::as_str)
+            .filter(|id| crate::acp::custom_command::is_valid_custom_agent_id(id))
+            .map(str::to_string),
     }
 }
 
@@ -553,6 +558,9 @@ pub(crate) fn build_agent_fork_plan(
             hermes_profile: None,
             kiro_agent: None,
             claude_add_dirs: super::resume_plan::session_claude_add_dirs(project, session, fam),
+            custom_agent: read_text_value(session, "agentId").and_then(|agent_id| {
+                super::launch_plan::native_custom_agent(project, &agent_id, fam)
+            }),
         }
     };
     let mut acp_fork_family: Option<String> = None;
@@ -761,6 +769,7 @@ pub(crate) fn build_agent_fork_plan(
                 json!(profile.claude_add_dirs),
             );
         }
+        insert_optional_string(&mut plan, "acpCustomAgent", profile.custom_agent);
     }
     if let Some(command) = primary_command {
         plan.insert(
@@ -810,7 +819,9 @@ pub(crate) fn create_agent_fork_session_params(
         .get("agentId")
         .and_then(Value::as_str)
         .or_else(|| source_session.get("agentId").and_then(Value::as_str))
-        .unwrap_or("codex");
+        // Unreached in practice: a fork plan always names its agent (`build_agent_fork_plan`
+        // builds a command only for a known agent), so this is only the default-agent fallback.
+        .unwrap_or(super::DEFAULT_PROMPT_AGENT_ID);
     let source_session_id = source_session
         .get("sessionId")
         .and_then(Value::as_str)

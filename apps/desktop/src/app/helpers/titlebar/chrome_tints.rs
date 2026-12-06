@@ -116,8 +116,11 @@ fn theme_contrast_points(object: &serde_json::Map<String, serde_json::Value>, ke
     ghostex_settings_catalog::theme_colours::theme_contrast_points(object, key)
 }
 
-pub(crate) fn theme_contrast_offset(object: &serde_json::Map<String, serde_json::Value>) -> f64 {
-    ghostex_settings_catalog::theme_colours::theme_contrast_offset(object)
+pub(crate) fn theme_contrast_offset(
+    object: &serde_json::Map<String, serde_json::Value>,
+    light: bool,
+) -> f64 {
+    ghostex_settings_catalog::theme_colours::theme_contrast_offset(object, light)
 }
 
 pub(crate) fn theme_full_colour_fade(
@@ -151,8 +154,11 @@ pub(crate) fn sidebar_titlebar_light_background_toward_full(
     )
 }
 
-fn work_area_contrast_delta(object: &serde_json::Map<String, serde_json::Value>) -> f64 {
-    ghostex_settings_catalog::theme_colours::work_area_contrast_delta(object)
+fn work_area_contrast_delta(
+    object: &serde_json::Map<String, serde_json::Value>,
+    light: bool,
+) -> f64 {
+    ghostex_settings_catalog::theme_colours::work_area_contrast_delta(object, light)
 }
 
 pub(crate) fn dark_chrome_controls(
@@ -297,7 +303,7 @@ mod full_colour_tests {
     /// What the sidebar and work area chrome resolved to before Full existed: depth only.
     fn depth_only(object: &Map<String, Value>) -> (u32, u32) {
         let (darkness, tint) = dark_chrome_controls(object);
-        let delta = work_area_contrast_delta(object);
+        let delta = work_area_contrast_delta(object, false);
         (
             sidebar_titlebar_background_for_darkness(darkness, tint),
             sidebar_titlebar_background_for_darkness(

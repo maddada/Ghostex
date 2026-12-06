@@ -250,6 +250,7 @@ pub(crate) fn open_workspace_window(
         }
         if activate {
             note_workspace_window_activated(window, false, cx);
+            crate::app::gx_store::client_presence::note_user_interaction(cx);
         } else {
             cx.defer(refresh_ghostex_gpui_main_menus);
         }
@@ -315,9 +316,9 @@ pub(crate) fn open_workspace_window(
                 app.offer_interface_scale_reset_for_display_scale(cx);
             }
             cx.on_app_quit(move |this, cx| {
-                this.flush_gpui_quit_persistence(cx);
+                let wait = this.flush_gpui_quit_persistence(cx);
                 persist_workspace_window_slot_frame(slot);
-                async {}
+                wait
             })
             .detach();
         });
@@ -352,10 +353,20 @@ pub(crate) fn open_workspace_window(
             #[cfg(target_os = "linux")]
             crate::app::helpers::follow_window_minimize_place(window, cx);
             cx.observe_window_activation(window, |app, window, cx| {
+                if window.is_window_active() {
+                    crate::app::gx_store::client_presence::note_user_interaction(cx);
+                    // Scrollbars' System choice follows a system setting changed while away.
+                    crate::app::scrollbar_system::refresh_system_scrollbars(cx);
+                }
                 if !window.is_window_active() {
                     app.voice_agent_window_deactivated(cx);
                     app.dictate_hotkey_window_deactivated(window, cx);
                     app.close_gpui_titlebar_popup(None, window, cx);
+                    // A sidebar tooltip and the Main Hub card beside the sidebar go with the
+                    // window's focus, so neither is left up while the user is in another app
+                    // (CDXC:Chief 2026-12-06 in window/main_hub_card.rs).
+                    gpui_component::Root::hide_tooltip(window, cx);
+                    app.dismiss_main_hub_card(cx);
                     /*
                     CDXC:Sidebar 2026-08-02:
                     Pointer-moved events stop arriving once the window is
@@ -415,6 +426,7 @@ pub(crate) fn open_workspace_window(
             cx.observe_global_in::<crate::app::window::popup_dismissal::PagePointerPress>(
                 window,
                 |app, window, cx| {
+                    crate::app::gx_store::client_presence::note_user_interaction(cx);
                     let press =
                         *cx.global::<crate::app::window::popup_dismissal::PagePointerPress>();
                     let own_window = gpui::Window::window_handle(window).window_id();

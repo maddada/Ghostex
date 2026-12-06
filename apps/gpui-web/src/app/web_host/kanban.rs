@@ -63,9 +63,13 @@ pub(crate) fn skeleton_pulse() -> (Duration, f32) {
 enum WebMenuRow {
     Item {
         label: SharedString,
+        /// The dimmed second line (`GpuiContextMenu::subtitle`).
+        subtitle: Option<SharedString>,
         icon: Option<&'static str>,
         checked: bool,
         disabled: bool,
+        /// Asks "Are you sure?" in its own place first (`GpuiContextMenu::confirm_in_place`).
+        confirm: bool,
         action: Option<NativeKanbanAction>,
     },
     Separator,
@@ -77,6 +81,8 @@ struct WebMenuState {
     rows: Vec<WebMenuRow>,
     position: Point<Pixels>,
     trigger: Option<Bounds<Pixels>>,
+    /// The row that took the first press of its in-place confirmation, and when.
+    armed: Option<(usize, web_time::Instant)>,
 }
 
 thread_local! {
@@ -105,9 +111,11 @@ impl GpuiContextMenu {
     ) -> Self {
         self.rows.push(WebMenuRow::Item {
             label: label.into(),
+            subtitle: None,
             icon,
             checked,
             disabled,
+            confirm: false,
             action: action
                 .as_any()
                 .downcast_ref::<NativeKanbanAction>()
@@ -139,6 +147,35 @@ impl GpuiContextMenu {
         self.row(label, Some(icon), false, disabled, action)
     }
 
+    /// The board's Start work arrow menu: an icon and a tick on the project's default.
+    pub(crate) fn menu_with_icon_and_check(
+        self,
+        label: impl Into<SharedString>,
+        icon: &'static str,
+        checked: bool,
+        disabled: bool,
+        action: Box<dyn Action>,
+    ) -> Self {
+        self.row(label, Some(icon), checked, disabled, action)
+    }
+
+    /// The desktop's `confirm_in_place`: the row just added asks "Are you sure?" in its own place
+    /// before it runs (gx-core confirm_in_place.rs).
+    pub(crate) fn confirm_in_place(mut self) -> Self {
+        if let Some(WebMenuRow::Item { confirm, .. }) = self.rows.last_mut() {
+            *confirm = true;
+        }
+        self
+    }
+
+    /// The desktop's dimmed second line under the row just added, cut with an ellipsis.
+    pub(crate) fn subtitle(mut self, text: impl Into<SharedString>) -> Self {
+        if let Some(WebMenuRow::Item { subtitle, .. }) = self.rows.last_mut() {
+            *subtitle = Some(text.into()).filter(|text| !text.is_empty());
+        }
+        self
+    }
+
     pub(crate) fn separator(mut self) -> Self {
         if self
             .rows
@@ -159,6 +196,7 @@ impl GpuiContextMenu {
                 rows: Vec::new(),
                 position: point(trigger.left(), trigger.bottom() + px(4.0)),
                 trigger: Some(trigger),
+                armed: None,
             }),
             window,
         );
@@ -171,6 +209,7 @@ impl GpuiContextMenu {
                 rows: Vec::new(),
                 position,
                 trigger: None,
+                armed: None,
             }),
             window,
         );
@@ -180,9 +219,28 @@ impl GpuiContextMenu {
         while matches!(self.rows.last(), Some(WebMenuRow::Separator)) {
             self.rows.pop();
         }
+        // A button near the window's bottom (the ticket panel's Start work arrow) opens its menu
+        // above it, as the desktop's menus do, instead of under the edge.
+        let height = px(self
+            .rows
+            .iter()
+            .map(|row| match row {
+                WebMenuRow::Item { subtitle, .. } if subtitle.is_some() => 42.0,
+                WebMenuRow::Item { .. } => 28.0,
+                WebMenuRow::Separator => 9.0,
+            })
+            .sum::<f32>()
+            + 14.0);
+        let window_height = window.viewport_size().height;
         let state = state
             .filter(|_| !self.rows.is_empty())
             .map(|state| WebMenuState {
+                position: match state.trigger {
+                    Some(trigger) if state.position.y + height > window_height => {
+                        point(trigger.left(), trigger.top() - px(4.0) - height)
+                    }
+                    _ => state.position,
+                },
                 rows: self.rows,
                 ..state
             });
@@ -193,6 +251,45 @@ impl GpuiContextMenu {
 
 fn close_menu() {
     OPEN_MENU.with(|open| open.borrow_mut().take());
+}
+
+/// A press on the open menu's row `index` that confirms in place: true when this press runs it
+/// (gx-core confirm_in_place.rs).
+fn press_confirm_row(index: usize, window: &mut Window, cx: &mut App) -> bool {
+    use ghostex_gx_core::confirm_in_place::{
+        CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
+    };
+    let press = OPEN_MENU.with(|open| {
+        let mut open = open.borrow_mut();
+        let menu = open.as_mut()?;
+        let since = menu
+            .armed
+            .filter(|(armed, _)| *armed == index)
+            .map(|(_, at)| at.elapsed());
+        let press = confirm_press(since);
+        match press {
+            ConfirmPress::Arm => menu.armed = Some((index, web_time::Instant::now())),
+            ConfirmPress::Ignore => {}
+            ConfirmPress::Run => menu.armed = None,
+        }
+        Some(press)
+    });
+    match press {
+        Some(ConfirmPress::Arm) => {
+            let handle = Window::window_handle(window);
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(CONFIRM_IN_PLACE_TIMEOUT)
+                    .await;
+                let _ = handle.update(cx, |_, window, _| window.refresh());
+            })
+            .detach();
+            window.refresh();
+            false
+        }
+        Some(ConfirmPress::Run) => true,
+        _ => false,
+    }
 }
 
 impl GhostexGpuiApp {
@@ -341,6 +438,7 @@ impl GhostexGpuiApp {
         let menu = OPEN_MENU.with(|open| open.borrow().clone())?;
         let hover = p.control_hover;
         let trigger = menu.trigger;
+        let armed = menu.armed;
         let rows = menu
             .rows
             .into_iter()
@@ -351,38 +449,75 @@ impl GhostexGpuiApp {
                 }
                 WebMenuRow::Item {
                     label,
+                    subtitle,
                     icon,
                     checked,
                     disabled,
+                    confirm,
                     action,
-                } => div()
-                    .id(ElementId::Name(format!("kanban-web-menu-{index}").into()))
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .rounded(px(6.0))
-                    .text_size(px(13.0))
-                    .text_color(p.foreground)
-                    .when(disabled, |this| this.opacity(0.45))
-                    .when(!disabled, |this| {
-                        this.cursor_pointer().hover(move |style| style.bg(hover))
-                    })
-                    .when_some(icon, |this, icon| {
-                        this.child(titlebar_svg_icon(icon, 14.0, p.muted))
-                    })
-                    .child(div().flex_1().truncate().child(label))
-                    .when(checked, |this| {
-                        this.child(titlebar_svg_icon("titlebar/check.svg", 14.0, p.muted))
-                    })
-                    .when_some(action.filter(|_| !disabled), |this, action| {
-                        this.on_click(cx.listener(move |this, _, window, cx| {
-                            close_menu();
-                            this.handle_native_kanban_action(&action, window, cx);
-                        }))
-                    })
-                    .into_any_element(),
+                } => {
+                    let is_armed = confirm
+                        && armed.is_some_and(|(armed, at)| {
+                            armed == index
+                                && at.elapsed()
+                                    < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
+                        });
+                    let label: SharedString = if is_armed {
+                        ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL.into()
+                    } else {
+                        label
+                    };
+                    div()
+                        .id(ElementId::Name(format!("kanban-web-menu-{index}").into()))
+                        .h(px(if subtitle.is_some() { 42.0 } else { 28.0 }))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .rounded(px(6.0))
+                        .text_size(px(13.0))
+                        .text_color(p.foreground)
+                        .when(is_armed, |this| {
+                            this.text_color(crate::app::helpers::titlebar_popup_menu_destructive())
+                                .font_weight(gpui::FontWeight::BOLD)
+                        })
+                        .when(disabled, |this| this.opacity(0.45))
+                        .when(!disabled, |this| {
+                            this.cursor_pointer().hover(move |style| style.bg(hover))
+                        })
+                        .when_some(icon, |this, icon| {
+                            this.child(titlebar_svg_icon(icon, 14.0, p.muted))
+                        })
+                        .child(match subtitle {
+                            None => div().flex_1().truncate().child(label),
+                            Some(subtitle) => div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().child(label))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.5))
+                                        .text_color(p.muted)
+                                        .child(subtitle),
+                                ),
+                        })
+                        .when(checked, |this| {
+                            this.child(titlebar_svg_icon("titlebar/check.svg", 14.0, p.muted))
+                        })
+                        .when_some(action.filter(|_| !disabled), |this, action| {
+                            this.on_click(cx.listener(move |this, _, window, cx| {
+                                if confirm && !press_confirm_row(index, window, cx) {
+                                    return;
+                                }
+                                close_menu();
+                                this.handle_native_kanban_action(&action, window, cx);
+                            }))
+                        })
+                        .into_any_element()
+                }
             })
             .collect::<Vec<_>>();
         Some(
@@ -396,7 +531,9 @@ impl GhostexGpuiApp {
                         .flex()
                         .flex_col()
                         .rounded(px(8.0))
-                        .bg(p.panel)
+                        // The menus' own opaque fill: the board's glass panel colour let the
+                        // controls under the menu show through its rows.
+                        .bg(crate::app::helpers::titlebar_popup_menu_background())
                         .border_1()
                         .border_color(p.border_strong)
                         .font_family(p.font.clone())

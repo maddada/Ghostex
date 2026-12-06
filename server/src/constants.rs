@@ -58,6 +58,7 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     */
     "sessionSettlement",
     "sessionSnooze",
+    "projectSessionOrder",
     /*
     CDXC:Git 2026-07-29-00:00:
     Sidebar V2's card row hides its branch/PR affordances against daemons that
@@ -121,6 +122,10 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     "nativeModeSwitch",
     // Built-in tunnel sharing for Live pages and localhost ports (`/api/sharing`, CDXC:Sharing 2026-11-24).
     "shareLinks",
+    // `/api/remoteScreenStart|Stop|Status` and the `/api/remoteScreen/<ticket>/` viewer (CDXC:RemoteScreen
+    // 2026-11-26 in remote_screen/). Supported is not on: clients ask `/api/remoteScreenStatus`, whose
+    // `enabled` follows this computer's off-by-default `remoteScreenEnabled` setting.
+    "remoteScreen",
 ];
 
 pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
@@ -214,4 +219,7 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0088_coordinator_thread_notes",
     "0089_keep_coordinator_threads_under_coordinator",
     "0090_project_git_remote_cache",
+    "0091_lead_links_reported_turn",
+    "0092_chat_import_receipts",
+    "0093_coordinator_remote_close_threads",
 ];

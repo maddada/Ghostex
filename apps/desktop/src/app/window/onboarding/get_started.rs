@@ -309,7 +309,7 @@ impl GpuiOnboardingWindow {
         } else {
             return false;
         };
-        if self.panel != 2 {
+        if self.panel != PREFERENCES_PANEL {
             return false;
         }
         let delta = if right { 1.0 } else { -1.0 };
@@ -452,7 +452,17 @@ impl GpuiOnboardingWindow {
         let shown_preset = self.experience_shown();
 
         let mut out = Vec::new();
-        out.push(eyebrow(s, 486.0, 108.0, Some(700.0), "Step 2 · Preferences").into_any_element());
+        let step = self.step_number(PREFERENCES_PANEL);
+        out.push(
+            eyebrow(
+                s,
+                486.0,
+                108.0,
+                Some(700.0),
+                &format!("Step {step} · Preferences"),
+            )
+            .into_any_element(),
+        );
         out.push(
             heading(
                 s,
@@ -554,12 +564,13 @@ impl GpuiOnboardingWindow {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(nm(s, 14.0, 500.0).child("Pair my phone after my first reply"))
                         .child(
-                            ss(s, 12.0)
-                                .mt(s.px(2.0))
-                                .child("Opens the QR code to follow agents on iPhone or Android."),
-                        ),
+                            nm(s, 14.0, 500.0)
+                                .child(ghostex_i18n::tr("Pair my phone after my first reply")),
+                        )
+                        .child(ss(s, 12.0).mt(s.px(2.0)).child(ghostex_i18n::tr(
+                            "Opens the QR code to follow agents on iPhone or Android.",
+                        ))),
                 )
                 .child(phone_switch),
             "pair-phone-inline-row",
@@ -607,7 +618,7 @@ impl GpuiOnboardingWindow {
                 .into_any_element(),
         );
         out.push(
-            foot_actions(s, 2)
+            foot_actions(s, PREFERENCES_PANEL)
                 .child(self.control(
                     s,
                     cta(
@@ -626,7 +637,7 @@ impl GpuiOnboardingWindow {
                     |this, _, cx| {
                         this.keep_experience(cx);
                         this.persist_analytics_choice(cx);
-                        this.go(3, cx);
+                        this.go(START_PANEL, cx);
                     },
                 ))
                 .into_any_element(),
@@ -741,7 +752,7 @@ impl GpuiOnboardingWindow {
                     .px(s.px(8.0))
                     .rounded(s.px(7.0))
                     .bg(accent_wash)
-                    .child("Add a dark mode toggle"),
+                    .child(ghostex_i18n::tr("Add a dark mode toggle")),
             )
             .child(
                 sans(s, 10.0, 400.0, muted)
@@ -750,7 +761,9 @@ impl GpuiOnboardingWindow {
                     .rounded(s.px(7.0))
                     .border_1()
                     .border_color(line)
-                    .child("Edited 3 files. The toggle is in Settings."),
+                    .child(ghostex_i18n::tr(
+                        "Edited 3 files. The toggle is in Settings.",
+                    )),
             )
             .into_any_element();
         div()
@@ -795,7 +808,7 @@ impl GpuiOnboardingWindow {
                             .child(lights(s, true).ml(s.px(4.0)).mb(s.px(6.0)))
                             .child(session("claude", "dark-mode-toggle", true))
                             .child(session("codex", "port-tests", false))
-                            .child(session("cursor", "landing-copy", false)),
+                            .child(session("grok", "landing-copy", false)),
                     )
                     .child(
                         div()
@@ -1142,7 +1155,9 @@ impl GpuiOnboardingWindow {
                 .self_start()
                 .mt(s.px(10.0))
                 .cursor_pointer()
-                .child("More theme options in Settings → Themes ›"),
+                .child(ghostex_i18n::tr(
+                    "More theme options in Settings → Themes ›",
+                )),
             "more-theme-options",
             interact::Ring::new(0.0, 0.0),
             interact::Keys::EnterSpace,
@@ -1421,7 +1436,7 @@ impl GpuiOnboardingWindow {
                     .child(
                         sans(s, 15.0, 400.0, hex(0xeef1f7))
                             .flex_none()
-                            .child("Black and white"),
+                            .child(ghostex_i18n::tr("Black and white")),
                     )
                     .child(mono_toggle)
                     .child(
@@ -1429,7 +1444,9 @@ impl GpuiOnboardingWindow {
                             .mt(s.px(0.0))
                             .flex_1()
                             .min_w_0()
-                            .child("Greys out the artwork only; your theme colour stays."),
+                            .child(ghostex_i18n::tr(
+                                "Greys out the artwork only; your theme colour stays.",
+                            )),
                     ),
             )
             .into_any_element()

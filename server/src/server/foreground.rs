@@ -343,6 +343,7 @@ pub async fn run_gxserver_foreground(
             security.set_first_key_secret(&secret);
         }
     }
+    let client_presence = Arc::new(crate::client_presence::ClientPresence::new());
     let state = Arc::new(AppState {
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: auth.token,
@@ -367,7 +368,9 @@ pub async fn run_gxserver_foreground(
         push: Arc::new(crate::push::PushRuntime::start(
             paths.clone(),
             logger.clone(),
+            client_presence.clone(),
         )),
+        client_presence,
         live_activity: Arc::new(crate::live_activity::LiveActivityRuntime::start(
             paths.clone(),
             metadata.server_id.clone(),
@@ -407,6 +410,10 @@ pub async fn run_gxserver_foreground(
         .route("/api/terminal", any(handle_terminal))
         .route("/api/browserTcp", any(browser_tcp::handle_browser_tcp))
         .route("/api/voice", any(crate::voice_agent::handle_voice))
+        .route(
+            "/api/remoteScreen/{*rest}",
+            any(crate::remote_screen::handle_remote_screen_proxy),
+        )
         .route(
             "/api/cefDevtools/host",
             any(cef_devtools::handle_cef_devtools_host),
@@ -529,10 +536,33 @@ pub async fn run_gxserver_foreground(
     }));
     // The config folder's project in the home project's workspace before placement is read.
     crate::workspaces::config_project_follows_home_at_startup(&paths, &metadata.server_id);
+    // Main Hub's project and Ghostex AI's back out of Recent Projects before the first snapshot.
+    crate::chief::unpark_home_at_startup(&paths, &metadata.server_id);
     // Seed last-known git origins and repository roots from SQLite before `startup_gate.open()` so
     // the very first presentation snapshot carries cross-machine project identity.
     if let Ok(db) = open_gxserver_database(&paths) {
         crate::project_git_remote::seed_project_git_remote_cache_from_db(&db);
+    }
+    // Every coordinator's old setup moves into the shared one before any request can read it
+    // (coordinators/settings.rs `migrate_shared_setup`, its only caller).
+    if let Err(error) = open_gxserver_database(&paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| {
+            let repository = DomainRepository::new(&db, metadata.server_id.as_str());
+            crate::coordinators::migrate_shared_setup(&db, &repository)
+                .map_err(|error| error.message)
+        })
+    {
+        let _ = logger.log(GxserverLogInput {
+            level: crate::logging::LogLevel::Warn,
+            event: "coordinatorSetupMigrationFailed".to_string(),
+            server_id: Some(metadata.server_id.clone()),
+            request_id: None,
+            client: None,
+            duration_ms: None,
+            error: Some(error),
+            details: None,
+        });
     }
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
@@ -580,6 +610,7 @@ pub async fn run_gxserver_foreground(
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
     sidebar_spaces_switch::start_sidebar_spaces_switch_watch(state.clone());
     shared_settings_watch::start_shared_settings_watch(state.clone());
+    crate::remote_screen::start_remote_screen_watch(state.clone());
     crate::settings_sync::start_settings_sync(state.clone());
     crate::connected_computers::start_held_send_delivery(state.clone());
     crate::remote_access::server_link_dialer::start(state.clone());
@@ -606,6 +637,7 @@ pub async fn run_gxserver_foreground(
         .restore_waiting(&state.security);
     crate::collab_shim::http::approvals::start(state.clone());
     crate::collab_shim::sidecar::start_supervisor(state.clone());
+    crate::tray::start_supervisor(state.clone());
     crate::sharing::ShareManager::start_runtime(state.clone(), shutdown_tx.subscribe());
     coordinator_remote_runtime::start_coordinator_remote_runtime(state.clone());
     tokio::spawn(peer_http::start_peer_listener(state.clone()));
@@ -615,6 +647,7 @@ pub async fn run_gxserver_foreground(
         std::thread::spawn(move || registry.start_sidebar_servers());
     }
     agent_message_delivery_runtime::start_agent_message_delivery_runtime(state.clone());
+    crate::visual_pages::resume_answer_deliveries(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
     crate::agentbox::start_agentbox_activity_poller(state.clone());
@@ -688,7 +721,11 @@ pub async fn run_gxserver_foreground(
     until someone reopens Settings.
     */
     startup_gate.step("starting remote access");
+    // Before the helper starts and replaces the record of which one hosted (tailcat/helper_notice.rs).
+    crate::tailcat::helper_notice::snapshot_before_helper_start(&paths);
     start_tailcat_from_persisted_state(&paths, &state.tailcat_runtime);
+    #[cfg(target_os = "linux")]
+    crate::tailcat::install::install_helper_missing_at_start(&paths, &state.tailcat_runtime);
     // What gxserver was doing if it ever stops answering (server/stall_watch.rs).
     super::stall_watch::start(paths.logs_dir.clone());
     startup_gate.step("watching sessions");

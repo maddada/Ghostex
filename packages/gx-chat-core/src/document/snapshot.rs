@@ -23,8 +23,8 @@ use serde_json::{Map, Value};
 use crate::document::{
     AccountStatus, AsyncQuestions, ChatPill, ComposerActions, ComposerChrome, ComposerOverflow,
     DeferredWorkRow, Draft, EmptyState, HostAction, IncomingDraft, Interaction, InterruptToast,
-    LoadingNotice, NewSessionWelcome, Note, QuestionCard, Queue, TerminalTail, ViewChip, ViewState,
-    WorkingCard, WorkingStrip,
+    LoadingNotice, NewSessionWelcome, Note, QuestionCard, Queue, SavedCopyNotice, TerminalTail,
+    ViewChip, ViewState, WorkingCard, WorkingStrip,
 };
 
 /// Everything the chat renderer draws, in one value.
@@ -151,6 +151,10 @@ pub struct Document {
     pub attaching_messages: Vec<crate::composer::attaching::AttachingMessage>,
     pub draft: Draft,
     pub composer_placeholder: String,
+    /// The suggested next message the empty chat box shows as faint text, Tab to use it
+    /// (`composer/next_message.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composer_next_message: Option<String>,
     /// The chat box's text holds a key or a piece of one, so its draft is not saved to gxserver
     /// and does not follow to other devices (`composer::draft_sync::keeps_out_of_drafts`): the
     /// chat box says so in a small note.
@@ -203,6 +207,10 @@ pub struct Document {
     /// the chat is long and its prompt cache has expired. Family d.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_before_send: Option<super::panels::CompactBeforeSendOffer>,
+    /// The line on top of the chat box while a typed `/clear` waits (`composer::clear_arm`).
+    /// Family d.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_armed: Option<super::panels::ClearArmedLine>,
     /// The "Switch to Native" strip chip and `•••` menu offer (`extras::native_switch`), absent
     /// for Native chats, unsupported agents, guests, and older remote servers. Family f.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -352,7 +360,7 @@ pub struct Document {
     /// from" cards, a guest's waiting rows and chat box note; `null` while not shared. Family f.
     pub collab: Tri<Value>,
     /// A coordinator's relayed thread approval cards (`extras::relayed_approvals::project`), an
-    /// array, empty when none: drawn under each thread's report, in the Approvals pill's menu and
+    /// array, empty when none: drawn under each thread's report, in the Needs you pill's menu and
     /// on the board's Needs you row. Family f.
     pub relayed_approvals: Tri<Value>,
     /// Which card the approval the agent waits on would be, `"notice"` or `"prompt"`, while it
@@ -473,6 +481,10 @@ pub struct Document {
     /// The loading hold draws the transcript skeleton rows (`visual/transcript-skeleton.json`):
     /// Ghostex's service is not answering and the core is retrying it.
     pub transcript_skeleton: bool,
+    /// The line above the composer while the chat shows its saved copy and Ghostex has not
+    /// answered yet; `null` otherwise.
+    #[serde(default)]
+    pub saved_copy: Option<SavedCopyNotice>,
     pub skills_loading: bool,
     pub files_loading: bool,
 

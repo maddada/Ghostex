@@ -7,10 +7,35 @@ use tokio::sync::Semaphore;
 /// Bound concurrency before spawning so a burst of refreshes cannot exhaust the blocking pool.
 pub(super) async fn handle(
     state: Arc<AppState>,
+    caller: &crate::security::Principal,
     endpoint_path: String,
     request_id: String,
     body_json: Value,
 ) -> RoutedResponse {
+    if let Some(request) = read_domain_rpc_params(&body_json)
+        .ok()
+        .and_then(|params| project_docs::browser_link_request(&params))
+    {
+        // A browser link opens with no gxserver token, so only the user's own apps (this
+        // computer's desktop, web and `ghostex open`, a paired phone or computer) may make one;
+        // an agent's session token reads files its own way (CDXC:SessionChat 2026-12-05 WHY in
+        // server/src/project_docs/browser_link.rs).
+        let answer = if caller.is_user_device() {
+            let any_file = matches!(
+                caller,
+                crate::security::Principal::Owner { .. } | crate::security::Principal::LocalAgent
+            ) && caller.is_users_own_caller()
+                && !request.chat_only;
+            browser_link(&state, &request, any_file).await
+        } else {
+            project_docs::browser_link_refused(&request)
+        };
+        return routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            crate::protocol::rpc_success(request_id, answer),
+        );
+    }
     // A text file or picture the session's chat linked to, outside the project (CDXC:Docs
     // 2026-11-07 and 2026-11-11 in server/src/project_docs/chat_file.rs): opened only when that
     // chat names it.
@@ -131,6 +156,77 @@ pub(super) async fn handle(
             },
         ),
     }
+}
+
+/// The `browserLink` answer (project_docs/browser_link.rs): the project's folder is read from the
+/// database, and a file outside it is asked of the session's chat the way Files asks (a file that
+/// is itself a link counts only when the chat names its target too), unless `any_file`: the
+/// user's apps on this computer's token, which open any file they are asked to.
+async fn browser_link(
+    state: &Arc<AppState>,
+    request: &project_docs::BrowserLinkRequest,
+    any_file: bool,
+) -> Value {
+    let project_path = {
+        let state = state.clone();
+        let project_id = request.project_id.clone();
+        tokio::task::spawn_blocking(move || -> Result<String, String> {
+            let db = open_gxserver_database(&state.paths)
+                .map_err(|error| format!("SQLite gxserver state error: {error}"))?;
+            let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+            let project = repository
+                .get_project(&project_id)
+                .ok()
+                .flatten()
+                .ok_or_else(|| format!("Project {project_id} does not exist."))?;
+            project
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| "Project has no filesystem path.".to_string())
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()))
+    };
+    let path = request.path.clone();
+    let target = match project_path {
+        Ok(project_path) => tokio::task::spawn_blocking(move || {
+            project_docs::browser_link_target(&project_path, &path)
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.to_string())),
+        Err(error) => Err(error),
+    };
+    let named = match &target {
+        Ok(project_docs::BrowserLinkTarget::Outside { .. }) if any_file => true,
+        Ok(project_docs::BrowserLinkTarget::Outside { named, asked, .. })
+            if !request.session_id.is_empty() =>
+        {
+            let names = |path: String| async move {
+                crate::session_files_links::session_names_file(
+                    state,
+                    &request.project_id,
+                    &request.session_id,
+                    &path,
+                    false,
+                )
+                .await
+            };
+            names(named.clone()).await && {
+                let path = asked.clone();
+                match tokio::task::spawn_blocking(move || project_docs::linked_target(&path)).await
+                {
+                    Ok(Some(target)) => names(target).await,
+                    Ok(None) => true,
+                    Err(_) => false,
+                }
+            }
+        }
+        _ => false,
+    };
+    project_docs::browser_link_answer(request, target, named)
 }
 
 /// The `openPage` answer: `{id, path, title, answerable}` for a Ghostex page file, `null` for any

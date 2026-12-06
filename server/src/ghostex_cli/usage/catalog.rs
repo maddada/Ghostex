@@ -128,11 +128,15 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "accounts [--all] [--refresh] [--json]",
-            "List every Claude and Codex account with its state, usage and reset times, available limit resets (read-only: resets are the user's to use), the default, and the sessions on it, then the Cursor and Copilot usage",
+            "List every Claude and Codex account with its state, usage and reset times, available limit resets, the default, and the sessions on it, then the Cursor and Copilot usage",
         ),
         format_help_command(
             "accounts status [--refresh] [--json]",
-            "One line per account: room with window reset times, available limit resets with each expiry (read-only: resets are the user's to use), and whether an agent may switch a thread to it",
+            "One line per account: room with window reset times, available limit resets with each expiry, and whether an agent may switch a thread to it",
+        ),
+        format_help_command(
+            "accounts use-reset <number|email> [--agent claude|codex] [--reset <n>] [--json]",
+            "Spend one available limit reset on a saved Claude or Codex account (agents: only when the user asks)",
         ),
         format_help_command(
             "accounts hub [list|add|update|remove]",
@@ -196,6 +200,10 @@ pub fn usage() -> String {
             "Report which phone screen was opened (the screen's fixed name only) to the machine's usage analytics",
         ),
         format_help_command(
+            "client-error --client mobile --category mobile_connect_failed [--reason <timeout|unreachable|auth_failed|ssh_failed|relay_failed|unknown>] [--json]",
+            "Report why a phone could not reach this computer (a fixed reason only) to the machine's usage analytics",
+        ),
+        format_help_command(
             "saved-prompts <action> --payload-json json --json",
             "Read and update the daemon-owned Saved Prompts library",
         ),
@@ -206,6 +214,10 @@ pub fn usage() -> String {
         format_help_command(
             "restore-previous-session --project-id id --session-id id [--json]",
             "Bring back a closed session as a new session (its agent resumes when it is opened) and print it",
+        ),
+        format_help_command(
+            "import-chats [scan|run|progress] [--range 7d|30d|all] [--source id] [--project folder] [--include-missing-folders] [--json]",
+            "List or import chats from Claude Code, the Claude desktop app and T3 Code into their projects",
         ),
         format_help_command(
             "paired-device-seen --device-id <id> --json",
@@ -250,8 +262,8 @@ pub fn usage() -> String {
             "List the computers this one is connected to; any agent can then start, message and read sessions there with --computer <name> (sessions, agents create/send/list, coordinator start-thread, read-session-chat, read-text and the other session verbs), or with a session ref from that computer",
         ),
         format_help_command(
-            "computers add <code> | remove <name> | access <name> on|off",
-            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer; remove ends it on both; run it in your own terminal, not in a Ghostex session",
+            "computers add <code> | remove <name> [--force] | access <name> on|off",
+            "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer (one Approve links both ways when the app you approve in owns both), so a computer with no owner yet can't approve one (add says so at once and points to Connect a Computer); remove ends it on both, and leaves a link that still waits for your approval alone unless --force; run it in your own terminal, not in a Ghostex session",
         ),
         format_help_command(
             "autopilot [status|on|off|log [--last n]|project <id> on|off|session <project-id> <session-id> on|off|read-only-plan on|off] [--json]",
@@ -263,15 +275,15 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "create-agent <agentId> (--project-id id | --no-project) [--group-id id] [--model m] [--effort e] [--first-input-draft text] [--run-on location] [--account number|email] [--defer-start] [--replace-empty-sessions] [--allow-hidden]",
-            "Create and start a configured agent session (ghostex projects lists the project ids); --no-project starts a chat without a project (listed in No project, working in your home folder); --group-id puts it in one of the project's session groups; an agent turned off in Settings > Agents is refused unless --allow-hidden is passed (ghostex agents types lists the visible ones); --model/--effort (Claude, Codex, Antigravity, Copilot, Grok Build, Hermes Agent; Pi and OMP take provider/model and a thinking level; Cursor CLI takes --model only) apply to this session only; Empryo takes provider/model and starts on it without changing Empryo's default; --first-input-draft stages text in its input without sending; --run-on local|docker|hetzner|vercel|daytona|e2b|digitalocean|docker:<host> runs Claude, Codex, OpenCode or Pi in an agentbox box; --account starts a Claude or Codex session on that saved account (one that needs signing in is refused)",
+            "Create and start a configured agent session (ghostex projects lists the project ids); --no-project starts a chat without a project (listed in No project, working in your home folder); --group-id puts it in one of the project's session groups; an agent turned off in Settings > Agents is refused unless --allow-hidden is passed (ghostex agents types lists the visible ones); --model/--effort (Claude, Codex, Antigravity, Copilot, Grok Build, Hermes Agent; Pi and OMP take provider/model and a thinking level) apply to this session only; Empryo takes provider/model and starts on it without changing Empryo's default; --first-input-draft stages text in its input without sending; --run-on local|docker|hetzner|vercel|daytona|e2b|digitalocean|docker:<host> runs Claude, Codex, OpenCode or Pi in an agentbox box; --account starts a Claude or Codex session on that saved account (one that needs signing in is refused)",
         ),
         format_help_command(
             "board guide",
             "How to work a Project Board bead with bd: link this session first, swimlanes, review beads",
         ),
         format_help_command(
-            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--json]",
-            "Dispatch a Project Board bead: reuse its usable linked session or create the worker",
+            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--coordinator] [--json]",
+            "Dispatch a Project Board bead: reuse its usable linked session or create a new session; --coordinator sends it to the project's main coordinator instead (needs --project-id or --project-path), and its card moves to In Progress once the coordinator's session links to it",
         ),
         format_help_command(
             "board associate <bead-id> [--session-id id]",
@@ -287,7 +299,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "secret request --label text --reason text [--placeholder text] [--timeout-minutes N]",
-            "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (deleted after 24 hours) to read inside the command that needs it. Use it instead of asking for a secret in chat, and for a sudo password",
+            "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (kept as long as the user picked on the card: no expiry, 1 week or 1 month) to read inside the command that needs it. Use it instead of asking for a secret in chat, and for a sudo password",
         ),
         format_help_command(
             "grokbot [status] | connect [<url>] [--key-stdin] | notify [--kind ask|blocked|done|report|info] \"<text>\" | test | disconnect | brief | instructions",
@@ -322,8 +334,8 @@ pub fn usage() -> String {
             "Get a report folder and the steps Send Bug / Feedback's agent follows to file an issue (read only, private things kept out, the draft shown to the user before feedback send posts it); posts nothing",
         ),
         format_help_command(
-            "show <file.html> [--computer name] [--title text] [--json] [--no-check]",
-            "Publish a Live page (once called a Ghostex page or gx page): a self-contained HTML page, and print the ```visual block that shows it as a card in the chat; the card opens it where the reader's Open Live pages in setting says (a floating window over the chat by default). Questions written as <gx-questions> (or the page's own ghostex.submit(answers)) send the reader's answers back to you as a message; the block then lists the questions' tags, so the chat counts the page as unanswered until they arrive. When Chrome is installed it then opens the page at 360 and 600px and at 900px with large text and says what overflows, overlaps or did not fit (--no-check skips that). Ghostex paints the page's backdrop and glass cards itself; for a page that looks good at a glance (a strong header, options side by side in .gx-options with Pick buttons, one question under them, about one screen) follow `ghostex visual guide pages` and the page `ghostex visual guide example` prints. --computer <name> takes the file (its full path) from that connected computer, with the images beside it, and publishes it here, in this chat, as a coordinator does with a page its thread on that computer wrote",
+            "show <file.html> [--computer name] [--title text] [--json] [--allow-broken --reason text]",
+            "Publish a Live page (once called a Ghostex page or gx page): repairs safe mechanical slips, then runs the full six-size check (360, 600, 900 and 1280px, plus 360 and 900px at 130% text) along with generic-title and question-placement guards BEFORE publishing, and refuses before printing the ```visual card while overflow, overlap, unpickable cards, repeated lists, generic titles or bunched questions remain (--no-check is refused; for a rare emergency pass --allow-broken --reason \"<why>\"). The same checks run locally for --computer <name> pages too. Once published, prints the ```visual block that shows the page as a card in chat; questions written as <gx-questions> (or ghostex.submit(answers)) send the reader's answers back as a message. Ghostex paints the page's backdrop and glass cards itself; follow `ghostex visual guide pages` and `ghostex visual guide example`",
         ),
         format_help_command(
             "page retire <page>... [--json]",
@@ -694,8 +706,8 @@ pub fn usage() -> String {
             "Link a session to a PR, Linear, GitHub or Jira issues, a Linear project or a GitHub Project; --auto goes back to what its branch says; --candidates lists what the Link to picker suggests",
         ),
         format_help_command(
-            "link add|remove|restore|pin|unpin|refresh|list [<url|#123|owner/repo#123|ABC-123>] [--session <session>] [--issue] [--json]",
-            "Add, remove, restore, pin, unpin or list the PRs, GitHub issues and Linear tickets a session is linked to; restore brings back a link you removed, pin keeps one at the top of every list and in the sidebar, refresh reads them now; without --session it is the session the command runs in, so an agent can report the PR or issue it opened",
+            "link add|remove|restore|pin|unpin|watch|unwatch|merge|ready|close|task fix|resolve|refresh|list [<url|#123|owner/repo#123|ABC-123>] [--session <session>] [--issue] [--json]",
+            "Add, remove, restore, pin, unpin or list the PRs, GitHub issues and Linear tickets a session is linked to; restore brings back a link you removed, pin keeps one at the top of every list and in the sidebar, watch makes a PR's changes message the agent, merge, ready and close act on a PR, task fix|resolve prints the Fix or Resolve task for a PR, refresh reads them now; without --session it is the session the command runs in, so an agent can report the PR or issue it opened",
         ),
         format_help_command(
             "tag-session <id> <tag|none>",
@@ -856,6 +868,10 @@ pub fn usage() -> String {
         format_help_command(
             "server stop [--json]",
             "Stop only the gxserver control plane",
+        ),
+        format_help_command(
+            "server restart [--json]",
+            "Stop the control plane and start it again (sessions keep running)",
         ),
         format_help_command(
             "server stop-all [--json]",

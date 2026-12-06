@@ -8,7 +8,7 @@
 //! (`/api/readCoordinatorGuide`; CDXC:Coordinators 2026-11-08 in
 //! window/new_coordinator_playbook.rs).
 //!
-//! CDXC:Coordinators 2026-10-19 WHY: the editor is a dialog nested in the Settings window, not an app modal of its own: opening another app modal replaces the open one (`open_native_app_modal`), which would close Settings under the reader. The user's decision (2026-11-07, overrides instead of editing) is on server/src/coordinators/playbook.rs.
+//! CDXC:Coordinators 2026-10-19 WHY: the editor is a dialog nested in the Settings window, not an app modal of its own: opening another app modal replaced the open one (`open_native_app_modal`), which closed Settings under the reader until Settings got a slot of its own (CDXC:Settings 2026-12-05). The user's decision (2026-11-07, overrides instead of editing) is on server/src/coordinators/playbook.rs.
 use super::super::super::native_modal_kit::*;
 use super::super::fields::{
     ButtonVariant, SettingsPage, settings_button, settings_dialog_sheet,

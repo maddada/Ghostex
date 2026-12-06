@@ -67,6 +67,8 @@ pub(crate) struct AppState {
     pub(crate) presentation_event_sequence: Arc<Mutex<()>>,
     /// Sends push notifications to the registered phones (server/src/push/).
     pub(crate) push: Arc<crate::push::PushRuntime>,
+    /// Tracks recent Ghostex interaction on this computer and connected peers (server/src/client_presence.rs).
+    pub(crate) client_presence: Arc<crate::client_presence::ClientPresence>,
     /// Keeps the phones' Live Activities current through the push relay (server/src/live_activity/).
     pub(crate) live_activity: Arc<crate::live_activity::LiveActivityRuntime>,
     pub(crate) remote_pairing_runtime: RemotePairingRuntime,
@@ -179,6 +181,9 @@ pub(super) const RENDERER_COMMAND_ACTIONS: &[&str] = &[
     "openBrowserPane",
     "openPaths",
     "openSettings",
+    // `ghostex screen open`: a computer's screen in a window of its own (CDXC:RemoteScreen
+    // 2026-11-27 in remote_screen/endpoint.rs); only the user may ask, and only while it is on.
+    "openRemoteScreen",
     "readFocusedSession",
     "readResourcesSnapshot",
     "restartSession",

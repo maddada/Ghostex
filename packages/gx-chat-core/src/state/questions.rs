@@ -159,8 +159,8 @@ pub struct QuestionsState {
 /// One question form's picks while it is open, and its send.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormState {
-    /// One draft per question: the picked choices, whether "Other / none of these" is picked, and
-    /// the note (or a text question's answer).
+    /// One draft per question: the picked choices, optional legacy `other_picked`, and the note or
+    /// custom/text answer.
     pub drafts: Vec<QuestionDraft>,
     /// What the reader wrote in the form's own notes box (a form of two or more questions).
     pub notes: String,

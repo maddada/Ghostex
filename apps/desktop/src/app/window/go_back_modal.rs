@@ -179,7 +179,7 @@ impl GoBackModalWindow {
                 div()
                     .text_size(px(13.0))
                     .line_height(px(20.0))
-                    .child("Also send the crash report to Ghostex"),
+                    .child(ghostex_i18n::tr("Also send the crash report to Ghostex")),
             )
             .into_any_element()
     }

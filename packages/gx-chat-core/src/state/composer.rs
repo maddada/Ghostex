@@ -144,12 +144,30 @@ pub struct ComposerState {
     /// `delivery_card::RETRIED_LIMIT`: one that fails again says "Still not sent" and leads with
     /// Fix it (`composer/delivery_card.rs`).
     pub retried_prompt_ids: Vec<String>,
+    /// The suggested next message Esc hid (`composer/next_message.rs`), until the agent makes
+    /// another.
+    pub next_message_dismissed: Option<String>,
     /// The Ask-on-Enter compact-before-sending prompt is open above the chat box
     /// (`composer/compact_prompt.rs`).
     pub compact_prompt_open: bool,
     /// The user chose "Don't ask again -> This chat" for compact-before-sending in this session
     /// (`composer/compact_prompt.rs`).
     pub compact_prompt_dismissed_session: bool,
+    /// A typed `/clear` waits for the next message (`composer/clear_arm.rs`).
+    pub clear_armed: bool,
+    /// The message that goes once the waiting `/clear` it set off is taken.
+    pub clear_then: Option<ClearThen>,
+}
+
+/// A message held until the `/clear` sent ahead of it is taken (`composer/clear_arm.rs`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClearThen {
+    /// The `/clear` send's call.
+    pub request_id: u64,
+    pub text: String,
+    pub image_paths: Vec<String>,
+    pub version: Option<DraftVersion>,
+    pub interrupt: bool,
 }
 
 /// How many taken send ids a core remembers. A host waits on a handful at most.
@@ -184,6 +202,8 @@ pub struct ComposerSuggestionState {
     pub skill_active: bool,
     /// Whether the `@` list was active last frame, which is what asks for the file catalog.
     pub file_active: bool,
+    /// Whether the `#` pull request list was active last frame, which asks for the list again.
+    pub pull_request_active: bool,
     /// The draft and caret the dismissals were judged against.
     pub text: String,
     pub caret: usize,

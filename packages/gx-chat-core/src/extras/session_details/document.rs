@@ -627,6 +627,167 @@ fn memory(data: &Value) -> Option<Value> {
     Some(json!({ "rows": rows }))
 }
 
+/// A chat's state, in the words a Related row shows beside its title.
+fn lifecycle_word(state: &str) -> &'static str {
+    match state {
+        "running" => "Running",
+        "sleeping" => "Sleeping",
+        "done" | "stopped" => "Stopped",
+        _ => "",
+    }
+}
+
+fn agent_word(agent: &str) -> String {
+    let mut chars = agent.trim().chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+fn titled(title: &str, fallback: &str) -> String {
+    match title.trim() {
+        "" => fallback.to_string(),
+        title => title.to_string(),
+    }
+}
+
+/// The Related card: the chats this one is joined to, grouped under a small heading each,
+/// every chat one click away. `None` while it has none.
+///
+/// CDXC:SessionDetails 2026-12-03 DECISION:
+/// User (28 Nov chat features page, Q5396; "Build now" on 3 Dec): "One Related card in Session
+/// details: the parent, forks, side chats and earlier agents it was handed over from, each one click
+/// to open." Grouped under headings (options page Q5880, user's pick: "grouped"): Forked from, Side chat of,
+/// Forks, Side chats, Handed over from. Each row sends the action the place that already opens that
+/// chat sends: the branch menu's `selectForkBranch` (wakes a stopped source), the Side chats pill's
+/// `openSideChat`, and a session pill's `openAgentSession`.
+///
+/// CDXC:SessionDetails 2026-12-03 WHY:
+/// - A side chat is a fork too (server side_chats/), so it is listed once, under Side chats, and a
+///   side chat's main session once, under Side chat of.
+/// - Handed over from comes with the panel's own answer (`handedOverFrom`, gxserver
+///   session_handovers.rs), so it appears with the other cards that answer fills.
+fn related(state: &ChatState, data: Option<&Value>) -> Option<Value> {
+    let own = state.identity.session_id.as_str();
+    let project = state.identity.project_id.as_str();
+    let mut rows: Vec<Value> = Vec::new();
+    let mut group = |heading: &str, items: Vec<Value>| {
+        if !items.is_empty() {
+            rows.push(json!({ "text": heading, "heading": true }));
+            rows.extend(items);
+        }
+    };
+    let row = |title: String, detail: String, action: Value| {
+        json!({ "text": title, "link": true, "detail": detail, "tooltip": "Open", "action": action })
+    };
+    let side_chat_of = state
+        .session
+        .side_chat_of
+        .as_ref()
+        .and_then(|parent| parent["sessionId"].as_str())
+        .filter(|id| !id.is_empty());
+    let side_chat_ids: Vec<&str> = state
+        .session
+        .side_chats
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|chat| chat["sessionId"].as_str())
+        .collect();
+    let fork = &state.pickers.fork_branches;
+    if let Some(source) = fork
+        .forked_from
+        .as_ref()
+        .filter(|source| Some(source.session_id.as_str()) != side_chat_of)
+    {
+        group(
+            "Forked from",
+            vec![row(
+                titled(&source.title, "Earlier chat"),
+                lifecycle_word(&source.lifecycle_state).to_string(),
+                json!({
+                    "type": "selectForkBranch",
+                    "projectId": source.project_id,
+                    "sessionId": source.session_id,
+                    "lifecycleState": source.lifecycle_state,
+                }),
+            )],
+        );
+    }
+    if let (Some(parent_id), Some(parent)) = (side_chat_of, state.session.side_chat_of.as_ref()) {
+        group(
+            "Side chat of",
+            vec![row(
+                titled(parent["title"].as_str().unwrap_or_default(), "Main session"),
+                String::new(),
+                json!({ "type": "openAgentSession", "projectId": project, "sessionId": parent_id }),
+            )],
+        );
+    }
+    group(
+        "Forks",
+        fork.branches
+            .iter()
+            .filter(|branch| {
+                !branch.current
+                    && branch.forked_from_session_id.as_deref() == Some(own)
+                    && !side_chat_ids.contains(&branch.session_id.as_str())
+            })
+            .map(|branch| {
+                row(
+                    titled(&branch.title, "Fork"),
+                    lifecycle_word(&branch.lifecycle_state).to_string(),
+                    json!({
+                        "type": "selectForkBranch",
+                        "projectId": branch.project_id,
+                        "sessionId": branch.session_id,
+                        "lifecycleState": branch.lifecycle_state,
+                    }),
+                )
+            })
+            .collect(),
+    );
+    group(
+        "Side chats",
+        state
+            .session
+            .side_chats
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|chat| {
+                let session_id = chat["sessionId"].as_str().filter(|id| !id.is_empty())?;
+                let project_id = chat["projectId"].as_str().unwrap_or(project);
+                Some(row(
+                    titled(chat["title"].as_str().unwrap_or_default(), "Side chat"),
+                    lifecycle_word(chat["lifecycleState"].as_str().unwrap_or_default()).to_string(),
+                    json!({ "type": "openSideChat", "projectId": project_id, "sessionId": session_id }),
+                ))
+            })
+            .collect(),
+    );
+    group(
+        "Handed over from",
+        data.and_then(|data| data["handedOverFrom"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|from| {
+                let session_id = from["sessionId"].as_str().filter(|id| !id.is_empty())?;
+                let project_id = from["projectId"].as_str().filter(|id| !id.is_empty())?;
+                Some(row(
+                    titled(from["title"].as_str().unwrap_or_default(), "Earlier chat"),
+                    agent_word(from["agent"].as_str().unwrap_or_default()),
+                    json!({ "type": "openAgentSession", "projectId": project_id, "sessionId": session_id }),
+                ))
+            })
+            .collect(),
+    );
+    (!rows.is_empty()).then(|| json!({ "rows": rows }))
+}
+
 fn changes(data: &Value) -> Option<Value> {
     let changes = data.get("changes").filter(|changes| changes.is_object())?;
     let additions = changes["additions"].as_i64().unwrap_or(0);
@@ -776,12 +937,25 @@ fn background(
     if running.is_empty() && finished.is_empty() {
         return None;
     }
+    // CDXC:SessionDetails 2026-12-05 DECISION:
+    // From the "Background tasks: a tidier card" page (Q573, option A, taken as recommended): the card's title row says how many are running and holds a small neutral Stop all button; the list below holds only tasks, every row on one grid (icon, name, time, stop), and the red "Stop background work" row is gone from the card (the Background pill's menu keeps it). `buttonLabel` is that button's words; the rest of `stop` is the pill's row model.
     let stop = (!running.is_empty()).then(|| {
-        crate::extras::background_tasks::stop_row(
+        let mut stop = crate::extras::background_tasks::stop_row(
             crate::extras::background_tasks::background_for_state(state),
             state.session.agent.as_deref(),
             details.stopping_all,
-        )
+        );
+        if let Some(stop) = stop.as_object_mut() {
+            stop.insert(
+                "buttonLabel".into(),
+                json!(if details.stopping_all {
+                    "Stopping\u{2026}"
+                } else {
+                    "Stop all"
+                }),
+            );
+        }
+        stop
     });
     Some(json!({
         "meta": (!running.is_empty()).then(|| format!("{} running", running.len())),
@@ -809,6 +983,9 @@ fn background(
 ///
 /// CDXC:SessionDetails 2026-11-22 DECISION:
 /// User, of the desktop panel's Overview / Limits tabs: remove the tabs; instead two collapsible areas, both expanded by default, the Overview content first and all of the Limits content below it, each area's expanded or collapsed state remembered for the whole app (one setting, not per session or project) and restored when the panel is closed and opened again, with the app's collapsible section header style. Supersedes the desktop's tab bar above: the desktop and the web build draw `areas`, whose folds live with the cards' folds (`area_fold_id`, `sessionDetailsCollapsed`). `tabs` stays in the document for the phone's sheet, which still draws these names as tabs.
+///
+/// CDXC:SessionDetails 2026-12-03 DECISION:
+/// User: "pls make mobile session details sheet show same as desktop does (it has 2 tabs now which is wrong)" (GitHub #1047, Q5732 "as drawn"). The phone's sheet draws `areas` too, folding the same way, so no app draws `tabs` any more; it stays in the document only for a phone app whose JavaScript predates this (`SessionDetailsSheet.tsx`).
 pub const TABS: [(&str, &str); 2] = [("overview", "Overview"), ("usage", "Limits")];
 
 /// The fold id of the area `id` (a [`TABS`] id) among the remembered folds, apart from the cards'
@@ -818,9 +995,10 @@ pub fn area_fold_id(id: &str) -> String {
 }
 
 /// The first tab's cards in this order; a card added later follows them.
-const OVERVIEW_ORDER: [&str; 9] = [
+const OVERVIEW_ORDER: [&str; 10] = [
     "environment",
     "changes",
+    "related",
     "context",
     "tasks",
     "connectors",
@@ -1169,6 +1347,9 @@ pub fn document(state: &ChatState, context: &ChatContext, meter: Option<&Value>)
         sections.push(section("changes", "Changes", collapsed, body));
     } else if sketch("changes") {
         sections.push(loading_section("changes", "Changes", collapsed, 1));
+    }
+    if let Some(body) = related(state, data) {
+        sections.push(section("related", "Related", collapsed, body));
     }
     if let Some(body) = background(state, data, now_ms, offset) {
         sections.push(section("background", "Background tasks", collapsed, body));

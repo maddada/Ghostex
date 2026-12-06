@@ -847,6 +847,9 @@ pub(crate) fn create_agent_session_params_for_project(
                                         .then_some(crate::acp::AcpApprovalLevel::Auto)
                                 })
                             };
+                        // A custom agent that runs its own Command (acp/custom_command.rs) takes
+                        // no remembered or default model: only a requested one or its command's.
+                        let custom_agent = native_custom_agent(project, &agent_id, fam);
                         let pin_obj = runtime_settings
                             .get(crate::agent_model_pins::SESSION_PIN_KEY)
                             .and_then(Value::as_object);
@@ -858,8 +861,15 @@ pub(crate) fn create_agent_session_params_for_project(
                                 )
                             })
                             .unwrap_or((None, None));
-                        let resolved_default =
-                            crate::agent_model_pins::resolve_launch_default(fam, Some(&settings));
+                        let resolved_default = custom_agent
+                            .is_none()
+                            .then(|| {
+                                crate::agent_model_pins::resolve_launch_default(
+                                    fam,
+                                    Some(&settings),
+                                )
+                            })
+                            .flatten();
                         let non_placeholder = |value: Option<String>| {
                             value.filter(|v| {
                                 !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(v)
@@ -905,10 +915,14 @@ pub(crate) fn create_agent_session_params_for_project(
                         } else {
                             raw_owner_configured_command.clone()
                         };
-                        let ignored_owner_tokens = crate::acp::spec::ignored_owner_command_tokens(
-                            fam,
-                            owner_notice_command.as_deref(),
-                        );
+                        let ignored_owner_tokens = if custom_agent.is_some() {
+                            Vec::new()
+                        } else {
+                            crate::acp::spec::ignored_owner_command_tokens(
+                                fam,
+                                owner_notice_command.as_deref(),
+                            )
+                        };
                         let joined = ignored_owner_tokens.join(" ");
                         // Dismissed for this agent while it named these flags: no card
                         // (acp/ignored_flags.rs).
@@ -989,6 +1003,7 @@ pub(crate) fn create_agent_session_params_for_project(
                                 fam,
                                 owner_notice_command.as_deref(),
                             ),
+                            custom_agent,
                         };
                         let acp_cmd = crate::acp::spec::build_acp_host_launch_command_with_profile(
                             fam,
@@ -1518,6 +1533,21 @@ fn pin_remembered_agent_model(
         .clone()
         .or_else(|| default_agent_command(family).map(str::to_string))
         .unwrap_or_else(|| family.to_string());
+    // A custom agent that runs its own Command starts on the model that command picks
+    // (acp/custom_command.rs, GitHub #1091), unless the start asks for one. Its marker is a
+    // session one, never "learn": its profile's model must not become built-in OMP's default.
+    if requested_model.is_none()
+        && requested_effort.is_none()
+        && agent_id.starts_with("custom-")
+        && read_text_from_map(agent_config, "command")
+            .is_some_and(|saved| crate::acp::custom_command::runs_own_command(family, &saved))
+    {
+        runtime_settings.insert(
+            SESSION_PIN_KEY.to_string(),
+            session_marker(ORIGIN_SESSION, None),
+        );
+        return Ok(command);
+    }
     if requested_model.is_some() || requested_effort.is_some() || command_names_model(&base, family)
     {
         let requested = requested_model.map(|model| ModelPin {
@@ -1529,6 +1559,18 @@ fn pin_remembered_agent_model(
             SESSION_PIN_KEY.to_string(),
             session_marker(ORIGIN_SESSION, requested.as_ref()),
         );
+        return Ok(command);
+    }
+    // OpenCode's terminal app has no launch model option: its command stays as it is, and the
+    // marker carries the start model, which a Native start hands its host and a Terminal-based
+    // start gets as a `/model` line ahead of its first message
+    // (`session_chat_opencode::start_model_line`).
+    if family == "opencode" {
+        let marker = match resolve_launch_default(family, Some(settings)) {
+            Some(pin) => session_marker(ORIGIN_DEFAULT, Some(&pin)),
+            None => session_marker(ORIGIN_LEARN, None),
+        };
+        runtime_settings.insert(SESSION_PIN_KEY.to_string(), marker);
         return Ok(command);
     }
     let pinned = resolve_launch_default(family, Some(settings)).and_then(|pin| {
@@ -1846,6 +1888,28 @@ pub(crate) fn gated_owner_command(
         .or_else(|| read_text_from_map(launch_settings, "agentCommand"))
 }
 
+/// The custom agent whose own saved Command a Native launch of `family` runs, copied where the
+/// host reads it (acp/custom_command.rs). Only the saved agent (`customAgents`) is read, never the
+/// request's `launchSettings` (CDXC:AgentProviders 2026-11-30 below).
+pub(crate) fn native_custom_agent(project: &Value, agent_id: &str, family: &str) -> Option<String> {
+    // A project added after the last agent edit launches from the global list (CDXC:AgentLauncher
+    // 2026-10-17 below), so a fork or wake there still finds the agent.
+    let global_agents_project = project_with_global_agent_list_from_state(project);
+    let project = global_agents_project.as_ref().unwrap_or(project);
+    let agent = saved_custom_agent(project, agent_id)?;
+    let id = read_text_from_map(agent, "agentId")?;
+    let command = read_text_from_map(agent, "command")?;
+    if !crate::acp::custom_command::is_valid_custom_agent_id(&id)
+        || !crate::acp::custom_command::runs_own_command(family, &command)
+    {
+        return None;
+    }
+    if let Err(error) = crate::acp::custom_command::sync(&id, &command) {
+        eprintln!("[Native] Could not save the custom agent's command: {error}");
+    }
+    Some(id)
+}
+
 /// Copies a saved Settings "Any ACP agent"'s command into the ACP store under its family before
 /// it starts or wakes, so the host runs what Settings shows.
 ///
@@ -2004,6 +2068,17 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     };
     let command = with_codex_no_daemon(agent_id, icon, &command);
     let command = with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace);
+    // A coordinator starts without its agent's own question tool where the agent can turn one
+    // off (CDXC:Coordinators 2026-12-03 in coordinators/question_ping.rs).
+    let command = if coordinator {
+        let family = default_agent_session_title_name(agent_id)
+            .map(|_| agent_id.to_string())
+            .or_else(|| icon.and_then(default_agent_icon_to_id).map(str::to_string))
+            .or_else(|| infer_agent_id_from_command_executable(&command));
+        crate::coordinators::coordinator_question_tool_off(family.as_deref(), &command)
+    } else {
+        command
+    };
     let command = crate::connectors::with_connector_tools(agent_id, icon, &command);
     // Last, so the steps above still read the program's own name (agent_cli/launch_path.rs).
     let command = crate::agent_cli::launch_path::with_reachable_program(&command);

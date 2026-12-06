@@ -506,6 +506,9 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
     if let Some(send_on_pick) = result.send_on_pick {
         state.core.send_on_pick_enabled = send_on_pick;
     }
+    if let Some(enabled) = result.branch_changed_card {
+        state.core.branch_changed_card_enabled = enabled;
+    }
     if let Some(wait) = result.answers_wait_for_idle {
         state.core.answers_wait_for_idle = wait;
     }
@@ -580,6 +583,10 @@ pub fn apply_authoritative(
     restore_blocking: bool,
     context: &crate::state::ChatContext,
 ) {
+    // Only a live frame or read restores blocking state; the saved copies never do.
+    if restore_blocking {
+        crate::extras::saved_copy::confirmed(state);
+    }
     // A detail-mode history prefix survives a re-read of the same epoch when the window still
     // overlaps it; otherwise the prefix is dropped and the cursor restarts.
     let overlap = result

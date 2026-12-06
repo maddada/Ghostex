@@ -583,7 +583,7 @@ impl Render for ShareLinkPopoverWindow {
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(green)
                                                 .child(div().size(px(6.0)).rounded_full().bg(green))
-                                                .child("Live"),
+                                                .child(ghostex_i18n::tr("Live")),
                                         )
                                     }),
                             )
@@ -645,38 +645,25 @@ impl Render for ShareLinkPopoverWindow {
                     .py(px(14.0))
                     .text_size(px(12.5))
                     .text_color(hsla(p.muted))
-                    .child("Checking sharing status…"),
+                    .child(ghostex_i18n::tr("Checking sharing status…")),
             );
         } else if !enabled && active.is_none() {
-            body = body
-                .child(
-                    div()
-                        .w_full()
-                        .px(px(12.0))
-                        .py(px(10.0))
-                        .rounded(px(10.0))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .bg(hsla(p.panel))
-                        .text_size(px(12.5))
-                        .line_height(px(18.0))
-                        .text_color(hsla(p.muted))
-                        .child("Sharing is turned off in Settings > Sharing. Turn it on to create public tunnel links from this computer."),
+            body = body.child(
+                NoticeCard::new(
+                    "share-popover-sharing-off",
+                    "titlebar/world.svg",
+                    "Sharing is off",
                 )
-                .child(modal_action_button(
-                    &p,
-                    "share-popover-enable",
-                    if self.busy {
-                        "Turning on…"
-                    } else {
-                        "Turn on Sharing"
-                    },
-                    None,
-                    ModalButtonTone::Primary,
-                    self.busy,
-                    |this, _window, cx| this.enable_sharing(cx),
-                    cx,
-                ));
+                .body("Turn it on to make public links from this computer.")
+                .action(
+                    NoticeAction::primary(
+                        "Turn on Sharing",
+                        bind_press(cx, |this: &mut Self, _window, cx| this.enable_sharing(cx)),
+                    )
+                    .busy(self.busy),
+                )
+                .render(&NoticeColors::modal(&p)),
+            );
         } else if let Some(share) = active {
             let share_id = share["shareId"]
                 .as_str()
@@ -817,7 +804,7 @@ impl Render for ShareLinkPopoverWindow {
                                     div()
                                         .text_size(px(12.5))
                                         .text_color(hsla(p.muted))
-                                        .child("Passcode"),
+                                        .child(ghostex_i18n::tr("Passcode")),
                                 )
                                 .child(
                                     div()

@@ -21,6 +21,10 @@
 //! - `op: "setProject"`: `projectId` and `on`; a worktree's main project is changed instead.
 //! - `op: "setSession"`: `projectId`, `sessionId` and `on` (`toggle: true` flips it). Putting a
 //!   project or a session in is the user's too; taking one out is open to everyone.
+//! - `op: "leaveCard"`: `projectId` and `sessionId`; "Leave it" on the card that waits in
+//!   that chat: Autopilot never answers that card (autopilot/card.rs). `{ left }` says whether a
+//!   card was taken back (false once Autopilot already decided). Open to everyone, as it only
+//!   narrows what Autopilot does.
 //! - `op: "decide"`: the supervisor's decision for one session (`ghostex autopilot decide`):
 //!   `projectId`, `sessionId`, and `answers` (one pick per open question, in order), `message`
 //!   (sent to it as the user's), `reload: true` (reload it on its own conversation), `leave` (a
@@ -349,9 +353,27 @@ fn handle(
                 config.set_session(&project_id, main.as_deref(), &session_id, on)
             }))?)
         }
+        "leaveCard" => {
+            let project_id = text(params, "projectId")
+                .ok_or_else(|| DomainStateError::bad_request("projectId is required."))?;
+            let session_id = text(params, "sessionId")
+                .ok_or_else(|| DomainStateError::bad_request("sessionId is required."))?;
+            let left = autopilot::card::take_back(&project_id, &session_id);
+            if left {
+                super::autopilot_judge::drop_flagged_check(&(project_id.clone(), session_id.clone()));
+                crate::server::republish_session_chat(state, &project_id, &session_id);
+                // A thread's card relayed to its coordinator's chat loses its line there too.
+                crate::coordinators::republish_relaying_coordinators(
+                    state,
+                    &project_id,
+                    &session_id,
+                );
+            }
+            return Ok(json!({ "left": left }));
+        }
         other => {
             return Err(DomainStateError::bad_request(format!(
-                "Unknown op \"{other}\": use read, set, setProject, setSession, supervisorMenu or supervisorPick."
+                "Unknown op \"{other}\": use read, set, setProject, setSession, leaveCard, supervisorMenu or supervisorPick."
             )))
         }
     };
@@ -516,6 +538,9 @@ fn read_view(
         "supervisor": supervisor_view(state),
         // The Supervisor model and When it's at its limit rows' buttons (logo, model, effort).
         "supervisorLabels": super::autopilot_supervisor_menu::labels(config),
+        // The question waits this computer takes, Right away (0) among them; the phone offers Right
+        // away and words approvals as answered at once only when this is here.
+        "answerWaits": autopilot::ANSWER_WAITS,
     })
 }
 
@@ -618,7 +643,7 @@ async fn decide(
     if approve || decline.is_some() {
         return decide_flagged(state, caller, &key, text(params, "check"), approve, decline).await;
     }
-    let (title, project, bot) = {
+    let (title, project, bot, session) = {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
             code: "internalError",
             message: error.to_string(),
@@ -638,8 +663,28 @@ async fn decide(
             session["title"].as_str().unwrap_or_default().to_string(),
             project,
             bot,
+            session,
         )
     };
+    // The user pressed "Leave it" on the card that waits (an approval, a question or a
+    // Ghostex question form): the supervisor neither answers it nor acts on the session while it
+    // waits. Blocking: a Native chat's host is asked which card it waits on.
+    let taken = {
+        let (state, key) = (state.clone(), key.clone());
+        tokio::task::spawn_blocking(move || {
+            super::autopilot_answers::waiting_card_taken_back(&state, &session, &key)
+        })
+        .await
+        .unwrap_or(false)
+    };
+    if taken && (!answers.is_empty() || message.is_some() || reload) {
+        return Err(DomainStateError {
+            code: "invalidState",
+            message:
+                "The user took this card back with \"Leave it\", so Autopilot leaves it to them."
+                    .to_string(),
+        });
+    }
     // A bot's conversation is a chat, not a task: Autopilot types nothing into it (CDXC:Bots
     // 2026-11-08, bot_projects.rs).
     if bot && (message.is_some() || !answers.is_empty() || reload) {
@@ -687,6 +732,7 @@ async fn decide(
             saw: "The supervisor looked at it.".to_string(),
             did: did.clone(),
             rule: "supervisor".to_string(),
+            why: String::new(),
             outcome: if leave.is_some() && answers.is_empty() {
                 autopilot::Outcome::Parked
             } else {
@@ -694,6 +740,11 @@ async fn decide(
             },
         },
     );
+    if let Some(note) = leave.as_deref().filter(|_| answers.is_empty()) {
+        autopilot::card::supervisor_left(&key.0, &key.1, &autopilot::card::wont_run_reason(note));
+    }
+    crate::server::republish_session_chat(state, &key.0, &key.1);
+    crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
     super::autopilot_judge::forget_session(&key);
     Ok(json!({ "did": did }))
 }
@@ -822,6 +873,7 @@ async fn decide_flagged(
             saw: format!("{}: {command}", check.kind.saw()),
             did: did.clone(),
             rule: check.kind.rule().to_string(),
+            why: String::new(),
             outcome: autopilot::Outcome::Done,
         },
     );

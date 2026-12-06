@@ -180,18 +180,33 @@ fn record_attention_row(
             message: format!("SQLite gxserver state error: {error}"),
         })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    // CDXC:Notifications 2026-12-06 DECISION (W282, server/src/worker_alerts.rs
+    // `is_background_session`): Ghostex's own background sessions (the Autopilot supervisor and
+    // agent-started `ghostex help ask` helpers) never write a Finished row or send a push on turn
+    // end, regardless of `Alert me for` or `Workers`. Needs-input waits, approvals and bells still
+    // notify.
+    if kind == NOTIFICATION_FEED_KIND_FINISHED
+        && crate::worker_alerts::is_background_session_for_paths(&state.paths, &repository, session)
+    {
+        return Ok(false);
+    }
     // CDXC:Notifications 2026-11-14 (server/src/worker_alerts.rs): a coordinator's thread's own
     // news (its finished turn, Q3241; its question card, Q3244) is the coordinator's: no row while
     // Workers is Off, and its push follows the phone's Workers choice (with worker questions also
     // following Questions when the phone turns on Include worker questions). What only the user
     // can do in it (an approval, a permission, a bell) is the user's, and opens the coordinator
     // (Q3243).
+    // CDXC:Notifications 2026-12-06 DECISION (server/src/worker_alerts.rs `is_worker_session`):
+    // Finished rows are suppressed for every worker thread (local open, local resolved, and
+    // threads started by a coordinator on another computer via `remoteCoordinatorThreadOf` /
+    // `coordinatorThread`).
     let needs_input_alert_kind = (kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT)
         .then(|| crate::push::classify_needs_input(session));
     let coordinator = crate::worker_alerts::worker_coordinator(&db, project_id, session_id);
-    let worker_news = coordinator.is_some()
-        && (kind == NOTIFICATION_FEED_KIND_FINISHED
-            || needs_input_alert_kind == Some(crate::push::message::AlertKind::Question));
+    let is_thread = coordinator.is_some() || crate::worker_alerts::is_worker_session(&db, session);
+    let worker_news = (is_thread && kind == NOTIFICATION_FEED_KIND_FINISHED)
+        || (coordinator.is_some()
+            && needs_input_alert_kind == Some(crate::push::message::AlertKind::Question));
     let worker_alert_kind = if kind == NOTIFICATION_FEED_KIND_FINISHED {
         crate::push::message::AlertKind::ThreadReport
     } else {
@@ -225,8 +240,9 @@ fn record_attention_row(
     // phone and the computer's sound agree (packages/gx-core/src/alert_rule.rs).
     // CDXC:Notifications 2026-12-02: phone pushes also follow this computer's `Alert me for`
     // setting (`attentionAlertsFor`), because the phone's own `attentionAlertsFor` does not reach
-    // gxserver; the bell still keeps every finished row unread. Routine turn ends from Autopilot's
-    // supervisor project (`autopilotSupervisorProject`) never push even under All.
+    // gxserver; the bell still keeps every finished row unread. Ghostex background sessions'
+    // finished turns are already dropped above and marked `AlertRole::Background` in the alert
+    // rule (CDXC:Notifications 2026-12-06).
     let verdict =
         attention_row_alert_verdict(state, &db, &repository, session, project_id, session_id);
     if worker_news {
@@ -289,15 +305,17 @@ fn record_attention_row(
 /// The phone's thread report for a thread's finished turn stored as already seen, which writes no
 /// row (CDXC:Notifications 2026-11-14, Q3241 in server/src/worker_alerts.rs).
 fn announce_quiet_thread_report(state: &AppState, session: &Value) {
-    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let Ok(db) = open_gxserver_database_with_busy_timeout(&state.paths, OBSERVER_BUSY_TIMEOUT)
     else {
         return;
     };
-    if !crate::worker_alerts::is_worker(&db, text("projectId"), text("sessionId")) {
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    if crate::worker_alerts::is_background_session_for_paths(&state.paths, &repository, session) {
         return;
     }
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    if !crate::worker_alerts::is_worker_session(&db, session) {
+        return;
+    }
     crate::push::announce_worker_event(
         state,
         &repository,
@@ -310,8 +328,7 @@ struct RowAlertVerdict {
     /// Whether this attention alerts at `AttentionAlerts::All` (same as `attention.alerts` on
     /// presentation snapshots; controls whether the bell row stays unread).
     bell_alerts: bool,
-    /// Whether this row should push to paired phones (applies this computer's `attentionAlertsFor`
-    /// and suppresses routine turn ends from Autopilot's supervisor project).
+    /// Whether this row should push to paired phones (applies this computer's `attentionAlertsFor`).
     push_alerts: bool,
 }
 
@@ -327,7 +344,14 @@ fn attention_row_alert_verdict(
 ) -> RowAlertVerdict {
     let now = crate::presentation::now_iso();
     let mut attention = crate::presentation::attention_state(session, &now);
-    let role = crate::presentation::recorded_alert_role(db, project_id, session_id);
+    let role = crate::presentation::recorded_alert_role(
+        db,
+        repository,
+        &state.paths,
+        session,
+        project_id,
+        session_id,
+    );
     // For a coordinator, Needs you only reads whether the turn put something new on its board for
     // the user (CDXC:Notifications 2026-11-13 in coordinators/work.rs `raised_for_user_since`); a
     // turn that ended while its threads work never gets here (2026-11-14, quiet_turn_end.rs).
@@ -355,18 +379,7 @@ fn attention_row_alert_verdict(
             push_alerts: false,
         };
     }
-    let is_supervisor_project = repository
-        .get_project(project_id)
-        .ok()
-        .flatten()
-        .is_some_and(|project| {
-            crate::autopilot::is_supervisor_project_for_paths(&state.paths, &project)
-        });
-    let alerts_for = if is_supervisor_project {
-        ghostex_gx_core::AttentionAlerts::NeedsYou
-    } else {
-        crate::presentation::computer_attention_alerts_for(&state.paths)
-    };
+    let alerts_for = crate::presentation::computer_attention_alerts_for(&state.paths);
     let push_alerts = crate::presentation::attention_state_alerts_for(
         role,
         &attention,

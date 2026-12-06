@@ -357,6 +357,25 @@ pub enum PendingState {
         answer: Value,
         at_ms: u64,
     },
+    /// Writing the pairing failed off the phone's ask (a Windows SSH setup, windows_phone_ssh.rs):
+    /// the phone's next ask hears why, as it would have from the ask itself.
+    Failed {
+        failure: FinishFailure,
+        at_ms: u64,
+    },
+}
+
+/// Why a pairing finished off the phone's ask failed, kept until the phone asks again.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FinishFailure {
+    /// The Windows administrator prompt was declined.
+    Declined,
+    KeyHeld {
+        name: String,
+        paired: String,
+    },
+    BadRequest(String),
+    Internal(String),
 }
 
 /// The kind of data a waiting pairing keeps with its approval request (`ApprovalStore::attach`).
@@ -455,12 +474,13 @@ impl PendingPairing {
             requested_at_ms: self.requested_at_ms,
             expires_at_ms: self.expires_at_ms,
             over_ssh: self.over_ssh,
+            sets_up_ssh: super::windows_phone_ssh::approval_sets_up_ssh(&self.action.params),
         }
     }
 
     fn is_live(&self, now_ms: u64) -> bool {
         match &self.state {
-            PendingState::Finished { at_ms, .. } => {
+            PendingState::Finished { at_ms, .. } | PendingState::Failed { at_ms, .. } => {
                 now_ms < at_ms + super::pair_device::FINISHED_PAIRING_RETENTION_MS
             }
             PendingState::Finalizing => true,
@@ -624,6 +644,16 @@ impl RemotePairingRuntime {
         }
     }
 
+    /// Writing `id` failed off the phone's ask; its next ask hears `failure`.
+    pub fn fail_pending(&self, id: &str, failure: FinishFailure, now_ms: u64) {
+        if let Some(pending) = self.pending_map().get_mut(id) {
+            pending.state = PendingState::Failed {
+                failure,
+                at_ms: now_ms,
+            };
+        }
+    }
+
     pub fn remove_pending(&self, id: &str) -> Option<PendingPairing> {
         self.pending_map().remove(id)
     }
@@ -636,6 +666,13 @@ impl RemotePairingRuntime {
     pairing device key. A code taken on its way (or by an agent that read it) pairs nothing else, and
     the code the Connect a Computer window shows is untouched. Single use, five minutes, and the
     usual pairing attempt limit, like any code.
+    */
+    /*
+    CDXC:ServerLinks 2026-12-05 WHY:
+    Spending this code is also what marks a card as that server's link back (`linkBackOf` in
+    `begin_pairing`), the only card this computer's owner may approve with the same click as the
+    link's first card (the user's "One approval if I own both" in server_links.rs;
+    server_link_back.rs). A card made with any other code waits for its own Approve.
     */
     /// A new code that pairs only `device_public_key`, for five minutes, once.
     pub fn bind_secret(&self, device_public_key: &str, now_ms: u64) -> String {
@@ -673,6 +710,38 @@ impl RemotePairingRuntime {
             }
             Some(_) => BoundSecret::OtherKey,
         }
+    }
+
+    /// The approval ids of the waiting cards marked as `server_id`'s link back
+    /// (`server_link_back::LINK_BACK_OF`).
+    pub fn waiting_link_back(&self, server_id: &str, now_ms: u64) -> Vec<String> {
+        self.pending_map()
+            .values()
+            .filter(|pending| pending.is_live(now_ms) && pending.state == PendingState::Waiting)
+            .filter(|pending| {
+                pending
+                    .action
+                    .params
+                    .get(super::server_link_back::LINK_BACK_OF)
+                    .and_then(serde_json::Value::as_str)
+                    == Some(server_id)
+            })
+            .map(|pending| pending.approval_id.clone())
+            .collect()
+    }
+
+    /// Whether `secret_hash` is a live bound code for `device_public_key`, without spending it.
+    pub fn holds_bound_secret(
+        &self,
+        secret_hash: &str,
+        device_public_key: &str,
+        now_ms: u64,
+    ) -> bool {
+        self.bound_secrets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(secret_hash)
+            .is_some_and(|(key, until)| key == device_public_key && *until > now_ms)
     }
 
     /// Records a renewal's timestamp; `false` for one no newer than the last accepted.

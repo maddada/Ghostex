@@ -12,6 +12,8 @@
 
 use std::cell::RefCell;
 
+mod math;
+
 use ghostex_gx_chat_json::JsonChatCore;
 
 thread_local! {
@@ -223,6 +225,22 @@ pub unsafe extern "C" fn gx_account_usage_columns(
     finish(ghostex_gx_chat_json::account_usage_columns(answer, now_ms))
 }
 
+/// The Limits view's cards for a JSON array of account rows, without a chat core.
+///
+/// # Safety
+/// The rows range must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_limits_cards(
+    now_ms: f64,
+    rows_ptr: *const u8,
+    rows_len: usize,
+) -> *const u8 {
+    let Some(rows) = text(rows_ptr, rows_len) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(ghostex_gx_chat_json::limits_cards(rows, now_ms))
+}
+
 /// One Cloud Boxes provider call (`ghostex_gx_cloud::json_api::call`): a request built or an answer
 /// read, for the phone's computer-off path (apps/mobile/app/src/cloudBoxes/providerOps.ts).
 ///
@@ -273,6 +291,23 @@ pub unsafe extern "C" fn gx_beads_bead(
         return finish(BAD_TEXT.to_string());
     };
     finish(ghostex_gx_core::beads_view::json_api::bead(arguments))
+}
+
+/// One maths formula typeset for the phone's chat (`math::typeset`): `{"latex", "display",
+/// "fontSize", "color"}` in, `{"ok": {"svg", "width", "height", "baseline"}}` out
+/// (apps/mobile/app/src/chat/native/transcript/markdown/MathFormula.tsx).
+///
+/// # Safety
+/// The arguments range must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_typeset_math(
+    arguments_ptr: *const u8,
+    arguments_len: usize,
+) -> *const u8 {
+    let Some(arguments) = text(arguments_ptr, arguments_len) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(math::typeset(arguments))
 }
 
 /// The one session menu's layout (`ghostex_gx_core::session_menu_layout::layout_json`): every row's

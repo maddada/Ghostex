@@ -9,7 +9,9 @@
 //! Connect a computer: `computer` (its code and the box for the other computer's code),
 //! `computer-words` (a pasted code, waiting for Approve there), `computer-done` (connected, with
 //! Connect both ways), `computer-password` (the other computer kept no key: its password),
-//! `computer-both` (Connect both ways finished).
+//! `computer-both` (Connect both ways finished), `computer-unreachable` (approved, then signing in
+//! can't reach it: Can't reach, with Use SSH details), `computer-lost` (gxserver heard nothing while
+//! waiting: Lost touch, with Use SSH details).
 //! Asking for the code refused (this app's owner key waits for an Approve): `refused` (Connect a
 //! device), `refused-computer` (Connect a computer's Code tab), `refused-headless` (its Headless
 //! server tab).
@@ -79,6 +81,7 @@ fn ssh_server_of(state: &str) -> SshServer {
         return SshServer {
             installed: Some(true),
             install_command: None,
+            phone_approval_sets_up: false,
         };
     }
     if state.contains("ssh-missing") || state.contains("ssh-installing") {
@@ -86,6 +89,7 @@ fn ssh_server_of(state: &str) -> SshServer {
             installed: Some(false),
             install_command: (!state.contains("nopm"))
                 .then(|| "sudo apt install openssh-server".to_string()),
+            phone_approval_sets_up: false,
         };
     }
     SshServer::default()
@@ -106,6 +110,7 @@ fn poll_answer(state: &str) -> ConnectPoll {
             phone: true,
             words: vec!["harbor".into(), "koala".into(), "angle".into()],
             approval_id: "approval-1".to_string(),
+            sets_up_ssh: false,
         }]
     } else {
         Vec::new()
@@ -126,9 +131,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let slot: Slot = Rc::new(RefCell::new(None));
     let host_slot = slot.clone();
     let state = demo.state.clone();
+    // The pasted code goes in once, so leaving the pairing (Use SSH details) doesn't start it again.
+    let join_started = Rc::new(std::cell::Cell::new(false));
     let host: ConnectDeviceHost = Rc::new(move |command, cx: &mut App| {
         let slot = host_slot.clone();
         let state = state.clone();
+        let join_started = join_started.clone();
         match command {
             ConnectDeviceCommand::Prepare => {
                 cx.spawn(async move |cx| {
@@ -249,8 +257,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     with_view(&slot, cx, |modal, cx| {
                         modal.poll_answered(poll_answer(&state), cx)
                     });
-                    if state.starts_with("computer-") && !state.starts_with("computer-ssh-") {
+                    if state.starts_with("computer-")
+                        && !state.starts_with("computer-ssh-")
+                        && !join_started.get()
+                    {
                         with_view_window(&slot, cx, |modal, window, cx| {
+                            join_started.set(true);
                             modal.preview_join(OTHER_CODE, window, cx)
                         });
                     }
@@ -337,6 +349,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 cx.spawn(async move |cx| {
                     let answer = if state == "computer-words" {
                         serde_json::json!({ "status": "pending" })
+                    } else if state == "computer-lost" {
+                        serde_json::json!({ "status": "unreachable" })
                     } else {
                         serde_json::json!({
                             "status": "approved",
@@ -358,8 +372,13 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             }
             ConnectDeviceCommand::ReadSignIn { .. } => {
                 cx.spawn(async move |cx| {
+                    let signed_in = if state == "computer-unreachable" {
+                        "sshFailed"
+                    } else {
+                        "connected"
+                    };
                     with_view(&slot, cx, |modal, cx| {
-                        modal.sign_in_state(Some("connected".to_string()), None, cx)
+                        modal.sign_in_state(Some(signed_in.to_string()), None, cx)
                     });
                     if state == "computer-both" {
                         with_view(&slot, cx, |modal, cx| modal.preview_connect_back(cx));

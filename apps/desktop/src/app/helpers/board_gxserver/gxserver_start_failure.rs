@@ -103,7 +103,22 @@ fn plain_reason(
 ) -> String {
     let lines = last_lines(output, QUOTED_LINES);
     if let Some(port) = port_in_use(&lines) {
-        let holder = holder_of(port).unwrap_or_else(|| "another program".to_string());
+        let holder = holder_of(port);
+        // A program that has the port without listening on it is only found by gxserver, which
+        // names it itself (Linux, server/src/server/port_takeover_linux.rs).
+        if holder.is_none() {
+            let named = lines.iter().rev().find(|line| {
+                line.contains("already in use by ")
+                    && (line.contains("(process ")
+                        || line.contains("self-connected")
+                        || line.contains("another account")
+                        || line.contains("still closing"))
+            });
+            if let Some(named) = named {
+                return named.clone();
+            }
+        }
+        let holder = holder.unwrap_or_else(|| "another program".to_string());
         return format!(
             "Port {port} is already in use by {holder}, so it can\u{2019}t listen there. Quit that program, then click Try again."
         );

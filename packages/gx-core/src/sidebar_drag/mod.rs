@@ -19,6 +19,8 @@
 
 mod added_project;
 mod inventory;
+#[cfg(test)]
+mod manual_order_tests;
 mod merged_project_move;
 mod order_write;
 mod pinned_order;

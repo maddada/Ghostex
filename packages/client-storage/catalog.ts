@@ -567,6 +567,14 @@ export const storageCatalog = Object.freeze({
     'ghostex.manage.annotateSettings',
     objectCodec
   ),
+  visualPageKeptDrafts: define(
+    'visualPageKeptDrafts',
+    "Live page notes not saved on the page's computer yet",
+    desktop + 'src/app/window/visual_page_modal/kept_draft.rs',
+    'ghostex.visualPage.keptDraft.',
+    objectCodec,
+    { ...protectedDisk, maxEntryBytes: 4 * MiB, maxBytes: 32 * MiB, maxEntries: 500, maxAgeMs: 30 * day }
+  ),
   commitAgent: define(
     'commitAgent',
     'Commit prompt agent',
@@ -655,6 +663,14 @@ export const storageCatalog = Object.freeze({
     desktop + 'views/work/grouping.ts',
     'ghostex.work.groupBy',
     enumCodec(['none', 'status', 'repo', 'project', 'assignee', 'type', 'pullRequest', 'updated'])
+  ),
+  usageLastAnswer: define(
+    'usageLastAnswer',
+    "Usage's last figures per computer",
+    desktop + 'src/app/window/usage_window/saved.rs',
+    'ghostex.usage.lastAnswer.',
+    objectCodec,
+    { ...cache, maxEntries: 64 }
   ),
 } as const);
 

@@ -19,9 +19,9 @@ pub use crate::document::composer::{
 };
 pub use crate::document::frame::{Frame, ItemsSplice, MinimapMarker, RowDetails};
 pub use crate::document::panels::{
-    AccountStatus, ChatPill, CompactBeforeSendOffer, CompactHint, DeferredWorkRow, HostAction,
-    NativeSwitchOffer, PillDot, SavedDraftPill, TerminalTail, TerminalTailNotice, ViewChip,
-    WorkingCard, WorkingStrip,
+    AccountStatus, ChatPill, ClearArmedLine, CompactBeforeSendOffer, CompactHint, DeferredWorkRow,
+    HostAction, NativeSwitchOffer, PillDot, SavedDraftPill, TerminalTail, TerminalTailNotice,
+    ViewChip, WorkingCard, WorkingStrip,
 };
 pub use crate::document::question::{
     AsyncQuestions, PendingAsyncQuestion, QuestionCard, QuestionControls, QuestionDraft,
@@ -29,4 +29,6 @@ pub use crate::document::question::{
 pub use crate::document::queue::{Queue, QueueCapabilities, QueuedPrompt};
 pub use crate::document::snapshot::{Document, Shared, SharedForms, SharedValue};
 pub use crate::document::transcript::{GroupedTurn, ProjectedMessage, TranscriptItem, WorkTally};
-pub use crate::document::view::{EmptyState, LoadingNotice, NewSessionWelcome, ViewState};
+pub use crate::document::view::{
+    EmptyState, LoadingNotice, NewSessionWelcome, SavedCopyNotice, ViewState,
+};

@@ -268,6 +268,9 @@ impl GhostexGpuiApp {
         };
         let background = cx.background_executor().clone();
         let expected_session_id = target.shell_session_id;
+        // The session by computer, project and session id: its number alone restarts in every
+        // project, so a project switch during the round trip would match another project's tab.
+        let expected_session = self.workspace_terminal_key_for_shell_session(expected_session_id);
         cx.spawn(async move |this, cx| {
             let verdict = background
                 .spawn(async move { docs_annotation_feedback_composer_state(rpc_target) })
@@ -279,6 +282,10 @@ impl GhostexGpuiApp {
                 let delivery = match (current, verdict.as_deref()) {
                     (Some(current), Some("ready"))
                         if current.shell_session_id == expected_session_id
+                            && expected_session.is_some()
+                            && this.workspace_terminal_key_for_shell_session(
+                                current.shell_session_id,
+                            ) == expected_session
                             && current.surface == DocsAnnotationFeedbackSurface::Terminal
                             && this.insert_manage_file_context_into_agents_session(
                                 current.shell_session_id,

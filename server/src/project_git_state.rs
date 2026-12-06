@@ -35,6 +35,10 @@ use crate::typed_operations::{dispatch_typed_operation_endpoint, TypedOperationE
 
 pub const READ_PROJECT_GIT_STATE_ENDPOINT: &str = "/api/readProjectGitState";
 
+/// How many repos of a project that spans several are read at once (each read runs about eight
+/// git processes side by side).
+const MULTI_REPO_READS_AT_ONCE: usize = 4;
+
 /// How many untracked files one `countFileLines` call sums (`CDXC:Git 2026-08-16`).
 const UNTRACKED_LINE_COUNT_BATCH_SIZE: usize = 200;
 
@@ -212,17 +216,26 @@ pub async fn read_project_git_state(
             result => result,
         };
     }
-    // A project that spans several repos reads each repo (not cached: the cache keys on one
-    // checkout).
-    if let Some(state) = read_multi_repo_git_state(&projects, &project_id).await? {
-        let mut state = state;
-        if flag("gitHub") {
-            state["gitHub"] = read_git_hub_state(&projects, &project_id).await?;
+    // A project that spans several repos reads each repo (not cached: the cache's folder watch
+    // follows one checkout's Git folder, not a submodule's); the GitHub probe runs beside them.
+    if let Some((project, set)) =
+        crate::git_ship_workflow::multi_repo_project(&projects, &project_id).await
+    {
+        let git_hub = async {
+            match flag("gitHub") {
+                true => read_git_hub_state(&projects, &project_id).await.map(Some),
+                false => Ok(None),
+            }
+        };
+        let (mut state, git_hub) =
+            tokio::try_join!(read_multi_repo_git_state(&project, &set), git_hub)?;
+        if let Some(git_hub) = git_hub {
+            state["gitHub"] = git_hub;
         }
         return Ok(state);
     }
     let state = match diff_stats_cache::read_git_state_cached(&projects, || {
-        read_git_state(&projects, &project_id)
+        read_git_state(&projects, &project_id, false)
     })
     .await
     {
@@ -246,28 +259,47 @@ pub async fn read_project_git_state(
 /// CDXC:Changes 2026-11-27 WHY: a Commit first reads this to check the picked files; read in the
 /// project folder alone, a folder of repos was "not a repository" and a submodule's files were
 /// unknown, so the Commit refused files Changes had offered.
+///
+/// CDXC:Git 2026-12-03 WHY: the titlebar Git menu of the Ghostex checkout itself (eleven
+/// submodules, code-server's with a thousand untracked watchman cookies) took 4 to 7 seconds per
+/// read on a busy computer: the repos were read one after another and the project's own
+/// `git status` walked every submodule's files again. The repos are now read a few at a time
+/// (`MULTI_REPO_READS_AT_ONCE`) and the project's own status leaves the submodules' insides to
+/// their own reads. Each read is still a fresh one: the change-gated cache (diff_stats_cache.rs)
+/// was tried and left out, as its watch does not follow a submodule's Git folder (a fetch there
+/// went unseen) and starting a watch per repo took seconds.
 async fn read_multi_repo_git_state(
-    projects: &[Value],
-    project_id: &str,
-) -> Result<Option<Value>, TypedOperationError> {
-    let Some((project, set)) =
-        crate::git_ship_workflow::multi_repo_project(projects, project_id).await
-    else {
-        return Ok(None);
-    };
+    project: &Value,
+    set: &crate::multi_repo::RepoSet,
+) -> Result<Value, TypedOperationError> {
+    use crate::multi_repo::RepoKind;
     let lead = set
         .repos
         .iter()
-        .position(|repo| repo.kind == crate::multi_repo::RepoKind::Root)
+        .position(|repo| repo.kind == RepoKind::Root)
         .unwrap_or(0);
+    let has_submodules = set
+        .repos
+        .iter()
+        .any(|repo| repo.kind == RepoKind::Submodule);
+    let turns = tokio::sync::Semaphore::new(MULTI_REPO_READS_AT_ONCE);
+    let reads = set.repos.iter().map(|repo| {
+        let (repo_id, row) = crate::git_ship_workflow::repo_project_row(project, repo);
+        let skip_submodules = has_submodules && repo.kind == RepoKind::Root;
+        let turns = &turns;
+        async move {
+            let _turn = turns.acquire().await;
+            read_git_state(&[row], &repo_id, skip_submodules).await
+        }
+    });
+    let states = futures_util::future::join_all(reads).await;
     let mut files: Vec<Value> = Vec::new();
     let (mut additions, mut deletions, mut ahead, mut behind) = (0i64, 0i64, 0i64, 0i64);
     let (mut github, mut origin, mut upstream, mut changes) = (false, false, false, false);
     let mut branch = Value::Null;
     let mut git_provider = Value::Null;
-    for (index, repo) in set.repos.iter().enumerate() {
-        let (repo_id, row) = crate::git_ship_workflow::repo_project_row(&project, repo);
-        let Some(state) = read_git_state(&[row], &repo_id).await? else {
+    for (index, (repo, state)) in set.repos.iter().zip(states).enumerate() {
+        let Some(state) = state? else {
             continue;
         };
         let number = |key: &str| state.get(key).and_then(Value::as_i64).unwrap_or(0);
@@ -303,7 +335,7 @@ async fn read_multi_repo_git_state(
             files.push(file);
         }
     }
-    Ok(Some(json!({
+    Ok(json!({
         "additions": additions,
         "aheadCount": ahead,
         "behindCount": behind,
@@ -317,21 +349,33 @@ async fn read_multi_repo_git_state(
         "hasWorkingTreeChanges": changes,
         "isRepo": true,
         "multiRepo": true,
-    })))
+    }))
 }
 
-/// The local facts, or `None` when the project is not inside a work tree.
+/// The local facts, or `None` when the project is not inside a work tree. `skip_submodules`
+/// leaves out what is inside the repo's submodules (a project that reads them on their own).
 pub(crate) async fn read_git_state(
     projects: &[Value],
     project_id: &str,
+    skip_submodules: bool,
 ) -> Result<Option<Value>, TypedOperationError> {
     let repo = answered(git(projects, project_id, "isInsideWorkTree").await?)?;
     if exit_code(&repo) != 0 || stdout(&repo).trim() != "true" {
         return Ok(None);
     }
+    let mut status_params = Map::new();
+    if skip_submodules {
+        status_params.insert("ignoreDirtySubmodules".to_string(), json!(true));
+    }
     let (branch, status, diff, untracked, upstream, remotes, origin) = tokio::try_join!(
         git(projects, project_id, "branch"),
-        git(projects, project_id, "statusPorcelain"),
+        run_project_operation(
+            "/api/runGitAction",
+            projects,
+            project_id,
+            "statusPorcelain",
+            status_params,
+        ),
         git(projects, project_id, "diffNumstat"),
         git(projects, project_id, "listUntracked"),
         git(projects, project_id, "upstreamCounts"),

@@ -819,6 +819,7 @@ pub(crate) fn tag_menu_items(state: &PromptsTabState, prompt: &Value) -> Vec<Qui
                 ),
                 hotkey: String::new(),
                 danger: false,
+                confirm: false,
                 disabled: false,
                 separator: false,
             }
@@ -833,6 +834,7 @@ pub(crate) fn tag_menu_items(state: &PromptsTabState, prompt: &Value) -> Vec<Qui
         icon: QuickAccessIcon::asset("plus", None),
         hotkey: String::new(),
         danger: false,
+        confirm: false,
         disabled: false,
         separator: false,
     });

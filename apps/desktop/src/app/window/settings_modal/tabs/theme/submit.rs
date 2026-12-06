@@ -121,7 +121,7 @@ impl ThemeTab {
 
     /// The preview binary's `theme-submit`: the form for the first saved theme, as on screen.
     pub(super) fn preview_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).values();
+        let values = self.store.read(cx).raw_values();
         if let Some(theme) = super::user_themes::saved_themes(&values).into_iter().next() {
             self.user_themes_manage(&theme.id);
             self.start_submit(&theme, true, window, cx);
@@ -255,7 +255,7 @@ impl ThemeTab {
             .line_height(px(19.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(hsla(p.foreground))
-            .child("Submit to Community themes");
+            .child(ghostex_i18n::tr("Submit to Community themes"));
         let panel = v_flex()
             .w_full()
             .gap(px(12.0))
@@ -268,12 +268,7 @@ impl ThemeTab {
         } else {
             self.submit_form(p, theme, current, window, cx)
         };
-        div()
-            .w_full()
-            .px(px(16.0))
-            .pb(px(12.0))
-            .child(panel.child(title).child(body))
-            .into_any_element()
+        panel.child(title).child(body).into_any_element()
     }
 
     fn submit_form(
@@ -380,7 +375,9 @@ impl ThemeTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.foreground))
-                    .child("I made this theme or may share it, and its artwork too.")
+                    .child(ghostex_i18n::tr(
+                        "I made this theme or may share it, and its artwork too.",
+                    ))
                     .into_any_element(),
             ),
             8.0,
@@ -515,7 +512,7 @@ impl ThemeTab {
                     .text_size(px(13.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.foreground))
-                    .child("The issue is open in your browser."),
+                    .child(ghostex_i18n::tr("The issue is open in your browser.")),
             )
             .child(line(if sent.picture_copied {
                 "Paste your screenshot into the Screenshot box, then press Create."

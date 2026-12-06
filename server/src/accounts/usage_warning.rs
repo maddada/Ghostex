@@ -131,7 +131,8 @@ fn cards() -> &'static Mutex<HashMap<(String, String), Card>> {
 }
 
 /// Serializes read-modify-write updates to `accounts.usageWarnings.v1` across the 60s tick,
-/// `answer_dismiss` and to-do settlement hooks. Never held while acquiring `cards()`.
+/// `answer_dismiss` and to-do settlement hooks. When both are needed it is taken before `cards()`
+/// (never the other way round), so a pass swaps in its cards before another pass can start.
 fn state_lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(Mutex::default)
@@ -479,10 +480,10 @@ fn warning_notice(card: Card) -> SessionChatTerminalNotice {
 /// CDXC:AgentProviders 2026-11-27 WHY: both account cards need account readings, and a test
 /// server has no logins (it runs with a HOME of its own), so neither could be checked or
 /// screenshotted outside the user's own app. Like `resetWatch`'s `simulate`, this builds made-up
-/// accounts (#1 at its limit or close to it, #2 with room but manual only, #4 and #5 signed out)
-/// and runs the real wording on them: `warning_card` for the early warning and
+/// accounts and runs the real wording on them: `warning_card` for the early warning and
 /// `limit_wait::describe_in_pool` for the no-room card. It never reads or changes a saved
-/// account, a session's account or any login.
+/// account, a session's account or any login. Since 2026-12-03 the made-up accounts are the five
+/// Claude accounts m7-arch had when the user saw "# isn't signed in" (see `made_up_accounts`).
 #[derive(Clone)]
 enum Simulated {
     Warning(Card),
@@ -494,45 +495,88 @@ fn simulated() -> &'static Mutex<HashMap<(String, String), Simulated>> {
     SIMULATED.get_or_init(Default::default)
 }
 
-/// Made-up Claude accounts: #1 (the session's) at `used`% of its week, #2 with room but manual
-/// only, #4 and #5 signed out on this computer.
+/// Made-up Claude accounts, as m7-arch had them on 2026-12-03: MS (slot 2, the session's) at
+/// `used`% of its week with its Fable window full; ST (slot 1, automatic) at 55% of its week with
+/// its Fable window full; 70 (slot 3, automatic) signed in with its usage unreadable while its
+/// token renews; 71 synced from another computer and turned off here; SP synced and marked as not
+/// used on this computer. Names come from `name`, so a test of the email fallback blanks it.
 fn made_up_accounts(used: f64, now: DateTime<Utc>) -> (Registry, Snapshot, String) {
-    let window = |id: &str, label: &str, used: f64, hours: i64| UsageWindow {
+    let window = |id: &str, label: &str, used: f64, hours: i64, model: Option<&str>| UsageWindow {
         id: id.to_string(),
         label: label.to_string(),
         used_percent: used,
         limit_window_seconds: None,
         resets_at: Some((now + chrono::Duration::hours(hours)).to_rfc3339()),
-        model: None,
+        model: model.map(str::to_string),
     };
+    // (name, slot, email, status, usage error, saved fields, windows)
     let made_up = [
         (
-            "1",
+            "MS",
+            "2",
+            "made-up-ms@example.com",
             "ready",
-            true,
-            vec![window("7d", "7d", used, 52), window("5h", "5h", 35.0, 3)],
+            None,
+            json!({ "eligible": true }),
+            vec![
+                window("sevenDay", "7d", used, 52, None),
+                window("fable", "7d", 100.0, 52, Some("Fable")),
+            ],
         ),
         (
-            "2",
+            "ST",
+            "1",
+            "made-up-st@example.com",
             "ready",
-            false,
-            vec![window("7d", "7d", 22.0, 90), window("5h", "5h", 4.0, 4)],
+            None,
+            json!({ "eligible": true }),
+            vec![
+                window("sevenDay", "7d", 55.0, 95, None),
+                window("fable", "7d", 100.0, 95, Some("Fable")),
+            ],
         ),
-        ("4", "loginRequired", true, Vec::new()),
-        ("5", "loginRequired", true, Vec::new()),
+        (
+            "70",
+            "3",
+            "made-up-70@example.com",
+            "ready",
+            Some("The login is renewing its token."),
+            json!({ "eligible": true }),
+            Vec::new(),
+        ),
+        (
+            "71",
+            "",
+            "made-up-71@example.com",
+            "disabled",
+            None,
+            json!({ "eligible": false, "userDisabled": true,
+                    "synced": { "from": "Made-up MacBook", "number": "3", "email": "made-up-71@example.com" } }),
+            Vec::new(),
+        ),
+        (
+            "SP",
+            "",
+            "made-up-sp@example.com",
+            "unavailable",
+            None,
+            json!({ "eligible": false, "signInIgnored": true,
+                    "synced": { "from": "Made-up MacBook", "number": "2", "email": "made-up-sp@example.com" } }),
+            Vec::new(),
+        ),
     ];
     let mut registry = Registry::default();
     let mut snapshot = Snapshot {
         fetched_at: Some(std::time::Instant::now()),
         ..Snapshot::default()
     };
-    for (number, status, eligible, usage) in made_up {
+    for (name, slot, email, status, usage_error, fields, usage) in made_up {
         let found = DiscoveredAccount {
             provider: Provider::Claude,
-            selector: number.to_string(),
-            identity: format!("simulated-account-{number}"),
-            name: format!("#{number}"),
-            email: String::new(),
+            selector: slot.to_string(),
+            identity: format!("{email}:made-up-organization"),
+            name: email.to_string(),
+            email: email.to_string(),
             status: status.to_string(),
             shared_history: false,
             usage,
@@ -540,24 +584,30 @@ fn made_up_accounts(used: f64, now: DateTime<Utc>) -> (Registry, Snapshot, Strin
             reset_credit_details: None,
             reset_credits_error: None,
             usage_updated_at: Some(now.to_rfc3339()),
-            usage_error: None,
+            usage_error: usage_error.map(str::to_string),
             usage_stale: false,
             plan: None,
         };
-        let saved = serde_json::from_value::<SavedAccount>(json!({
+        let mut saved = json!({
             "id": endpoint::account_id(&found),
             "provider": "claude",
-            "selector": number,
+            "selector": slot,
             "identity": found.identity,
-            "name": format!("#{number}"),
+            "name": name,
+            "indicator": name,
             "color": "",
-            "eligible": eligible,
             "sharedHistory": false,
-        }));
-        if let Ok(saved) = saved {
+        });
+        if let (Some(saved), Some(fields)) = (saved.as_object_mut(), fields.as_object()) {
+            saved.extend(fields.clone());
+        }
+        if let Ok(saved) = serde_json::from_value::<SavedAccount>(saved) {
             registry.accounts.push(saved);
         }
-        snapshot.accounts.push(found);
+        // An account synced from another computer has no slot here, so this computer reads none.
+        if !slot.is_empty() {
+            snapshot.accounts.push(found);
+        }
     }
     let current = snapshot
         .accounts
@@ -589,7 +639,26 @@ pub(crate) fn simulate(
         .and_then(Value::as_f64)
         .unwrap_or(87.0)
         .clamp(70.0, 99.0);
-    let (registry, snapshot, current) = made_up_accounts(used, now);
+    // `model`: the session's model (Opus by default, as the coordinator the user saw ran);
+    // `unnamed`: blank every short name, to see the email fallback.
+    let model = params
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| "opus[1m]".to_string());
+    let unnamed = params.get("unnamed").and_then(Value::as_bool) == Some(true);
+    let made_up = |used: f64| {
+        let (mut registry, snapshot, current) = made_up_accounts(used, now);
+        if unnamed {
+            for account in &mut registry.accounts {
+                account.name.clear();
+                account.indicator.clear();
+            }
+        }
+        (registry, snapshot, current)
+    };
+    let (registry, snapshot, current) = made_up(used);
+    let mut can_take_over = None;
     let next = match kind.as_str() {
         "warning" => {
             let reading = snapshot
@@ -598,6 +667,15 @@ pub(crate) fn simulate(
                 .ok_or_else(|| DomainStateError::bad_request("No made-up account was built."))?;
             let low = low(reading, now)
                 .ok_or_else(|| DomainStateError::bad_request("usedPercent is under 70."))?;
+            // Whether the real pass would warn at all: it doesn't while another account can take over.
+            can_take_over = Some(another_can_take_over(
+                &registry,
+                &snapshot,
+                Provider::Claude,
+                &current,
+                Some(model.as_str()).filter(|model| !model.is_empty()),
+                None,
+            ));
             Some(Simulated::Warning(warning_card(
                 &registry,
                 &snapshot,
@@ -605,18 +683,19 @@ pub(crate) fn simulate(
                 &current,
                 (true, 2),
                 &low,
+                Some(model.as_str()).filter(|model| !model.is_empty()),
                 None,
                 now,
             )))
         }
         "noRoom" => {
-            let (registry, snapshot, current) = made_up_accounts(100.0, now);
+            let (registry, snapshot, current) = made_up(100.0);
             let mut wait = super::limit_wait::describe_in_pool(
                 &registry,
                 &snapshot,
                 Provider::Claude,
                 Some(&current),
-                "",
+                &model,
                 None,
                 None,
                 None,
@@ -634,7 +713,7 @@ pub(crate) fn simulate(
     };
     let shown = match &next {
         Some(Simulated::Warning(card)) => {
-            json!({ "title": card.title, "detail": card.detail, "facts": card.facts })
+            json!({ "title": card.title, "detail": card.detail, "facts": card.facts, "anotherCanTakeOver": can_take_over })
         }
         Some(Simulated::NoRoom(wait)) => json!({ "accountWait": wait }),
         None => json!({ "cleared": true }),
@@ -677,16 +756,17 @@ pub(crate) async fn answer_dismiss(
         crate::server::republish_session_chat(state, &project_id, &session_id);
         return Ok(());
     }
-    let Some(card) = cards()
-        .lock()
-        .ok()
-        .and_then(|mut cards| cards.remove(&(project_id.clone(), session_id.clone())))
-    else {
-        return Ok(());
-    };
     let item_key = format!("{project_id}/{session_id}");
     {
+        // `state_lock` before `cards()`, the order `pass_with_snapshot` takes them in.
         let _guard = state_lock();
+        let Some(card) = cards()
+            .lock()
+            .ok()
+            .and_then(|mut cards| cards.remove(&(project_id.clone(), session_id.clone())))
+        else {
+            return Ok(());
+        };
         let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
         let mut saved = read_saved(&db);
         migrate_saved(&mut saved, Utc::now());
@@ -755,6 +835,30 @@ pub(crate) fn start(state: Arc<AppState>) {
     });
 }
 
+/// CDXC:AgentProviders 2026-12-05 WHY:
+/// The cards were only rebuilt by the minute tick, so after the user switched the Win PM coordinator off the account its "is at 75% of its week" card named, the card kept naming the old account until the next pass came round (and longer while the switch itself was still settling). A session that moves to another account now reruns the pass at once: the card goes, or updates to what is still true (a thread left on the old account keeps it, worded for that thread).
+/// At most one refresh waits at a time: one asked for while another waits is served by it.
+pub(crate) fn refresh_now(state: &AppState) {
+    static QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if QUEUED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let state = state.clone();
+    std::thread::spawn(move || {
+        // Cleared before the pass reads anything, so a move made while it runs queues another.
+        QUEUED.store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Err(error) = pass(&state) {
+            log(
+                &state,
+                LogLevel::Warn,
+                "accountUsageWarningFailed",
+                Some(error.message),
+                json!({}),
+            );
+        }
+    });
+}
+
 /// How close one account is to out, read off its shared windows.
 #[derive(Clone, Debug)]
 struct Low {
@@ -808,12 +912,14 @@ fn low(account: &DiscoveredAccount, now: DateTime<Utc>) -> Option<Low> {
         .max_by(|a, b| a.percent.total_cmp(&b.percent))
 }
 
-/// Whether another automatic account of `provider` could take over now.
+/// Whether another automatic account of `provider` could take over now: a trusted reading under
+/// 100% in every window that counts for `model` (only shared windows when it is unknown).
 fn another_can_take_over(
     registry: &Registry,
     snapshot: &Snapshot,
     provider: Provider,
     current: &str,
+    model: Option<&str>,
     pool: Option<&[String]>,
 ) -> bool {
     registry
@@ -826,11 +932,38 @@ fn another_can_take_over(
                 && super::workspace_pool::in_pool(&a.id, pool)
         })
         .any(|a| {
-            snapshot
-                .accounts
-                .iter()
-                .any(|d| endpoint::account_id(d) == a.id && super::recovery::trusted_room(d, ""))
+            snapshot.accounts.iter().any(|d| {
+                endpoint::account_id(d) == a.id
+                    && d.status == "ready"
+                    && d.usage_error.is_none()
+                    && super::recovery::reading_time(d).is_some()
+                    && !d.usage.is_empty()
+                    && d.usage
+                        .iter()
+                        .filter(|w| super::autopilot::window_applies_to_model(w, model))
+                        .all(|w| w.used_percent < 100.0)
+            })
         })
+}
+
+/// The model whose windows decide whether another account has room for `session`: the one it was
+/// started with. `None` (shared windows only) when that is unknown, or when it runs Fable and
+/// Fable falling back to Opus is on, since a Fable session then carries on on any account with
+/// room (model_fallback.rs).
+fn room_model(state: &AppState, provider: Provider, session: &Value) -> Option<String> {
+    let model = [
+        "/runtimeSettings/agentModelPin/model",
+        "/runtimeSettings/agentModel",
+        "/runtimeSettings/model",
+    ]
+    .iter()
+    .find_map(|pointer| session.pointer(pointer).and_then(Value::as_str))
+    .map(str::trim)
+    .filter(|model| !model.is_empty())?;
+    let fable_falls_back = provider == Provider::Claude
+        && model.to_ascii_lowercase().contains("fable")
+        && super::model_fallback::enabled(state);
+    (!fable_falls_back).then(|| model.to_string())
 }
 
 fn provider_label(provider: Provider) -> &'static str {
@@ -840,14 +973,25 @@ fn provider_label(provider: Provider) -> &'static str {
     }
 }
 
-/// `#4`, as every surface of this warning names an account.
-fn number(registry: &Registry, id: &str) -> String {
+/// The account as every surface of this warning names it: its short name, else its email
+/// (`SavedAccount::display_name`, CDXC:AgentProviders 2026-12-03).
+fn account_name(registry: &Registry, id: &str) -> String {
     registry
         .accounts
         .iter()
         .find(|a| a.id == id)
-        .map(|a| format!("#{}", a.selector))
+        .map(SavedAccount::display_name)
         .unwrap_or_else(|| "another account".to_string())
+}
+
+/// `name` as the words gxserver writes show it: emails masked while Settings hides them (the
+/// chat masks the facts' names itself).
+fn shown(name: &str) -> String {
+    if crate::session_chat_notice::account_emails_hidden() {
+        ghostex_gx_core::mask_account_text(name)
+    } else {
+        name.to_string()
+    }
 }
 
 fn join_names(names: &[String]) -> String {
@@ -865,7 +1009,7 @@ fn blocked_sentence(blocked: &[Value]) -> String {
             .iter()
             .filter(|entry| entry["why"] == why)
             .filter(|entry| why != "manual" || entry["room"] == true)
-            .filter_map(|entry| entry["account"].as_str().map(str::to_string))
+            .filter_map(|entry| entry["account"].as_str().map(shown))
             .collect()
     };
     let mut parts = Vec::new();
@@ -886,12 +1030,22 @@ fn blocked_sentence(blocked: &[Value]) -> String {
             if off.len() == 1 { "is" } else { "are" }
         ));
     }
-    let full = names("full");
-    if !full.is_empty() {
+    // "ST's Fable limit is full": the window, as the no-room card names it.
+    for entry in blocked.iter().filter(|entry| entry["why"] == "full") {
+        let Some(account) = entry["account"].as_str().map(shown) else {
+            continue;
+        };
+        parts.push(match entry["limit"].as_str() {
+            Some(limit) => format!("{account}\u{2019}s {limit} limit is full"),
+            None => format!("{account} is full"),
+        });
+    }
+    let unread = names("unread");
+    if !unread.is_empty() {
         parts.push(format!(
-            "{} {} full",
-            join_names(&full),
-            if full.len() == 1 { "is" } else { "are" }
+            "{} {} no usage reading right now",
+            join_names(&unread),
+            if unread.len() == 1 { "has" } else { "have" }
         ));
     }
     let manual = names("manual");
@@ -905,16 +1059,9 @@ fn blocked_sentence(blocked: &[Value]) -> String {
     }
     match parts.split_last() {
         None => "No other account can take over on this computer".to_string(),
-        Some((last, [])) => upper_first(last),
-        Some((last, rest)) => upper_first(&format!("{}, and {last}", rest.join(", "))),
-    }
-}
-
-fn upper_first(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
+        // Every part starts with an account's name, kept as the user wrote it (never "Made-up@…").
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{}, and {last}", rest.join(", ")),
     }
 }
 
@@ -924,38 +1071,21 @@ fn local_clock(at: DateTime<Utc>) -> String {
         .to_string()
 }
 
-/// The no-room card's facts for `current`, with each account named by its number.
+/// The no-room card's facts for `current`: why each other account can't take over, counting the
+/// windows of `model` (`room_model`).
 fn blocked_facts(
     registry: &Registry,
     snapshot: &Snapshot,
     provider: Provider,
     current: &str,
+    model: Option<&str>,
     pool: Option<&[String]>,
     now: DateTime<Utc>,
 ) -> Vec<Value> {
-    let wait = super::limit_wait::describe_in_pool(
-        registry,
-        snapshot,
-        provider,
-        Some(current),
-        "",
-        None,
-        None,
-        pool,
-        now,
+    let wait = super::limit_wait::describe_for_model(
+        registry, snapshot, provider, current, model, pool, now,
     );
-    wait["blocked"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|mut entry| {
-            if let Some(id) = entry["accountId"].as_str().map(str::to_string) {
-                entry["account"] = json!(number(registry, &id));
-            }
-            entry
-        })
-        .collect()
+    wait["blocked"].as_array().cloned().unwrap_or_default()
 }
 
 /// One running session's agent account: provider and account id.
@@ -998,12 +1128,14 @@ fn warning_card(
     id: &str,
     (on_it, threads_on_it): (bool, usize),
     low: &Low,
+    model: Option<&str>,
     pool: Option<&[String]>,
     now: DateTime<Utc>,
 ) -> Card {
     let episode = episode_key(id, &low.window_id);
-    let account = number(registry, id);
-    let blocked = blocked_facts(registry, snapshot, provider, id, pool, now);
+    let name = account_name(registry, id);
+    let account = shown(&name);
+    let blocked = blocked_facts(registry, snapshot, provider, id, model, pool, now);
     let title = format!(
         "{} {account} is at {}% of its {}",
         provider_label(provider),
@@ -1033,7 +1165,7 @@ fn warning_card(
         facts: json!({
             "provider": provider.id(),
             "accountId": id,
-            "account": account,
+            "account": name,
             "usedPercent": low.percent,
             "threshold": low.threshold,
             "resetsAt": low.resets_at.map(|at| at.to_rfc3339()),
@@ -1095,8 +1227,10 @@ fn pass_with_snapshot(
     let mut next_cards: HashMap<(String, String), Card> = HashMap::new();
     let mut kept_cards: HashSet<(String, String)> = HashSet::new();
 
+    // Held until the cards are swapped in: a pass that read an account a session has since left
+    // must not overwrite the cards of the pass `refresh_now` ran after the move.
+    let guard = state_lock();
     {
-        let _guard = state_lock();
         let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
         let repository = DomainRepository::new(&db, &state.metadata.server_id);
         let registry = store::read(&db)?;
@@ -1171,8 +1305,11 @@ fn pass_with_snapshot(
                     .unwrap_or_default()
                     .into_iter()
                     .map(|mut entry| {
-                        if let Some(id) = entry["accountId"].as_str().map(str::to_string) {
-                            entry["account"] = json!(number(&registry, &id));
+                        if let Some(account) = entry["accountId"]
+                            .as_str()
+                            .and_then(|id| registry.accounts.iter().find(|a| a.id == id))
+                        {
+                            entry["account"] = json!(account.display_name());
                         }
                         entry
                     })
@@ -1196,21 +1333,27 @@ fn pass_with_snapshot(
 
             // The early warning: the fullest account this coordinator or its threads use.
             let mut in_use: BTreeMap<(String, String), (Provider, bool, usize)> = BTreeMap::new();
+            // The model whose windows count for each account: the coordinator's when it is on it,
+            // else its first thread's on it (`room_model`).
+            let mut models: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
             if let Some((provider, id)) = session_account(state, &repository, &registry, &session) {
-                in_use
-                    .entry((provider.id().to_string(), id))
-                    .or_insert((provider, false, 0))
-                    .1 = true;
+                let key = (provider.id().to_string(), id);
+                models
+                    .entry(key.clone())
+                    .or_insert_with(|| room_model(state, provider, &session));
+                in_use.entry(key).or_insert((provider, false, 0)).1 = true;
             }
             for thread in &threads {
                 if let Some((provider, id)) = session_account(state, &repository, &registry, thread)
                 {
-                    in_use
-                        .entry((provider.id().to_string(), id))
-                        .or_insert((provider, false, 0))
-                        .2 += 1;
+                    let key = (provider.id().to_string(), id);
+                    models
+                        .entry(key.clone())
+                        .or_insert_with(|| room_model(state, provider, thread));
+                    in_use.entry(key).or_insert((provider, false, 0)).2 += 1;
                 }
             }
+            let model_of = |key: &(String, String)| models.get(key).cloned().flatten();
             let pool = repository
                 .get_project(&key.0)
                 .ok()
@@ -1222,19 +1365,28 @@ fn pass_with_snapshot(
                 });
             let warning = in_use
                 .iter()
-                .filter_map(|((_, id), (provider, on_it, threads_on_it))| {
+                .filter_map(|(key, (provider, on_it, threads_on_it))| {
+                    let id = &key.1;
                     let reading = snapshot
                         .accounts
                         .iter()
                         .find(|d| endpoint::account_id(d) == *id)?;
                     let low = low(reading, now)?;
-                    if another_can_take_over(&registry, snapshot, *provider, id, pool.as_deref()) {
+                    let model = model_of(key);
+                    if another_can_take_over(
+                        &registry,
+                        snapshot,
+                        *provider,
+                        id,
+                        model.as_deref(),
+                        pool.as_deref(),
+                    ) {
                         return None;
                     }
-                    Some((id.clone(), *provider, *on_it, *threads_on_it, low))
+                    Some((id.clone(), *provider, *on_it, *threads_on_it, low, model))
                 })
                 .max_by(|a, b| a.4.percent.total_cmp(&b.4.percent));
-            if let Some((id, provider, on_it, threads_on_it, low)) = warning {
+            if let Some((id, provider, on_it, threads_on_it, low, model)) = warning {
                 let card = warning_card(
                     &registry,
                     snapshot,
@@ -1242,6 +1394,7 @@ fn pass_with_snapshot(
                     &id,
                     (on_it, threads_on_it),
                     &low,
+                    model.as_deref(),
                     pool.as_deref(),
                     now,
                 );
@@ -1251,7 +1404,14 @@ fn pass_with_snapshot(
                     card.detail.clone(),
                 );
                 let label = provider_label(provider);
-                let account = number(&registry, &id);
+                let account = shown(&account_name(&registry, &id));
+                // Sign-ins only, or an account a click moves this coordinator to.
+                let switchable = card.facts["blocked"].as_array().is_some_and(|blocked| {
+                    blocked.iter().any(|entry| {
+                        entry["why"] == "unread"
+                            || (entry["why"] == "manual" && entry["room"] == true)
+                    })
+                });
                 let episode = saved.episodes.entry(ep_key.clone()).or_default();
                 if episode.resets_at.is_none() {
                     episode.resets_at = low.resets_at.map(|at| at.to_rfc3339());
@@ -1279,10 +1439,16 @@ fn pass_with_snapshot(
                     wanted = Some(WantedItem {
                         about: format!("low:{ep_key}"),
                         low: Some((ep_key, low.threshold)),
-                        title: format!(
-                            "Sign in to another {label} account before {account} runs out"
-                        ),
-                        detail: format!("{title}. {detail} Sign in in Settings > Accounts."),
+                        title: if switchable && on_it {
+                            format!("Switch to another {label} account before {account} runs out")
+                        } else {
+                            format!("Sign in to another {label} account before {account} runs out")
+                        },
+                        detail: if switchable && on_it {
+                            format!("{title}. {detail} Switch from the card in this coordinator's chat.")
+                        } else {
+                            format!("{title}. {detail} Sign in in Settings > Accounts.")
+                        },
                     });
                 }
             } else if wanted.is_none() {
@@ -1296,13 +1462,14 @@ fn pass_with_snapshot(
                     .filter(|ep| !reset_episodes.contains(*ep))
                     .and_then(|ep| ep.split('|').next())
                     .is_some_and(|account_id| {
-                        in_use.iter().any(|((_, id), (provider, _, _))| {
-                            id == account_id
+                        in_use.iter().any(|(key, (provider, _, _))| {
+                            key.1 == account_id
                                 && !another_can_take_over(
                                     &registry,
                                     snapshot,
                                     *provider,
-                                    id,
+                                    &key.1,
+                                    model_of(key).as_deref(),
                                     pool.as_deref(),
                                 )
                                 && snapshot.accounts.iter().any(|d| {
@@ -1565,6 +1732,7 @@ fn pass_with_snapshot(
         *cards = next_cards;
         changed
     };
+    drop(guard);
     for (project_id, session_id) in changed {
         crate::server::republish_session_chat(state, &project_id, &session_id);
     }

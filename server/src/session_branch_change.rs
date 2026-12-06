@@ -24,6 +24,11 @@
 //! the chat a frame when the branch moved. So the chip, and the Branch changed card, follow a
 //! switch made in a terminal within a second or two. `folderBranch` rides inside
 //! `branchChange` so clients from before it read the value as they did: no `lastBranch`, no card.
+//!
+//! CDXC:SessionChat 2026-12-03 SEE-ALSO: the card shows only while Settings > Chat > Branch changed
+//! card (`chatBranchChangedCard`) is on, off by default; the user's words are on
+//! `branch_changed_card` in packages/gx-chat-core/src/extras/composer_cards.rs. `branchChange`
+//! still rides every frame for the branch chip.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/composer_cards.rs (the card),
 //! packages/gx-chat-core/src/extras/where_pill.rs (the chip), server/src/server/worktree_ops/session_branch.rs (the chip's switch),
 //! apps/desktop/src/app/native_chat/composer_cards.rs, apps/mobile/app/src/chat/native/cards/ComposerCards.tsx,

@@ -685,7 +685,7 @@ fn profile_tooltip(hp: &HubPalette, profile: &AgentsHubProfile) -> AnyElement {
                 .text_size(px(11.0))
                 .line_height(px(14.3))
                 .text_color(hsla(text))
-                .child("Click to open file/folder location"),
+                .child(ghostex_i18n::tr("Click to open file/folder location")),
         )
         .into_any_element()
 }

@@ -84,8 +84,11 @@ pub(crate) fn gxserver_post_typed_operation_across_restart(
     let started = Instant::now();
     let restart_deadline = started + restart_wait;
     let repeatable = gxserver_request_is_safe_to_repeat(path, params);
+    // A request that never left the app may go again however it is named.
+    let not_sent_deadline = started + restart_wait.max(GXSERVER_CROWDED_CONNECT_WAIT);
     loop {
         let mut dropped = false;
+        let mut not_sent = false;
         let answer =
             gpui_wait_out_gxserver_starting(started + timeout.max(restart_wait), |remaining| {
                 gxserver_post_typed_operation_once(
@@ -96,9 +99,14 @@ pub(crate) fn gxserver_post_typed_operation_across_restart(
                 )
                 .map_err(|failure| {
                     dropped = matches!(failure, GxserverPostFailure::Dropped(_));
+                    not_sent = matches!(failure, GxserverPostFailure::NotSent(_));
                     failure.into_message()
                 })
             });
+        if not_sent && Instant::now() < not_sent_deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
         if !(dropped && repeatable) || Instant::now() >= restart_deadline {
             return answer;
         }
@@ -130,13 +138,16 @@ enum GxserverPostFailure {
     /// The connection was taken and then closed, reset or cut before any answer arrived: gxserver
     /// stopped (a restart) or something cut local traffic. It may have run the request.
     Dropped(String),
+    /// The connection closed before the request was written (setting its time limits failed), so
+    /// gxserver never saw it and it may go again whatever it does.
+    NotSent(String),
     Other(String),
 }
 
 impl GxserverPostFailure {
     fn into_message(self) -> String {
         match self {
-            Self::Dropped(message) | Self::Other(message) => message,
+            Self::Dropped(message) | Self::NotSent(message) | Self::Other(message) => message,
         }
     }
 }
@@ -210,12 +221,14 @@ fn gxserver_post_typed_operation_once(
         None => read_gpui_gxserver_auth_token()?,
     };
     let owner_token = token.starts_with("gxo_").then(|| token.clone());
-    stream
-        .set_read_timeout(Some(timeout))
-        .map_err(|_| "Could not configure gxserver read timeout.".to_string())?;
-    stream
-        .set_write_timeout(Some(timeout))
-        .map_err(|_| "Could not configure gxserver write timeout.".to_string())?;
+    // CDXC:ServerDaemon 2026-12-05 WHY: setting a time limit fails on a connection that is already gone (macOS can answer EINVAL once the other side closed it), most likely what happened on the MacBook on 2026-12-05 while gxserver was stuck after an update. It said "Could not configure gxserver read timeout.", was not tried again, and its word "timeout" put "Terminal took too long to open" on a chat although nothing had timed out. It is a dropped connection that never carried the request: it goes again, and reads as gxserver not answering.
+    let not_sent = |error: std::io::Error| {
+        GxserverPostFailure::NotSent(format!(
+            "{GXSERVER_READ_FAILURE_PREFIX}: the connection to {address} closed before the request was sent ({error})."
+        ))
+    };
+    stream.set_read_timeout(Some(timeout)).map_err(not_sent)?;
+    stream.set_write_timeout(Some(timeout)).map_err(not_sent)?;
 
     let body = serde_json::json!({
         "protocolVersion": GPUI_GXSERVER_PROTOCOL_VERSION,
@@ -354,7 +367,7 @@ fn connect_local_gxserver(address: &str, restart_wait: Duration) -> Result<TcpSt
     let crowded_deadline = started + restart_wait.max(GXSERVER_CROWDED_CONNECT_WAIT);
     let mut crowded_attempts = 0_u32;
     loop {
-        match TcpStream::connect(address) {
+        match ghostex_paths::loopback_connect::connect(address) {
             Ok(stream) => return Ok(stream),
             Err(error)
                 if error.kind() == ErrorKind::ConnectionRefused && Instant::now() < deadline =>
@@ -414,15 +427,19 @@ pub(crate) fn gxserver_get_typed_operation(
     ghostex_paths::loopback_owner::check_host_port(GPUI_GXSERVER_LOCAL_API_HOST, port)
         .map_err(|error| error.to_string())?;
     let address = format!("{GPUI_GXSERVER_LOCAL_API_HOST}:{port}");
-    let mut stream =
-        TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), timeout)
-            .map_err(|error| format!("gxserver connection to {address} failed: {error}"))?;
-    stream
-        .set_read_timeout(Some(timeout))
-        .map_err(|_| "Could not configure gxserver read timeout.".to_string())?;
-    stream
-        .set_write_timeout(Some(timeout))
-        .map_err(|_| "Could not configure gxserver write timeout.".to_string())?;
+    let mut stream = ghostex_paths::loopback_connect::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        timeout,
+    )
+    .map_err(|error| format!("gxserver connection to {address} failed: {error}"))?;
+    // A connection already gone reads as gxserver not answering, like the POST above.
+    let closed = |error: std::io::Error| {
+        format!(
+            "Could not read gxserver health response: the connection to {address} closed before the request was sent ({error})."
+        )
+    };
+    stream.set_read_timeout(Some(timeout)).map_err(closed)?;
+    stream.set_write_timeout(Some(timeout)).map_err(closed)?;
 
     let request = format!(
         "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\n\r\n",
