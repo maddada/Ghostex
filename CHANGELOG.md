@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Remote screen gains file transfers, display switching, lock-screen detection and opt-in agent commands:** when Remote screen is on, viewers can transfer files (respecting view-only mode) and switch monitors, status reports whether the host computer is locked, and turning on `remoteScreenAgentAccess` enables `ghostex screen` screenshot, wait and input commands.
 - **Remote screen works on Linux Wayland (host and viewer):** computers running Hyprland, Sway, GNOME, KDE Plasma or X11 can now share their screen (with saved desktop-portal permissions on GNOME and KDE so the system prompt asks only once) and open another computer's screen in a native window on Linux (still behind the `remoteScreenEnabled` test switch).
 - **CLI `--no-open` and `--no-wait` flags work again:** `ghostex` flag lookups now match both kebab-case and camelCase keys, fixing `--no-open` in `ghostex connectors` and `--no-wait` in RPC approval calls and `ghostex agent-cli`.
 - **The model pill keeps its model when you open a chat again:** going back to a chat, most often one on another computer, no longer shows just "Model" in the chat box until the chat finishes loading, and asks again until it knows the model. On the computer, the web and the phone. A chat on another computer also notices within about 45 seconds when the link to it has gone silent and reconnects, instead of showing "Idle" while the agent works.

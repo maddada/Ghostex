@@ -7,6 +7,7 @@ pub(crate) mod approvals;
 mod endpoint;
 mod gate;
 mod helper;
+mod lock;
 mod proxy;
 
 pub(crate) use endpoint::{handle_remote_screen_http, REMOTE_SCREEN_ENDPOINTS};
