@@ -80,9 +80,6 @@ pub(crate) fn same_for_light_and_dark(values: &super::super::super::store::Setti
     )
 }
 
-/// The card's title.
-const SECTION_TITLE: &str = "Window transparency";
-
 /// Show behind's two small tiles: what the see-through window shows. Picture and Live left these
 /// tiles on 2026-11-22 (Live is the last tile of Themes' Artwork; a saved Picture keeps working).
 ///
@@ -271,7 +268,7 @@ impl ThemeTab {
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<super::customize::GroupBody> {
         let p = t.p;
         let values = t.values.clone();
         let visible_fn = t.visible.clone();
@@ -287,14 +284,7 @@ impl ThemeTab {
             && !t.searching
         {
             rows.push(self.paused_row(&p, &name, dark, cx));
-            return super::super::super::fields::settings_section(
-                &p,
-                SECTION_TITLE,
-                None,
-                None,
-                rows,
-            )
-            .map(IntoElement::into_any_element);
+            return super::customize::GroupBody::of(None, rows);
         }
         // The store shows `windowGlass` as the setup's own On (frosted) or Off (opaque), and saves
         // it into that setup only (`SettingsStore::setup_patch`).
@@ -394,8 +384,7 @@ impl ThemeTab {
         if shown {
             rows.extend(self.more_transparency_rows(t, dark, window, cx));
         }
-        super::super::super::fields::settings_section(&p, SECTION_TITLE, None, None, rows)
-            .map(IntoElement::into_any_element)
+        super::customize::GroupBody::of(None, rows)
     }
 
     /// Strength: how much of what is behind (the desktop, Animated or the artwork) shows through

@@ -4918,7 +4918,7 @@
     {
       "key": "savedThemes",
       "title": "Your themes",
-      "subtitle": "Looks you saved with Save current theme in Themes. Each keeps its colours, artwork and transparency, so one click switches back to it. They sync with Appearance; a Your image picture stays on the computer it was picked on.",
+      "subtitle": "Looks you saved with the Save this look card under Your themes in Themes. Each keeps its colours, artwork and transparency, so one click switches back to it. They sync with Appearance; a Your image picture stays on the computer it was picked on.",
       "tab": "theme",
       "tabTitle": "Themes",
       "group": "appearance",
