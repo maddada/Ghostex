@@ -12,7 +12,7 @@ use crate::ghostex_cli::rpc::{
 };
 use crate::ghostex_cli::{visual_page_check, visual_page_media};
 use crate::visual_pages::{
-    is_current_layout, page_too_large, prepare_page, PAGE_VERSION_META_TAG,
+    is_modern_page, page_too_large, prepare_page, PAGE_VERSION_META_TAG,
     PUBLISH_VISUAL_PAGE_ENDPOINT, VISUAL_PAGE_MAX_BYTES,
 };
 
@@ -227,7 +227,7 @@ fn local_page(file: &str) -> CliResult<ShowPage> {
     let prepared = prepare_page(&source, base_dir).map_err(CliError::Other)?;
     Ok(ShowPage {
         questions: crate::visual_pages::page_question_tags(&source),
-        current_layout: is_current_layout(&source),
+        current_layout: is_modern_page(&source),
         html: prepared.html,
         title: prepared.title,
         path,
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn a_page_without_the_v2_marker_gets_the_old_layout_hint() {
-        let hint = old_layout_hint(is_current_layout(
+        let hint = old_layout_hint(is_modern_page(
             "<html><head><title>t</title></head><body></body></html>",
         ))
         .expect("a hint");
@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn a_v2_page_gets_no_hint() {
-        assert!(old_layout_hint(is_current_layout(
+        assert!(old_layout_hint(is_modern_page(
             "<html><head><meta name=\"ghostex-page\" content=\"v2\"></head><body><gx-page></gx-page></body></html>"
         ))
         .is_none());

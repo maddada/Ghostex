@@ -3280,7 +3280,15 @@ agent can check it before replying;
 1280px wide, and again with large text (130%) on a phone and a foldable, saves
 a screenshot of each and lists anything that overflows its box, is cut off or
 is drawn over other text, by its CSS selector (`--width N` and
-`--text-scale 130` check one size).
+`--text-scale 130` check one size); it also fails a question asked under
+pictures that has no Pick buttons. `ghostex visual build <spec.json>` writes an
+options or report page from a short spec (each option's picture, pros and cons,
+numbers and which one is recommended), with the Pick buttons, the Recommended
+mark and each question under its options already right; `ghostex visual build
+--example` prints a spec to start from. The reader switches a page between Dark
+and Light in the ⋯ menu of the floating page window, of the Files view's page
+header, and of the phone's page sheet (in a browser, the switch stays beside
+the page's title).
 
 **Exported pages.** Any Live page can go to someone who doesn't use Ghostex.
 Press Export on the page's card in the chat, or Export page in the ⋯ menu at the

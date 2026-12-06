@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Live pages: Dark and Light moved from the page's header into the page's ⋯ menu (page window, Files view and phone), agents can build option and report pages from a short spec with `ghostex visual build`, `ghostex visual check` now fails a question left without Pick buttons, and a page laid out the standard way no longer shows the "older guide" notice when it forgot its marker.
+
 ## 12.11.0 - 2026-12-06
 
 **Ghostex 12.11.0 is out.** Coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.

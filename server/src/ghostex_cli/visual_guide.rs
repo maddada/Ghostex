@@ -27,7 +27,8 @@ before you make one, once per conversation:
   ghostex visual guide pages     Live pages: self-contained HTML published
                                  with `ghostex show` (mockups, comparisons,
                                  small tools, triage pages, questions with
-                                 pictures)
+                                 pictures; option and report pages built
+                                 from a spec with `ghostex visual build`)
   ghostex visual guide pages export  Exporting a Live page
   ghostex visual guide pages picks   Lists with picks on rows
   ghostex visual guide example   A complete Live page to copy the shape of

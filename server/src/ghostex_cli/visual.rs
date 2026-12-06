@@ -1,6 +1,6 @@
 //! `ghostex visual`: draw a ```visual block to a PNG so an agent can look at it before replying
-//! (`check`), write a page as an exported page (`export`, visual_export.rs), and print the guide
-//! (`guide`, visual_guide.rs).
+//! (`check`), write a Live page from a short spec (`build`, visual_page_build.rs), write a page as
+//! an exported page (`export`, visual_export.rs), and print the guide (`guide`, visual_guide.rs).
 //!
 //! CDXC:SessionChat 2026-10-06 SEE-ALSO:
 //! The block is laid out by packages/gx-visual, the same crate every chat client draws with (apps/desktop/src/app/native_chat/visual.rs, apps/mobile/app/src/chat/native/transcript/VisualBlock.tsx), so the check shows what the reader will see. server/src/ghostex_cli/visual_guide.md tells agents to run it.
@@ -36,6 +36,7 @@ pub fn visual_command(args: &[String]) -> CliResult<()> {
             Ok(())
         }
         "check" => check_command(rest),
+        "build" => crate::ghostex_cli::visual_page_build::build_command(rest),
         "export" => crate::ghostex_cli::visual_export::export_command(rest),
         "install-skill" => skills::install_visuals_skill_command(rest),
         "guide" => crate::ghostex_cli::visual_guide::guide_command(rest),
