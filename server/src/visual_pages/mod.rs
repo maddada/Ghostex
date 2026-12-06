@@ -31,6 +31,7 @@ mod scroll;
 mod serve;
 mod shared;
 mod source;
+mod status_page;
 mod store;
 mod theme;
 mod thumbnail;
@@ -93,6 +94,7 @@ pub(crate) use source::{
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
+pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{page_source_path, prune_old_pages, VISUAL_PAGE_MAX_BYTES};
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,

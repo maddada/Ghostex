@@ -18,9 +18,10 @@ use std::{
 use serde_json::Value;
 
 use crate::ghostex_cli::rpc::{CliError, CliResult};
+use crate::visual_pages::{inline_markdown, render_status_page, StatusPage};
 
 const BUILD_HELP: &str = "Usage: ghostex visual build <spec.json> [--out page.html]
-       ghostex visual build --example
+       ghostex visual build --example [status]
 
 Writes a Live page from a short JSON spec: option cards with Pick buttons, a
 Recommended ribbon, each question right under its cards, report text and cards.
@@ -30,7 +31,8 @@ Then check it and publish it:
   ghostex show page.html
 
 --out      Where to write the page (default: the spec's path with .html).
---example  Prints an example spec to start from.
+--example  Prints an example spec to start from (`--example status` for a status
+           page: title, summary, chips, bullets, left and details, no sections).
 
 Pictures are paths to image files (relative to the spec's folder, or absolute),
 or `html` with a small mockup of your own. Run `ghostex visual guide pages` for
@@ -79,6 +81,21 @@ const EXAMPLE_SPEC: &str = r#"{
 }
 "#;
 
+const STATUS_EXAMPLE_SPEC: &str = r#"{
+  "title": "Work items fixes are on main",
+  "area": "Work items",
+  "summary": "All four fixes are merged.",
+  "chips": ["Merged", "4 PRs", "Nothing needs you"],
+  "bullets": [
+    "A crashed thread frees its work item right away ([#1315](https://github.com/maddada/Ghostex/pull/1315))",
+    "Coordinators get a \"what can move now\" list ([#1317](https://github.com/maddada/Ghostex/pull/1317))",
+    "Leftover test sessions are listed ([#1314](https://github.com/maddada/Ghostex/pull/1314))"
+  ],
+  "left": "A run on macOS and Windows. Only Linux has built it so far.",
+  "details": "The full report, in Markdown. It stays folded under Details."
+}
+"#;
+
 pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
     let mut spec_path: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
@@ -90,7 +107,11 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
                 return Ok(());
             }
             "--example" => {
-                print!("{EXAMPLE_SPEC}");
+                if args.get(index + 1).map(String::as_str) == Some("status") {
+                    print!("{STATUS_EXAMPLE_SPEC}");
+                } else {
+                    print!("{EXAMPLE_SPEC}");
+                }
                 return Ok(());
             }
             "--out" => {
@@ -169,10 +190,10 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
     let sections = spec
         .get("sections")
         .and_then(Value::as_array)
-        .filter(|sections| !sections.is_empty())
-        .ok_or_else(|| {
-            "The spec needs \"sections\": a list of at least one section.".to_string()
-        })?;
+        .filter(|sections| !sections.is_empty());
+    let Some(sections) = sections else {
+        return build_status_page(spec, title);
+    };
     let mut body = String::new();
     let mut asks = false;
     let mut names: Vec<String> = Vec::new();
@@ -198,7 +219,8 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
     if let Some(summary) = text(spec, "summary") {
         header.push_str(&format!("    <p class=\"gx-lede\">{}</p>\n", esc(summary)));
     }
-    let facts = strings(spec, "facts");
+    let mut facts = strings(spec, "facts");
+    facts.extend(strings(spec, "chips"));
     if !facts.is_empty() {
         header.push_str("    <div class=\"gx-chips\">");
         for fact in facts {
@@ -238,6 +260,31 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
     ))
 }
 
+/// A status page (a report that asks nothing, layout B): the title, `area`, `summary` (the lede),
+/// `chips` (or `facts`), two to four `bullets`, `left` (what is left, only when something is) and
+/// `details` (the full report in Markdown, under a closed Details fold).
+fn build_status_page(spec: &Value, title: &str) -> Result<String, String> {
+    let bullets = strings(spec, "bullets");
+    let summary = text(spec, "summary");
+    if bullets.is_empty() && summary.is_none() {
+        return Err("The spec needs \"sections\" (a page that compares or asks), or for a status page a \"summary\" and two to four \"bullets\". Run `ghostex visual build --example status` for the shape.".to_string());
+    }
+    let mut chips = strings(spec, "chips");
+    chips.extend(strings(spec, "facts"));
+    Ok(render_status_page(&StatusPage {
+        eyebrow: text(spec, "area").map(str::to_string),
+        title: title.to_string(),
+        lede: summary.map(str::to_string),
+        chips,
+        bullets,
+        left: strings(spec, "left"),
+        details: strings(spec, "details")
+            .into_iter()
+            .reduce(|all, part| format!("{all}\n\n{part}")),
+        generator: Some("ghostex visual build".to_string()),
+    }))
+}
+
 /// One section: its heading and text, a picture, cards, bullets, then the options and their
 /// question (or a question with plain choices, or a text box). Returns whether it asks.
 fn build_section(
@@ -265,7 +312,7 @@ fn build_section(
     if !bullets.is_empty() {
         html.push_str("  <ul>");
         for bullet in bullets {
-            html.push_str(&format!("<li>{}</li>", esc(&bullet)));
+            html.push_str(&format!("<li>{}</li>", inline_markdown(&bullet)));
         }
         html.push_str("</ul>\n");
     }

@@ -372,10 +372,11 @@ ghostex show page.html
 ```
 
 The spec: `title` (the page's name, see Title below), `area` (the eyebrow),
-`summary` (the lede), `facts` (small chips), `submit` (the send button's
-label) and `sections`, in reading order. Each section can have a `heading`,
+`summary` (the lede), `facts` or `chips` (small chips), `submit` (the send
+button's label) and `sections`, in reading order (a status page has no
+sections; see "A status page is short"). Each section can have a `heading`,
 `text` (a string, or a list of paragraphs), a `picture` with a `caption`,
-`bullets` and `cards` (`label`, `title`, `text`; a report's status cards).
+`bullets` (Markdown links work) and `cards` (`label`, `title`, `text`; a report's status cards).
 A section that asks something adds `question` (its text; `tag`, `name`,
 `note` and `multiple` are optional) and either:
 
@@ -398,13 +399,22 @@ skeleton below.
 ### A status page is short
 
 A page that asks nothing is a status: it waits under Statuses in the reader's
-Inbox, and they read it in a few seconds. Give it a specific title and a few
-lines, no more: what happened, then what is left, if anything. Write it in the
-product's words, as you would tell a teammate. Leave out commit hashes, file
-paths, function names, internal ids and the steps you took; a PR or issue goes
-in as a link. Skip sections, tables and cards for a status: a `summary` and
-two to four `bullets` are enough. When something is the reader's to decide,
-ask it as a question, and the page waits among their asks instead.
+Inbox, and they read it in a few seconds. Build it from a status spec
+(`ghostex visual build --example status`), which has no `sections`:
+
+- `title`: the outcome, such as "Work items fixes are on main", never the
+  first sentence of your reply.
+- `summary`: one line under it.
+- `chips`: two to four states, such as "Merged", "4 PRs", "Nothing needs you".
+- `bullets`: two to four short points, in the product's words. A PR or issue
+  is a Markdown link (`[#1315](https://…)`); no inline code.
+- `left`: what is left, only when something is.
+- `details`: the full report in Markdown, folded under Details, when there is
+  one.
+
+Leave out commit hashes, file paths, function names, internal ids and the
+steps you took everywhere but `details`. When something is the reader's to
+decide, ask it as a question, and the page waits among their asks instead.
 
 ### Writing the HTML yourself
 
