@@ -83,7 +83,7 @@ impl GhostexGpuiApp {
             .and_then(super::images::sidebar_image);
         // CDXC:MultiRepo 2026-11-27: a project that spans several repos draws stacked folders in
         // its icon's place (a favicon still wins). Its repo count is on the title's tooltip
-        // (CDXC:MultiRepo 2026-12-05 in gx-core sidebar_view/groups.rs), not after the name.
+        // (CDXC:MultiRepo 2026-12-05 in gx-core sidebar_view/project_tooltip.rs), not after the name.
         let repo_count = group
             .project_context
             .as_ref()
@@ -125,23 +125,26 @@ impl GhostexGpuiApp {
             panes_only: false,
         };
         // The chips draw each computer's icon (CDXC:RemoteMachines 2026-11-12 in gx-core
-        // computer_icons.rs); the title's tooltip names the computers.
-        let tooltip = if group.machine_names.is_empty() {
-            group.title_tooltip.clone()
-        } else {
-            let computers = group
-                .machine_names
-                .iter()
-                .map(|chip| match chip.hidden {
-                    true => format!("On {} (sessions hidden)", chip.name),
-                    false => format!("On {}", chip.name),
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            Some(match &group.title_tooltip {
-                Some(title) => format!("{title}\n\n{computers}"),
-                None => format!("{}\n\n{computers}", group.title),
+        // computer_icons.rs); the title's tooltip names the computers on its "On" row, each with
+        // that icon (CDXC:Projects 2026-12-06 in gx-core sidebar_view/project_tooltip.rs).
+        let computers: Vec<super::project_tooltip::TooltipComputer> = group
+            .machine_names
+            .iter()
+            .map(|chip| super::project_tooltip::TooltipComputer {
+                name: chip.name.clone(),
+                icon: self
+                    .sidebar_machine_icon_asset(&chip.machine_id)
+                    .unwrap_or("titlebar/device-desktop.svg"),
+                hidden: chip.hidden,
             })
+            .collect();
+        let tooltip = match &group.title_tooltip {
+            Some(tooltip) => Some(tooltip.clone()),
+            None if !computers.is_empty() => Some(ghostex_gx_core::ProjectTooltip {
+                title: group.title.clone(),
+                ..Default::default()
+            }),
+            None => None,
         };
         let title = if let Some(editor) =
             self.native_sidebar.name_editor.as_ref().filter(|editor| {
@@ -212,8 +215,9 @@ impl GhostexGpuiApp {
                                 tooltip_span.placement(),
                                 appearance.tooltip_delay,
                                 move |window, cx| {
-                                    super::tooltips::sidebar_tooltip(
+                                    super::project_tooltip::project_tooltip(
                                         tooltip.clone(),
+                                        computers.clone(),
                                         tooltip_span,
                                         scale,
                                         window,

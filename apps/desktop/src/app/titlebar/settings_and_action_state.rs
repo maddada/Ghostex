@@ -151,6 +151,20 @@ impl GhostexGpuiApp {
         self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, window, cx);
     }
 
+    /// Settings > Security scrolled to its log, unfolded (the bell's security rows).
+    pub(crate) fn open_gpui_settings_security_log(&mut self, cx: &mut gpui::Context<Self>) {
+        let modal = GpuiAppModalKind::Settings;
+        let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
+        let open_message = serde_json::json!({
+            "initialTab": "security",
+            "initialSection": "log",
+            "modal": modal.modal_id(),
+            "type": "open",
+            "latestSidebarStateMessage": sidebar_state_message.clone(),
+        });
+        self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, None, cx);
+    }
+
     pub(crate) fn open_gpui_settings_accounts_page_for_provider(
         &mut self,
         provider: Option<&str>,

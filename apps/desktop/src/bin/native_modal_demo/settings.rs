@@ -520,7 +520,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         "pick-color" | "theme-terminal-colours" => {
             json!({ "initialTab": "theme", "initialSection": "terminalColours" })
         }
-        // Settings > Security scrolled to its log (with `{"securityLogsEnabled":true}`).
+        // Settings > Security scrolled to its log, unfolded (the bell's deep link).
         "security-log" => json!({ "initialTab": "security", "initialSection": "log" }),
         // Settings > About with its Reset all settings? confirmation or telemetry preview open.
         "about-reset-confirm"

@@ -1,4 +1,5 @@
-//! One drawn group: its rows in display order, its sections, its counts, and its header tooltip.
+//! One drawn group: its rows in display order, its sections, its counts, and its header tooltip
+//! (project_tooltip.rs).
 //!
 //! Ported from the deleted sidebar page's `project-sections.ts` and `createSidebarGroups` (the focus
 //! and browser-row overrides) in the deleted `gxserver-runtime/sidebar-groups.ts`.
@@ -160,6 +161,7 @@ pub(crate) fn build_group(
     settings: &SidebarSettings,
     thread_tallies: &HashMap<SessionKey, ThreadTally>,
     coordinator_titles: &HashMap<SessionKey, String>,
+    home_folder: Option<&str>,
     now_ms: u64,
 ) -> GroupBuild {
     let rows: Vec<Arc<SessionRow>> = plan.rows.iter().map(|row| row.row.clone()).collect();
@@ -243,10 +245,14 @@ pub(crate) fn build_group(
         group_id: plan.group_id.clone(),
         storage_id: plan.storage_id.clone(),
         title: plan.title.clone(),
-        title_tooltip: plan
-            .project
-            .as_ref()
-            .map(|project| project_title_tooltip(plan, project, sessions.len())),
+        title_tooltip: plan.project.as_ref().map(|project| {
+            super::project_tooltip::project_title_tooltip(
+                plan,
+                project,
+                sessions.len(),
+                home_folder,
+            )
+        }),
         is_active,
         project_context: plan.project.as_deref().map(project_context_view),
         summary,
@@ -442,93 +448,6 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
         }
     }
     summary
-}
-
-/// The project header tooltip: title, kind (with the repo count of a project that spans several
-/// repos), path, git numbers (left out for such a project when it has none), and the session and worktree counts. A bot's has no git or worktree line, because a bot is not a repo, and names its
-/// gateway state, which its row's dot shows.
-fn project_title_tooltip(
-    plan: &GroupPlan,
-    project: &ProjectContextInput,
-    session_count: usize,
-) -> String {
-    if project.bot_profile.is_some() {
-        let gateway = if project.bot_gateway_running {
-            "running"
-        } else {
-            "stopped"
-        };
-        return format!(
-            "{}\nHermes bot · gateway {gateway}\n{}\n{session_count} {}",
-            plan.title,
-            project.path,
-            count_label(session_count as i64, "session"),
-        );
-    }
-    let kind = if project.worktree.is_some() {
-        "Worktree project"
-    } else {
-        "Repository project"
-    };
-    // CDXC:MultiRepo 2026-12-05 DECISION:
-    // User: "let's please not show 12 repos here, show it in the tooltip when i hover on this project instead". A project that spans several repos names its repo count on the header tooltip's kind line ("Repository project · 12 repos"); the header row no longer draws it after the name. Supersedes the 2026-11-27 count beside the name.
-    let kind = match project.repos.len() {
-        0 => kind.to_string(),
-        repos => format!("{kind} · {repos} {}", count_label(repos as i64, "repo")),
-    };
-    // CDXC:MultiRepo 2026-12-05 DECISION:
-    // User picked Q568 A: drop the tooltip's "Git: not a repository" line for a project made of several repos, whose folder is no repo itself; the repo count already says what it is. Its git line shows only when it has real numbers, so it also skips "Git: loading changes", which would only turn into that line.
-    let multi_repo_without_git =
-        !project.repos.is_empty() && (project.diff_stats.is_loading || !project.diff_stats.is_repo);
-    let git = if multi_repo_without_git {
-        String::new()
-    } else {
-        format!(
-            "{}\n",
-            format_project_tooltip_git_stats(&project.diff_stats)
-        )
-    };
-    format!(
-        "{}\n{kind}\n{}\n{git}{session_count} {} · {} {}",
-        plan.title,
-        project.path,
-        count_label(session_count as i64, "session"),
-        project.worktree_count,
-        count_label(project.worktree_count as i64, "worktree"),
-    )
-}
-
-/// `formatProjectTooltipGitStats`.
-fn format_project_tooltip_git_stats(stats: &super::inputs::ProjectDiffStats) -> String {
-    if stats.is_loading {
-        return "Git: loading changes".to_string();
-    }
-    if !stats.is_repo {
-        return "Git: not a repository".to_string();
-    }
-    let files = stats.files.max(0);
-    let changed_lines = stats.additions.max(0) + stats.deletions.max(0);
-    format!(
-        "{files} {} changed  +{}  -{} {}",
-        count_label(files, "file"),
-        format_line_count(stats.additions),
-        format_line_count(stats.deletions),
-        count_label(changed_lines, "line"),
-    )
-}
-
-/// `formatProjectEditorLineCount`.
-fn format_line_count(lines: i64) -> String {
-    lines.clamp(0, 9999).to_string()
-}
-
-/// `formatCountLabel`.
-fn count_label(count: i64, singular: &str) -> String {
-    if count.abs() == 1 {
-        singular.to_string()
-    } else {
-        format!("{singular}s")
-    }
 }
 
 #[cfg(test)]
