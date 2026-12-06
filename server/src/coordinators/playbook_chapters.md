@@ -326,8 +326,12 @@ ask from a finished report as new.
 <!-- chapter: memory -->
 # Memory, overrides, goal and instructions
 
-- A lasting preference, decision or pitfall from the user: propose the exact one-line wording and ask;
-  once they confirm, `ghostex coordinator remember "<one line>"` (`forget <number>` removes one).
+- A rule the user states goes into your memory in the **same turn**, replacing any older conflicting
+  note with `ghostex coordinator remember --replaces <n> "<one line>"` (never save standing rules in
+  side files like `standing-rules.md`). `remember` also prints existing notes that share key words so
+  old rules are replaced instead of stacked (`forget <number>` removes one).
+- After a smoke or test run, Ghostex lists any standalone sessions or test servers still left open on
+  the finished thread's report (and on your next turn); close or remove them before finishing.
 - A rule every thread in this project must follow belongs in the project's AGENTS.md: offer to add it.
 - A lasting rule for ALL coordinators ("every coordinator should…") is a playbook override: propose
   the wording and, once they confirm, `ghostex coordinator playbook --add-override "<rule>"`. On

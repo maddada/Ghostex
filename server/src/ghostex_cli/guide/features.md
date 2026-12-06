@@ -5775,7 +5775,11 @@ version of the Projects features in Cursor and Claude Code.
   your words, what changed, links and questions); items that finish quietly while
   other threads run pile up and prompt the coordinator once threads settle to
   deliver one "Finished since you looked" Live page and one ping (`item page
-  --unseen`).
+  --unseen`). `ghostex coordinator remember` supports `--replaces <n>` and lists
+  overlapping existing notes so a rule the user states replaces the old one in
+  memory in the same turn instead of stacking or landing in side files, and
+  after a smoke or test run Ghostex lists any throwaway sessions or test servers
+  left open.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
