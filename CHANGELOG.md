@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🩹 Fixes and polish
+
+- **More removes ask "Are you sure?" in place:** a routine's Remove in GBot Settings > Routines and Remove project in a missing folder's popover now read "Are you sure?" on the first click and act on the second, like the menus. Two quick clicks in a row don't count, and the button goes back after a few seconds instead of waiting forever.
+
 ## 12.11.0 - 2026-12-06
 
 **Ghostex 12.11.0 is out.** Coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.
