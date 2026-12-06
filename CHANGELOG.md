@@ -14,6 +14,10 @@
 - **The model pill keeps its model when you open a chat again:** going back to a chat, most often one on another computer, no longer shows just "Model" in the chat box until the chat finishes loading, and asks again until it knows the model. On the computer, the web and the phone. A chat on another computer also notices within about 45 seconds when the link to it has gone silent and reconnects, instead of showing "Idle" while the agent works.
 - **Short session refs prefer open sessions in the current project:** passing a short session ref (like `G…`) to `ghostex` commands such as `read-session-chat` now picks an open session over a stopped one in another project and prefers the current project first instead of failing with a multiple-match error, and `--request-id` help notes the 24-hour memory window ([#985](https://github.com/maddada/Ghostex/issues/985)).
 
+### 🧭 Coordinators
+
+- **Replace conflicting rules in coordinator memory and list leftover smoke sessions:** `ghostex coordinator remember --replaces <n>` replaces older conflicting notes in place (and surfaces related notes when adding), Ghostex nudges coordinators away from writing side rules files, and after a smoke or test run Ghostex lists any standalone sessions or test servers left open.
+
 ### 🩹 Fixes and polish
 
 - **More removes ask "Are you sure?" in place:** a routine's Remove in GBot Settings > Routines and Remove project in a missing folder's popover now read "Are you sure?" on the first click and act on the second, like the menus. Two quick clicks in a row don't count, and the button goes back after a few seconds instead of waiting forever.

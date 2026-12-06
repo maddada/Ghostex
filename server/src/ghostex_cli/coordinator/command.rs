@@ -990,10 +990,16 @@ fn update(command: &str, parsed: &ParsedArgs) -> CliResult<()> {
         "remember" => {
             if value.trim().is_empty() {
                 return Err(CliError::Other(
-                    "Usage: ghostex coordinator remember \"<one line>\"".into(),
+                    "Usage: ghostex coordinator remember [--replaces <n[,m]>] \"<one line>\""
+                        .into(),
                 ));
             }
             params["remember"] = json!(value);
+            if let Some(replaces) =
+                flag_text(&parsed.flags, "replaces").or_else(|| flag_text(&parsed.flags, "replace"))
+            {
+                params["replaces"] = json!(replaces);
+            }
         }
         "forget" => {
             let number = value
@@ -1035,13 +1041,54 @@ fn update(command: &str, parsed: &ParsedArgs) -> CliResult<()> {
             }
         }
         "remember" => {
-            let count = view["coordinator"]["memory"]
+            let number = view["savedNoteNumber"]
+                .as_u64()
+                .map(|n| n as usize)
+                .unwrap_or_else(|| {
+                    view["coordinator"]["memory"]
+                        .as_array()
+                        .map(Vec::len)
+                        .unwrap_or(0)
+                });
+            let replaced = view["replacedNotes"]
                 .as_array()
-                .map(Vec::len)
-                .unwrap_or(0);
-            println!(
-                "Saved as note {count}. Include it in a thread's brief when the thread needs it."
-            );
+                .cloned()
+                .unwrap_or_default();
+            if replaced.is_empty() {
+                println!(
+                    "Saved as note {number}. Include it in a thread's brief when the thread needs it."
+                );
+            } else {
+                let old_lines: Vec<String> = replaced
+                    .iter()
+                    .map(|row| {
+                        format!(
+                            "note {} (\"{}\")",
+                            row["number"].as_u64().unwrap_or(0),
+                            agents::text(row, "text")
+                        )
+                    })
+                    .collect();
+                println!("Replaced {} with note {number}.", old_lines.join(", "));
+            }
+            let overlapping = view["overlappingNotes"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            if !overlapping.is_empty() {
+                println!("Existing notes look related:");
+                for row in &overlapping {
+                    println!(
+                        "  {}. {}",
+                        row["number"].as_u64().unwrap_or(0),
+                        agents::text(row, "text")
+                    );
+                }
+                let first_num = overlapping[0]["number"].as_u64().unwrap_or(1);
+                println!(
+                    "If this rule supersedes an older one, replace it now: `ghostex coordinator forget {first_num}` (or next time pass `--replaces {first_num}`)."
+                );
+            }
         }
         "forget" => println!("Note removed."),
         "set-goal" => println!("Goal updated."),

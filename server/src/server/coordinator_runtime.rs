@@ -2076,6 +2076,28 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     Some(note) => format!("{body}\n\n{note}"),
                     None => body,
                 };
+                let smoke_leftovers = if coordinators::is_smoke_or_test_text(&report.sender.title)
+                    || coordinators::is_smoke_or_test_text(&report.thread.task)
+                {
+                    let leftover_state = state.clone();
+                    let exclude = vec![coordinator.clone(), report.thread.key()];
+                    let since = report.thread.created_at.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let db = open_gxserver_database(&leftover_state.paths).ok()?;
+                        let repo =
+                            DomainRepository::new(&db, leftover_state.metadata.server_id.as_str());
+                        coordinators::leftover_sessions_note(&repo, &exclude, Some(&since))
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
+                let body = match smoke_leftovers {
+                    Some(note) => format!("{body}\n\n{note}"),
+                    None => body,
+                };
                 let body = match heading {
                     Some(heading) => format!("{heading}\n\n{body}"),
                     None => body,

@@ -440,6 +440,66 @@ fn started_thread_without_item(messages: &[SessionChatMessage]) -> bool {
     started && !touched_item
 }
 
+/// Whether the coordinator's last turn wrote or edited a side rules file (`standing-rules.md`,
+/// `coordinator-rules.md`, `user-rules.md`, `rules.md`, excluding `AGENTS.md`/`CLAUDE.md`)
+/// without calling `coordinator remember` or `playbook --add-override` (work-items review Card 8).
+fn wrote_side_rules_file(messages: &[SessionChatMessage]) -> bool {
+    let Some(calls) = turn_tool_calls(messages) else {
+        return false;
+    };
+    let mut touched_side_file = false;
+    let mut updated_memory = false;
+    for (name, input) in calls {
+        if let Some(command) = shell_command(name, input) {
+            if command.contains("coordinator remember")
+                || command.contains("orchestrator remember")
+                || command.contains("--add-override")
+                || command.contains("--replace-override")
+            {
+                updated_memory = true;
+            }
+        }
+        for path in edited_files(name, input) {
+            let file = path
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if matches!(
+                file.as_str(),
+                "standing-rules.md"
+                    | "standing_rules.md"
+                    | "coordinator-rules.md"
+                    | "coordinator_rules.md"
+                    | "user-rules.md"
+                    | "user_rules.md"
+                    | "rules.md"
+            ) {
+                touched_side_file = true;
+            }
+        }
+    }
+    touched_side_file && !updated_memory
+}
+
+/// Whether the coordinator's last turn ran a smoke or test command that can leave Ghostex sessions
+/// or test servers open (work-items review Card 8).
+fn turn_ran_smoke_or_test(messages: &[SessionChatMessage]) -> bool {
+    let Some(calls) = turn_tool_calls(messages) else {
+        return false;
+    };
+    calls.into_iter().any(|(name, input)| {
+        shell_command(name, input).is_some_and(|cmd| {
+            let lower = cmd.to_ascii_lowercase();
+            lower.contains("test-server")
+                || lower.contains("smoke")
+                || lower.contains("create-agent")
+                || lower.contains("create-session")
+                || lower.contains("agents create")
+        })
+    })
+}
+
 /// The coordinator made an item ask in its current turn (since its last recorded turn start), or,
 /// with no turn start known, has any ask open.
 fn asked_this_turn(db: &Connection, key: &SessionKey) -> bool {
@@ -935,6 +995,28 @@ pub fn coordinator_drift_delivery(
                     "Reminder: your last turn ran start-thread without attaching it to a work item (`ghostex coordinator item add \"<title>\" --thread <ref>` or `item edit W<n> --thread <ref>`).".to_string(),
                 );
                 record.reminded_at_turn = Some(record.turns);
+            }
+            if wrote_side_rules_file(&messages) {
+                notes.push(
+                    "Reminder: save rules the user states into your coordinator memory in the same turn (`ghostex coordinator remember --replaces <n> \"<rule>\"`), never in side files.".to_string(),
+                );
+            }
+            if turn_ran_smoke_or_test(&messages) {
+                let server_id = session
+                    .get("serverId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let repo = crate::domain::DomainRepository::new(db, server_id);
+                let since = super::turns::read_turn_starts(db)
+                    .remove(&format!("{}:{}", key.0, key.1))
+                    .map(|(_, current)| current);
+                if let Some(leftover) = super::smoke_sessions::leftover_sessions_note(
+                    &repo,
+                    std::slice::from_ref(key),
+                    since.as_deref(),
+                ) {
+                    notes.push(leftover);
+                }
             }
             if due
                 && crate::session_chat_catch_up::chat_setting_enabled(

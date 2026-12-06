@@ -69,7 +69,7 @@ USAGE
   ghostex coordinator board done <B7|thread-ref> [--keep-open] [--json]
   ghostex coordinator board drop <B7|thread-ref> [--json]
   ghostex coordinator board restore <B7|thread-ref> [--json]
-  ghostex coordinator remember <note> [--coordinator <ref>]
+  ghostex coordinator remember [--replaces <n[,m]>] <note> [--coordinator <ref>]
   ghostex coordinator forget <number> [--coordinator <ref>]
   ghostex coordinator set-goal <text> [--coordinator <ref>]
   ghostex coordinator set-instructions (<text> | --body-file <path|->) [--coordinator <ref>]

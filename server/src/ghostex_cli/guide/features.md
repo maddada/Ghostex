@@ -5767,7 +5767,11 @@ version of the Projects features in Cursor and Claude Code.
   bar with Mark seen (`item mark-seen`), optional one-level parent grouping
   (`--parent W<n>`) nested inside expanded parent cards, and a Playbook switch
   in Settings > Coordinators (**Answers as Live pages**) that reminds
-  coordinators when a reply is long with no Live page.
+  coordinators when a reply is long with no Live page. `ghostex coordinator
+  remember` supports `--replaces <n>` and lists overlapping existing notes so a
+  rule the user states replaces the old one in memory in the same turn instead
+  of stacking or landing in side files, and after a smoke or test run Ghostex
+  lists any throwaway sessions or test servers left open.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as
