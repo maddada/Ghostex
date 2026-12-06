@@ -698,7 +698,7 @@ impl NativeChatView {
     /// expanding/collapsing things here". Every fold in the dock opens and shuts with the motion
     /// instead of snapping: Snoozed, Recent, "Show N more", a page bundle's pages, a row's
     /// "N sources", an approval's "Show N more lines" and a to-do's command output.
-    fn dock_fold(
+    pub(super) fn dock_fold(
         &self,
         key: &str,
         open: bool,
@@ -776,10 +776,15 @@ impl NativeChatView {
         // The Live pages the user is waiting for (gx-chat-core `being_built`), `null` for none or
         // from a core before it.
         let being_built = dock["beingBuilt"].clone();
+        // The pages that ask nothing, in their own section under the asks (inbox_statuses.rs),
+        // `null` for none or from a core before it.
+        let statuses = dock["statuses"].clone();
         let has_dock_content = !rows.is_empty()
+            || statuses.is_object()
             || !snoozed.is_empty()
             || !recent.is_empty()
-            || being_built.is_object();
+            || being_built.is_object()
+            || dock["catchUp"].is_object();
         if !has_dock_content && !board.is_object() {
             return None;
         }
@@ -941,7 +946,11 @@ impl NativeChatView {
             // sit as close as the pings do and opening a group still never moves a header.
             // A group's line stays while its fold is still closing (`dock_fold`).
             let rows_above = rows.len().min(if all { rows.len() } else { limit }) > 0;
-            // Being built sits first among the groups, under the pings (Q609 A).
+            // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
+            if statuses.is_object() {
+                list = list.children(self.work_dock_statuses(&statuses, rows_above, p, cx));
+            }
+            let rows_above = rows_above || statuses.is_object();
             if being_built.is_object() {
                 list = list.child(self.work_dock_being_built(&being_built, rows_above, p, cx));
             }
@@ -964,6 +973,9 @@ impl NativeChatView {
         if open && being_built.is_object() {
             surface = surface.children(self.being_built_panel(&being_built, window_height, p, cx));
         }
+        // Catch up's card or its ask strip, over the chat above the card, open or folded
+        // (inbox_catch_up.rs).
+        surface = surface.children(self.inbox_catch_up_overlay(window_height, p, cx));
         // Its top edge, which the work items list opens above (chat_pills.rs `toggle_pill_menu`),
         // so the list never covers the button that opened it.
         let top = self.board.dock_top.clone();
@@ -1334,6 +1346,11 @@ impl NativeChatView {
         };
         let counts: Vec<(&'static str, u64)> =
             counts.into_iter().filter(|(_, count)| *count > 0).collect();
+        // The unread statuses (gx-chat-core `inbox_statuses`): a gray number of their own beside
+        // the pings, never among them (Q648).
+        let status_count = self.snapshot["workDock"]["statusCount"]
+            .as_u64()
+            .unwrap_or(0);
         let name_of = |group: &str, count: u64| match group {
             "needs" if count == 1 => ASKS_GROUP_SINGULAR,
             "needs" => ASKS_GROUP_PLURAL,
@@ -1353,6 +1370,14 @@ impl NativeChatView {
                 0.0
             };
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
+        // Catch up (inbox_catch_up.rs): in the header whether the Inbox is open or folded.
+        let catch_up = self.snapshot["workDock"]["catchUpButton"].clone();
+        let room = room
+            - if catch_up.is_object() {
+                8.0 + 13.0 + 6.0 + dock_text_width("Catch up", bar_font, p, cx) + 8.0 + 6.0
+            } else {
+                0.0
+            };
         let inbox_label_width = 14.0 + 5.0 + dock_text_width(INBOX_NAME, bar_font, p, cx) + 10.0;
         let named_width: f32 = counts
             .iter()
@@ -1364,7 +1389,20 @@ impl NativeChatView {
                     + dock_text_width(name_of(group, *count), bar_font, p, cx)
             })
             .sum::<f32>()
-            + 6.0 * counts.len().saturating_sub(1) as f32;
+            + 6.0 * counts.len().saturating_sub(1) as f32
+            + if status_count > 0 {
+                12.0 + 13.0
+                    + 5.0
+                    + dock_text_width(&status_count.to_string(), bar_font, p, cx)
+                    + 6.0
+                    + if counts.is_empty() {
+                        4.0 + dock_text_width("statuses", bar_font, p, cx)
+                    } else {
+                        0.0
+                    }
+            } else {
+                0.0
+            };
         // CDXC:Coordinators 2026-11-26 DECISION:
         // User, of the Inbox bar above the chat box: "keep inbox on the right side of the bar and
         // on the left side we should always have some text there with the spinner or an icon like
@@ -1485,6 +1523,51 @@ impl NativeChatView {
                     .into_any_element()
             })
             .collect();
+        let mut marks = marks;
+        if status_count > 0 {
+            // Its word only when no ping sits beside it ("5 statuses"), else just the number.
+            let word = named && marks.is_empty();
+            let tip = if status_count == 1 {
+                "1 status".to_string()
+            } else {
+                format!("{status_count} statuses")
+            };
+            marks.push(
+                div()
+                    .id("work-dock-count:statuses")
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0 * s))
+                    .px(px(6.0 * s))
+                    .py(px(2.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.muted)
+                    .aria_label(tip.clone())
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    })
+                    .child(
+                        svg()
+                            .path(super::inbox_statuses::STATUS_ICON)
+                            .size(px(13.0 * s))
+                            .flex_shrink_0()
+                            .text_color(p.card_muted),
+                    )
+                    .child(
+                        div()
+                            .font_features(gpui::FontFeatures(vec![("tnum".into(), 1)].into()))
+                            .child(status_count.to_string()),
+                    )
+                    .when(word, |mark| {
+                        mark.child(if status_count == 1 {
+                            "status"
+                        } else {
+                            "statuses"
+                        })
+                    })
+                    .into_any_element(),
+            );
+        }
         let quiet = marks.is_empty();
         let inbox_badge = div()
             .id("work-dock-inbox-label")
@@ -1568,6 +1651,9 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(4.0 * s))
+                    .when(catch_up.is_object(), |right| {
+                        right.child(self.work_dock_catch_up_button(&catch_up, p, cx))
+                    })
                     .child(inbox_badge)
                     .children(marks),
             )

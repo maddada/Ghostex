@@ -72,6 +72,8 @@ pub(crate) mod frosted_overlay_window;
 mod gbot_card;
 pub(crate) mod image_viewer;
 mod images;
+mod inbox_catch_up;
+mod inbox_statuses;
 pub(crate) mod indicator_overlay;
 mod inline_answers;
 mod inter_agent_message;

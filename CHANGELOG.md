@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Statuses in the Inbox:** Live pages that only report what was done now sit in their own Statuses section under your asks, with a gray icon, the thread that sent them and when they were sent. Opening one moves it to Recent, Mark all read clears them, the section folds away, and they show as a small gray number beside the pink pings, with no sound or notification. **Catch up** in the Inbox header goes through them one card at a time (read with → or a swipe right, keep for later with ← or a swipe left, with Undo), then opens each ask full size until everything is answered. On the computer, the web and the phone.
+
 ## 12.11.0 - 2026-12-06
 
 **Ghostex 12.11.0 is out.** Coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.

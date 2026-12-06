@@ -1316,15 +1316,21 @@ pub fn coordinator_board_with(
                 }
             }
             asked = questions.len();
-            // A page that waits only to be looked at and was opened keeps its card but leaves the
-            // count (`questions::later::seen_on_open`).
+            // A page that asks nothing is a status: it keeps its card but never counts among the
+            // pings, opened or not (`inbox_statuses`, the user's Q648).
+            let statuses: std::collections::BTreeSet<String> =
+                crate::questions::open_questions::all_unanswered_at(state, now_ms)
+                    .into_iter()
+                    .filter(|asker| asker.seen_only)
+                    .map(|asker| asker.id.to_ascii_lowercase())
+                    .collect();
             total += questions
                 .iter()
                 .filter(|question| {
                     !question
                         .key
                         .strip_prefix("question:")
-                        .is_some_and(|id| crate::questions::later::page_opened(state, id))
+                        .is_some_and(|id| statuses.contains(&id.to_ascii_lowercase()))
                 })
                 .count();
             rows.splice(0..0, questions);

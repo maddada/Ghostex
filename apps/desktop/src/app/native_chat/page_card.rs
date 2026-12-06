@@ -230,7 +230,7 @@ impl NativeChatView {
 
     /// The page's picture, asking the core for it the first time the card is drawn and again,
     /// while the card is still drawn, each time the core said to wait.
-    fn page_thumbnail(
+    pub(super) fn page_thumbnail(
         &self,
         page_id: &str,
         url: &str,

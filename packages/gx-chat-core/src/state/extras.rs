@@ -116,6 +116,10 @@ pub struct PanelsState {
     pub board_toggled: std::collections::BTreeSet<String>,
     /// What this chat did to the Inbox's Being built list (`extras::being_built`).
     pub being_built: crate::extras::being_built::BeingBuiltState,
+    /// What this chat did to the Inbox's Statuses section (`extras::inbox_statuses`).
+    pub inbox_statuses: crate::extras::inbox_statuses::StatusesState,
+    /// The Inbox's Catch up run, while open (`extras::inbox_catch_up`).
+    pub inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     /// Work asks snoozed here, by card key, until when (epoch ms): shown at once, before gxserver's
     /// `snoozedUntil` comes back. A negative value is an Unsnooze sent from here, held until the
     /// minus of it (`extras::work_cards::snoozed`).
@@ -197,6 +201,8 @@ impl Default for PanelsState {
             background_tasks_open: false,
             board_toggled: Default::default(),
             being_built: Default::default(),
+            inbox_statuses: Default::default(),
+            inbox_catch_up: Default::default(),
             work_snoozed: Default::default(),
             work_dock_hidden: None,
             board_expanded: Default::default(),

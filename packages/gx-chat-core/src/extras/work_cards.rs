@@ -1727,8 +1727,11 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     }
     // Q4682 C: group duplicate rows sharing a Q-tag or pageId under one expandable row.
     let needs = group_duplicate_rows(needs);
-    // Q4683 A: bundle 2+ same-turn read-only (seenOnly) pages into one collapsible row.
-    let mut needs = bundle_same_turn_pages(needs, todo_turns, now_ms);
+    // The pages that ask nothing leave the asks for their own Statuses section, and an opened one
+    // goes to Recent (`inbox_statuses`, which holds the user's decision).
+    let (mut needs, statuses, opened_statuses) =
+        super::inbox_statuses::split(state, context, needs);
+    answered_rows.extend(opened_statuses);
     needs.sort_by(|left, right| left.0.cmp(&right.0).then(right.1.cmp(&left.1)));
     later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
@@ -1790,11 +1793,15 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .unwrap_or(Value::Null);
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
+    let statuses: Vec<Value> = statuses.into_iter().map(|(_, row)| row).collect();
     if rows.is_empty()
+        && statuses.is_empty()
         && recent_rows.is_empty()
         && snoozed_rows.is_empty()
         && undo_toast.is_null()
         && being_built.is_null()
+        // A Catch up run keeps the dock to show its end card (inbox_catch_up.rs).
+        && !state.extras.panels.inbox_catch_up.open
     {
         return Value::Null;
     }
@@ -1846,6 +1853,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }
         }
     }
+    // Clear Inbox clears the statuses too.
+    clear_page_ids.extend(
+        statuses
+            .iter()
+            .map(|row| text(row, "pageId").to_string())
+            .filter(|id| !id.is_empty()),
+    );
     let clear_inbox = if clear_page_ids.is_empty() && clear_todo_tags.is_empty() {
         Value::Null
     } else {
@@ -1874,6 +1888,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "recentShown": super::recent_answers::RECENT_SHOWN,
         "done": done_rows,
         "snoozed": snoozed_rows,
+        // The Statuses section under the asks, `null` with none (`inbox_statuses::section`); a
+        // renderer from before it draws nothing for it.
+        "statuses": super::inbox_statuses::section(state, &statuses),
+        // The header's Catch up button, and the run while it is open (`inbox_catch_up`).
+        "catchUpButton": super::inbox_catch_up::button(&rows, &statuses),
+        "catchUp": super::inbox_catch_up::value(state, context, &rows, &statuses),
+        // How many statuses are unread: the header's gray number beside the pings.
+        "statusCount": statuses.len(),
         // The Being built row and the list it opens, `null` when nothing is coming
         // (`being_built::dock_value`); a renderer from before it draws nothing for it.
         "beingBuilt": being_built,
@@ -2084,88 +2106,6 @@ fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)
         out.push((sinks, newest_at, primary));
     }
     out
-}
-
-/// Q4683 A: collapses 2+ same-turn read-only (`seenOnly`) Live pages into one expandable bundle row.
-fn bundle_same_turn_pages(
-    rows: Vec<(bool, i64, Value)>,
-    turns: &[Turn],
-    now_ms: i64,
-) -> Vec<(bool, i64, Value)> {
-    let newest_turn_idx = turns.len().checked_sub(1);
-    let mut page_groups: BTreeMap<String, Vec<(bool, i64, Value)>> = BTreeMap::new();
-    let mut kept: Vec<(bool, i64, Value)> = Vec::new();
-    for (sinks, at, row) in rows {
-        if row["page"] == true
-            && row["seenOnly"] == true
-            && !text(&row, "pageId").is_empty()
-            && !row["duplicates"].is_array()
-        {
-            let turn_key = if let Some(idx) = turn_of(turns, at) {
-                format!("turn:{idx}")
-            } else if !text(&row, "messageId").is_empty() {
-                format!("msg:{}", text(&row, "messageId"))
-            } else {
-                format!("win:{}", at / 120_000)
-            };
-            page_groups
-                .entry(turn_key)
-                .or_default()
-                .push((sinks, at, row));
-        } else {
-            kept.push((sinks, at, row));
-        }
-    }
-    let newest_at_overall = page_groups
-        .values()
-        .flatten()
-        .map(|(_, at, _)| *at)
-        .max()
-        .unwrap_or(0);
-    for (turn_key, mut group) in page_groups {
-        if group.len() < 2 {
-            kept.extend(group);
-            continue;
-        }
-        group.sort_by(|a, b| b.1.cmp(&a.1));
-        let newest_at = group[0].1;
-        let sinks = group.iter().all(|(s, _, _)| *s);
-        let all_opened = group.iter().all(|(_, _, r)| r["opened"] == true);
-        let is_last_turn = newest_turn_idx.is_some_and(|idx| turn_key == format!("turn:{idx}"))
-            || newest_at == newest_at_overall;
-        let page_ids: Vec<String> = group
-            .iter()
-            .map(|(_, _, r)| text(r, "pageId").to_string())
-            .filter(|id| !id.is_empty())
-            .collect();
-        let pages: Vec<Value> = group.into_iter().map(|(_, _, r)| r).collect();
-        let count = pages.len();
-        let title = if is_last_turn {
-            format!("{count} pages from last turn")
-        } else {
-            format!("{count} pages from earlier turn")
-        };
-        let bundle_row = json!({
-            "key": format!("dock-page-bundle:{turn_key}"),
-            "kind": "pageBundle",
-            "status": "needs",
-            "page": true,
-            "seenOnly": true,
-            "bundle": true,
-            "opened": all_opened,
-            "title": title,
-            "age": crate::transcript::message_time::age_label(now_ms, newest_at),
-            "pageIds": page_ids,
-            "bundlePages": pages,
-            "dismiss": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [] },
-            "dismissLabel": "All seen",
-            "buttons": [],
-            "detail": [],
-            "needs": true,
-        });
-        kept.push((sinks, newest_at, bundle_row));
-    }
-    kept
 }
 
 /// How long after an ask is settled its outcome stays in [`settled_asks`].

@@ -149,6 +149,10 @@ pub(crate) struct OpenAsker {
     tags: Vec<String>,
     /// When the reply that asks it arrived (epoch ms), if the transcript says.
     at: Option<i64>,
+    /// A page that asks nothing (gx-chat-core's `Asker::seen_only`): a status, which the Inbox
+    /// lists apart from the asks. It is no question, so it stays out of the pink dot's count and
+    /// never notifies ([`open_questions_record`], `newly` in `refresh`).
+    seen_only: bool,
 }
 
 impl OpenAsker {
@@ -995,6 +999,7 @@ fn unpasted_published_pages(
                 latest_turn: true,
                 tags: summary.tags.clone(),
                 at: summary.created_ms,
+                seen_only: summary.awaits_seen || summary.tags.is_empty(),
             });
         }
         entries.push(ResourceEntry {
@@ -1114,6 +1119,7 @@ fn linked_pages(
                 latest_turn: false,
                 tags: Vec::new(),
                 at: summary.created_ms,
+                seen_only: summary.awaits_seen,
             });
         }
         entries.push(ResourceEntry {
@@ -1310,6 +1316,7 @@ impl Ledger {
                         .map(|tag| tag.to_ascii_uppercase())
                         .collect(),
                     at: asker.at,
+                    seen_only: asker.seen_only,
                     id: asker.id,
                     kind: asker.kind,
                 }
@@ -1476,7 +1483,9 @@ fn read_open(
     }
     let newly: Vec<OpenAsker> = if notify_turn {
         open.iter()
-            .filter(|asker| asker.latest_turn && ledger.notified.insert(asker.id.clone()))
+            .filter(|asker| {
+                !asker.seen_only && asker.latest_turn && ledger.notified.insert(asker.id.clone())
+            })
             .cloned()
             .collect()
     } else {
@@ -2273,11 +2282,17 @@ fn sweep(state: &AppState) {
 /// The `sessionChatOpenQuestions` record for `open`: every open form and page (`ids`, `count`),
 /// and those asked after the user's latest message (`latestIds`, `latestCount`, read by
 /// [`latest_open_question_count`]).
+///
+/// CDXC:Coordinators 2026-12-06 WHY:
+/// A status (a page that asks nothing) is left out: the user picked "a small gray number for
+/// statuses next to the pink pings. No sound, no notification", the pink count staying asks only
+/// (Q648; the decision is in gx-chat-core's extras/inbox_statuses.rs).
 fn open_questions_record(open: &[OpenAsker]) -> Value {
-    let latest = || open.iter().filter(|asker| asker.latest_turn);
+    let asks = || open.iter().filter(|asker| !asker.seen_only);
+    let latest = || asks().filter(|asker| asker.latest_turn);
     json!({
-        "ids": open.iter().map(|asker| asker.id.as_str()).collect::<Vec<_>>(),
-        "count": open.iter().map(OpenAsker::count).sum::<usize>(),
+        "ids": asks().map(|asker| asker.id.as_str()).collect::<Vec<_>>(),
+        "count": asks().map(OpenAsker::count).sum::<usize>(),
         "latestIds": latest().map(|asker| asker.id.as_str()).collect::<Vec<_>>(),
         "latestCount": latest().map(OpenAsker::count).sum::<usize>(),
     })
@@ -2432,6 +2447,7 @@ mod tests {
             latest_turn: true,
             tags: Vec::new(),
             at: None,
+            seen_only: false,
         }
     }
 
