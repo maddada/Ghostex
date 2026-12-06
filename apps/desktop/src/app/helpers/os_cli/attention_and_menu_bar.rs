@@ -118,19 +118,22 @@ pub(crate) fn gpui_session_attention_notification_candidates(
 /// tray icon, and while the app is open the helper keeps today's menu bar item so the user never
 /// sees two. The helper ships as GhostexTray.app in the app's gxserver package, and gxserver runs
 /// it for the user's own server only (not for a test copy with its own GHOSTEX_HOME), so the app
-/// leaves the menu bar to it exactly then.
+/// leaves the menu bar to it exactly then. GHOSTEX_TRAY is read as gxserver reads it: `off` keeps
+/// the app's item, and `on` gives a test copy the helper (and so no item of its own), helper
+/// included when GHOSTEX_TRAY_HELPER points at a build of it.
 /// SEE-ALSO: wanted in server/src/tray/supervisor.rs, package-macos-gxserver-bundles.sh.
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_tray_helper_owns_menu_bar() -> bool {
     static OWNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OWNS.get_or_init(|| {
-        if ghostex_paths::uses_separate_profile()
-            || matches!(
-                env::var("GHOSTEX_TRAY").ok().as_deref(),
-                Some("off") | Some("0")
-            )
-        {
-            return false;
+        match env::var("GHOSTEX_TRAY").ok().as_deref() {
+            Some("off") | Some("0") => return false,
+            Some("on") | Some("1") => {}
+            _ if ghostex_paths::uses_separate_profile() => return false,
+            _ => {}
+        }
+        if let Some(helper) = env::var_os("GHOSTEX_TRAY_HELPER") {
+            return std::path::Path::new(&helper).is_file();
         }
         gpui_resolve_local_gxserver_binary()
             .and_then(|gxserver| Some(gxserver.parent()?.parent()?.to_path_buf()))
