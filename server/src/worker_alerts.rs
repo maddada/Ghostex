@@ -30,6 +30,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
+use serde_json::Value;
 
 /// The setting's key in the shared settings file.
 pub(crate) const WORKER_NOTIFICATIONS_SETTING: &str = "workerNotifications";
@@ -134,6 +135,47 @@ pub(crate) fn worker_coordinator(
 /// Whether the session is an open thread under a coordinator.
 pub(crate) fn is_worker(db: &Connection, project_id: &str, session_id: &str) -> bool {
     worker_coordinator(db, project_id, session_id).is_some()
+}
+
+/// Whether `session` is a coordinator's thread for finished-turn suppression: linked in
+/// `coordinator_threads` (open or resolved, until unlinked), started by a coordinator on another
+/// computer (`remoteCoordinatorThreadOf`), or started as a thread (`coordinatorThread`) when not a
+/// standalone coordinator itself.
+///
+/// CDXC:Notifications 2026-12-06 DECISION:
+/// User: "Please don't show any done notifications from worker threads" (W262; a thread started by
+/// a coordinator on another computer still showed a Finished row in Notifications because that
+/// computer keeps no `coordinator_threads` row, only `remoteCoordinatorThreadOf`/`coordinatorThread`,
+/// and a resolved local thread stopped matching `worker_coordinator`). Recognizing local open,
+/// local resolved, and remote threads here keeps every worker thread's finished turns out of
+/// Notifications, pushes, sounds, and Live Activity while leaving needs-input waits, approvals,
+/// errors, coordinators, and plain sessions unchanged.
+/// SEE-ALSO: server/src/coordinators/quiet_turn_end.rs (`quiet_thread_turn_end`),
+/// server/src/notification_feed/producer.rs (`record_attention_row`),
+/// server/src/presentation/attention_alerts.rs (`recorded_alert_role`, `insert_attention_alerts`),
+/// server/src/live_activity/content.rs (`candidate_for`),
+/// packages/gx-core/src/alert_rule.rs (`presentation_role`).
+pub(crate) fn is_worker_session(db: &Connection, session: &Value) -> bool {
+    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    let project_id = text("projectId");
+    let session_id = text("sessionId");
+    if crate::coordinators::read_thread(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return true;
+    }
+    if crate::coordinators::remote_coordinator_of_session(session).is_some() {
+        return true;
+    }
+    if crate::coordinators::started_as_thread(session) {
+        return crate::coordinators::read_coordinator(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .is_none();
+    }
+    false
 }
 
 /// Whether a worker's event that is the coordinator's to handle (Q3242, Q3244, Q3245) gets a
