@@ -269,9 +269,14 @@ fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -
         let Some(text) = text else {
             continue;
         };
-        let Ok(entries) = serde_json::from_str::<Vec<ResourceEntry>>(&text) else {
+        let Ok(mut entries) = serde_json::from_str::<Vec<ResourceEntry>>(&text) else {
             continue;
         };
+        let forwarded = crate::visual_pages::read_forwarded_thread_pages(
+            db,
+            &format!("{}:{}", thread.project_id, thread.session_id),
+        );
+        entries.retain(|entry| !is_forwarded_unpasted(entry, &forwarded));
         if entries.is_empty() {
             continue;
         }
@@ -298,6 +303,24 @@ fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -
         }
     }
     pages
+}
+
+/// Whether a thread's index entry is a page it published with `ghostex show` without pasting its
+/// block (`linkedFrom: "published"`) that Ghostex already published again as its coordinator's own
+/// page (visual_pages/forward.rs).
+///
+/// CDXC:Coordinators 2026-12-06 WHY:
+/// User, of two Inbox rows for one thread page ("im getting the same one twice fam and one of them is from worker so i can't even mark it seen by clicking archive"): the coordinator's index listed the thread's unpasted page next to the coordinator's copy, and the chat lifts every unpasted entry into the Inbox (gx-chat-core `resource_index::add_linked_pages`). Its Archive could not clear it: the thread's index is only rebuilt while the thread runs, and a closed thread never runs again. The copy is the one row; the thread's entry is left out when the coordinator's index is read, so rows stored before this fix go too.
+fn is_forwarded_unpasted(entry: &ResourceEntry, forwarded: &HashSet<String>) -> bool {
+    entry.kind == "page"
+        && entry.linked_from.as_deref() == Some("published")
+        && forwarded.contains(&entry.id.to_ascii_lowercase())
+}
+
+/// Marks every composed index stale, for a change that is not a write to the table (a thread's
+/// page forwarded to its coordinator, which leaves the coordinator's index).
+pub(crate) fn mark_changed() {
+    EPOCH.fetch_add(1, Ordering::Relaxed);
 }
 
 /// When each session was last checked for a missing index, so a long poll that reads the chat every

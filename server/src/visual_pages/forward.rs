@@ -486,6 +486,9 @@ pub(crate) fn note_forwarded_thread_pages(
                 chrono::Utc::now().to_rfc3339()
             ],
         );
+        // The coordinator's index leaves forwarded pages out (session_chat_resources.rs
+        // `is_forwarded_unpasted`), so its composed copy is stale now.
+        crate::session_chat_resources::mark_changed();
     }
 }
 
