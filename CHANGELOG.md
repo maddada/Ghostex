@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A shorter project menu on the phone:** the big New Terminal button at the top of a project's menu is gone, since the project's own terminal button next to the agent picker does the same. The menu starts straight at its rows, and a project's pinned Actions open from an Actions… row.
+- **No demo offer once you have a computer:** on the phone, Devices no longer shows Try demo experience under Add a computer once you have added a computer, connected right now or not. A phone with no computer still offers it.
 - **The phone's bottom bar floats over your theme:** on the Sessions screen the bar with Voice, Search, Web, Usage and Devices is now a rounded bar floating just above the gesture handle or home indicator, showing your theme's artwork softly blurred (or the theme's own colour without artwork) instead of a black strip, and the artwork runs on to the bottom edge with no strip of it under the bar. Computers now reads Devices so every label fits, also with large text.
 - **The security log folds open instead of being a switch:** Settings > Security's Log is one "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log. A changed log's warning shows even while it is folded, and a security row in the bell opens the log unfolded.
 - **The Windows tray menu stays open while you read it:** it no longer closes by itself when an agent starts or finishes. Changes that arrive while it is open show the next time you open it.
@@ -39,6 +40,7 @@
 
 ### 🩹 Fixes and polish
 
+- **No "Finished" notifications from Autopilot's supervisor or background help sessions:** finished turns from Ghostex's own background sessions (the Autopilot supervisor and agent-started `ghostex help ask` helpers) no longer leave Finished rows in Notifications, play sounds, show banners, push to the phone or appear as Finished in Live Activity on any computer, while waits that need you still notify.
 - **Tooltips with two shortcuts show one per line:** a Live page's Send tooltip now shows "Send answers" and "Pick" on rows of their own, each with its keys on the right, instead of squeezing both onto one line and wrapping "Send answers". The voice call's hold button shows "Hold to talk" with a Space key, and your Hold to Talk hotkey on a "While typing" row below it.
 - **Windows tray icon and Start at login recognise Windows's default server port:** `gxserver` now checks against the platform's default port (58746 or its reserved-port fallback on native Windows, 58744 elsewhere) instead of hardcoded 58744, so native Windows starts the tray helper and registers Start at login in the user's Run key while keeping test and dev-port servers isolated.
 - **No "Finished" notifications from worker threads:** coordinator threads (including threads started on another computer and resolved local threads) no longer create Finished notification rows, pushes, sounds, or Live Activity Finished entries when a turn ends; their Needs input waits, approvals, errors, coordinators' own Finished notifications, and plain sessions are unchanged.
