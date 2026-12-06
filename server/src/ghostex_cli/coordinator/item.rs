@@ -233,6 +233,16 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             }
             return Ok(());
         }
+        "ready" => {
+            params.insert("op".into(), json!("ready"));
+            let res = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
+            if json_out {
+                print_json(&res);
+            } else {
+                print_ready(&res);
+            }
+            return Ok(());
+        }
         "search" => {
             let query = words.join(" ");
             if query.trim().is_empty() {
@@ -1033,6 +1043,41 @@ fn print_item(item: &Value, full: bool) {
                     }
                 );
             }
+        }
+    }
+}
+
+fn print_ready(res: &Value) {
+    let items = res["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        println!("Nothing unblocked waiting to move right now.");
+        return;
+    }
+    println!("What can move now ({}):", items.len());
+    for item in &items {
+        let iref = agents::text(item, "ref");
+        let title = agents::text(item, "title");
+        let reason = agents::text(item, "readyReason");
+        let parent = agents::text(item, "parent");
+        let parent_suffix = if parent.is_empty() {
+            String::new()
+        } else {
+            format!("  (part of {parent})")
+        };
+        println!("  {iref}  {title}  [{reason}]{parent_suffix}");
+        if let Some(req) = item
+            .pointer("/requests/rows")
+            .and_then(Value::as_array)
+            .and_then(|rows| rows.first())
+        {
+            let text = agents::text(req, "text");
+            if !text.is_empty() {
+                println!("        asked: \"{text}\"");
+            }
+        }
+        let now_line = agents::text(item, "now");
+        if !now_line.is_empty() {
+            println!("        now: {now_line}");
         }
     }
 }

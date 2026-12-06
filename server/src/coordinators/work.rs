@@ -1570,6 +1570,94 @@ fn open_prs_blocking_done(
     open
 }
 
+/// Open items that can move right now with zero open waits, zero open asks, and no active thread
+/// on them (work-items review Card 10, modeled on `bd ready`). Ordered so delivered waits and
+/// Not being worked on items come first, followed by parents whose children are all done, then
+/// `Later` items (`next` ahead of `held`/`backlog`/`parked`). Parent containers that still have
+/// open unfinished children are skipped because their individual children are the actionable work.
+pub fn ready_items(work: &Value) -> Vec<Value> {
+    let mut scored: Vec<(u8, i64, Value)> = Vec::new();
+    for row in work["items"].as_array().into_iter().flatten() {
+        if row["kind"] != "item" {
+            continue;
+        }
+        let status = row["status"].as_str().unwrap_or_default();
+        if matches!(
+            status,
+            "finished" | "dropped" | "needs" | "blocked" | "waiting"
+        ) {
+            continue;
+        }
+        let has_open_ask = row["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|ask| ask["open"] == true);
+        if has_open_ask {
+            continue;
+        }
+        let has_open_wait = row["waits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|wait| wait["open"] == true);
+        if has_open_wait {
+            continue;
+        }
+        let has_active_thread = row["threads"].as_array().into_iter().flatten().any(|t| {
+            t["state"] == "working"
+                || (t["state"] == "waiting" && t["waitKind"] != "agentExited")
+                || !text(t, "unfinished").is_empty()
+        });
+        if has_active_thread {
+            continue;
+        }
+        let child_total = row
+            .pointer("/children/total")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let child_done = row
+            .pointer("/children/done")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if child_total > 0 && child_done < child_total {
+            continue;
+        }
+        let delivered = text(row, "delivered");
+        let (rank, reason) = if !delivered.is_empty() {
+            (0u8, format!("delivered ({delivered})"))
+        } else if status == "idle" {
+            (1u8, "not being worked on".to_string())
+        } else if child_total > 0 && child_done == child_total {
+            (2u8, format!("all {child_total} children done"))
+        } else if status == "moving" {
+            // Only cleared-wait or coordinator-owned items reach here (no active thread).
+            if row["waits"].as_array().is_some_and(|w| !w.is_empty()) {
+                (2u8, "wait cleared".to_string())
+            } else {
+                continue;
+            }
+        } else if status == "later" {
+            match text(row, "reason").as_str() {
+                "next" => (3u8, "next".to_string()),
+                "" => (4u8, "later".to_string()),
+                "held" => (5u8, "held".to_string()),
+                "backlog" => (5u8, "backlog".to_string()),
+                "parked" => (6u8, "parked".to_string()),
+                other => (5u8, other.to_string()),
+            }
+        } else {
+            continue;
+        };
+        let mut out = row.clone();
+        out["readyReason"] = json!(reason);
+        let number = row["number"].as_i64().unwrap_or(i64::MAX);
+        scored.push((rank, number, out));
+    }
+    scored.sort_by_key(|(rank, number, _)| (*rank, *number));
+    scored.into_iter().map(|(_, _, item)| item).collect()
+}
+
 /// The status the user sees and who has the ball.
 pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Value) {
     let you = || json!({ "kind": "user", "label": "You" });
@@ -1962,7 +2050,7 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     if let Some(hint) = quiet_hint(&item.threads, status, context) {
         out["quiet"] = json!(hint);
     }
-    if status == "idle" {
+    if matches!(status, "idle" | "needs") {
         let dead: Vec<String> = item
             .threads
             .iter()
@@ -3266,6 +3354,21 @@ pub fn handle_work_request(
             .as_array()
             .is_some_and(|rows| !rows.is_empty());
         return Ok((result, changed));
+    }
+    if op == "ready" {
+        let items = list_work_items(db, key)?;
+        let now_utc = Utc::now();
+        let floor = coordinator_idle_floor(db, key, now_utc);
+        let work = work_value(threads, &items, false, now_utc, floor, Some(key));
+        let ready = ready_items(&work);
+        return Ok((
+            json!({
+                "items": ready,
+                "count": ready.len(),
+                "counts": work["counts"],
+            }),
+            false,
+        ));
     }
     if op == "search" {
         let query = param_text(params, "search")

@@ -5766,7 +5766,9 @@ version of the Projects features in Cursor and Claude Code.
   rebuild" until rebuilt), compact ask cards that expand to reveal your quoted
   request and per-ask checklist rows, a single top "N finished since you looked"
   bar with Mark seen (`item mark-seen`), optional one-level parent grouping
-  (`--parent W<n>`) nested inside expanded parent cards, and a Playbook switch
+  (`--parent W<n>`) nested inside expanded parent cards, one "what can move now"
+  queue (`item ready`) listing unblocked items with no open waits, asks or
+  running threads, and a Playbook switch
   in Settings > Coordinators (**Answers as Live pages**) that reminds
   coordinators when a reply is long with no Live page.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex

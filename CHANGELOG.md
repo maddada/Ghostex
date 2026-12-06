@@ -16,6 +16,7 @@
 
 ### 🧭 Coordinators
 
+- **One "what can move now" list for coordinators (`item ready`):** `ghostex coordinator item ready` (and `ghostex work item ready`) lists unblocked open items with zero open waits, zero open asks and no running thread (delivered waits and Not being worked on items first, then ready Later items and parents whose children are all done).
 - **Crashed threads drop their work item to Not being worked on right away:** when a thread's agent exits, its session closes, or self-heal gives up while its work item is In progress, the item now drops immediately to Not being worked on instead of staying In progress, and the crash report tells the coordinator which items dropped.
 
 ### 🩹 Fixes and polish
