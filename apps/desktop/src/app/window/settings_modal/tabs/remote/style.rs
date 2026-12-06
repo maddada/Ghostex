@@ -363,7 +363,7 @@ fn look_colors(p: &SettingsPalette, look: Look) -> ButtonFills {
                 pressed: css_mix(rest, 0.90, foreground),
             }
         }
-        Look::Destructive => destructive_button_fills(p.destructive, p.light),
+        Look::Destructive => destructive_button_fills(p.light),
     }
 }
 

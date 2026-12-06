@@ -5,6 +5,7 @@
 ### 🩹 Fixes and polish
 
 - **More removes ask "Are you sure?" in place:** a routine's Remove in GBot Settings > Routines and Remove project in a missing folder's popover now read "Are you sure?" on the first click and act on the second, like the menus. Two quick clicks in a row don't count, and the button goes back after a few seconds instead of waiting forever.
+- **Remove and Delete buttons lose their red fill:** buttons that remove or delete something in Settings and the computer's dialogs now use the same fill as the buttons beside them, with only their label in red, like the phone's.
 
 ## 12.11.0 - 2026-12-06
 
