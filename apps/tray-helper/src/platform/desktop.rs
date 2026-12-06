@@ -2,7 +2,10 @@
 //! is a template image (the menu bar tints it) with the count beside it as the item's title; on
 //! Windows the count is a badge drawn into the icon, in ink that suits the taskbar.
 
-use std::{sync::mpsc, time::Duration};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 use tao::{
     event::{Event, StartCause},
@@ -21,6 +24,8 @@ use crate::{
 };
 
 const POLL: Duration = Duration::from_millis(2500);
+/// How often a change that arrived while the menu was open checks whether it has closed.
+const MENU_RECHECK: Duration = Duration::from_millis(250);
 
 enum UserEvent {
     Snapshot(Snapshot),
@@ -121,6 +126,21 @@ fn icon_for(snapshot: &Snapshot) -> Option<Icon> {
     ))
 }
 
+/// CDXC:Tray 2026-12-06 WHY: the user saw the Windows menu close by itself while they read it.
+/// Windows shows it with TrackPopupMenu, whose own message loop still runs this event loop, and
+/// `apply` swapping in a new menu destroyed the one on screen, so every session change closed it.
+/// A change that arrives while the menu is open waits until it closes. macOS keeps the menu it
+/// shows alive until it closes (tray-icon retains it around `performClick`), so it never waits.
+#[cfg(target_os = "windows")]
+fn menu_is_open() -> bool {
+    windows::menu_is_open()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn menu_is_open() -> bool {
+    false
+}
+
 fn apply(tray: &TrayIcon, snapshot: &Snapshot) {
     #[cfg(target_os = "macos")]
     {
@@ -211,6 +231,8 @@ pub fn run(hello: Hello, quit: mpsc::Receiver<()>) -> Result<(), String> {
     let poll_proxy = event_loop.create_proxy();
     let poll_hello = hello.clone();
     let mut poll_proxy = Some(poll_proxy);
+    // True while the tray shows an older snapshot than `snapshot` (it changed while the menu was open).
+    let mut stale = false;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -241,9 +263,7 @@ pub fn run(hello: Hello, quit: mpsc::Receiver<()>) -> Result<(), String> {
             }
             Event::UserEvent(UserEvent::Snapshot(next)) => {
                 snapshot = next;
-                if let Some(icon) = tray.as_ref() {
-                    apply(icon, &snapshot);
-                }
+                stale = true;
             }
             Event::UserEvent(UserEvent::Menu(id)) => {
                 let Some(action) = Action::from_id(&id) else {
@@ -260,8 +280,19 @@ pub fn run(hello: Hello, quit: mpsc::Receiver<()>) -> Result<(), String> {
             Event::UserEvent(UserEvent::Quit) => {
                 tray.take();
                 *control_flow = ControlFlow::Exit;
+                return;
             }
             _ => {}
+        }
+        if stale {
+            if let Some(icon) = tray.as_ref() {
+                if menu_is_open() {
+                    *control_flow = ControlFlow::WaitUntil(Instant::now() + MENU_RECHECK);
+                } else {
+                    apply(icon, &snapshot);
+                    stale = false;
+                }
+            }
         }
     })
 }
@@ -275,13 +306,17 @@ mod windows {
                 RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
                 RRF_RT_REG_SZ,
             },
+            Threading::GetCurrentThreadId,
         },
         UI::{
             Controls::{
                 TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON,
                 TDF_ALLOW_DIALOG_CANCELLATION, TDF_SIZE_TO_CONTENT, TD_WARNING_ICON,
             },
-            WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON},
+            WindowsAndMessaging::{
+                GetGUIThreadInfo, GetSystemMetrics, GUITHREADINFO, GUI_INMENUMODE,
+                GUI_POPUPMENUMODE, SM_CXSMICON,
+            },
         },
     };
 
@@ -395,7 +430,7 @@ mod windows {
     /// menus are. Windows has no public switch for a program's popup menus: uxtheme's
     /// SetPreferredAppMode (ordinal 135) and FlushMenuThemes (ordinal 136), there since Windows 10
     /// 1903 (build 18362; ordinal 135 meant something else before), are what File Explorer and
-    /// other programs use. Called again whenever the taskbar's theme changes.
+    /// other programs use. Called with every update; it acts only when the taskbar's theme changed.
     pub fn follow_taskbar_theme() {
         const FORCE_DARK: i32 = 2;
         const FORCE_LIGHT: i32 = 3;
@@ -424,6 +459,11 @@ mod windows {
         } else {
             FORCE_DARK
         };
+        // Flush only when the theme changed: flushing redraws every menu theme in the process.
+        static APPLIED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+        if APPLIED.swap(mode, std::sync::atomic::Ordering::Relaxed) == mode {
+            return;
+        }
         // SAFETY: on build 18362 and later ordinal 135 is SetPreferredAppMode(int) -> int and
         // ordinal 136 FlushMenuThemes(void).
         unsafe {
@@ -431,6 +471,19 @@ mod windows {
             let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
             set_mode(mode);
             flush();
+        }
+    }
+
+    /// True while this thread shows a menu: TrackPopupMenu's loop runs the event loop's handler,
+    /// and the thread reports popup menu mode until the menu closes.
+    pub fn menu_is_open() -> bool {
+        // SAFETY: an all-zero GUITHREADINFO with its size set is what GetGUIThreadInfo reads, and
+        // GetCurrentThreadId takes nothing.
+        unsafe {
+            let mut info: GUITHREADINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+            GetGUIThreadInfo(GetCurrentThreadId(), &mut info) != 0
+                && info.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE) != 0
         }
     }
 
