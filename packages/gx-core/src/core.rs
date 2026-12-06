@@ -191,6 +191,12 @@ pub enum Effect {
     RefetchCloudBoxes,
     /// `connectorsChanged`: an open Settings › Connectors page reads `/api/readConnectors` again.
     ConnectorsChanged { machine: MachineId },
+    /// `remoteScreenStateChanged` from a computer's gxserver: this computer's drives the
+    /// shared-screen bar and the ask-once prompt, a connected one's its Open screen entries.
+    RemoteScreenChanged {
+        machine: MachineId,
+        status: Box<ghostex_gx_protocol::remote_screen::RemoteScreenStatus>,
+    },
     /// `settingsSyncNote` from this computer's gxserver: a synced setting changed on two computers
     /// apart and the later edit won (the "changed on X · Undo" note; `note` as gxserver sends it).
     SettingsSyncNote { note: Value },
@@ -597,6 +603,12 @@ impl Core {
             ServerEvent::ConnectorsChanged(_) => {
                 output.effects.push(Effect::ConnectorsChanged {
                     machine: machine.clone(),
+                });
+            }
+            ServerEvent::RemoteScreenStateChanged(frame) => {
+                output.effects.push(Effect::RemoteScreenChanged {
+                    machine: machine.clone(),
+                    status: Box::new(frame.status),
                 });
             }
             // Each computer tells its own clients about its own notes.

@@ -1017,7 +1017,13 @@ fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         effects.extend(expire_overdue_reads(state, context));
     }
     if state.core.timer_fired(TIMER_SEED_RETRY) {
-        effects.push(issue_read(state, context, ReadKind::Seed, None));
+        // Once a frame has landed the transcript is on screen, and the seed is asked again only
+        // for the agent (`reads::fail_read`): one row is enough.
+        effects.push(if state.messages.position.frame_arrived {
+            crate::session::reads::issue_light_seed(state, context)
+        } else {
+            issue_read(state, context, ReadKind::Seed, None)
+        });
     }
     // A light seed's fallback has nothing to bring once a frame has landed.
     if state

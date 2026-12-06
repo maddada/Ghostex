@@ -420,6 +420,7 @@ fn is_known_command(name: &str) -> bool {
         "hold-session-chat-grid",
         "client-hello",
         "client-view",
+        "client-error",
         "wake",
         "focus",
         "floating-editor",
@@ -900,6 +901,8 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "client-hello" => run_bridge_action("recordClientEvent", Parser::ClientHello, plain, args),
         // CDXC:Telemetry 2026-10-27: the phone's screen-opened ping, the hello's sibling.
         "client-view" => run_bridge_action("recordClientEvent", Parser::ClientView, plain, args),
+        // CDXC:Telemetry 2026-12-06: the phone's connection-failure ping, the view ping's sibling.
+        "client-error" => run_bridge_action("recordClientEvent", Parser::ClientError, plain, args),
         "sleep-session" => run_bridge_action(
             "sleepSession",
             Parser::SessionBoolean("sleeping"),

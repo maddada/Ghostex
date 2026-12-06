@@ -143,6 +143,9 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                     "serverId": state.metadata.server_id.clone(),
                     "type": SHARED_SETTINGS_CHANGED_EVENT_TYPE,
                 }));
+                // Remote screen's switches: the shared-screen bar and the Open screen entries
+                // follow them, and turning it off stops sharing (remote_screen/watch.rs).
+                crate::remote_screen::note_settings_changed(&state);
             }
         }
     });

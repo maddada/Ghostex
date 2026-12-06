@@ -8,18 +8,23 @@ mod access;
 #[cfg(all(target_os = "linux", feature = "pulseaudio"))]
 mod audio;
 #[cfg(target_os = "linux")]
-mod capture;
+#[path = "capture.rs"]
+mod x11_capture;
 mod convert;
 #[cfg(target_os = "linux")]
 mod corners;
 #[cfg(target_os = "linux")]
-mod desktop;
+#[path = "desktop.rs"]
+mod x11_desktop;
 mod encoder;
 mod files;
 mod help;
 mod hub;
 #[cfg(target_os = "linux")]
-mod input;
+#[path = "input.rs"]
+mod x11_input;
+#[cfg(target_os = "linux")]
+mod linux;
 mod login;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -27,7 +32,8 @@ mod mic;
 mod mp4;
 mod record;
 #[cfg(target_os = "linux")]
-mod screen;
+#[path = "screen.rs"]
+mod x11_screen;
 mod server;
 mod tls;
 mod video;
@@ -35,7 +41,9 @@ mod wait;
 #[cfg(windows)]
 mod win;
 
-// The macOS and Windows backends provide the same modules with the same interfaces.
+// Each OS provides capture, desktop, input and screen with the same interfaces.
+#[cfg(target_os = "linux")]
+use linux::{capture, desktop, input, screen};
 #[cfg(target_os = "macos")]
 use mac::{audio, capture, desktop, input, screen};
 #[cfg(windows)]
@@ -123,6 +131,8 @@ async fn serve(a: HashMap<String, String>) {
         .or_else(|| a.get("display").cloned());
     #[cfg(not(target_os = "linux"))]
     let display = a.get("display").cloned();
+    #[cfg(target_os = "linux")]
+    linux::init(&a);
     #[cfg(target_os = "macos")]
     mac::init(&a);
     #[cfg(windows)]

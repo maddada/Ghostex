@@ -14,8 +14,9 @@ use crate::{
     },
     presentation::increment_presentation_revision,
     sidebar_hud::{
-        create_sidebar_hud_settings_mutation, read_sidebar_agent_roster, read_sidebar_hud,
-        read_sidebar_hud_global_commands, GlobalSidebarCommandUpdate,
+        add_sidebar_hud_launch_defaults, create_sidebar_hud_settings_mutation,
+        read_sidebar_agent_roster, read_sidebar_hud, read_sidebar_hud_global_commands,
+        GlobalSidebarCommandUpdate,
     },
     sidebar_project_collections::{
         assign_project_to_sidebar_collection, read_sidebar_project_collections,
@@ -58,6 +59,7 @@ pub(super) async fn route_sidebar_http(
                     .map(str::trim)
                     .filter(|value| !value.is_empty());
                 let mut hud = read_sidebar_hud(&projects, active_project_id);
+                add_sidebar_hud_launch_defaults(&mut hud, &state.paths, db);
                 /*
                 CDXC:AgentLauncher 2026-07-12-00:00:
                 React Native Android renders agent-launcher and quick-action buttons for
@@ -197,6 +199,7 @@ pub(super) async fn route_sidebar_http(
                 }
                 let projects = repository.list_projects_without_session_history()?;
                 let mut hud = read_sidebar_hud(&projects, hud_active_project_id.as_deref());
+                add_sidebar_hud_launch_defaults(&mut hud, &state.paths, db);
                 let global_commands =
                     read_sidebar_hud_global_commands(&repository.list_global_sidebar_commands()?);
                 if global_command_order_requested {

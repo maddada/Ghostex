@@ -16,6 +16,9 @@ pub struct LauncherAgent {
     /// The HUD's `usesOwnLogin`: the agent's command picks its own login, so the launcher offers
     /// no account and starts it without one.
     pub uses_own_login: bool,
+    /// The HUD's `cliMissing`: gxserver found no CLI for this built-in agent on its computer.
+    /// False when it is installed or the check can't tell (a custom command, an older gxserver).
+    pub cli_missing: bool,
 }
 
 impl LauncherAgent {
@@ -50,6 +53,9 @@ pub struct MenuOpenTarget {
 pub struct MenuHost {
     /// The agents the launcher offers, in HUD order.
     pub agents: Vec<LauncherAgent>,
+    /// The HUD's `defaultAgentId`: the user's default agent when it is installed, else the first
+    /// installed one. `None` from an older gxserver or when no agent is installed.
+    pub default_agent_id: Option<String>,
     /// The agents the user picked: last anywhere, per project and per Space, and the setting that
     /// says which one a project starts (`agent_choice.rs`).
     pub agent_choices: super::AgentChoices,
@@ -79,12 +85,29 @@ pub struct MenuHost {
 
 impl MenuHost {
     /// The agent a launch at `place` starts: its remembered agent while that agent is still offered,
-    /// else the one picked last anywhere, else the first (`agents.find(...) ?? agents[0]`).
+    /// else the one picked last anywhere, else [`Self::fallback_agent`].
     pub fn primary_agent_at(&self, place: &super::AgentChoicePlace) -> Option<&LauncherAgent> {
         self.agent_choices
             .candidates(place)
             .into_iter()
             .find_map(|agent_id| self.agents.iter().find(|agent| agent.agent_id == agent_id))
+            .or_else(|| self.fallback_agent())
+    }
+
+    /// The agent a launch starts when none was picked: the HUD's `defaultAgentId` while it is
+    /// offered, else the first offered agent whose CLI is not missing, else the first offered.
+    ///
+    /// CDXC:AgentLauncher 2026-12-06 WHY: the first agent in the list was Codex, so a new user's
+    /// first chat asked for a Codex they never installed and was refused (57 new installs in 14
+    /// days). A missing CLI is skipped; the plain first row is only for when every row is missing,
+    /// where the refusal notice still tells the user to install one.
+    /// SEE-ALSO: `server/src/sidebar_hud/launch_defaults.rs` (the HUD fields),
+    /// `apps/desktop/src/app/new_agent_session.rs` (`last_used_agent_for_group`).
+    pub fn fallback_agent(&self) -> Option<&LauncherAgent> {
+        self.default_agent_id
+            .as_deref()
+            .and_then(|default| self.agents.iter().find(|agent| agent.agent_id == default))
+            .or_else(|| self.agents.iter().find(|agent| !agent.cli_missing))
             .or_else(|| self.agents.first())
     }
 }

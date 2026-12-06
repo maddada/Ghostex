@@ -124,15 +124,20 @@ pub const SURFACES: &[&str] = &[
     "find",
     "kanban",
     "mobile_add_project",
+    "mobile_approvals",
+    "mobile_attention",
     "mobile_beads",
     "mobile_browser",
+    "mobile_cant_reach",
     "mobile_changes",
+    "mobile_chat",
     "mobile_files",
     "mobile_find",
     "mobile_machines",
     "mobile_sessions",
     "mobile_settings",
     "mobile_terminal",
+    "mobile_usage",
     "mobile_voice",
     "previous_sessions",
     "quick_access",
@@ -383,6 +388,23 @@ pub const RELIABILITY_ERROR_CATEGORIES: &[&str] = &[
     "update_failed",
     "wmx_start_failed",
     "zmx_attach_failed",
+];
+
+/*
+CDXC:Telemetry 2026-12-06:
+Why a phone could not reach its computer, sent with `reliability.error`
+`category: mobile_connect_failed` once the phone reaches it again (`ghostex
+client-error` over SSH). A closed table only: never a host name, address, port,
+path, key or error text. Accepted only on that category; older phones send
+none, and the event then carries no `reason`.
+*/
+pub const MOBILE_CONNECT_FAILURE_REASONS: &[&str] = &[
+    "auth_failed",
+    "relay_failed",
+    "ssh_failed",
+    "timeout",
+    "unknown",
+    "unreachable",
 ];
 
 /*
@@ -726,6 +748,9 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
         }
         (EVENT_RELIABILITY_ERROR, "agent_id") => Some(PropertySpec::Enum(KNOWN_AGENT_IDS)),
         (EVENT_RELIABILITY_ERROR, "platform") => Some(PropertySpec::Enum(PLATFORMS)),
+        (EVENT_RELIABILITY_ERROR, "reason") => {
+            Some(PropertySpec::Enum(MOBILE_CONNECT_FAILURE_REASONS))
+        }
         (EVENT_SESSION_MODE_STATE, "trigger") => {
             Some(PropertySpec::Enum(SESSION_MODE_STATE_TRIGGERS))
         }
