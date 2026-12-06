@@ -3142,15 +3142,16 @@ any project and on your other computers. Your answers reach the agent the same w
 from all three, and the picture viewer and the remembered scroll position below work in all three.
 A page that links to other pages the agent wrote beside it (a cover page and its decks) opens
 each one in place when you click it, also for an agent on another computer. A page opened
-that way answers to the agent that sent the cover: your answers and Archive reach it,
+that way answers to the agent that sent the cover: your answers and replies reach it,
 and the page waits in the list above the chat box once you opened it, until you answer it or
 archive it. Opened from Files instead, a page no agent published stays read-only. A
 page with no questions (a report or a mockup to look at) waits for you too: it
 ends with a "Reply about this page" box and an Archive button (which switches
 to Send to agent once you type a reply), and until you
 press it the page sits under **Statuses** in the list above the chat box (with a
-small gray count, never in the pink "need you" count). Pressing it tells the agent
-you saw the page, with your reply if you wrote one, and the page's card then
+small gray count, never in the pink "need you" count). Pressing Archive with no reply
+marks the page read and clears it from the dock without sending a message to the
+agent; typing a reply sends your reply and archives it, and the page's card then
 says Seen. Pages an agent showed before this came in don't wait. In that list,
 a page's row has **Seen** in its ⋯ menu (on the phone, swipe the row), which does
 the same without opening it, and **Clear Inbox** in the Inbox header's ⋯ marks
@@ -5765,13 +5766,20 @@ version of the Projects features in Cursor and Claude Code.
   rebuild" until rebuilt), compact ask cards that expand to reveal your quoted
   request and per-ask checklist rows, a single top "N finished since you looked"
   bar with Mark seen (`item mark-seen`), optional one-level parent grouping
-  (`--parent W<n>`) nested inside expanded parent cards, and a Playbook switch
+  (`--parent W<n>`) nested inside expanded parent cards, one "what can move now"
+  queue (`item ready`) listing unblocked items with no open waits, asks or
+  running threads, and a Playbook switch
   in Settings > Coordinators (**Answers as Live pages**) that reminds
-  coordinators when a reply is long with no Live page. `ghostex coordinator
-  remember` supports `--replaces <n>` and lists overlapping existing notes so a
-  rule the user states replaces the old one in memory in the same turn instead
-  of stacking or landing in side files, and after a smoke or test run Ghostex
-  lists any throwaway sessions or test servers left open.
+  coordinators when a reply is long with no Live page. Coordinators can build a
+  v2 Live page directly from work items with `item page` (one card per item with
+  your words, what changed, links and questions); items that finish quietly while
+  other threads run pile up and prompt the coordinator once threads settle to
+  deliver one "Finished since you looked" Live page and one ping (`item page
+  --unseen`). `ghostex coordinator remember` supports `--replaces <n>` and lists
+  overlapping existing notes so a rule the user states replaces the old one in
+  memory in the same turn instead of stacking or landing in side files, and
+  after a smoke or test run Ghostex lists any throwaway sessions or test servers
+  left open.
 - **Reports come back by themselves**: when a thread finishes a turn, Ghostex
   sends its final message to the coordinator (a "Message from" card in its
   chat); when a thread waits on a question, an approval, or a screen such as

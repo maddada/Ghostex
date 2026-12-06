@@ -572,6 +572,49 @@ pub(super) fn session_sender(
     }
 }
 
+/// Names any open In progress work items attached to a dead/crashed thread so its report tells
+/// the coordinator right away that they dropped to Not being worked on (work-items review Card 9).
+async fn dropped_items_note_for_dead_thread(
+    state: &Arc<AppState>,
+    coordinator: &SessionKey,
+    thread_key: &SessionKey,
+) -> Option<String> {
+    let paths = state.paths.clone();
+    let coordinator = coordinator.clone();
+    let thread_key = thread_key.clone();
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).ok()?;
+        let items = coordinators::list_work_items(&db, &coordinator).ok()?;
+        let affected: Vec<String> = items
+            .iter()
+            .filter(|item| {
+                item.dropped_at.is_none()
+                    && item.finished_at.is_none()
+                    && matches!(item.status.as_str(), "moving" | "blocked")
+                    && item.has_thread(&thread_key.0, &thread_key.1)
+            })
+            .map(|item| {
+                format!(
+                    "{} {}",
+                    item.reference(),
+                    coordinators::short_work_title(&item.title, 60)
+                )
+            })
+            .collect();
+        if affected.is_empty() {
+            return None;
+        }
+        let first_ref = affected[0].split(' ').next().unwrap_or("W1");
+        Some(format!(
+            "Work item(s) dropped to Not being worked on: {}. Attach a replacement thread (`ghostex coordinator item edit {first_ref} --thread <new-ref>`), ask the user (`item ask`), or drop it (`item drop {first_ref}`).",
+            affected.join("; ")
+        ))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 fn closed_sender(state: &AppState, thread: &ThreadRecord) -> MessageSender {
     MessageSender {
         title: thread
@@ -2104,11 +2147,36 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 };
                 (body, Some(message.unwrap_or_default()))
             }
-            ReportKind::Waiting { summary, .. } => (
-                report_body(&ThreadReport::Waiting { prompt: summary }, &thread_ref),
-                None,
-            ),
-            ReportKind::Closed => (report_body(&ThreadReport::Closed, &thread_ref), None),
+            ReportKind::Waiting { summary, .. } => {
+                let mut body = report_body(&ThreadReport::Waiting { prompt: summary }, &thread_ref);
+                if report
+                    .session
+                    .as_ref()
+                    .and_then(|s| coordinators::thread_wait_info(s, ThreadState::Waiting))
+                    .is_some_and(|info| info.kind == coordinators::ThreadWaitKind::AgentExited)
+                {
+                    if let Some(note) = dropped_items_note_for_dead_thread(
+                        &state,
+                        &coordinator,
+                        &report.thread.key(),
+                    )
+                    .await
+                    {
+                        body = format!("{body}\n\n{note}");
+                    }
+                }
+                (body, None)
+            }
+            ReportKind::Closed => {
+                let mut body = report_body(&ThreadReport::Closed, &thread_ref);
+                if let Some(note) =
+                    dropped_items_note_for_dead_thread(&state, &coordinator, &report.thread.key())
+                        .await
+                {
+                    body = format!("{body}\n\n{note}");
+                }
+                (body, None)
+            }
             ReportKind::Undelivered {
                 excerpt, evidence, ..
             } => (
@@ -2141,10 +2209,26 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 ),
                 None,
             ),
-            ReportKind::SelfHeal { report } => (
-                crate::session_self_heal::report_text(report, &thread_ref),
-                None,
-            ),
+            ReportKind::SelfHeal {
+                report: heal_report,
+            } => {
+                let mut body = crate::session_self_heal::report_text(heal_report, &thread_ref);
+                if matches!(
+                    heal_report.kind,
+                    crate::session_self_heal::HealReportKind::GaveUp { .. }
+                ) {
+                    if let Some(note) = dropped_items_note_for_dead_thread(
+                        &state,
+                        &coordinator,
+                        &report.thread.key(),
+                    )
+                    .await
+                    {
+                        body = format!("{body}\n\n{note}");
+                    }
+                }
+                (body, None)
+            }
             ReportKind::Stalled { due } => (
                 report_body(
                     &ThreadReport::Stalled {

@@ -418,6 +418,8 @@ fn status_of(
         Some("canceled")
     } else if asker.obsolete || withdrawn_by_index {
         Some("withdrawn")
+    } else if asker.seen_only {
+        Some(SEEN_STATUS)
     } else {
         Some("answered")
     }

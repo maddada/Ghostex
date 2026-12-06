@@ -203,6 +203,9 @@ what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has ever
 - `item link W<n> --from R<m>`: attaches another user request row to an existing item.
 - `item step W<n> --request R<m> --done` (or `--undone`): ticks a linked user request row; `item done`
   refuses while any linked request row is still unticked (`--force` overrides).
+- `item ready`: prints one "what can move now" list of unblocked items with zero open waits, zero open
+  asks and no running thread (delivered waits first, then Not being worked on, then ready Later items
+  and parents whose children are all done).
 - `item list --search "<words>"` (or `item search "<words>"`): searches open, recent, and archived
   finished items (after 14 days finished items are compacted to one-line archive rows instead of deleted;
   `item restore W<n>` reopens a dropped, finished, or archived item to Later).
@@ -210,8 +213,12 @@ what the turn changed. WORK ITEMS in `ghostex coordinator --help --all` has ever
   links, user requests, threads) during a coordinator handover and retires the copies on the old one.
 - `item add --parent W<n>` / `item edit W<m> --parent W<n>` (`--clear-parent` removes it): optional
   one-level grouping so a release or multi-part item nests its children under one card.
+- `item page [W1 ... | --turn | --unseen] [--title "<title>"] [--out <file.html>]`: builds a v2 Live page
+  directly from items (one card per item: the user's words, status and where it landed, what changed,
+  links, and open asks right under each card). With `--unseen`, turns the "Finished since you looked" pile
+  into one page and one ping so you can publish it with `ghostex show` instead of writing walls of chat.
 - `item mark-seen [W1 ... | --all]`: marks finished items as seen to clear the Work panel's "N finished
-  since you looked" summary bar.
+  since you looked" summary bar (and the unseen-finished reminder once you publish the `--unseen` page).
 - `item now W<n> "<where it stands>"`: one line that replaces the last, only for work a thread or you
   are doing right now. Never park the user's part of a task in a `now` or `wait` line ("waiting on
   your try" is refused): use `item ask`.
@@ -245,8 +252,9 @@ Statuses, worked out by Ghostex:
 - **Waiting:** on something outside that hasn't happened (a store review, a vendor, CI, another item,
   the rebuild): `item wait`. Never Blocked, never the user.
 - **Blocked:** the user must act now: an ask with `--holds`, nothing else.
-- **Not being worked on:** nobody is on it; `item list` and `status` name it until you finish it, ask,
-  say what it waits on or work on it again.
+- **Not being worked on:** nobody is on it (including when an attached thread crashes, exits or closes
+  while the item was In progress); `item list` and `status` name it until you finish it, ask, say what
+  it waits on, or attach a replacement thread.
 
 `item list --check` names what was delivered, In progress with nobody on it (yours too: it is nobody's
 once your turn ends), Waiting items due a recheck, Later items whose threads finished, went to sleep,

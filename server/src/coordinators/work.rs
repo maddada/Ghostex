@@ -1285,10 +1285,18 @@ pub(super) fn thread_wait_needs_user(row: &Value) -> bool {
     }
 }
 
+/// Whether an attached thread row is dead or crashed (session closed/deleted, agent exited back to
+/// shell, or self-heal gave up restarting it; work-items review Card 9).
+fn thread_is_dead(row: &Value) -> bool {
+    row["state"] == "closed" || row["waitKind"] == "agentExited"
+}
+
 /// Whether a thread row is paused on a usage limit or waiting on something the coordinator handles
 /// (not promoted to Needs you, and kept in In progress instead of dropping to Not being worked on).
+/// An exited/crashed agent (`agentExited`) is dead, never paused, and must drop to Not being worked
+/// on at once (work-items review Card 9).
 fn thread_has_paused_wait(row: &Value) -> bool {
-    if thread_wait_needs_user(row) {
+    if thread_wait_needs_user(row) || row["waitKind"] == "agentExited" {
         return false;
     }
     row["waitKind"] == "usageLimit" || row["state"] == "waiting"
@@ -1562,6 +1570,94 @@ fn open_prs_blocking_done(
     open
 }
 
+/// Open items that can move right now with zero open waits, zero open asks, and no active thread
+/// on them (work-items review Card 10, modeled on `bd ready`). Ordered so delivered waits and
+/// Not being worked on items come first, followed by parents whose children are all done, then
+/// `Later` items (`next` ahead of `held`/`backlog`/`parked`). Parent containers that still have
+/// open unfinished children are skipped because their individual children are the actionable work.
+pub fn ready_items(work: &Value) -> Vec<Value> {
+    let mut scored: Vec<(u8, i64, Value)> = Vec::new();
+    for row in work["items"].as_array().into_iter().flatten() {
+        if row["kind"] != "item" {
+            continue;
+        }
+        let status = row["status"].as_str().unwrap_or_default();
+        if matches!(
+            status,
+            "finished" | "dropped" | "needs" | "blocked" | "waiting"
+        ) {
+            continue;
+        }
+        let has_open_ask = row["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|ask| ask["open"] == true);
+        if has_open_ask {
+            continue;
+        }
+        let has_open_wait = row["waits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|wait| wait["open"] == true);
+        if has_open_wait {
+            continue;
+        }
+        let has_active_thread = row["threads"].as_array().into_iter().flatten().any(|t| {
+            t["state"] == "working"
+                || (t["state"] == "waiting" && t["waitKind"] != "agentExited")
+                || !text(t, "unfinished").is_empty()
+        });
+        if has_active_thread {
+            continue;
+        }
+        let child_total = row
+            .pointer("/children/total")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let child_done = row
+            .pointer("/children/done")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if child_total > 0 && child_done < child_total {
+            continue;
+        }
+        let delivered = text(row, "delivered");
+        let (rank, reason) = if !delivered.is_empty() {
+            (0u8, format!("delivered ({delivered})"))
+        } else if status == "idle" {
+            (1u8, "not being worked on".to_string())
+        } else if child_total > 0 && child_done == child_total {
+            (2u8, format!("all {child_total} children done"))
+        } else if status == "moving" {
+            // Only cleared-wait or coordinator-owned items reach here (no active thread).
+            if row["waits"].as_array().is_some_and(|w| !w.is_empty()) {
+                (2u8, "wait cleared".to_string())
+            } else {
+                continue;
+            }
+        } else if status == "later" {
+            match text(row, "reason").as_str() {
+                "next" => (3u8, "next".to_string()),
+                "" => (4u8, "later".to_string()),
+                "held" => (5u8, "held".to_string()),
+                "backlog" => (5u8, "backlog".to_string()),
+                "parked" => (6u8, "parked".to_string()),
+                other => (5u8, other.to_string()),
+            }
+        } else {
+            continue;
+        };
+        let mut out = row.clone();
+        out["readyReason"] = json!(reason);
+        let number = row["number"].as_i64().unwrap_or(i64::MAX);
+        scored.push((rank, number, out));
+    }
+    scored.sort_by_key(|(rank, number, _)| (*rank, *number));
+    scored.into_iter().map(|(_, _, item)| item).collect()
+}
+
 /// The status the user sees and who has the ball.
 pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Value) {
     let you = || json!({ "kind": "user", "label": "You" });
@@ -1663,6 +1759,16 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
             .find(|row| !text(row, "unfinished").is_empty())
         {
             return ("moving", thread_owner(row));
+        }
+        // CDXC:Coordinators 2026-12-06 FIX (work-items review Card 9):
+        // If an attached thread died (session closed, agent exited, or self-heal gave up) while
+        // the item was In progress and no live thread remains on it, drop to Not being worked on
+        // immediately rather than keeping it In progress until the coordinator's next turn.
+        if threads.iter().any(|row| thread_is_dead(row)) {
+            if item.asks.iter().any(WorkAsk::is_open) {
+                return ("needs", you());
+            }
+            return ("idle", nobody());
         }
         return context.coordinator_on(item);
     }
@@ -1943,6 +2049,31 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     }
     if let Some(hint) = quiet_hint(&item.threads, status, context) {
         out["quiet"] = json!(hint);
+    }
+    if matches!(status, "idle" | "needs") {
+        let dead: Vec<String> = item
+            .threads
+            .iter()
+            .filter_map(|thread| context.thread(thread))
+            .filter(|row| thread_is_dead(row))
+            .map(|row| {
+                let sid = text(row, "sessionId");
+                let reason = if row["waitKind"] == "agentExited" {
+                    let summary = text(row, "waitSummary");
+                    if summary.is_empty() {
+                        "agent stopped".to_string()
+                    } else {
+                        summary
+                    }
+                } else {
+                    "thread closed".to_string()
+                };
+                format!("{sid} ({reason})")
+            })
+            .collect();
+        if !dead.is_empty() {
+            out["deadThread"] = json!(dead.join(", "));
+        }
     }
     // A Later kind says only what kind of Later it is.
     if status == "later" && !item.reason.is_empty() {
@@ -2630,7 +2761,11 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
         if !delivered.is_empty() {
             add("delivered", delivered);
         } else if status == "idle" {
-            add("idle", "");
+            let dead = item
+                .get("deadThread")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            add("idle", dead);
         } else if status == "moving" && item["owner"]["kind"] == "coordinator" {
             add("mine", "");
         }
@@ -2758,12 +2893,23 @@ fn problems_fingerprint(problems: &[WorkProblem]) -> String {
     keys.join("|")
 }
 
-/// The next free `Q<n>` number for `key` across its work items, chat transcript and to-dos.
+/// The next free `Q<n>` number for `key` across its work items, chat transcript, published pages
+/// and to-dos.
 pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkItem]) -> u64 {
+    let published_max =
+        crate::session_chat_open_questions::cached_published_page_tags(&key.0, &key.1)
+            .keys()
+            .filter_map(|tag| {
+                tag.strip_prefix('Q')
+                    .and_then(|digits| digits.parse::<u64>().ok())
+            })
+            .max()
+            .unwrap_or(0);
     highest_ask_tag(items)
         .max(crate::session_chat_open_questions::highest_question_tag(
             &key.0, &key.1,
         ))
+        .max(published_max)
         .max(crate::session_needs_you::highest_tag(db, key))
         + 1
 }
@@ -2834,6 +2980,52 @@ pub fn work_problems_note(
     let note = format!(
         "Work items check ({} to fix): {summary}. Run `ghostex coordinator item list --check` for exact commands.",
         problems.len()
+    );
+    Some((digest, note))
+}
+
+/// A compact `<ghostex-system>` reminder for the "Finished since you looked" pile (work-items
+/// review Card 3): when items finished quietly while other threads worked and all running threads
+/// have now settled, prompt the coordinator to put them into one Live page and one ping instead of
+/// leaving them buried or dumping them in chat. Returns `(digest, note)` or `None` while threads
+/// are still working or no unseen finished items exist.
+pub fn unseen_finished_note(db: &Connection, key: &SessionKey) -> Option<(String, String)> {
+    let threads = super::panel::cached_thread_rows(key);
+    if threads.iter().any(|row| row["state"] == "working") {
+        return None;
+    }
+    let (_, work) = cached_coordinator_work(db, key)?;
+    let rows = work["unseenFinished"].as_array()?;
+    if rows.is_empty() {
+        return None;
+    }
+    let mut refs: Vec<String> = rows
+        .iter()
+        .map(|row| text(row, "ref"))
+        .filter(|r| !r.is_empty())
+        .collect();
+    if refs.is_empty() {
+        return None;
+    }
+    refs.sort();
+    let digest = refs.join("|");
+    let max_named = 6usize;
+    let mut named: Vec<String> = rows
+        .iter()
+        .take(max_named)
+        .map(|row| {
+            let iref = text(row, "ref");
+            let title = short_work_title(&text(row, "title"), 44);
+            format!("{iref} {title}")
+        })
+        .collect();
+    if rows.len() > max_named {
+        named.push(format!("and {} more", rows.len() - max_named));
+    }
+    let note = format!(
+        "Finished since you looked ({}): {}. Build one Live page and one ping with `ghostex coordinator item page --unseen`, publish it with `ghostex show <file.html>`, then run `ghostex coordinator item mark-seen --all`.",
+        rows.len(),
+        named.join(", ")
     );
     Some((digest, note))
 }
@@ -3220,6 +3412,21 @@ pub fn handle_work_request(
             .is_some_and(|rows| !rows.is_empty());
         return Ok((result, changed));
     }
+    if op == "ready" {
+        let items = list_work_items(db, key)?;
+        let now_utc = Utc::now();
+        let floor = coordinator_idle_floor(db, key, now_utc);
+        let work = work_value(threads, &items, false, now_utc, floor, Some(key));
+        let ready = ready_items(&work);
+        return Ok((
+            json!({
+                "items": ready,
+                "count": ready.len(),
+                "counts": work["counts"],
+            }),
+            false,
+        ));
+    }
     if op == "search" {
         let query = param_text(params, "search")
             .or_else(|| param_text(params, "query"))
@@ -3250,6 +3457,8 @@ pub fn handle_work_request(
         let now = Utc::now();
         let floor = coordinator_idle_floor(db, key, now);
         let mut work = work_value(threads, &items, all, now, floor, Some(key));
+        let next_tag = next_free_question_tag(db, key, &items);
+        work["nextFreeTag"] = json!(format!("Q{next_tag}"));
         // The notice is worded for a coordinator; an ordinary session's agent is not told it.
         if floor.is_some() {
             if let Some(notice) = idle_notice(&work) {

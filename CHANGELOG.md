@@ -17,11 +17,15 @@
 ### 🧭 Coordinators
 
 - **Replace conflicting rules in coordinator memory and list leftover smoke sessions:** `ghostex coordinator remember --replaces <n>` replaces older conflicting notes in place (and surfaces related notes when adding), Ghostex nudges coordinators away from writing side rules files, and after a smoke or test run Ghostex lists any standalone sessions or test servers left open.
+- **Build Live pages directly from work items, and bundle quietly finished work into one page and one ping:** `ghostex coordinator item page` (and `ghostex work item page`) builds a Live page with one card per item showing your words, what changed, links and questions; when items finish quietly while other threads are working, Ghostex prompts the coordinator once threads settle to turn the "Finished since you looked" pile into one Live page and one ping (`item page --unseen`), and long-reply reminders point to `item page`.
+- **One "what can move now" list for coordinators (`item ready`):** `ghostex coordinator item ready` (and `ghostex work item ready`) lists unblocked open items with zero open waits, zero open asks and no running thread (delivered waits and Not being worked on items first, then ready Later items and parents whose children are all done).
+- **Crashed threads drop their work item to Not being worked on right away:** when a thread's agent exits, its session closes, or self-heal gives up while its work item is In progress, the item now drops immediately to Not being worked on instead of staying In progress, and the crash report tells the coordinator which items dropped.
 
 ### 🩹 Fixes and polish
 
 - **More removes ask "Are you sure?" in place:** a routine's Remove in GBot Settings > Routines and Remove project in a missing folder's popover now read "Are you sure?" on the first click and act on the second, like the menus. Two quick clicks in a row don't count, and the button goes back after a few seconds instead of waiting forever.
 - **Remove and Delete buttons lose their red fill:** buttons that remove or delete something in Settings and the computer's dialogs now use the same fill as the buttons beside them, with only their label in red, like the phone's.
+- **Archiving a read-only Live page no longer wakes the agent:** pressing Archive with no reply on a status or report Live page (one with no questions) marks it read and clears it from Needs you, the dock and Inbox without sending a chat message to the coordinator or agent; typing a reply or answering a page with questions still sends as before.
 
 ## 12.11.0 - 2026-12-06
 

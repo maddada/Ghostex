@@ -44,6 +44,8 @@ pub struct DriftRecord {
     problems_digest: Option<String>,
     /// The turn the last automatic work-items problem note went with.
     problems_reminded_at_turn: Option<u64>,
+    /// Digest of the last "Finished since you looked" pile reminder sent (Card 3).
+    unseen_finished_digest: Option<String>,
 }
 
 impl DriftRecord {
@@ -55,6 +57,7 @@ impl DriftRecord {
             compaction: value["compaction"].as_str().map(str::to_string),
             problems_digest: value["problemsDigest"].as_str().map(str::to_string),
             problems_reminded_at_turn: value["problemsRemindedAtTurn"].as_u64(),
+            unseen_finished_digest: value["unseenFinishedDigest"].as_str().map(str::to_string),
         }
     }
 
@@ -66,6 +69,7 @@ impl DriftRecord {
             "compaction": self.compaction,
             "problemsDigest": self.problems_digest,
             "problemsRemindedAtTurn": self.problems_reminded_at_turn,
+            "unseenFinishedDigest": self.unseen_finished_digest,
         })
     }
 }
@@ -934,6 +938,7 @@ pub fn coordinator_drift_delivery(
             if !first_look {
                 record.problems_digest = None;
                 record.problems_reminded_at_turn = None;
+                record.unseen_finished_digest = None;
                 if !hook_hands_role_back {
                     notes.push(CONTEXT_COMPACTED_NOTE.to_string());
                     if let Some((summary, digest)) = super::work::compaction_summary(db, key) {
@@ -1026,7 +1031,7 @@ pub fn coordinator_drift_delivery(
                 && is_long_reply_without_page(&reply)
             {
                 notes.push(
-                    "Reminder: \"Answers as Live pages\" is on and your last reply was long with no Live page. Put long answers and status reports on a Live page with `ghostex show <file.html>`.".to_string(),
+                    "Reminder: \"Answers as Live pages\" is on and your last reply was long with no Live page. Build a page from your items with `ghostex coordinator item page` or publish one with `ghostex show <file.html>`.".to_string(),
                 );
                 record.reminded_at_turn = Some(record.turns);
             }
@@ -1054,6 +1059,19 @@ pub fn coordinator_drift_delivery(
     } else if record.problems_digest.is_some() || record.problems_reminded_at_turn.is_some() {
         record.problems_digest = None;
         record.problems_reminded_at_turn = None;
+        changed = true;
+    }
+
+    // Surface "Finished since you looked" once all running threads settle (work-items review
+    // Card 3) so quietly completed items become one Live page and one ping instead of being lost.
+    if let Some((digest, note)) = super::work::unseen_finished_note(db, key) {
+        if record.unseen_finished_digest.as_deref() != Some(digest.as_str()) {
+            notes.push(note);
+            record.unseen_finished_digest = Some(digest);
+            changed = true;
+        }
+    } else if record.unseen_finished_digest.is_some() {
+        record.unseen_finished_digest = None;
         changed = true;
     }
     Some(DriftDelivery {
