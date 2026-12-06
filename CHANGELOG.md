@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **CLI `--no-open` and `--no-wait` flags work again:** `ghostex` flag lookups now match both kebab-case and camelCase keys, fixing `--no-open` in `ghostex connectors` and `--no-wait` in RPC approval calls and `ghostex agent-cli`.
+
 ## 12.11.0 - 2026-12-06
 
 **Ghostex 12.11.0 is out.** Coordinators get a clearer Work panel and keep track of every ask, menus ask "Are you sure?" right in the row, a chat's pull request can be fixed and merged from its link row, and the Windows installer updates in place and keeps your data.
