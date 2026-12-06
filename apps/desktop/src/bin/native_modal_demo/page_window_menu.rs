@@ -120,6 +120,7 @@ impl Render for PageWindowMenuDemo {
             true,
             Some(false),
             (true, true),
+            Some(if light { "light" } else { "dark" }),
         );
         let sub_lines = snooze_lines();
         let sub_top = menu_top + first_row_top(&lines) - first_row_top(&sub_lines);
@@ -149,6 +150,7 @@ impl Render for PageWindowMenuDemo {
                             true,
                             Some(false),
                             (true, true),
+                            None,
                         )) + 32.0))
                         .h(px(32.0))
                         .rounded(px(8.0))

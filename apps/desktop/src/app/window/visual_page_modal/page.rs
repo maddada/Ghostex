@@ -20,3 +20,44 @@ pub(crate) fn page_id(url: &str) -> Option<String> {
     (id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then(|| id.to_ascii_lowercase())
 }
+
+/// `url` (no fragment) asking gxserver's page for no Dark / Light switch of its own, because the
+/// viewer's ⋯ menu holds it (`?gx-theme-menu=1`, server/src/visual_pages/serve.rs
+/// `THEME_MENU_QUERY`, CDXC:SessionChat 2026-12-06 in server/src/visual_pages/kit.rs).
+pub(crate) fn with_theme_menu_query(url: &str) -> String {
+    let base = url.split('#').next().unwrap_or(url);
+    let (path, query) = base.split_once('?').unwrap_or((base, ""));
+    if query.split('&').any(|pair| pair == THEME_MENU_QUERY) {
+        return base.to_string();
+    }
+    if query.is_empty() {
+        format!("{path}?{THEME_MENU_QUERY}")
+    } else {
+        format!("{path}?{query}&{THEME_MENU_QUERY}")
+    }
+}
+
+const THEME_MENU_QUERY: &str = "gx-theme-menu=1";
+
+/// Reads the page's theme for the ⋯ menu: `{"theme":"dark"|"light","switchable":bool}`, or `null`
+/// when the page's kit is older than the menu's theme rows or not loaded.
+pub(crate) const READ_PAGE_THEME: &str = "(()=>{try{var t=window.__ghostexTheme;return JSON.stringify(t&&typeof t.state===\"function\"?t.state():null);}catch(e){return \"null\";}})()";
+
+/// Sets the page's theme from the ⋯ menu (`window.__ghostexTheme`, kit.rs).
+pub(crate) fn set_page_theme_script(theme: &str) -> String {
+    let theme = if theme == "light" { "light" } else { "dark" };
+    format!("try{{window.__ghostexTheme&&window.__ghostexTheme.set(\"{theme}\");}}catch(e){{}}")
+}
+
+/// The page's answer to [`READ_PAGE_THEME`]: its theme when the reader may switch it.
+pub(crate) fn switchable_theme(answer: &str) -> Option<&'static str> {
+    let value: serde_json::Value = serde_json::from_str(answer).ok()?;
+    if value["switchable"].as_bool() != Some(true) {
+        return None;
+    }
+    Some(if value["theme"].as_str() == Some("light") {
+        "light"
+    } else {
+        "dark"
+    })
+}

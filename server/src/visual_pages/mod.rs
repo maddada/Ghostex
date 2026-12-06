@@ -96,4 +96,4 @@ pub(crate) use thumbnail::{
     handle_store_http as handle_store_visual_page_thumbnail_http,
     READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT, STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT,
 };
-pub(crate) use version::{is_current_layout, PAGE_VERSION_META_TAG};
+pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};

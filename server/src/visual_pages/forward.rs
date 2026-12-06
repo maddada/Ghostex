@@ -26,7 +26,7 @@ use super::{
     publish::{publish_page, PublishError},
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{is_page_id, read_page, read_record, VISUAL_PAGE_MAX_BYTES},
-    version::is_current_layout,
+    version::is_modern_page,
 };
 
 /// `/api/readVisualPage` `{pageId}` or `{file}`: a page stored here, or an HTML file on this
@@ -169,7 +169,7 @@ fn read_file(file: &Path) -> Result<Value, String> {
         "html": prepared.html,
         "awaitsSeen": questions.is_none(),
         "questions": questions,
-        "currentLayout": is_current_layout(&fixed.html),
+        "currentLayout": is_modern_page(&fixed.html),
         "repairs": fixed.repairs,
     }))
 }

@@ -106,6 +106,7 @@ mod visual;
 mod visual_choice_mix;
 mod visual_export;
 mod visual_guide;
+mod visual_page_build;
 pub(crate) mod visual_page_check;
 mod visual_page_fill;
 mod visual_page_media;

@@ -196,8 +196,10 @@ pub(crate) fn check_page_command(
     // The Pick buttons do not depend on the width, so they are said once.
     let mut repeated = 0;
     let mut cards = 0;
+    let mut unpicked = 0;
     if let Some(result) = results.first() {
         let picks = pick_findings(&result.report);
+        unpicked = picks.len();
         if !picks.is_empty() {
             println!("Pick buttons:");
             for finding in picks {
@@ -270,6 +272,13 @@ pub(crate) fn check_page_command(
             if cards == 1 { "" } else { "s" },
         )));
     }
+    if unpicked > 0 {
+        return Err(CliError::Other(format!(
+            "{unpicked} question{} {} under pictures with no Pick button; fix what is listed under \"Pick buttons\" (or build the page with `ghostex visual build`) and check again.",
+            if unpicked == 1 { "" } else { "s" },
+            if unpicked == 1 { "sits" } else { "sit" },
+        )));
+    }
     if repeated > 0 {
         return Err(CliError::Other(format!(
             "{repeated} question{} {} the items listed above {}; put the picks on the rows and check again.",
@@ -291,12 +300,13 @@ pub(crate) fn check_page_command(
 #[derive(Default)]
 pub(crate) struct PublishGateReport {
     /// Hard defects that refuse publishing before any card is printed (overflow, clipped text,
-    /// unreachable scrollers, text/fixed overlaps, unpickable cards, repeated lists).
+    /// unreachable scrollers, text/fixed overlaps, unpickable cards, missing Pick buttons,
+    /// repeated lists).
     pub(crate) blocking: Vec<String>,
     /// Non-blocking layout adjustments the kit had to apply (stacked columns, nowrap pills,
     /// sideways-scrolling blocks).
     pub(crate) phone: Vec<String>,
-    /// Non-blocking Pick button notes (untied variants under mockups).
+    /// Non-blocking Pick button notes (empty now that `pick_findings` block publishing, Q641).
     pub(crate) picks: Vec<String>,
     /// Page-wide colours on a v2 page, which Ghostex does not show (visual_page_fill.rs).
     pub(crate) fill: Vec<String>,
@@ -335,11 +345,11 @@ pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport
             phone.push(format!("{label}: {note}"));
         }
     }
-    let mut picks = Vec::new();
+    let picks = Vec::new();
     if let Some(result) = results.first() {
         blocking.extend(card_findings(&result.report));
         blocking.extend(repeated_findings(&result.report));
-        picks.extend(pick_findings(&result.report));
+        blocking.extend(pick_findings(&result.report));
     }
     let fill = super::visual_page_fill::findings_across(&results);
     Ok(PublishGateReport {
@@ -887,7 +897,10 @@ pub(crate) fn problem_findings(report: &Value) -> Vec<String> {
 /// before sending, since the reader would have to scroll down to the question to pick.
 ///
 /// CDXC:SessionChat 2026-10-30 DECISION:
-/// User: "PLEASE for inline htmls we must show the pick button on the top right so i can pick one easily instead of having to pick below". The kit ties untied variants itself where it can; when it cannot, `ghostex show` and `ghostex visual check` say so plainly (a warning, never a refusal), naming the question.
+/// User: "PLEASE for inline htmls we must show the pick button on the top right so i can pick one easily instead of having to pick below". The kit ties untied variants itself where it can; when it cannot, `ghostex show` and `ghostex visual check` say so plainly, naming the question.
+///
+/// CDXC:SessionChat 2026-12-06 DECISION:
+/// User picked "Built-in builder + stricter checker" (Q641) after a page asked A/B choices under one stacked picture: `ghostex visual check` now fails (no longer warns) on a question left without Pick buttons, including lettered choices under one combined picture (`combined` in the kit's report), and points at `ghostex visual build`, which writes option pages that always have them. Supersedes "a warning, never a refusal" above for the check.
 pub(crate) fn pick_findings(report: &Value) -> Vec<String> {
     report
         .pointer("/kit/untied")
@@ -913,6 +926,11 @@ pub(crate) fn pick_findings(report: &Value) -> Vec<String> {
                         (None, None) => format!("\"{key}\""),
                     };
                     let asked = tag.unwrap_or(key);
+                    if question.get("combined").and_then(Value::as_bool) == Some(true) {
+                        return format!(
+                            "{name} asks between lettered options under one combined picture, so the reader can't pick an option where it is drawn. Draw each option in its own card in a .gx-options row: <section data-question=\"{asked}\" data-choice=\"<the choice's value>\"> holding its heading and its own picture, a <span class=\"gx-ribbon\">Recommended</span> on the recommended one, and the <gx-question> right below the row. `ghostex visual build` writes this for you from a short spec."
+                        );
+                    }
                     format!(
                         "{name} sits under mockups but none of them got a Pick button, so the reader has to scroll down to the question to choose. Put data-question=\"{asked}\" and data-choice=\"<the choice's letter or label>\" on each variant's section (the element holding its heading and mockup), or start each variant's heading with its choice's letter (\"A. Tabs\") or exactly its label."
                     )

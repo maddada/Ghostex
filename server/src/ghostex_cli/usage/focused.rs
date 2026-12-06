@@ -642,6 +642,8 @@ Usage:
   gx visual --help
   gx visual check <file.json|-> [--width N] [--light] [--out file.png]
   gx visual check <page.html> [--width N] [--text-scale P] [--light] [--out file.png]
+  gx visual build <spec.json> [--out page.html]
+  gx visual build --example
   gx visual export <file.html|page id|page URL> [--out file.html] [--json]
   gx visual guide <visuals|forms|pages|example|all>
   gx visual boosts [list|show <id>|set <id> <prompt|->|reset <id>|on|off] [--json]
@@ -652,7 +654,8 @@ Guide:
   kind: what to write, the layout, the look, how to check and publish it.
   Read it once per conversation before you make one; it always matches this
   Ghostex. `gx visual guide example` prints a complete Live page to copy the
-  shape of.
+  shape of. `gx visual build` writes an options or report page from a short
+  JSON spec, with the Pick buttons and the layout already right.
 
 Boosts:
   A Boost is a pill the user adds to a chat message (Live page, Chart it,
