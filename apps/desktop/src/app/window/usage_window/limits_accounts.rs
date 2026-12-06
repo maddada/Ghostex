@@ -93,7 +93,7 @@ fn one_row(copies: &[&Value], now_ms: i64) -> Value {
 fn readable(copy: &Value, now_ms: i64) -> bool {
     limits_cards(std::slice::from_ref(copy), now_ms)
         .first()
-        .is_some_and(|card| card.closest.is_some())
+        .is_some_and(|card| !card.limits.is_empty())
 }
 
 /// When the copy's computer last read its limits (epoch ms), oldest when it does not say.

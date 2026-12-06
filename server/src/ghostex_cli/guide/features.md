@@ -9553,9 +9553,16 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   price per million tokens, cache hit). A model the public price list lacks shows
   as Unpriced: set your own prices per million tokens under Set price, saved on
   every computer. Filter Cost and Tokens by computer and by agent. Limits shows
-  each account once, however many computers read it, as a card with how much is
-  left of its closest limit (from the newest reading any computer has), the accounts closest to a limit first; a limit with 15% or less left turns
-  warm, and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
+  each account once, however many computers read it, as a card listing every
+  limit the same way (from the newest reading any computer has): its name, a bar
+  that fills with what is used, the % used and when it resets, with the account's
+  limit resets left at the bottom. The chevron beside "N limit resets left" opens
+  the account's resets, each with when it expires and its own Use; Use asks "Use
+  this reset now?" in place, saying which limits it clears, when they would reset
+  by themselves and how many resets are left after it, and Reset uses it (also on
+  the phone). The accounts closest to a limit come first; a
+  limit 85% or more used gets a full bar and a bold number, a used-up one reads
+  "Used up", and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
   Usage opens, and the hub's accounts show under Limits. Usage counts the
   records each agent keeps on each computer, nothing else: Claude, Codex,
   Antigravity, OpenCode, Grok Build, OpenClaude, Pi, OMP, Kimi Code, Command Code,

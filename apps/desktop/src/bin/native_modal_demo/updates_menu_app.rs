@@ -550,6 +550,37 @@ pub(crate) mod helpers {
 
 /// app/window_activation.rs: a popup coming back without a click (popup_dismissal.rs) makes
 /// itself key only while Ghostex is frontmost. The preview never takes focus back on its own.
+/// Usage's Limits view reads the sidebar's account helpers; the preview's accounts are one copy
+/// each, on this computer, named by their own `name`.
+pub(crate) mod titlebar {
+    pub(crate) mod account_usage {
+        use serde_json::Value;
+
+        pub(crate) fn distinct_account_copies(accounts: &[Value]) -> Vec<Vec<&Value>> {
+            accounts.iter().map(|account| vec![account]).collect()
+        }
+
+        pub(crate) fn same_login(_login: &Value, _hub: &Value) -> bool {
+            false
+        }
+
+        pub(crate) fn machine_label(_machine: &str) -> String {
+            "Desk".to_string()
+        }
+
+        pub(crate) fn provider_label(provider: &str) -> &'static str {
+            match provider {
+                "codex" => "Codex",
+                _ => "Claude",
+            }
+        }
+
+        pub(crate) fn account_display_name(account: &Value) -> String {
+            account["name"].as_str().unwrap_or("").to_string()
+        }
+    }
+}
+
 pub(crate) mod window_activation {
     pub(crate) fn activate_window_if_frontmost(
         _window: &mut gpui::Window,

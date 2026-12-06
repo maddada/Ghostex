@@ -36,6 +36,7 @@
 mod data;
 mod limits;
 mod limits_accounts;
+mod limits_resets;
 mod render;
 mod saved;
 
@@ -97,6 +98,8 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) accounts: Vec<Value>,
     /// Accounts whose limits Try again is reading (their `titlebarKey`).
     pub(crate) retrying: BTreeSet<String>,
+    /// Limits' reset lists: which are open, the one asking "Use this reset now?" and the claims.
+    pub(crate) resets: limits_resets::ResetState,
     /// The pointer is over the top bar's reading status, or over the list of computers that floats
     /// under it (render/computers_card.rs); either keeps the list open.
     pub(crate) reading_status_hovered: bool,
@@ -126,6 +129,7 @@ impl UsageWindowRoot {
             generation: 0,
             accounts: Vec::new(),
             retrying: BTreeSet::new(),
+            resets: limits_resets::ResetState::default(),
             reading_status_hovered: false,
             reading_list_hovered: false,
             last_answers: BTreeMap::new(),
@@ -664,6 +668,32 @@ impl UsageWindowRoot {
         if let Some(app) = self.app.upgrade() {
             self.accounts = app.read(cx).titlebar_accounts.clone();
         }
+    }
+
+    /// A reset the user confirmed on a Limits card: claimed on the computer that owns the account,
+    /// its outcome handed back to the card (`limits::finish_reset`).
+    pub(crate) fn redeem_limit_reset(
+        &mut self,
+        titlebar_key: String,
+        credit_id: String,
+        request_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let root = cx.weak_entity();
+        app.update(cx, |app, cx| {
+            app.redeem_account_reset_then(
+                &titlebar_key,
+                credit_id,
+                request_id,
+                move |outcome, message, cx| {
+                    let _ = root.update(cx, |root, cx| root.finish_reset(&outcome, message, cx));
+                },
+                cx,
+            )
+        });
     }
 
     /// Limits' empty card: Settings > Accounts, where an account is added.

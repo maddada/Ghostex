@@ -265,8 +265,10 @@ pub(crate) struct ResetCredit {
     pub requires_limit: bool,
     /// The limits a Claude grant clears, in Anthropic's names (`five_hour`, `seven_day`, and a
     /// model's weekly limit such as `seven_day_overage_included` for Fable); `None` when the
-    /// provider does not say (Codex). Autopilot's limit resets read it (reset_watch.rs `frees`).
-    #[serde(skip)]
+    /// provider does not say (Codex). Autopilot's limit resets read it (reset_watch.rs `frees`),
+    /// and Usage > Limits names them in a reset's "Use this reset now?" (gx-chat-core
+    /// `menus/limits_cards.rs`); an older computer leaves it out and the card says less.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub clears: Option<Vec<String>>,
 }
 #[derive(Clone, Default)]

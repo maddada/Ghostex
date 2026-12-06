@@ -41,7 +41,7 @@ const CARD_RADIUS: f32 = 10.0;
 /// Usage's colours: the app's ink at the Notifications panel's strengths, and the agents'
 /// colours (Claude #d97757, Codex #8cbbe8, picked 2026-09-12 for the usage panel; Antigravity's
 /// brand blue as in Settings > Accounts for its logo; Cursor, Copilot and Grok Build in the ink, as
-/// their logos are plain white), and Limits' one warm colour for a limit nearly used up. The lines
+/// their logos are plain white), and one warm colour for the Computers card's warnings. The lines
 /// in Cost and Tokens take the colour each computer sends with its agents (`data::Agent::line`).
 #[derive(Clone, Copy)]
 pub(super) struct Ink {
