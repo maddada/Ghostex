@@ -8106,7 +8106,8 @@ sidebar, as Open screen in its dialog in Settings > Remote, and as "Open <name>
 Screen" in Quick Access; the screen opens in its own window. The first time a
 device asks, the computer being viewed shows "Allow screen control?" with
 Decline, Allow once and Always allow; the viewer waits for the answer (about a
-minute). While someone views this computer, a thin bar across the top of the
+minute). While the computer you view is locked, its window says so above the
+screen until someone unlocks it. While someone views this computer, a thin bar across the top of the
 Ghostex window says "Your screen is shared with" the device, with Stop
 sharing, which ends it for every viewer at once. Turning Remote screen off also
 stops sharing. On the phone, open a computer's page and tap Open screen.

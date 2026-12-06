@@ -1,12 +1,16 @@
 //! The thin bar across the top of the Ghostex window while someone sees this computer's screen
-//! (the user's pick Q667, CDXC:RemoteScreen 2026-12-06 in app/remote_screen_state.rs). Drawn from
-//! colours passed in, so the preview binary draws the same bar.
+//! (the user's pick Q667, CDXC:RemoteScreen 2026-12-06 in app/remote_screen_state.rs), and the
+//! locked strip above a remote screen window's screen (window.rs). Drawn from what is passed in,
+//! so the preview binary draws the same pieces.
 
 use gpui::{
     AnyElement, App, ClickEvent, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
 };
 use gpui_component::h_flex;
+
+/// The locked strip's height above a remote screen window's screen.
+pub(crate) const LOCKED_STRIP_HEIGHT: f32 = 44.0;
 
 /// The bar's height: one line of text and a compact button.
 pub(crate) const SHARED_BAR_HEIGHT: f32 = 30.0;
@@ -83,4 +87,37 @@ pub(crate) fn shared_screen_bar(
                 .on_click(on_stop),
         )
         .into_any_element()
+}
+
+/// "This computer is locked": the strip above the screen while its lock screen is up (the phone's
+/// words, apps/mobile/app/src/copy.ts `lockedTitle`, `lockedBody`).
+pub(crate) fn locked_strip() -> gpui::Div {
+    div()
+        .flex_none()
+        .w_full()
+        .h(px(LOCKED_STRIP_HEIGHT))
+        .px(px(14.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .bg(rgb(0x1c1c1c))
+        .border_b_1()
+        .border_color(rgb(0x2e2e2e))
+        .text_size(px(13.0))
+        .child(
+            div()
+                .flex_none()
+                .text_color(rgb(0xe6e6e6))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("This computer is locked"),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_color(rgb(0x9a9da6))
+                .child("Unlock it to keep viewing. The screen comes back on its own."),
+        )
 }

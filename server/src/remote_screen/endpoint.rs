@@ -74,9 +74,22 @@ fn may_use_agent_screen(caller: &Principal) -> bool {
     )
 }
 
-/// Only the host computer's own owner app or local CLI may approve/revoke remote screen devices.
+/// Only the host computer's own owner app or local CLI may list or revoke remote screen devices.
 fn may_manage_screen(caller: &Principal) -> bool {
     matches!(caller, Principal::Owner { .. } | Principal::LocalAgent)
+}
+
+/// Who may answer "Allow screen control?": the Ghostex app's owner session on this computer only.
+///
+/// CDXC:RemoteScreen 2026-12-06 WHY: the token file is readable by every agent running as the
+/// user (`Principal::LocalAgent`), so with it any agent could answer Always allow for a device that
+/// asked; and a paired phone (`Principal::Device`) is the kind of caller that asks, so it could
+/// approve its own request. Unlike the door's `keeps_door` (server/src/security/policy.rs), the
+/// token file never answers here, even before this computer has an owner device: the desktop
+/// sends this call with its owner session (`is_door_call` in
+/// apps/desktop/src/app/owner_security/mod.rs). Phones never call this endpoint.
+fn may_answer_screen_request(caller: &Principal) -> bool {
+    matches!(caller, Principal::Owner { .. })
 }
 
 /// `remoteScreenStateChanged`: the whole status, with the frame header every client checks.
@@ -199,11 +212,11 @@ pub(crate) async fn handle_remote_screen_http(
             approvals::snapshot_json(&state.paths)
         }
         REMOTE_SCREEN_APPROVE_ENDPOINT => {
-            if !may_manage_screen(caller) {
+            if !may_answer_screen_request(caller) {
                 return fail(
                     StatusCode::FORBIDDEN,
                     "forbidden",
-                    "Only this computer can approve screen requests.".to_string(),
+                    "Only the Ghostex app on this computer can answer screen requests.".to_string(),
                 );
             }
             let Some(approval_id) = params

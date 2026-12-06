@@ -65,6 +65,12 @@ fn post(
     parse_gpui_gxserver_rpc_result(&body)
 }
 
+/// That computer's lock screen is up (`""` is this computer, else the saved machine id): its
+/// remote screen window shows the locked strip (window/remote_screen/window.rs).
+pub(crate) fn remote_screen_locked(key: &str) -> bool {
+    status_of(key).is_some_and(|status| status.locked)
+}
+
 impl GhostexGpuiApp {
     /// Reads a computer's status when its event stream goes live. A connected computer whose
     /// gxserver has no Remote screen is not asked.
@@ -110,6 +116,8 @@ impl GhostexGpuiApp {
         let was_enabled = STATUS
             .with(|all| all.borrow_mut().insert(key, status))
             .is_some_and(|old| old.enabled);
+        // An open remote screen window shows that computer's locked strip.
+        crate::app::window::remote_screen::window::notify_remote_screen_windows(cx);
         // An open Settings window shows Open screen in that computer's dialog.
         if !machine.is_local() && enabled != was_enabled {
             self.publish_remote_machine_connect_states(cx);
