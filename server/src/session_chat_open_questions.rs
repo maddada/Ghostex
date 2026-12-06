@@ -2151,7 +2151,11 @@ pub(crate) fn refresh(
     // Q673: ensure unpasted published pages notify once even when surfaced by the 10-second sweep
     // (or when a turn-end hook was missed), and persist notified IDs so restarts do not re-ring.
     let mut sweep_unpasted_notify = false;
-    if !is_active_thread && open.iter().any(|asker| asker.unpasted_published && !asker.seen_only) {
+    if !is_active_thread
+        && open
+            .iter()
+            .any(|asker| asker.unpasted_published && !asker.seen_only)
+    {
         let mut notified_ids = read_id_list(&db, project_id, session_id, PUBLISHED_NOTIFIED_KEY);
         let mut notified_changed = false;
         newly.retain(|asker| {
