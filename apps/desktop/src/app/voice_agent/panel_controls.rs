@@ -44,6 +44,16 @@ pub(crate) enum HoldLook {
     Unavailable,
 }
 
+/// The hold button's tooltip: what holding does now, with Space as its key, and the Hold to Talk
+/// hotkey (`holdToTalk`, no default key) on a row of its own when the user set one.
+///
+/// CDXC:Tooltips 2026-12-06 DECISION: User, of tooltips that put two keys or actions on one line: "put those on 2 lines please. check other places where we have similar please and fix those too." The hold button's "Hold to talk (Space or ⌃⌥Space)" text becomes the title with a Space key cap, and the hotkey a "While typing" row with its own caps (`Tooltip::row`), since it is the key that still works while a text field has the keyboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HoldTip {
+    pub(crate) label: SharedString,
+    pub(crate) hotkey: Option<SharedString>,
+}
+
 /// What the strip between the transcript and the buttons shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StripContent {
@@ -62,7 +72,7 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> impl IntoElement {
 /// window-wide mouse-up, so letting go anywhere ends the hold.
 pub(crate) fn hold_button(
     look: HoldLook,
-    tooltip: SharedString,
+    tooltip: HoldTip,
     colors: ControlColors,
     on_press: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -77,7 +87,7 @@ pub(crate) fn hold_button(
         HoldLook::Unavailable => (colors.raised, colors.raised, colors.muted.opacity(0.7)),
     };
     let held = look == HoldLook::Held;
-    let label = tooltip.clone();
+    let label = tooltip.label.clone();
     div()
         .id("voice-panel-hold-to-talk")
         .role(gpui::Role::Button)
@@ -108,7 +118,13 @@ pub(crate) fn hold_button(
         })
         .hover(move |this| this.bg(hover))
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            use gpui_component::tooltip::{Tooltip, TooltipRow};
+            Tooltip::new(tooltip.label.clone())
+                .keys("Space")
+                .when_some(tooltip.hotkey.clone(), |tip, hotkey| {
+                    tip.row(TooltipRow::new("While typing").keys(hotkey))
+                })
+                .build(window, cx)
         })
         .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
             window.prevent_default();
