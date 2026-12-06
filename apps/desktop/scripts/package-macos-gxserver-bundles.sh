@@ -8,8 +8,14 @@ set -euo pipefail
 #   <package>/bin/gxserver -> ../GhostexServer.app/Contents/MacOS/gxserver
 #   <package>/bin/zmx      -> ../GhostexSessions.app/Contents/MacOS/zmx
 #   <package>/bin/ghostex  -> gxserver
+#   <package>/GhostexTray.app/Contents/MacOS/ghostex-tray (com.madda.ghostex.tray, when given)
 #
-# Usage: package-macos-gxserver-bundles.sh <package-dir> <gxserver-binary> <zmx-binary> <version>
+# Usage: package-macos-gxserver-bundles.sh <package-dir> <gxserver-binary> <zmx-binary> <version> [<tray-helper-binary>]
+#
+# CDXC:Tray 2026-12-06 WHY: the tray helper (apps/tray-helper) is a bundle of its own with
+# LSUIElement, so macOS shows its menu bar item without a Dock icon or an app menu; gxserver starts
+# it from beside the package's bin/ (helper_binary in server/src/tray/supervisor.rs). It has no bin/
+# link: nothing runs it but gxserver.
 #
 # CDXC:RemotePairing 2026-11-04 WHY: macOS remembers a program that is not inside an app by its
 # file and signature, and Local Network privacy also uses the program's build UUID (TN3179), so a
@@ -33,17 +39,19 @@ set -euo pipefail
 # to approve a helper they could not tie to Ghostex. The icon and the name are not part of the
 # signature's designated requirement (bundle id + Team ID), so existing approvals carry over.
 
-if [[ "$#" -ne 4 ]]; then
-	echo "Usage: $0 <package-dir> <gxserver-binary> <zmx-binary> <version>" >&2
+if [[ "$#" -ne 4 && "$#" -ne 5 ]]; then
+	echo "Usage: $0 <package-dir> <gxserver-binary> <zmx-binary> <version> [<tray-helper-binary>]" >&2
 	exit 2
 fi
 PACKAGE_DIR="$1"
 GXSERVER_BINARY="$2"
 ZMX_BINARY="$3"
 VERSION="$4"
+TRAY_BINARY="${5:-}"
 
 GXSERVER_BUNDLE="GhostexServer.app"
 ZMX_BUNDLE="GhostexSessions.app"
+TRAY_BUNDLE="GhostexTray.app"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ICON_SOURCE_SET="$SCRIPT_DIR/../resources/AppIcon.appiconset"
 ICNS_WRITER="$SCRIPT_DIR/write-macos-icns.py"
@@ -133,6 +141,11 @@ EOF_PLIST
 mkdir -p "$PACKAGE_DIR/bin"
 write_bundle "$GXSERVER_BUNDLE" gxserver "$GXSERVER_BINARY" com.madda.ghostex.gxserver "Ghostex Server"
 write_bundle "$ZMX_BUNDLE" zmx "$ZMX_BINARY" com.madda.ghostex.zmx "Ghostex Sessions"
+if [[ -n "$TRAY_BINARY" ]]; then
+	write_bundle "$TRAY_BUNDLE" ghostex-tray "$TRAY_BINARY" com.madda.ghostex.tray "Ghostex Tray"
+else
+	rm -rf "${PACKAGE_DIR:?}/$TRAY_BUNDLE"
+fi
 rm -f "$PACKAGE_DIR/bin/gxserver" "$PACKAGE_DIR/bin/zmx" "$PACKAGE_DIR/bin/ghostex"
 ln -s "../$GXSERVER_BUNDLE/Contents/MacOS/gxserver" "$PACKAGE_DIR/bin/gxserver"
 ln -s "../$ZMX_BUNDLE/Contents/MacOS/zmx" "$PACKAGE_DIR/bin/zmx"

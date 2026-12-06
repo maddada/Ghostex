@@ -64,6 +64,11 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Result<Value, RendererCommandError> {
+        if command.action == "focusSession"
+            && let Some(server_id) = command.payload.get("serverId").and_then(Value::as_str)
+        {
+            return self.gx_store_focus_connected_computer_session(server_id, &command.payload, cx);
+        }
         let payload = super::project_path::with_registered_project_folder(
             &self.gx_store.core,
             &command.payload,

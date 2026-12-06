@@ -634,6 +634,7 @@ pub async fn run_gxserver_foreground(
         .restore_waiting(&state.security);
     crate::collab_shim::http::approvals::start(state.clone());
     crate::collab_shim::sidecar::start_supervisor(state.clone());
+    crate::tray::start_supervisor(state.clone());
     crate::sharing::ShareManager::start_runtime(state.clone(), shutdown_tx.subscribe());
     coordinator_remote_runtime::start_coordinator_remote_runtime(state.clone());
     tokio::spawn(peer_http::start_peer_listener(state.clone()));

@@ -680,6 +680,10 @@ const WINDOWS_RUNTIME_OUTPUTS = [
   },
   { literal: '".dependencies/wmx/target/release/wmx.exe"', upload: ['.dependencies/wmx/target/release/wmx.exe'] },
   {
+    literal: '"apps/tray-helper/target/release/ghostex-tray.exe"',
+    upload: ['apps/tray-helper/target/release/ghostex-tray.exe'],
+  },
+  {
     literal: '"apps/editor/desktop/target/release/ghostex-editor.exe"',
     upload: ['apps/editor/desktop/target/release/ghostex-editor.exe'],
   },

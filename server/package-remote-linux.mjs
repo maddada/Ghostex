@@ -246,6 +246,10 @@ async function buildPackage({ config, outputDir, workRoot }) {
   await copyStrippedExecutable(zmxBin, path.join(binsDir, 'zmx'), 'zmx');
   const tailcatBin = await buildTailcat({ arch: config.arch, localStart: config.localStart, workRoot });
   await copyExecutable(tailcatBin, path.join(binsDir, 'tailcat'), 'tailcat');
+  // The tray icon's helper (apps/tray-helper): gxserver starts it beside itself when the computer
+  // has a desktop session (CDXC:Tray in server/src/tray/supervisor.rs).
+  const trayHelperBin = await buildTrayHelper(config);
+  await copyExecutable(trayHelperBin, path.join(binsDir, 'ghostex-tray'), 'ghostex-tray');
 
   /*
    * CDXC:AgentSkills 2026-09-11 WHY:
@@ -340,6 +344,12 @@ async function buildGxserver(config) {
   return {
     gxserverBin: path.join(releaseDir, 'gxserver'),
   };
+}
+
+async function buildTrayHelper(config) {
+  const trayRoot = path.join(repoRoot, 'apps', 'tray-helper');
+  await run('cargo', ['build', '--release', '--target', config.rustTarget], { cwd: trayRoot });
+  return path.join(cargoTargetRoot(trayRoot), config.rustTarget, 'release', 'ghostex-tray');
 }
 
 function cargoTargetRoot(defaultRoot) {
@@ -444,11 +454,18 @@ async function stageBundledSkills(stageDir) {
 }
 
 async function validateLinuxPackage(packageDir, config) {
-  const requiredFiles = ['bin/gxserver', 'bin/ghostex', 'bin/zmx', 'bin/tailcat', 'skills/ghostex/SKILL.md'];
+  const requiredFiles = [
+    'bin/gxserver',
+    'bin/ghostex',
+    'bin/zmx',
+    'bin/tailcat',
+    'bin/ghostex-tray',
+    'skills/ghostex/SKILL.md',
+  ];
   for (const relativePath of requiredFiles) {
     await assertFile(path.join(packageDir, relativePath), relativePath);
   }
-  for (const relativePath of ['bin/gxserver', 'bin/ghostex', 'bin/zmx', 'bin/tailcat']) {
+  for (const relativePath of ['bin/gxserver', 'bin/ghostex', 'bin/zmx', 'bin/tailcat', 'bin/ghostex-tray']) {
     const fullPath = path.join(packageDir, relativePath);
     if (!(await isElf(fullPath))) {
       throw new Error(`Linux remote package expected an ELF binary at ${relativePath}.`);

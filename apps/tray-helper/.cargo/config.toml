@@ -1,0 +1,5 @@
+# CDXC:PlatformSupport 2026-09-28 WHY: link the C runtime statically on Windows. A clean Windows
+# install has no Visual C++ redistributable, so a binary that imports VCRUNTIME140.dll does not start.
+# SEE-ALSO: server/.cargo/config.toml carries the same block; every binary the Windows installer ships needs it.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

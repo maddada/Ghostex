@@ -174,6 +174,13 @@ if ($BuildRuntime) {
         if ($LASTEXITCODE -ne 0) { throw "wmx build failed" }
     }
     finally { Pop-Location }
+    # The tray icon's helper, which gxserver starts from beside itself (CDXC:Tray in server/src/tray/supervisor.rs).
+    Push-Location (Join-Path $RepoRoot "apps/tray-helper")
+    try {
+        Invoke-CargoReleaseBuild @("--locked")
+        if ($LASTEXITCODE -ne 0) { throw "Tray helper build failed" }
+    }
+    finally { Pop-Location }
 }
 
 # CDXC:PromptEditor 2026-09-16 WHY:
@@ -350,6 +357,7 @@ New-Item -ItemType Directory -Force -Path $NativeResources | Out-Null
 # ghostex.exe is gxserver.exe under the CLI's name: the app makes it a hard link on the PC, because the installer package cannot hold links (CDXC:Release 2026-10-23 in server/src/main.rs).
 Copy-Item (Join-Path $RepoRoot "server/target/release/gxserver.exe") $NativeResources
 Copy-Item (Join-Path $RepoRoot ".dependencies/wmx/target/release/wmx.exe") $NativeResources
+Copy-Item (Join-Path $RepoRoot "apps/tray-helper/target/release/ghostex-tray.exe") $NativeResources
 # CDXC:AgentSkills 2026-09-27 WHY:
 # The native CLI resolves its offline skill catalog next to resources/native.
 # First-run setup must work without a source checkout or a GitHub download.
