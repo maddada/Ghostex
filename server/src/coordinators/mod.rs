@@ -36,6 +36,7 @@ mod remote_threads;
 mod remote_undelivered;
 mod rename;
 mod reopen;
+mod report_page;
 mod restore;
 mod role;
 mod seen_threads;

@@ -7,7 +7,7 @@
 //!   thread finishes a turn with a reply over a few lines and no Live page, block the Stop (at
 //!   most once per turn, never looping) with a note telling it to put the report on a Live page.
 //! - For agents without a blocking Stop hook (or when hooks are off / hook-free, or if a blocked
-//!   turn still ends long): Ghostex turns the long reply into a plain v2 report Live page itself
+//!   turn still ends long): Ghostex turns the long reply into a v2 status Live page itself (layout B since Q686, report_page.rs)
 //!   and publishes it into the session's Inbox (`awaitsSeen: true`), keeping older phones (11.2.1+)
 //!   and existing chats working.
 //! - Applies only to coordinators and their active threads; standalone sessions are untouched.
@@ -284,8 +284,8 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
 }
 
 /// Fallback (Option C) for agents without a blocking Stop hook (or when hooks are off / a blocked
-/// turn still finishes with a long reply): turns the finished long reply into a plain v2 report
-/// Live page and publishes it into the session's Inbox (`awaitsSeen: true`).
+/// turn still finishes with a long reply): turns the finished long reply into a v2 status Live page
+/// (layout B, built in report_page.rs) and publishes it into the session's Inbox (`awaitsSeen: true`).
 pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, session_id: &str) {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
@@ -322,8 +322,15 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .unwrap_or("Coordinator");
-    let title = derive_report_title(&reply, session_title);
-    let raw_html = build_plain_report_html(&title, session_title, &reply);
+    let task = match role {
+        StopRole::Thread => read_thread(&db, project_id, session_id)
+            .ok()
+            .flatten()
+            .map(|thread| thread.task),
+        StopRole::Coordinator => None,
+    };
+    let (title, raw_html) =
+        super::report_page::fallback_status_page(task.as_deref(), session_title, &reply);
     let Ok(prepared) = crate::visual_pages::prepare_page(&raw_html, Path::new("/")) else {
         return;
     };
@@ -440,133 +447,6 @@ fn has_markdown_table(prose: &str) -> bool {
         }
     }
     has_sep && table_rows >= 3
-}
-
-/// Derives a specific, non-generic title for an auto-converted report page from the reply's first
-/// meaningful heading or line, prefixed with `session_title` when needed.
-fn derive_report_title(reply: &str, session_title: &str) -> String {
-    let prose = without_code(reply);
-    let mut heading_candidate: Option<String> = None;
-    let mut line_candidate: Option<String> = None;
-
-    for raw in prose.lines() {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.starts_with('#') {
-            let cleaned = clean_title_line(trimmed.trim_start_matches('#'));
-            if is_usable_title_snippet(&cleaned) && heading_candidate.is_none() {
-                heading_candidate = Some(cleaned);
-                break;
-            }
-            continue;
-        }
-        // Skip pure marked handover section labels like "✅ **Done:**".
-        let cleaned = clean_title_line(trimmed);
-        if is_handover_section_label(&cleaned) {
-            continue;
-        }
-        if is_usable_title_snippet(&cleaned) && line_candidate.is_none() {
-            line_candidate = Some(cleaned);
-        }
-    }
-
-    let snippet = heading_candidate.or(line_candidate);
-    let candidate = match snippet {
-        Some(text) if crate::visual_pages::generic_title_refusal(&text).is_none() => text,
-        Some(text) => format!("{session_title}: {text}"),
-        None => format!("{session_title} update"),
-    };
-    let clipped = clip_title(&candidate, 72);
-    if crate::visual_pages::generic_title_refusal(&clipped).is_none() {
-        clipped
-    } else {
-        format!("{session_title} reply summary")
-    }
-}
-
-fn clean_title_line(raw: &str) -> String {
-    let mut text = raw
-        .trim()
-        .trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`')
-        .trim()
-        .to_string();
-    // Strip markdown links `[label](url)` -> `label`.
-    while let Some(open) = text.find('[') {
-        let Some(mid) = text[open..].find("](").map(|p| open + p) else {
-            break;
-        };
-        let Some(close) = text[mid + 2..].find(')').map(|p| mid + 2 + p) else {
-            break;
-        };
-        let label = text[open + 1..mid].to_string();
-        text.replace_range(open..=close, &label);
-    }
-    text = text.replace("**", "").replace("__", "").replace('`', "");
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_end_matches([':', '.', ';'])
-        .trim()
-        .to_string()
-}
-
-fn is_handover_section_label(cleaned: &str) -> bool {
-    matches!(
-        cleaned.to_ascii_lowercase().as_str(),
-        "done"
-            | "shipped"
-            | "comms"
-            | "kicked off"
-            | "in progress"
-            | "parked"
-            | "held for release"
-            | "untested"
-            | "read this"
-            | "blocked"
-            | "suggestions"
-            | "needs you"
-            | "caveats"
-            | "open questions"
-    )
-}
-
-fn is_usable_title_snippet(cleaned: &str) -> bool {
-    cleaned.chars().count() >= 6 && !is_handover_section_label(cleaned)
-}
-
-fn clip_title(text: &str, max_chars: usize) -> String {
-    let count = text.chars().count();
-    if count <= max_chars {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    let trimmed = cut
-        .rsplit_once(' ')
-        .map(|(head, _)| head)
-        .unwrap_or(&cut)
-        .trim_end_matches([':', ',', ';', '-']);
-    format!("{trimmed}…")
-}
-
-/// Renders a plain Markdown reply into a clean v2 `<gx-page>` report page.
-fn build_plain_report_html(title: &str, eyebrow: &str, markdown_reply: &str) -> String {
-    let options = markdown::Options::gfm();
-    let body_html = markdown::to_html_with_options(markdown_reply, &options)
-        .unwrap_or_else(|_| format!("<p>{}</p>", escape_html(markdown_reply)));
-    format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"ghostex-page\" content=\"v2\">\n<title>{title}</title>\n</head>\n<body>\n<gx-page>\n  <header>\n    <span class=\"gx-eyebrow\">{eyebrow}</span>\n    <h1>{title}</h1>\n  </header>\n  <div class=\"gx-card\">\n{body_html}\n  </div>\n</gx-page>\n</body>\n</html>\n",
-        title = escape_html(title),
-        eyebrow = escape_html(eyebrow),
-    )
-}
-
-fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 fn read_text<'a>(params: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
