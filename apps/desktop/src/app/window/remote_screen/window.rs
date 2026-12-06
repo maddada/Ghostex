@@ -6,7 +6,20 @@
 //! The app starts the stream on the computer's gxserver (`/api/remoteScreenStart`, this computer's
 //! or a connected one's through its tunnel), shows the viewer address it answers in the system web
 //! view (web_view.rs), and closing the window ends the stream (`/api/remoteScreenStop`). It is
-//! opened by `ghostex screen open`; there is no menu item yet.
+//! opened by `ghostex screen open`, and since 2026-12-06 by Open screen on a connected computer
+//! (app/remote_screen_state.rs).
+//!
+//! CDXC:RemoteScreen 2026-12-06 WHY: the computer can hold the start for up to a minute while
+//! someone there answers the ask-once prompt, so the window opens at once with a "Waiting for
+//! approval" card and the screen replaces it when the computer answers; a window closed while it
+//! waits stops the stream the late answer started.
+//!
+//! CDXC:RemoteScreen 2026-12-06 WHY: while the computer's lock screen is up the stream shows
+//! nothing useful, so a strip above the screen says so, from the `locked` of the status the app
+//! keeps for that computer (app/remote_screen_state.rs), in the phone's words. It is a row of its
+//! own above the screen, never drawn over it: the macOS and Windows web view covers anything drawn
+//! under it.
+use std::cell::RefCell;
 use std::time::Duration;
 
 use gpui::{
@@ -18,6 +31,9 @@ use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use super::native_viewer::NativeRemoteScreenViewer;
 #[cfg(not(target_os = "linux"))]
+use super::shared_bar::LOCKED_STRIP_HEIGHT;
+use super::shared_bar::locked_strip;
+#[cfg(not(target_os = "linux"))]
 use super::web_view::RemoteScreenWebView;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{
@@ -26,11 +42,28 @@ use crate::app::helpers::{
 };
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
-/// Starting waits up to 15 s on the computer for the helper's first answer.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// The computer waits up to 60 s for the ask-once answer, then up to 15 s for the helper.
+const START_TIMEOUT: Duration = Duration::from_secs(80);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_WIDTH: f32 = 1280.0;
 const DEFAULT_HEIGHT: f32 = 760.0;
+
+thread_local! {
+    /// The open remote screen windows, told to draw again when a computer's status changes.
+    static OPEN_WINDOWS: RefCell<Vec<gpui::WindowHandle<RemoteScreenWindowRoot>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// A computer's Remote screen status changed: every open remote screen window draws again (its
+/// locked strip). Windows that closed are dropped.
+pub(crate) fn notify_remote_screen_windows(cx: &mut gpui::App) {
+    let windows = OPEN_WINDOWS.with(|open| open.borrow().clone());
+    let open: Vec<_> = windows
+        .into_iter()
+        .filter(|handle| handle.update(cx, |_, _, cx| cx.notify()).is_ok())
+        .collect();
+    OPEN_WINDOWS.with(|windows| *windows.borrow_mut() = open);
+}
 
 /// Whose gxserver serves the screen.
 #[derive(Clone)]
@@ -42,6 +75,16 @@ enum ScreenServer {
 }
 
 impl ScreenServer {
+    /// Which computer's status this window follows (app/remote_screen_state.rs keys): `""` for
+    /// this computer, the machine id for a connected one, none for a given address.
+    fn status_key(&self) -> Option<String> {
+        match self {
+            ScreenServer::ThisComputer => Some(String::new()),
+            ScreenServer::Connected(target) => Some(target.machine_id.clone()),
+            ScreenServer::Given => None,
+        }
+    }
+
     fn post(&self, path: &str, params: &Value, timeout: Duration) -> Result<Value, String> {
         let (status, body) = match self {
             ScreenServer::ThisComputer => gxserver_post_typed_operation(path, params, timeout)?,
@@ -54,8 +97,16 @@ impl ScreenServer {
             return Err("That computer's Ghostex has no remote screen.".to_string());
         }
         parse_gpui_gxserver_rpc_result(&body).map_err(|error| {
-            serde_json::from_str::<Value>(&body)
-                .ok()
+            let value = serde_json::from_str::<Value>(&body).ok();
+            let code = value
+                .as_ref()
+                .and_then(|value| value.get("error"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if let Some(words) = refusal_words(code) {
+                return words.to_string();
+            }
+            value
                 .and_then(|value| {
                     value
                         .get("message")
@@ -98,7 +149,31 @@ impl ScreenServer {
     }
 }
 
+/// What the viewer says when the computer refused the start, in the viewer's own words (the
+/// server's are written for the computer it runs on).
+fn refusal_words(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "remoteScreenDeclined" => {
+            "Screen sharing declined. The computer said no. Ask again when someone is there."
+        }
+        "remoteScreenApprovalTimeout" => {
+            "No answer from the computer. Nobody allowed it in time. Close this window and try again."
+        }
+        "remoteScreenOff" => {
+            "Remote screen is off on that computer. Turn it on in its Settings > Remote."
+        }
+        "remoteScreenHelperMissing" => {
+            "That computer's Ghostex can't share its screen. Update Ghostex there and try again."
+        }
+        _ => return None,
+    })
+}
+
 struct RemoteScreenWindowRoot {
+    /// The computer has not answered the start yet (it may be asking someone there).
+    waiting: bool,
+    /// Whose status says the computer is locked ([`ScreenServer::status_key`]).
+    status_key: Option<String>,
     #[cfg(not(target_os = "linux"))]
     web_view: Option<RemoteScreenWebView>,
     #[cfg(target_os = "linux")]
@@ -108,16 +183,54 @@ struct RemoteScreenWindowRoot {
 
 impl Render for RemoteScreenWindowRoot {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let locked = !self.waiting
+            && self.error.is_none()
+            && self
+                .status_key
+                .as_deref()
+                .is_some_and(crate::app::remote_screen_state::remote_screen_locked);
         #[cfg(target_os = "linux")]
         let _ = window;
         #[cfg(not(target_os = "linux"))]
         if let Some(web_view) = &self.web_view {
+            // The web view sits under the locked strip, never over it.
+            let strip = if locked { LOCKED_STRIP_HEIGHT } else { 0.0 };
+            let viewport = window.viewport_size();
             web_view.place(Bounds {
-                origin: point(px(0.0), px(0.0)),
-                size: window.viewport_size(),
+                origin: point(px(0.0), px(strip)),
+                size: size(
+                    viewport.width,
+                    px((f32::from(viewport.height) - strip).max(0.0)),
+                ),
             });
         }
         let root = div().size_full().bg(rgb(0x000000));
+        let root = if locked {
+            root.flex().flex_col().child(locked_strip())
+        } else {
+            root
+        };
+        if self.waiting {
+            return root
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .text_color(rgb(0xd0d0d0))
+                .child(
+                    div()
+                        .text_size(px(15.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Waiting for approval"),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(rgb(0x9a9da6))
+                        .child("Someone at the computer needs to allow this. The screen shows here once they do."),
+                );
+        }
         match &self.error {
             Some(error) => root
                 .flex()
@@ -128,7 +241,7 @@ impl Render for RemoteScreenWindowRoot {
             None => {
                 #[cfg(target_os = "linux")]
                 if let Some(viewer) = &self.native_viewer {
-                    return root.child(viewer.clone());
+                    return root.child(div().flex_1().min_h_0().w_full().child(viewer.clone()));
                 }
                 root
             }
@@ -137,8 +250,9 @@ impl Render for RemoteScreenWindowRoot {
 }
 
 impl GhostexGpuiApp {
-    /// `openRemoteScreen`: starts the stream on that computer (or takes `viewer_url` as it is) and
-    /// opens the window once there is an address to show. Errors before that come back to the CLI.
+    /// `openRemoteScreen`: opens the window at once and starts the stream on that computer (or
+    /// takes `viewer_url` as it is); the computer's answer shows in the window. Only a computer
+    /// that is not connected comes back to the caller as an error.
     pub(crate) fn open_remote_screen_window(
         &mut self,
         machine_id: Option<String>,
@@ -174,25 +288,72 @@ impl GhostexGpuiApp {
             ),
         };
         let background = cx.background_executor().clone();
+        let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let started = std::rc::Rc::new(std::cell::Cell::new(false));
+        let handle = open_window(title, server.clone(), closed.clone(), started.clone(), cx);
+        let viewer_url_given = viewer_url.clone();
         cx.spawn(async move |_this, cx| {
             let starter = server.clone();
             let address = match viewer_url {
                 Some(url) => Ok(url),
                 None => background.spawn(async move { starter.start() }).await,
             };
-            let _ = cx.update(|cx| open_window(title, server, address, cx));
+            if closed.get() {
+                // Closed while the computer was asking: the stream it then started has no viewer.
+                if address.is_ok() && viewer_url_given.is_none() {
+                    background.spawn(async move { server.stop() }).detach();
+                }
+                return;
+            }
+            started.set(address.is_ok() && viewer_url_given.is_none());
+            if let Some(handle) = handle {
+                let _ = handle.update(cx, |root, window, cx| root.attach(address, window, cx));
+            }
         })
         .detach();
         Ok(())
     }
 }
 
+impl RemoteScreenWindowRoot {
+    /// The computer answered: the screen, or why there is none.
+    fn attach(
+        &mut self,
+        address: Result<String, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.waiting = false;
+        match address {
+            Err(error) => self.error = Some(error),
+            Ok(url) => {
+                #[cfg(not(target_os = "linux"))]
+                match RemoteScreenWebView::new(window, &url) {
+                    Ok(web_view) => self.web_view = Some(web_view),
+                    Err(error) => {
+                        self.error = Some(format!("The screen could not be shown: {error}"))
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    self.native_viewer =
+                        Some(cx.new(|cx| NativeRemoteScreenViewer::new(url, window, cx)));
+                }
+            }
+        }
+        cx.notify();
+    }
+}
+
+/// Opens the window with its waiting card. Closing it marks `closed` and, once this window
+/// `started` the stream, stops it there.
 fn open_window(
     title: String,
     server: ScreenServer,
-    address: Result<String, String>,
+    closed: std::rc::Rc<std::cell::Cell<bool>>,
+    started: std::rc::Rc<std::cell::Cell<bool>>,
     cx: &mut gpui::App,
-) {
+) -> Option<gpui::WindowHandle<RemoteScreenWindowRoot>> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -211,32 +372,13 @@ fn open_window(
         show: true,
         ..Default::default()
     };
+    let status_key = server.status_key();
     let opened = cx.open_window(options, move |window, cx| {
         window.set_window_title(&title);
-        #[cfg(not(target_os = "linux"))]
-        let (web_view, error, streaming) = match &address {
-            Ok(url) => match RemoteScreenWebView::new(window, url) {
-                Ok(web_view) => (Some(web_view), None, true),
-                Err(error) => (
-                    None,
-                    Some(format!("The screen could not be shown: {error}")),
-                    true,
-                ),
-            },
-            Err(error) => (None, Some(error.clone()), false),
-        };
-        #[cfg(target_os = "linux")]
-        let (native_viewer, error, streaming) = match &address {
-            Ok(url) => {
-                let url = url.clone();
-                let viewer = cx.new(|cx| NativeRemoteScreenViewer::new(url, window, cx));
-                (Some(viewer), None, true)
-            }
-            Err(error) => (None, Some(error.clone()), false),
-        };
         // The window's own close ends the stream on that computer, off the main thread.
         window.on_window_should_close(cx, move |_, cx| {
-            if streaming {
+            closed.set(true);
+            if started.get() {
                 let server = server.clone();
                 cx.background_executor()
                     .spawn(async move { server.stop() })
@@ -245,14 +387,23 @@ fn open_window(
             true
         });
         cx.new(|_| RemoteScreenWindowRoot {
+            waiting: true,
+            status_key,
             #[cfg(not(target_os = "linux"))]
-            web_view,
+            web_view: None,
             #[cfg(target_os = "linux")]
-            native_viewer,
-            error,
+            native_viewer: None,
+            error: None,
         })
     });
-    if let Err(error) = opened {
-        log::warn!("remote screen window did not open: {error}");
+    match opened {
+        Ok(handle) => {
+            OPEN_WINDOWS.with(|open| open.borrow_mut().push(handle));
+            Some(handle)
+        }
+        Err(error) => {
+            log::warn!("remote screen window did not open: {error}");
+            None
+        }
     }
 }

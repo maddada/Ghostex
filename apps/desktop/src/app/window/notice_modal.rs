@@ -67,6 +67,9 @@ pub(crate) struct NoticeModalItem {
     /// An approval's other button when it is not Deny ("Not now" on the project file question,
     /// app/project_file_trust.rs).
     pub(crate) deny_label: Option<String>,
+    /// An approval's third button, between Deny and Approve ("Allow once" on the Remote screen
+    /// ask, app/remote_screen_state.rs); it sends [`NoticeModalCommand::Middle`].
+    pub(crate) middle_label: Option<String>,
     /// The raw error behind Copy details.
     pub(crate) copy_text: Option<String>,
     /// A small line under the rest: what Approve does next (the system prompt).
@@ -96,6 +99,8 @@ pub(crate) enum NoticeModalCommand {
     Act { id: String },
     /// Deny on an approval.
     Deny { id: String },
+    /// An approval's third button ([`NoticeModalItem::middle_label`]).
+    Middle { id: String },
     /// Close, Escape or the corner X: an approval stays waiting, anything else is done.
     Close { id: String },
 }
@@ -112,6 +117,8 @@ pub(crate) type NoticeModalHost = Rc<dyn Fn(NoticeModalCommand, &mut App)>;
 pub(crate) enum NoticeKey {
     /// Cmd+Enter (Ctrl+Enter off the Mac) on an approval.
     Approve,
+    /// The same chord on an approval with a middle button: that button ([`notice_key`]).
+    Middle,
     /// Escape on a card with three words to compare.
     Deny,
     /// Escape (an approval is put aside, still waiting), or Enter on a notice that is no approval.
@@ -149,6 +156,19 @@ pub(crate) fn notice_key(
     };
     let approval = item.tone == NoticeModalTone::Approval;
     match key {
+        // CDXC:RemoteScreen 2026-12-06 WHY: an exception to the approve chord of CDXC:AppModal
+        // 2026-12-06 (Q621). On an approval with a middle button (Remote screen's Decline, Allow
+        // once, Always allow) the chord answers the middle one, never the most lasting answer,
+        // and the footer has no room for its hint, which that prompt leaves out (the coordinator's
+        // pick, option b).
+        "enter"
+            if approval
+                && item.middle_label.is_some()
+                && mods == NoticeKeyMods::ApproveChord
+                && !held =>
+        {
+            NoticeKey::Middle
+        }
         // A held chord (Cmd+Enter from the chat composer as the card opened) repeats here
         // without a press of its own on the card, so only a fresh press approves.
         "enter" if approval && mods == NoticeKeyMods::ApproveChord && !held => NoticeKey::Approve,
@@ -173,6 +193,8 @@ pub(crate) struct GpuiNoticeModalWindow {
     focus_handle: FocusHandle,
     /// An approval's Deny and Approve, as tab stops.
     deny_focus: FocusHandle,
+    /// The third button between them when the approval has one ([`NoticeModalItem::middle_label`]).
+    middle_focus: FocusHandle,
     approve_focus: FocusHandle,
     /// Another notice came to the front: focus it on the next frame ([`opens_on_deny`]).
     refocus: bool,
@@ -195,6 +217,7 @@ impl GpuiNoticeModalWindow {
             focus_handle: cx.focus_handle(),
             // Tab stops, the window's only two: Root's Tab and Shift+Tab move between them.
             deny_focus: cx.focus_handle().tab_stop(true),
+            middle_focus: cx.focus_handle().tab_stop(true),
             approve_focus: cx.focus_handle().tab_stop(true),
             refocus: true,
         };
@@ -270,6 +293,7 @@ impl GpuiNoticeModalWindow {
             event.is_held,
         ) {
             NoticeKey::Approve => self.send(|id| NoticeModalCommand::Act { id }, cx),
+            NoticeKey::Middle => self.send(|id| NoticeModalCommand::Middle { id }, cx),
             NoticeKey::Deny => self.send(|id| NoticeModalCommand::Deny { id }, cx),
             NoticeKey::Close => self.close_current(cx),
             NoticeKey::Pass => return,
@@ -552,7 +576,12 @@ impl GpuiNoticeModalWindow {
                 .w_full()
                 .items_center()
                 .gap(px(8.0))
-                .child(self.approve_shortcut_hint(&approve_label, cx))
+                // A middle button takes the chord and the hint's room (`notice_key`).
+                .child(if item.middle_label.is_some() {
+                    h_flex().flex_1().min_w_0().into_any_element()
+                } else {
+                    self.approve_shortcut_hint(&approve_label, cx)
+                })
                 .child(modal_focusable_action_button(
                     &p,
                     "notice-modal-deny",
@@ -564,6 +593,21 @@ impl GpuiNoticeModalWindow {
                     |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Deny { id }, cx),
                     cx,
                 ))
+                .children(item.middle_label.clone().map(|label| {
+                    modal_focusable_action_button(
+                        &p,
+                        "notice-modal-middle",
+                        label,
+                        ModalButtonTone::Neutral,
+                        &self.middle_focus,
+                        false,
+                        true,
+                        |this: &mut Self, _, cx| {
+                            this.send(|id| NoticeModalCommand::Middle { id }, cx)
+                        },
+                        cx,
+                    )
+                }))
                 .child(modal_focusable_action_button(
                     &p,
                     "notice-modal-approve",
@@ -710,6 +754,7 @@ mod tests {
             deny_label: None,
             copy_text: None,
             hint: None,
+            middle_label: None,
             pairing: words.then(|| NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -731,6 +776,7 @@ mod tests {
             deny_label: None,
             copy_text: None,
             hint: None,
+            middle_label: None,
             pairing: None,
         }
     }

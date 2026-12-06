@@ -9,6 +9,7 @@ pub(crate) fn page() -> Page {
             easy_connect(),
             tailscale(),
             remote_machines(),
+            remote_screen(),
             remote_advanced(),
         ],
     }
@@ -66,6 +67,22 @@ pub(crate) fn remote_machines() -> Section {
             row("reuseSshConnection", "Reuse an existing SSH connection", "Use the SSH connection you already signed in to, for computers that ask for a verification code each time."),
             row("password", "Password", "SSH passwords are stored in the system keychain."),
             row("installGxserver", "Install / Connect gxserver", "Install, update, or connect gxserver on a saved remote machine."),
+        ],
+    )
+}
+
+/// CDXC:RemoteScreen 2026-12-06 DECISION: the Remote screen settings are a section of Settings >
+/// Remote (Q664), off by default; its other rows show only while Remote screen is on.
+pub(crate) fn remote_screen() -> Section {
+    section(
+        "remoteScreen",
+        "Remote screen",
+        vec![
+            row("remoteScreenEnabled", "Allow remote screen", "Let your other computers and phone view and control this screen. Off by default; each new device asks first."),
+            row("remoteScreenCapture", "Screen capture permission", "Whether this computer can share its screen, and the permission it needs."),
+            row("remoteScreenFileTransfer", "File transfers", "Allow viewers to send and download files while connected."),
+            row("remoteScreenAgentAccess", "Allow agents to use this screen", "Off by default. Lets agents take screenshots and click when you ask."),
+            row("remoteScreenApprovedDevices", "Always allowed devices", "The devices you answered Always allow. Remove one and it asks again next time."),
         ],
     )
 }

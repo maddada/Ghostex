@@ -552,6 +552,9 @@ impl Render for GhostexGpuiApp {
             // Starts the frame's list of the sidebar extensions' web blocks on screen
             // (extensions/web_blocks.rs); before anything that can draw one.
             .child(self.extension_web_blocks_frame_start())
+            // While someone sees this computer's screen, a thin bar above everything else with
+            // Stop sharing (app/remote_screen_state.rs); the body row below shrinks to fit.
+            .children(self.render_remote_screen_shared_bar(cx))
             .child(
                 /*
                 CDXC:Titlebar 2026-09-20 WHY:
