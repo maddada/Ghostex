@@ -8657,8 +8657,13 @@ The iPhone's **Settings > Notifications** has a master Notifications switch
 and, under **What notifies you**, a choice of **Sound**, **Silent** (shown
 without a sound) or **Off** for each kind:
 
-- **Needs you** (Sound by default): a question, an approval or permission, or
-  an agent waiting for you.
+- **Approvals** (Sound by default): an agent needs your permission to run a
+  command or edit a file.
+- **Questions** (Sound by default): an agent asked you a question. **Include
+  worker questions** (off by default) also notifies a coordinator's thread's
+  question.
+- **Waiting** (Sound by default): an agent waits for your reply (not an approval
+  or a question).
 - **Finished** (Sound by default): a session you talk to finished its turn. A
   coordinator's turn notifies once none of its threads is still working, or
   when it needs you.
@@ -8667,6 +8672,13 @@ without a sound) or **Off** for each kind:
 - **Thread reports** (Off by default): a thread under a coordinator finished a
   turn. Threads report to their coordinator, so turn this on only to hear every
   report.
+
+A phone app without the three choices has one **Needs you** choice for
+approvals, questions and waits. A computer whose Ghostex predates the three
+choices applies one choice to all three, the most alerting of them, and the
+phone's Settings name that computer until it is updated. The security notice and
+a phone or computer waiting for your approval to pair or link are never Off:
+they take the Approvals sound, and come silent when Approvals is Silent or Off.
 
 An agent starting or working never notifies, and the session you are looking at
 makes no alert or attention sound in the running app; it still shows in the bell
