@@ -157,6 +157,12 @@ pub(crate) enum PaletteCommand {
         search_text: String,
         title: String,
     },
+    /// "Open <computer> Screen": a connected computer with Remote screen turned on.
+    RemoteScreen {
+        machine_id: String,
+        search_text: String,
+        title: String,
+    },
     /// New Window, Check for Updates, Restart and the two Quits, where the host is the desktop app.
     AppLifecycle(&'static AppLifecycleAction),
     Project {
@@ -172,6 +178,7 @@ impl PaletteCommand {
             Self::Hotkey { search_text, .. }
             | Self::OpenTarget { search_text, .. }
             | Self::Extension { search_text, .. }
+            | Self::RemoteScreen { search_text, .. }
             | Self::Project { search_text, .. } => search_text,
             Self::AppModal { search_text, .. } | Self::SidebarMessage { search_text, .. } => {
                 search_text
@@ -188,6 +195,7 @@ impl PaletteCommand {
             Self::SidebarMessage { command_id, .. } => format!("sidebarMessage:{command_id}"),
             Self::OpenTarget { command_id, .. } => format!("openTarget:{command_id}"),
             Self::Extension { extension_id, .. } => format!("extension:{extension_id}"),
+            Self::RemoteScreen { machine_id, .. } => format!("remoteScreen:{machine_id}"),
             Self::AppLifecycle(action) => format!("appLifecycle:{}", action.id),
             Self::Project { command, .. } => {
                 format!("project:{}", text(&command["commandId"]))
@@ -318,6 +326,23 @@ fn extension_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
                 extension.title, extension.kind, extension.description
             ),
             title: format!("Open {}", extension.title),
+        })
+        .collect()
+}
+
+/// CDXC:RemoteScreen 2026-12-06 DECISION: Quick Access is one of the three places Open screen
+/// shows for a connected computer with Remote screen turned on (Q665; the host lists them,
+/// apps/desktop/src/app/remote_screen_state.rs).
+fn remote_screen_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
+    data.remote_screens
+        .iter()
+        .map(|screen| PaletteCommand::RemoteScreen {
+            machine_id: screen.machine_id.clone(),
+            search_text: format!(
+                "Open {} Screen remote screen view control computer desktop share",
+                screen.name
+            ),
+            title: format!("Open {} Screen", screen.name),
         })
         .collect()
 }
@@ -496,6 +521,7 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
         built_in.extend(open_target_commands(data));
     }
     built_in.extend(extension_commands(data));
+    built_in.extend(remote_screen_commands(data));
     if data.app_lifecycle {
         built_in.extend(
             APP_LIFECYCLE_ACTIONS
@@ -609,6 +635,9 @@ fn command_row(command: &PaletteCommand, data: &QuickAccessData) -> QuickAccessR
         }
         PaletteCommand::Extension { title, .. } => {
             (title.clone(), "puzzle".to_string(), String::new())
+        }
+        PaletteCommand::RemoteScreen { title, .. } => {
+            (title.clone(), "device-desktop".to_string(), String::new())
         }
         PaletteCommand::AppLifecycle(action) => (
             action.title.to_string(),
@@ -832,6 +861,10 @@ pub(crate) fn run_command_row(key: &str, data: &QuickAccessData) -> Vec<CommandR
         PaletteCommand::Extension { extension_id, .. } => vec![
             CommandRun::Close,
             CommandRun::Post(json!({ "extensionId": extension_id, "type": "launchExtension" })),
+        ],
+        PaletteCommand::RemoteScreen { machine_id, .. } => vec![
+            CommandRun::Close,
+            CommandRun::Post(json!({ "machineId": machine_id, "type": "openRemoteScreen" })),
         ],
         PaletteCommand::Project { command, .. } => {
             if !is_configured(command) {

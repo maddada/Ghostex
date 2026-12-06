@@ -1,0 +1,295 @@
+//! Remote screen, as the app follows it on every computer: this computer's status draws the
+//! shared-screen bar and raises the ask-once prompt, a connected computer's decides whether its
+//! Open screen entries show (the sidebar menu, the computer's dialog in Settings > Remote and
+//! Quick Access).
+//!
+//! CDXC:RemoteScreen 2026-12-06 DECISION:
+//! The user's picks on the Remote screen controls page: Open screen shows in the connected
+//! computer's dialog, the sidebar's menu and Quick Access, and only for a computer with Remote
+//! screen turned on (Q665); the ask-once prompt is "Allow screen control?" with "<device> wants to
+//! view and control this computer's screen. You can stop sharing at any time." and Decline, Allow
+//! once, Always allow, as drawn (Q666); while someone views this computer a thin bar runs across
+//! the top of the Ghostex window, "Your screen is shared with <device>", with Stop sharing (Q667).
+//! The status comes from each computer's gxserver: read when its event stream goes live, then
+//! from its `remoteScreenStateChanged` frames.
+//! SEE-ALSO: packages/gx-protocol/src/remote_screen.rs, server/src/remote_screen/watch.rs.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::Duration;
+
+use ghostex_gx_core::MachineId;
+use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
+use gpui::AnyElement;
+use serde_json::{Value, json};
+
+use crate::GhostexGpuiApp;
+use crate::app::helpers::{
+    gpui_remote_gxserver_post_typed_operation, gxserver_post_typed_operation,
+    parse_gpui_gxserver_rpc_result, titlebar_active_text_color, titlebar_inactive_text_color,
+    titlebar_popup_menu_hover_color,
+};
+use crate::app::window::remote_screen::shared_bar::{SharedBarColors, shared_screen_bar};
+use crate::app::window::toast::{
+    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, RemoteScreenDecision,
+};
+
+const RPC_TIMEOUT: Duration = Duration::from_secs(10);
+/// The ask-once notices' toast ids start with this, then the request's id.
+const ASK_ID_PREFIX: &str = "remote-screen-ask-";
+
+thread_local! {
+    /// Each computer's last status (`""` is this computer, else the saved machine id).
+    static STATUS: RefCell<HashMap<String, RemoteScreenStatus>> = RefCell::new(HashMap::new());
+}
+
+fn machine_key(machine: &MachineId) -> String {
+    machine.remote_id().unwrap_or_default().to_string()
+}
+
+fn status_of(key: &str) -> Option<RemoteScreenStatus> {
+    STATUS.with(|status| status.borrow().get(key).cloned())
+}
+
+fn post(
+    target: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
+    path: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let (_, body) = match &target {
+        None => gxserver_post_typed_operation(path, params, RPC_TIMEOUT)?,
+        Some(target) => {
+            gpui_remote_gxserver_post_typed_operation(target, path, params, RPC_TIMEOUT)?
+        }
+    };
+    parse_gpui_gxserver_rpc_result(&body)
+}
+
+impl GhostexGpuiApp {
+    /// Reads a computer's status when its event stream goes live. A connected computer whose
+    /// gxserver has no Remote screen is not asked.
+    pub(crate) fn remote_screen_refresh_status(
+        &mut self,
+        machine: MachineId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let target = match machine.remote_id() {
+            None => None,
+            Some(machine_id) => match self.gpui_remote_gxserver_request_target(machine_id) {
+                Some(target) if target.capabilities.remote_screen => Some(target),
+                _ => return,
+            },
+        };
+        let read = cx.background_executor().spawn(async move {
+            post(target, "/api/remoteScreenStatus", &json!({}))
+                .ok()
+                .and_then(|value| serde_json::from_value::<RemoteScreenStatus>(value).ok())
+        });
+        cx.spawn(async move |this, cx| {
+            if let Some(status) = read.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.remote_screen_apply_status(machine, status, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// A computer's status, from a read or a `remoteScreenStateChanged` frame.
+    pub(crate) fn remote_screen_apply_status(
+        &mut self,
+        machine: MachineId,
+        status: RemoteScreenStatus,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let key = machine_key(&machine);
+        if machine.is_local() {
+            self.remote_screen_sync_asks(&status, cx);
+        }
+        let enabled = status.enabled;
+        let was_enabled = STATUS
+            .with(|all| all.borrow_mut().insert(key, status))
+            .is_some_and(|old| old.enabled);
+        // An open Settings window shows Open screen in that computer's dialog.
+        if !machine.is_local() && enabled != was_enabled {
+            self.publish_remote_machine_connect_states(cx);
+        }
+        cx.notify();
+    }
+
+    /// A connected computer has Remote screen turned on, so its Open screen entries show.
+    pub(crate) fn remote_screen_open_available(&self, machine_id: &str) -> bool {
+        self.gpui_remote_gxserver_request_target(machine_id)
+            .is_some_and(|target| target.capabilities.remote_screen)
+            && status_of(machine_id).is_some_and(|status| status.enabled)
+    }
+
+    /// The connected computers whose Open screen shows, as `(machine id, name)`.
+    pub(crate) fn remote_screen_open_machines(&self) -> Vec<(String, String)> {
+        let keys: Vec<String> = STATUS.with(|all| {
+            all.borrow()
+                .iter()
+                .filter(|(key, status)| !key.is_empty() && status.enabled)
+                .map(|(key, _)| key.clone())
+                .collect()
+        });
+        let mut machines: Vec<(String, String)> = keys
+            .into_iter()
+            .filter(|machine_id| self.remote_screen_open_available(machine_id))
+            .map(|machine_id| {
+                let name = crate::app::helpers::gpui_remote_machine_name_from_settings(&machine_id)
+                    .unwrap_or_else(|| machine_id.clone());
+                (machine_id, name)
+            })
+            .collect();
+        machines.sort_by(|a, b| a.1.cmp(&b.1));
+        machines
+    }
+
+    /// Opens a connected computer's screen in its own window (window/remote_screen/).
+    pub(crate) fn remote_screen_open(&mut self, machine_id: String, cx: &mut gpui::Context<Self>) {
+        if let Err(error) = self.open_remote_screen_window(Some(machine_id), None, cx) {
+            self.dispatch_gpui_workspace_action_toast("warning", "Screen did not open", &error, cx);
+        }
+    }
+
+    /// Who sees this computer's screen right now, for the shared-screen bar.
+    fn remote_screen_shared_with(&self) -> Option<String> {
+        let status = status_of("")?;
+        status.running.then(|| {
+            status
+                .viewer_name
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| "another device".to_string())
+        })
+    }
+
+    /// Stop sharing on the bar: ends the stream for every viewer at once.
+    fn remote_screen_stop_sharing(&mut self, cx: &mut gpui::Context<Self>) {
+        let stop = cx
+            .background_executor()
+            .spawn(async move { post(None, "/api/remoteScreenStop", &json!({})) });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = stop.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.dispatch_gpui_workspace_action_toast(
+                        "warning",
+                        "Sharing did not stop",
+                        &format!("{error} Try again."),
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// One "Allow screen control?" notice per waiting request; a request answered or expired
+    /// takes its notice down.
+    fn remote_screen_sync_asks(
+        &mut self,
+        status: &RemoteScreenStatus,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let shown: Vec<String> = status_of("")
+            .map(|old| {
+                old.pending_approvals
+                    .into_iter()
+                    .map(|pending| pending.approval_id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for approval_id in &shown {
+            if !status
+                .pending_approvals
+                .iter()
+                .any(|pending| &pending.approval_id == approval_id)
+            {
+                self.remove_gpui_app_toast(&format!("{ASK_ID_PREFIX}{approval_id}"), cx);
+            }
+        }
+        for pending in &status.pending_approvals {
+            if shown.contains(&pending.approval_id) {
+                continue;
+            }
+            let device = if pending.device_name.trim().is_empty() {
+                "A device".to_string()
+            } else {
+                pending.device_name.clone()
+            };
+            self.upsert_gpui_app_toast(
+                GpuiAppToast {
+                    id: format!("{ASK_ID_PREFIX}{}", pending.approval_id),
+                    level: GpuiAppToastLevel::Warning,
+                    title: "Allow screen control?".to_string(),
+                    description: Some(format!(
+                        "{device} wants to view and control this computer's screen. You can stop sharing at any time."
+                    )),
+                    copy_text: None,
+                    action: Some(GpuiAppToastAction::RemoteScreenApproval {
+                        approval_id: pending.approval_id.clone(),
+                        decision: RemoteScreenDecision::Decline,
+                    }),
+                    loading: false,
+                    persistent: true,
+                    duration_ms: 0,
+                    epoch: 0,
+                },
+                cx,
+            );
+        }
+    }
+
+    /// Decline, Allow once or Always allow on the ask-once notice.
+    pub(crate) fn remote_screen_answer(
+        &mut self,
+        approval_id: String,
+        decision: RemoteScreenDecision,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let params = json!({ "approvalId": approval_id, "decision": decision.wire() });
+        let answer = cx
+            .background_executor()
+            .spawn(async move { post(None, "/api/remoteScreenApprove", &params) });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = answer.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.dispatch_gpui_workspace_action_toast(
+                        "warning",
+                        "Answer did not go through",
+                        &error,
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The thin bar across the top of the window while someone sees this computer's screen.
+    pub(crate) fn render_remote_screen_shared_bar(
+        &self,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        let viewer = self.remote_screen_shared_with()?;
+        // The traffic lights sit at the window's top left on the Mac, over this bar.
+        let leading = if cfg!(target_os = "macos") {
+            78.0
+        } else {
+            12.0
+        };
+        Some(shared_screen_bar(
+            &viewer,
+            SharedBarColors {
+                text: titlebar_active_text_color(),
+                muted: titlebar_inactive_text_color(),
+                wash: titlebar_popup_menu_hover_color(),
+            },
+            leading,
+            cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.remote_screen_stop_sharing(cx);
+            }),
+        ))
+    }
+}

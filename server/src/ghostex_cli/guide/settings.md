@@ -884,6 +884,13 @@ How to use this file:
 - **Reuse an existing SSH connection** `reuseSshConnection` (Settings UI row without a settings key; use `ghostex settings open`): Use the SSH connection you already signed in to, for computers that ask for a verification code each time.
 - **Password** `password` (Settings UI row without a settings key; use `ghostex settings open`): SSH passwords are stored in the system keychain.
 - **Install / Connect gxserver** `installGxserver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, or connect gxserver on a saved remote machine.
+### Remote screen
+
+- **Allow remote screen** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Let your other computers and phone view and control this screen. Off by default; each new device asks first.
+- **Screen capture permission** `remoteScreenCapture` (Settings UI row without a settings key; use `ghostex settings open`): Whether this computer can share its screen, and the permission it needs.
+- **File transfers** `remoteScreenFileTransfer` (boolean, default true) [not agent-writable]: Allow viewers to send and download files while connected.
+- **Allow agents to use this screen** `remoteScreenAgentAccess` (boolean, default false) [not agent-writable]: Off by default. Lets agents take screenshots and click when you ask.
+- **Always allowed devices** `remoteScreenApprovedDevices` (Settings UI row without a settings key; use `ghostex settings open`): The devices you answered Always allow. Remove one and it asks again next time.
 ### Power User Flags
 
 - **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.

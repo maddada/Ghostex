@@ -8089,6 +8089,33 @@ Related settings: Settings > Remote (all rows are user-only; open them with
 `ghostex settings open --tab remote`), `hideKeepAwakeTitlebarControl` and the
 Keep Awake rows for machines that must stay reachable.
 
+### Remote screen (off by default)
+
+Remote screen lets your other computers and your phone see and control this
+computer's whole screen, not only Ghostex. It is off until you turn on Allow
+remote screen in Settings > Remote > Remote screen. With it on, the same row
+shows whether this computer can capture its screen (on Linux with GNOME or KDE
+the desktop asks for screen sharing once, and Reset permission makes it ask
+again), File transfers (viewers can send and download files, on by default),
+Allow agents to use this screen (off by default) and the devices you always
+allow, each with Remove. Those rows hide while Remote screen is off.
+
+To open another computer's screen, that computer must be connected and have
+Remote screen on. Then Open Screen shows when you right-click its tab in the
+sidebar, as Open screen in its dialog in Settings > Remote, and as "Open <name>
+Screen" in Quick Access; the screen opens in its own window. The first time a
+device asks, the computer being viewed shows "Allow screen control?" with
+Decline, Allow once and Always allow; the viewer waits for the answer (about a
+minute). While someone views this computer, a thin bar across the top of the
+Ghostex window says "Your screen is shared with" the device, with Stop
+sharing, which ends it for every viewer at once. Turning Remote screen off also
+stops sharing. On the phone, open a computer's page and tap Open screen.
+
+Related settings and commands: `remoteScreenEnabled`, `remoteScreenFileTransfer`,
+`remoteScreenAgentAccess`; `ghostex screen status`, `ghostex screen stop`,
+`ghostex screen open --machine <id>`, and, with agent access on, `ghostex screen
+screenshot`, `wait`, `click`, `type`, `key` and `scroll`.
+
 ## Claude cloud sessions (Claude Code on the web, in the sidebar)
 
 A Claude cloud session runs on Claude's own computers (Claude Code on the web)

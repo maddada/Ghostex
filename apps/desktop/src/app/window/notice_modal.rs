@@ -67,6 +67,9 @@ pub(crate) struct NoticeModalItem {
     /// An approval's other button when it is not Deny ("Not now" on the project file question,
     /// app/project_file_trust.rs).
     pub(crate) deny_label: Option<String>,
+    /// An approval's third button, between Deny and Approve ("Allow once" on the Remote screen
+    /// ask, app/remote_screen_state.rs); it sends [`NoticeModalCommand::Middle`].
+    pub(crate) middle_label: Option<String>,
     /// The raw error behind Copy details.
     pub(crate) copy_text: Option<String>,
     /// A small line under the rest: what Approve does next (the system prompt).
@@ -96,6 +99,8 @@ pub(crate) enum NoticeModalCommand {
     Act { id: String },
     /// Deny on an approval.
     Deny { id: String },
+    /// An approval's third button ([`NoticeModalItem::middle_label`]).
+    Middle { id: String },
     /// Close, Escape or the corner X: an approval stays waiting, anything else is done.
     Close { id: String },
 }
@@ -173,6 +178,8 @@ pub(crate) struct GpuiNoticeModalWindow {
     focus_handle: FocusHandle,
     /// An approval's Deny and Approve, as tab stops.
     deny_focus: FocusHandle,
+    /// The third button between them when the approval has one ([`NoticeModalItem::middle_label`]).
+    middle_focus: FocusHandle,
     approve_focus: FocusHandle,
     /// Another notice came to the front: focus it on the next frame ([`opens_on_deny`]).
     refocus: bool,
@@ -195,6 +202,7 @@ impl GpuiNoticeModalWindow {
             focus_handle: cx.focus_handle(),
             // Tab stops, the window's only two: Root's Tab and Shift+Tab move between them.
             deny_focus: cx.focus_handle().tab_stop(true),
+            middle_focus: cx.focus_handle().tab_stop(true),
             approve_focus: cx.focus_handle().tab_stop(true),
             refocus: true,
         };
@@ -564,6 +572,21 @@ impl GpuiNoticeModalWindow {
                     |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Deny { id }, cx),
                     cx,
                 ))
+                .children(item.middle_label.clone().map(|label| {
+                    modal_focusable_action_button(
+                        &p,
+                        "notice-modal-middle",
+                        label,
+                        ModalButtonTone::Neutral,
+                        &self.middle_focus,
+                        false,
+                        true,
+                        |this: &mut Self, _, cx| {
+                            this.send(|id| NoticeModalCommand::Middle { id }, cx)
+                        },
+                        cx,
+                    )
+                }))
                 .child(modal_focusable_action_button(
                     &p,
                     "notice-modal-approve",
@@ -710,6 +733,7 @@ mod tests {
             deny_label: None,
             copy_text: None,
             hint: None,
+            middle_label: None,
             pairing: words.then(|| NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -731,6 +755,7 @@ mod tests {
             deny_label: None,
             copy_text: None,
             hint: None,
+            middle_label: None,
             pairing: None,
         }
     }

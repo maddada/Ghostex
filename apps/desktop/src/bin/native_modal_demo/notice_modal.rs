@@ -8,7 +8,8 @@
 //! `file-too-big`, `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
 //! (three waiting: "1 of 3"), `copied` (Copy details just pressed). Every click is printed and the
-//! queue moves on, as in the app.
+//! queue moves on, as in the app. `remote-screen-ask` is Remote screen's ask-once prompt (Decline,
+//! Allow once, Always allow; app/remote_screen_state.rs).
 use super::notice_modal::*;
 use gpui::{App, AppContext as _};
 use std::rc::Rc;
@@ -31,6 +32,7 @@ fn item(
         deny_label: None,
         copy_text: copy.map(str::to_string),
         hint: None,
+        middle_label: None,
         pairing: None,
     }
 }
@@ -82,6 +84,7 @@ fn case(state: &str) -> NoticeModalItem {
         "approval-pairing" => NoticeModalItem {
             source: Vec::new(),
             message: Some("It can then open your chats and terminals on M7-Desktop.".to_string()),
+            middle_label: None,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -105,6 +108,7 @@ fn case(state: &str) -> NoticeModalItem {
                 "Agents on m7-arch can then start, message and read agents on this Mac, and the two keep your synced settings the same. It gets no sign-in to this Mac."
                     .to_string(),
             ),
+            middle_label: None,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -128,6 +132,7 @@ fn case(state: &str) -> NoticeModalItem {
                 "It can then use Ghostex on this Mac from anywhere, and approve asks like this one."
                     .to_string(),
             ),
+            middle_label: None,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -141,6 +146,19 @@ fn case(state: &str) -> NoticeModalItem {
                 "Add iPhone 17 to this Mac?",
                 "",
                 Some("Approve"),
+                None,
+            )
+        },
+        // As app/notice_modal_host.rs builds it from the toast app/remote_screen_state.rs raises.
+        "remote-screen-ask" => NoticeModalItem {
+            deny_label: Some("Decline".to_string()),
+            middle_label: Some("Allow once".to_string()),
+            ..item(
+                "remote-screen-ask",
+                Approval,
+                "Allow screen control?",
+                "Pixel 9 Pro wants to view and control this computer's screen. You can stop sharing at any time.",
+                Some("Always allow"),
                 None,
             )
         },
@@ -319,9 +337,16 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     });
     let palette = demo.palette;
     let copied = demo.state == "copied";
+    // A headless snapshot keeps the first-frame height (the app fits the window on its first
+    // prepaint), so it starts tall enough for the three-button prompt.
+    let snapshot = std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT").is_some();
     let (_, view) = super::open_modal_window(
         NOTICE_MODAL_WIDTH,
-        NOTICE_MODAL_INITIAL_HEIGHT,
+        if snapshot {
+            260.0
+        } else {
+            NOTICE_MODAL_INITIAL_HEIGHT
+        },
         move |window, cx| {
             cx.new(|cx| {
                 let mut view = GpuiNoticeModalWindow::new(palette, host, items, window, cx);

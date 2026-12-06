@@ -337,6 +337,12 @@ pub(crate) enum GpuiAppToastAction {
         machine_id: String,
         request: Box<ghostex_gx_protocol::approval::ApprovalRequest>,
     },
+    /// "Allow screen control?": Decline, Allow once or Always allow on a device's request to see
+    /// this computer's screen (app/remote_screen_state.rs); the notice sets `decision`.
+    RemoteScreenApproval {
+        approval_id: String,
+        decision: RemoteScreenDecision,
+    },
     /// "Trust <project>'s project file?": Not now or Trust this project, answered to the call
     /// waiting on it (app/project_file_trust.rs).
     ProjectFileTrust { ask_id: String },
@@ -348,6 +354,32 @@ pub(crate) enum GpuiAppToastAction {
         session_id: String,
         path: String,
     },
+}
+
+/// The answer to a Remote screen ask, as `/api/remoteScreenApprove` spells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RemoteScreenDecision {
+    Decline,
+    Once,
+    Always,
+}
+
+impl RemoteScreenDecision {
+    pub(crate) fn wire(self) -> &'static str {
+        match self {
+            Self::Decline => "decline",
+            Self::Once => "once",
+            Self::Always => "always",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Decline => "Decline",
+            Self::Once => "Allow once",
+            Self::Always => "Always allow",
+        }
+    }
 }
 
 impl GpuiAppToastAction {
@@ -366,6 +398,7 @@ impl GpuiAppToastAction {
             Self::RepairSpaceo => "Repair",
             Self::ProjectFileTrust { .. } => "Trust this project",
             Self::OpenChatFileInCode { .. } => "Open in VS Code",
+            Self::RemoteScreenApproval { decision, .. } => decision.label(),
             Self::SecurityApproval { deny: false, .. } => "Approve",
             Self::SecurityApproval { deny: true, .. } => "Deny",
             Self::NativeProjectPathAction { label, .. }

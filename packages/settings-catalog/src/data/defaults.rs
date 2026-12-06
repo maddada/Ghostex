@@ -1187,6 +1187,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("workspacePaneGap", J::Num(6.0)),
     ("remoteMachines", J::Arr(&[])),
     ("remoteTailscaleEnabled", J::Bool(true)),
+    // CDXC:RemoteScreen 2026-11-26: off until the person turns it on (server/src/remote_screen/gate.rs).
+    ("remoteScreenEnabled", J::Bool(false)),
+    ("remoteScreenFileTransfer", J::Bool(true)),
+    ("remoteScreenAgentAccess", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),
     ("commandsPanelAutoMinimize", J::Bool(true)),

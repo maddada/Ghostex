@@ -17,6 +17,7 @@ use super::{
     proxy::REMOTE_SCREEN_PROXY_PREFIX,
 };
 use crate::{
+    constants::GXSERVER_PROTOCOL_VERSION,
     domain::params::read_domain_rpc_params,
     protocol::{rpc_error, rpc_success},
     security::Principal,
@@ -78,11 +79,24 @@ fn may_manage_screen(caller: &Principal) -> bool {
     matches!(caller, Principal::Owner { .. } | Principal::LocalAgent)
 }
 
-fn broadcast_state_changed(state: &AppState) {
+/// `remoteScreenStateChanged`: the whole status, with the frame header every client checks.
+pub(super) fn broadcast_state_changed(state: &AppState) {
     let enabled = gate::remote_screen_enabled(&state.paths);
     let mut payload = status_json(state, enabled);
+    super::watch::LAST_RUNNING.store(
+        payload.get("running").and_then(Value::as_bool) == Some(true),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     if let Some(obj) = payload.as_object_mut() {
         obj.insert("type".into(), Value::from("remoteScreenStateChanged"));
+        obj.insert(
+            "protocolVersion".into(),
+            Value::from(GXSERVER_PROTOCOL_VERSION),
+        );
+        obj.insert(
+            "serverId".into(),
+            Value::from(state.metadata.server_id.clone()),
+        );
     }
     state.event_hub.broadcast(payload);
 }
@@ -492,6 +506,8 @@ pub(crate) async fn handle_remote_screen_http(
                         if created {
                             state.event_hub.broadcast(json!({
                                 "type": "remoteScreenApprovalRequested",
+                                "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+                                "serverId": state.metadata.server_id.clone(),
                                 "approvalId": pending.approval_id,
                                 "deviceId": pending.device_id,
                                 "deviceName": pending.device_name,

@@ -234,6 +234,15 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            // Settings > Remote's Open screen on a connected computer's dialog
+            // (tabs/remote/remote_screen.rs).
+            "openRemoteScreen" => {
+                if let Some(machine_id) =
+                    command.get("machineId").and_then(serde_json::Value::as_str)
+                {
+                    self.remote_screen_open(machine_id.to_string(), cx);
+                }
+            }
             // Settings > Remote's Pair again line (tabs/remote/pair_again.rs).
             "openSecurityUpgradeNotice" => {
                 self.reopen_gpui_security_upgrade_modal(cx);
