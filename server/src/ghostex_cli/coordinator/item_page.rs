@@ -16,6 +16,7 @@ use chrono::{DateTime, Local, Utc};
 use serde_json::{json, Map, Value};
 
 use super::command::{flag_text, target_coordinator};
+use super::request_rows;
 use crate::ghostex_cli::{
     agents,
     args::ParsedArgs,
@@ -311,6 +312,9 @@ fn render_items_html(
     let mut cards_html = String::new();
     let mut finished_count = 0usize;
     let mut open_ask_count = 0usize;
+    let pictures_folder = request_rows::pictures_folder();
+    let mut pictures = request_rows::PagePictures::default();
+    let mut has_request_rows = false;
 
     for item in items {
         let iref = agents::text(item, "ref");
@@ -346,24 +350,22 @@ fn render_items_html(
         cards_html.push_str("</div>\n");
         cards_html.push_str(&format!("    <h3>{}</h3>\n", esc(ititle)));
 
-        // The user's own words (`requests.rows`).
-        let req_rows = item
+        // The user's own words (`requests.rows`), pictures as thumbnails (request_rows.rs).
+        let req_rows: String = item
             .pointer("/requests/rows")
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+            .into_iter()
+            .flatten()
+            .filter_map(|req| {
+                request_rows::request_row_html(req, pictures_folder.as_deref(), &mut pictures)
+            })
+            .collect();
         if !req_rows.is_empty() {
+            has_request_rows = true;
             cards_html.push_str("    <div class=\"gx-item-asks\">\n");
             cards_html.push_str("      <div class=\"gx-item-label\">What you asked</div>\n");
-            cards_html.push_str("      <ul>\n");
-            for req in &req_rows {
-                let text = agents::text(req, "text");
-                if text.is_empty() {
-                    continue;
-                }
-                let tick = if req["done"] == true { "[x] " } else { "[ ] " };
-                cards_html.push_str(&format!("        <li>{}{}</li>\n", esc(tick), esc(text)));
-            }
+            cards_html.push_str("      <ul class=\"gx-ask-list\">\n");
+            cards_html.push_str(&req_rows);
             cards_html.push_str("      </ul>\n");
             cards_html.push_str("    </div>\n");
         }
@@ -600,8 +602,16 @@ fn render_items_html(
         .map(|chip| format!("<span class=\"gx-chip\">{chip}</span>"))
         .collect();
 
+    let (rows_style, rows_script) = if has_request_rows {
+        (
+            request_rows::REQUEST_ROWS_STYLE,
+            request_rows::REQUEST_ROWS_SCRIPT,
+        )
+    } else {
+        ("", "")
+    };
     let html = format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"ghostex-page\" content=\"v2\">\n<title>{title}</title>\n<style>\n.gx-item-top{{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;min-width:0}}\n.gx-item-tag{{display:inline-block;padding:2px 9px;border:1px solid var(--gx-line);border-radius:999px;font-size:12px;line-height:1.35;white-space:normal;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}}\n.gx-item-card h3{{margin:0 0 8px;overflow-wrap:anywhere}}\n.gx-item-label{{font-size:12px;font-weight:600;opacity:.7;margin:10px 0 4px}}\n.gx-item-asks ul,.gx-item-steps{{margin:4px 0 8px;padding-left:18px;overflow-wrap:anywhere}}\n.gx-item-now{{margin:8px 0;overflow-wrap:anywhere}}\n.gx-item-links{{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;font-size:13px;min-width:0}}\n.gx-item-links a,.gx-item-links code{{max-width:100%;overflow-wrap:anywhere}}\n.gx-item-shot{{margin:10px 0 0}}\n.gx-item-shot img{{max-width:100%;height:auto;border-radius:8px;display:block}}\n</style>\n</head>\n<body>\n{container_open}\n  <header>\n    <span class=\"gx-eyebrow\">{eyebrow}</span>\n    <h1>{title}</h1>\n    <p class=\"gx-lede\">{lede}</p>\n    <div class=\"gx-chips\">{chips_html}</div>\n  </header>\n{cards_html}{container_close}\n</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"ghostex-page\" content=\"v2\">\n<title>{title}</title>\n<style>\n{rows_style}.gx-item-top{{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;min-width:0}}\n.gx-item-tag{{display:inline-block;padding:2px 9px;border:1px solid var(--gx-line);border-radius:999px;font-size:12px;line-height:1.35;white-space:normal;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}}\n.gx-item-card h3{{margin:0 0 8px;overflow-wrap:anywhere}}\n.gx-item-label{{font-size:12px;font-weight:600;opacity:.7;margin:10px 0 4px}}\n.gx-item-asks ul,.gx-item-steps{{margin:4px 0 8px;padding-left:18px;overflow-wrap:anywhere}}\n.gx-item-now{{margin:8px 0;overflow-wrap:anywhere}}\n.gx-item-links{{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;font-size:13px;min-width:0}}\n.gx-item-links a,.gx-item-links code{{max-width:100%;overflow-wrap:anywhere}}\n.gx-item-shot{{margin:10px 0 0}}\n.gx-item-shot img{{max-width:100%;height:auto;border-radius:8px;display:block}}\n</style>\n</head>\n<body>\n{container_open}\n  <header>\n    <span class=\"gx-eyebrow\">{eyebrow}</span>\n    <h1>{title}</h1>\n    <p class=\"gx-lede\">{lede}</p>\n    <div class=\"gx-chips\">{chips_html}</div>\n  </header>\n{cards_html}{container_close}\n{rows_script}</body>\n</html>\n",
         title = esc(title),
         eyebrow = esc(eyebrow),
         lede = esc(&lede),
@@ -649,7 +659,7 @@ fn clip_words(text: &str, max_chars: usize) -> String {
     format!("{trimmed}...")
 }
 
-fn esc(text: &str) -> String {
+pub(super) fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
