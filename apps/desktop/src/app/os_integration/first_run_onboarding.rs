@@ -174,8 +174,15 @@ impl GhostexGpuiApp {
                     let needs_first_launch_setup = state.first_launch_setup_seen_revision.as_deref()
                         != Some(GPUI_FIRST_LAUNCH_SETUP_SEEN_REVISION)
                         || (!state.first_launch_setup_complete && !has_projects);
-                    // The intro video page (window/onboarding/intro_video.rs) leads into this setup, once per install.
-                    let show_intro_video = !state.intro_video_seen;
+                    /*
+                    CDXC:Onboarding 2026-12-06 DECISION:
+                    User (approved `trim_onboarding`): the automatic first run no longer opens on
+                    the intro video; setup starts on the Agents step, so a new user reaches a
+                    chat in three short steps. Supersedes the 2026-11-11 "keep the vid" note
+                    below (the toast part of it still holds). The video page itself stays
+                    (window/onboarding/intro_video.rs) for the preview and a later link.
+                    */
+                    let show_intro_video = false;
                     let first_launch_setup_sidebar_state =
                         needs_first_launch_setup.then(|| (sidebar_state, show_intro_video));
                     (show_os_integration_toast, first_launch_setup_sidebar_state)
@@ -640,6 +647,13 @@ impl GhostexGpuiApp {
         sessions_into_attention: usize,
         cx: &mut gpui::Context<Self>,
     ) {
+        // While the user is in another app, the sidebar's "Follow this on your phone" card may
+        // show when they come back (native_sidebar/phone_card.rs; it checks for a paired phone).
+        if sessions_into_attention > 0 && self.is_lead_window() {
+            crate::app::native_sidebar::phone_card::note_attention(
+                !crate::app::window_activation::may_take_keyboard(cx),
+            );
+        }
         let relaxed = std::sync::atomic::Ordering::Relaxed;
         let phone = connect_device_after_first_reply().load(relaxed);
         let computer = add_computer_after_first_reply().load(relaxed);

@@ -73,7 +73,18 @@ pub fn record_client_event(body: &Value) {
                     .and_then(Value::as_str)
                     .filter(|value| !value.trim().is_empty())
                     .map(|value| taxonomy::normalize_agent_id(Some(value)));
-                capture::reliability_error(category, agent_id);
+                // CDXC:Telemetry 2026-12-06: a phone's connect failure says why, from a closed
+                // table; any other category, or a reason outside the table, carries none.
+                let reason = (category == "mobile_connect_failed")
+                    .then(|| {
+                        enum_property(
+                            properties,
+                            "reason",
+                            taxonomy::MOBILE_CONNECT_FAILURE_REASONS,
+                        )
+                    })
+                    .flatten();
+                capture::reliability_error_with_reason(category, agent_id, reason);
             }
         }
         EVENT_SESSION_MODE_SWITCHED => {
