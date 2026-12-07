@@ -71,7 +71,6 @@ pub const PAGES: &[PageFlags] = &[
     PageFlags {
         page: "windowLayout",
         keys: &[
-            "showWindowButtonsWhenSidebarCollapsed",
             "workspacePaneGap",
             "sidebarCollapseAnimationDurationMs",
             "closeSidePanelWithLastTab",
@@ -104,17 +103,18 @@ pub const PAGES: &[PageFlags] = &[
             "showUntrackedProjectDiffWhenNoTrackedChanges",
             "hideComputerIconUntilHover",
             "markComputerYouAreOn",
+            "sidebarMergeRepositoryCopies",
+            "sidebarHideDisconnectedMachines",
+            "allowSubprojectSessionGroups",
         ],
     },
     PageFlags {
         page: "sidebar",
         keys: &[
-            "sidebarMergeRepositoryCopies",
             "sidebarVisibilityMemory",
             "showSidebarSessionTooltips",
             "sidebarTooltipDelayMs",
             "worktreeSessionsInProject",
-            "sidebarHideDisconnectedMachines",
             "pinnedSessionOrder",
             "createSessionOnSidebarDoubleClick",
             "closeEmptySessionsOnNew",

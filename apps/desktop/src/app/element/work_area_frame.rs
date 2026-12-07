@@ -224,8 +224,8 @@ fn add_rounded_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>, radius: Pixe
     path.close();
 }
 
-/// The step the card's top-left corner takes around the macOS traffic lights while the sidebar is
-/// hidden with the rail on (`work_area_card_notch` in sidebar_rail/render.rs): the rail's glass
+/// The step the card's top-left corner takes around the macOS traffic lights in the rail's top slot
+/// while the sidebar is hidden (`work_area_card_notch` in sidebar_rail/render.rs): the rail's glass
 /// reaches into it as a tab under the lights. `width` and `height` run from the card's outer left
 /// and top edges.
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -117,8 +117,6 @@ pub(crate) struct NativeSidebarState {
     pub(crate) folder_popover_closed: Option<(String, web_time::Instant)>,
     /// The session whose links list is open in the header dropdown (native_sidebar/links_list.rs).
     pub(crate) links_list_session: Option<ghostex_gx_core::SessionKey>,
-    /// The pointer is on the Commands row's account-usage pin (usage.rs); the unpinned strip peeks while it is.
-    pub(crate) usage_pin_hovered: bool,
     /// The pointer is on the peeking usage strip itself, so leaving the pin for a card keeps it up.
     pub(crate) usage_peek_hovered: bool,
     /// The pointer is on the peeking strip's frosted window (under window glass it draws there).
@@ -129,13 +127,6 @@ pub(crate) struct NativeSidebarState {
     /// Counts the rail button's hovers, so a grace timer started when one ended does nothing once
     /// the pointer is back.
     pub(crate) usage_rail_hover_generation: u64,
-    /// The pointer is on the pinned usage strip, which shows its Hide button (usage.rs).
-    pub(crate) usage_strip_hovered: bool,
-    /// The pointer is on the pinned strip's Hide button.
-    pub(crate) usage_hide_hovered: bool,
-    /// While the usage meters are hidden: the pointer is in the bottom strip of the sidebar, which
-    /// shows the usage icon at the bottom right.
-    pub(crate) usage_zone_hovered: bool,
     /// Every painted session card's bounds. A tooltip captures its span the moment hover starts, so the card it belongs to must already be known then.
     pub(crate) session_card_bounds: std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>,
     /// Armed Delayed Send / Close After Done labels by sidebar session id, for every session rather than only the rows the snapshot shows (session_chat_armed_actions.rs).

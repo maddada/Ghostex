@@ -157,11 +157,7 @@ fn icon_opacity(
     dragging: bool,
 ) -> f32 {
     let hidden = settings
-        .get(if session.is_browser() {
-            "hideBrowserFaviconUntilHover"
-        } else {
-            "hideSessionAgentIconUntilHover"
-        })
+        .get("hideSessionAgentIconUntilHover")
         .and_then(Value::as_bool)
         == Some(true)
         && !hovered;

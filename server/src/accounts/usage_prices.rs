@@ -310,6 +310,22 @@ const PREFIXES: [&str; 12] = [
     "opencode_go",
 ];
 
+fn model_alias(name: &str) -> Option<&'static str> {
+    match name {
+        "gemini-pro-default" => Some("gemini-3.1-pro"),
+        "gemini-3.7-flash-control" => Some("gemini-3.7-flash"),
+        "claude-4-sonnet" => Some("claude-sonnet-4"),
+        "claude-4.5-haiku" | "claude-4-5-haiku" => Some("claude-haiku-4-5"),
+        "claude-4.5-opus" | "claude-4-5-opus" => Some("claude-opus-4-5"),
+        "claude-4.5-sonnet" | "claude-4-5-sonnet" => Some("claude-sonnet-4-5"),
+        "claude-4.6-opus" | "claude-4-6-opus" => Some("claude-opus-4-6"),
+        "claude-4.6-sonnet" | "claude-4-6-sonnet" => Some("claude-sonnet-4-6"),
+        "claude-4.7-opus" | "claude-4-7-opus" => Some("claude-opus-4-7"),
+        "claude-4.8-opus" | "claude-4-8-opus" => Some("claude-opus-4-8"),
+        _ => None,
+    }
+}
+
 fn candidates(model: &str) -> Vec<String> {
     let mut names = Vec::new();
     let lower = model.trim().to_ascii_lowercase();
@@ -321,21 +337,42 @@ fn candidates(model: &str) -> Vec<String> {
         .rsplit_once('/')
         .map(|(_, name)| name.to_string())
         .unwrap_or_else(|| without_suffix.clone());
-    let undated = bare
+    let unprefixed = ["antigravity-", "cursor-", "openai-", "xai-"]
+        .iter()
+        .find_map(|prefix| bare.strip_prefix(prefix))
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    let working = unprefixed.as_deref().unwrap_or(&bare);
+    let undated = working
         .rsplit_once('-')
         .filter(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
         .map(|(name, _)| name.to_string());
-    let base_level = ["-minimal", "-low", "-medium", "-high"]
-        .iter()
-        .find_map(|level| bare.strip_suffix(level))
-        .filter(|name| name.starts_with("gemini-"))
+    let base_level = [
+        "-minimal",
+        "-xhigh",
+        "-low",
+        "-medium",
+        "-high",
+        "-thinking",
+        "-control",
+    ]
+    .iter()
+    .find_map(|level| working.strip_suffix(level))
+    .filter(|name| !name.is_empty())
+    .map(str::to_string);
+    let aliased = [Some(working), base_level.as_deref(), undated.as_deref()]
+        .into_iter()
+        .flatten()
+        .find_map(model_alias)
         .map(str::to_string);
     for name in [
         Some(lower.clone()),
         Some(without_suffix),
         Some(bare),
+        unprefixed,
         undated,
         base_level,
+        aliased,
     ]
     .into_iter()
     .flatten()

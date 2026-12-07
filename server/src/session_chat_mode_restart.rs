@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use ghostex_gx_protocol::ModeRestart;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
@@ -21,7 +22,7 @@ use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse
 use crate::session_chat_compacting::SessionChatCompactingPublisher;
 use crate::storage::open_gxserver_database;
 
-/// Runtime-settings key holding the switch's state, a JSON string (`ModeRestart`).
+/// Runtime-settings key holding the switch's state, a JSON string (`Restart`).
 pub(crate) const RESTART_KEY: &str = "sessionChatBypassRestart";
 /// Runtime-settings key that makes every launch of this chat's Claude start in Bypass.
 pub(crate) const START_IN_BYPASS_KEY: &str = "sessionChatStartInBypass";
@@ -38,13 +39,39 @@ pub(crate) fn starts_in_bypass(runtime_settings: &Map<String, Value>) -> bool {
         == Some(START_IN_BYPASS_ON)
 }
 
-/// The switch's state, as the menu shows it.
-pub(crate) fn read_restart(session: &Value) -> ModeRestart {
+/// The switch's state as gxserver keeps it: what the menu shows (`ModeRestart`) and whether the
+/// user pressed Restart now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Restart {
+    #[serde(default)]
+    pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed: Option<String>,
+    /// While the agent is idle but background shells or monitors hold the restart: how many.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    background_tasks: Option<u32>,
+    /// The user pressed Restart now: the restart ends those background tasks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    now: bool,
+}
+
+fn read_stored(session: &Value) -> Restart {
     session
         .pointer(&format!("/runtimeSettings/{RESTART_KEY}"))
         .and_then(Value::as_str)
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default()
+}
+
+/// The switch's state, as the menu shows it.
+pub(crate) fn read_restart(session: &Value) -> ModeRestart {
+    let stored = read_stored(session);
+    ModeRestart {
+        pending: stored.pending,
+        failed: stored.failed,
+        background_tasks: stored.background_tasks.filter(|_| stored.pending),
+    }
 }
 
 /// Whether a restart can bring Bypass to this Claude: never a side chat or a read-only thread,
@@ -65,26 +92,65 @@ fn write(state: &AppState, project_id: &str, session_id: &str, key: &str, value:
     SessionChatCompactingPublisher::new(state).publish_marker(project_id, session_id, key, value);
 }
 
-fn write_restart(state: &AppState, project_id: &str, session_id: &str, restart: &ModeRestart) {
-    let raw = (restart != &ModeRestart::default())
-        .then(|| serde_json::to_string(restart).ok())
-        .flatten();
-    write(state, project_id, session_id, RESTART_KEY, raw.as_deref());
+/// Writes the switch's state over the stored one (`Restart::default()` removes it). The waiting
+/// loop writes with `only_if_present`, so a restart the user turned off meanwhile stays off.
+fn write_restart(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    restart: &Restart,
+    only_if_present: bool,
+) {
+    match serde_json::to_string(restart)
+        .ok()
+        .filter(|_| restart != &Restart::default())
+    {
+        Some(raw) => {
+            SessionChatCompactingPublisher::new(state).replace_marker(
+                project_id,
+                session_id,
+                RESTART_KEY,
+                &raw,
+                only_if_present,
+            );
+        }
+        None => write(state, project_id, session_id, RESTART_KEY, None),
+    }
     crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
         state, project_id, session_id,
     );
 }
 
+/// The user's own clients: the desktop app, a paired phone, the CLI in their terminal.
+fn is_users_own_client(caller: &Principal) -> bool {
+    matches!(
+        caller,
+        Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent
+    )
+}
+
 fn read_session(state: &AppState, project_id: &str, session_id: &str) -> Option<Value> {
-    let db = open_gxserver_database(&state.paths).ok()?;
-    DomainRepository::new(&db, state.metadata.server_id.as_str())
-        .get_session(project_id, session_id)
+    try_read_session(state, project_id, session_id)
         .ok()
         .flatten()
 }
 
+/// The session, `Ok(None)` when it is gone, `Err` when the database did not answer (busy, or out
+/// of file handles), which the waiting loop treats as "look again" rather than "gone".
+fn try_read_session(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<Option<Value>, ()> {
+    let db = open_gxserver_database(&state.paths).map_err(|_| ())?;
+    DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(project_id, session_id)
+        .map_err(|_| ())
+}
+
 /// `/api/restartSessionInMode`: `{projectId, sessionId, mode: "bypass", enabled}` turns the
-/// switch on or off.
+/// switch on or off. `{projectId, sessionId, mode: "bypass", now: true}` is the Mode menu's
+/// Restart now: a restart waiting on background tasks happens at once, ending them.
 pub(crate) async fn handle_restart_session_in_mode_http(
     state: &AppState,
     caller: &Principal,
@@ -116,14 +182,36 @@ pub(crate) async fn handle_restart_session_in_mode_http(
         let enabled = params.get("enabled").and_then(Value::as_bool) == Some(true);
         let session = read_session(state, &project_id, &session_id)
             .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
+        if params.get("now").and_then(Value::as_bool) == Some(true) {
+            if !is_users_own_client(caller) {
+                return Err(DomainStateError::bad_request(
+                    "Only you can restart Claude now, from its Mode menu.",
+                ));
+            }
+            let restart = read_stored(&session);
+            if !restart.pending {
+                return Err(DomainStateError::bad_request(
+                    "No restart is waiting for this chat.",
+                ));
+            }
+            write_restart(
+                state,
+                &project_id,
+                &session_id,
+                &Restart {
+                    now: true,
+                    ..restart
+                },
+                true,
+            );
+            spawn_restart(state, &project_id, &session_id);
+            return Ok(json!({ "pending": true, "now": true }));
+        }
         if !enabled {
-            write_restart(state, &project_id, &session_id, &ModeRestart::default());
+            write_restart(state, &project_id, &session_id, &Restart::default(), false);
             return Ok(json!({ "pending": false }));
         }
-        if !matches!(
-            caller,
-            Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent
-        ) {
+        if !is_users_own_client(caller) {
             return Err(DomainStateError::bad_request(
                 "Only you can turn on Full permissions for a chat, from its Mode menu.",
             ));
@@ -137,10 +225,11 @@ pub(crate) async fn handle_restart_session_in_mode_http(
             state,
             &project_id,
             &session_id,
-            &ModeRestart {
+            &Restart {
                 pending: true,
-                failed: None,
+                ..Restart::default()
             },
+            false,
         );
         spawn_restart(state, &project_id, &session_id);
         Ok(json!({ "pending": true }))
@@ -174,7 +263,7 @@ pub(crate) fn resume_waiting_restarts(state: &AppState) {
         .unwrap_or_default();
     for (project_id, session_id) in waiting {
         if read_session(state, &project_id, &session_id)
-            .is_some_and(|session| read_restart(&session).pending)
+            .is_some_and(|session| read_stored(&session).pending)
         {
             spawn_restart(state, &project_id, &session_id);
         }
@@ -197,10 +286,11 @@ fn spawn_restart(state: &AppState, project_id: &str, session_id: &str) {
                 &state,
                 &project_id,
                 &session_id,
-                &ModeRestart {
-                    pending: false,
+                &Restart {
                     failed: Some(why),
+                    ..Restart::default()
                 },
+                true,
             );
         }
         if let Ok(mut running) = running_restarts().lock() {
@@ -210,7 +300,9 @@ fn spawn_restart(state: &AppState, project_id: &str, session_id: &str) {
 }
 
 /// Waits until the agent is idle and restarts it in Bypass. `Ok` also when the user turned the
-/// switch off meanwhile. `Err` says why it did not happen, in the user's words.
+/// switch off meanwhile. `Err` says why it did not happen, in the user's words. A coordinator is
+/// not held for its threads, and background tasks show on the pill with Restart now beside them
+/// (CDXC:SessionChat 2026-12-07 in session_chat_chrome_switch.rs `restart_when_idle`).
 async fn restart_when_idle(
     state: &AppState,
     project_id: &str,
@@ -220,10 +312,18 @@ async fn restart_when_idle(
     params.insert("projectId".to_string(), json!(project_id));
     params.insert("sessionId".to_string(), json!(session_id));
     loop {
-        let Some(session) = read_session(state, project_id, session_id) else {
-            return Ok(());
+        // A database that did not answer this time is asked again on the next look; before, the
+        // wait ended there and left the switch waiting with nothing behind it.
+        let session = match try_read_session(state, project_id, session_id) {
+            Ok(Some(session)) => session,
+            Ok(None) => return Ok(()),
+            Err(()) => {
+                tokio::time::sleep(POLL).await;
+                continue;
+            }
         };
-        if !read_restart(&session).pending {
+        let stored = read_stored(&session);
+        if !stored.pending {
             return Ok(());
         }
         // A chat that isn't running starts in Bypass the next time it wakes; nothing to restart.
@@ -235,15 +335,21 @@ async fn restart_when_idle(
                 START_IN_BYPASS_KEY,
                 Some(START_IN_BYPASS_ON),
             );
-            write_restart(state, project_id, session_id, &ModeRestart::default());
+            write_restart(state, project_id, session_id, &Restart::default(), false);
             return Ok(());
         }
-        let target = crate::session_chat_send::resolve_session_chat_send_target(
+        let target = match crate::session_chat_send::resolve_session_chat_send_target(
             state,
             &params,
             "bypassRestart",
-        )
-        .map_err(|_| "the chat was closed".to_string())?;
+        ) {
+            Ok(target) => target,
+            Err(error) if error.code == "internalError" => {
+                tokio::time::sleep(POLL).await;
+                continue;
+            }
+            Err(_) => return Err("the chat was closed".to_string()),
+        };
         if !crate::session_chat_queue_runtime::has_conversation_to_resume(&target.session).await {
             return Err(
                 "Claude has nothing to come back to yet. Send it a message first".to_string(),
@@ -255,19 +361,25 @@ async fn restart_when_idle(
                     &db, project_id, session_id,
                 )
             });
-        if !busy {
-            match crate::session_chat_queue_runtime::work_a_restart_would_end(state, &target).await
-            {
-                // A coordinator's threads keep it busy for good; background tasks end on their own.
-                Some(reason) if reason.contains("coordinates threads") => {
-                    return Err(
-                        "Claude coordinates threads, and a restart would end their work"
-                            .to_string(),
-                    );
-                }
-                Some(_) => {}
-                None => return restart(state, project_id, session_id).await,
-            }
+        let background_tasks = if busy || stored.now {
+            None
+        } else {
+            crate::session_chat_queue_runtime::background_tasks_a_restart_would_end(&target).await
+        };
+        if !busy && background_tasks.is_none() {
+            return restart(state, project_id, session_id).await;
+        }
+        if background_tasks != stored.background_tasks {
+            write_restart(
+                state,
+                project_id,
+                session_id,
+                &Restart {
+                    background_tasks,
+                    ..stored
+                },
+                true,
+            );
         }
         tokio::time::sleep(POLL).await;
     }
@@ -297,6 +409,6 @@ async fn restart(state: &AppState, project_id: &str, session_id: &str) -> Result
         "Restarted Claude on its own conversation in Full permissions, as the user asked in the Mode menu.",
         &[],
     );
-    write_restart(state, project_id, session_id, &ModeRestart::default());
+    write_restart(state, project_id, session_id, &Restart::default(), false);
     Ok(())
 }

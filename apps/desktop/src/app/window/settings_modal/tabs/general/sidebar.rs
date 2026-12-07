@@ -1,11 +1,12 @@
-//! The Sidebar & Sessions page: Sidebar, Spaces, Session Cards and Sidebar Tags. How the sidebar
-//! looks (its Preset, layout, card details and the rows that change what a row shows) is on the
-//! Sidebar page (sidebar_look/).
+//! The Sidebar & Sessions page: Sidebar, Spaces, Session Cards and Sidebar Tags, the rows about what
+//! sessions do. How the sidebar looks and is arranged (its Preset, Project or Unified, grouping and
+//! order, computers, card details and what a row shows) is on the Sidebar page
+//! (sidebar_look/).
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    HoverStripKind, PageAction, RowSpec, SettingsPage as _, card_inset, hover_actions_field,
-    hover_buttons_are_default, normalize_hover_buttons, reset_key, select_field, settings_note_row,
-    settings_section, tag_list_field, toggle_field_with,
+    HoverStripKind, PageAction, card_inset, hover_actions_field, hover_buttons_are_default,
+    normalize_hover_buttons, reset_key, select_field, settings_note_row, settings_section,
+    tag_list_field, toggle_field_with,
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};
@@ -24,120 +25,6 @@ fn sidebar_section(
     }
     let s = "sidebar";
     let mut rows: Vec<AnyElement> = Vec::new();
-    // The Project / Unified switch lives here only (CDXC:Sidebar 2026-10-30 on SIDEBAR_VIEW_OPTIONS).
-    if g.visible(s, "sidebarView") {
-        let spec = RowSpec::new("Sidebar")
-            .description("Project sidebar lists each project with its sessions under it. Unified sidebar shows every session in one list, with the ones that need you on top. Both show every connected computer together unless Computers is set to A tab each.")
-            .modified(g.values.is_modified("sidebarView"));
-        rows.extend(page.segmented(
-            g,
-            s,
-            "sidebarView",
-            spec,
-            Some(reset_key::<GeneralTab>("sidebarView")),
-            g.options("SIDEBAR_VIEW_OPTIONS"),
-            cx,
-        ));
-    }
-    // One list for every computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
-    // sidebar_view/merged.rs).
-    rows.extend(page.bool_choice(
-        g,
-        s,
-        "sidebarSeparateByMachine",
-        "Computers",
-        "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
-        [("One list", false), ("A tab each", true)],
-        false,
-        cx,
-    ));
-    // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs (on by default);
-    // Separate by machine already keeps every copy apart.
-    if !g.values.bool("sidebarSeparateByMachine") {
-        rows.extend(page.toggle(
-            g,
-            s,
-            "sidebarMergeRepositoryCopies",
-            "Merge copies of the same repository",
-            "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this.",
-            false,
-            cx,
-        ));
-    }
-    // The Unified sidebar's own Working section switch, under the switch that selects it (CDXC:Sidebar
-    // 2026-10-30 in gx-core unified_sidebar/build.rs `unified_shelf`).
-    if g.values.string("sidebarView") == "unified" {
-        let grouping = g.values.bool("groupSessionsByTags");
-        // Turning grouping on also stores the Session Tags list with its status entries, ahead of
-        // the switch in one patch, as the Sort & Filter row does (gx-core
-        // `group_sessions_by_tags_list`, which leaves a list never changed here to sync).
-        if g.visible(s, "groupSessionsByTags") {
-            rows.push(toggle_field_with(
-                &g.p,
-                "groupSessionsByTags",
-                g.spec(
-                    "groupSessionsByTags",
-                    "Group sessions by tags",
-                    "Group Unified by the Session Tags order. Change the order in Session Tags.",
-                )
-                .dependent(),
-                grouping,
-                Some(reset_key::<GeneralTab>("groupSessionsByTags")),
-                |page: &mut GeneralTab, checked, _window, cx| {
-                    let store = page.settings_store().clone();
-                    let saved = store.read(cx).settings().clone();
-                    let mut patch = Map::new();
-                    patch.extend(ghostex_gx_core::group_sessions_by_tags_list(
-                        checked, &saved,
-                    ));
-                    patch.insert("groupSessionsByTags".to_string(), json!(checked));
-                    store.update(cx, |store, cx| {
-                        store.apply_patch(patch, "settings:control", cx)
-                    });
-                },
-                cx,
-            ));
-        }
-        rows.extend(page.toggle(
-            g,
-            s,
-            "unifiedGroupByProject",
-            "Group by project",
-            "Put every machine's sessions of one repository under one header, with its Moving, Snoozed and Parked sections inside it. Drag the headers to arrange them. Drafts stay above the groups. While Group sessions by tags is on, each group lists its sessions under their projects' headings instead, and Pinned, Snoozed and Parked stay above and below the groups. Also in the sidebar's Sort & Filter menu. Shown while the Unified sidebar is selected.",
-            false,
-            cx,
-        ));
-        rows.extend(page.toggle(
-            g,
-            s,
-            "unifiedWorkingSection",
-            "Group busy sessions in a Moving section",
-            "In the Unified sidebar, move sessions whose agent is currently working (or running background tasks) into a collapsible Moving section at the bottom, so the top stays focused on sessions that need you. They jump back up when done or waiting for you. Shown while the Unified sidebar is selected.",
-            true,
-            cx,
-        ));
-        // CDXC:Sidebar 2026-11-14 DECISION: User (the approved Settings screen): while grouping is on, a visible line under the Working section says that section is not shown and its setting is kept. It is a note row, not a row subtitle (CDXC:Settings 2026-09-09 in fields/row.rs keeps rows without subtitles).
-        if grouping && g.visible(s, "unifiedWorkingSection") {
-            rows.push(settings_note_row(
-                &g.p,
-                "The Moving section is not shown while grouping is on. Its setting is kept.",
-            ));
-        }
-        // CDXC:Sidebar 2026-11-17 DECISION in gx-core unified_sidebar/build.rs
-        // `unified_session_cmp` (Recent activity by default; the phone follows it).
-        rows.extend(page.select(
-            g,
-            s,
-            "unifiedSessionOrder",
-            "Session order",
-            "Order sessions by recent activity (a session moves to the top when you send it a message and when it finishes or needs you), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works or finishes; turn off the Moving section too for a list that never moves. Pinned sessions follow Pinned order. Also in the sidebar's Sort & Filter menu.",
-            g.options("UNIFIED_SESSION_ORDER_OPTIONS"),
-            Some(256.0),
-            false,
-            window,
-            cx,
-        ));
-    }
     // CDXC:Settings 2026-10-29 DECISION (wording Q23): Sidebar visibility memory, a select of Same in
     // every view / Remembered per view, is the switch Remember sidebar per view; the key keeps its
     // two values.
@@ -168,42 +55,8 @@ fn sidebar_section(
     // Zoom and Window & Layout since CDXC:Settings 2026-11-19 (the settings catalog's general/theme.rs).
     // CDXC:Settings 2026-10-29 DECISION (cleanup Q14): the old tab strip's Hide New Terminal and
     // Hide New Browser Tab rows are gone with it.
-    // The sidebar's Sort & Filter menu writes the same setting (CDXC:Sidebar 2026-10-05 in gx-core
-    // sidebar_view/ordering.rs `is_grouped_working`).
-    rows.extend(page.toggle(
-        g,
-        s,
-        "groupWorkingSessions",
-        "Group working sessions",
-        "Move sessions into a collapsed Working section under their project while their agent works; they return to Sessions when it stops or needs you. Also in the sidebar's Sort & Filter menu.",
-        false,
-        cx,
-    ));
-    // The Project sidebar's own; the Unified sidebar lists sessions, so it has no empty projects.
+    // The Project sidebar's own.
     if g.values.string("sidebarView") != "unified" {
-        rows.extend(page.toggle(
-            g,
-            s,
-            "sidebarHideProjectsWithoutSessions",
-            "Hide projects without sessions",
-            "Leave projects with no sessions out of the Project sidebar, whatever state a session is in; the open project always stays, and a Show all projects row at the end of the list brings them back. Also in the sidebar's Sort & Filter menu.",
-            false,
-            cx,
-        ));
-        // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs (Recent activity by
-        // default); the Unified sidebar's own row is `unifiedSessionOrder`.
-        rows.extend(page.select(
-            g,
-            s,
-            "projectSessionOrder",
-            "Session order",
-            "Order the Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu.",
-            g.options("PROJECT_SESSION_ORDER_OPTIONS"),
-            Some(256.0),
-            false,
-            window,
-            cx,
-        ));
         // CDXC:Worktrees 2026-11-06 DECISION in gx-core sidebar_view/worktree_fold.rs (an
         // advanced row, on by default); the Unified sidebar groups worktrees by repository itself.
         rows.extend(page.bool_choice(
@@ -216,19 +69,6 @@ fn sidebar_section(
             false,
             cx,
         ));
-        // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs (an advanced
-        // row, off by default); Separate by machine gives each computer its own tab instead.
-        if !g.values.bool("sidebarSeparateByMachine") {
-            rows.extend(page.toggle(
-                g,
-                s,
-                "sidebarHideDisconnectedMachines",
-                "Hide sessions and projects from computers that aren't connected",
-                "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this.",
-                false,
-                cx,
-            ));
-        }
     }
     // CDXC:Sidebar 2026-11-07 DECISION in gx-core sidebar_view/inputs.rs (an advanced row, Manual by
     // default); both sidebars and the phone follow it.
@@ -376,7 +216,8 @@ fn sidebar_section(
     .map(|section| PageBlock::section("sidebar", section))
 }
 
-/// The Spaces section: its switch, then the two Space rows while it is on (CDXC:Spaces 2026-11-10
+/// The Spaces section: what switching Spaces does, while Spaces is on. The Spaces switch, its star
+/// and its tint are on the Sidebar page (sidebar_look/page.rs `layout_rows`; CDXC:Spaces 2026-12-07
 /// DECISION in packages/settings-catalog/src/spaces.rs).
 fn spaces_section(
     page: &mut GeneralTab,
@@ -389,35 +230,8 @@ fn spaces_section(
     }
     let s = "spaces";
     let mut rows: Vec<AnyElement> = Vec::new();
-    rows.extend(page.toggle(
-        g,
-        s,
-        ghostex_settings_catalog::spaces::SWITCH_KEY,
-        "Spaces",
-        "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. On by default; your saved Spaces are kept while it is off.",
-        false,
-        cx,
-    ));
     // CDXC:Settings 2026-09-11 DECISION: dependent rows are hidden, not disabled, while their parent is off.
     if ghostex_settings_catalog::spaces::enabled_with(|key| Some(g.values.bool(key))) {
-        rows.extend(page.toggle(
-            g,
-            s,
-            ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY,
-            "Show the Active projects star in the Spaces bar",
-            "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
-            true,
-            cx,
-        ));
-        rows.extend(page.toggle(
-            g,
-            s,
-            ghostex_settings_catalog::spaces::TINT_KEY,
-            "Tint the app with the Space's colour",
-            "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.",
-            true,
-            cx,
-        ));
         rows.extend(page.select(
             g,
             s,
@@ -426,7 +240,7 @@ fn spaces_section(
             "Reopen the session you last had open in a Space when you switch to it, in the view its project was in. If that session is closed, the one before it is used; a Space with nothing remembered opens its first project.",
             g.options("SIDEBAR_SPACE_SWITCH_BEHAVIOR_OPTIONS"),
             Some(256.0),
-            true,
+            false,
             window,
             cx,
         ));
@@ -436,7 +250,7 @@ fn spaces_section(
             "sidebarSpaceFollowActiveSession",
             "Switch Space when opening a session from another Space",
             "Switch the selected Space to the one that owns a session you open from outside it, such as through Back/Forward, a notification, or the Sessions search.",
-            true,
+            false,
             cx,
         ));
     }

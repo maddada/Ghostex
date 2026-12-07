@@ -535,7 +535,24 @@ fn move_to_project_item(
 /// that does it was refused on the desktop, and Close Group closes the sessions it holds. The page
 /// mirrors a project's Add to Group (New Group, the groups, Remove from Group) and sends
 /// the drag's own `moveSessionToGroup`, so the menu and a drop make the same edit.
-fn move_to_group_item(id: &str, moves: Option<&SessionGroupMoves>, stale: bool) -> MenuItem {
+///
+/// While `allowSubprojectSessionGroups` is off (CDXC:Sidebar 2026-12-07 on its key in
+/// sidebar_view/inputs.rs) only a session already in a group gets a row: Remove from Group.
+fn move_to_group_item(
+    id: &str,
+    moves: Option<&SessionGroupMoves>,
+    stale: bool,
+    allowed: bool,
+) -> Option<MenuItem> {
+    if !allowed {
+        let moves =
+            moves.filter(|moves| !stale && moves.groups.iter().any(|group| group.is_current))?;
+        return Some(MenuItem::row(
+            "Remove from Group",
+            "x",
+            MenuCommand::command(message::move_session_to_group(id, &moves.project_list_id)),
+        ));
+    }
     let new_group = |label: &str| {
         MenuItem::row(
             label,
@@ -544,7 +561,7 @@ fn move_to_group_item(id: &str, moves: Option<&SessionGroupMoves>, stale: bool) 
         )
     };
     let Some(moves) = moves.filter(|moves| !stale && !moves.groups.is_empty()) else {
-        return new_group("Move to New Group");
+        return Some(new_group("Move to New Group"));
     };
     let mut children = vec![new_group("New Sessions Group")];
     for group in &moves.groups {
@@ -565,7 +582,7 @@ fn move_to_group_item(id: &str, moves: Option<&SessionGroupMoves>, stale: bool) 
             MenuCommand::command(message::move_session_to_group(id, &moves.project_list_id)),
         ));
     }
-    MenuItem::submenu("Move to Group", "layout-sidebar-right-expand", children).with_page()
+    Some(MenuItem::submenu("Move to Group", "layout-sidebar-right-expand", children).with_page())
 }
 
 /// A coordinator's rows (Make main coordinator and the Coordinator submenu), a lead link's Unlink
@@ -1115,9 +1132,14 @@ impl Places<'_, '_> {
             "moveToProject" => move_to_project_item(id, row, input.group_moves, group.is_stale)
                 .into_iter()
                 .collect(),
-            "moveToGroup" if group.can_create_session_group => {
-                vec![move_to_group_item(id, input.group_moves, group.is_stale)]
-            }
+            "moveToGroup" if group.can_create_session_group => move_to_group_item(
+                id,
+                input.group_moves,
+                group.is_stale,
+                input.settings.subproject_session_groups,
+            )
+            .into_iter()
+            .collect(),
             "sleepBelow" | "closeBelow" => below_rows(input.below, place),
             "close" if !self.in_strip(HoverAction::Close) => {
                 self.rows.close.clone().into_iter().collect()

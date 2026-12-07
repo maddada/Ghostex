@@ -226,7 +226,7 @@ pub(crate) fn read(
     let mut reading = map(&status);
     let saved = saved_plan(&account.credential);
     let mut renewed = None;
-    if status.get(FROM_USAGE_COMMAND).is_some() {
+    if status.get(FROM_USAGE_COMMAND).is_some() && reading.plan.is_none() {
         reading.plan = saved;
     } else if reading.plan != saved {
         let mut credential = account.credential.clone();
@@ -492,22 +492,51 @@ fn usage_command_status(stdout: &str) -> Option<Value> {
     {
         return None;
     }
+    let data = &answer["command"]["data"];
     let mut quota = serde_json::Map::new();
-    for group in answer["command"]["data"]["groups"].as_array()? {
+    for group in data["groups"].as_array()? {
         for bucket in group["buckets"].as_array().into_iter().flatten() {
             let Some(id) = bucket["id"].as_str().filter(|id| !id.is_empty()) else {
                 continue;
             };
-            quota.insert(
-                id.to_string(),
-                json!({
-                    "remaining_fraction": bucket["remaining_fraction"],
-                    "reset_time": bucket["reset_time"],
-                }),
-            );
+            let mut entry = serde_json::Map::new();
+            for field in [
+                "remaining_fraction",
+                "remaining_percent",
+                "used_fraction",
+                "used_percent",
+                "reset_time",
+                "disabled",
+            ] {
+                if let Some(value) = bucket.get(field) {
+                    if !value.is_null() {
+                        entry.insert(field.to_string(), value.clone());
+                    }
+                }
+            }
+            quota.insert(id.to_string(), Value::Object(entry));
         }
     }
-    let status = json!({ "quota": quota, FROM_USAGE_COMMAND: true });
+    let mut status = serde_json::Map::new();
+    status.insert("quota".to_string(), Value::Object(quota));
+    status.insert(FROM_USAGE_COMMAND.to_string(), Value::Bool(true));
+    if let Some(plan) = data["plan_tier"]
+        .as_str()
+        .or_else(|| data["plan"].as_str())
+        .map(str::trim)
+        .filter(|plan| !plan.is_empty())
+    {
+        status.insert("plan_tier".to_string(), Value::String(plan.to_string()));
+    }
+    if let Some(email) = data["email"]
+        .as_str()
+        .or_else(|| data["account"]["email"].as_str())
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+    {
+        status.insert("email".to_string(), Value::String(email.to_string()));
+    }
+    let status = Value::Object(status);
     has_quota(&status).then_some(status)
 }
 
@@ -1133,10 +1162,11 @@ fn map(status: &Value) -> Reading {
         let Some((family, short, seconds)) = bucket_window(id) else {
             continue;
         };
-        let Some(left) = http::number(&bucket["remaining_fraction"]) else {
+        let resets_at = reset_time(bucket);
+        let Some(used_percent) = used_percent(bucket, resets_at.is_some()) else {
             continue;
         };
-        let model = (family != "gemini").then(|| family_name(family));
+        let model = (!family.eq_ignore_ascii_case("gemini")).then(|| family_name(family));
         let window = UsageWindow {
             id: match (&model, short) {
                 (None, "5h") => "fiveHour".into(),
@@ -1147,9 +1177,9 @@ fn map(status: &Value) -> Reading {
                 Some(model) => format!("{model} {short}"),
                 None => short.into(),
             },
-            used_percent: http::clamp_percent(((1.0 - left.clamp(0.0, 1.0)) * 100.0).round()),
+            used_percent,
             limit_window_seconds: Some(seconds),
-            resets_at: reset_time(bucket),
+            resets_at,
             model: model.clone(),
         };
         if model.is_some() {
@@ -1177,6 +1207,30 @@ fn map(status: &Value) -> Reading {
     }
 }
 
+/// Used percent for one Antigravity bucket.
+///
+/// Proto3 JSON omits zero-valued floats, so a bucket that is completely exhausted (0% left) can
+/// omit `remaining_fraction` while still reporting a non-epoch `reset_time`.
+fn used_percent(bucket: &Value, has_reset_time: bool) -> Option<f64> {
+    if let Some(left) = http::number(&bucket["remaining_fraction"]) {
+        return Some(http::clamp_percent(
+            ((1.0 - left.clamp(0.0, 1.0)) * 100.0).round(),
+        ));
+    }
+    if let Some(used) = http::number(&bucket["used_fraction"]) {
+        return Some(http::clamp_percent((used.clamp(0.0, 1.0) * 100.0).round()));
+    }
+    if let Some(left) = http::number(&bucket["remaining_percent"]) {
+        return Some(http::clamp_percent(
+            (100.0 - left.clamp(0.0, 100.0)).round(),
+        ));
+    }
+    if let Some(used) = http::number(&bucket["used_percent"]) {
+        return Some(http::clamp_percent(used.clamp(0.0, 100.0).round()));
+    }
+    has_reset_time.then_some(100.0)
+}
+
 /// When a bucket resets; agy writes the epoch for a window nothing has used yet.
 fn reset_time(bucket: &Value) -> Option<String> {
     let text = bucket["reset_time"].as_str()?;
@@ -1184,26 +1238,51 @@ fn reset_time(bucket: &Value) -> Option<String> {
     (at.timestamp() > 0).then(|| text.to_string())
 }
 
-/// A bucket id's family and window: `gemini-5h`, `3p-weekly`.
+/// A bucket id's family and window: `gemini-5h`, `gemini-7d`, `3p-weekly`, `gemini-pro-7d`.
 fn bucket_window(id: &str) -> Option<(&str, &'static str, i64)> {
-    if let Some(family) = id.strip_suffix("-5h") {
-        Some((family, "5h", 5 * 3600))
+    let lower = id.to_ascii_lowercase();
+    if lower.ends_with("-5h") {
+        let family = &id[..id.len() - 3];
+        (!family.is_empty()).then_some((family, "5h", 5 * 3600))
+    } else if lower.ends_with("-weekly") {
+        let family = &id[..id.len() - 7];
+        (!family.is_empty()).then_some((family, "7d", 7 * 86400))
+    } else if lower.ends_with("-7d") {
+        let family = &id[..id.len() - 3];
+        (!family.is_empty()).then_some((family, "7d", 7 * 86400))
     } else {
-        id.strip_suffix("-weekly")
-            .map(|family| (family, "7d", 7 * 86400))
+        None
     }
 }
 
 /// The short name a non-Gemini family's windows carry: "Claude/GPT" for the third-party models.
 fn family_name(family: &str) -> String {
-    match family {
+    match family.to_ascii_lowercase().as_str() {
         "3p" => "Claude/GPT".into(),
-        other => {
-            let mut chars = other.chars();
-            chars
-                .next()
-                .map(|first| first.to_uppercase().chain(chars).collect())
-                .unwrap_or_else(|| "Other".into())
+        "gpt" => "GPT".into(),
+        _ => {
+            let formatted: Vec<String> = family
+                .split(['-', '_'])
+                .filter(|part| !part.is_empty())
+                .map(|part| {
+                    if part.eq_ignore_ascii_case("gpt") {
+                        "GPT".into()
+                    } else if part.eq_ignore_ascii_case("3p") {
+                        "Claude/GPT".into()
+                    } else {
+                        let mut chars = part.chars();
+                        chars
+                            .next()
+                            .map(|first| first.to_uppercase().chain(chars).collect())
+                            .unwrap_or_default()
+                    }
+                })
+                .collect();
+            if formatted.is_empty() {
+                "Other".into()
+            } else {
+                formatted.join(" ")
+            }
         }
     }
 }

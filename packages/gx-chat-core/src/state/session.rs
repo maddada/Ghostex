@@ -75,6 +75,9 @@ pub struct SessionState {
     /// (`questions::later::opened_page_ids` adds this client's opens): they keep their dock row
     /// but leave the unseen counts.
     pub opened_page_ids: Vec<String>,
+    /// The forms and pages back from a snooze that ended (ids, gxserver's `remindedQuestionIds`):
+    /// their Inbox rows are reminders, drawn with a clock (`extras::work_cards::reminder_of`).
+    pub reminded_question_ids: Vec<String>,
     /// When each snoozed form or page comes back (epoch ms, by id), as gxserver keeps it: the
     /// dock's Snoozed row (`extras::work_cards::dock`).
     pub later_question_until: std::collections::BTreeMap<String, i64>,
@@ -245,6 +248,7 @@ impl Default for SessionState {
             retired_page_ids: Vec::new(),
             starred_page_ids: Vec::new(),
             opened_page_ids: Vec::new(),
+            reminded_question_ids: Vec::new(),
             later_question_until: Default::default(),
             resource_index: Default::default(),
             async_questions_since: None,

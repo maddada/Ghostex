@@ -348,6 +348,9 @@ pub const HIDE_DISCONNECTED_MACHINES_SETTING_KEY: &str = "sidebarHideDisconnecte
 
 /// The setting behind Settings > Sidebar & Sessions > Advanced's Pinned order.
 pub const PINNED_SESSION_ORDER_SETTING_KEY: &str = "pinnedSessionOrder";
+/// CDXC:Sidebar 2026-12-07 DECISION:
+/// User: "add a setting called "Allow subproject session groups" in sidebar settings (with preview) ... only show this setting if this was enabled / make this setting under Power User Flags / please make this disabled by default". While it is off the session menu has no Move to New Group or Move to Group page; a session already in a group keeps its group, can be dragged out, and its menu offers Remove from Group so there is still a way back.
+pub const SUBPROJECT_SESSION_GROUPS_SETTING_KEY: &str = "allowSubprojectSessionGroups";
 
 /// The setting behind Settings > Sidebar's Session order, shown while the Unified sidebar is on.
 pub const UNIFIED_SESSION_ORDER_SETTING_KEY: &str = "unifiedSessionOrder";
@@ -461,6 +464,9 @@ pub struct SidebarSettings {
     pub expand_collapsed_projects_on_jump: bool,
     /// Rows whose agent is working sit in each project's Working section (`groupWorkingSessions`).
     pub group_working_sessions: bool,
+    /// Session menus offer Move to New Group and Move to Group (`allowSubprojectSessionGroups`,
+    /// a Power User Flag, off by default; sidebar_menu/session.rs `move_to_group_item`).
+    pub subproject_session_groups: bool,
     /// The Bots extension (`botsHidden` false) is on, so the sidebar offers its Bots mode.
     pub bots_enabled: bool,
     /// The Bot automations extension is on (`botAutomationsHidden` is false). It needs Bots too.
@@ -547,6 +553,7 @@ impl Default for SidebarSettings {
             browser_view_tab_hidden: false,
             expand_collapsed_projects_on_jump: true,
             group_working_sessions: false,
+            subproject_session_groups: false,
             bots_enabled: false,
             bot_automations_enabled: false,
             actions_enabled: false,
@@ -700,6 +707,7 @@ impl SidebarSettings {
                 WORKTREE_SESSIONS_IN_PROJECT_SETTING_KEY,
                 defaults.worktree_sessions_in_project,
             ),
+            subproject_session_groups: boolean(SUBPROJECT_SESSION_GROUPS_SETTING_KEY, false),
             pinned_session_order: PinnedSessionOrder::from_setting(
                 settings
                     .get(PINNED_SESSION_ORDER_SETTING_KEY)
@@ -766,18 +774,6 @@ impl SidebarSettings {
     }
 }
 
-/// One browser tab the host shows as a sidebar row.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BrowserTabInput {
-    pub project_id: String,
-    pub tab_id: String,
-    pub title: String,
-    pub favicon_url: Option<String>,
-    pub is_active: bool,
-    pub is_sleeping: bool,
-    pub is_visible: bool,
-}
-
 /// The git numbers a project header draws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProjectDiffStats {
@@ -820,10 +816,6 @@ pub struct UnavailableState {
 /// Facts the host owns and the store does not hold.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SidebarHostInputs {
-    /// The app tabs this list DRAWS as rows, in the order the host publishes them. Nothing acts on
-    /// this list: since app tabs moved to the view panel's tab strip the desktop host supplies none
-    /// at all, and the project actions are sessions only (`sidebar_actions/bulk.rs`).
-    pub browser_tabs: Vec<BrowserTabInput>,
     /// The sidebar's own copy of the project collections, as client storage holds it. Read only
     /// while the daemon has published none: the sidebar shows this copy until its first adoption.
     pub stored_project_collections: Option<Value>,

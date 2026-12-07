@@ -201,8 +201,8 @@ static double GhostexGpuiRevealEaseOut(double t) {
 /// holes close before they go, so neither order shows what the window draws under them.
 ///
 /// CDXC:Titlebar 2026-12-07 WHY:
-/// With the rail on, the window keeps its lights in its corner while the sidebar is hidden and the
-/// panel starts at the rail's edge, over the green light, from the first frame of its slide. So the
+/// The window keeps its lights in its corner while the sidebar is hidden (the rail's top slot) and
+/// the panel starts at the rail's edge, over the green light, from the first frame of its slide. So the
 /// holes stay open the whole time the window shows its own lights (Rust asked for none hidden),
 /// and the lights stay visible and clickable while the panel slides in, sits open and slides out.
 - (void)syncWindowLights {

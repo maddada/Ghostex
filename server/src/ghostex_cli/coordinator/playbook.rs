@@ -51,15 +51,26 @@ fn target_project(
 /// when gxserver still has that text (coordinators/guide_changes.rs), and the full guide otherwise.
 pub(super) fn guide(parsed: &ParsedArgs) -> CliResult<()> {
     // `guide <chapter>`: one chapter the core names, built into this CLI (Q399 "Lean core").
+    let explicit_version = parsed
+        .flags
+        .string_value("version")
+        .and_then(crate::coordinators::CoordinatorVersion::parse);
     if let Some(name) = parsed.rest.first() {
-        return match crate::coordinators::coordinator_playbook_chapter(name) {
+        let chapter = match explicit_version {
+            Some(version) => crate::coordinators::coordinator_playbook_chapter_for(name, version),
+            None => crate::coordinators::coordinator_playbook_chapter(name),
+        };
+        return match chapter {
             Some(text) => {
                 println!("{text}");
                 Ok(())
             }
             None => Err(CliError::Other(format!(
                 "No playbook chapter \"{name}\". Chapters: {}.",
-                crate::coordinators::coordinator_playbook_chapter_names().join(", ")
+                crate::coordinators::coordinator_playbook_chapter_names_for(
+                    explicit_version.unwrap_or(crate::coordinators::CoordinatorVersion::V2)
+                )
+                .join(", ")
             ))),
         };
     }
@@ -70,6 +81,9 @@ pub(super) fn guide(parsed: &ParsedArgs) -> CliResult<()> {
         }
     }
     let mut params = json!({ "changes": parsed.flags.truthy("changes") });
+    if let Some(version) = explicit_version {
+        params["version"] = json!(version.as_str());
+    }
     if let Some(project_id) = &project_id {
         params["projectId"] = json!(project_id);
     }
@@ -124,9 +138,18 @@ fn old_copy_lines(view: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `playbook [--project-id <id> | --this-project] [--overrides | --text | --default] [--json]`,
+/// `playbook [--project-id <id> | --this-project] [--sections | --overrides | --text | --default] [--json]`,
+/// `playbook --set-section <id> (<text> | --body-file <path>) [--project-id <id> | --this-project]`,
+/// `playbook --reset-section <id> [--project-id <id> | --this-project]`,
+/// `playbook --clear-sections [--project-id <id> | --this-project]`,
 /// `playbook --set-overrides (<text> | --body-file <path>)` and `playbook --clear-overrides`.
 pub(super) fn show(parsed: &ParsedArgs) -> CliResult<()> {
+    if parsed.flags.contains("setSection")
+        || parsed.flags.contains("resetSection")
+        || parsed.flags.truthy("clearSections")
+    {
+        return edit_section_overrides(parsed);
+    }
     if parsed.flags.contains("setOverrides") || parsed.flags.truthy("clearOverrides") {
         return set_overrides(parsed);
     }
@@ -147,6 +170,10 @@ pub(super) fn show(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&view);
         return Ok(());
     }
+    if parsed.flags.truthy("sections") {
+        print_sections(&view);
+        return Ok(());
+    }
     let overrides = agents::text(&view["overrides"], "text");
     if parsed.flags.truthy("overrides") {
         println!("{overrides}");
@@ -162,6 +189,11 @@ pub(super) fn show(parsed: &ParsedArgs) -> CliResult<()> {
         return Ok(());
     }
     if parsed.flags.truthy("text") {
+        let effective = agents::text(&view, "effectiveText");
+        if !effective.is_empty() {
+            println!("{effective}");
+            return Ok(());
+        }
         let text = if scope["edited"] == true && scope["enabled"] != false {
             agents::text(scope, "text")
         } else {
@@ -179,6 +211,43 @@ pub(super) fn show(parsed: &ParsedArgs) -> CliResult<()> {
         _ => "Ghostex's playbook, with its updates".to_string(),
     };
     println!("Coordinators here read {source}.");
+    let sections = view["sections"].as_array();
+    if let Some(sections) = sections {
+        let overridden: Vec<&Value> = sections
+            .iter()
+            .filter(|s| s["overridden"] == true)
+            .collect();
+        let changed: Vec<&str> = overridden
+            .iter()
+            .filter(|s| s["defaultChanged"] == true)
+            .map(|s| agents::text(s, "id"))
+            .filter(|id| !id.is_empty())
+            .collect();
+        if overridden.is_empty() {
+            println!(
+                "Section overrides: none ({} sections; --sections lists them, --set-section <id> replaces one).",
+                sections.len()
+            );
+        } else {
+            let names: Vec<&str> = overridden
+                .iter()
+                .map(|s| agents::text(s, "id"))
+                .filter(|id| !id.is_empty())
+                .collect();
+            println!(
+                "Section overrides: {} of {} ({}; --sections lists them).",
+                overridden.len(),
+                sections.len(),
+                names.join(", ")
+            );
+            if !changed.is_empty() {
+                println!(
+                    "Default updated since you overrode: {} (--reset-section <id> restores Ghostex's text).",
+                    changed.join(", ")
+                );
+            }
+        }
+    }
     if overrides.trim().is_empty() {
         println!("Overrides: none. --set-overrides \"<text>\" adds them.");
     } else {
@@ -202,6 +271,127 @@ pub(super) fn show(parsed: &ParsedArgs) -> CliResult<()> {
         }
         println!("`ghostex coordinator set-playbook --use-ghostex` saves them as Markdown files and moves every coordinator to Ghostex's playbook.");
     }
+    Ok(())
+}
+
+fn print_sections(view: &Value) {
+    let Some(sections) = view["sections"].as_array() else {
+        println!("This server does not list playbook sections yet.");
+        return;
+    };
+    if sections.is_empty() {
+        println!("No playbook sections found.");
+        return;
+    }
+    for section in sections {
+        let id = agents::text(section, "id");
+        let heading = agents::text(section, "heading");
+        let scope = agents::text(section, "scope");
+        let mut tags = Vec::new();
+        if section["orphaned"] == true {
+            tags.push("orphaned");
+        } else if section["overridden"] == true {
+            tags.push(if scope == "project" {
+                "overridden (project)"
+            } else {
+                "overridden (all projects)"
+            });
+            if section["defaultChanged"] == true {
+                tags.push("default updated");
+            }
+        } else {
+            tags.push("shipped");
+        }
+        println!("  {id:<24} {heading}  [{}]", tags.join(", "));
+    }
+}
+
+/// `playbook --set-section <id> (<text> | --body-file <path|->)`, `--reset-section <id>`, and
+/// `--clear-sections`, optionally scoped with `--project-id <id>` or `--this-project`.
+fn edit_section_overrides(parsed: &ParsedArgs) -> CliResult<()> {
+    let explicit_project = parsed.flags.contains("projectId") || parsed.flags.truthy("thisProject");
+    let (target_pid, base_flags, _) = target_project(parsed, false)?;
+    let (_, caller_flags, caller) = target_project(parsed, true)?;
+    let flags = if explicit_project && parsed.flags.contains("projectId") {
+        base_flags
+    } else {
+        caller_flags
+    };
+    let scope_name = if explicit_project {
+        "project"
+    } else {
+        "allProjects"
+    };
+    let mut params = json!({ "scope": scope_name });
+    if let Some(ref pid) = target_pid {
+        params["targetProjectId"] = json!(pid);
+    }
+    if let Some(ref caller) = caller {
+        params["projectId"] = json!(agents::text(caller, "projectId"));
+        params["sessionId"] = json!(agents::text(caller, "sessionId"));
+    } else if let Some(ref pid) = target_pid {
+        params["projectId"] = json!(pid);
+    }
+
+    let summary_line = if parsed.flags.truthy("clearSections") {
+        params["clearSectionOverrides"] = json!(true);
+        if explicit_project {
+            "Cleared project playbook section overrides."
+        } else {
+            "Cleared all-projects playbook section overrides."
+        }
+        .to_string()
+    } else if parsed.flags.contains("resetSection") {
+        let section = flag_text(&parsed.flags, "resetSection")
+            .or_else(|| parsed.rest.first().cloned())
+            .unwrap_or_default();
+        if section.trim().is_empty() {
+            return Err(CliError::Other(
+                "Usage: ghostex coordinator playbook --reset-section <id> [--project-id <id> | --this-project].".into(),
+            ));
+        }
+        params["sectionOverride"] = json!({
+            "section": section,
+            "reset": true,
+            "scope": scope_name,
+        });
+        format!("Reset playbook section \"{section}\" to its default.")
+    } else {
+        let section = flag_text(&parsed.flags, "setSection").unwrap_or_default();
+        if section.trim().is_empty() {
+            return Err(CliError::Other(
+                "Usage: ghostex coordinator playbook --set-section <id> (\"<text>\" | --body-file <path|->) [--project-id <id> | --this-project].".into(),
+            ));
+        }
+        let body = if flag_text(&parsed.flags, "bodyFile").is_some() {
+            text_or_file(parsed, "bodyFileText", "nothing was changed")?.unwrap_or_default()
+        } else {
+            parsed.rest.join(" ")
+        };
+        if body.trim().is_empty() {
+            return Err(CliError::Other(format!(
+                "Pass replacement text for \"{section}\": ghostex coordinator playbook --set-section {section} \"<text>\" (or --body-file <path|->). Use --reset-section {section} to restore Ghostex's text."
+            )));
+        }
+        params["sectionOverride"] = json!({
+            "section": section,
+            "text": body,
+            "scope": scope_name,
+        });
+        if explicit_project {
+            format!("Saved project override for playbook section \"{section}\".")
+        } else {
+            format!("Saved all-projects override for playbook section \"{section}\".")
+        }
+    };
+
+    let view = call_gxserver_rpc("/api/setCoordinatorPlaybook", &params, &flags)?;
+    if parsed.flags.truthy("json") {
+        print_json(&view);
+        return Ok(());
+    }
+    println!("{summary_line} Untouched sections keep Ghostex's updates.");
+    println!("Coordinators, existing ones too, read it at their next `ghostex coordinator guide`; the next message each one gets tells it the playbook changed.");
     Ok(())
 }
 

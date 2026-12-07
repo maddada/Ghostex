@@ -272,13 +272,21 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
     if !is_long_reply_without_page(ctx.reply, ctx.role) {
         return None;
     }
+    if ctx.role == StopRole::Thread
+        && super::digest::peek_thread_handled_status(&(
+            ctx.project_id.to_string(),
+            ctx.session_id.to_string(),
+        ))
+    {
+        return None;
+    }
     let lines = prose_line_count(&without_code(ctx.reply));
     Some(match ctx.role {
         StopRole::Coordinator => format!(
             "Your reply is long ({lines} lines) with no Live page. Build a page from your items with `ghostex coordinator item page` (or write one and run `ghostex show <file.html>`), then reply with its ```visual block and a 1-2 line summary."
         ),
         StopRole::Thread => format!(
-            "Your reply is long ({lines} lines) with no Live page. Put long reports, findings, or comparisons in a Live page HTML file (checked with `ghostex visual check <file.html>`) and report its full file path in a short handover reply so your coordinator can publish it."
+            "Your reply is long ({lines} lines) with no Live page. Build a v2 status page with `ghostex visual build` and publish it directly with `ghostex show <file.html>` (auto-checked and routed to the user's Statuses Inbox), then reply in 1-3 short lines."
         ),
     })
 }
@@ -306,12 +314,25 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     if read_converted_identity(&db, project_id, session_id).as_deref() == Some(identity.as_str()) {
         return;
     }
+    // Coordinators v2: auto-route any `💡 Suggestions` bullets in a coordinator's reply into
+    // Statuses as silent `Suggestion: <xyz>` items (deduplicated against existing statuses).
+    if role == StopRole::Coordinator {
+        extract_and_post_suggestions(state, &db, &repository, project_id, session_id, &reply);
+    }
     if !is_long_reply_without_page(&reply, role) {
         return;
     }
-    // If this session already published a page during this turn (even if unpasted), do not wrap
-    // its reply into a second duplicate report page.
-    if published_page_this_turn(state, &db, project_id, session_id, &session) {
+    // If this session already handled Statuses during this turn (worker `item done` auto-status,
+    // `needs-you status`, or a direct-published Live page), do not wrap its reply into a duplicate
+    // fallback report page.
+    let worker_already_handled = role == StopRole::Thread
+        && super::digest::peek_thread_handled_status(&(
+            project_id.to_string(),
+            session_id.to_string(),
+        ));
+    if worker_already_handled
+        || published_page_this_turn(state, &db, project_id, session_id, &session)
+    {
         record_converted_identity(&db, project_id, session_id, &identity);
         return;
     }
@@ -415,7 +436,13 @@ fn auto_page_refusal(title: &str, html: &str) -> Option<String> {
     if let Some(refusal) = crate::visual_pages::generic_title_refusal(title) {
         return Some(refusal);
     }
+    if let Some(refusal) = crate::visual_pages::internal_id_title_refusal(title) {
+        return Some(refusal);
+    }
     if let Some(refusal) = crate::visual_pages::question_placement_refusal(html) {
+        return Some(refusal);
+    }
+    if let Some(refusal) = crate::visual_pages::page_look_refusal(html, false) {
         return Some(refusal);
     }
     match crate::ghostex_cli::visual_page_check::check_for_show(html) {
@@ -644,4 +671,81 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     })
+}
+
+/// Extracts top-level bullets under a `💡 Suggestions` heading from a coordinator's final reply
+/// and posts each as a silent `Suggestion: <xyz>` note under Statuses (deduplicated).
+fn extract_and_post_suggestions(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    reply: &str,
+) {
+    let mut in_suggestions = false;
+    let mut fenced = false;
+    let mut count = 0usize;
+    for raw in reply.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if trimmed.starts_with('💡') {
+            in_suggestions = true;
+            continue;
+        }
+        if in_suggestions {
+            let starts_other_section = trimmed.starts_with('#')
+                || trimmed.starts_with(['✅', '🚀', '📣', '🛫', '🔄', '📦', '🧪', '⚠', '🛑', '❓']);
+            if starts_other_section {
+                in_suggestions = false;
+                continue;
+            }
+            let bullet = trimmed
+                .strip_prefix("- ")
+                .or_else(|| trimmed.strip_prefix("* "))
+                .map(str::trim);
+            let Some(bullet) =
+                bullet.filter(|b| !b.is_empty() && raw.len() - raw.trim_start().len() < 2)
+            else {
+                continue;
+            };
+            let clean = bullet.replace("**", "");
+            let (title_part, detail_part) = match clean.split_once(": ") {
+                Some((head, rest)) if !head.is_empty() && head.chars().count() <= 96 => {
+                    (head.trim(), rest.trim())
+                }
+                _ => (clean.as_str(), ""),
+            };
+            let title = if title_part.to_ascii_lowercase().starts_with("suggestion:") {
+                title_part.to_string()
+            } else {
+                format!("Suggestion: {title_part}")
+            };
+            let _ = crate::session_needs_you::add_auto_status_note(
+                state,
+                db,
+                repository,
+                project_id,
+                session_id,
+                &title,
+                if detail_part.is_empty() {
+                    bullet
+                } else {
+                    detail_part
+                },
+                "",
+                "suggestion",
+            );
+            count += 1;
+            if count >= 5 {
+                break;
+            }
+        }
+    }
 }

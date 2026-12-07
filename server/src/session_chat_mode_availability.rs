@@ -297,11 +297,14 @@ pub(crate) fn remember_refusal(
     let Ok(raw) = serde_json::to_string(&refused) else {
         return;
     };
-    SessionChatCompactingPublisher::new(state).publish_marker(
+    // Each refusal adds a mode to the stored set, so the write replaces it (`publish_marker`
+    // keeps a set key's first value, which dropped every refusal after the first).
+    SessionChatCompactingPublisher::new(state).replace_marker(
         project_id,
         session_id,
         REFUSED_MODES_KEY,
-        Some(&raw),
+        &raw,
+        false,
     );
 }
 

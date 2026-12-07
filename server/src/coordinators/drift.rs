@@ -19,8 +19,8 @@ use ghostex_gx_chat_core::session::appended_notes::{
 /// At most one drift reminder per this many of the coordinator's turns.
 pub const DRIFT_REMINDER_TURNS: u64 = 5;
 
-/// A reply shorter than this may go without its marked sections (an acknowledgement).
-const MIN_UNMARKED_REPLY_CHARS: usize = 200;
+/// A reply shorter than this may go without its marked sections (short Inbox pointers in v2).
+const MIN_UNMARKED_REPLY_CHARS: usize = 450;
 
 /// Messages read from the transcript tail to find the newest reply and compaction.
 const DRIFT_SCAN_LIMIT: usize = 60;
@@ -420,6 +420,7 @@ fn worked_itself(messages: &[SessionChatMessage], session: &Value) -> bool {
 
 /// Whether the newest turn started a thread (`start-thread`) without touching any work item in the
 /// same turn (`item add`, `item now`, `item edit`), risking an untracked ask (Card 1).
+#[cfg(test)]
 fn started_thread_without_item(messages: &[SessionChatMessage]) -> bool {
     let Some(calls) = turn_tool_calls(messages) else {
         return false;
@@ -995,12 +996,9 @@ pub fn coordinator_drift_delivery(
                     notes.push(note);
                 }
             }
-            if due && started_thread_without_item(&messages) {
-                notes.push(
-                    "Reminder: your last turn ran start-thread without attaching it to a work item (`ghostex coordinator item add \"<title>\" --thread <ref>` or `item edit W<n> --thread <ref>`).".to_string(),
-                );
-                record.reminded_at_turn = Some(record.turns);
-            }
+            // Coordinators v2: `start-thread` auto-attaches or auto-creates a `moving` work item
+            // in gxserver unless `--no-item` is passed, so reminding about missing manual
+            // `item add --thread` after `start-thread` is a stale false positive.
             if wrote_side_rules_file(&messages) {
                 notes.push(
                     "Reminder: save rules the user states into your coordinator memory in the same turn (`ghostex coordinator remember --replaces <n> \"<rule>\"`), never in side files.".to_string(),

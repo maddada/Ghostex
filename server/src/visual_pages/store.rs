@@ -178,7 +178,7 @@ fn record_path(gxserver_state_dir: &Path, id: &str) -> PathBuf {
 /// The page's `<id>.json` record: its title, the session that published it, and its answers once
 /// the reader sends them.
 /// Whether a page with this id is stored here, checked before a route that takes a body reads it.
-pub(super) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
+pub(crate) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
     is_page_id(id) && record_path(gxserver_state_dir, id).is_file()
 }
 
@@ -446,6 +446,38 @@ pub(super) fn note_awaits_seen(
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     record["awaitsSeen"] = json!(true);
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
+/// Records additive worker-thread origin metadata on a page published directly into its parent
+/// coordinator's Inbox (Coordinators v2). Older clients ignore both keys.
+pub(super) fn note_thread_origin(
+    gxserver_state_dir: &Path,
+    id: &str,
+    from_thread: serde_json::Value,
+    reply_to_session_ref: Option<&str>,
+) -> Result<(), StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
+    record["fromThread"] = from_thread;
+    if let Some(reply_ref) = reply_to_session_ref.filter(|r| !r.trim().is_empty()) {
+        record["replyToSessionRef"] = json!(reply_ref);
+    }
+    write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
+/// Returns the additive `fromThread` object stored on a direct worker-published Live page, when
+/// present with a non-empty `title` (used by `session_chat_resources` so desktop and phone Statuses
+/// rows show the originating worker thread's name).
+pub(crate) fn page_from_thread(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
+    let record = read_record(gxserver_state_dir, id)?;
+    let from = record.get("fromThread")?.as_object()?;
+    let title = from.get("title")?.as_str()?.trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some(serde_json::Value::Object(from.clone()))
 }
 
 /// Replaces the record whole (written beside it, then renamed), so a reader never sees half.

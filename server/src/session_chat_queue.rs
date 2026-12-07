@@ -187,6 +187,9 @@ pub struct SessionChatQueueSnapshot {
     pub retired_page_ids: Vec<String>,
     /// The pages starred in this chat (`session_chat_open_questions::read_starred_page_ids`).
     pub starred_page_ids: Vec<String>,
+    /// The forms and pages back from a snooze, drawn as reminders
+    /// (`session_chat_open_questions::read_reminded_ids`).
+    pub reminded_question_ids: Vec<String>,
     /// The pages opened that wait only to be seen (`session_chat_open_questions::read_opened_page_ids`).
     pub opened_page_ids: Vec<String>,
     /// The session's resource index (`session_chat_resources::frame_index`), set only where a
@@ -254,6 +257,10 @@ impl SessionChatQueueSnapshot {
         );
         target.insert("retiredPageIds".to_string(), json!(self.retired_page_ids));
         target.insert("starredPageIds".to_string(), json!(self.starred_page_ids));
+        target.insert(
+            "remindedQuestionIds".to_string(),
+            json!(self.reminded_question_ids),
+        );
         target.insert("openedPageIds".to_string(), json!(self.opened_page_ids));
         if !self.resource_index.is_empty() {
             target.insert("resourceIndex".to_string(), json!(*self.resource_index));
@@ -337,6 +344,7 @@ impl SessionChatQueueSnapshot {
         revision.push_str(&serde_json::to_string(&self.removed_question_ids).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.retired_page_ids).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.starred_page_ids).unwrap_or_default());
+        revision.push_str(&serde_json::to_string(&self.reminded_question_ids).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.opened_page_ids).unwrap_or_default());
         revision.push_str(&self.resource_digest.to_string());
         if let Some(queue_version) = self.queue_version {
@@ -1434,6 +1442,9 @@ fn read_snapshot(
                 db, project_id, session_id,
             ),
             starred_page_ids: crate::session_chat_open_questions::read_starred_page_ids(
+                db, project_id, session_id,
+            ),
+            reminded_question_ids: crate::session_chat_open_questions::read_reminded_ids(
                 db, project_id, session_id,
             ),
             opened_page_ids: crate::session_chat_open_questions::read_opened_page_ids(

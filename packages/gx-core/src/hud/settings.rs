@@ -13,7 +13,7 @@
 use serde_json::{Map, Value};
 
 /// The keys normalized here.
-pub const NORMALIZED_KEYS: [&str; 16] = [
+pub const NORMALIZED_KEYS: [&str; 15] = [
     "sidebarTheme",
     "sidebarTooltipDelayMs",
     "sidebarCollapseAnimationDurationMs",
@@ -22,7 +22,6 @@ pub const NORMALIZED_KEYS: [&str; 16] = [
     "showProjectEditorDiffFileCount",
     "renameSessionOnDoubleClick",
     "createSessionOnSidebarDoubleClick",
-    "hideBrowserFaviconUntilHover",
     "hideSessionAgentIconUntilHover",
     "hideComputerIconUntilHover",
     "sidebarSessionCycleSkipsSleeping",
@@ -56,10 +55,13 @@ fn whole(value: f64) -> Value {
 
 /// `clampSidebarThemeSetting(readString(source, 'sidebarTheme', <catalog default>))`.
 pub(crate) fn sidebar_theme_setting(source: &Map<String, Value>) -> &'static str {
-    let raw = source.get("sidebarTheme").and_then(Value::as_str).or_else(|| {
-        ghostex_settings_catalog::default_value("sidebarTheme")
-            .and_then(ghostex_settings_catalog::J::as_str)
-    });
+    let raw = source
+        .get("sidebarTheme")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            ghostex_settings_catalog::default_value("sidebarTheme")
+                .and_then(ghostex_settings_catalog::J::as_str)
+        });
     match raw {
         Some("system") | None => "system",
         Some("plain-light") => "plain-light",
@@ -113,7 +115,6 @@ pub(crate) fn hud_settings(raw: &Value, debugging_mode: bool) -> Value {
         ("showProjectEditorDiffFileCount", false),
         ("renameSessionOnDoubleClick", false),
         ("createSessionOnSidebarDoubleClick", false),
-        ("hideBrowserFaviconUntilHover", false),
         ("hideSessionAgentIconUntilHover", false),
         ("hideComputerIconUntilHover", true),
         ("sidebarSessionCycleSkipsSleeping", false),

@@ -38,15 +38,14 @@ impl Render for NativeSidebarHost {
 
 impl GhostexGpuiApp {
     /// The docked sidebar as the body row draws it: as is in the Framed work area layout, and in
-    /// the Floating sidebar layout as the card (its top gutter is the body row's), or, while the
-    /// rail is shown, as the card's right half, the rail being its left (`render_rail_card`).
+    /// the Floating sidebar layout as the card's right half (its top gutter is the body row's), the
+    /// rail being its left (`render_rail_card`).
     pub(crate) fn render_sidebar_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let sidebar = self.render_docked_native_sidebar(cx);
         if !crate::app::helpers::floating_sidebar_layout() {
             return sidebar;
         }
-        let joined = self.sidebar_rail_shown();
-        floating_card(sidebar, CardPart::new(!joined, true, true))
+        floating_card(sidebar, CardPart::new(false, true, true))
     }
 
     /// The rail in the Floating sidebar layout: the left half of the card the docked sidebar

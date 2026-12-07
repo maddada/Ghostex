@@ -317,6 +317,10 @@ pub struct ClaudeChromeSwitch {
     /// Why the last restart did not happen, in the user's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// While the waiting restart is held by background shells or monitors a restart would end:
+    /// how many (0 when the count isn't known). A gxserver before 2026-12-07 never writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_tasks: Option<u32>,
 }
 
 /// The "restart in this mode when idle" switch beside an [`UnavailableMode`].
@@ -329,6 +333,9 @@ pub struct ModeRestart {
     /// Why the last restart did not happen, in the user's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// As [`ClaudeChromeSwitch::background_tasks`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_tasks: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +363,7 @@ pub struct TurnLifecycle {
 /// | `retiredPageIds` | UNCHANGED (a daemon before 2026-11-16 never writes it) |
 /// | `starredPageIds` | UNCHANGED (a daemon before 2026-11-16 never writes it) |
 /// | `laterQuestionUntil` | UNCHANGED (a daemon before 2026-11-16 never writes it) |
+/// | `remindedQuestionIds` | UNCHANGED (a daemon before 2026-12-07 never writes it) |
 /// | `resourceIndex` | UNCHANGED (a daemon before 2026-10-30 never writes it) |
 /// | `agentRestartedAt` | UNCHANGED (a daemon before 2026-11-24 never writes it) |
 /// | `quotePills` | UNCHANGED (a daemon before 2026-11-28 never writes it, so its chats start without) |
@@ -548,6 +556,11 @@ pub struct ChatSideState {
     /// Snoozed row. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later_question_until: Option<std::collections::BTreeMap<String, i64>>,
+    /// The forms and pages back in the Inbox because a snooze on them ended (ids,
+    /// server/src/session_chat_open_questions.rs `REMINDED_KEY`): their rows are reminders, drawn
+    /// with a clock. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminded_question_ids: Option<Vec<String>>,
     /// The session's resource index (`ResourceEntry` records, gx-chat-core
     /// `questions/resource_index.rs`; server/src/session_chat_resources.rs): every question form,
     /// page and chart the whole conversation held, so the Resources list and count cover more than

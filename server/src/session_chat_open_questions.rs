@@ -66,6 +66,19 @@ const LATER_KEY: &str = "sessionChatQuestionsForLater";
 /// Snooze is For later with an end: the form or page leaves the counts until then and comes back by
 /// itself, also after a restart (the lists below leave out an end that has passed).
 const LATER_UNTIL_KEY: &str = "sessionChatQuestionsForLaterUntil";
+/// The forms and pages back from a snooze that ended and still waiting (ids): the chat's frames
+/// carry them (`remindedQuestionIds`) and every Inbox draws their rows with a clock, as a
+/// reminder (CDXC:Coordinators 2026-12-07 at `session_needs_you::REMINDER_KIND`).
+const REMINDED_KEY: &str = "sessionChatQuestionsReminded";
+
+/// [`REMINDED_KEY`] read straight from the database, for the chat's frames.
+pub(crate) fn read_reminded_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<String> {
+    read_id_list(db, project_id, session_id, REMINDED_KEY)
+}
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -992,10 +1005,25 @@ fn unpasted_published_pages(
         if pasted.contains(id.as_str()) {
             continue;
         }
-        if !summary.answered && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
+        let direct_from_thread = summary.immediate_surface || summary.from_thread.is_some();
+        if !summary.answered
+            && !direct_from_thread
+            && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
         {
             continue;
         }
+        let thread_ref = summary.from_thread.as_ref().and_then(|from| {
+            let title = from.get("title")?.as_str()?.trim();
+            let pid = from.get("projectId")?.as_str()?.trim();
+            let sid = from.get("sessionId")?.as_str()?.trim();
+            (!title.is_empty() && !pid.is_empty() && !sid.is_empty()).then(|| {
+                ghostex_gx_chat_core::questions::resource_index::ThreadRef {
+                    title: title.to_string(),
+                    project_id: pid.to_string(),
+                    session_id: sid.to_string(),
+                }
+            })
+        });
         let url = format!("{base_url}/visual/{id}");
         if !summary.answered {
             let waiting = crate::visual_pages::page_question_counts(&state.paths.root_dir, &id)
@@ -1028,6 +1056,7 @@ fn unpasted_published_pages(
             url: Some(url),
             linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
             awaits_seen: summary.awaits_seen,
+            thread: thread_ref,
             ..ResourceEntry::default()
         });
     }
@@ -1473,17 +1502,50 @@ fn read_open(
 ) -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
     let project_id = session.get("projectId").and_then(Value::as_str)?;
     let session_id = session.get("sessionId").and_then(Value::as_str)?;
-    let agent =
-        resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())?;
-    let path = resolve_session_chat_transcript_path(
+    let published_only = |notify: bool| -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
+        let (unpasted_open, unpasted_entries) =
+            unpasted_published_pages(state, db, session, &[], notify);
+        if unpasted_open.is_empty() && unpasted_entries.is_empty() {
+            return None;
+        }
+        let mut stored = None;
+        crate::session_chat_resources::store(
+            state,
+            db,
+            project_id,
+            session_id,
+            &mut stored,
+            unpasted_entries,
+        );
+        let newly = if notify {
+            unpasted_open
+                .iter()
+                .filter(|asker| !asker.seen_only && asker.latest_turn)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some((unpasted_open, newly))
+    };
+    let Some(agent) =
+        resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())
+    else {
+        return published_only(notify_turn);
+    };
+    let Some(path) = resolve_session_chat_transcript_path(
         agent,
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
-    )?;
+    ) else {
+        return published_only(notify_turn);
+    };
     if agent == SessionChatTranscriptAgent::OpenCode {
         crate::session_chat_opencode::refresh_for_path(&path);
     }
-    let version = read_transcript_file_version(&path).ok()?;
+    let Ok(version) = read_transcript_file_version(&path) else {
+        return published_only(notify_turn);
+    };
     let key = crate::server::session_observer_key(project_id, session_id);
     let entry = ledgers().lock().ok()?.entry(key).or_default().clone();
     let mut ledger = entry.lock().ok()?;
@@ -2199,7 +2261,40 @@ pub(crate) fn refresh(
         // Prune expired snooze timestamps and clear their expired ids from LATER_KEY, even when
         // gxserver restarted after set_later spawned its in-memory timer, so connected clients get
         // a prompt-state frame as soon as the snooze ends.
-        let expired_until = !expired(until_value).is_empty();
+        let ended = expired(until_value);
+        // A form or page whose snooze just ended is back as a reminder (`REMINDED_KEY`); one no
+        // longer waiting, or put off again, stops being one.
+        let reminded = session
+            .pointer(&format!("/runtimeSettings/{REMINDED_KEY}"))
+            .and_then(Value::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let mut next_reminded: Vec<String> = reminded
+            .iter()
+            .filter(|id| open.iter().any(|asker| asker.id == **id))
+            .cloned()
+            .collect();
+        for asker in &open {
+            if ended.contains(&asker.id) && !next_reminded.contains(&asker.id) {
+                next_reminded.push(asker.id.clone());
+            }
+        }
+        if next_reminded != reminded {
+            let _ = write_id_list(
+                state,
+                &db,
+                project_id,
+                session_id,
+                REMINDED_KEY,
+                &next_reminded,
+            );
+        }
+        let expired_until = !ended.is_empty();
         if expired_until {
             let mut next_until = until_value
                 .and_then(Value::as_object)
@@ -2496,6 +2591,9 @@ pub(crate) fn notify_waiting(
     body: &str,
     raise_attention: bool,
 ) {
+    if crate::coordinators::is_v1_silenced(db, &(project_id.to_string(), session_id.to_string())) {
+        return;
+    }
     let body = crate::notification_feed::store::bounded_notification_body(body);
     if raise_attention {
         // The turn ended without attention, so nothing sounded yet: raise it once, the way any

@@ -208,11 +208,11 @@ impl SettingsTabId {
         SettingsTabId::TextFonts,
         SettingsTabId::SizeZoom,
         SettingsTabId::WindowLayout,
-        SettingsTabId::Chat,
-        SettingsTabId::Boosts,
         // CDXC:Settings 2026-12-07 DECISION (#1353, in the settings catalog's general/sidebar.rs `sidebar_look`): the Sidebar page sits right before Sidebar & Sessions.
         SettingsTabId::SidebarLook,
         SettingsTabId::Sidebar,
+        SettingsTabId::Chat,
+        SettingsTabId::Boosts,
         SettingsTabId::Terminal,
         SettingsTabId::FilesLinks,
         // CDXC:Settings 2026-11-26 DECISION:
@@ -288,10 +288,12 @@ impl SettingsTabId {
             SettingsTabId::Theme
             | SettingsTabId::TextFonts
             | SettingsTabId::SizeZoom
-            | SettingsTabId::WindowLayout => RailTier::Interface,
-            SettingsTabId::Chat
+            | SettingsTabId::WindowLayout
+            // CDXC:Settings 2026-12-07 DECISION:
+            // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are the Interface group's last two pages, after Window & Layout; Working keeps Chat, Boosts, Terminal, Files & Links, Browser, Browser Profiles and Projects.
             | SettingsTabId::SidebarLook
-            | SettingsTabId::Sidebar
+            | SettingsTabId::Sidebar => RailTier::Interface,
+            SettingsTabId::Chat
             | SettingsTabId::Terminal
             | SettingsTabId::FilesLinks
             | SettingsTabId::Browser
@@ -803,7 +805,14 @@ mod tests {
                 (
                     "Interface",
                     "Interface",
-                    vec!["Themes", "Text & Fonts", "Size & Zoom", "Window & Layout"]
+                    vec![
+                        "Themes",
+                        "Text & Fonts",
+                        "Size & Zoom",
+                        "Window & Layout",
+                        "Sidebar",
+                        "Sidebar & Sessions"
+                    ]
                 ),
                 (
                     "Working",
@@ -811,8 +820,6 @@ mod tests {
                     vec![
                         "Chat",
                         "Boosts",
-                        "Sidebar",
-                        "Sidebar & Sessions",
                         "Terminal",
                         "Files & Links",
                         "Browser",

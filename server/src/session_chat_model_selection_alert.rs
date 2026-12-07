@@ -95,11 +95,12 @@ pub(crate) async fn note_model_selection_failure(
         &pending.effort,
         &error.message,
     );
-    SessionChatCompactingPublisher::new(state).publish_marker(
+    SessionChatCompactingPublisher::new(state).replace_marker(
         project_id,
         session_id,
         MODEL_SELECTION_FAILURE_KEY,
-        Some(&reason),
+        &reason,
+        false,
     );
     let zmx_name = session
         .get("zmxName")

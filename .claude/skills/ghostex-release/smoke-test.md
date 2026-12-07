@@ -302,7 +302,9 @@ What 12.3.0's run added:
      window_id first. Pressing an answer there closes the panel as a mouse
      press does. On a session's menu, `Move to New Group` and `Move to Group`
      (a submenu of group names) sit under `Advanced`, which opens as a
-     second menu window. A group's `Close` asks only when the group holds
+     second menu window; since 12.12.0 they show only while Allow
+     subproject session groups is on (`ghostex settings set
+     allowSubprojectSessionGroups true` in the test copy first). A group's `Close` asks only when the group holds
      two or more sessions; with one it closes the group and its session at
      once (`sidebar_menu/project.rs`). The Close Group dialog is its own
      window (about 460 by 167): read it by window_id, not with a `Cancel`

@@ -1,12 +1,12 @@
-//! Whether Spaces is on: one switch, `sidebarSpacesEnabled`, in Settings > Sidebar & Sessions >
-//! Spaces. Off hides everything about Spaces (the sidebar's Space row, Space menus and drop targets,
-//! the Space rows of Settings, the Go to Space hotkeys, Quick Access rows, the Space verbs of
-//! `ghostex`) and views behave as if there were one Space; saved Spaces are kept. The desktop, the
-//! GPUI web build, gx-core and gxserver all ask here.
+//! Whether Spaces is on: one switch, `sidebarSpacesEnabled`, in Settings > Sidebar. Off hides
+//! everything about Spaces (the sidebar's Space row, Space menus and drop targets, the Space rows of
+//! Settings, the Go to Space hotkeys, Quick Access rows, the Space verbs of `ghostex`) and views
+//! behave as if there were one Space; saved Spaces are kept. The desktop, the GPUI web build,
+//! gx-core and gxserver all ask here.
 //!
-//! CDXC:Spaces 2026-11-10 DECISION:
-//! User: "move spaces to be one of the options and not an extension. put it in the right place in sidebar in settings". Spaces leaves Settings > Extensions (supersedes the Spaces part of CDXC:Extensions 2026-10-01) and its switch becomes the first row of its own Spaces section on Sidebar & Sessions, above the two Space rows it shows. The switch keeps its key `sidebarSpacesEnabled` and its default (off), so everyone keeps what they had and older apps on the other side of sync or the phone read the same key. Nothing read `spaces` in `builtInFeatures` (the phone and the web build read `sidebarSpacesEnabled` from each machine's presentation), so dropping it from that list changes nothing for them.
-//! SEE-ALSO: packages/settings-catalog/src/general/sidebar.rs (`spaces`), apps/desktop/src/app/window/settings_modal/tabs/general/sidebar.rs (`spaces_section`), server/src/sidebar_spaces.rs (`read_sidebar_spaces_enabled`).
+//! CDXC:Spaces 2026-12-07 DECISION:
+//! User: "computers also must be moved to the preview place. same for spaces being shown and how we merge spaces etc must be all in sidebar page with preview". The Spaces switch, the Active projects star and the Space tint are rows of Settings > Sidebar, drawn in its preview (the Spaces bar, its star, the tint); what switching Spaces does (When switching to a Space, Switch Space when opening a session from another Space) stays in a Spaces section on Sidebar & Sessions, shown while Spaces is on. Supersedes the placement in the 2026-11-10 decision (its own Spaces section on Sidebar & Sessions); still kept from it: Spaces is an option, not an extension, and the switch keeps its key `sidebarSpacesEnabled` and its default, so older apps on the other side of sync or the phone read the same key.
+//! SEE-ALSO: packages/settings-catalog/src/general/sidebar.rs (`sidebar_look`, `spaces`), apps/desktop/src/app/window/settings_modal/tabs/general/sidebar_look/page.rs (`layout_rows`), apps/desktop/src/app/window/settings_modal/tabs/general/sidebar.rs (`spaces_section`), server/src/sidebar_spaces.rs (`read_sidebar_spaces_enabled`).
 
 use crate::json::J;
 use serde_json::{Map, Value};
@@ -77,7 +77,7 @@ pub fn enabled_in_value(settings: Option<&Value>) -> bool {
 /// What a surface says when something needs Spaces while it is off.
 pub fn turned_off_message() -> String {
     format!(
-        "Spaces is turned off. Turn it on in Settings > Sidebar & Sessions > Spaces.{}",
+        "Spaces is turned off. Turn it on in Settings > Sidebar.{}",
         crate::built_in_extensions::terminal_hint(SWITCH_KEY, true)
     )
 }

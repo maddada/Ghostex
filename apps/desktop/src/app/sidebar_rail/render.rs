@@ -143,27 +143,18 @@ struct RailButtonLook {
 }
 
 impl GhostexGpuiApp {
-    /// Whether this window draws the rail.
-    pub(crate) fn sidebar_rail_shown(&self) -> bool {
-        sidebar_rail_on()
-    }
-
-    /// The rail's width in this window: 0 without it.
+    /// The rail's width in this window.
     pub(crate) fn sidebar_rail_width(&self) -> f32 {
-        if self.sidebar_rail_shown() {
-            RAIL_WIDTH
-        } else {
-            0.0
-        }
+        RAIL_WIDTH
     }
 
-    /// macOS, the rail on and the sidebar hidden, outside full screen: the step the work area card's
-    /// top-left corner takes around the traffic lights in the rail's top slot, the rail's glass
-    /// reaching into it as a tab (CDXC:Titlebar 2026-12-07 DECISION in
-    /// app/element/work_area_frame.rs). It runs from the rail's edge to just short of the header's
-    /// first button (`sidebar_toggle_leading_x`) and down the header's height, so the lights sit in
-    /// its middle. None in the Floating sidebar layout, where the work area is flat and the rail takes
-    /// its colour, so nothing sets the lights apart.
+    /// macOS and the sidebar hidden, outside full screen: the step the work area card's top-left
+    /// corner takes around the traffic lights in the rail's top slot, the rail's glass reaching into
+    /// it as a tab (CDXC:Titlebar 2026-12-07 DECISION in app/element/work_area_frame.rs). It runs
+    /// from the rail's edge to just short of the header's first button (`sidebar_toggle_leading_x`)
+    /// and down the header's height, so the lights sit in its middle. None in the Floating sidebar
+    /// layout, where the work area is flat and the rail takes its colour, so nothing sets the lights
+    /// apart.
     #[cfg(not(ghostex_web))]
     pub(crate) fn work_area_card_notch(&self) -> Option<crate::app::element::WorkAreaCardNotch> {
         if !self.sidebar_collapsed
@@ -188,10 +179,8 @@ impl GhostexGpuiApp {
         use crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
         if sidebar_in_row {
             WORK_AREA_FRAME_MARGIN - SIDEBAR_DIVIDER_WIDTH
-        } else if self.sidebar_rail_shown() {
-            0.0
         } else {
-            WORK_AREA_FRAME_MARGIN
+            0.0
         }
     }
 
@@ -1067,7 +1056,7 @@ impl GhostexGpuiApp {
     /// The account usage tiles' switch: one click shows or hides them at the sidebar's foot.
     ///
     /// CDXC:Sidebar 2026-11-20 DECISION:
-    /// User (rail page): "account usage pinning at the bottom of the sidebar can be a toggle there in that bar at the bottom of it instead of the hidden button we have now". With the rail on, the chart at the rail's foot shows and hides the tiles in one click; the sidebar's hidden handle and its hover peek are not drawn (native_sidebar/usage.rs). Classic keeps the handle.
+    /// User (rail page): "account usage pinning at the bottom of the sidebar can be a toggle there in that bar at the bottom of it instead of the hidden button we have now". With the rail on, the chart at the rail's foot shows and hides the tiles in one click; the sidebar's hidden handle and its hover peek are not drawn (native_sidebar/usage.rs).
     ///
     /// CDXC:Sidebar 2026-11-21 DECISION:
     /// User: "make this button for the usages not have a background when it is enabled or disabled. No need for that. Just make it a toggle. Should stay the same look, basically, if it is enabled, if it is pinned or not pinned." The chart looks the same whether the tiles show or not: no fill and the rail's usual icon ink, with the rail's hover fill under the pointer. This supersedes "filled while they show" above; the tooltip still says Show or Hide, and the button still reports its state to screen readers.

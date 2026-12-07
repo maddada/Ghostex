@@ -360,10 +360,10 @@ pub fn native_option_menus(
                         .unavailable_modes
                         .iter()
                         .find(|unavailable| item.id == format!("mode:{}", unavailable.value))
-                        .and_then(crate::menus::mode_restart::restart_row)
+                        .map(crate::menus::mode_restart::restart_rows)
                 });
                 items.push(item);
-                items.extend(restart.flatten());
+                items.extend(restart.flatten().into_iter().flatten());
             }
             // Last, under the approval levels: Claude Code's Chrome switch (menus/chrome_switch.rs).
             items.extend(crate::menus::chrome_switch::rows(&params.claude_chrome));

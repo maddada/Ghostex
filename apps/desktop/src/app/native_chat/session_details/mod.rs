@@ -387,6 +387,13 @@ impl NativeChatView {
         }
     }
 
+    /// The × on the panel's Overview header: the panel goes, docked or floating, and stays off
+    /// until the header's button opens it again (the app's `closeSessionDetails`).
+    pub(super) fn close_session_details_from_x(&mut self, cx: &mut Context<Self>) {
+        self.set_session_details_wanted(false, None, cx);
+        self.host("closeSessionDetails", json!({}), cx);
+    }
+
     /// The floating card went away. Closed by a click on the chat (or Escape), the panel is off
     /// until the button is pressed again (the app waits to see the chat is still shown,
     /// `SessionDetailsChoices::settle`); closed by this view, or because the chat left the

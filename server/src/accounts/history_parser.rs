@@ -24,11 +24,16 @@ pub(super) enum Source {
     ZCode,
     Hermes,
     Empryo,
+    Amp,
+    Cursor,
+    Copilot,
+    Goose,
+    Mux,
 }
 
 impl Source {
     /// Every agent the Usage window reads, in its order (usage_summary.rs).
-    pub const ALL: [Source; 15] = [
+    pub const ALL: [Source; 20] = [
         Source::Claude,
         Source::Codex,
         Source::Antigravity,
@@ -44,6 +49,11 @@ impl Source {
         Source::ZCode,
         Source::Hermes,
         Source::Empryo,
+        Source::Amp,
+        Source::Cursor,
+        Source::Copilot,
+        Source::Goose,
+        Source::Mux,
     ];
 
     /// The provider id clients see; for the newer agents, the agent id Ghostex launches them by.
@@ -64,6 +74,11 @@ impl Source {
             Self::ZCode => "zcode",
             Self::Hermes => "hermes-agent",
             Self::Empryo => "empryo",
+            Self::Amp => "amp",
+            Self::Cursor => "cursor",
+            Self::Copilot => "copilot",
+            Self::Goose => "goose",
+            Self::Mux => "mux",
         }
     }
 
@@ -85,6 +100,11 @@ impl Source {
             Self::ZCode => "ZCode",
             Self::Hermes => "Hermes",
             Self::Empryo => "Empryo",
+            Self::Amp => "Amp",
+            Self::Cursor => "Cursor",
+            Self::Copilot => "Copilot",
+            Self::Goose => "Goose",
+            Self::Mux => "Mux",
         }
     }
 
@@ -109,13 +129,21 @@ impl Source {
                 | Self::Dsh
                 | Self::ZCode
                 | Self::Hermes
+                | Self::Amp
+                | Self::Cursor
+                | Self::Copilot
+                | Self::Goose
+                | Self::Mux
         )
     }
 
     /// Whether its records sit in one store for every conversation, so a scoped answer keeps
     /// only the records of conversations it counts (usage_summary.rs).
     pub fn shared_store(self) -> bool {
-        matches!(self, Self::OpenCode | Self::ZCode | Self::Hermes)
+        matches!(
+            self,
+            Self::OpenCode | Self::ZCode | Self::Hermes | Self::Cursor | Self::Goose
+        )
     }
 
     /// Whether what was read stays when the files no longer hold it: ZCode and Hermes delete old
@@ -151,6 +179,11 @@ impl Source {
             Self::ZCode => ("#c8ccd4", "#5b6170"),
             Self::Hermes => ("#e879f9", "#a21caf"),
             Self::Empryo => ("#d4a373", "#8a5a2b"),
+            Self::Amp => ("#f26d5b", "#c0392b"),
+            Self::Cursor => ("#4a90e2", "#2563eb"),
+            Self::Copilot => ("#8957e5", "#6e40c9"),
+            Self::Goose => ("#38bdf8", "#0284c7"),
+            Self::Mux => ("#f59e0b", "#b45309"),
         }
     }
 
@@ -172,6 +205,11 @@ impl Source {
             Self::ZCode => "zcode",
             Self::Hermes => "hermes-agent",
             Self::Empryo => "empryo",
+            Self::Amp => "amp-cli",
+            Self::Cursor => "cursor-cli",
+            Self::Copilot => "copilot",
+            Self::Goose => "goose",
+            Self::Mux => "mux",
         }
     }
 }
@@ -283,7 +321,12 @@ impl Parser {
             | Source::CommandCode
             | Source::Dsh
             | Source::ZCode
-            | Source::Hermes => false,
+            | Source::Hermes
+            | Source::Amp
+            | Source::Cursor
+            | Source::Copilot
+            | Source::Goose
+            | Source::Mux => false,
             Source::Codex => [
                 b"session_meta".as_slice(),
                 b"turn_context",
