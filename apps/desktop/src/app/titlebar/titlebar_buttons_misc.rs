@@ -55,9 +55,30 @@ impl GhostexGpuiApp {
         let busy = self.updates_running();
         let failed_count = self.updates_failed_count();
         let failed = failed_count > 0;
+        let ghostex = self.titlebar_ghostex_update_waiting();
+        // The pill shows only at rest: downloading, running and failed keep their own faces.
+        let ghostex_pill = ghostex.is_some() && !downloading && !busy && !failed;
+        let others = ghostex.as_ref().map_or(badge, |ghostex| {
+            badge.saturating_sub(ghostex.in_badge as usize)
+        });
+        let accent = titlebar_ghostex_update_accent();
         let button_bounds = self.titlebar_update_button_bounds.clone();
         let app = cx.entity().downgrade();
-        let update_tooltip: gpui::SharedString = if downloading {
+        let update_tooltip: gpui::SharedString = if ghostex_pill {
+            let ready = match ghostex
+                .as_ref()
+                .and_then(|ghostex| ghostex.latest.as_deref())
+            {
+                Some(version) => format!("Ghostex {version} is ready."),
+                None => "A new Ghostex is ready.".to_string(),
+            };
+            let more = match others {
+                0 => String::new(),
+                1 => " 1 other update too.".to_string(),
+                n => format!(" {n} other updates too."),
+            };
+            format!("{ready} All your sessions will continue running.{more}").into()
+        } else if downloading {
             match progress {
                 Some(progress) => format!(
                     "Downloading... {}%",
@@ -93,17 +114,21 @@ impl GhostexGpuiApp {
             .when(failed && !downloading, |this| {
                 this.bg(super::updates_menu_rows::update_button_failed_background())
             })
+            .when(ghostex_pill, |this| this.bg(accent.opacity(0.16)))
             .text_color(if downloading {
                 titlebar_update_downloading_color()
             } else {
                 titlebar_update_available_color()
             })
             .cursor_default()
-            .when(!downloading, |this| {
+            .when(!downloading && !ghostex_pill, |this| {
                 this.hover(|this| {
                     this.bg(titlebar_button_hover_color())
                         .text_color(titlebar_update_available_color())
                 })
+            })
+            .when(ghostex_pill, |this| {
+                this.hover(move |this| this.bg(accent.opacity(0.26)))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -151,6 +176,8 @@ impl GhostexGpuiApp {
                     } else {
                         this.child(ring)
                     }
+                } else if ghostex_pill {
+                    this.child(ghostex_update_pill_face(accent, others))
                 } else {
                     this.child(super::updates_menu_rows::update_button_face(
                         busy, failed, badge,
@@ -158,6 +185,26 @@ impl GhostexGpuiApp {
                 }
             })
             .into_any_element()
+    }
+
+    /// A Ghostex release waiting on this computer: the platform updater found one
+    /// (`update_available`), or gxserver's `app` item is available in the badge's list.
+    fn titlebar_ghostex_update_waiting(&self) -> Option<GhostexUpdateWaiting> {
+        let item = self
+            .updates_badge_items()
+            .into_iter()
+            .find(|item| item["kind"] == "app" && item["state"] == "available");
+        if item.is_none() && !self.update_available {
+            return None;
+        }
+        Some(GhostexUpdateWaiting {
+            in_badge: item.is_some(),
+            latest: item
+                .as_ref()
+                .and_then(|item| item["latest"].as_str())
+                .filter(|version| !version.is_empty())
+                .map(str::to_string),
+        })
     }
 
     /// Bring-the-open-standalone-editor-forward affordance. Occupies the
@@ -254,4 +301,49 @@ impl GhostexGpuiApp {
             .child(signature.label)
             .into_any_element()
     }
+}
+
+/// What the header's Update button knows about a waiting Ghostex release.
+struct GhostexUpdateWaiting {
+    /// Whether gxserver's `app` item is one of the badge's counted items.
+    in_badge: bool,
+    /// The release's version, when gxserver named it.
+    latest: Option<String>,
+}
+
+/// The Update button's face while a Ghostex release waits: an accent pill reading "Update Ghostex",
+/// with the count of routine agent and tool updates beside it.
+///
+/// CDXC:Updates 2026-12-07 DECISION:
+/// User approved Q4 "Separate Ghostex update badge in 12.x": the same quiet ↑ count lit up for a Ghostex release and for routine agent and tool updates, so a Ghostex release was easy to miss (167 installs stayed on 10.x/11.x). While a Ghostex release waits, the button is an accent pill that says "Update Ghostex"; agent and tool updates alone keep the quiet count (2026-11-05 above). A click still opens the same Updates list.
+fn ghostex_update_pill_face(accent: gpui::Hsla, others: usize) -> impl IntoElement {
+    gpui_component::h_flex()
+        .items_center()
+        .gap(px(4.0))
+        .child(
+            gpui::svg()
+                .size(px(TITLEBAR_UPDATE_ICON_SIZE))
+                .mt(px(0.5))
+                .path(TITLEBAR_ICON_DOWNLOAD)
+                .text_color(accent),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .line_height(px(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
+                .text_color(accent)
+                .child("Update Ghostex"),
+        )
+        .when(others > 0, |this| {
+            this.child(
+                div()
+                    .text_size(px(11.0))
+                    .line_height(px(14.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(titlebar_update_available_color().opacity(0.72))
+                    .child(format!("+{others}")),
+            )
+        })
 }

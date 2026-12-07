@@ -354,6 +354,11 @@ fn snapshot_of_personal_settings_carries_none_of_them() {
             (CUSTOM_ID.to_string(), "0.1.0".to_string()),
         ],
         custom_extensions_installed: 1,
+        app_update_auto_install: false,
+        app_update: Some(crate::app_update::KnownAppUpdate {
+            available: true,
+            major_behind: true,
+        }),
     };
     let properties = snapshot::snapshot_properties(Some(&settings), &facts);
     let encoded =

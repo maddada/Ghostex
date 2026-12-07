@@ -73,6 +73,11 @@ pub(super) fn read_record(paths: &GxserverPaths) -> AppUpdateRecord {
         .unwrap_or_default()
 }
 
+/// Whether "Keep this machine up to date" is on (off until the user turns it on).
+pub(crate) fn auto_update_on(paths: &GxserverPaths) -> bool {
+    read_record(paths).auto_update
+}
+
 pub(super) fn write_record(paths: &GxserverPaths, record: &AppUpdateRecord) {
     let path = record_path(paths);
     if let Some(parent) = path.parent() {

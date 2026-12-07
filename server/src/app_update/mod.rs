@@ -15,3 +15,5 @@ pub(crate) use http::{
     set_app_auto_update,
 };
 pub(crate) use linux_install::{go_back_command, shown_update_command};
+pub(crate) use record::auto_update_on;
+pub(crate) use status::{last_known_app_update, KnownAppUpdate};

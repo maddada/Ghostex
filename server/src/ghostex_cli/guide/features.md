@@ -10990,7 +10990,10 @@ is on, the Chromium runtime, and anything whose update failed. Click it for a
 short list with **Update all** and **Open Updates…**; other updates (tools,
 extensions, remote machines) are counted only on the page. The count includes
 every connected computer's updates; an item from another computer names it
-("Claude Code · Linux box"). Click an item in the
+("Claude Code · Linux box"). When a new Ghostex release is waiting on this
+computer, the button becomes a highlighted **Update Ghostex** pill in your
+theme's accent colour, with the count of other updates beside it ("+2"), so a
+Ghostex release stands out from routine agent updates. Click an item in the
 list to update it (or Retry a failed one); the list stays open and the item
 shows a spinner while it updates, and the ↑ button shows a spinner while any
 update runs. When an update fails the button turns red and stays red until you
@@ -11581,7 +11584,9 @@ for the full table):
   computers, your own Boosts, extensions), which catalog agents you use, and
   notable allowlisted settings such as Appearance, the colour presets,
   Transparency and its strengths, the sidebar kind and its main options, Boosts
-  on or off, and Lean Codex workers. Numbers such as tints, zoom, and sidebar
+  on or off, Lean Codex workers, and whether a newer Ghostex is waiting (and
+  whether it is a new major version) and Keep this machine up to date is on.
+  Numbers such as tints, zoom, and sidebar
   width are sent as ranges, and a background picture or video only as "set or
   not".
 - Accounts: bucketed counts of Claude, Codex, Cursor, and Copilot
