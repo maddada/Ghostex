@@ -231,11 +231,36 @@ const SESSIONS_LIST: Area = Area {
     ],
     always: &["Session names", "Computer"],
     controls: &[
-        Control { key: "showProjectIcons", label: "Project icons", hint: "Project artwork beside each project's name.", shown_when: true },
-        Control { key: "hideSessionAgentIconUntilHover", label: "Agent icons", hint: "Off, they show when you point at a row.", shown_when: false },
-        Control { key: "hideProjectHeaderDiffStats", label: "Project +/− counts", hint: "Lines added and removed beside each project.", shown_when: false },
-        Control { key: "hideLastActiveTimeOnSessionCards", label: "Last active time", hint: "How long ago each session was active.", shown_when: false },
-        Control { key: "showProjectEditorDiffFileCount", label: "Changed-file count", hint: "Off in all three levels.", shown_when: true },
+        Control {
+            key: "showProjectIcons",
+            label: "Project icons",
+            hint: "Project artwork beside each project's name.",
+            shown_when: true,
+        },
+        Control {
+            key: "hideSessionAgentIconUntilHover",
+            label: "Agent icons",
+            hint: "Off, they show when you point at a row.",
+            shown_when: false,
+        },
+        Control {
+            key: "hideProjectHeaderDiffStats",
+            label: "Project +/− counts",
+            hint: "Lines added and removed beside each project.",
+            shown_when: false,
+        },
+        Control {
+            key: "hideLastActiveTimeOnSessionCards",
+            label: "Last active time",
+            hint: "How long ago each session was active.",
+            shown_when: false,
+        },
+        Control {
+            key: "showProjectEditorDiffFileCount",
+            label: "Changed-file count",
+            hint: "Off in all three levels.",
+            shown_when: true,
+        },
     ],
     presets: [
         &[

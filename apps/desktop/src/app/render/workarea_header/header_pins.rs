@@ -28,7 +28,7 @@ use gpui_component::Side;
 use gpui_component::menu::PopupMenu;
 use serde_json::{Map, Value};
 
-use crate::app::claude_web::{HeaderControl, WebPlace};
+use crate::app::claude_web::HeaderControl;
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
 use crate::app::helpers::*;
@@ -614,6 +614,7 @@ pub(crate) fn header_slot_right_click(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::claude_web::WebPlace;
 
     #[test]
     fn controls_take_their_defaults_until_the_user_pins_them() {

@@ -781,28 +781,6 @@
       "agentWritable": false
     },
     {
-      "key": "sidebarLayout",
-      "title": "Sidebar layout",
-      "subtitle": "Rail adds a narrow column of icons at the window's left edge for Search, Ghostex AI, Agents Hub, All Automations, Hermes, Claude and Grok Bot, with everything else under its ⋯ menu, where you pin, unpin and drag icons into your own order, Toggle sidebar at its top and the account usage switch at its foot. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.",
-      "tab": "sidebarLook",
-      "tabTitle": "Sidebar",
-      "section": "sidebarLook",
-      "sectionTitle": "Sidebar look",
-      "type": "enum",
-      "default": "rail",
-      "options": [
-        {
-          "label": "Rail",
-          "value": "rail"
-        },
-        {
-          "label": "Classic",
-          "value": "classic"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
       "key": "sidebarShowNewSessionButton",
       "title": "New session button",
       "subtitle": "Show the wide New session button at the top of the sidebar. It starts a chat in the project you have open. Turn off to start sessions from each project's header instead; Cmd+N (Ctrl+N on Windows and Linux) still starts one.",
@@ -842,18 +820,6 @@
       "key": "hideSessionAgentIconUntilHover",
       "title": "Card details: agent icon",
       "subtitle": "Hide session agent icons until a session row is hovered.",
-      "tab": "sidebarLook",
-      "tabTitle": "Sidebar",
-      "section": "sidebarLook",
-      "sectionTitle": "Sidebar look",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "hideBrowserFaviconUntilHover",
-      "title": "Card details: browser favicon",
-      "subtitle": "Hide browser page favicons until a session row is hovered.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -13760,7 +13726,7 @@
     {
       "key": "helpTitlebarButtonHidden",
       "title": "Hide Help button",
-      "subtitle": "Stop offering the Ask Ghostex AI page, so it is missing from the sidebar's menu (Classic sidebar) and the view picker.",
+      "subtitle": "Stop offering the Ask Ghostex AI page, so it is missing from the view picker.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -14051,7 +14017,7 @@
     {
       "key": "help",
       "title": "Ghostex Help",
-      "subtitle": "Ask Ghostex Help in Commands and, with the Classic sidebar, the Ask Ghostex AI row in the sidebar's menu, with sample questions that start a Ghostex Help chat: an agent explains the app or changes settings for you.",
+      "subtitle": "Ask Ghostex Help in Commands, with sample questions that start a Ghostex Help chat: an agent explains the app or changes settings for you.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

@@ -79,10 +79,7 @@ impl HeaderSlot {
 
     /// The chat's and project's own controls start in the header; the rest start in ⋯.
     pub(crate) fn pinned_by_default(self) -> bool {
-        !matches!(
-            self,
-            Self::Share | Self::Popout | Self::Voice
-        )
+        !matches!(self, Self::Share | Self::Popout | Self::Voice)
     }
 
     pub(crate) fn label(self) -> &'static str {

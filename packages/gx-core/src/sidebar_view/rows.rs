@@ -11,11 +11,11 @@ use ghostex_gx_protocol::{LifecycleState, PresentationSession, SessionKind};
 use crate::keys::{MachineId, SessionKey};
 use crate::presentation_store::PresentationStore;
 
-use super::agents::{resolve_agent_icon, BROWSER_AGENT_ICON};
+use super::agents::resolve_agent_icon;
 use super::inputs::{CloseAfterDoneInput, DelayedSendInput};
 use super::session_text::{session_heading, session_tooltip, TitleInput};
 use super::tags::{effective_tag, tag_presentation, TagCatalog, FAVORITE_TAG};
-use super::text::{encode_uri_component, js_trim, parse_iso_ms};
+use super::text::{js_trim, parse_iso_ms};
 use super::view::{DelayedSendView, SessionMenuFacts, SessionRow, SessionTiming};
 
 const GENERATING_TITLE_LABEL: &str = "Generating title...";

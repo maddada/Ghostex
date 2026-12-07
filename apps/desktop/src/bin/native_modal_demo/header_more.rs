@@ -208,9 +208,7 @@ impl HeaderMoreDemo {
                 row(HeaderSlot::Share, None, false),
                 row(HeaderSlot::Popout, None, false),
             ],
-            vec![
-                row(HeaderSlot::Voice, Some("In a call"), true),
-            ],
+            vec![row(HeaderSlot::Voice, Some("In a call"), true)],
         ];
         let menu = build_menu(sections.clone(), window, cx);
         menu.focus_handle(cx).focus(window, cx);

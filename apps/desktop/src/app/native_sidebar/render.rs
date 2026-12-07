@@ -98,8 +98,7 @@ impl GhostexGpuiApp {
         let gap = |height: f32| div().h(px(height * appearance.scale)).flex_shrink_0();
         let new_session_button = super::new_session_row::new_session_button_shown(&snapshot.hud);
         let unified_header = unified.as_ref().map(|unified| {
-            let space_row =
-                self.render_native_sidebar_space_row(&snapshot, &appearance, false, cx);
+            let space_row = self.render_native_sidebar_space_row(&snapshot, &appearance, false, cx);
             let row_gap = self.native_sidebar_space_row_gap();
             v_flex()
                 .w_full()
@@ -584,12 +583,7 @@ impl GhostexGpuiApp {
             child on purpose, and always there: `on_children_prepainted` above measures the
             sidebar from its fourth child, so parts that come and go must not shift that index.
             */
-            .child(self.render_native_sidebar_bottom(
-                &appearance,
-                pinned_usage_meters,
-                window,
-                cx,
-            ))
+            .child(self.render_native_sidebar_bottom(&appearance, pinned_usage_meters, window, cx))
             .child(
                 gpui::canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),

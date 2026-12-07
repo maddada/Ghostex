@@ -699,7 +699,7 @@ impl SidebarViewModel {
                 // `projectContext.editor.projectId`, which is the workspace project id: the raw id
                 // locally, `remote:<machine>:project:<id>` on a remote machine. The prefix below
                 // is then applied on top of it, which is what the persisted collapse state holds.
-                storage_id: storage_id(&machine, &tab_project_id),
+                storage_id: storage_id(&machine, &project_key.to_workspace_project_id()),
                 title: project
                     .as_ref()
                     .map(|project| project.title.clone())

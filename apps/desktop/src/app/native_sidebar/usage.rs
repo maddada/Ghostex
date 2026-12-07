@@ -8,8 +8,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, deferred, div, px,
 };
 use gpui_component::ElementExt as _;
-use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::{h_flex, v_flex};
 
 use super::appearance::SidebarAppearance;
@@ -40,22 +38,9 @@ const SIDEBAR_USAGE_INSET: f32 = super::navigation::SIDEBAR_SIDE_INSET;
 /// pads one character less, while under-estimating would let a card overflow its column.
 const SIDEBAR_USAGE_BADGE_ADVANCE: f32 = 0.65;
 
-/// The line that holds only the handle, while the strip is hidden: the handle and the space
-/// under it.
-const SIDEBAR_USAGE_HANDLE_LINE_HEIGHT: f32 = 24.0;
-const SIDEBAR_USAGE_HANDLE_BOTTOM_PADDING: f32 = 6.0;
-
 /// The message the strip's right-click row posts, answered where the sidebar menu's own rows are
 /// (gx_store/sidebar_more_menu.rs).
 pub(crate) const HIDE_SIDEBAR_USAGE_MESSAGE_TYPE: &str = "hideSidebarAccountUsage";
-
-/// The Tab stops of the handle and of the pinned strip's Hide button (focus_order.rs).
-const USAGE_HANDLE_STOP: &str = "navigation:usage";
-const USAGE_HIDE_STOP: &str = "navigation:usage-hide";
-
-/// The handle's own size: a small chip with the chart glyph.
-const SIDEBAR_USAGE_HANDLE_WIDTH: f32 = 30.0;
-const SIDEBAR_USAGE_HANDLE_HEIGHT: f32 = 16.0;
 
 /// A meter card's height, before the zoom scale.
 pub(super) const SIDEBAR_USAGE_METER_HEIGHT: f32 = 26.0;
@@ -149,8 +134,7 @@ impl GhostexGpuiApp {
         // The frosted window's hover counts only while the strip draws there: once it is hidden it
         // may never see the pointer leave.
         let showing = !self.sidebar_usage_visible
-            && (self.native_sidebar.usage_pin_hovered
-                || self.native_sidebar.usage_rail_hovered
+            && (self.native_sidebar.usage_rail_hovered
                 || self.native_sidebar.usage_peek_hovered
                 || (frosted && self.native_sidebar.usage_frosted_hovered));
         if !(showing && frosted) {
@@ -160,7 +144,6 @@ impl GhostexGpuiApp {
         if !showing {
             return None;
         }
-        let scale = appearance.scale;
         // The rail's chart button is the switch, so the peek sits on the sidebar's bottom edge,
         // exactly where the pinned strip sits.
         let body = if frosted {
@@ -448,14 +431,6 @@ impl GhostexGpuiApp {
                 .pr(px(padding_right))
                 .pt(px(padding_top))
                 .pb(px(padding_bottom))
-                .when(pinned, |strip| {
-                    strip.on_hover(cx.listener(|app, hovered: &bool, _, cx| {
-                        if app.native_sidebar.usage_strip_hovered != *hovered {
-                            app.native_sidebar.usage_strip_hovered = *hovered;
-                            cx.notify();
-                        }
-                    }))
-                })
                 .on_prepaint(super::menus::record_menu_owner(&owner))
                 .when(route.is_none(), |strip| {
                     strip.on_mouse_down(
@@ -545,29 +520,12 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// Whether the sidebar's Tab stop `key` has the keyboard. Asked just before that control is
-    /// drawn, so its handle is this frame's.
-    fn native_sidebar_usage_stop_focused(
-        &self,
-        key: &'static str,
-        window: &Window,
-        cx: &gpui::App,
-    ) -> bool {
-        let stops = &self.native_sidebar.focus_stops;
-        stops.recording() && stops.handle(&key.into(), cx).is_focused(window)
-    }
-
     pub(crate) fn toggle_native_sidebar_usage_visible(&mut self, cx: &mut gpui::Context<Self>) {
         self.sidebar_usage_visible = !self.sidebar_usage_visible;
-        // The handle, the Hide button and the peek leave with this change and never see the
-        // pointer go, so their hovers end here; a stale one would peek the strip, or show a
-        // button, the next time round.
-        self.native_sidebar.usage_pin_hovered = false;
+        // The peek leaves with this change and never sees the pointer go, so its hovers end
+        // here; a stale one would peek the strip the next time round.
         self.native_sidebar.usage_peek_hovered = false;
         self.native_sidebar.usage_frosted_hovered = false;
-        self.native_sidebar.usage_strip_hovered = false;
-        self.native_sidebar.usage_hide_hovered = false;
-        self.native_sidebar.usage_zone_hovered = false;
         // The rail's button stays under the pointer, but a click that hides the strip hides it at
         // once rather than leaving it peeking until the pointer goes.
         self.native_sidebar.usage_rail_hovered = false;

@@ -10,7 +10,7 @@
 use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::super::fields::{
-    Chip, PageAction, RowSpec, chips_field, reset_key, segmented_field, settings_section,
+    Chip, PageAction, RowSpec, chips_field, segmented_field, settings_section,
 };
 use super::super::super::super::page::PageBlock;
 use super::super::super::super::palette::SettingsPalette;

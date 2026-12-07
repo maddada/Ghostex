@@ -197,16 +197,14 @@ impl GhostexGpuiApp {
         } else {
             (user_spaces.len() + 1) as f32 * pitch_min - 4.0 + plus_room
         } + if star.is_some() { pitch_min } else { 0.0 };
-        let folded = machines > 0
-            && row_room - computers_room(machines) - workspace_room < spaces_need;
+        let folded =
+            machines > 0 && row_room - computers_room(machines) - workspace_room < spaces_need;
         let leading = computers_room(if folded { 1 } else { machines }) + workspace_room;
-        let capacity = ((row_room + 4.0
-            - leading
-            - plus_room
-            - if star.is_some() { pitch_min } else { 0.0 })
-            / pitch_min)
-            .floor()
-            .max(2.0) as usize;
+        let capacity =
+            ((row_room + 4.0 - leading - plus_room - if star.is_some() { pitch_min } else { 0.0 })
+                / pitch_min)
+                .floor()
+                .max(2.0) as usize;
         let overflow = user_spaces.len() + 1 > capacity;
         let mut visible: Vec<_> = user_spaces
             .iter()

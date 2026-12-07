@@ -7,16 +7,10 @@ use gpui::{
     div, px, rgb,
 };
 use gpui_component::h_flex;
-use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::tooltip::ManagedTooltipPlacement;
 use serde_json::json;
 
 use super::appearance::SidebarAppearance;
 use super::model::NativeSidebarGroup;
-use super::navigation::{
-    SIDEBAR_TOP_ROW_BUTTON_HEIGHT, SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH, SIDEBAR_TOP_ROW_BUTTON_RADIUS,
-    SIDEBAR_TOP_ROW_BUTTON_WIDTH,
-};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 
@@ -50,7 +44,6 @@ impl GhostexGpuiApp {
             cx,
         );
     }
-
 }
 
 impl GhostexGpuiApp {

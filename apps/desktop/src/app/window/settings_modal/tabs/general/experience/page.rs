@@ -296,8 +296,7 @@ fn preview_card(
             .flat_map(|area| area.controls.iter())
             .find(|control| control.key == *key)?;
         let shown = control.shown(value);
-        let on_hover = !shown
-            && control.key == "hideSessionAgentIconUntilHover";
+        let on_hover = !shown && control.key == "hideSessionAgentIconUntilHover";
         let text = format!(
             "{} {}{}",
             if shown { "+" } else { "−" },

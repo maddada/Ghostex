@@ -22,10 +22,10 @@ use ghostex_gx_core::protocol::{
     CustomSessionTag, CustomSessionTagsState, ServerEvent, GXSERVER_PROTOCOL_VERSION,
 };
 use ghostex_gx_core::{
-    collapse_into_storage, collapse_state_from_storage, reveal_plan,
-    ChangeSummary, Core, Event, ExternalFocusUpdate, Intent, MachineId, MachineTabInput, SectionId,
-    SessionKey, SessionSortMode, SidebarCollapseDiff, SidebarInputs, SidebarUiIntent,
-    SidebarUiStore, SidebarView, SidebarViewModel, ToggleAllProjectsInput,
+    collapse_into_storage, collapse_state_from_storage, reveal_plan, ChangeSummary, Core, Event,
+    ExternalFocusUpdate, Intent, MachineId, MachineTabInput, SectionId, SessionKey,
+    SessionSortMode, SidebarCollapseDiff, SidebarInputs, SidebarUiIntent, SidebarUiStore,
+    SidebarView, SidebarViewModel, ToggleAllProjectsInput,
 };
 use serde_json::Value;
 
