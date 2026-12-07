@@ -65,12 +65,12 @@ fn command(op: &str, id: &str) -> Value {
     json!({ "type": "beingBuilt", "op": op, "id": id })
 }
 
-/// "asked 40m ago", "asked yesterday", "asked just now".
-fn asked_words(now_ms: i64, at_ms: i64) -> String {
+/// "asked 40m ago" / "started 40m ago", "... yesterday", "... just now".
+fn age_words(verb: &str, now_ms: i64, at_ms: i64) -> String {
     match crate::transcript::message_time::age_label(now_ms, at_ms).as_str() {
-        "now" => "asked just now".to_string(),
-        "yesterday" => "asked yesterday".to_string(),
-        age => format!("asked {age} ago"),
+        "now" => format!("{verb} just now"),
+        "yesterday" => format!("{verb} yesterday"),
+        age => format!("{verb} {age} ago"),
     }
 }
 
@@ -99,8 +99,9 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
             title => title.to_string(),
         }
     };
+    let is_work = text(page, "kind") == "work";
     let asked = crate::extras::work_cards::at_ms(text(page, "askedAt"))
-        .map(|at| asked_words(now_ms, at))
+        .map(|at| age_words(if is_work { "started" } else { "asked" }, now_ms, at))
         .unwrap_or_default();
     let ask = text(page, "ask").trim();
     // The user's whole message, when gxserver found it (`request`; absent from an older one).
@@ -116,7 +117,6 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
     } else {
         json!([])
     };
-    let is_work = text(page, "kind") == "work";
     json!({
         "id": id,
         "kind": if is_work { "work" } else { "page" },

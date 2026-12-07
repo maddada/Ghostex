@@ -557,14 +557,17 @@ pub(crate) fn internal_id_title_refusal(title: &str) -> Option<String> {
 ///    Ghostex `--gx-*` tokens (which breaks dark/light theme adaptation and glass surfaces).
 /// 3. Empty `<img src="">` elements fail before publishing.
 pub(crate) fn page_look_refusal(html: &str, require_v2: bool) -> Option<String> {
-    if require_v2 && !super::version::is_modern_page(html) {
+    let rendered = rendered_markup(html);
+    if require_v2
+        && !super::version::is_current_layout(html)
+        && !super::version::uses_standard_layout(&rendered)
+    {
         return Some(
             "Refused: worker Live pages must use the Ghostex v2 page kit (`<meta name=\"ghostex-page\" content=\"v2\">` and `<gx-page>`). Build from a JSON spec with `ghostex visual build` (`--example` or `--example status`)."
                 .to_string(),
         );
     }
     // Check empty img src in rendered markup.
-    let rendered = rendered_markup(html);
     for token in tokens(&rendered) {
         if let Token::Start(tag) = token {
             if tag.name == "img" {
@@ -627,6 +630,11 @@ pub(crate) fn page_look_refusal(html: &str, require_v2: bool) -> Option<String> 
                     || s.contains(".gx-card")
                     || s.contains(".gx-pill")
                     || s.contains(".gx-chip")
+                    || s.contains(".btn")
+                    || s.contains(".card")
+                    || s.contains(".pill")
+                    || s.contains(".chip")
+                    || s.contains(".badge")
             });
             if targets_glass_surface && has_solid_black_bg(decls) {
                 return Some(

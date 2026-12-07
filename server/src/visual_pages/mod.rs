@@ -97,7 +97,9 @@ pub(crate) use source::{
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
-pub(crate) use store::{page_source_path, prune_old_pages, VISUAL_PAGE_MAX_BYTES};
+pub(crate) use store::{
+    page_from_thread, page_source_path, prune_old_pages, VISUAL_PAGE_MAX_BYTES,
+};
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
     handle_store_http as handle_store_visual_page_thumbnail_http,

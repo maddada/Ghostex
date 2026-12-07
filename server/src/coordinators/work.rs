@@ -2994,6 +2994,27 @@ pub fn work_problems_note(
     Some((digest, note))
 }
 
+/// Marks one finished work item as already surfaced to the user (`user_seen_at`), e.g. when a
+/// worker's `quiet-self-done` completion auto-posted a `Done:` `StatusNote` directly into Inbox
+/// Statuses, so `unseen_finished_note` does not prompt the coordinator to build a duplicate
+/// "Finished since you looked" page. The `StatusNote` itself remains unread until marked Seen.
+pub fn mark_item_user_seen(db: &Connection, key: &SessionKey, item_ref: &str) -> bool {
+    let Some(number) = item_number_of(item_ref) else {
+        return false;
+    };
+    let Ok(items) = list_work_items(db, key) else {
+        return false;
+    };
+    let Some(mut item) = items.into_iter().find(|entry| entry.number == number) else {
+        return false;
+    };
+    if item.finished_at.is_none() || item.user_seen_at.is_some() {
+        return false;
+    }
+    item.user_seen_at = Some(now_iso());
+    write_work_item(db, key, &item).is_ok()
+}
+
 /// A compact `<ghostex-system>` reminder for the "Finished since you looked" pile (work-items
 /// review Card 3): when items finished quietly while other threads worked and all running threads
 /// have now settled, prompt the coordinator to put them into one Live page and one ping instead of

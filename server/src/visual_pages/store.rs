@@ -467,6 +467,19 @@ pub(super) fn note_thread_origin(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
+/// Returns the additive `fromThread` object stored on a direct worker-published Live page, when
+/// present with a non-empty `title` (used by `session_chat_resources` so desktop and phone Statuses
+/// rows show the originating worker thread's name).
+pub(crate) fn page_from_thread(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
+    let record = read_record(gxserver_state_dir, id)?;
+    let from = record.get("fromThread")?.as_object()?;
+    let title = from.get("title")?.as_str()?.trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some(serde_json::Value::Object(from.clone()))
+}
+
 /// Replaces the record whole (written beside it, then renamed), so a reader never sees half.
 fn write_record(
     gxserver_state_dir: &Path,

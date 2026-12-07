@@ -511,14 +511,20 @@ pub(crate) fn handle_needs_you_request(
                             })
                             .unwrap_or_else(|| "Live page".to_string());
                         let awaits_seen = summary.as_ref().is_some_and(|s| s.awaits_seen);
-                        pages.push(json!({
+                        let mut page_row = json!({
                             "id": asker.id,
                             "title": title,
                             "tags": asker.waiting_tags(),
                             "questions": asker.count(),
                             "unpasted": asker.unpasted_published,
                             "awaitsSeen": awaits_seen,
-                        }));
+                        });
+                        if let Some(from_thread) =
+                            summary.as_ref().and_then(|s| s.from_thread.as_ref())
+                        {
+                            page_row["fromThread"] = from_thread.clone();
+                        }
+                        pages.push(page_row);
                     }
                     ghostex_gx_chat_core::transcript::open_questions::AskerKind::Form => {
                         let title = asker

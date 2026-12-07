@@ -1863,7 +1863,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     };
     let blocked_rows: Vec<Value> = rows
         .iter()
-        .filter(|row| text(row, "status") == "blocked" || text(row, "kind") == "blocked")
+        .filter(|row| {
+            row["settled"] != true
+                && (text(row, "status") == "blocked" || text(row, "kind") == "blocked")
+        })
         .cloned()
         .collect();
     json!({

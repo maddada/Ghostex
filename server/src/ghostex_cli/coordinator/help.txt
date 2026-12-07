@@ -80,7 +80,13 @@ USAGE
                               [--coordinator <ref>] [--json]
   ghostex coordinator guide [<chapter>] [--project-id <id>] [--changes]
   ghostex coordinator playbook [--project-id <id> | --this-project]
-                              [--overrides | --text | --default] [--json]
+                              [--sections | --overrides | --text | --default] [--json]
+  ghostex coordinator playbook --set-section <id> (<text> | --body-file <path|->)
+                              [--project-id <id> | --this-project] [--json]
+  ghostex coordinator playbook --reset-section <id>
+                              [--project-id <id> | --this-project] [--json]
+  ghostex coordinator playbook --clear-sections
+                              [--project-id <id> | --this-project] [--json]
   ghostex coordinator playbook --set-overrides (<text> | --body-file <path|->) [--json]
   ghostex coordinator playbook --clear-overrides [--json]
   ghostex coordinator playbook --list-overrides
@@ -568,8 +574,14 @@ COORDINATOR PLAYBOOK
   separate (set-goal, set-instructions).
   playbook says what coordinators in the project read (the calling session's
   project unless --project-id names another) and whether there are overrides;
-  --overrides prints them, --text prints the playbook in effect without them,
-  --default prints Ghostex's playbook. --set-overrides saves the overrides
+  --overrides prints them, --text prints the playbook in effect (with section
+  overrides applied), --default prints Ghostex's playbook, and --sections lists
+  every overridable `## ` section id and whether it is shipped, overridden, or
+  has an upstream update since you overrode it. --set-section <id> replaces one
+  section's body in place without blocking updates to untouched sections (add
+  --this-project or --project-id <id> to scope to one repo and its worktrees);
+  --reset-section <id> restores its default and --clear-sections clears all
+  section overrides in that scope. --set-overrides saves appended overrides
   (text, or --body-file <path|->) and --clear-overrides removes them.
   One override at a time: the overrides are paragraphs, one rule each.
   --list-overrides numbers them; --add-override "<rule>" adds one at the end,

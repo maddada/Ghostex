@@ -1204,12 +1204,20 @@ fn inbox(parsed: &ParsedArgs) -> CliResult<()> {
         statuses_combined.push(s.clone());
     }
     for p in &status_pages {
-        statuses_combined.push(json!({
+        let mut row = json!({
             "id": p["id"],
             "title": p["title"],
             "page": true,
             "kind": "page",
-        }));
+        });
+        if let Some(from) = p.get("fromThread").filter(|v| v.is_object()) {
+            let thread_title = agents::text(from, "title");
+            if !thread_title.is_empty() {
+                row["thread"] = json!(thread_title);
+            }
+            row["fromThread"] = from.clone();
+        }
+        statuses_combined.push(row);
     }
     let mut pings_combined = Vec::new();
     pings_combined.extend(open_asks.iter().cloned());

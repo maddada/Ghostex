@@ -436,7 +436,13 @@ fn auto_page_refusal(title: &str, html: &str) -> Option<String> {
     if let Some(refusal) = crate::visual_pages::generic_title_refusal(title) {
         return Some(refusal);
     }
+    if let Some(refusal) = crate::visual_pages::internal_id_title_refusal(title) {
+        return Some(refusal);
+    }
     if let Some(refusal) = crate::visual_pages::question_placement_refusal(html) {
+        return Some(refusal);
+    }
+    if let Some(refusal) = crate::visual_pages::page_look_refusal(html, false) {
         return Some(refusal);
     }
     match crate::ghostex_cli::visual_page_check::check_for_show(html) {

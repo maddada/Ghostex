@@ -138,6 +138,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         if let Some(refusal) = internal_id_title_refusal(&title) {
             return Err(CliError::Other(refusal));
         }
+        if is_worker_thread && !page.current_layout {
+            return Err(CliError::Other(
+                "Refused: worker Live pages must use the Ghostex v2 page kit (`<meta name=\"ghostex-page\" content=\"v2\">` and `<gx-page>`). Build from a JSON spec with `ghostex visual build` (`--example` or `--example status`)."
+                    .to_string(),
+            ));
+        }
         if let Some(refusal) = page_look_refusal(&page.html, is_worker_thread) {
             return Err(CliError::Other(refusal));
         }

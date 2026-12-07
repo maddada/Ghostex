@@ -3469,6 +3469,14 @@ pub(crate) fn handle_coordinator_http(
                     thread_label,
                     "done",
                 ) {
+                    if let Some(item_ref) = output.result["ref"].as_str().filter(|r| !r.is_empty())
+                    {
+                        crate::coordinators::mark_item_user_seen(
+                            db,
+                            &(coord_pid.clone(), coord_sid.clone()),
+                            item_ref,
+                        );
+                    }
                     if let Some(obj) = output.result.as_object_mut() {
                         obj.insert("statusId".to_string(), json!(status_id));
                     }

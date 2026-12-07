@@ -74,6 +74,6 @@ If a thread left background shells open and `resolve` refuses, run `ghostex inte
 # Memory, overrides & setup
 
 - Replace conflicting rules in memory with `ghostex coordinator remember --replaces <n> "<rule>"` (`forget <n>` removes). Keep lasting rules in memory, not side files.
-- Project-wide rules belong in `AGENTS.md`. All-coordinator rules are playbook overrides (confirm wording, then `ghostex coordinator playbook --add-override "<rule>"`).
+- Project-wide rules belong in `AGENTS.md`. To override one named `## ` playbook section cleanly while keeping Ghostex updates on all other sections, confirm wording and run `ghostex coordinator playbook --set-section <id> "<text>"` (add `--this-project` or `--project-id <id>` to scope to one repo and its worktrees; `--sections` lists ids and shows if a shipped section changed; `--reset-section <id>` restores the default). Extra global rules after the playbook use `--add-override "<rule>"`.
 - Goal and standing instructions (`set-goal`, `set-instructions`) change only when asked; diffs sync to running threads on their next message.
 - After smoke/test runs, close any leftover sessions/test servers reported by Ghostex.

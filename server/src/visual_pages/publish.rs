@@ -547,6 +547,7 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) answered: bool,
     pub(crate) retired: bool,
     pub(crate) source_path: Option<String>,
+    pub(crate) from_thread: Option<Value>,
 }
 
 /// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
@@ -589,6 +590,10 @@ pub(crate) fn published_page_summary(
         .and_then(Value::as_str)
         .filter(|path| !path.is_empty())
         .map(str::to_string);
+    let from_thread = record
+        .get("fromThread")
+        .filter(|value| value.is_object())
+        .cloned();
     Some(PublishedPageSummary {
         id: id.to_string(),
         title,
@@ -598,6 +603,7 @@ pub(crate) fn published_page_summary(
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),
         retired: record.get("retiredAt").is_some_and(|at| !at.is_null()),
         source_path,
+        from_thread,
     })
 }
 

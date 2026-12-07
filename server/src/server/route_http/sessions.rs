@@ -1029,12 +1029,32 @@ pub(super) async fn route_sessions_http(
         | "/api/setCoordinatorPlaybook"
         | "/api/readCoordinatorGuide" => {
             let path = endpoint.path.clone();
+            let caller_session: Option<(String, String)> = match &caller {
+                crate::security::Principal::Session {
+                    project_id,
+                    session_id,
+                    ..
+                } => Some((project_id.clone(), session_id.clone())),
+                _ => None,
+            };
             handle_domain_http(
                 &state,
                 endpoint.path,
                 request_id,
                 &body_json,
                 |repository, db, params, _| {
+                    if path == "/api/setCoordinatorPlaybook" {
+                        if let Some((ref pid, ref sid)) = caller_session {
+                            if crate::coordinators::read_thread(db, pid, sid)?.is_some() {
+                                return Err(crate::domain::DomainStateError {
+                                    code: "forbidden",
+                                    message:
+                                        "Worker threads cannot change the coordinator playbook."
+                                            .to_string(),
+                                });
+                            }
+                        }
+                    }
                     crate::coordinators::handle_coordinator_playbook_endpoint(
                         &path, db, repository, params,
                     )
