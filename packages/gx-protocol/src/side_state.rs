@@ -91,6 +91,32 @@ pub struct SidebarSpace {
     /// without the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// The logo the user uploaded for this Space (`is_space_logo`), drawn in its tile in place of
+    /// `icon`; absent = the icon (and on an older daemon or phone, which drop the field). gxserver
+    /// keeps a stored logo when a client writes the Space without the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+}
+
+/// The longest Space logo, in characters of its data URL: a 128px PNG is a few kilobytes, so this
+/// only refuses what was never shrunk.
+pub const MAX_SPACE_LOGO_CHARS: usize = 48 * 1024;
+
+/// A Space logo is a PNG as a base64 data URL, at most [`MAX_SPACE_LOGO_CHARS`] long. The desktop
+/// shrinks what the user uploads to one (`space_logo` in apps/desktop/src/app/window/
+/// space_editor_logo.rs), gxserver drops anything else, and every client draws only this shape.
+///
+/// CDXC:Spaces 2026-12-07 DECISION:
+/// User (issue #1351, picked "Custom logo"): a Space can have an uploaded logo that fills its tile; a Space without one keeps its icon. gxserver stores it as an optional `logo` field, so older phones and desktops ignore it and keep the icon. Upload and remove it in the Space editor. The phone's Space row shows it too.
+pub fn is_space_logo(value: &str) -> bool {
+    // "iVBORw0KGgo" is the PNG signature in base64.
+    let Some(payload) = value.strip_prefix("data:image/png;base64,iVBORw0KGgo") else {
+        return false;
+    };
+    value.len() <= MAX_SPACE_LOGO_CHARS
+        && payload
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
 }
 
 /// Spaces: saved sidebar filters. An empty Space is valid and kept.

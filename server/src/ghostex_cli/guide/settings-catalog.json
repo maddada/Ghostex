@@ -1335,6 +1335,18 @@
       "agentWritable": true
     },
     {
+      "key": "sidebarSpaceTint",
+      "title": "Tint the app with the Space's colour",
+      "subtitle": "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "spaces",
+      "sectionTitle": "Spaces",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "sidebarSpaceSwitchBehavior",
       "title": "When switching to a Space",
       "subtitle": "Reopen the session you last had open in a Space when you switch to it, in the view its project was in. Shown while Spaces is on.",
@@ -17810,64 +17822,109 @@
       "id": "goToSpace1",
       "title": "Go to Space 1",
       "description": "Switch to Space 1 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+1",
-      "terminalDefaultKey": "cmd+alt+shift+1"
+      "defaultKey": "ctrl+1",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+1",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+1"
+      ],
+      "terminalDefaultKey": "ctrl+1",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+1"
     },
     {
       "id": "goToSpace2",
       "title": "Go to Space 2",
       "description": "Switch to Space 2 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+2",
-      "terminalDefaultKey": "cmd+alt+shift+2"
+      "defaultKey": "ctrl+2",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+2",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+2"
+      ],
+      "terminalDefaultKey": "ctrl+2",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+2"
     },
     {
       "id": "goToSpace3",
       "title": "Go to Space 3",
       "description": "Switch to Space 3 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+3",
-      "terminalDefaultKey": "cmd+alt+shift+3"
+      "defaultKey": "ctrl+3",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+3",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+3"
+      ],
+      "terminalDefaultKey": "ctrl+3",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+3"
     },
     {
       "id": "goToSpace4",
       "title": "Go to Space 4",
       "description": "Switch to Space 4 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+4",
-      "terminalDefaultKey": "cmd+alt+shift+4"
+      "defaultKey": "ctrl+4",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+4",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+4"
+      ],
+      "terminalDefaultKey": "ctrl+4",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+4"
     },
     {
       "id": "goToSpace5",
       "title": "Go to Space 5",
       "description": "Switch to Space 5 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+5",
-      "terminalDefaultKey": "cmd+alt+shift+5"
+      "defaultKey": "ctrl+5",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+5",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+5"
+      ],
+      "terminalDefaultKey": "ctrl+5",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+5"
     },
     {
       "id": "goToSpace6",
       "title": "Go to Space 6",
       "description": "Switch to Space 6 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+6",
-      "terminalDefaultKey": "cmd+alt+shift+6"
+      "defaultKey": "ctrl+6",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+6",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+6"
+      ],
+      "terminalDefaultKey": "ctrl+6",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+6"
     },
     {
       "id": "goToSpace7",
       "title": "Go to Space 7",
       "description": "Switch to Space 7 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+7",
-      "terminalDefaultKey": "cmd+alt+shift+7"
+      "defaultKey": "ctrl+7",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+7",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+7"
+      ],
+      "terminalDefaultKey": "ctrl+7",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+7"
     },
     {
       "id": "goToSpace8",
       "title": "Go to Space 8",
       "description": "Switch to Space 8 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+8",
-      "terminalDefaultKey": "cmd+alt+shift+8"
+      "defaultKey": "ctrl+8",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+8",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+8"
+      ],
+      "terminalDefaultKey": "ctrl+8",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+8"
     },
     {
       "id": "goToSpace9",
       "title": "Go to Space 9",
       "description": "Switch to Space 9 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+9",
-      "terminalDefaultKey": "cmd+alt+shift+9"
+      "defaultKey": "ctrl+9",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+9",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+9"
+      ],
+      "terminalDefaultKey": "ctrl+9",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+9"
     },
     {
       "id": "goToWorkspace1",

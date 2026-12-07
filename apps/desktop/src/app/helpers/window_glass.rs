@@ -1096,7 +1096,11 @@ pub(crate) fn sidebar_glass_tint() -> Hsla {
     } else {
         load_glass_alpha(&SIDEBAR_GLASS_PERCENT_DARK)
     };
-    titlebar_background().opacity(animated_glass_alpha(alpha, light))
+    // The selected Space's colour, as the opaque fill takes it (helpers/space_tint.rs).
+    space_tinted(
+        titlebar_background().opacity(animated_glass_alpha(alpha, light)),
+        SpaceTintPart::Chrome,
+    )
 }
 
 /// The workspace column's fill: under glass its own tint straight over the blurred desktop.

@@ -200,6 +200,8 @@ impl Render for GhostexGpuiApp {
         #[cfg(target_os = "macos")]
         self.sync_terminal_model_picker_keyboard_scope();
         self.main_window_bounds = window.bounds();
+        // This window's Space colour, before anything paints (helpers/space_tint.rs).
+        self.sync_space_tint();
         // A popped-out side panel's own app draws only that panel (app/side_panel_window/instance.rs).
         if self.is_side_panel_instance() {
             self.main_window_handle = Some(gpui::Window::window_handle(window));

@@ -1031,8 +1031,8 @@ included, and a Space with no sessions says so. Spaces are shared by all your
 connected computers, so every computer's sessions follow the active Space; with
 Computers set to A tab each, sessions on your other computers stay in the list in
 every Space under their computer's name. Switch Space by clicking it, swiping sideways over
-the list, dragging sideways on an empty part of the list, or with
-Cmd+Option+Shift+1 to 9, with the same slide as the Project sidebar. The filter
+the list, dragging sideways on an empty part of the list, or with the Go to
+Space hotkeys (Ctrl+1 to 9 on a Mac), with the same slide as the Project sidebar. The filter
 narrows inside the active Space: its Projects list holds that Space's projects,
 and, with Separate by machine on, its Spaces list offers only other computers'
 Spaces. A session you start, or a draft you move, in a project of another Space
@@ -1394,9 +1394,10 @@ button or a Space icon and choosing New Space, or from the More menu when
 Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
-To jump straight to a Space, press Cmd+Option+Shift+1 to 9 (Ctrl+Alt+Shift+1 to 9
-on Windows and Linux) for the first to ninth Space in the order the Space row
-shows them; rebind them under Go to Space 1-9 in Settings > Hotkeys.
+To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
+still works there too) or Ctrl+Alt+Shift+1 to 9 on Windows and Linux, for the
+first to ninth Space in the order the Space row shows them; rebind them under
+Go to Space 1-9 in Settings > Hotkeys.
 **Active projects** is the star at the start of the Space row, before your
 Spaces. Click it to see, in one list, the projects you are working on from
 every Space and every connected computer: any project with a session working,

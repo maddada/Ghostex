@@ -81,6 +81,11 @@ impl GhostexGpuiApp {
             .px(px(WORKAREA_HEADER_EDGE_PADDING))
             .gap(px(8.0))
             .items_center()
+            // The selected Space's colour over the page's fill, as the desktop header takes it
+            // (helpers/space_tint.rs).
+            .bg(crate::app::helpers::space_tint_wash(
+                crate::app::helpers::SpaceTintPart::Header,
+            ))
             .border_b_1()
             .border_color(titlebar_popup_menu_border_color())
             // With the rail on, Toggle sidebar is the rail's top button (app/sidebar_rail/render.rs).
@@ -453,6 +458,8 @@ impl Render for GhostexGpuiApp {
         if crate::app::collab_guest::guest().is_some() {
             return self.render_collab_guest_shell(window, cx);
         }
+        // The selected Space's colour, before anything paints (helpers/space_tint.rs).
+        self.sync_space_tint();
         // With nothing focused the key path misses the root that binds Tab; park it on the root's
         // handle, as the desktop's `hold_unfocused_keyboard_on_root` does.
         if window.focused(cx).is_none() {

@@ -140,6 +140,17 @@ impl SidebarAppearance {
             scale,
         }
         .with_theme_roles()
+        .with_space_tint()
+    }
+
+    /// The selected session row takes the selected Space's colour with the rest of the app
+    /// (helpers/space_tint.rs); text, icons and outlines keep theirs.
+    fn with_space_tint(mut self) -> Self {
+        self.session_selected = crate::app::helpers::space_tinted(
+            self.session_selected,
+            crate::app::helpers::SpaceTintPart::Accent,
+        );
+        self
     }
 
     /// The Text, Selected row, Hover and Focus ring theme roles over the derived colours
