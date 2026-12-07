@@ -3309,8 +3309,8 @@ numbers and which one is recommended), with the Pick buttons, the Recommended
 mark and each question under its options already right; `ghostex visual build
 --example` prints a spec to start from. A status spec (`--example status`)
 writes a status page: a title that says the outcome, a one-line summary, a row
-of chips, a few short points, what is left, and the full report folded under
-Details. When a coordinator or its thread ends a long reply with no page,
+of chips, a few short points and what is left, without the full report (it
+stays in the chat, for when you ask). When a coordinator or its thread ends a long reply with no page,
 Ghostex builds the same kind of page from the reply itself, and shows it only
 when it passes the same checks as `ghostex show` (its text shows, nothing
 overflows, and its title says what happened rather than the session's name).
@@ -3916,7 +3916,10 @@ prompt cache (off by default). When Offer to compact long chats before sending i
 Enter on a chat at or above Compact chats above whose prompt cache has expired (for any agent with a
 compact command), Ghostex shows a card above the chat box explaining that compacting first saves
 usage, with Compact, then send (Option + Enter), Send now (Enter again) and Don't ask again for This
-chat or Always. Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
+chat or Always. If you pick nothing for 10 seconds, the card does what you picked on it last time
+(Compact, then send until you have picked once), counting down on that button ("Compacting in 7s");
+typing, pressing anywhere on the card or switching chats stops the countdown. Your last pick is
+kept for every project and chat on that computer (`compactBeforeSendingChoice`). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
 API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one

@@ -230,6 +230,11 @@ pub(super) fn chat_settings() -> ChatSettings {
                 .and_then(Value::as_bool)
                 .unwrap_or(true)
         }),
+        compact_before_sending_choice: object
+            .get(ghostex_gx_chat_core::composer::compact_prompt::CHOICE_SETTING)
+            .and_then(Value::as_str)
+            .filter(|choice| matches!(*choice, "compact" | "send"))
+            .map(str::to_string),
         compact_chats_above: (!object.is_empty()).then(|| {
             object
                 .get("claudeIdleCompactAbove")

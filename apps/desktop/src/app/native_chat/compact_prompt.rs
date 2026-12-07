@@ -11,15 +11,21 @@
 //!
 //! Eligibility and card state live in `packages/gx-chat-core/src/composer/compact_prompt.rs` so
 //! desktop, web and phone share the exact rule.
+//!
+//! CDXC:SessionChat 2026-12-07 SEE-ALSO: the card counts down 10 seconds and then runs the user's
+//! last pick, shown as "Compacting in 7s" or "Sending in 7s" on the button that will run; any
+//! press on the card stops it (the rule and the user's words are in the core's compact_prompt.rs;
+//! the phone's card is apps/mobile/app/src/chat/native/composer/NativeComposer.tsx).
 
 use std::time::Duration;
 
 use super::tone_card::{ToneButton, ToneCardParts, ToneLook, tone_look};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use serde_json::json;
 
@@ -30,6 +36,8 @@ const SECOND_SEND_AFTER: Duration = Duration::from_millis(500);
 pub(super) struct CompactPromptGuard {
     /// When the prompt was opened by Enter/Send, to ignore held-Enter repeats.
     opened_at: Option<web_time::Instant>,
+    /// The card opening whose countdown pick this view already ran (`autoRun`).
+    auto_ran: Option<u64>,
 }
 
 impl NativeChatView {
@@ -84,16 +92,49 @@ impl NativeChatView {
         true
     }
 
+    /// Runs one of the card's two picks, from its button or from the countdown's end.
+    fn run_compact_pick(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.compact_prompt.opened_at = None;
+        if self.draft.trim().is_empty() && !self.attachments_on_their_way() {
+            self.dismiss_compact_prompt(cx);
+            return;
+        }
+        self.submit(mode, window, cx);
+    }
+
     /// Renders the Ask-on-Enter compact-before-sending card above the chat box when open.
     pub(super) fn render_compact_prompt(
         &mut self,
         p: &ChatAppearance,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let offer = &self.snapshot["compactBeforeSend"];
         if !offer.is_object() || offer["open"] != true {
             return None;
         }
+        // The countdown ended with no pick: run the saved one once, as if its button was pressed.
+        let choice = if offer["choice"] == "send" {
+            "send"
+        } else {
+            "compact"
+        };
+        if let Some(run) = offer["autoRun"].as_u64() {
+            if self.compact_prompt.auto_ran != Some(run) {
+                self.compact_prompt.auto_ran = Some(run);
+                cx.defer_in(window, move |this, window, cx| {
+                    this.run_compact_pick(choice, window, cx);
+                });
+            }
+        }
+        let countdown = offer["countdownLabel"].as_str().map(str::to_owned);
+        let counting = countdown.is_some();
+        let label_for = |mode: &str, label: &'static str| -> String {
+            match &countdown {
+                Some(countdown) if mode == choice => countdown.clone(),
+                _ => label.to_string(),
+            }
+        };
         let s = p.scale;
         let title = {
             let value = text(offer, "title");
@@ -191,10 +232,12 @@ impl NativeChatView {
             ))
             .into_any_element();
 
+        let send_now_label = label_for("send", "Send now");
+        let compact_label = label_for("compact", "Compact, then send");
         let send_now = self
             .tone_button(
                 "compact-prompt-send-now",
-                "Send now",
+                &send_now_label,
                 None,
                 ToneButton::Secondary,
                 Some("↵".to_string()),
@@ -202,19 +245,14 @@ impl NativeChatView {
                 p,
             )
             .on_click(cx.listener(|this, _, window, cx| {
-                this.compact_prompt.opened_at = None;
-                if this.draft.trim().is_empty() && !this.attachments_on_their_way() {
-                    this.dismiss_compact_prompt(cx);
-                    return;
-                }
-                this.submit("send", window, cx);
+                this.run_compact_pick("send", window, cx);
             }))
             .into_any_element();
 
         let compact_then_send = self
             .tone_button(
                 "compact-prompt-compact-send",
-                "Compact, then send",
+                &compact_label,
                 Some("titlebar/arrows-diagonal-minimize.svg"),
                 ToneButton::Primary,
                 Some(compact_hint.to_string()),
@@ -222,12 +260,7 @@ impl NativeChatView {
                 p,
             )
             .on_click(cx.listener(|this, _, window, cx| {
-                this.compact_prompt.opened_at = None;
-                if this.draft.trim().is_empty() && !this.attachments_on_their_way() {
-                    this.dismiss_compact_prompt(cx);
-                    return;
-                }
-                this.submit("compact", window, cx);
+                this.run_compact_pick("compact", window, cx);
             }))
             .into_any_element();
 
@@ -243,7 +276,7 @@ impl NativeChatView {
             }))
             .into_any_element();
 
-        Some(self.tone_card(
+        let card = self.tone_card(
             ToneCardParts {
                 look,
                 title,
@@ -264,6 +297,21 @@ impl NativeChatView {
             None,
             None,
             p,
-        ))
+        );
+        // Any press on the card stops the countdown, so it never runs under the user's hand.
+        Some(
+            div()
+                .id("compact-prompt-card")
+                .when(counting, |card| {
+                    card.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.invoke(json!({"type": "compactPromptHold"}), cx);
+                        }),
+                    )
+                })
+                .child(card)
+                .into_any_element(),
+        )
     }
 }
