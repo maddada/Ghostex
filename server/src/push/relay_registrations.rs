@@ -1,13 +1,16 @@
 //! The registrations of the phones that take their pushes straight from Apple through the push
 //! relay (`apnsToken` in `/api/registerPushToken`, push/relay_alert.rs), kept in their own file.
 //!
-//! CDXC:Notifications 2026-12-04 WHY: these registrations live in `push-relay-registrations.json`, as the sound files and the separate choices live in files of their own (push/sounds.rs, push/alert_kinds.rs), not in `push-registrations.json`: that file is read with unknown fields refused and Expo tokens only, so a phone on the relay there would make an older gxserver (after going back a version) read every phone's registration as damaged and stop all pushes. An APNs device token and the pairing key that seals the phone's alert text are send credentials, so the file has the same lock, folder and permissions as `push-registrations.json`. A phone that moves between Expo and the relay is written to its new file before it leaves the old one, so a write cut off in between leaves it in both files, never in neither, and the store reads it as its later registration. Like push/sounds.rs and push/alert_kinds.rs, the file refuses keys it does not know. A damaged file, one with such a key included, stops only the phones on the relay: Expo phones keep their pushes, the damage is logged, and the file stays as it is until it is deleted.
+//! CDXC:Notifications 2026-12-04 WHY: these registrations live in `push-relay-registrations.json`, as the sound files and the separate choices live in files of their own (push/sounds.rs, push/alert_kinds.rs), not in `push-registrations.json`: that file is read with unknown fields refused and Expo tokens only, so a phone on the relay there would make an older gxserver (after going back a version) read every phone's registration as damaged and stop all pushes. An APNs device token and the pairing key that seals the phone's alert text are send credentials, so the file has the same lock, folder and permissions as `push-registrations.json`. A phone that moves between Expo and the relay is written to its new file before it leaves the old one, so a write cut off in between leaves it in both files, never in neither, and the store reads it as its later registration. Like push/sounds.rs and push/alert_kinds.rs, the file refuses keys it does not know. A damaged file, one with such a key included, stops only the phones on the relay: Expo phones keep their pushes, the damage is logged, and the file stays as it is until it is deleted. At every start gxserver drops the entries of phones that are no longer paired: an older gxserver after going back unpairs a phone without knowing this file, and the entry would keep getting pushes and refuse that phone's next registration. Until that cleanup has run, no push goes to a relay phone bound to a paired device (push/runtime.rs, `relay_cleanup_done`).
 
 use std::{fmt, fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use super::store::{registrations_are_valid, PushRegistration};
+use crate::paths::GxserverPaths;
+
+use super::registration::paired_device_exists;
+use super::store::{registrations_are_valid, PushRegistration, PushRegistrationStore};
 
 pub(crate) const RELAY_REGISTRATIONS_FILE_NAME: &str = "push-relay-registrations.json";
 pub(crate) const RELAY_REGISTRATIONS_TEMP_FILE_NAME: &str = "push-relay-registrations.json.tmp";
@@ -147,6 +150,31 @@ pub(crate) fn relay_registrations_bytes(
     })
     .map(Some)
     .map_err(io::Error::from)
+}
+
+/// Drops the registrations of phones on the relay whose paired device is gone, at gxserver's start
+/// and, after a failure, before each fan-out until it succeeds; a registration made without a
+/// paired device stays. Returns how many it dropped, or `None` when
+/// the store or the paired phones could not be read or the store could not be written.
+pub(crate) fn drop_unpaired_relay_registrations(paths: &GxserverPaths) -> Option<usize> {
+    let store = PushRegistrationStore::open(paths);
+    let mut data = store.read().ok()?;
+    let mut unpaired = Vec::new();
+    for registration in &data.registrations {
+        let (Some(_), Some(device_id)) = (&registration.apns, &registration.device_id) else {
+            continue;
+        };
+        if !paired_device_exists(paths, device_id).ok()? {
+            unpaired.push(registration.machine_id.clone());
+        }
+    }
+    if unpaired.is_empty() {
+        return Some(0);
+    }
+    data.registrations
+        .retain(|registration| !unpaired.contains(&registration.machine_id));
+    store.write(&data).ok()?;
+    Some(unpaired.len())
 }
 
 /// The registrations of both files as one list, `push-registrations.json`'s first. Each file is

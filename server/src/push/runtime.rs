@@ -29,9 +29,12 @@ use super::{
     },
     registration::pairing_key_bytes,
     relay_alert,
-    relay_registrations::ApnsRoute,
+    relay_registrations::{drop_unpaired_relay_registrations, ApnsRoute},
     sounds::DEFAULT_SOUND,
-    store::{token_fingerprint, AlertChoice, PendingReceipt, PushRegistrationStore, PushStoreData},
+    store::{
+        token_fingerprint, AlertChoice, PendingReceipt, PushRegistration, PushRegistrationStore,
+        PushStoreData,
+    },
 };
 use crate::live_activity::relay::RelayClient;
 
@@ -101,6 +104,11 @@ struct Shared {
     relay: RelayClient,
     /// Whether the damaged relay registrations file was logged since it was last readable.
     relay_damage_logged: AtomicBool,
+    /// Set once the cleanup of unpaired relay registrations (push/relay_registrations.rs) has run
+    /// since gxserver started; until then no push goes to a relay phone bound to a paired device.
+    relay_cleaned: AtomicBool,
+    /// Whether the cleanup's failure was logged since it last ran or since gxserver started.
+    relay_cleanup_failure_logged: AtomicBool,
     logger: Arc<GxserverLogger>,
     presence: Arc<ClientPresence>,
 }
@@ -252,6 +260,8 @@ impl PushRuntime {
             client,
             relay: relay_alert::alert_client(),
             relay_damage_logged: AtomicBool::new(false),
+            relay_cleaned: AtomicBool::new(false),
+            relay_cleanup_failure_logged: AtomicBool::new(false),
             logger,
             presence,
         });
@@ -378,6 +388,7 @@ fn note_overflow(shared: &Shared, queue: &mut Queue) {
 }
 
 fn run(shared: &Shared) {
+    relay_cleanup_done(shared);
     let mut next_receipt_due = PushRegistrationStore::open(&shared.paths)
         .read()
         .ok()
@@ -455,9 +466,36 @@ fn note_relay_file(shared: &Shared, data: &PushStoreData) {
     }
 }
 
+/// Whether the cleanup of unpaired relay registrations has run since gxserver started, running it
+/// now when it has not; a failure is logged once until the cleanup succeeds.
+///
+/// CDXC:Notifications 2026-12-07 WHY: removing a paired device revokes its pushes (ai/security-tokens-and-approvals.md, `/api/removePairedDevice`), but an older gxserver after going back unpairs a phone without knowing push-relay-registrations.json, and only this cleanup drops that phone's entry. When the cleanup failed at the start (the paired devices or the store unreadable or unwritable), delivery went on to every stored relay phone, so an unpaired one kept getting alerts whose names its key opens. Until the cleanup has run, no push goes to a relay phone bound to a paired device; each fan-out tries again. Expo phones and relay phones registered without a paired device are not held back.
+fn relay_cleanup_done(shared: &Shared) -> bool {
+    if shared.relay_cleaned.load(Ordering::Relaxed) {
+        return true;
+    }
+    if drop_unpaired_relay_registrations(&shared.paths).is_some() {
+        shared.relay_cleaned.store(true, Ordering::Relaxed);
+        return true;
+    }
+    if !shared
+        .relay_cleanup_failure_logged
+        .swap(true, Ordering::Relaxed)
+    {
+        shared.warn("pushRelayCleanupFailed", "relayPushesHeld");
+    }
+    false
+}
+
+/// A phone on the relay bound to a paired device, which the cleanup checks (`relay_cleanup_done`).
+fn awaits_relay_cleanup(registration: &PushRegistration) -> bool {
+    registration.apns.is_some() && registration.device_id.is_some()
+}
+
 /// Turns events into one job per phone that wants them.
 fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentStartEvent>) {
     let now = shared.clock.now_ms();
+    let relay_cleaned = relay_cleanup_done(shared);
     let data = match PushRegistrationStore::open(&shared.paths).read() {
         Ok(data) => data,
         Err(_) => {
@@ -482,6 +520,9 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
         let effective_kind = alert_kind_at_send(shared, &event, false);
         let event = Arc::new(event);
         for registration in &data.registrations {
+            if !relay_cleaned && awaits_relay_cleanup(registration) {
+                continue;
+            }
             if event.delivery_at_send(effective_kind, registration) == AlertChoice::Off {
                 continue;
             }
@@ -511,7 +552,9 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
             let expires_at = start.occurred_at_ms.min(now) + SILENT_TTL_MS;
             data.registrations
                 .iter()
-                .filter(|_| expires_at > now)
+                .filter(|registration| {
+                    expires_at > now && (relay_cleaned || !awaits_relay_cleanup(registration))
+                })
                 .map(|registration| SilentJob {
                     session_id: start.session_id.clone(),
                     machine_id: registration.machine_id.clone(),

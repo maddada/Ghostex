@@ -536,7 +536,10 @@ fn paired_device_with_token(
         })
 }
 
-fn paired_device_exists(paths: &GxserverPaths, device_id: &str) -> Result<bool, PushTokenError> {
+pub(crate) fn paired_device_exists(
+    paths: &GxserverPaths,
+    device_id: &str,
+) -> Result<bool, PushTokenError> {
     let unreadable = |_| PushTokenError::internal("The paired phones could not be read.");
     let db = open_gxserver_database(paths).map_err(unreadable)?;
     RemotePairingRepository::new(&db)
@@ -545,7 +548,7 @@ fn paired_device_exists(paths: &GxserverPaths, device_id: &str) -> Result<bool, 
         .map_err(unreadable)
 }
 
-struct PushTokenError {
+pub(crate) struct PushTokenError {
     status: StatusCode,
     code: &'static str,
     message: String,
