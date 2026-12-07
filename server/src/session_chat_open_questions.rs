@@ -66,6 +66,19 @@ const LATER_KEY: &str = "sessionChatQuestionsForLater";
 /// Snooze is For later with an end: the form or page leaves the counts until then and comes back by
 /// itself, also after a restart (the lists below leave out an end that has passed).
 const LATER_UNTIL_KEY: &str = "sessionChatQuestionsForLaterUntil";
+/// The forms and pages back from a snooze that ended and still waiting (ids): the chat's frames
+/// carry them (`remindedQuestionIds`) and every Inbox draws their rows with a clock, as a
+/// reminder (CDXC:Coordinators 2026-12-07 at `session_needs_you::REMINDER_KIND`).
+const REMINDED_KEY: &str = "sessionChatQuestionsReminded";
+
+/// [`REMINDED_KEY`] read straight from the database, for the chat's frames.
+pub(crate) fn read_reminded_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<String> {
+    read_id_list(db, project_id, session_id, REMINDED_KEY)
+}
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -2248,7 +2261,40 @@ pub(crate) fn refresh(
         // Prune expired snooze timestamps and clear their expired ids from LATER_KEY, even when
         // gxserver restarted after set_later spawned its in-memory timer, so connected clients get
         // a prompt-state frame as soon as the snooze ends.
-        let expired_until = !expired(until_value).is_empty();
+        let ended = expired(until_value);
+        // A form or page whose snooze just ended is back as a reminder (`REMINDED_KEY`); one no
+        // longer waiting, or put off again, stops being one.
+        let reminded = session
+            .pointer(&format!("/runtimeSettings/{REMINDED_KEY}"))
+            .and_then(Value::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let mut next_reminded: Vec<String> = reminded
+            .iter()
+            .filter(|id| open.iter().any(|asker| asker.id == **id))
+            .cloned()
+            .collect();
+        for asker in &open {
+            if ended.contains(&asker.id) && !next_reminded.contains(&asker.id) {
+                next_reminded.push(asker.id.clone());
+            }
+        }
+        if next_reminded != reminded {
+            let _ = write_id_list(
+                state,
+                &db,
+                project_id,
+                session_id,
+                REMINDED_KEY,
+                &next_reminded,
+            );
+        }
+        let expired_until = !ended.is_empty();
         if expired_until {
             let mut next_until = until_value
                 .and_then(Value::as_object)

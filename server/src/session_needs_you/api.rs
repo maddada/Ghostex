@@ -323,6 +323,9 @@ fn item_json(item: &store::NeedsYouItem) -> Value {
             value["snoozedUntil"] = json!(until);
         }
     }
+    if store::is_reminder(item) {
+        value["reminder"] = json!(true);
+    }
     value
 }
 
@@ -683,6 +686,46 @@ pub(crate) fn add_ghostex_item(
     title: &str,
     detail: &str,
 ) -> Result<String, DomainStateError> {
+    add_ghostex_item_of_kind(
+        state, db, repository, project_id, session_id, title, detail, "",
+    )
+}
+
+/// [`add_ghostex_item`] for a to-do that only brings back something the user was already asked
+/// (an older coordinator's open ask moved to its successor): marked a reminder
+/// (`store::REMINDER_KIND`), so every Inbox draws it with a clock.
+pub(crate) fn add_ghostex_reminder(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+) -> Result<String, DomainStateError> {
+    add_ghostex_item_of_kind(
+        state,
+        db,
+        repository,
+        project_id,
+        session_id,
+        title,
+        detail,
+        store::REMINDER_KIND,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_ghostex_item_of_kind(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+    kind: &str,
+) -> Result<String, DomainStateError> {
     crate::session_chat_open_questions::read_up_to_date(
         state, db, repository, project_id, session_id,
     );
@@ -704,6 +747,11 @@ pub(crate) fn add_ghostex_item(
         floor,
         &crate::coordinators::now_iso(),
     )?;
+    if !kind.is_empty() {
+        if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
+            open.kind = kind.to_string();
+        }
+    }
     store::write(db, project_id, session_id, &record)?;
     changed(state, db, repository, project_id, session_id, &record);
     Ok(item.tag)
@@ -1157,15 +1205,18 @@ pub(crate) fn turn_ended(state: &AppState, project_id: &str, session_id: &str, e
         return;
     };
     let mut record = NeedsYouRecord::of(&session);
+    if record.open.iter().all(|item| item.notified) {
+        return;
+    }
+    // A to-do the user snoozed before its first alert (a Ghostex-made one can be snoozed before
+    // its turn ends) has been seen: it never alerts, now or when its snooze ends, as a snoozed
+    // ask comes back without a sound.
     let newly: Vec<String> = record
         .open
         .iter()
-        .filter(|item| !item.notified)
+        .filter(|item| !item.notified && !store::is_snooze_active(item.snoozed_until.as_deref()))
         .map(|item| item.title.clone())
         .collect();
-    if newly.is_empty() {
-        return;
-    }
     for item in &mut record.open {
         item.notified = true;
     }
@@ -1173,6 +1224,9 @@ pub(crate) fn turn_ended(state: &AppState, project_id: &str, session_id: &str, e
         return;
     }
     remember(project_id, session_id, &record);
+    if newly.is_empty() {
+        return;
+    }
     let body = match newly.as_slice() {
         [one] => format!("{}: {one}", super::INBOX_FULL_NAME),
         [first, rest @ ..] => format!(

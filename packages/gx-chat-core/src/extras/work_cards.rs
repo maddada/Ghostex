@@ -1066,6 +1066,46 @@ pub(crate) fn snoozed(ask: &Value, key: &str, state: &ChatState, now_ms: i64) ->
     }
 }
 
+/// Whether an open work ask or to-do is only a reminder: gxserver marked it `reminder: true`
+/// (Ghostex re-filed it, or its snooze ended), or a snooze on it ended by the clock before
+/// gxserver's next frame. Its row carries `reminder: true` and every Inbox draws a clock in place
+/// of its question or page mark (desktop work_cards.rs `row_mark`, phone WorkCards.tsx).
+/// An Unsnooze sent from here brings a row back as it was, not as a reminder.
+///
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User: "please in the inbox if a ping comes in that's just a reminder give it a clock icon not a
+/// page/question icon please". The reminder is decided from what gxserver sends
+/// (server/src/session_needs_you/store.rs `REMINDER_KIND`); no client guesses from the words.
+pub(crate) fn reminder_of(ask: &Value, key: &str, state: &ChatState, now_ms: i64) -> bool {
+    if ask["reminder"] == true {
+        return true;
+    }
+    if snoozed(ask, key, state, now_ms) {
+        return false;
+    }
+    match state.extras.panels.work_snoozed.get(key) {
+        Some(until) if *until < 0 => false,
+        Some(until) if *until > 0 && *until <= now_ms => true,
+        _ => at_ms(text(ask, "snoozedUntil")).is_some_and(|until| until <= now_ms),
+    }
+}
+
+/// Whether a waiting form or page is back from a snooze that ended (gxserver's
+/// `remindedQuestionIds`, or its `laterQuestionUntil` end passing before the next frame): a
+/// reminder, as [`reminder_of`] says of an ask.
+pub(crate) fn question_reminded(state: &ChatState, id: &str, now_ms: i64) -> bool {
+    state
+        .session
+        .reminded_question_ids
+        .iter()
+        .any(|known| known == id)
+        || state
+            .session
+            .later_question_until
+            .get(id)
+            .is_some_and(|until| *until <= now_ms)
+}
+
 /// How long an Unsnooze sent from here holds over gxserver's `snoozedUntil` (`snoozed`): the
 /// round trip, with room to spare.
 pub const UNSNOOZED_HELD_MS: i64 = 60_000;
@@ -1465,6 +1505,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             });
             row["showInChat"] = show_in_chat(&turns, asked_in, &key);
             row["context"] = context_of(ask);
+            // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock (`reminder_of`).
+            if reminder_of(ask, &key, state, now_ms) {
+                row["reminder"] = json!(true);
+            }
             if is_snoozed {
                 let back = snooze_end(ask, &key, state);
                 row["snooze"] = Value::Null;
@@ -1577,6 +1621,11 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             row["preview"] = json!(format!(
                 "Waiting on your pick on question {escalated_tag} for over 24 hours."
             ));
+        }
+        // gxserver's 24-hour escalation of a question wait only reminds of a question the user
+        // already has: a clock (`reminder_of`).
+        if item["reminder"] == true {
+            row["reminder"] = json!(true);
         }
         row["showInChat"] = show_in_chat(&turns, changed_at, &key);
         needs.push((now_ms - at > DAY_MS, at, row));
@@ -2543,6 +2592,11 @@ fn question_rows_of(
                 "needs": true,
             });
             let mut row = base;
+            // Back from a snooze that ended: a reminder, drawn with a clock (`question_reminded`).
+            // A status keeps its own gray mark.
+            if !asker.seen_only && question_reminded(state, &asker.id, now_ms) {
+                row["reminder"] = json!(true);
+            }
             // A one-click question: its answers on the row and Reply, no Open step.
             if let Some(question) = (form && !asker.message_id.is_empty())
                 .then(|| one_click(state, &asker.message_id, &asker.id))

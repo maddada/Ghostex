@@ -345,6 +345,11 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
             ("titlebar/shield-check.svg", gpui::rgb(0x2fa865).into())
         };
     }
+    // Only a reminder of something already asked (gx-chat-core `work_cards::reminder_of`, where
+    // the user's decision is): a clock in the same pink, in place of its page or question mark.
+    if row["reminder"] == true && status == "needs" {
+        return ("titlebar/clock.svg", color);
+    }
     if row["page"] == true && status == "needs" {
         return ("titlebar/file.svg", color);
     }
@@ -393,6 +398,16 @@ pub(super) const DOCK_GAP: f32 = 10.0;
 const DOCK_LEAD: f32 = 23.0;
 /// A dock row's age slot is at least the ⋯ that takes its place under the pointer (`row_age_menu`).
 const AGE_SLOT_MIN: f32 = 26.0;
+/// The chevron that ends an Inbox group header (Statuses, Snoozed, Recent, Being built).
+pub(super) const DOCK_CHEVRON: f32 = 12.0;
+/// A row's trailing button (a ping's ⋯, a status's Seen check): the age slot's width, pulled past
+/// the row's padding so its centre sits on the header chevrons' centre line.
+///
+/// CDXC:Coordinators 2026-12-07 DECISION: User, of a status row's Seen check: "make this check
+/// mark align with the chevrons please". Every row's trailing icon in the Inbox lines up with the
+/// group chevrons above and below it.
+pub(super) const DOCK_TRAIL_BUTTON: f32 = AGE_SLOT_MIN;
+pub(super) const DOCK_TRAIL_BUTTON_RIGHT: f32 = -(DOCK_TRAIL_BUTTON - DOCK_CHEVRON) / 2.0;
 /// The rows' width before the dock has painted once (the chat box's own width).
 const DOCK_ROW_WIDTH_GUESS: f32 = 736.0;
 
@@ -1059,7 +1074,7 @@ impl NativeChatView {
             .child(
                 super::disclosure_motion::turned_chevron(turn, false)
                     .flex_shrink_0()
-                    .size(px(12.0 * s))
+                    .size(px(DOCK_CHEVRON * s))
                     .text_color(p.card_muted),
             )
             .when(line_above, |header| header.child(dock_group_line(p)))
@@ -1149,7 +1164,7 @@ impl NativeChatView {
             .child(
                 super::disclosure_motion::turned_chevron(turn, false)
                     .flex_shrink_0()
-                    .size(px(12.0 * s))
+                    .size(px(DOCK_CHEVRON * s))
                     .text_color(p.card_muted),
             )
             .when(line_above, |header| header.child(dock_group_line(p)))
@@ -3871,9 +3886,9 @@ impl NativeChatView {
                     .role(gpui::Role::Button)
                     .aria_label(label)
                     .absolute()
-                    .right(px(-2.0 * s))
+                    .right(px(DOCK_TRAIL_BUTTON_RIGHT * s))
                     .top(px((PROSE_LINE_HEIGHT - 22.0) / 2.0 * s))
-                    .w(px(AGE_SLOT_MIN * s))
+                    .w(px(DOCK_TRAIL_BUTTON * s))
                     .h(px(22.0 * s))
                     .flex()
                     .items_center()
