@@ -22,10 +22,33 @@ const NAMED: Duration = Duration::from_millis(4000);
 /// A part of the preview one of the page's settings shows or hides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Part {
-    /// The rail of icons left of the sidebar (`sidebarLayout` Rail).
-    Rail,
-    /// Toggle sidebar and Search in the sidebar's top row (`sidebarLayout` Classic).
-    ClassicTop,
+    /// The project and session group headers: the Project sidebar's, or the Unified sidebar's
+    /// while it is grouped by project.
+    ProjectHeaders,
+    /// The Unified sidebar's tag groups (`groupSessionsByTags`).
+    TagGroups,
+    /// The Unified sidebar's Moving section for working sessions (`unifiedWorkingSection`).
+    MovingSection,
+    /// The Project sidebar's collapsed Working section (`groupWorkingSessions`).
+    WorkingSection,
+    /// A project with no sessions, hidden by `sidebarHideProjectsWithoutSessions`.
+    EmptyProject,
+    /// The faded sessions of a computer that isn't connected (`sidebarHideDisconnectedMachines`).
+    OfflineRow,
+    /// A tab for each computer (`sidebarSeparateByMachine`).
+    ComputerTabs,
+    /// A second copy of a repository as its own project: while `sidebarMergeRepositoryCopies` is
+    /// off, and always with a tab per computer.
+    RepoCopy,
+    /// The row of Space icons at the top (`sidebarSpacesEnabled`).
+    SpacesBar,
+    /// The Active projects star at the start of the Spaces bar.
+    ActiveStar,
+    /// The wash of the selected Space's colour (`sidebarSpaceTint`).
+    SpaceTint,
+    /// The session list as a whole; it always shows, and is outlined while an order row is
+    /// pointed at.
+    SessionList,
     /// The wide New session button (`sidebarShowNewSessionButton`).
     NewSessionButton,
     /// The headers' new-session buttons at rest (`sidebarHeaderNewSessionAlwaysShown`).
@@ -36,8 +59,6 @@ pub(super) enum Part {
     LastActive,
     /// Agent icons only while a row is pointed at.
     AgentIconsOnHover,
-    /// Browser favicons only while a row is pointed at.
-    FaviconsOnHover,
     QuestionHighlight,
     BoldCoordinator,
     /// Computer icons only while a row is pointed at.
@@ -55,8 +76,18 @@ impl Part {
     /// What the line under the preview calls the part.
     pub(super) fn label(self) -> &'static str {
         match self {
-            Part::Rail => "Rail",
-            Part::ClassicTop => "Toggle sidebar and Search in the top row",
+            Part::ProjectHeaders => "Project headers",
+            Part::TagGroups => "Tag groups",
+            Part::MovingSection => "Moving section",
+            Part::WorkingSection => "Working section",
+            Part::EmptyProject => "Projects without sessions",
+            Part::OfflineRow => "Offline computer's sessions",
+            Part::ComputerTabs => "A tab per computer",
+            Part::RepoCopy => "Repository copy as its own project",
+            Part::SpacesBar => "Spaces bar",
+            Part::ActiveStar => "Active projects star",
+            Part::SpaceTint => "Space colour",
+            Part::SessionList => "Session list",
             Part::NewSessionButton => "New session button",
             Part::HeaderNewSession => "New session on headers",
             Part::ProjectIcons => "Project icons",
@@ -64,7 +95,6 @@ impl Part {
             Part::FileCount => "Changed-file count",
             Part::LastActive => "Last active time",
             Part::AgentIconsOnHover => "Agent icons only on hover",
-            Part::FaviconsOnHover => "Browser favicons only on hover",
             Part::QuestionHighlight => "Unanswered question highlight",
             Part::BoldCoordinator => "Bold coordinator title",
             Part::ComputerIconsOnHover => "Computer icons only on hover",
@@ -82,18 +112,27 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "sidebarSettingsPreset" => &[
             Part::ProjectIcons,
             Part::AgentIconsOnHover,
-            Part::FaviconsOnHover,
             Part::LastActive,
             Part::DiffStats,
             Part::FileCount,
         ],
-        "sidebarLayout" => &[Part::Rail, Part::ClassicTop],
+        "sidebarView" | "unifiedSessionOrder" | "projectSessionOrder" => &[Part::SessionList],
+        "sidebarSeparateByMachine" => &[Part::ComputerTabs],
+        "sidebarMergeRepositoryCopies" => &[Part::RepoCopy],
+        "sidebarSpacesEnabled" => &[Part::SpacesBar],
+        "sidebarActiveProjects" => &[Part::ActiveStar],
+        "sidebarSpaceTint" => &[Part::SpaceTint],
+        "groupSessionsByTags" => &[Part::TagGroups],
+        "unifiedGroupByProject" => &[Part::ProjectHeaders],
+        "unifiedWorkingSection" => &[Part::MovingSection],
+        "groupWorkingSessions" => &[Part::WorkingSection],
+        "sidebarHideProjectsWithoutSessions" => &[Part::EmptyProject],
+        "sidebarHideDisconnectedMachines" => &[Part::OfflineRow],
         "sidebarShowNewSessionButton" => &[Part::NewSessionButton],
         "sidebarHeaderNewSessionAlwaysShown" => &[Part::HeaderNewSession],
         "sidebarCardDetails" => &[
             Part::ProjectIcons,
             Part::AgentIconsOnHover,
-            Part::FaviconsOnHover,
             Part::LastActive,
             Part::DiffStats,
             Part::FileCount,
@@ -111,12 +150,45 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
 fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
     let on = |key: &str| values.bool(key);
     let links = values.string("sidebarSessionLinks");
+    let layout = Layout::of(values);
+    let spaces = ghostex_settings_catalog::spaces::enabled_with(|key| Some(values.bool(key)));
     vec![
-        (Part::Rail, values.string("sidebarLayout") != "classic"),
         (
-            Part::ClassicTop,
-            values.string("sidebarLayout") == "classic",
+            Part::ProjectHeaders,
+            !layout.unified || (layout.by_project && !layout.tags),
         ),
+        (Part::TagGroups, layout.tags),
+        (
+            Part::MovingSection,
+            layout.unified && !layout.tags && on("unifiedWorkingSection"),
+        ),
+        (
+            Part::WorkingSection,
+            !layout.unified && on("groupWorkingSessions"),
+        ),
+        (
+            Part::EmptyProject,
+            !layout.unified && !on("sidebarHideProjectsWithoutSessions"),
+        ),
+        (
+            Part::OfflineRow,
+            !layout.unified && !layout.separate && !on("sidebarHideDisconnectedMachines"),
+        ),
+        (Part::ComputerTabs, layout.separate),
+        (
+            Part::RepoCopy,
+            !layout.unified && (layout.separate || !on("sidebarMergeRepositoryCopies")),
+        ),
+        (Part::SpacesBar, spaces),
+        (
+            Part::ActiveStar,
+            spaces && on(ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY),
+        ),
+        (
+            Part::SpaceTint,
+            spaces && on(ghostex_settings_catalog::spaces::TINT_KEY),
+        ),
+        (Part::SessionList, true),
         (Part::NewSessionButton, on("sidebarShowNewSessionButton")),
         (
             Part::HeaderNewSession,
@@ -130,7 +202,6 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
             Part::AgentIconsOnHover,
             on("hideSessionAgentIconUntilHover"),
         ),
-        (Part::FaviconsOnHover, on("hideBrowserFaviconUntilHover")),
         (Part::QuestionHighlight, on("highlightPendingQuestions")),
         (Part::BoldCoordinator, on("sessionsBoldCoordinatorTitle")),
         (Part::ComputerIconsOnHover, on("hideComputerIconUntilHover")),
@@ -142,6 +213,39 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
         (Part::LinksOther, links == "always"),
         (Part::LinkBadges, links == "badge"),
     ]
+}
+
+/// How the saved settings arrange the preview's list: which sidebar, how it groups, and the
+/// order of its sessions. A change here moves rows at once; the parts it brings in or takes away
+/// grow or fold as usual.
+#[derive(Clone, Debug)]
+pub(super) struct Layout {
+    pub(super) unified: bool,
+    /// The Unified sidebar grouped by Session Tags.
+    pub(super) tags: bool,
+    /// The Unified sidebar grouped by project.
+    pub(super) by_project: bool,
+    /// A tab for each computer.
+    pub(super) separate: bool,
+    /// `unifiedSessionOrder` or `projectSessionOrder`, for the sidebar shown.
+    pub(super) order: String,
+}
+
+impl Layout {
+    pub(super) fn of(values: &SettingsValues) -> Self {
+        let unified = values.string("sidebarView") == "unified";
+        Self {
+            unified,
+            tags: unified && values.bool("groupSessionsByTags"),
+            by_project: unified && values.bool("unifiedGroupByProject"),
+            separate: values.bool("sidebarSeparateByMachine"),
+            order: values.string(if unified {
+                "unifiedSessionOrder"
+            } else {
+                "projectSessionOrder"
+            }),
+        }
+    }
 }
 
 /// How a part is drawn this frame.

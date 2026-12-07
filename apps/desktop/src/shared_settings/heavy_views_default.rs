@@ -11,8 +11,7 @@ use serde_json::Value;
 /// `automateViewTabHidden` missing from an existing user's settings file, once.
 ///
 /// CDXC:Extensions 2026-11-24 WHY:
-/// Same shape as `keep_old_dark_look_once` (dark_look_default.rs) and
-/// `migrate_sidebar_rail_default_once` (sidebar_rail_default.rs): a brand-new install has no
+/// Same shape as `keep_old_dark_look_once` (dark_look_default.rs): a brand-new install has no
 /// settings file at its first start (or an unfinished first-run setup) and gets the opt-in
 /// defaults; an existing user with a completed setup keeps any of the three views they had not
 /// explicitly disabled. The marker file records that this has run so it never runs twice and a new

@@ -67,8 +67,7 @@ pub(crate) fn workspace_badge(icon: &str, color: gpui::Hsla, size: f32) -> AnyEl
 impl GhostexGpuiApp {
     /// Whether the Spaces row leads with the workspace tile now: this computer's section is shown,
     /// its daemon has two or more workspaces (gxserver publishes none while the Workspaces
-    /// feature is off), and the row shows no other workspace's Spaces. Shown in both Rail and
-    /// Classic layouts.
+    /// feature is off), and the row shows no other workspace's Spaces.
     pub(super) fn native_sidebar_workspace_tile_shown(&self) -> bool {
         self.native_sidebar
             .snapshot

@@ -175,14 +175,6 @@ impl GhostexPaths {
         self.state_dir.join("theme-setups-2026-12-03-split")
     }
 
-    /// Written once the rail's on-by-default change has run over an existing settings file
-    /// (`migrate_sidebar_rail_default_once` in the desktop app).
-    pub fn sidebar_rail_default_marker_file(&self) -> PathBuf {
-        // v2: the step switches to Rail (it kept Classic in a build of the same day, which wrote the
-        // first marker).
-        self.state_dir.join("sidebar-rail-default-migrated-v2")
-    }
-
     /// Written once the Native mode first-launch announcement check has run over an existing
     /// settings file (`migrate_native_mode_intro_once` in the desktop app).
     pub fn native_mode_intro_marker_file(&self) -> PathBuf {

@@ -243,18 +243,6 @@ pub(crate) fn record_gpui_surface_opened_telemetry(
         .detach();
 }
 
-/// The sidebar's layout changed: `layout` is "rail" or "classic", `source` "settings" (gxserver
-/// re-checks both, server/src/telemetry/taxonomy.rs `SIDEBAR_LAYOUTS`).
-pub(crate) fn record_gpui_sidebar_layout_changed_telemetry(
-    layout: &'static str,
-    source: &'static str,
-) {
-    record_gpui_client_event_on_thread(
-        "sidebar_layout.changed",
-        serde_json::json!({ "layout": layout, "source": source }),
-    );
-}
-
 /// Zero-PII onboarding milestone (`server/src/telemetry/taxonomy.rs` `ONBOARDING_STEPS`).
 pub(crate) fn record_gpui_onboarding_step_telemetry(step: &'static str) {
     record_gpui_client_event_on_thread("onboarding.step", serde_json::json!({ "step": step }));

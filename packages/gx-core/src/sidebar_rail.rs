@@ -1,9 +1,12 @@
-//! The rail: the narrow column of pinnable icons at the window's left edge (`sidebarLayout` "rail").
+//! The rail: the narrow column of pinnable icons at the window's left edge.
 //! Which items exist, their ⋯ menu groups, the default pins, and how a pin, an unpin or a drag
 //! changes `sidebarRailPins`. The desktop and the web build draw it (app/sidebar_rail/).
 //!
 //! CDXC:Sidebar 2026-11-20 DECISION:
 //! User (rail page, Q4297 C; then the build brief for 11.12.0): "add a new static sidebar on Ghostex that allows the user to pin stuff there". A 40px rail of 20px icons at the window's left that stays when the sidebar hides. Pinned by default: Search, Notifications, Main Hub, Agents Hub, All Automations, Hermes, Claude and Grok Bot; everything else is under its ⋯ menu, each row with a pin ("Pin to rail"); pinned icons drag into any order; an unpinned row still opens on a click and its icon shows under a dashed line while its view is showing, then leaves. The account usage toggle and the workspace sit at the rail's foot and are not pins.
+//!
+//! CDXC:Sidebar 2026-12-07 DECISION:
+//! User: "please fully remove "Classic" rail style we don't need it just keep the newer one." The rail is the only sidebar layout: the Sidebar layout setting (`sidebarLayout`, Rail or Classic) and the Classic sidebar's top row (Toggle sidebar, Search and the bell) are gone, on the desktop and the web build. A settings file that still says `sidebarLayout` "classic" is read as usual and the key is ignored, so it opens on the rail. Supersedes the 2026-11-20 decisions on the Rail and Classic choice and the one-time switch of existing settings files to the rail.
 //! SEE-ALSO: packages/settings-catalog/src/data/defaults.rs (`sidebarRailPins`, the same default list), apps/desktop/src/app/sidebar_rail/ (the renderer).
 
 use serde_json::{Map, Value};
@@ -13,9 +16,6 @@ pub const RAIL_PINS_SETTINGS_KEY: &str = "sidebarRailPins";
 
 /// The host command type of the rail's menu rows (pin, unpin, move, run).
 pub const RAIL_COMMAND_TYPE: &str = "sidebarRail";
-
-/// The settings key choosing the rail ("rail") or the classic sidebar ("classic").
-pub const SIDEBAR_LAYOUT_SETTINGS_KEY: &str = "sidebarLayout";
 
 /// One thing the rail can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,14 +108,6 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
 /// The item with `key`.
 pub fn rail_item(key: &str) -> Option<RailItem> {
     RAIL_ITEMS.iter().copied().find(|item| item.key == key)
-}
-
-/// Whether `settings` chooses the rail. A file without the key is a new install's: the rail.
-pub fn rail_layout_on(settings: &Map<String, Value>) -> bool {
-    settings
-        .get(SIDEBAR_LAYOUT_SETTINGS_KEY)
-        .and_then(Value::as_str)
-        != Some("classic")
 }
 
 /// The start of a link's pin key (`link:<id>`): one of the user's own links (custom_links.rs).
