@@ -21,8 +21,8 @@ use crate::MAX_APNS_PAYLOAD_BYTES;
 
 /// The title every alert shows unless the phone decrypts the envelope and replaces it.
 pub const ALERT_TITLE: &str = "Ghostex";
-/// Each event's fixed words. They follow gxserver's alert words (`server/src/push/message.rs`, `AlertKind::words`),
-/// with `approval` added here; gxserver's "Running low" words have no kind here.
+/// Each event's fixed words: gxserver's alert words for each of its kinds (`server/src/push/message.rs`,
+/// `AlertKind::words` and `AlertKind::relay_kind`).
 pub const ALERT_WORDS: &[(&str, &str)] = &[
     ("finished", "Finished"),
     ("approval", "Waiting for approval"),
@@ -37,6 +37,10 @@ pub const ALERT_WORDS: &[(&str, &str)] = &[
     (
         "usageLow",
         "Running low: sign in to another account on your computer",
+    ),
+    (
+        "approvalWaiting",
+        "Waiting for your approval: tap to open Approvals",
     ),
 ];
 /// The kind of a background push: no alert, only `content-available`.
