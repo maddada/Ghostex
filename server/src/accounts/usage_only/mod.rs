@@ -205,6 +205,29 @@ pub(crate) const USER_ASKED: &str = "gxUserAsked";
 /// sends under this key is overwritten there.
 pub(crate) const ON_PHONE: &str = "gxOnPhone";
 
+/// Whether any window in `cached` had usage whose reset time has passed since it was last read, so
+/// a stale pre-reset percentage does not linger for up to an hour after the window cleared.
+fn reset_passed(cached: &Cached) -> bool {
+    let Some(updated_at) = cached
+        .updated_at
+        .as_deref()
+        .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+        .map(|at| at.with_timezone(&chrono::Utc))
+    else {
+        return false;
+    };
+    let now = chrono::Utc::now();
+    cached.usage.iter().any(|window| {
+        window.used_percent > 0.0
+            && window
+                .resets_at
+                .as_deref()
+                .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+                .map(|at| at.with_timezone(&chrono::Utc))
+                .is_some_and(|reset| updated_at < reset && reset <= now)
+    })
+}
+
 /// Whether an account may be read again right now when asked (Refresh): agy at most once a
 /// minute when the user asked, and on its normal freshness (an hour) when an agent did.
 ///
@@ -357,7 +380,11 @@ pub(crate) fn rows(
             {
                 now.push(account)
             }
-            Some(cached) if cached.fetched_at.elapsed() < fresh_for(account.provider) => {}
+            Some(cached)
+                if cached.fetched_at.elapsed() < fresh_for(account.provider)
+                    && !(reset_passed(&cached)
+                        && (account.provider != UsageProvider::Antigravity
+                            || cached.fetched_at.elapsed() >= antigravity::AT_MOST_EVERY)) => {}
             _ => later.push(account),
         }
     }
