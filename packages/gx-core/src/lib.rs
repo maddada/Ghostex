@@ -188,7 +188,8 @@ pub use crate::sidebar_actions::{
     REMOTE_SESSION_MESSAGE_TYPES, SESSION_SNOOZE_PRESETS, SNOOZE_MESSAGE_TYPES, SORT_ACTIONS,
 };
 pub use crate::sidebar_actions::{
-    close_confirmation, close_source, sidebar_close_targets, CloseConfirmation,
+    close_confirmation, close_confirmation_for, close_source, menu_row_asks_first,
+    sidebar_close_targets, CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
 };
 pub use crate::sidebar_actions::{
     delayed_send_seed, group_sessions_by_tags_list, normalize_remote_machine_settings,

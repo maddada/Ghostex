@@ -242,7 +242,9 @@ pub(crate) fn attention_state(session: &Value, generated_at: &str) -> Value {
         "kind".to_string(),
         Value::String(if finished { "finished" } else { "needsInput" }.to_string()),
     );
-    if manual_unread {
+    let quiet_while_viewing =
+        finished && activity.get("quietWhileViewing").and_then(Value::as_bool) == Some(true);
+    if manual_unread || quiet_while_viewing {
         output.insert("alerts".to_string(), Value::Bool(false));
     }
     // A finished turn whose handover ends with Blocked or Needs you still waits on the user, for

@@ -153,6 +153,12 @@ fn values(local: LocalSpaces<'_>) -> BTreeMap<String, Value> {
                 .and_then(Value::as_bool)
                 .unwrap_or(false)),
         );
+        // The uploaded logo (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs `is_space_logo`),
+        // `""` for none so a Remove logo reaches the other computers. An older computer ignores it.
+        out.insert(
+            key("space", "logo", &space_id),
+            json!(space.get("logo").and_then(Value::as_str).unwrap_or("")),
+        );
         for group in strings(space.get("memberCollectionIds")) {
             group_space.entry(group).or_insert_with(|| space_id.clone());
         }
@@ -416,6 +422,11 @@ pub fn apply_spaces_entries(
             })
             .unwrap_or(false);
         entry["hidden"] = json!(hidden);
+        let logo = value_of("space", "logo", space)
+            .and_then(|value| value.as_str().map(str::to_string))
+            .or_else(|| local_text(local.spaces, "spaces", space, "logo"))
+            .filter(|logo| ghostex_gx_protocol::is_space_logo(logo));
+        entry["logo"] = json!(logo);
         space_map.insert(space.clone(), entry);
         space_order.push(json!(space));
     }
@@ -575,6 +586,21 @@ pub fn describe_spaces_key(
         };
         return Some(format!(
             "Space “{}” is {}, as on {}; {} had it {}.",
+            name_of("space", id),
+            state(&conflict.kept.value),
+            conflict.kept.origin_name,
+            conflict.lost.origin_name,
+            state(&conflict.lost.value),
+        ));
+    }
+    // A logo is a picture, never shown as its data: said as changed or removed.
+    if (kind, field) == ("space", "logo") {
+        let state = |value: &Option<Value>| match value {
+            Some(Value::String(text)) if !text.is_empty() => "a logo",
+            _ => "no logo",
+        };
+        return Some(format!(
+            "Space “{}” has {}, as on {}; {} had {}.",
             name_of("space", id),
             state(&conflict.kept.value),
             conflict.kept.origin_name,

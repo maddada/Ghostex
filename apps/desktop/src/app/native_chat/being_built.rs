@@ -1,6 +1,7 @@
 //! The Inbox's Being built row and the list it opens (gx-chat-core `extras::being_built`, the
 //! dock's `beingBuilt`): the row sits with Snoozed and Recent; a click opens the list over the
-//! chat, inside the chat's own window, above the Inbox card.
+//! chat, inside the chat's own window, above the Inbox card. A page's "Read message" shows the
+//! user's whole message in the same panel, drawn by the transcript's own prompt and picture code.
 //!
 //! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
 //! server/src/coordinators/coming_pages.rs; the phone draws the same list as a sheet
@@ -103,9 +104,10 @@ impl NativeChatView {
     }
 
     /// The open list, drawn over the chat above the Inbox card (its parent, which is `relative`):
-    /// a header with the count and an X, then each page. A click outside it closes it.
+    /// a header with the count and an X, then each page, or the message one page was asked in. A
+    /// click outside it closes it.
     pub(super) fn being_built_panel(
-        &self,
+        &mut self,
         value: &Value,
         window_height: f32,
         p: &ChatAppearance,
@@ -125,6 +127,40 @@ impl NativeChatView {
             p.composer_background.opacity(1.0),
             light,
         );
+        let reading = &panel["reading"];
+        let back = reading["back"].clone();
+        let back_button = reading.is_object().then(|| {
+            div()
+                .id("being-built-back")
+                .role(gpui::Role::Button)
+                .aria_label(text(reading, "backLabel").to_string())
+                .flex_shrink_0()
+                .size(px(28.0 * s))
+                .ml(px(-8.0 * s))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0 * s))
+                .chat_cursor_pointer()
+                .hover(|style| style.bg(p.foreground.opacity(0.06)))
+                .child(
+                    svg()
+                        .path("titlebar/chevron-left.svg")
+                        .size(px(14.0 * s))
+                        .text_color(p.card_muted),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.invoke(back.clone(), cx);
+                }))
+        });
+        let (title, subtitle) = if reading.is_object() {
+            (text(reading, "title").to_string(), String::new())
+        } else {
+            (
+                text(panel, "title").to_string(),
+                text(panel, "subtitle").to_string(),
+            )
+        };
         let header = div()
             .w_full()
             .h(px(44.0 * s))
@@ -135,26 +171,34 @@ impl NativeChatView {
             .pr(px(8.0 * s))
             .border_b_1()
             .border_color(p.composer_border)
-            .child(
-                svg()
-                    .path("titlebar/tool.svg")
-                    .flex_shrink_0()
-                    .size(px(14.0 * s))
-                    .text_color(p.card_muted),
-            )
+            .when_some(back_button, |header, back| header.child(back))
+            .when(!reading.is_object(), |header| {
+                header.child(
+                    svg()
+                        .path("titlebar/tool.svg")
+                        .flex_shrink_0()
+                        .size(px(14.0 * s))
+                        .text_color(p.card_muted),
+                )
+            })
             .child(
                 div()
+                    .min_w_0()
+                    .when(reading.is_object(), |title| title.flex_1())
+                    .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.foreground)
-                    .child(text(panel, "title").to_string()),
+                    .child(title),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(p.card_muted)
-                    .child(text(panel, "subtitle").to_string()),
-            )
+            .when(!reading.is_object(), |header| {
+                header.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(p.card_muted)
+                        .child(subtitle),
+                )
+            })
             .child(
                 div()
                     .id("being-built-close")
@@ -177,17 +221,29 @@ impl NativeChatView {
                         this.invoke(close.clone(), cx);
                     })),
             );
-        let entries: Vec<Value> = panel["entries"].as_array().cloned().unwrap_or_default();
-        let mut list = div()
-            .id("being-built-list")
-            .w_full()
-            .flex()
-            .flex_col()
-            .max_h(px(window_height * PANEL_HEIGHT_SHARE))
-            .overflow_y_scroll();
-        for (index, entry) in entries.iter().enumerate() {
-            list = list.child(self.being_built_entry(entry, index, p, cx));
-        }
+        let list = if reading.is_object() {
+            div()
+                .id("being-built-reading")
+                .w_full()
+                .max_h(px(window_height * PANEL_HEIGHT_SHARE))
+                .overflow_y_scroll()
+                .px(px(14.0 * s))
+                .py(px(12.0 * s))
+                .child(self.being_built_request(&reading["message"], p, cx))
+        } else {
+            let entries: Vec<Value> = panel["entries"].as_array().cloned().unwrap_or_default();
+            let mut list = div()
+                .id("being-built-list")
+                .w_full()
+                .flex()
+                .flex_col()
+                .max_h(px(window_height * PANEL_HEIGHT_SHARE))
+                .overflow_y_scroll();
+            for (index, entry) in entries.iter().enumerate() {
+                list = list.child(self.being_built_entry(entry, index, p, cx));
+            }
+            list
+        };
         let body = div()
             .id("being-built-panel")
             .relative()
@@ -258,22 +314,25 @@ impl NativeChatView {
                     .text_color(p.foreground)
                     .child(text(entry, "title").to_string()),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0 * s))
-                    .text_size(px(13.0 * s))
-                    .text_color(p.card_muted)
-                    .child(
-                        svg()
-                            .path(state_icon(&text(entry, "stateIcon")))
-                            .size(px(13.0 * s))
-                            .text_color(p.card_muted),
-                    )
-                    .child(text(entry, "stateLabel").to_string()),
-            );
+            // A page that is simply being built says nothing here: the list's header says it.
+            .when(entry["stateShown"] != false, |top| {
+                top.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0 * s))
+                        .text_size(px(13.0 * s))
+                        .text_color(p.card_muted)
+                        .child(
+                            svg()
+                                .path(state_icon(&text(entry, "stateIcon")))
+                                .size(px(13.0 * s))
+                                .text_color(p.card_muted),
+                        )
+                        .child(text(entry, "stateLabel").to_string()),
+                )
+            });
         let mut meta = div()
             .pl(indent)
             .flex()
@@ -300,7 +359,13 @@ impl NativeChatView {
             }
         }
         let ask = text(entry, "ask");
-        let buttons: Vec<Value> = entry["buttons"].as_array().cloned().unwrap_or_default();
+        // "Read message" first, then Restart and Drop on a stopped page.
+        let buttons: Vec<Value> = entry["read"]
+            .is_object()
+            .then(|| entry["read"].clone())
+            .into_iter()
+            .chain(entry["buttons"].as_array().cloned().unwrap_or_default())
+            .collect();
         let fills = p.neutral_button_fills();
         div()
             .w_full()
@@ -330,6 +395,7 @@ impl NativeChatView {
                             let command = button["command"].clone();
                             div()
                                 .id(("being-built-button", index * 4 + at))
+                                .aria_label(text(&button, "label").to_string())
                                 .role(gpui::Role::Button)
                                 .h(px(24.0 * s))
                                 .px(px(9.0 * s))
@@ -348,6 +414,43 @@ impl NativeChatView {
                         })),
                 )
             })
+            .into_any_element()
+    }
+
+    /// The user's message a page was asked in, as the transcript draws a sent message: its
+    /// pictures above, then the bubble with the whole text (`prompt_body`, which renders the
+    /// Markdown and the pictures it names).
+    fn being_built_request(
+        &mut self,
+        message: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let id = text(message, "id").to_string();
+        let body = text(message, "text").to_string();
+        let mut bubble_appearance = p.clone();
+        bubble_appearance.prose = p.strengthened(p.primary);
+        bubble_appearance.code_text = p.primary;
+        let thumbnails = self.user_image_thumbnails(message, p, cx);
+        let bubble = (!body.trim().is_empty()).then(|| {
+            div()
+                .max_w(gpui::relative(0.9))
+                .min_w_0()
+                .rounded(px(16.0 * s))
+                .p(px(12.0 * s))
+                .bg(p.user_message)
+                .child(self.prompt_body(&id, message, body.clone(), &bubble_appearance, p, cx))
+        });
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(4.0 * s))
+            .when(!p.left_aligned(), |column| column.items_end())
+            .children(thumbnails)
+            .children(bubble)
             .into_any_element()
     }
 }

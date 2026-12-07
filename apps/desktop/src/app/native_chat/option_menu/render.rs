@@ -92,7 +92,18 @@ impl ChatOptionMenuPanel {
                 )
             });
         } else if let Some(command) = row.get("command") {
-            let confirm = row["confirm"] == true;
+            // With Confirm before closing a session set to Never, a Close row runs on its first
+            // press (gx-core `menu_row_asks_first`); a shared session row wraps the sidebar's
+            // command in `sidebarMenu`.
+            let asks_first = ghostex_gx_core::menu_row_asks_first(
+                if command["type"] == "sidebarMenu" {
+                    &command["command"]
+                } else {
+                    command
+                },
+                crate::app::gx_store::close_confirm_mode(),
+            );
+            let confirm = row["confirm"] == true && asks_first;
             if confirm && !self.press_confirm(index, cx) {
                 return;
             }

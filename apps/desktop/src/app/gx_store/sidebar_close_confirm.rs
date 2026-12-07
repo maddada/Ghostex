@@ -7,7 +7,10 @@
 //! apps/desktop/src/app/window/close_sessions_confirm_modal.rs (the dialog),
 //! apps/desktop/src/app/focus/agents_tab_actions.rs (the tab closes and Cmd+W that ask through it).
 
-use ghostex_gx_core::{CloseConfirmation, SessionKey, close_confirmation, sidebar_close_targets};
+use ghostex_gx_core::{
+    CONFIRM_SESSION_CLOSE_SETTING_KEY, CloseConfirmMode, CloseConfirmation, SessionKey,
+    close_confirmation_for, sidebar_close_targets,
+};
 use gpui::AppContext;
 use serde_json::Value;
 
@@ -22,14 +25,25 @@ use crate::app::window::{
 pub(crate) type PendingSessionClose =
     Box<dyn FnOnce(&mut GhostexGpuiApp, &mut gpui::Context<GhostexGpuiApp>)>;
 
+/// Confirm before closing a session, as saved (Smart when unset).
+pub(crate) fn close_confirm_mode() -> CloseConfirmMode {
+    CloseConfirmMode::from_setting(
+        crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get(CONFIRM_SESSION_CLOSE_SETTING_KEY)
+            .and_then(Value::as_str),
+    )
+}
+
 /// A confirmation callback that also receives the optional checkbox's final checked state.
 pub(crate) type PendingSessionConfirmWithCheckbox =
     Box<dyn FnOnce(&mut GhostexGpuiApp, bool, &mut gpui::Context<GhostexGpuiApp>)>;
 
 impl GhostexGpuiApp {
-    /// Asks first when closing `sessions` would stop a coordinator or a busy agent: opens the
-    /// question, keeps `close` for its Close button, and answers true, so the caller stops. Answers
-    /// false (run the close now) when nothing is busy, or when this is the confirmed close running.
+    /// Asks first when closing `sessions` would stop a coordinator or a busy agent (or any
+    /// session, or none, as Confirm before closing a session says): opens the question, keeps
+    /// `close` for its Close button, and answers true, so the caller stops. Answers false (run the
+    /// close now) when nothing asks, or when this is the confirmed close running.
     pub(crate) fn gx_store_ask_before_close(
         &mut self,
         sessions: &[SessionKey],
@@ -39,7 +53,8 @@ impl GhostexGpuiApp {
         if self.gx_store.session_close_confirmed {
             return false;
         }
-        let Some(confirmation) = close_confirmation(&self.gx_store.core, sessions) else {
+        let mode = close_confirm_mode();
+        let Some(confirmation) = close_confirmation_for(&self.gx_store.core, sessions, mode) else {
             return false;
         };
         self.gx_store_confirm_in_app(confirmation, close, cx);
@@ -54,7 +69,7 @@ impl GhostexGpuiApp {
     /// one instead that looks like the other dialogs we have". The sidebar's confirmations (Remove
     /// GBot, Destroy Box) ask through the dialog a busy close already uses, not `window.prompt`.
     /// Close Group and Remove Department ask "Are you sure?" in their menu row instead since
-    /// 2026-12-06 (CDXC:ContextMenus 2026-12-06 in gx-core confirm_in_place.rs, CDXC:GBots
+    /// 2026-12-06 (CDXC:ContextMenus 2026-12-07 in gx-core confirm_in_place.rs, CDXC:GBots
     /// 2026-12-06 in native_sidebar/gbots_departments.rs).
     pub(crate) fn gx_store_confirm_in_app(
         &mut self,
