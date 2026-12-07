@@ -16,6 +16,11 @@ impl crate::GhostexGpuiApp {
         false
     }
 
+    /// A browser page has no traffic lights, so the rail's top slot keeps Toggle sidebar.
+    pub(crate) fn window_lights_in_rail(&self) -> bool {
+        false
+    }
+
     /// The page never floats the sidebar over the window's full height (that is macOS only).
     pub(crate) fn floating_sidebar_full_height(&self) -> bool {
         false

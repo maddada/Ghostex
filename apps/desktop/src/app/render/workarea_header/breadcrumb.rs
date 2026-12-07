@@ -98,26 +98,31 @@ impl GhostexGpuiApp {
         both the toggles move left to the x they have on Windows and Linux
         (`window_controls_reserved`, `sidebar_toggle_leading_x`).
         */
-        let leading_inset = if self.sidebar_collapsed {
+        // With the card stepping around the macOS lights in the rail's top slot
+        // (`work_area_card_notch`), the band starts at the step's edge
+        // (render/workarea_header/band.rs), so the row keeps the bell at its window x, a few points
+        // past the tab. While the sidebar slides open the step narrows as the card moves right, and
+        // the row holds that x until the card's own edge padding passes it.
+        let leading_inset = match self.work_area_card_notch() {
+            Some(notch) => (sidebar_toggle_leading_x(true)
+                - self.sidebar_rail_width()
+                - self.work_area_frame_left_gutter(false)
+                - self.work_area_card_notch_full_width())
+            .max(WORKAREA_HEADER_EDGE_PADDING + WORK_AREA_FRAME_BORDER - notch.width)
+            .max(0.0),
             // Inside the work area frame's card the header starts one gutter plus the card's 1pt
             // border in from the window's edge, so the inset drops by both and the toggles land at
             // the window x `sidebar_toggle_leading_x` gives.
             // The rail stays left of the card when the sidebar hides (app/sidebar_rail/), and the
             // card starts at its edge with no gutter (`work_area_frame_left_gutter`).
-            // With the rail on, the macOS lights sit the rail's width further right, over this
-            // header while they show (`window_lights_rail_shift`), so it starts past them.
-            (sidebar_toggle_leading_x(self.window_controls_reserved())
-                + if self.window_controls_reserved() {
-                    self.window_lights_rail_shift()
-                } else {
-                    0.0
-                }
-                - self.sidebar_rail_width()
-                - self.work_area_frame_left_gutter(false)
-                - WORK_AREA_FRAME_BORDER)
-                .max(WORKAREA_HEADER_EDGE_PADDING)
-        } else {
-            WORKAREA_HEADER_EDGE_PADDING
+            None if self.sidebar_collapsed => {
+                (sidebar_toggle_leading_x(self.window_controls_reserved())
+                    - self.sidebar_rail_width()
+                    - self.work_area_frame_left_gutter(false)
+                    - WORK_AREA_FRAME_BORDER)
+                    .max(WORKAREA_HEADER_EDGE_PADDING)
+            }
+            None => WORKAREA_HEADER_EDGE_PADDING,
         };
         h_flex()
             .pl(px(leading_inset))

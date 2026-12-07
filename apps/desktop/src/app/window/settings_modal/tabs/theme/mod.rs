@@ -643,20 +643,6 @@ impl ThemeTab {
                 cx,
             ));
         }
-        if cfg!(target_os = "macos") && t.visible("showWindowButtonsWhenSidebarCollapsed") {
-            rows.push(toggle_field(
-                self,
-                &p,
-                "showWindowButtonsWhenSidebarCollapsed",
-                t.spec_plain(
-                    "showWindowButtonsWhenSidebarCollapsed",
-                    "Show the window buttons when the sidebar is collapsed",
-                    "Keep the red, yellow and green window buttons in the window's top left while the sidebar is collapsed. Off hides them until you open the floating sidebar, which carries them in its top row. Full screen keeps its own title bar either way.",
-                ),
-                values.bool("showWindowButtonsWhenSidebarCollapsed"),
-                cx,
-            ));
-        }
         // CDXC:AppModal 2026-11-10 DECISION in window/round_close_button.rs: dialogs and toasts
         // close from their top left on macOS; this row puts the X back on the right.
         if cfg!(target_os = "macos") && t.visible("closeButtonsOnRight") {
