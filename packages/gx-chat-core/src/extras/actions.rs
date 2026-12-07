@@ -188,8 +188,7 @@ pub fn handle_with_ids(
         }
         // The Inbox's Statuses section: fold it, unfold it, show all or the first few.
         ActionKind::InboxStatuses => {
-            crate::extras::inbox_statuses::handle(state, &action.params);
-            Vec::new()
+            crate::extras::inbox_statuses::handle(state, &action.params, &mut next_request_id)
         }
         // The Inbox's Pings header: fold it, Snooze all, Mark all read (inbox_pings.rs).
         ActionKind::InboxPings => {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Answer a coordinator's suggestion from its card:** a suggestion in the Inbox now opens with **Not now**, **Reply** and **Do it** instead of only Seen. Do it tells the coordinator to go ahead, Reply opens a box in the card to send your own words, and Not now just clears it; the card goes at once and the message is retried in the background, with a ping only if it can't be delivered. On the computer, the web and the phone.
 - **Upgrade to v2 starts blank, without an import list:** a coordinator moved to v2 no longer asks what to import or copies your standing instructions; its first message says you can ask it to bring back anything from the old coordinator, which stays open as a backup. The Meet Coordinators v2 window also reads more simply.
 - **A thread's status stays read:** opening a status a stopped thread left in a coordinator's Inbox now moves it to Recent for good on every computer and the phone, instead of bringing it back a moment later; and a status titled from a brief that starts with a quote keeps its opening quote.
 - **Mark all read clears the ping count:** pressing Mark all read in the Inbox's Pings header now also clears the pink ping number and the sidebar dot, like email; the pings stay in the list, dimmed, and a new ping counts again. On the computer, the web and the phone.

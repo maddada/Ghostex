@@ -129,6 +129,7 @@ mod startup_delivery;
 mod status_rows;
 mod strip_overflow;
 mod subagent_view;
+mod suggestion_card;
 mod system_cards;
 mod terminal_ready;
 mod theme_card;

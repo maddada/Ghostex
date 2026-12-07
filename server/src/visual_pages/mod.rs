@@ -38,14 +38,15 @@ mod thumbnail;
 mod version;
 
 pub(crate) use answers::{
-    is_answers_route, mark_flow_page_seen, submit as submit_answers, submit_outside_answers,
+    deliver_message as deliver_chat_message, is_answers_route, mark_flow_page_seen,
+    submit as submit_answers, submit_outside_answers,
     ANSWERS_BODY_MAX_BYTES as VISUAL_PAGE_ANSWERS_BODY_MAX_BYTES,
 };
 pub(crate) use autofix::autofix_page;
 pub(crate) use builtin::with_app_block;
 pub(crate) use delivery::{
-    is_retried_answer_send, resume as resume_answer_deliveries, retry as retry_answer_delivery,
-    shared_status as shared_answer_status,
+    is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
+    retry as retry_answer_delivery, shared_status as shared_answer_status,
 };
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub(crate) use exported::{

@@ -348,7 +348,7 @@ async fn attempt(
     error.map_or(Ok(()), |error| Err(plain_reason(&error)))
 }
 
-fn plain_reason(error: &str) -> String {
+pub(crate) fn plain_reason(error: &str) -> String {
     let error = serde_json::from_str::<Value>(error).ok();
     let code = error
         .as_ref()

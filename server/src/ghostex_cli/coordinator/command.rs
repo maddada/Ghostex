@@ -1136,7 +1136,7 @@ fn suggest(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&answer);
     } else {
         println!(
-            "{} added under Statuses: \"{}\". Silent; the user marks it Seen.",
+            "{} added under Statuses: \"{}\". Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
             agents::text(&answer, "id"),
             agents::text(&answer, "title"),
         );

@@ -162,7 +162,7 @@ impl NativeChatView {
     /// medium weight, not bold. The desktop dock had the same mix, so it follows.
     /// SEE-ALSO: apps/mobile/app/src/chat/native/cards/workItemParts.tsx (`buttonLabel`).
     #[allow(clippy::too_many_arguments)]
-    fn dock_tone_button(
+    pub(super) fn dock_tone_button(
         &self,
         id: impl Into<gpui::ElementId>,
         label: &str,
