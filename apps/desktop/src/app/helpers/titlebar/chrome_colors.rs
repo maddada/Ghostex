@@ -106,26 +106,27 @@ workarea header that replaced it paints the workspace background so it has no ed
 pub(crate) fn sidebar_chrome_gradient_fill(angle: f32) -> gpui::Background {
     gpui::linear_gradient(
         angle,
-        gpui::linear_color_stop(
-            rgb(GPUI_TITLEBAR_GRADIENT_LEFT_RGB.load(Ordering::Relaxed) as u32),
-            0.,
-        ),
-        gpui::linear_color_stop(
-            rgb(GPUI_TITLEBAR_GRADIENT_RIGHT_RGB.load(Ordering::Relaxed) as u32),
-            1.,
-        ),
+        gpui::linear_color_stop(sidebar_chrome_gradient_top_color(), 0.),
+        gpui::linear_color_stop(sidebar_chrome_gradient_bottom_color(), 1.),
     )
 }
 
 /// The colour the sidebar's chrome gradient starts from at its top edge, for the machine tabs' fade.
+/// Both stops take the selected Space's colour (helpers/space_tint.rs), so every fade matches the fill.
 pub(crate) fn sidebar_chrome_gradient_top_color() -> Hsla {
-    rgb(GPUI_TITLEBAR_GRADIENT_LEFT_RGB.load(Ordering::Relaxed) as u32).into()
+    space_tinted_rgb(
+        GPUI_TITLEBAR_GRADIENT_LEFT_RGB.load(Ordering::Relaxed) as u32,
+        SpaceTintPart::Chrome,
+    )
 }
 
 /// The colour the sidebar's chrome gradient reaches at its bottom edge, for the list's fade ramp,
 /// which has to fade into the sidebar there rather than sit on a flat fill.
 pub(crate) fn sidebar_chrome_gradient_bottom_color() -> Hsla {
-    rgb(GPUI_TITLEBAR_GRADIENT_RIGHT_RGB.load(Ordering::Relaxed) as u32).into()
+    space_tinted_rgb(
+        GPUI_TITLEBAR_GRADIENT_RIGHT_RGB.load(Ordering::Relaxed) as u32,
+        SpaceTintPart::Chrome,
+    )
 }
 
 /// The line that shows where a dragged view-strip tab would land (see `view_strip_drop_line`).

@@ -57,6 +57,7 @@ impl GhostexGpuiApp {
             initial_name: text("spaceName"),
             initial_icon: text("spaceIcon"),
             initial_color: text("spaceColor"),
+            initial_logo: text("spaceLogo"),
             palette: self.gpui_native_dialog_palette(),
         };
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
@@ -94,9 +95,16 @@ impl GhostexGpuiApp {
             );
         }
         match command {
-            SpaceEditorModalCommand::Submit { name, icon, color } => {
+            SpaceEditorModalCommand::Submit {
+                name,
+                icon,
+                color,
+                logo,
+            } => {
                 message.insert("color".to_string(), serde_json::json!(color));
                 message.insert("icon".to_string(), serde_json::json!(icon));
+                // Always sent, `null` too, so Remove logo removes it (gx-core `SpaceEditorResult`).
+                message.insert("logo".to_string(), serde_json::json!(logo));
                 if let Some(member_collection_id) = &context.member_collection_id {
                     message.insert(
                         "memberCollectionId".to_string(),

@@ -376,6 +376,7 @@ fn gpui_app_modal_open_message_allowed_fields(
             "spaceColor",
             "spaceIcon",
             "spaceId",
+            "spaceLogo",
             "spaceName",
         ]),
         _ => None,

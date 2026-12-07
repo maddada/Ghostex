@@ -21,6 +21,7 @@ fn icon_ref(data_url: &str) -> String {
 
 /// CDXC:StateSync 2026-11-13 WHY: the phone polls the mobile summary every 5 s over SSH, and the projects' discovered icons (base64 data URLs) were about 80% of its bytes (322 of 411 KB on a real computer), so a phone that asks gets each icon as a content ref and fetches the ones it has not cached with `--project-icons`. The ref is a hash of the data URL, so it holds across CLI runs and gxserver restarts and changes when the icon does. Without `--icon-refs` (or `iconRefs=1` on the stream) the payload is unchanged, so phones at 11.2.1 and later keep working, and a gxserver without this ignores the flag and sends the data URLs.
 pub(crate) fn swap_icons_for_refs(summary: &mut Map<String, Value>) {
+    swap_space_logos_for_refs(summary);
     let Some(Value::Array(projects)) = summary.get_mut("projects") else {
         return;
     };
@@ -33,6 +34,29 @@ pub(crate) fn swap_icons_for_refs(summary: &mut Map<String, Value>) {
         };
         if let Some(data_url) = icon.as_str().filter(|text| !text.is_empty()) {
             map.insert("discoveredIconRef".to_string(), json!(icon_ref(data_url)));
+        }
+    }
+}
+
+/// Each Space's uploaded logo travels the same way as a project icon: `logoRef` in place of `logo`,
+/// answered by `--project-icons` (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs).
+fn swap_space_logos_for_refs(summary: &mut Map<String, Value>) {
+    let Some(spaces) = summary
+        .get_mut("sidebarSpaces")
+        .and_then(|state| state.get_mut("spaces"))
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    for space in spaces.values_mut() {
+        let Some(map) = space.as_object_mut() else {
+            continue;
+        };
+        let Some(logo) = map.remove("logo") else {
+            continue;
+        };
+        if let Some(data_url) = logo.as_str().filter(|text| !text.is_empty()) {
+            map.insert("logoRef".to_string(), json!(icon_ref(data_url)));
         }
     }
 }
@@ -65,16 +89,24 @@ pub(super) fn project_icons_command(flags: &Flags) -> CliResult<()> {
             &json!({ "onlySessions": [] }),
             flags,
         )?;
-        let projects = response
-            .get("snapshot")
+        let snapshot = response.get("snapshot");
+        let projects = snapshot
             .and_then(|snapshot| snapshot.get("projects"))
             .and_then(Value::as_array);
-        for project in projects.into_iter().flatten() {
-            let Some(data_url) = project
-                .get("discoveredIconDataUrl")
-                .and_then(Value::as_str)
-                .filter(|text| !text.is_empty())
-            else {
+        let project_icons = projects
+            .into_iter()
+            .flatten()
+            .filter_map(|project| project.get("discoveredIconDataUrl"));
+        // The Spaces' logos answer by ref too (`swap_space_logos_for_refs`).
+        let space_logos = snapshot
+            .and_then(|snapshot| snapshot.get("sidebarSpaces"))
+            .and_then(|state| state.get("spaces"))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|spaces| spaces.values())
+            .filter_map(|space| space.get("logo"));
+        for data_url in project_icons.chain(space_logos) {
+            let Some(data_url) = data_url.as_str().filter(|text| !text.is_empty()) else {
                 continue;
             };
             let reference = icon_ref(data_url);

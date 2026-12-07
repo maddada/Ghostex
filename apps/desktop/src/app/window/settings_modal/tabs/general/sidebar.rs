@@ -409,6 +409,15 @@ fn spaces_section(
             true,
             cx,
         ));
+        rows.extend(page.toggle(
+            g,
+            s,
+            ghostex_settings_catalog::spaces::TINT_KEY,
+            "Tint the app with the Space's colour",
+            "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.",
+            true,
+            cx,
+        ));
         rows.extend(page.select(
             g,
             s,
