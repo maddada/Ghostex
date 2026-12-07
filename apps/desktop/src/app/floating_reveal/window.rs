@@ -49,6 +49,7 @@ impl Render for FloatingRevealWindow {
             // reflows.
             let offset = window.viewport_size().width.as_f32() - width;
             let card = app.floating_reveal_card_inset(content) > 0.0;
+            let joins_rail = app.floating_panel_joins_rail(content);
             let sidebar_width = app.sidebar_width;
             sync_overlay_window_glass(
                 window,
@@ -145,6 +146,20 @@ impl Render for FloatingRevealWindow {
                             .rounded(px(WORK_AREA_FRAME_RADIUS))
                             .border(px(WORK_AREA_FRAME_BORDER))
                             .border_color(work_area_frame_border_color()),
+                    )
+                })
+                // Joined to the rail (`floating_panel_joins_rail`) its glass runs on from the
+                // rail's on the left, so only its right edge takes the card's hairline, where it
+                // meets the work area; it casts no shadow while the lights show through it.
+                .when(joins_rail, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .w(px(WORK_AREA_FRAME_BORDER))
+                            .bg(work_area_frame_border_color()),
                     )
                 })
                 .into_any_element()

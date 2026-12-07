@@ -8,11 +8,23 @@ use gpui::{BoxShadow, Hsla, Pixels, Point, point, px};
 
 use crate::app::helpers::*;
 
-/// `showWindowButtonsWhenSidebarCollapsed` (on when unset), a row of Settings > Window & Layout.
-///
-/// CDXC:Titlebar 2026-11-08 DECISION:
-/// User: "please add setting under this [Frame the work area] to show traffic lights on macos when sidebar is collapsed (default to yes). only show this sub setting on macos". On, the window's traffic lights stay in its top left with the sidebar collapsed, and the header's toggle keeps the docked sidebar's room for them (`window_controls_state` in floating_reveal/model.rs); the floating sidebar then carries no lights of its own. Off is what the 2026-11-06 and 2026-11-07 decisions made of it: the lights hide with the sidebar and show in the floating sidebar's top row. Full screen is unchanged either way. Supersedes, as a default, those decisions' always-hidden lights.
-static SHOW_WINDOW_BUTTONS_WHEN_SIDEBAR_COLLAPSED: AtomicBool = AtomicBool::new(false);
+// CDXC:Titlebar 2026-11-08 DECISION:
+// User: "please add setting under this [Frame the work area] to show traffic lights on macos when sidebar is collapsed (default to yes). only show this sub setting on macos". On, the window's traffic lights stayed in its top left with the sidebar collapsed; off, they hid with the sidebar and showed in the floating sidebar's top row. Superseded by the 2026-12-07 decision below, which removed the setting.
+//
+// CDXC:Titlebar 2026-12-07 DECISION:
+// User (window buttons page, Q774 "always in corner"), macOS only, Linux and Windows unchanged: "With the rail on, the window buttons always show in the corner." The rail is the only layout (CDXC:Sidebar 2026-12-07 in packages/gx-core/src/sidebar_rail.rs), so the lights always stay in the window's corner, with the sidebar docked, hidden or floating (`window_controls_state` in floating_reveal/model.rs), on the rail's top row (CDXC:Sidebar 2026-12-07 in app/native_sidebar/navigation.rs); with the sidebar hidden the work area card steps around them and the rail's glass reaches under them as a tab (`work_area_card_notch_overlay` in app/element/work_area_frame.rs), and the floating sidebar and chat run from the window's top past them, showing them through (`floating_panel_joins_rail`). With the rail the only layout, the Show the window buttons when the sidebar is collapsed setting (`showWindowButtonsWhenSidebarCollapsed`) had nothing left to switch and is removed; a value left in a settings file is ignored. Full screen is as before.
+
+/// The rail's colour in the work area card's tab under the macOS lights
+/// (`work_area_card_notch_overlay` in app/element/work_area_frame.rs): under glass the rail's extra
+/// cover, which over the gutter ring's sidebar tint makes the rail's own tint; on an opaque theme its
+/// gradient's top colour, which the rail's gradient barely leaves over the tab's height.
+pub(crate) fn work_area_card_notch_tab_color() -> Hsla {
+    if window_glass_active() {
+        crate::app::sidebar_rail::rail_glass_gutter_tint(sidebar_glass_tint())
+    } else {
+        sidebar_chrome_gradient_top_color()
+    }
+}
 
 /// The gutter between the card and the window's edges (and the sidebar), in points.
 ///
@@ -58,25 +70,6 @@ pub(crate) fn refresh_window_layout(object: &serde_json::Map<String, serde_json:
 /// Whether the sidebar is the floating card and the work area flat behind it (`windowLayout`).
 pub(crate) fn floating_sidebar_layout() -> bool {
     FLOATING_SIDEBAR.load(Ordering::Relaxed)
-}
-
-/// Reads `showWindowButtonsWhenSidebarCollapsed` (off when unset: the catalog default).
-pub(crate) fn refresh_show_window_buttons_when_sidebar_collapsed(
-    object: &serde_json::Map<String, serde_json::Value>,
-) {
-    SHOW_WINDOW_BUTTONS_WHEN_SIDEBAR_COLLAPSED.store(
-        object
-            .get("showWindowButtonsWhenSidebarCollapsed")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false),
-        Ordering::Relaxed,
-    );
-}
-
-/// Whether the window's traffic lights stay with the sidebar collapsed. The setting exists on macOS
-/// only.
-pub(crate) fn show_window_buttons_when_sidebar_collapsed() -> bool {
-    cfg!(target_os = "macos") && SHOW_WINDOW_BUTTONS_WHEN_SIDEBAR_COLLAPSED.load(Ordering::Relaxed)
 }
 
 /// The width the frame's gutter takes from the work area beside the sidebar: a gutter on each side

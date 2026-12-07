@@ -851,12 +851,18 @@ like the ☰ menu's Settings row. It is on by default and always stays at the
 bottom; right-click it for Unpin from rail, and pin it again from Settings in
 ⋯, where it shows only while unpinned.
 Toggle sidebar is the rail's top button, above Search, whether the sidebar is
-shown, hidden or sliding out (on macOS, Windows and Linux), and the sidebar's
-top bar and the work area header have none. On macOS the window buttons sit at
-the top left of the sidebar itself, not above the rail. The bell sits on the
-right of the sidebar's top bar, and in the work area header while
-the sidebar is hidden. A
-thin line parts the rail from the docked sidebar, from under the top row down;
+shown, hidden or sliding out (on Windows and Linux, and in full screen on
+macOS), and the sidebar's top bar and the work area header have none. On macOS
+outside full screen the window's red, yellow and green buttons take the rail's
+top row instead and always stay in the window's corner, and Toggle sidebar and
+the rail's icons sit one row lower. With the sidebar hidden, the rail's colour
+reaches under the window buttons as a small tab and the work area's corner steps
+around it; the sidebar or chat that slides out when you hover the rail starts at
+the window's top, right beside the rail, and the window buttons stay visible and
+clickable over it. The bell sits on the right of the sidebar's top bar, and in
+the work area header while the sidebar is hidden. A thin line parts the rail
+from the docked sidebar, from under the top row down (on macOS from under the
+window buttons);
 with the sidebar hidden the work area starts right at the rail's edge. While the sidebar is hidden, resting
 the pointer on the rail for a moment slides out what hovering the window's left
 edge does: the sidebar from the rail's top half, and the Agents Panel (your
@@ -1582,10 +1588,10 @@ where they are while you open, change and close views.
   leaving the view. With the sidebar open and a view expanded, hover the sidebar's
   left edge, click a session, or start a new agent, and the Agents Panel floats
   to the right of the sidebar. It is always 520px wide and takes your typing right
-  away. This works on macOS, Windows and Linux. On a Mac with **Show the window
-  buttons when the sidebar is collapsed** off (Settings > Window & Layout),
-  and in full screen, the floating sidebar runs the window's full height as a card
-  inside the work area's frame.
+  away. This works on macOS, Windows and Linux. On a Mac the floating sidebar runs
+  the window's full height: from the window's top, beside the rail, with the window
+  buttons showing through it, and in full screen as a card inside the work area's
+  frame.
 - Panel animations: showing or hiding the sidebar, the side panel, the Agents Panel
   and the bottom or right command pane slides it open or closed; the side panel and a
   right-docked pane slide in from the window's right edge, and the command pane's
@@ -5991,6 +5997,20 @@ version of the Projects features in Cursor and Claude Code.
   it; it keeps that as a note. From a terminal: `ghostex coordinator setup
   show` prints the setup and `ghostex coordinator start-thread --work
   large|focused|simple` uses it.
+- **Coordinator v2 and versions**: every coordinator runs a version of
+  Ghostex's coordinator instructions, such as Coordinator 1.0 or Coordinator
+  2.1. **Use Coordinator v2** (Settings > Coordinators > Playbook, on the
+  computer and the phone; off by default) makes every new coordinator start on
+  v2, with work items, an Inbox for what needs you and Live pages for status;
+  off, new coordinators start on v1. Coordinators you already have keep their
+  version either way; while the switch is on, a v1 coordinator shows **Upgrade
+  to v2**, which starts a fresh v2 coordinator and an import page for what to
+  bring over. When an update brings a newer version of the same generation (2.1
+  to 2.2), each coordinator gets a short "What changed" message the next time
+  it is idle and moves to it by itself; a new generation (3.0) waits for you to
+  press Upgrade. **Your coordinators** and `ghostex coordinator status` show the
+  version each one is on. From a terminal: `ghostex settings set
+  coordinatorUseV2 true`.
 - **A new coordinator's first message**: one line naming the models its threads
   use and where to change them, then it gets on with what you asked. There
   are no setup steps.
@@ -10703,8 +10723,7 @@ pages in it following the card's rounded corners. **Floating sidebar** draws the
 card instead, with a thin margin and a hairline border, floating over the work area, which runs
 flat to the window's edges; the sidebar rail sits on the work area's background. The sidebar is
 at least 196pt wide either way.
-Show the window buttons when the sidebar is collapsed (Window & Layout > Power User Flags, macOS, on by default) keeps the red, yellow and green window buttons in the window's top left while the sidebar is collapsed; off hides them until you open the floating sidebar, which then carries them in its top row (`showWindowButtonsWhenSidebarCollapsed`). Full screen keeps its own title bar either way.
-Under them, Close buttons: Left / Right (macOS, Left by default) says where the X that closes a dialog or a pop-up message sits. Left is the top left, where macOS puts a window's close button: the corner X of every dialog and of the dialogs inside Settings, the X in the header of the Markdown table, Mermaid diagram and page windows and of the picture viewer, and the X of the messages that pop up at the bottom of the window (`closeButtonsOnRight`). On Windows and Linux the X stays at the top right.
+Under it, Close buttons: Left / Right (macOS, Left by default) says where the X that closes a dialog or a pop-up message sits. Left is the top left, where macOS puts a window's close button: the corner X of every dialog and of the dialogs inside Settings, the X in the header of the Markdown table, Mermaid diagram and page windows and of the picture viewer, and the X of the messages that pop up at the bottom of the window (`closeButtonsOnRight`). On Windows and Linux the X stays at the top right.
 Scrollbars: System / Always / While scrolling (Window & Layout > Window frame, System by default) says when the scrollbars of the chat, Settings, the sidebar's session list, Quick Access, the Beads view and terminals show. System follows the computer: they stay on screen when Windows' "Always show scrollbars" is on, macOS's "Show scroll bars" is set to Always, or GNOME's overlay scrolling is off, and otherwise show only while you scroll or point at them. Always keeps them on screen everywhere; While scrolling shows them while a list moves or the pointer is on them. A change in the computer's setting applies without a restart. Each bar is a thin line that widens when the pointer comes near, so it is easy to grab (`scrollbars`). A terminal's own Scrollbar setting (Terminal > Behavior: System or Never) still hides its bar with Never; System follows this row (`terminalScrollbar`).
 The chosen theme colors the
 sidebar and window chrome, the sidebar's dropdown menus, and the chat view
@@ -10794,7 +10813,7 @@ Related settings: `sidebarTheme`, `darkThemePreset`, `lightThemePreset`,
 `customSidebarTitlebarBackgroundDarknessPercent`, `customSidebarTitlebarBackgroundTintColor`,
 `customSidebarTitlebarLightBackgroundLightnessPercent`, `customSidebarTitlebarLightBackgroundTintColor`,
 `windowGlass`, `windowGlassSidebarOpacityDark`, `windowGlassWorkAreaTintDark`,
-`windowGlassSidebarOpacityLight`, `windowGlassWorkAreaTintLight`, `themeSidebarContrast`, `themeWorkAreaContrast`, `showActivePaneOutline`, `showWindowButtonsWhenSidebarCollapsed`, the `keepAwake*` rows,
+`windowGlassSidebarOpacityLight`, `windowGlassWorkAreaTintLight`, `themeSidebarContrast`, `themeWorkAreaContrast`, `showActivePaneOutline`, the `keepAwake*` rows,
 `debuggingMode`.
 
 ### When your computer starts (start at login, resume after a restart)
@@ -10928,6 +10947,11 @@ for the full table):
   coordinator was created or started a thread, a saved prompt was created or
   used, and that prompt-history Find was opened, searched or a result picked;
   never the page, prompt, goal or search text.
+- Coordinators (`coordinator.started`, `coordinator.upgraded`, and
+  `coordinator.daily` once per active day): the coordinator version (such as
+  2.1, and the version it moved from), its catalog agent, its model family
+  (such as opus or gpt; any other model is `other`) and how many threads it
+  has; never its title, goal, project, messages or paths.
 - Once per active day (`heartbeat` and `settings.snapshot`), what your setup
   looks like: your computer's operating system and major version (on Linux the
   distribution and numeric version for known distros, the desktop environment,

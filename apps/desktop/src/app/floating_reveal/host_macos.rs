@@ -87,11 +87,17 @@ impl GhostexGpuiApp {
     }
 
     fn native_window_controls(&self, content: FloatingRevealContent) -> NativeWindowControls {
-        let radii = floating_panel_corner_radii(
-            self.floating_reveal_full_height(content),
-            self.floating_reveal_left_inset() <= 0.0,
-            self.main_window_fullscreen,
-        );
+        // Joined to the rail, the panel is square like the docked sidebar: it sits on no corner
+        // of the window and on no card.
+        let radii = if self.floating_panel_joins_rail(content) {
+            [0.0; 4]
+        } else {
+            floating_panel_corner_radii(
+                self.floating_reveal_full_height(content),
+                self.floating_reveal_left_inset() <= 0.0,
+                self.main_window_fullscreen,
+            )
+        };
         NativeWindowControls {
             shown: self.floating_reveal_carries_window_controls(content),
             radii: radii.map(f64::from),

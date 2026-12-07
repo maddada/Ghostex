@@ -373,7 +373,6 @@ How to use this file:
 #### Window & Layout
 
 - **Layout** `windowLayout` (one of framedWorkArea | floatingSidebar; default framedWorkArea): Framed work area draws the work area as a card beside the sidebar. Floating sidebar draws the sidebar as the card, floating over the work area, which runs to the window's edges. Option labels: framedWorkArea = Framed work area, floatingSidebar = Floating sidebar.
-- **Show the window buttons when the sidebar is collapsed** `showWindowButtonsWhenSidebarCollapsed` (boolean, default false) [power user flag]: Keep the red, yellow and green window buttons in the window's top left while the sidebar is collapsed. Off hides them until you open the floating sidebar, which carries them in its top row. Full screen keeps its own title bar either way. Only on macOS.
 - **Close buttons** `closeButtonsOnRight` (boolean, default false): Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button. Only on macOS.
 - **Scrollbars** `scrollbars` (one of system | always | scrolling; default system): When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them. Option labels: system = System, always = Always, scrolling = While scrolling.
 - **Show active pane outline** `showActivePaneOutline` (boolean, default false): Show an outline around the currently focused pane.
@@ -493,6 +492,7 @@ How to use this file:
 - **Accounts threads may use** `coordinatorAccounts` (Settings UI row without a settings key; use `ghostex settings open`): Set on each account in Settings > Accounts.
 ### Playbook
 
+- **Use Coordinator v2** `coordinatorUseV2` (boolean, default false): New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator offers Upgrade to v2.
 - **Coordinator playbook** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.
 - **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
 - **Every effort level in coordinator pickers** `orchestratorAllEfforts` (boolean, default false): Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.

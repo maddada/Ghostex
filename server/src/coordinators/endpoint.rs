@@ -1315,6 +1315,7 @@ pub fn coordinator_view(
             "instructions": coordinator.instructions,
             "memory": coordinator.memory_value(),
             "createdAt": coordinator.created_at,
+            "version": super::v2_rollout::coordinator_release(db, &coordinator.key()).to_string(),
         },
         "threads": threads,
         "playbookNotice": playbook_notice,

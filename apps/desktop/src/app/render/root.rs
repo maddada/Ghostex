@@ -293,13 +293,18 @@ impl Render for GhostexGpuiApp {
         };
         let card_left_gutter =
             self.work_area_frame_left_gutter(sidebar_frame.animating || sidebar_chrome_visible);
+        // The card steps around the macOS lights while it starts at the rail's edge, and while the
+        // sidebar slides open, narrowing as the card moves right (`work_area_card_notch`); not while
+        // the sidebar slides closed.
+        let card_notch = if card_left_gutter == 0.0 || !self.sidebar_collapsed {
+            self.work_area_card_notch()
+        } else {
+            None
+        };
         // Read before the header and the floating sidebar lay out from `window_controls_shown`.
         self.main_window_fullscreen = window.is_fullscreen();
         #[cfg(target_os = "macos")]
         self.sync_window_controls_visibility();
-        // With the rail on, the lights sit at the sidebar's top left (app/sidebar_rail/render.rs).
-        #[cfg(target_os = "macos")]
-        self.sync_window_lights_rail_shift(window);
         let titlebar_popup_dismissal_active =
             self.titlebar_popup_menu.is_some() || self.titlebar_extension_popup.is_some();
 
@@ -659,6 +664,7 @@ impl Render for GhostexGpuiApp {
                     .when(window_glass_active(), |this| {
                         this.child(crate::app::element::work_area_frame_glass_gutter(
                             card_left_gutter == 0.0,
+                            card_notch,
                         ))
                     })
                     .map(|row| {
@@ -671,25 +677,37 @@ impl Render for GhostexGpuiApp {
                         every column that cannot let its content pass under it starts one header
                         height down instead (`workarea_header_column_top_inset`).
                         */
-                        let column = v_flex()
-                            .id("ghostex-gpui-workspace-column")
-                            .relative()
-                            .flex_1()
-                            .h_full()
-                            .min_w_0()
-                            .min_h_0()
-                            .overflow_hidden()
-                            .map(|this| {
-                                // Terminals cut out of the tint paint their own share of it
-                                // (helpers/terminal_glass.rs).
-                                if terminal_glass_cutout_active() {
-                                    this.child(workspace_column_glass_tint())
-                                } else {
-                                    this.bg(workspace_column_background())
+                        let column =
+                            v_flex()
+                                .id("ghostex-gpui-workspace-column")
+                                .relative()
+                                .flex_1()
+                                .h_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .map(|this| {
+                                    // Terminals cut out of the tint paint their own share of it
+                                    // (helpers/terminal_glass.rs). Stepping around the macOS lights
+                                    // under glass, the card leaves its tab out of its tint
+                                    // (CDXC:Titlebar 2026-12-07 in app/element/work_area_frame.rs).
+                                    match card_notch {
+                                    Some(notch) if terminal_glass_cutout_active() => this
+                                        .child(workspace_column_glass_tint())
+                                        .child(crate::app::element::work_area_card_notch_tint_holes(
+                                            notch,
+                                        )),
+                                    Some(notch) if window_glass_active() => this.child(
+                                        crate::app::element::work_area_card_notched_fill(notch),
+                                    ),
+                                    _ if terminal_glass_cutout_active() => {
+                                        this.child(workspace_column_glass_tint())
+                                    }
+                                    _ => this.bg(workspace_column_background()),
                                 }
-                            })
-                            .child(self.render_workspace_with_command_pane(window, cx))
-                            .child(self.render_workarea_header(window, cx));
+                                })
+                                .child(self.render_workspace_with_command_pane(window, cx))
+                                .child(self.render_workarea_header(window, cx));
                         // The gutter between the card and the window: the body row holds the top one,
                         // this wrapper the others, the divider's 1pt counting toward it beside the
                         // sidebar, and none beside the rail (`work_area_frame_left_gutter`).
@@ -703,8 +721,15 @@ impl Render for GhostexGpuiApp {
                             WORK_AREA_FRAME_MARGIN
                         });
                         let left = px(card_left_gutter);
+                        // Stepping around the lights, the card keeps its border's room and paints
+                        // the line itself, around the step (`work_area_card_notch_overlay`).
                         let card = if floating {
                             column
+                        } else if card_notch.is_some() {
+                            column
+                                .border(px(WORK_AREA_FRAME_BORDER))
+                                .border_color(gpui::transparent_black())
+                                .rounded(px(WORK_AREA_FRAME_RADIUS))
                         } else {
                             column
                                 .border(px(WORK_AREA_FRAME_BORDER))
@@ -725,6 +750,13 @@ impl Render for GhostexGpuiApp {
                                 .pl(left)
                                 .child(crate::app::element::work_area_frame_card(card)),
                         )
+                        .when_some(card_notch, |row, notch| {
+                            row.child(crate::app::element::work_area_card_notch_overlay(
+                                notch,
+                                work_area_card_notch_tab_color(),
+                                work_area_frame_border_color(),
+                            ))
+                        })
                     })
                     // The sidebar's menu, opened from the header's copy of the sidebar's top row
                     // while Claude has the sidebar hidden (app/claude_web/header.rs).

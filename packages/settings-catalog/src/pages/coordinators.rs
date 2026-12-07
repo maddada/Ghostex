@@ -61,6 +61,7 @@ fn playbook() -> Section {
         "playbook",
         "Playbook",
         vec![
+            row("coordinatorUseV2", "Use Coordinator v2", "New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator offers Upgrade to v2."),
             row("orchestratorPlaybook", "Coordinator playbook", "How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it."),
             row("coordinatorFlowPage", "How coordinators work", "A short page on what a coordinator does for you, in your browser."),
             row("orchestratorAllEfforts", "Every effort level in coordinator pickers", "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh."),

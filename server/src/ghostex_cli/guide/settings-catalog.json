@@ -10175,22 +10175,6 @@
       "agentWritable": true
     },
     {
-      "key": "showWindowButtonsWhenSidebarCollapsed",
-      "title": "Show the window buttons when the sidebar is collapsed",
-      "subtitle": "Keep the red, yellow and green window buttons in the window's top left while the sidebar is collapsed. Off hides them until you open the floating sidebar, which carries them in its top row. Full screen keeps its own title bar either way.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true,
-      "availability": "Only on macOS."
-    },
-    {
       "key": "closeButtonsOnRight",
       "title": "Close buttons",
       "subtitle": "Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button.",
@@ -11488,6 +11472,18 @@
       "sectionTitle": "Where threads run",
       "type": "ui",
       "agentWritable": false
+    },
+    {
+      "key": "coordinatorUseV2",
+      "title": "Use Coordinator v2",
+      "subtitle": "New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator offers Upgrade to v2.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
     },
     {
       "key": "orchestratorPlaybook",

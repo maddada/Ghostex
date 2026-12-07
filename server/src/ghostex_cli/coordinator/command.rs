@@ -809,6 +809,10 @@ pub(super) fn print_status(view: &Value, all: bool) {
         agents::text(coordinator, "title"),
         agents::text(coordinator, "globalRef")
     );
+    let version = agents::text(coordinator, "version");
+    if !version.is_empty() {
+        println!("Version: Coordinator {version}");
+    }
     if !view["usageRoom"].is_null() {
         usage_room::print(&view["usageRoom"]);
     }

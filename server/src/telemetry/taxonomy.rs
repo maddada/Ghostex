@@ -362,6 +362,25 @@ pub const EVENT_SESSION_MODE_STATE: &str = "session_mode.state";
 pub const EVENT_SESSION_MODE_SWITCHED: &str = "session_mode.switched";
 pub const EVENT_SESSION_MODE_DAILY_ROLLUP: &str = "session_mode.daily_rollup";
 pub const EVENT_FEATURE_USED: &str = "feature.used";
+pub const EVENT_COORDINATOR_STARTED: &str = "coordinator.started";
+pub const EVENT_COORDINATOR_UPGRADED: &str = "coordinator.upgraded";
+pub const EVENT_COORDINATOR_DAILY: &str = "coordinator.daily";
+
+/*
+CDXC:Coordinators 2026-12-07 DECISION:
+User: "this is so we track on posthog which coordinator ppl are using". Picked: on start, upgrade
+and once a day. `coordinator.started` when one is created or promoted, `coordinator.upgraded` with
+the version it came from and went to, and `coordinator.daily` for every open coordinator in the
+daily heartbeat pass: its version, agent, model family and number of threads. The version is our
+own `major.minor` (coordinators/versions.rs), the agent a catalog id or `custom`, the model one of
+the families below (a custom model name is `other`), never any text, title, project name or path.
+The analytics opt-out gates them like every other event.
+*/
+pub const COORDINATOR_MODEL_FAMILIES: &[&str] = &[
+    "deepseek", "default", "fable", "gemini", "glm", "gpt", "grok", "haiku", "kimi", "opus",
+    "other", "qwen", "sonnet",
+];
+pub const COORDINATOR_UPGRADE_KINDS: &[&str] = &["major", "minor"];
 
 /*
 CDXC:Telemetry 2026-12-06 WHY:
@@ -606,6 +625,9 @@ pub fn is_known_event(event: &str) -> bool {
             | EVENT_SESSION_MODE_SWITCHED
             | EVENT_SESSION_MODE_DAILY_ROLLUP
             | EVENT_FEATURE_USED
+            | EVENT_COORDINATOR_STARTED
+            | EVENT_COORDINATOR_UPGRADED
+            | EVENT_COORDINATOR_DAILY
     )
 }
 
@@ -816,6 +838,21 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
             Some(PropertySpec::Enum(SESSION_MODE_SWITCH_SOURCES))
         }
         (EVENT_SESSION_MODE_SWITCHED, "client") => Some(PropertySpec::Enum(SESSION_MODE_CLIENTS)),
+        (EVENT_COORDINATOR_STARTED, "version")
+        | (EVENT_COORDINATOR_DAILY, "version")
+        | (EVENT_COORDINATOR_UPGRADED, "from_version")
+        | (EVENT_COORDINATOR_UPGRADED, "to_version") => Some(PropertySpec::Version),
+        (EVENT_COORDINATOR_STARTED, "agent")
+        | (EVENT_COORDINATOR_UPGRADED, "agent")
+        | (EVENT_COORDINATOR_DAILY, "agent") => Some(PropertySpec::Enum(KNOWN_AGENT_IDS)),
+        (EVENT_COORDINATOR_STARTED, "model")
+        | (EVENT_COORDINATOR_UPGRADED, "model")
+        | (EVENT_COORDINATOR_DAILY, "model") => {
+            Some(PropertySpec::Enum(COORDINATOR_MODEL_FAMILIES))
+        }
+        (EVENT_COORDINATOR_UPGRADED, "kind") => Some(PropertySpec::Enum(COORDINATOR_UPGRADE_KINDS)),
+        (EVENT_COORDINATOR_DAILY, "thread_count")
+        | (EVENT_COORDINATOR_DAILY, "open_thread_count") => Some(PropertySpec::Number),
         (EVENT_FEATURE_USED, "feature") => Some(PropertySpec::Enum(FEATURES)),
         (EVENT_FEATURE_USED, "action") => Some(PropertySpec::Enum(FEATURE_ACTIONS)),
         (EVENT_FEATURE_USED, "client") => Some(PropertySpec::Enum(FEATURE_CLIENTS)),

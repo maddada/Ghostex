@@ -739,6 +739,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatQuietViewCoordinators", J::Bool(true)),
     // CDXC:Coordinators 2026-12-06 DECISION: User (Q639 Option A, work-items review Card 3): single switch under Settings > Coordinators > Playbook, off by default so other users keep normal chat replies; reminds coordinators when a reply is long (>600 chars prose or a multi-row table) with no Live page (server/src/coordinators/drift.rs).
     ("coordinatorAnswersAsLivePages", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-07 SEE-ALSO: "Use Coordinator v2" is off by default for everyone; the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs.
+    ("coordinatorUseV2", J::Bool(false)),
     ("chatQuietViewChats", J::Bool(true)),
     ("chatQuietViewExpandLast", J::Bool(true)),
     // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board.rs in gx-chat-core).
@@ -1107,8 +1109,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // The default dark look's pane outline since 2026-11-22 (see `darkThemePreset`); #d8664f before.
     ("workspaceActivePaneBorderColor", J::Str("#5581a9")),
     ("workspaceActivePaneBorderColorLight", J::Str("#5581a9")), // Light setup twin (setups.rs)
-    // CDXC:Settings 2026-11-08 DECISION: User: "to show traffic lights on macos when sidebar is collapsed (default to yes)". On: the window's buttons stay with the sidebar collapsed, as they did before the 2026-11-06 floating-sidebar change (GitHub #432), which off restores.
-    ("showWindowButtonsWhenSidebarCollapsed", J::Bool(false)),
     // CDXC:Workarea 2026-11-25 DECISION in apps/desktop/src/app/helpers/work_area_frame.rs: the work area stays the framed card by default; Floating sidebar is a choice.
     ("windowLayout", J::Str("framedWorkArea")),
     ("closeButtonsOnRight", J::Bool(false)),
