@@ -44,8 +44,6 @@ pub(super) enum Part {
     LastActive,
     /// Agent icons only on hover (`hideSessionAgentIconUntilHover`).
     AgentIconsOnHover,
-    /// Browser favicons only on hover.
-    FaviconsOnHover,
 }
 
 /// Every part and whether `value` shows it.
@@ -79,7 +77,6 @@ fn parts(value: &dyn Fn(&str) -> Value) -> Vec<(Part, bool)> {
             Part::AgentIconsOnHover,
             on("hideSessionAgentIconUntilHover"),
         ),
-        (Part::FaviconsOnHover, on("hideBrowserFaviconUntilHover")),
     ]
 }
 

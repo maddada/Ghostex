@@ -486,6 +486,11 @@ CDXC:Telemetry 2026-11-28: the Meet the rail pop-up was removed (user: "take it
 out no need anymore"), so `rail_intro.shown` and `rail_intro.answered` are gone
 and an older build that still sends them is refused as an unknown client event.
 `sidebar_layout.changed` keeps accepting source `intro`, which such builds send.
+
+CDXC:Telemetry 2026-12-07: the Classic layout is gone (CDXC:Sidebar 2026-12-07
+in gx-core sidebar_rail.rs), so the snapshot no longer carries `sidebar_layout`
+and no current build sends `sidebar_layout.changed`; the event is still accepted
+from older builds.
 */
 pub const SIDEBAR_LAYOUTS: &[&str] = &["rail", "classic"];
 pub const SIDEBAR_LAYOUT_SOURCES: &[&str] = &["settings", "intro"];

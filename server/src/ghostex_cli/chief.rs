@@ -89,7 +89,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             if json_output {
                 print_json(&artist);
             } else {
-                println!("{}", artist["note"].as_str().unwrap_or_default());
+                // The card's `note` names every way the artwork can be drawn; this verb says which.
+                match artist["artist"].as_str().unwrap_or_default() {
+                    "codex" => println!("Codex draws the artwork with your Codex account."),
+                    "gemini" => println!("Gemini draws the artwork with your Antigravity sign-in."),
+                    "code" => println!("Ghostex AI draws the artwork in code."),
+                    _ => println!("{}", artist["note"].as_str().unwrap_or_default()),
+                }
             }
             Ok(())
         }

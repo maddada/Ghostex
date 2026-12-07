@@ -1,8 +1,8 @@
 //! Design a theme with AI: the request Settings > Themes' AI card sends to Ask Ghostex AI, built
 //! here so the desktop, the phone and `ghostex chief design-theme` send the same one.
 //!
-//! CDXC:Theming 2026-12-06 DECISION:
-//! User, picking the Picture card for the Themes page's AI card (Q692): "codex or gemini account are fine and if he doesn't have either one then we can just design the theme with claude doing artwork using code also. doesn't have to use codex specifically." The artwork is drawn by the agent the user has: Codex when a Codex account is added and on, else Gemini through the Antigravity CLI when it is signed in on this computer, else Ask Ghostex AI draws it in code (an SVG made into a picture). Ghostex AI then sets the matching colours either way. Supersedes the 2026-11 Design a theme with Ask Ghostex AI row, which needed a Codex account and stayed off without one.
+//! CDXC:Theming 2026-12-07 DECISION:
+//! User, on the line beside Design a theme (7 Dec): "we shouldn't just say codex here and that we can use other subs or ways to draw artwork not just codex ... can u make it general please?" The card shows one line for every case, naming every way the artwork can be drawn, never only the one picked. The artist itself is still the one the user has (Q692, "codex or gemini account are fine and if he doesn't have either one then we can just design the theme with claude doing artwork using code also"): Codex when a Codex account is added and on, else Gemini through the Antigravity CLI when it is signed in on this computer, else Ask Ghostex AI draws it in code (an SVG made into a picture). Ghostex AI then sets the matching colours either way. Supersedes the 2026-12-06 line that named only the picked artist, and the 2026-11 Design a theme with Ask Ghostex AI row, which needed a Codex account and stayed off without one.
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/theme/ai_card.rs (the card), apps/mobile/app/src/screens/settings/ThemeAiCard.tsx (the phone's), server/src/ghostex_cli/chief.rs (`design-theme`, `theme-artist`).
 
 use serde_json::{json, Value};
@@ -24,15 +24,6 @@ impl ThemeArtist {
             Self::Codex => "codex",
             Self::Gemini => "gemini",
             Self::Code => "code",
-        }
-    }
-
-    /// The line the card shows beside its button.
-    fn note(self) -> &'static str {
-        match self {
-            Self::Codex => "Codex draws the artwork with your Codex account.",
-            Self::Gemini => "Gemini draws the artwork with your Antigravity sign-in.",
-            Self::Code => "Ghostex AI draws the artwork in code. Add a Codex account or sign in to Antigravity for painted artwork.",
         }
     }
 }
@@ -64,9 +55,13 @@ pub(super) fn theme_artist(state: &AppState) -> ThemeArtist {
     }
 }
 
-/// `themeArtist`: who will draw the artwork, and the card's line saying so.
+/// The line the card shows beside its button, the same whoever draws the artwork.
+const ARTIST_NOTE: &str =
+    "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.";
+
+/// `themeArtist`: who will draw the artwork, and the card's line about it.
 pub(super) fn artist_value(artist: ThemeArtist) -> Value {
-    json!({ "artist": artist.id(), "note": artist.note() })
+    json!({ "artist": artist.id(), "note": ARTIST_NOTE })
 }
 
 const ASK_FIRST: &str = "I want to design a custom Ghostex theme with artwork and matching colours.\n\nBefore making anything, ask me a couple of short questions about what I want (mood, colour palette, the Dark or Light setup, and what the artwork should show). Keep it brief so I can answer in a line or two.\n\nOnce I reply:";

@@ -239,6 +239,8 @@ pub(crate) fn grouped_search(
 /// shows only on Experience > Advanced or while one of the page's flags is changed; otherwise the
 /// store hides them (`hidden_keys`), from the page and from search alike. A search shows every
 /// matching row that is not hidden in its own section, and the fold stays out.
+/// The fold's row is plain muted text with a chevron (CDXC:Settings 2026-12-07 DECISION in
+/// fields/advanced.rs), so it doesn't invite a click.
 ///
 /// The rows `ADVANCED_MAIN_SETTING_KEYS` still lists keep the Advanced fold, which always shows,
 /// so a page with both draws its Advanced fold and then its Power User Flags.

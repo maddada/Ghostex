@@ -844,18 +844,18 @@ the rail's foot is the account usage switch (once
 an account is starred): one click pins or unpins the usage tiles at the bottom
 of the sidebar, and pointing at it shows them there while they are not pinned
 (they stay while you move onto them, and hide again when the pointer leaves).
-With the rail on, the pinned tiles have no hide chevron above them; use the
+The pinned tiles have no hide chevron above them; use the
 rail's switch or right-click them for Hide account usage. The very last button
 on the rail, under the usage switch, is the Settings gear, which opens Settings
 like the ☰ menu's Settings row. It is on by default and always stays at the
 bottom; right-click it for Unpin from rail, and pin it again from Settings in
-⋯, where it shows only while unpinned. With the rail on,
+⋯, where it shows only while unpinned.
 Toggle sidebar is the rail's top button, above Search, whether the sidebar is
 shown, hidden or sliding out (on macOS, Windows and Linux), and the sidebar's
 top bar and the work area header have none. On macOS the window buttons sit at
 the top left of the sidebar itself, not above the rail. The bell sits on the
-right of the sidebar's top bar, as in Classic, and in the work area header while
-the sidebar is hidden. The Spaces row sits a little lower than in Classic. A
+right of the sidebar's top bar, and in the work area header while
+the sidebar is hidden. A
 thin line parts the rail from the docked sidebar, from under the top row down;
 with the sidebar hidden the work area starts right at the rail's edge. While the sidebar is hidden, resting
 the pointer on the rail for a moment slides out what hovering the window's left
@@ -863,20 +863,18 @@ edge does: the sidebar from the rail's top half, and the Agents Panel (your
 chats) from its bottom half while an expanded view has folded it away; with the
 Agents Panel on screen the whole rail slides out the sidebar. Move onto it to
 use it, and it slides away when the pointer leaves both. A quick click on an icon opens only
-that icon. Search leaves the sidebar's top row, Hermes leaves the Spaces
-row and
-Claude and Grok Bot leave the work area header (the workspace tile stays at the
-start of the Spaces row). Pick Rail or Classic (the
-sidebar without the rail) in Settings > Sidebar > Sidebar layout
-(`sidebarLayout`: `rail` or `classic`). New installs start on Rail. If you had
-Ghostex before the rail, the first start of 11.12.0 switched you to it. The pinned icons are saved per computer
+that icon. Search, Hermes, Claude and Grok Bot are on the rail, not in the
+sidebar's top row, the Spaces row or the work area header (the workspace tile
+stays at the start of the Spaces row). The rail is the only sidebar layout:
+the Classic layout without it is gone, and a Sidebar layout saved by an older
+version is ignored. The pinned icons are saved per computer
 (`sidebarRailPins`). The web app shows the rail with the items a browser can
 open (no Settings gear and no Theme row, since a browser page has neither
 window); pinning, dragging and moving icons are on the computer only.
 
 ### Project and Unified sidebars
 
-There are two sidebars, picked in Settings > Sidebar & Sessions > Sidebar
+There are two sidebars, picked in Settings > Sidebar > Sidebar
 (`sidebarView`: `project`, the default, or `unified`) or with Switch to Unified
 View / Switch to Project View in the sidebar menu's Sort & Filter. The Project sidebar,
 described below, shows one Space at a time, project by project, with every
@@ -956,20 +954,26 @@ a message is sent the setup bar is gone and the chat stays in its project. To
 open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
 (☰) or a project header's chat menu.
 
-**Settings > Sidebar** is where you choose how the sidebar looks. On the left a
-made-up sidebar (projects, a group and sessions) shows every setting on the page:
-turn one on and its part grows in with a short highlight, turn one off and it is
-outlined before it folds away, and the line under the preview names what just
-changed. Point at a setting to outline the part it changes. The page holds the
-Preset, Sidebar layout (Rail or Classic), Card details, Session links, bold
+**Settings > Sidebar** is where you choose how the sidebar looks and is laid out.
+On the left a made-up sidebar (projects, a group and sessions) shows every setting
+on the page: turn one on and its part grows in with a short highlight, turn one
+off and it is outlined before it folds away, and the line under the preview names
+what just changed; switching Project and Unified, grouping or the session order
+rearranges its list. Point at a setting to outline the part it changes. The page
+holds the Preset, the Sidebar choice (Project or Unified), Computers, the Unified
+sidebar's Group sessions by tags, Group by project, Moving section and Session
+order, Group working sessions, Hide projects without sessions and the Project
+sidebar's Session order, Merge copies of the same repository, the Spaces switch
+with its Active projects star and Space tint, Card details, Session links, bold
 coordinator titles and, under Power User Flags, the unanswered question highlight
-and the computer icon rows. **New session button** (on by default) shows the wide
+and the computer icon rows (with Hide sessions and projects from computers that
+aren't connected). **New session button** (on by default) shows the wide
 New session button; turn it off to start sessions from each project's header
 instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
 new session on headers** (off by default) keeps the new-session button on every
 project and group header instead of only while you point at it. Settings:
 `sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
-`sidebarSettingsPreset`, `sidebarLayout`, `sidebarSessionLinks`,
+`sidebarSettingsPreset`, `sidebarSessionLinks`,
 `sessionsBoldCoordinatorTitle`.
 
 The Unified sidebar has its own hover strip (`unifiedSessionCardHoverButtons`):
@@ -995,7 +999,7 @@ Section here (Moving Section only while grouping is off), and Collapse All folds
 the project groups while Group by Project is on and Group sessions by tags is off.
 
 Group sessions by tags (`groupSessionsByTags`, off by default, in Settings >
-Sidebar & Sessions and in Sort & Filter while the Unified sidebar is selected)
+Sidebar and in Sort & Filter while the Unified sidebar is selected)
 puts the Unified sidebar's sessions into groups across all your projects, in the
 order of the Session Tags list: by default Needs you (an approval, a wait for
 your input, or a finished turn whose handover ends with a Blocked or Needs you
@@ -1059,14 +1063,14 @@ switches to that Space so you see it. Turn Spaces off and the Unified list shows
 every Space again.
 
 **One list for every computer.** Unless Computers is set to A tab each (Settings >
-Sidebar & Sessions > Computers: One list / A tab each, `sidebarSeparateByMachine`,
+Sidebar > Computers: One list / A tab each, `sidebarSeparateByMachine`,
 One list by default), the Project sidebar has no machine tabs: every connected computer's
 projects are in one list. A project on several computers (the same git remote,
 else the same folder name), or cloned twice on one computer, is one entry with
 the sessions of every copy mixed under it; a session on another computer shows
 that computer's name, and the project's header names the computers it is on.
 To keep two copies on one computer apart (say a folder copied to a new name),
-turn off Merge copies of the same repository (Settings > Sidebar & Sessions >
+turn off Merge copies of the same repository (Settings > Sidebar >
 Power User Flags, `sidebarMergeRepositoryCopies`, on by default): each folder is then its own
 project with only its own sessions, and a copy on another computer still joins
 the one with its folder's name. The phone's project list follows the same
@@ -1081,7 +1085,7 @@ No project is one group for every computer too, with no computer icons on its
 header: its chats from every computer are listed together (one Pinned section),
 each showing its computer's icon, and its New Chat starts on this computer.
 To leave out computers that aren't connected, turn on Hide sessions and
-projects from computers that aren't connected (Settings > Sidebar & Sessions >
+projects from computers that aren't connected (Settings > Sidebar >
 Power User Flags, `sidebarHideDisconnectedMachines`, off by default): such a computer's
 sessions leave every project, and a project only it has is hidden, until it
 reconnects. Off, its last sessions stay, faded. The Unified sidebar always
@@ -1154,7 +1158,11 @@ also skips unanswered question cards, approvals and background shells.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
-own, with a folder icon. To make one, right-click a session and choose
+own, with a folder icon. They are off by default: turn on Allow subproject
+session groups (Settings > Sidebar > Power User Flags) to get the menu rows below
+(`allowSubprojectSessionGroups`). While it is off, a session already in a group
+stays there, can still be dragged out, and its menu offers Remove from Group.
+To make one, right-click a session and choose
 More > Move to New Group (or New Sessions Group on the Move to Group
 page): the new group's name opens for renaming with the default name
 selected, so type a name and press Enter, or press Escape to keep it. Once
@@ -1240,13 +1248,11 @@ switched on); then, between lines, Join Discord and Send Bug / Feedback; then tw
 submenus: Tools (Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
 for Updates, Restart Ghostex and the Quit rows); and Settings as the last row
 (there is no Settings gear at the bottom of the sidebar). Add Project is
-the folder button right of Search; it is the menu's first row only while the
+the folder button in the sidebar's top row; it is the menu's first row only while the
 sidebar is too narrow for that button. On another computer's tab the menu also
-has Edit Machine. With the rail on, the menu leaves out what the rail already
+has Edit Machine. The menu leaves out what the rail already
 opens, pinned or under its ⋯: Commands, Agents Hub, All Automations and Ask Ghostex
-AI (use their rail icons, or the rail's ⋯). With the Classic
-sidebar there is no rail, so the menu lists them too: Commands, Agents Hub and
-All Automations above Connect a Phone, and Ask Ghostex AI above Join Discord.
+AI (use their rail icons, or the rail's ⋯).
 **Links in the rail menu** (desktop app). Add link… under the Links heading in
 the rail's ⋯ menu (not in the sidebar's ☰ menu) saves any web page there, such
 as a local dashboard. The address can be a full address or just a host and port:
@@ -1400,8 +1406,8 @@ Delete moves its projects and Spaces to Personal. From the command line:
 its name or id; a project also by its folder).
 Spaces group projects or groups together; they are not saved filters, and a
 filter cannot be saved as a Space. Spaces is off by default: turn it on with
-its switch in Settings > Sidebar & Sessions > Spaces, where its other settings
-sit too. While it is off the sidebar has no Space row or Space menus, the Space settings are
+its switch in Settings > Sidebar, with the Active projects star and the Space
+tint under it; what switching Spaces does is in Settings > Sidebar & Sessions > Spaces. While it is off the sidebar has no Space row or Space menus, the Space settings are
 hidden, and a view limited to some Spaces shows everywhere; your Spaces are
 kept and come back when you turn it on (`sidebarSpacesEnabled`). Spaces follow the
 machine: a remote machine shows its own Spaces when Spaces is turned on on that
@@ -1414,7 +1420,7 @@ Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
 To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
-still works there too) or Ctrl+Alt+Shift+1 to 9 on Windows and Linux, for the
+still works there too) or Ctrl+Alt+1 to 9 on Windows and Linux, for the
 first to ninth Space in the order the Space row shows them; rebind them under
 Go to Space 1-9 in Settings > Hotkeys.
 **Active projects** is the star at the start of the Space row, before your
@@ -1428,7 +1434,7 @@ stays. Click a session to open it without switching Spaces. In the Unified
 sidebar the star shows only those projects' sessions. Its status dots count
 what works and waits there. It is on by default: right-click the star and
 choose Remove Active projects to hide it, and turn it back on with Active
-projects in Settings > Sidebar & Sessions > Spaces (`sidebarActiveProjects`).
+projects in Settings > Sidebar (`sidebarActiveProjects`).
 The Go to Space hotkeys count your Spaces, not the star.
 On the phone, a star chip leads the Space row above the Sessions list and lists
 the active projects of every connected computer; long-press it to remove it.
@@ -1618,7 +1624,7 @@ where they are while you open, change and close views.
   Your home folder always shows a house and a drive (C:\, /, a mounted disk)
   always shows a drive, never an icon from an app inside it; an icon you set
   yourself still wins. Toggle them in Settings > Sidebar (`showProjectIcons`).
-- Session cards: agent icon, favicon, last-active time, git stats, colored
+- Session cards: agent icon, last-active time, git stats, colored
   icons, and rename-on-double-click are all toggles.
 - Session hover buttons (click to toggle, drag to reorder), under Sidebar & Sessions >
   Power User Flags (at the bottom of the page), is a strip
@@ -2066,10 +2072,10 @@ first, and repeats send only turns added since the last Bring back:
   everything else the row can do (star, tag, copy, edit, delete, remove, New
   Prompt) with each action's hotkey. Cmd+Shift+P opens Commands directly to
   search app commands, pane actions, and project actions. Commands on the
-  rail (its ⋯ menu, or the sidebar's menu with the Classic sidebar) opens the
+  rail (its ⋯ menu) opens the
   same thing, and Settings is the sidebar menu's last row
   (Cmd+, opens it too).
-  The Search button at the top of the sidebar opens Quick Access > Sessions,
+  The Search button on the rail opens Quick Access > Sessions,
   which lists past conversations from every agent CLI with resume and fork,
   with the ones from outside Ghostex on its External tab. History in a project's menu (its ⋯ button or a
   right-click on the project) opens Quick Access > Sessions with that project
@@ -2316,7 +2322,9 @@ your own message, tool output or code) and a small bar of buttons shows by
 where you let go: Copy, Add to Chat (puts the text in the chat box as a quote
 pill) and Reply (opens a small box for your answer, which goes in after the
 pill). The bar goes away when you click elsewhere, scroll or press Escape. The
-same three are in the right-click menu.
+same three are in the right-click menu. With Type to reply on (`chatTypeToReply`,
+on by default, Settings > Chat), you can skip the Reply button: select the text
+and start typing, and the Reply box opens with what you type in it.
 **Quote pills**: a quote sits in the chat box as one small pill showing its
 first words; point at it to read the whole quote. Drag a pill to move it
 anywhere in the chat box. Double-click it (or right-click it and pick Expand
@@ -7446,7 +7454,7 @@ agents, a connection from either side is enough.
   with the reason on hover; click it to open Resources. It goes by itself once
   there is room again.
 - **One sidebar, shared projects (yes, the default)**: with Separate by
-  machine off (Settings > Sidebar & Sessions, `sidebarSeparateByMachine`, off
+  machine off (Settings > Sidebar, `sidebarSeparateByMachine`, off
   by default) every connected computer's projects and sessions are in one
   Project sidebar, with no tab per computer. A project on several computers
   (the same git remote, else the same folder name) is one entry with the
@@ -10076,9 +10084,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   them again in Executor; their data is deleted after 30 days or with Remove.
   Rules set for the old built-in Executor's tools were dropped when Ghostex
   moved to the CLI, so they don't carry over to an app of the same name.
-- Extensions, Dev servers and Resources are under Tools in the sidebar's menu,
-  and with the Classic sidebar Ask Ghostex AI is a row of it too (below Keep
-  Awake; with the rail on, use the rail's Ask Ghostex AI). Each opens a panel under the menu
+- Extensions, Dev servers and Resources are under Tools in the sidebar's menu
+  (Ask Ghostex AI is the rail's). Each opens a panel under the menu
   button that closes when you click away. Ask Ghostex AI and Resources are
   available in every project. Resources lists what Ghostex is running with
   per-session CPU and RAM, and can put a session or the editor to sleep; Ask
@@ -10911,8 +10918,6 @@ for the full table):
   on or off, and Lean Codex workers. Numbers such as tints, zoom, and sidebar
   width are sent as ranges, and a background picture or video only as "set or
   not".
-- The sidebar layout: Rail or Classic (also in the daily snapshot), when you
-  switch it; never your pinned icons or their order.
 - Accounts: bucketed counts of Claude, Codex, Cursor, and Copilot
   accounts, and the plan tier Claude and Codex report for them (such as Pro,
   Max, Team, or Plus); never emails, account names, org names, or account ids.

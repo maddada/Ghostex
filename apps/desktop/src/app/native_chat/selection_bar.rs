@@ -56,6 +56,14 @@ pub(in crate::app::native_chat) struct SelectionBarState {
     /// prompt of the user's own: only those offer Save as Boost (CDXC:Boosts 2026-12-03 in the
     /// core's `transcript_menu.rs`).
     own_prompt_selection: Option<String>,
+    /// The Reply row's command for the transcript selection the last release left, with the
+    /// trimmed text it quotes (Type to reply, `type_to_reply`).
+    reply: Option<(String, Value)>,
+    /// The Reply card was opened by typing: keys that reach the chat before the card takes them go
+    /// into it, until the next press.
+    typing_reply: bool,
+    /// Where the bar was last drawn, which is where a typed Reply opens, as a clicked one does.
+    shown_at: Option<Point<Pixels>>,
 }
 
 struct OpenBar {
@@ -83,6 +91,8 @@ impl NativeChatView {
                     }
                     let _ = down.update(cx, |chat, _| {
                         chat.selection_bar.press_at = Some(event.position);
+                        chat.selection_bar.reply = None;
+                        chat.selection_bar.typing_reply = false;
                         chat.selection_bar.press_in_transcript =
                             chat.in_main_transcript(event.position);
                         chat.selection_bar.press_in_composer =
@@ -207,6 +217,10 @@ impl NativeChatView {
             .into_iter()
             .filter(|row| row["disabled"] != true)
             .collect();
+        self.selection_bar.reply = rows
+            .iter()
+            .find(|row| row["command"]["type"] == "replyToSelection")
+            .map(|row| (selection.clone(), row["command"].clone()));
         if rows.is_empty() {
             return;
         }
@@ -256,6 +270,84 @@ impl NativeChatView {
         }
     }
 
+    /// Type to reply (`chatTypeToReply`, on by default): with text selected in the transcript, a
+    /// typed character opens the selection's Reply card holding it, as clicking Reply and typing
+    /// would. Answers whether it took the key.
+    ///
+    /// CDXC:SessionChat 2026-12-06 DECISION:
+    /// User: "Just select text in chat transcript then start typing to show the reply box and be able to type in it (should be enabled by default but can be disabled in chat settings". Only a character opens it (never a chord with Cmd or Ctrl, Space, Enter or an arrow), only while the selection the bar was shown for is still there and its Reply is allowed, and never while another of the chat's fields (the find bar, a note, an answer) has the keys. The card's window takes a moment to come up, so what is typed until it has the keys goes into it too.
+    pub(super) fn type_to_reply(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = &event.keystroke;
+        let modifiers = key.modifiers;
+        if modifiers.platform || modifiers.control || modifiers.function {
+            return false;
+        }
+        let Some(text) = key.key_char.as_deref() else {
+            return false;
+        };
+        if text.is_empty() || text.chars().any(char::is_control) {
+            return false;
+        }
+        if self.selection_bar.typing_reply {
+            if self.reply_popover.opening {
+                let draft = format!("{}{text}", self.kept_session_reply());
+                self.keep_session_reply(&draft, cx);
+                return true;
+            }
+            if let Some(input) = self
+                .reply_popover
+                .input
+                .as_ref()
+                .and_then(|input| input.upgrade())
+                .filter(|_| self.reply_popover.handle.is_some())
+            {
+                let value = format!("{}{text}", input.read(cx).value());
+                let caret = value.encode_utf16().count();
+                self.set_reply_text(&input, value, caret, cx);
+                return true;
+            }
+            // The card was closed: a key now opens a new one, as the first did.
+            self.selection_bar.typing_reply = false;
+        }
+        if event.is_held
+            || text.trim().is_empty()
+            || crate::shared_settings::shared_sidebar_settings_snapshot()
+                .object()
+                .get("chatTypeToReply")
+                .and_then(Value::as_bool)
+                == Some(false)
+            || self.snapshot["subagent"].is_object()
+            || self.other_chat_text_field_focused(window, cx)
+        {
+            return false;
+        }
+        let Some((selection, mut command)) = self.selection_bar.reply.clone() else {
+            return false;
+        };
+        if gpui_component::TextSelection::selected_text(window, cx).trim() != selection.as_str() {
+            self.selection_bar.reply = None;
+            return false;
+        }
+        let at = self
+            .selection_bar
+            .shown_at
+            .filter(|_| self.selection_bar.open.is_some())
+            .or(self.selection_bar.release_at)
+            .unwrap_or_default();
+        command["at"] = json!([f32::from(at.x), f32::from(at.y)]);
+        command["typedFirst"] = json!(text);
+        self.selection_bar.open = None;
+        self.selection_bar.typing_reply = true;
+        self.open_reply_popover(&command, window, cx);
+        cx.notify();
+        true
+    }
+
     /// Escape closes the bar and goes on to whatever else it does in the chat.
     pub(super) fn selection_bar_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
@@ -301,6 +393,8 @@ impl NativeChatView {
         } else {
             point(at.x, at.y - clearance)
         };
+        self.selection_bar.shown_at = Some(position);
+        let open = self.selection_bar.open.as_ref()?;
         let buttons = open
             .rows
             .iter()
