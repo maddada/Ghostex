@@ -479,6 +479,7 @@ pub(crate) fn to_agent_resume_input(
                 workspace_name,
             })
     };
+    let launch_level = super::permission_level::launch_level(settings, project);
     let runtime_command = agent_id
         .as_ref()
         .and_then(|agent_id| {
@@ -498,13 +499,16 @@ pub(crate) fn to_agent_resume_input(
                         super::launch_plan::gbot_asks_first(&runtime_settings, &launch_settings)
                             .then(|| super::launch_plan::GBOT_ASKS_MODE.to_string())
                     })
-                    .or_else(|| read_text_from_map(&agent_config, "acceptAllMode"))
-                    .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode"))
+                    .or_else(|| {
+                        super::permission_level::mode_or_level(
+                            read_text_from_map(&agent_config, "acceptAllMode")
+                                .filter(|mode| mode != "inherit")
+                                .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode")),
+                            launch_level,
+                        )
+                    })
                     .as_deref(),
-                    settings
-                        .get("agentAcceptAllEnabled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
+                    super::permission_level::accept_all_fallback(launch_level),
                     read_text_from_map(&agent_config, "icon")
                         .or_else(|| read_text_from_map(&launch_settings, "icon"))
                         .as_deref(),
@@ -618,17 +622,14 @@ pub(crate) fn to_agent_resume_input(
             .as_deref()
             .and_then(crate::acp::canonical_native_family)
             .unwrap_or_else(|| agent_id.as_deref().unwrap_or_default());
-        crate::acp::approval::resolve_explicit_starting_level(
+        crate::acp::approval::resolve_explicit_starting_level_in(
             canonical_fam,
             &runtime_settings,
             &agent_config,
             &launch_settings,
             settings,
+            Some(project),
         )
-        .or_else(|| {
-            (agent_id.as_deref() == Some("claude") && super::mode_picker_off::mode_picker_off())
-                .then_some(crate::acp::AcpApprovalLevel::Auto)
-        })
     };
     let local_acp = agent_id
         .as_deref()

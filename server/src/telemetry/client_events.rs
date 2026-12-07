@@ -21,7 +21,8 @@ use super::{
     capture::{self, ClientPlatform},
     extensions::{self, ExtensionRef},
     taxonomy::{
-        self, EVENT_APP_LAUNCHED, EVENT_CLIENT_CONNECTED, EVENT_ONBOARDING_STEP,
+        self, EVENT_APP_LAUNCHED, EVENT_CLIENT_CONNECTED, EVENT_EXTENSION_DISABLED,
+        EVENT_EXTENSION_ENABLED, EVENT_FEATURE_USED, EVENT_ONBOARDING_STEP,
         EVENT_RELIABILITY_ERROR, EVENT_SESSION_MODE_SWITCHED, EVENT_SIDEBAR_LAYOUT_CHANGED,
         EVENT_SURFACE_OPENED,
     },
@@ -101,8 +102,43 @@ pub fn record_client_event(body: &Value) {
                 capture::session_mode_switched(agent, direction, source, client);
             }
         }
+        EVENT_FEATURE_USED => {
+            let feature = enum_property(properties, "feature", taxonomy::FEATURES);
+            let action = enum_property(properties, "action", taxonomy::FEATURE_ACTIONS);
+            let client = enum_property(properties, "client", taxonomy::FEATURE_CLIENTS);
+            if let (Some(feature), Some(action)) = (feature, action) {
+                if taxonomy::CLIENT_FEATURE_ACTIONS.contains(&(feature, action)) {
+                    capture::feature_used(feature, action, client);
+                }
+            }
+        }
+        EVENT_EXTENSION_ENABLED | EVENT_EXTENSION_DISABLED => {
+            record_built_in_extension_toggled(properties, event == EVENT_EXTENSION_ENABLED);
+        }
         _ => {}
     }
+}
+
+/// A built-in extension's switch the user pressed (CDXC:Telemetry 2026-12-06 in task.rs). Only
+/// `kind: built_in` with a settings-catalog id that has a switch is accepted; installed
+/// extensions are reported by gxserver itself from `/api/updateExtensionState`.
+fn record_built_in_extension_toggled(properties: Option<&Value>, enabled: bool) {
+    let text = |key: &str| {
+        properties
+            .and_then(|properties| properties.get(key))
+            .and_then(Value::as_str)
+    };
+    if text("kind") != Some("built_in") {
+        return;
+    }
+    let Some(id) = text("extension")
+        .map(str::trim)
+        .and_then(ghostex_settings_catalog::built_in_extensions::switchable_id)
+    else {
+        super::debug_log("recordClientEvent extension toggle has no built-in id".to_string());
+        return;
+    };
+    capture::extension_toggled(ExtensionRef::BuiltIn(id), "built_in", enabled);
 }
 
 /// `properties[key]` when it is one of `allowed`.

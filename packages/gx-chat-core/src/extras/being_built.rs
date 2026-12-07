@@ -1,8 +1,10 @@
 //! "Being built" in a coordinator's Inbox: the Live pages the user asked for that are not shown
 //! yet, from gxserver's `work.beingBuilt` (server/src/coordinators/coming_pages.rs). The dock gets
-//! one row with its count beside Snoozed and Recent (`dock_value`); a click opens the list with
+//! one row with its count beside Snoozed and Recent (`dock_value`); a click opens (`open`: the
+//! group folds open in place on the desktop, a sheet on the phone) the list with
 //! each page's title, the user's words, who is making it, when it was asked and where it stands,
-//! and Restart and Drop on a stopped one.
+//! and Restart and Drop on a stopped one. "Read message" opens the user's whole message the page
+//! was asked in (gxserver's `request`), drawn as the chat draws a sent message.
 //!
 //! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
 //! server/src/coordinators/coming_pages.rs. Drawn by apps/desktop/src/app/native_chat/being_built.rs
@@ -16,8 +18,10 @@ use crate::state::{ChatContext, ChatState};
 /// What this chat did to the list before gxserver's next frame says so.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BeingBuiltState {
-    /// The list is open over the chat (a sheet on the phone).
+    /// The list is open: folded open under its row (a sheet on the phone).
     pub open: bool,
+    /// The page whose request the list shows in place of its rows ("Read message").
+    pub reading: Option<String>,
     /// Pages dropped here: gone at once.
     pub dropped: std::collections::BTreeSet<String>,
     /// Pages whose Restart was sent to the coordinator: the row says so until the page moves on.
@@ -41,8 +45,16 @@ fn pages(state: &ChatState) -> Vec<&Value> {
         .collect()
 }
 
-fn count_words(count: usize) -> String {
-    if count == 1 {
+fn count_words(pages: &[&Value]) -> String {
+    let count = pages.len();
+    let has_work = pages.iter().any(|p| text(p, "kind") == "work");
+    if has_work {
+        if count == 1 {
+            "1 item".to_string()
+        } else {
+            format!("{count} items")
+        }
+    } else if count == 1 {
         "1 page".to_string()
     } else {
         format!("{count} pages")
@@ -53,12 +65,12 @@ fn command(op: &str, id: &str) -> Value {
     json!({ "type": "beingBuilt", "op": op, "id": id })
 }
 
-/// "asked 40m ago", "asked yesterday", "asked just now".
-fn asked_words(now_ms: i64, at_ms: i64) -> String {
+/// "asked 40m ago" / "started 40m ago", "... yesterday", "... just now".
+fn age_words(verb: &str, now_ms: i64, at_ms: i64) -> String {
     match crate::transcript::message_time::age_label(now_ms, at_ms).as_str() {
-        "now" => "asked just now".to_string(),
-        "yesterday" => "asked yesterday".to_string(),
-        age => format!("asked {age} ago"),
+        "now" => format!("{verb} just now"),
+        "yesterday" => format!("{verb} yesterday"),
+        age => format!("{verb} {age} ago"),
     }
 }
 
@@ -87,10 +99,16 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
             title => title.to_string(),
         }
     };
+    let is_work = text(page, "kind") == "work";
     let asked = crate::extras::work_cards::at_ms(text(page, "askedAt"))
-        .map(|at| asked_words(now_ms, at))
+        .map(|at| age_words(if is_work { "started" } else { "asked" }, now_ms, at))
         .unwrap_or_default();
     let ask = text(page, "ask").trim();
+    // The user's whole message, when gxserver found it (`request`; absent from an older one).
+    let read = page["request"]["blocks"]
+        .as_array()
+        .is_some_and(|blocks| !blocks.is_empty())
+        .then(|| json!({ "label": "Read message", "command": command("read", id) }));
     let buttons = if stopped {
         json!([
             { "label": "Restart", "command": command("restart", id) },
@@ -101,19 +119,63 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
     };
     json!({
         "id": id,
+        "kind": if is_work { "work" } else { "page" },
+        "itemRef": text(page, "itemRef"),
         "title": text(page, "title"),
-        // The user's own words, in curly quotes, or "" when the ask did not quote them.
-        "ask": if ask.is_empty() { String::new() } else { format!("\u{201c}{ask}\u{201d}") },
+        // The user's own words in curly quotes for pages, or the live `now` line for work items.
+        "ask": if ask.is_empty() {
+            String::new()
+        } else if is_work {
+            ask.to_string()
+        } else {
+            format!("\u{201c}{ask}\u{201d}")
+        },
         "state": if restarted && page_state == "stopped" { "building" } else { page_state },
         "stateLabel": label,
         "stateIcon": icon,
+        // CDXC:Coordinators 2026-12-07 DECISION: User, on a row's spinner and "Being built": "remove this please". The list's own header already says it, so a page that is simply being built shows no state; Almost ready, Stopped and Restart sent still show.
+        "stateShown": label != "Being built",
         "who": who,
         "agent": if by_coordinator { Value::Null } else { builder.get("agent").cloned().unwrap_or(Value::Null) },
         "byCoordinator": by_coordinator,
         "asked": asked,
         "why": if stopped { text(page, "why") } else { "" },
         "buttons": buttons,
+        "read": read.unwrap_or(Value::Null),
     })
+}
+
+/// The page's request as the chat draws a message the user sent (`project_message`), whole: no
+/// "Show more" fold.
+fn request_message(state: &ChatState, context: &ChatContext, page: &Value) -> Option<Value> {
+    let request = &page["request"];
+    let mut message: ghostex_gx_protocol::ChatMessage = serde_json::from_value(json!({
+        "id": format!("being-built:{}", text(page, "id")),
+        "role": "user",
+        "blocks": request["blocks"],
+        "timestamp": request["timestamp"],
+        "source": "transcript",
+    }))
+    .ok()?;
+    if let Some(shown) = crate::session::appended_notes::shown_message(&message) {
+        message = shown;
+    }
+    let mut projected = crate::transcript::presentation::project_message(
+        &message,
+        &std::cell::OnceCell::new(),
+        &[],
+        "",
+        None,
+        crate::transcript::presentation::line_breaks(state),
+        context,
+        &std::collections::HashMap::new(),
+        &[],
+        false,
+        false,
+        false,
+    );
+    projected["collapsedText"] = Value::Null;
+    Some(projected)
 }
 
 /// The dock's Being built row and the list it opens: `{label, count, countLabel, open, toggle,
@@ -126,24 +188,47 @@ pub fn dock_value(state: &ChatState, context: &ChatContext) -> Value {
     }
     let now_ms = context.now_millis();
     let count = pages.len();
+    let words = count_words(&pages);
+    let has_work = pages.iter().any(|p| text(p, "kind") == "work");
     let entries: Vec<Value> = pages
-        .into_iter()
+        .iter()
         .map(|page| entry(state, page, now_ms))
         .collect();
     let open = state.extras.panels.being_built.open;
+    let reading = state
+        .extras
+        .panels
+        .being_built
+        .reading
+        .as_deref()
+        .and_then(|id| pages.iter().find(|page| text(page, "id") == id))
+        .and_then(|page| {
+            Some(json!({
+                "title": text(page, "title"),
+                "back": { "type": "beingBuilt", "op": "back" },
+                "backLabel": "Back to the list",
+                "message": request_message(state, context, page)?,
+            }))
+        });
     json!({
         "label": "Being built",
         "count": count,
         // What a screen reader says for the row.
-        "countLabel": format!("{} being built", count_words(count)),
+        "countLabel": format!("{words} being built"),
         "open": open,
         "toggle": { "type": "beingBuilt", "op": if open { "close" } else { "open" } },
         "panel": {
             "title": "Being built",
-            "subtitle": count_words(count),
-            "note": "A page here can't be opened yet; it shows in your Inbox once it is ready.",
+            "subtitle": words,
+            "note": if has_work {
+                "Active tasks and Live pages appear here while running, then move to Statuses when done."
+            } else {
+                "A page here can't be opened yet; it shows in your Inbox once it is ready."
+            },
             "close": { "type": "beingBuilt", "op": "close" },
             "entries": entries,
+            // The request "Read message" opened, drawn in place of the entries; null on the list.
+            "reading": reading.unwrap_or(Value::Null),
         },
     })
 }
@@ -167,11 +252,24 @@ pub fn handle(
     match field("op").as_str() {
         "open" => {
             state.extras.panels.being_built.open = true;
+            state.extras.panels.being_built.reading = None;
             state.core.request_publish();
             Vec::new()
         }
         "close" => {
             state.extras.panels.being_built.open = false;
+            state.extras.panels.being_built.reading = None;
+            state.core.request_publish();
+            Vec::new()
+        }
+        "read" if !id.is_empty() => {
+            state.extras.panels.being_built.open = true;
+            state.extras.panels.being_built.reading = Some(id);
+            state.core.request_publish();
+            Vec::new()
+        }
+        "back" => {
+            state.extras.panels.being_built.reading = None;
             state.core.request_publish();
             Vec::new()
         }
@@ -277,6 +375,9 @@ pub fn prune(state: &mut ChatState) {
         .collect();
     let panels = &mut state.extras.panels.being_built;
     panels.dropped.retain(|id| all.contains(id));
+    if panels.reading.as_ref().is_some_and(|id| !all.contains(id)) {
+        panels.reading = None;
+    }
     // A restarted page that is no longer stopped has moved on.
     panels.restarted.retain(|id| listed.contains(id));
 }

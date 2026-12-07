@@ -22,6 +22,30 @@ pub(crate) fn last_assistant_message(session: &Value) -> Option<(String, Option<
     last_assistant_message_joined(session, " ")
 }
 
+/// Up to `max_messages` newest non-empty assistant replies from the transcript tail, joined with
+/// newlines (newest first). Used when a caller needs the full report text rather than the 600-char
+/// `lastReport` excerpt (e.g. matching a shown Live page's file path in `coming_pages.rs`).
+pub(crate) fn recent_assistant_messages_text(
+    session: &Value,
+    max_messages: usize,
+) -> Option<String> {
+    if max_messages == 0 {
+        return None;
+    }
+    let messages = tail_messages(session)?;
+    let texts: Vec<String> = messages
+        .iter()
+        .rev()
+        .filter(|message| message.role == SessionChatRole::Assistant && !message.queued)
+        .filter_map(|message| {
+            let text = reply_text(message, "\n");
+            (!text.trim().is_empty()).then_some(text)
+        })
+        .take(max_messages)
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
 /// The agent's newest reply as it wrote it (its text blocks one paragraph apart, so its lines keep
 /// the Markdown structure the marked sections are read from), only while it is the newest text in
 /// the transcript:
@@ -133,6 +157,15 @@ fn reply_text(message: &crate::session_chat::SessionChatMessage, separator: &str
 }
 
 fn tail_messages(session: &Value) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
+    tail_messages_within(session, NOTIFICATION_BODY_SCAN_LIMIT)
+}
+
+/// The newest `limit` messages of the session's transcript, oldest first (a Being built page's
+/// request in `coordinators/coming_pages.rs` looks further back than a notification does).
+pub(crate) fn tail_messages_within(
+    session: &Value,
+    limit: usize,
+) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
     let transcript_agent = crate::session_chat::resolve_session_chat_transcript_agent(
         session_chat_agent_for_session(session).as_deref(),
     )?;
@@ -142,13 +175,8 @@ fn tail_messages(session: &Value) -> Option<Vec<crate::session_chat::SessionChat
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
     let SessionChatTailPage::Page { messages, .. } =
-        crate::session_chat::read_session_chat_tail_page(
-            transcript_agent,
-            &path,
-            NOTIFICATION_BODY_SCAN_LIMIT,
-            None,
-        )
-        .ok()?
+        crate::session_chat::read_session_chat_tail_page(transcript_agent, &path, limit, None)
+            .ok()?
     else {
         return None;
     };

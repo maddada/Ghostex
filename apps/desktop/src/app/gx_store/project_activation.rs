@@ -158,6 +158,7 @@ impl GhostexGpuiApp {
         start: NewProjectStart,
         cx: &mut gpui::Context<Self>,
     ) {
+        crate::app::helpers::telemetry::record_gpui_project_opened_telemetry();
         match plan {
             ProjectActivation::Focus { session, is_agent } => {
                 self.gx_store.project_activation.counters.focused += 1;

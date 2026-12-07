@@ -92,6 +92,8 @@ pub(crate) async fn serve(
     let Some(page) = page else {
         return status(StatusCode::NOT_FOUND);
     };
+    // No token reaches this route, so no client; counted once an hour (capture.rs).
+    crate::telemetry::feature_used("live_page", "opened", None);
     let mut response = RoutedResponse {
         endpoint_path: None,
         response: Response::new(Body::from(page)),

@@ -45,6 +45,7 @@ pub mod navigation_history;
 mod notification_feed;
 mod notification_feeds;
 mod overlay;
+pub mod pending_actions;
 mod presentation_store;
 mod project_activation;
 mod project_docs;
@@ -188,7 +189,8 @@ pub use crate::sidebar_actions::{
     REMOTE_SESSION_MESSAGE_TYPES, SESSION_SNOOZE_PRESETS, SNOOZE_MESSAGE_TYPES, SORT_ACTIONS,
 };
 pub use crate::sidebar_actions::{
-    close_confirmation, close_source, sidebar_close_targets, CloseConfirmation,
+    close_confirmation, close_confirmation_for, close_source, menu_row_asks_first,
+    sidebar_close_targets, CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
 };
 pub use crate::sidebar_actions::{
     delayed_send_seed, group_sessions_by_tags_list, normalize_remote_machine_settings,
@@ -282,30 +284,29 @@ pub use crate::sidebar_view::{
     machine_state_short_word, machine_tab_layout, machine_tab_reveal_offset,
     machine_tabs_out_of_view, plan_space_sleep, plan_space_switch_restore, project_machine_key,
     project_slot_plan, rename_shake_key, rendered_session_ids, reveal_plan, session_is_snoozed,
-    session_slot_plan, space_for_focused_row, space_landing_project_ids, ArmedAction,
-    BrowserTabInput, CleanupKept, CloseAfterDoneInput, Collection, CollectionView,
-    CollectionsState, CoordinatorBadge, CoordinatorBadgeTone, CoordinatorMergedWorktree,
-    CoordinatorMergedWorktrees, DelayedSendInput, DelayedSendView, DropLanding, DropWrites,
-    EmptyState, FocusedRowSpace, FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore,
-    GroupSummary, GroupView, LabelDeadline, MachineChip, MachineFold, MachineNotice,
-    MachineSummary, MachineTabInput, MachineTabLayout, MachineTabView, NeedsYou, OrderItem,
-    OrderKind, PinnedSessionOrder, ProjectContextView, ProjectCopy, ProjectDiffStats,
-    ProjectDropLanding, ProjectDropRow, ProjectSlotPlan, ProjectTooltip, ProjectTooltipPart,
-    ProjectTooltipRow, ProjectTooltipTone, RemoteMachineView, RowNesting, RowWorktree,
-    SectionCollapse, SectionId, SectionView, SessionLink, SessionLinkGlyph, SessionLinkKind,
-    SessionLinkTone, SessionLinks, SessionLinksBadge, SessionLinksChatPill, SessionLinksDisplay,
-    SessionLinksRow, SessionMenuFacts, SessionRow, SessionSlotPlan, SessionSortMode, SessionTiming,
-    SessionView, SessionWork, ShowAllProjectsRow, SidebarCollapseState, SidebarHiddenItems,
-    SidebarHostInputs, SidebarInputs, SidebarMode, SidebarRevealPlan, SidebarSettings,
-    SidebarUiState, SidebarUpdateWork, SidebarView, SidebarViewModel, Space, SpaceSleepPlan,
-    SpaceSleepPlans, SpaceSleepScope, SpaceSwitchFocus, SpaceView, SpacesState,
-    SuggestedSessionLink, TagListItem, TagListItemKind, TagPresentation, ThreadTally,
-    TreeDropTarget, UnavailableState, WorkGithubIssue, WorkLinearIssue, WorkLinearProject,
-    WorkPullRequest, WorktreeView, ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL,
-    ARMED_ACTION_CLOSE_AFTER_DONE, ARMED_ACTION_DELAYED_SEND, DAEMON_RETRY_INTERVAL_MS,
-    LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED, OTHER_SPACE_ID, RENAME_SHAKE_FRESH_MS,
-    SERVICE_START_FAILED_TITLE, SESSIONS_LOADING_DETAIL, SESSIONS_LOADING_TITLE,
-    SUGGESTED_SHOWN_FIRST, THIS_COMPUTER_NOTICE_STATE, UNTAGGED_TAG_FILTER,
+    session_slot_plan, space_for_focused_row, space_landing_project_ids, ArmedAction, CleanupKept,
+    CloseAfterDoneInput, Collection, CollectionView, CollectionsState, CoordinatorBadge,
+    CoordinatorBadgeTone, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, DelayedSendInput,
+    DelayedSendView, DropLanding, DropWrites, EmptyState, FocusedRowSpace, FoldedStatus,
+    FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView, LabelDeadline,
+    MachineChip, MachineFold, MachineNotice, MachineSummary, MachineTabInput, MachineTabLayout,
+    MachineTabView, NeedsYou, OrderItem, OrderKind, PinnedSessionOrder, ProjectContextView,
+    ProjectCopy, ProjectDiffStats, ProjectDropLanding, ProjectDropRow, ProjectSlotPlan,
+    ProjectTooltip, ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone, RemoteMachineView,
+    RowNesting, RowWorktree, SectionCollapse, SectionId, SectionView, SessionLink,
+    SessionLinkGlyph, SessionLinkKind, SessionLinkTone, SessionLinks, SessionLinksBadge,
+    SessionLinksChatPill, SessionLinksDisplay, SessionLinksRow, SessionMenuFacts, SessionRow,
+    SessionSlotPlan, SessionSortMode, SessionTiming, SessionView, SessionWork, ShowAllProjectsRow,
+    SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs, SidebarInputs, SidebarMode,
+    SidebarRevealPlan, SidebarSettings, SidebarUiState, SidebarUpdateWork, SidebarView,
+    SidebarViewModel, Space, SpaceSleepPlan, SpaceSleepPlans, SpaceSleepScope, SpaceSwitchFocus,
+    SpaceView, SpacesState, SuggestedSessionLink, TagListItem, TagListItemKind, TagPresentation,
+    ThreadTally, TreeDropTarget, UnavailableState, WorkGithubIssue, WorkLinearIssue,
+    WorkLinearProject, WorkPullRequest, WorktreeView, ACTIVE_RECENT_MS, ACTIVE_SPACE_ID,
+    ACTIVE_SPACE_LABEL, ARMED_ACTION_CLOSE_AFTER_DONE, ARMED_ACTION_DELAYED_SEND,
+    DAEMON_RETRY_INTERVAL_MS, LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED, OTHER_SPACE_ID,
+    RENAME_SHAKE_FRESH_MS, SERVICE_START_FAILED_TITLE, SESSIONS_LOADING_DETAIL,
+    SESSIONS_LOADING_TITLE, SUGGESTED_SHOWN_FIRST, THIS_COMPUTER_NOTICE_STATE, UNTAGGED_TAG_FILTER,
 };
 pub use crate::sidebar_view::{
     collection_groups, machine_switch_memory, owner_project_group_id, plan_machine_switch_restore,

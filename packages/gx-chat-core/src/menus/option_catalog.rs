@@ -974,9 +974,12 @@ fn antigravity_effort(
     descriptor
 }
 
-/// Four approval levels shown on the chat box's existing Mode button for ACP (Non-CLI) sessions.
-/// Replaces the binary accept-all toggle for ACP sessions; switching takes effect on the next
-/// permission request with no restart.
+/// The permission levels shown on the chat box's Mode button for Native (ACP) chats; switching
+/// takes effect on the next permission request with no restart.
+///
+/// CDXC:Permissions 2026-12-06 DECISION:
+/// User: "i want 1 cohesive ux for this please now we have security page and we have the mode for the chat and we have autopilot feature all are related". The Permissions design page (Q708, Q710): the chat's Mode menu uses the same three level names as onboarding and Settings > Permissions (Ask for everything, Ask for risky things, Skip permissions), and a pick there is that chat's own level; Plan mode stays its own toggle. The wire values stay `ask`, `auto` and `full-access` so older phones and computers keep reading them; Auto-edits is no longer offered (a chat already on it keeps it, and gxserver still reads it).
+/// SEE-ALSO: packages/settings-catalog/src/permission_level.rs (the levels), server/src/acp/approval.rs `starting_level_of`.
 pub fn acp_approval_mode() -> OptionDescriptor {
     let mut descriptor = OptionDescriptor::new(
         "mode",
@@ -988,21 +991,20 @@ pub fn acp_approval_mode() -> OptionDescriptor {
     );
     descriptor.choices = Some(
         [
-            ("ask", "Ask", "Ask before edits and commands."),
             (
-                "auto-edits",
-                "Auto-edits",
-                "Auto-approve edits in this folder; ask for commands.",
+                "ask",
+                "Ask for everything",
+                "Asks before edits, commands, and leaving plan mode.",
             ),
             (
                 "auto",
-                "Auto",
-                "Use the agent's automatic mode when available, else ask.",
+                "Ask for risky things",
+                "Allows edits, builds, and tests in the project. Asks before risky commands.",
             ),
             (
                 "full-access",
-                "Full permissions",
-                "The agent won't ask for permission before edits or commands. At your own risk.",
+                "Skip permissions",
+                "Allows everything without asking. Delete commands are checked by the supervisor. At your own risk.",
             ),
         ]
         .into_iter()

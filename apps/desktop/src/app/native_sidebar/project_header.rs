@@ -234,6 +234,7 @@ impl GhostexGpuiApp {
         // header has only its ⋯ (gx-core sidebar_menu/header.rs, Q5299), which opens the same menu
         // as a right click, Ghostex AI's own items first.
         let home_actions;
+        let always_new = header_new_session_always_shown(hud);
         let actions = match &home {
             Some(_) if hovered => {
                 home_actions = group
@@ -392,7 +393,7 @@ impl GhostexGpuiApp {
                     group, hud, appearance, ring,
                 ))
             })
-            .when(hovered, |row| {
+            .when(hovered || always_new, |row| {
                 row.child(
                     h_flex()
                         .id(format!("native-project-actions-{id}"))
@@ -405,34 +406,43 @@ impl GhostexGpuiApp {
                                 gpui_component::Root::hide_tooltip(window, cx);
                             }
                         })
-                        .children(actions.iter().enumerate().map(|(index, item)| {
-                            let label = item["label"].as_str().unwrap_or("").to_owned();
-                            let command = item.get("command").cloned();
-                            let children = item.get("children").cloned();
-                            let header_bounds = header_bounds.clone();
-                            let button_owner = super::menus::MenuOwner::default();
-                            let trigger_id = format!("project:{id}:{label}");
-                            // CDXC:AgentLauncher 2026-09-18 DECISION:
-                            // User: no gap between the last-used agent button and the Select agent chevron; the two halves join into one split button like the React header (24px action, 17px chevron, only the outer corners rounded).
-                            let split = item["split"].as_str();
-                            let image = item["imageDataUrl"].as_str().and_then(|value| {
-                                super::images::agent_image(
-                                    value,
-                                    item["agentIcon"].as_str(),
-                                    appearance.light,
-                                )
-                            });
-                            let glyph = match image {
-                                Some(image) => img(image).size(px(14.0 * scale)).into_any_element(),
-                                None => gpui::svg()
-                                    .path(gpui_sidebar_command_icon_asset_path(
-                                        item["icon"].as_str(),
-                                    ))
-                                    .size(px(14.0 * scale))
-                                    .text_color(appearance.muted)
-                                    .into_any_element(),
-                            };
-                            div()
+                        .children(
+                            actions
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, item)| {
+                                    hovered || item["startsSession"].as_bool() == Some(true)
+                                })
+                                .map(|(index, item)| {
+                                    let label = item["label"].as_str().unwrap_or("").to_owned();
+                                    let command = item.get("command").cloned();
+                                    let children = item.get("children").cloned();
+                                    let header_bounds = header_bounds.clone();
+                                    let button_owner = super::menus::MenuOwner::default();
+                                    let trigger_id = format!("project:{id}:{label}");
+                                    // CDXC:AgentLauncher 2026-09-18 DECISION:
+                                    // User: no gap between the last-used agent button and the Select agent chevron; the two halves join into one split button like the React header (24px action, 17px chevron, only the outer corners rounded).
+                                    let split = item["split"].as_str();
+                                    let image = item["imageDataUrl"].as_str().and_then(|value| {
+                                        super::images::agent_image(
+                                            value,
+                                            item["agentIcon"].as_str(),
+                                            appearance.light,
+                                        )
+                                    });
+                                    let glyph = match image {
+                                        Some(image) => {
+                                            img(image).size(px(14.0 * scale)).into_any_element()
+                                        }
+                                        None => gpui::svg()
+                                            .path(gpui_sidebar_command_icon_asset_path(
+                                                item["icon"].as_str(),
+                                            ))
+                                            .size(px(14.0 * scale))
+                                            .text_color(appearance.muted)
+                                            .into_any_element(),
+                                    };
+                                    div()
                                 .on_prepaint(super::menus::record_menu_owner(&button_owner))
                                 .id(format!("native-project-action-{id}-{index}"))
                                 .role(gpui::Role::Button)
@@ -504,7 +514,8 @@ impl GhostexGpuiApp {
                                         }
                                     },
                                 ))
-                        })),
+                                }),
+                        ),
                 )
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -536,6 +547,16 @@ impl GhostexGpuiApp {
             })
             .into_any_element()
     }
+}
+
+/// Whether a header's new-session buttons show at rest (`sidebarHeaderNewSessionAlwaysShown`, off
+/// by default): the Project sidebar's project and group headers, and the Unified sidebar's project
+/// headers and the project headings inside its status groups.
+///
+/// CDXC:Sidebar 2026-12-07 DECISION:
+/// The reporter of #1353: "every project (and group) header should have a new session button that is always visible, not only while hovering the header. Then a new session always starts where I clicked." With Settings > Sidebar > Always show new session on headers on, a header keeps the buttons gx-core marks `startsSession` (the new chat split button and its menu, a group's Create a Terminal, a bot's "+", No project's New Chat) beside its status at rest; the rest of its buttons (the ⋯ menu) still show only on hover. Off, the header behaves as before.
+pub(crate) fn header_new_session_always_shown(hud: &Value) -> bool {
+    hud["settings"]["sidebarHeaderNewSessionAlwaysShown"].as_bool() == Some(true)
 }
 
 /// The first letter of a row's name on a colored square, in the project icon's slot and size.

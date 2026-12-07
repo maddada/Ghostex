@@ -13,9 +13,9 @@ use crate::ghostex_cli::rpc::{
 };
 use crate::ghostex_cli::{visual_page_check, visual_page_media};
 use crate::visual_pages::{
-    autofix_page, generic_title_refusal, is_modern_page, page_too_large, prepare_page,
-    question_placement_refusal, PAGE_VERSION_META_TAG, PUBLISH_VISUAL_PAGE_ENDPOINT,
-    VISUAL_PAGE_MAX_BYTES,
+    autofix_page, generic_title_refusal, internal_id_title_refusal, is_modern_page,
+    page_look_refusal, page_too_large, prepare_page, question_placement_refusal,
+    PAGE_VERSION_META_TAG, PUBLISH_VISUAL_PAGE_ENDPOINT, VISUAL_PAGE_MAX_BYTES,
 };
 
 /// Minimum non-whitespace character count for `--allow-broken --reason "..."` so the emergency
@@ -126,10 +126,25 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     // Pre-publish gate: static guards (generic title, question placement) + full six-size Chrome
     // layout/card check, for BOTH local files and `--computer` remote files, BEFORE publishing or
     // printing a chat card.
+    let is_worker_thread = std::env::var("GHOSTEX_COORDINATOR_ROLE")
+        .ok()
+        .is_some_and(|role| role.trim().eq_ignore_ascii_case("thread"));
     let gate = if skip_gate {
         visual_page_check::PublishGateReport::default()
     } else {
         if let Some(refusal) = generic_title_refusal(&title) {
+            return Err(CliError::Other(refusal));
+        }
+        if let Some(refusal) = internal_id_title_refusal(&title) {
+            return Err(CliError::Other(refusal));
+        }
+        if is_worker_thread && !page.current_layout {
+            return Err(CliError::Other(
+                "Refused: worker Live pages must use the Ghostex v2 page kit (`<meta name=\"ghostex-page\" content=\"v2\">` and `<gx-page>`). Build from a JSON spec with `ghostex visual build` (`--example` or `--example status`)."
+                    .to_string(),
+            ));
+        }
+        if let Some(refusal) = page_look_refusal(&page.html, is_worker_thread) {
             return Err(CliError::Other(refusal));
         }
         if let Some(refusal) = question_placement_refusal(&page.html) {
@@ -164,9 +179,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         "html": page.html,
     });
     // gxserver keeps the file's path so the desktop's page window can offer to refresh the page
-    // when the file changes (visual_pages/source.rs); a file on another computer cannot be.
+    // when the file changes (visual_pages/source.rs); a file on another computer cannot be, so
+    // remote pages pass `remoteSourcePath` separately (only used to clear Being built).
     if computer.is_none() {
         params["sourcePath"] = json!(path.to_string_lossy());
+    } else {
+        params["remoteSourcePath"] = json!(path.to_string_lossy());
     }
     if let Some(session_ref) = calling_session_ref() {
         params["sessionRef"] = Value::String(session_ref);
@@ -205,15 +223,27 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let assigned_tags: Option<Vec<String>> = result
+        .get("assignedTags")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        });
+    let effective_tags = assigned_tags.as_deref().or(question_tags.as_deref());
     let block = visual_page_block(
         title,
         &url,
         &file_name,
         &source_key(&path),
         popup,
-        question_tags.as_deref(),
+        effective_tags,
         awaits_seen,
     );
+    let forwarded_to_coordinator = result.get("forwardedToCoordinator") == Some(&Value::Bool(true));
     let hint = old_layout_hint(page.current_layout);
     if parsed.flags.truthy("json") {
         let hint = hint
@@ -249,8 +279,23 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         } else {
             format!(",\"fill\":{}", json!(fill))
         };
+        let forwarded_json = if forwarded_to_coordinator {
+            match result.get("coordinatorRef").and_then(Value::as_str) {
+                Some(cref) if !cref.is_empty() => format!(
+                    ",\"forwardedToCoordinator\":true,\"coordinatorRef\":{}",
+                    json_string(cref)
+                ),
+                _ => ",\"forwardedToCoordinator\":true".to_string(),
+            }
+        } else {
+            String::new()
+        };
+        let assigned_json = match assigned_tags.as_deref() {
+            Some(tags) if !tags.is_empty() => format!(",\"assignedTags\":{}", json!(tags)),
+            _ => String::new(),
+        };
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{hint}{repairs}{skipped}{phone}{picks}{media}{fill}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{forwarded_json}{assigned_json}{hint}{repairs}{skipped}{phone}{picks}{media}{fill}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -261,9 +306,19 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         // pipe or filter stdout (which stripped the opening/closing fences in the wild). All
         // instructions, layout hints, and check warnings go to stderr.
         let hint = hint.map(|hint| format!("{hint}\n")).unwrap_or_default();
-        eprintln!(
-            "Published \"{title}\".\n{hint}Put the ```visual block printed on stdout in your reply where the page should appear (the chat shows it as a Live page card that opens where the reader's Open Live pages in setting says, a floating window over the chat by default)."
-        );
+        if forwarded_to_coordinator {
+            let bucket = if awaits_seen { "Statuses" } else { "Pings" };
+            eprintln!(
+                "Published \"{title}\" directly to your coordinator's Inbox under {bucket}.\n{hint}No need to ask your coordinator to publish or paste it; user answers route straight back to you."
+            );
+        } else {
+            eprintln!(
+                "Published \"{title}\".\n{hint}Put the ```visual block printed on stdout in your reply where the page should appear (the chat shows it as a Live page card that opens where the reader's Open Live pages in setting says, a floating window over the chat by default)."
+            );
+        }
+        if let Some(tags) = assigned_tags.as_deref() {
+            eprintln!("Auto-assigned question tags: {}.", tags.join(", "));
+        }
         if !std::io::stdout().is_terminal() {
             eprintln!(
                 "Note: stdout is piped or redirected; keep the full 3-line ```visual block intact (including both fences)."
@@ -547,13 +602,15 @@ pub(super) fn json_string(text: &str) -> String {
 }
 
 pub(super) fn absolute_path(file: &str) -> PathBuf {
-    let path = PathBuf::from(file);
-    if path.is_absolute() {
-        return path;
-    }
-    std::env::current_dir()
-        .map(|cwd| cwd.join(&path))
-        .unwrap_or(path)
+    let path = crate::resume_lookup::expand_home(file);
+    let joined = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&path))
+            .unwrap_or(path)
+    };
+    crate::coordinators::clean_path(&joined)
 }
 
 pub(super) fn read_source(path: &Path) -> CliResult<String> {

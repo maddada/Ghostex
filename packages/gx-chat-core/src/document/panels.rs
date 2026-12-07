@@ -186,6 +186,21 @@ pub struct CompactBeforeSendOffer {
     pub title: String,
     /// Plain-language explanation noting that compacting first saves usage.
     pub detail: String,
+    /// What the card runs when its countdown ends: `"compact"` (Compact, then send) or `"send"`
+    /// (Send now), the user's last pick.
+    #[serde(default)]
+    pub choice: String,
+    /// Whole seconds left on the countdown while it runs; absent once the user typed or pressed
+    /// the card (and on an older core).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countdown_seconds: Option<u32>,
+    /// The label the button for `choice` shows while the countdown runs, e.g. "Compacting in 7s".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countdown_label: Option<String>,
+    /// The opening whose countdown ran out: the renderer runs `choice` once for each new value,
+    /// exactly as if its button had been pressed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_run: Option<u64>,
 }
 
 /// The agent terminal's last lines, offered when the chat cannot explain what is happening.

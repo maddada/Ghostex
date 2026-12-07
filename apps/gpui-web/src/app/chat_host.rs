@@ -403,6 +403,41 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
+            // The compact card's pick, kept app-wide for its countdown (CDXC:SessionChat
+            // 2026-12-07 in packages/gx-chat-core/src/composer/compact_prompt.rs).
+            Some(ghostex_gx_chat_core::composer::compact_prompt::REMEMBER_CHOICE_HOST_ACTION) => {
+                let choice = message["choice"]
+                    .as_str()
+                    .or_else(|| message["params"]["choice"].as_str())
+                    .filter(|choice| matches!(*choice, "compact" | "send"))
+                    .map(str::to_string);
+                if let Some(choice) = choice {
+                    let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+                        .object()
+                        .clone();
+                    settings.insert(
+                        ghostex_gx_chat_core::composer::compact_prompt::CHOICE_SETTING.into(),
+                        choice.clone().into(),
+                    );
+                    crate::shared_settings::install(settings);
+                    cx.refresh_windows();
+                    cx.spawn(async move |_, _| {
+                        let _ = crate::app::gx_store::gx_rpc(
+                            None,
+                            "/api/dispatchRendererCommand",
+                            json!({
+                                "action": "updateSettingsPatch",
+                                "payload": {
+                                    "patch": { "compactBeforeSendingChoice": choice },
+                                    "source": "chat:compactBeforeSend",
+                                },
+                            }),
+                        )
+                        .await;
+                    })
+                    .detach();
+                }
+            }
             // "Switch to Native" strip chip & `•••` menu actions (`Q4768`–`Q4772`).
             Some("switchToNative") => {
                 let family = message["family"]

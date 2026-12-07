@@ -175,6 +175,10 @@ struct CoordinatorNotes {
     /// The questions the user dismissed since the agent's last note, as the note names them, and
     /// the note (`crate::session_chat_dismissed`). Any session, not only a coordinator.
     dismissed: Option<(Vec<String>, String)>,
+    /// Passive background updates handled automatically since the coordinator's last turn
+    /// (`coordinators/digest.rs`): push notes, worker self-updates, direct page publishes, and
+    /// user answers routed directly to worker threads. Info-only: never wakes an idle agent.
+    digest: Option<(Vec<String>, String)>,
 }
 
 impl CoordinatorNotes {
@@ -212,6 +216,7 @@ impl CoordinatorNotes {
             .chain(self.standing_role.as_ref().map(|role| role.note.as_str()))
             .chain(self.open_questions.as_deref())
             .chain(self.dismissed.as_ref().map(|(_, note)| note.as_str()))
+            .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
             .collect()
     }
 }
@@ -275,17 +280,23 @@ fn coordinator_playbook_note(
     let open_questions = session
         .as_ref()
         .and_then(|session| open_questions_note(state, &db, &key, session, text));
+    let digest = {
+        let lines = crate::coordinators::untold_coordinator_digest(&db, &key);
+        crate::coordinators::format_coordinator_digest(&lines).map(|note| (lines, note))
+    };
     (playbook.is_some()
         || drift.is_some()
         || standing_role.is_some()
         || open_questions.is_some()
-        || dismissed.is_some())
+        || dismissed.is_some()
+        || digest.is_some())
     .then_some(CoordinatorNotes {
         playbook,
         drift,
         standing_role,
         open_questions,
         dismissed,
+        digest,
     })
 }
 
@@ -469,6 +480,9 @@ fn record_coordinator_playbook_note(
         if let Some((names, _)) = &notes.dismissed {
             crate::session_chat_dismissed::forget(&db, project_id, session_id, names);
         }
+        if let Some((lines, _)) = &notes.digest {
+            crate::coordinators::forget_coordinator_digest(&db, &key, lines);
+        }
     }
 }
 
@@ -515,6 +529,18 @@ pub(crate) async fn send_session_chat_message_with_draft(
     draft_version: Option<&crate::session_chat_draft_versions::DraftVersion>,
     interrupt: bool,
 ) -> std::result::Result<usize, DomainStateError> {
+    // Coordinators v2: when a client (including 11.2.1+ phones without `forwardedToThread`
+    // awareness) echoes `"W7 Q12: Yes"` into the coordinator's chat right after `/api/coordinatorBoard`
+    // already routed that answer directly to the open worker thread, do not wake the coordinator.
+    if image_paths.is_empty()
+        && users_own_words(state, project_id, session_id, text, source)
+        && crate::coordinators::consume_forwarded_ask_echo(
+            &(project_id.to_string(), session_id.to_string()),
+            text,
+        )
+    {
+        return Ok(0);
+    }
     // The forms and pages this message answers count as answered from now on, before the send
     // waits for the session's lock and types; a send that fails takes them back below.
     let answered = if !users_own_words(state, project_id, session_id, text, source) {

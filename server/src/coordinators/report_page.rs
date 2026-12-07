@@ -1,10 +1,10 @@
 //! The status page Ghostex builds itself when a coordinator or thread ends a turn with a long reply
 //! and no Live page (the fallback in stop_guard.rs). It takes everything from what is already
-//! written: the title from the thread's task (a coordinator's from a heading in its reply, else its
-//! name), the lede from the reply's opening paragraph, the chips from the reply's handover sections,
+//! written: the title from the thread's task or a heading in the reply (no title, and no page, when
+//! neither gives one that names more than the session), the lede from the reply's opening paragraph, the chips from the reply's handover sections,
 //! the bullets from its Done section (else its own top-level bullets, else its headings), "What's
-//! left" from its Untested, Read this and Blocked sections, and the whole reply under a closed
-//! Details fold. It writes no summary text of its own.
+//! left" from its Untested, Read this and Blocked sections. It writes no summary text of its own
+//! and has no Details fold: the full report stays in the chat.
 
 use crate::visual_pages::{generic_title_refusal, render_status_page, StatusPage};
 
@@ -19,21 +19,28 @@ const LEDE_MAX_CHARS: usize = 180;
 /// Longest Done bullet shown whole on the page; a longer one shows its bold label, if it has one.
 const POINT_MAX_CHARS: usize = 200;
 
-/// Bullets and "What's left" items shown before the rest is left to the Details fold.
-const LIST_MAX_ITEMS: usize = 4;
+/// Most bullets a page shows.
+const POINTS_MAX: usize = 4;
 
-/// The page's title and HTML for a long `reply`.
+/// Most "What's left" items a page shows.
+const LEFT_MAX: usize = 3;
+
+/// The page's title and HTML for a long `reply`, or `None` when the reply and the task give no
+/// title that says what happened (stop_guard.rs then publishes nothing and the reply stays in the
+/// chat).
 ///
 /// CDXC:SessionChat 2026-12-06 DECISION:
-/// User picked "B. Headline and chips" (Q686) for status pages, replacing the fallback that wrapped the raw reply in one card under a title cut from its first sentence: the title comes from the thread's task, the chips from the handover sections (Done, the number of PR links, "Nothing needs you" when the reply asks nothing), "What's left" from the Untested and Read this sections, the whole reply under a closed Details fold, and no invented summary text.
+/// User picked "B. Headline and chips" (Q686) for status pages, replacing the fallback that wrapped the raw reply in one card under a title cut from its first sentence: the title comes from the thread's task, the chips from the handover sections (Done, the number of PR links, "Nothing needs you" when the reply asks nothing), "What's left" from the Untested and Read this sections, and no invented summary text.
+/// CDXC:SessionChat 2026-12-07 DECISION:
+/// User, of the Details fold holding a thread's whole raw report (file names, API fields, commit ids): "all the stuff in details here is so useless man ... i think let's cut it even and just print this stuff if user asks for it". The page has no Details fold; the full report stays in the thread's chat and a coordinator prints it only when asked. Its bullets stand alone: plain words only (no code, file names, commit ids or flags), a lead-in's trailing colon dropped, at most four bullets and three "What's left" items, and never "N more in Details". Supersedes the Details fold of the 2026-12-06 decision above.
 /// SEE-ALSO: server/src/visual_pages/status_page.rs (the layout, shared with `ghostex visual build`).
 pub(super) fn fallback_status_page(
     task: Option<&str>,
     session_title: &str,
     reply: &str,
-) -> (String, String) {
+) -> Option<(String, String)> {
     let parsed = parse_handover(reply);
-    let title = page_title(task, session_title, reply);
+    let title = page_title(task, session_title, reply)?;
     // No eyebrow when the title already names the session ("Login coordinator: Findings").
     let eyebrow = (!title
         .to_ascii_lowercase()
@@ -69,28 +76,37 @@ pub(super) fn fallback_status_page(
         chips,
         bullets: page_points(&parsed, &title, reply),
         left: whats_left(&parsed),
-        details: Some(reply.trim().to_string()),
+        details: None,
         generator: None,
     };
-    (title, render_status_page(&page))
+    Some((title, render_status_page(&page)))
 }
 
-/// The thread's task heading (or its first line, when short); a coordinator's first heading in
-/// the reply; otherwise the session's name.
-fn page_title(task: Option<&str>, session_title: &str, reply: &str) -> String {
+/// The thread's task heading (or its first line, when short), else the reply's first heading:
+/// the first of them that passes the generic-title check and is not just the session's name.
+///
+/// CDXC:Coordinators 2026-12-07 WHY:
+/// A coordinator's reply with no heading got its session's name as the title ("Arch PM"), which says nothing about what happened, and "<name> report" or "<name>: Findings" were no better. With no title that names the outcome there is no page: the reply stays in the chat (stop_guard.rs).
+fn page_title(task: Option<&str>, session_title: &str, reply: &str) -> Option<String> {
     let from_task = task.and_then(|task| first_heading(task).or_else(|| first_line(task)));
-    let candidate = from_task
-        .or_else(|| first_heading(reply))
-        .unwrap_or_else(|| session_title.trim().to_string());
-    if generic_title_refusal(&candidate).is_none() {
-        return candidate;
-    }
-    let named = format!("{}: {candidate}", session_title.trim());
-    if generic_title_refusal(&named).is_none() {
-        named
-    } else {
-        format!("{} report", session_title.trim())
-    }
+    [from_task, first_heading(reply)]
+        .into_iter()
+        .flatten()
+        .find(|candidate| {
+            generic_title_refusal(candidate).is_none() && !names_only(candidate, session_title)
+        })
+}
+
+/// Whether `title` is only the session's name (case, spaces and punctuation aside).
+fn names_only(title: &str, session_title: &str) -> bool {
+    let words = |text: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let name = words(session_title);
+    !name.is_empty() && words(title) == name
 }
 
 fn first_heading(text: &str) -> Option<String> {
@@ -286,7 +302,11 @@ fn page_points(parsed: &Handover, title: &str, reply: &str) -> Vec<String> {
         .cloned()
         .collect();
     if headings.len() >= 2 {
-        return shorten_list(headings);
+        return headings
+            .into_iter()
+            .filter(|heading| plain_enough(heading))
+            .take(POINTS_MAX)
+            .collect();
     }
     let paragraphs = prose_paragraphs(reply);
     let later: Vec<(&str, &str)> = paragraphs
@@ -325,83 +345,109 @@ fn prose_paragraphs(reply: &str) -> Vec<String> {
     paragraphs
 }
 
-/// Bullets whole when short, else their bold label, else their first sentence; one with none of
-/// those short enough is counted in "N more in Details", so the page never shows a bullet cut
-/// mid-sentence.
+/// The items the reader can take in on their own, at most `POINTS_MAX`: each whole when short,
+/// else its bold label, else its first sentence, else its first clause, with a lead-in's trailing
+/// colon dropped; an item that still holds code, a file name, a commit id or a flag is left out
+/// (the full report is in the chat), so the page never shows a cut or dangling bullet.
 fn summary_points(items: &[(&str, &str)]) -> Vec<String> {
-    let mut points = Vec::new();
-    let mut skipped = 0usize;
-    for (_, item) in items {
-        let item = without_code_spans(item);
-        let label_only = bold_label(&item).filter(|label| {
-            clean_line(&item).trim_end_matches(':') == clean_line(label).trim_end_matches(':')
-        });
-        if let Some(label) = label_only {
-            points.push(label);
-        } else if clean_line(&item).chars().count() <= POINT_MAX_CHARS {
-            points.push(item);
-        } else if let Some(label) = bold_label(&item) {
-            points.push(label);
-        } else if let Some(sentence) = Some(first_sentence(&plain_words(&item)).to_string())
-            .filter(|sentence| sentence.chars().count() <= POINT_MAX_CHARS)
-        {
-            points.push(sentence);
+    items
+        .iter()
+        .filter_map(|(_, item)| plain_point(item))
+        .take(POINTS_MAX)
+        .collect()
+}
+
+fn plain_point(item: &str) -> Option<String> {
+    let item = item.trim().trim_end_matches(':').trim_end();
+    let label_only = bold_label(item).filter(|label| {
+        clean_line(item).trim_end_matches(':') == clean_line(label).trim_end_matches(':')
+    });
+    let point = if let Some(label) = label_only {
+        label
+    } else if clean_line(item).chars().count() <= POINT_MAX_CHARS {
+        item.to_string()
+    } else if let Some(label) = bold_label(item) {
+        label
+    } else {
+        let plain = plain_words(item);
+        let sentence = first_sentence(&plain);
+        if sentence.chars().count() <= POINT_MAX_CHARS {
+            sentence.to_string()
         } else {
-            skipped += 1;
+            first_clause(sentence)?
         }
-    }
-    if points.is_empty() {
-        return points;
-    }
-    let mut points = shorten_list(points);
-    if skipped > 0 {
-        let more = match points.last().and_then(|last| more_count(last)) {
-            Some(count) => {
-                points.pop();
-                count + skipped
-            }
-            None if points.len() == LIST_MAX_ITEMS => {
-                points.pop();
-                1 + skipped
-            }
-            None => skipped,
-        };
-        points.push(format!("{more} more in Details"));
-    }
-    points
+    };
+    let point = point.trim().trim_end_matches(':').trim_end().to_string();
+    (!point.is_empty() && plain_enough(&point)).then_some(point)
 }
 
-/// `N` from a "N more in Details" line `shorten_list` added.
-fn more_count(line: &str) -> Option<usize> {
-    line.strip_suffix(" more in Details")?.parse().ok()
+/// The text before the first ", " when that reads as a point of its own (40 to `POINT_MAX_CHARS`
+/// characters).
+fn first_clause(sentence: &str) -> Option<String> {
+    let clause = sentence.split(", ").next()?.trim();
+    (40..=POINT_MAX_CHARS)
+        .contains(&clause.chars().count())
+        .then(|| clause.to_string())
 }
 
-/// Untested, Read this and Blocked items, each named by its bold label when it has one.
+/// Whether `text` is in plain words: no inline code and, outside its links' addresses, no file
+/// name, path, commit id, command flag or code identifier.
+fn plain_enough(text: &str) -> bool {
+    if text.contains('`') {
+        return false;
+    }
+    const FILE_TYPES: &[&str] = &[
+        "rs", "ts", "tsx", "js", "mjs", "cjs", "json", "jsonl", "md", "toml", "yml", "yaml", "sh",
+        "zig", "py", "html", "css", "swift", "kt", "go", "lock", "txt", "log", "sql", "png",
+    ];
+    plain_words(text).split_whitespace().all(|word| {
+        let word = word.trim_matches(|c: char| {
+            matches!(
+                c,
+                '(' | ')' | '[' | ']' | ',' | ';' | ':' | '"' | '\'' | '.' | '!' | '?'
+            )
+        });
+        let file = word
+            .rsplit_once('.')
+            .is_some_and(|(stem, ext)| !stem.is_empty() && FILE_TYPES.contains(&ext));
+        let path = word.starts_with('/')
+            || word.starts_with("~/")
+            || word.starts_with("./")
+            || word.contains("::")
+            || word.matches('/').count() >= 2;
+        let hex = (7..=40).contains(&word.len())
+            && word.chars().all(|c| c.is_ascii_hexdigit())
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(|c| c.is_ascii_alphabetic());
+        let flag = word.starts_with("--");
+        let snake = word.contains('_') && word.chars().any(char::is_alphabetic);
+        let camel = word.len() >= 9
+            && word.starts_with(|c: char| c.is_ascii_lowercase())
+            && word
+                .as_bytes()
+                .windows(2)
+                .any(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase());
+        !(file || path || hex || flag || snake || camel)
+    })
+}
+
+/// Untested, Read this and Blocked items, each named by its bold label when it has one, at most
+/// `LEFT_MAX`, in plain words.
 fn whats_left(parsed: &Handover) -> Vec<String> {
     let items = parsed.items(&["untested", "read this", "caveats", "blocked"]);
-    let left = items
+    items
         .iter()
-        .map(|(label, item)| {
-            let item = without_code_spans(item);
-            let text = bold_label(&item).unwrap_or(item);
+        .filter_map(|(label, item)| {
+            let text = plain_point(&bold_label(item).unwrap_or_else(|| item.to_string()))?;
             let kind = match *label {
                 "untested" => "Not tested",
                 "blocked" => "Blocked",
                 _ => "Read this",
             };
-            format!("{kind}: {text}")
+            Some(format!("{kind}: {text}"))
         })
-        .collect();
-    shorten_list(left)
-}
-
-fn shorten_list(mut items: Vec<String>) -> Vec<String> {
-    if items.len() > LIST_MAX_ITEMS {
-        let more = items.len() - (LIST_MAX_ITEMS - 1);
-        items.truncate(LIST_MAX_ITEMS - 1);
-        items.push(format!("{more} more in Details"));
-    }
-    items
+        .take(LEFT_MAX)
+        .collect()
 }
 
 /// `Label` from an item that starts with `**Label:**` (or `**Label**:`).

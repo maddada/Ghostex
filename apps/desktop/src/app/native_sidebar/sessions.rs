@@ -255,9 +255,11 @@ impl GhostexGpuiApp {
         // CDXC:Tooltips 2026-10-29 DECISION: User: "please let me disable the tooltip for sessions in the sidebar with a toggle (advanced setting)". `showSidebarSessionTooltips` (on unless saved off) gates only this title tooltip; this one row renderer draws every sidebar session row (project lists, a coordinator's thread rows, the peek), and the Running Agents panel has no session tooltip. Chip, badge, hover-button and project-row tooltips stay.
         let session_tooltips =
             hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false);
-        // A worker's row draws no status dot (CDXC:Coordinators 2026-12-04 in gx-core view.rs
+        // A worker's row draws no status dot but the yellow working one while its thread works
+        // (`worker_working_dot`, CDXC:Coordinators 2026-12-07 in gx-core view.rs
         // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
         let hides_status = session.hides_status;
+        let worker_working_dot = hides_status && session.worker_working_dot;
         let question = !hides_status
             && session.details.get("hasQuestion").and_then(Value::as_bool) == Some(true);
         let question_fill = super::status::pending_question_fill(
@@ -339,12 +341,19 @@ impl GhostexGpuiApp {
         // CDXC:Chief 2026-11-29 DECISION: User (Q242 "hide"): with several computers, a Ghostex AI or
         // Autopilot row that already starts with its computer's icon (`icon_machine`) draws no
         // computer icon at its end, so the computer shows once, as on the phone.
+        // CDXC:Coordinators 2026-12-07 DECISION:
+        // User, of a coordinator's worker rows: "also please show the worker threads OS always here", then "not OS I meant machine icon". A coordinator's thread row always draws its computer's icon (the machine icon, no OS logo or label: the same icon, in the same first place among the badges), at rest and while its hover buttons show, whatever Show computer icons only on hover (`hideComputerIconUntilHover`) says. As on every row, the icon shows while the sidebar has more than one computer (this computer's threads included), and a thread from a computer the sidebar does not list keeps the plain computer icon.
+        let always_computer_icon = session.is_coordinator_thread;
         let computer_badge = (machine_fold_child.is_none()
             && machine_fold_lead.is_none()
             && icon_machine.is_none()
-            && (!buttons_shown || hide_computer_icon))
+            && (!buttons_shown || hide_computer_icon || always_computer_icon))
             .then(|| {
-                self.session_computer_badge(session, appearance, !hide_computer_icon || hovered)
+                self.session_computer_badge(
+                    session,
+                    appearance,
+                    !hide_computer_icon || hovered || always_computer_icon,
+                )
             })
             .flatten();
         // CDXC:RemoteMachines 2026-11-25 DECISION:
@@ -444,6 +453,11 @@ impl GhostexGpuiApp {
                 scale,
             ));
         }
+        if worker_working_dot && !buttons_shown {
+            trailing.extend(super::status::activity_indicator(
+                "working", false, false, scale,
+            ));
+        }
         // CDXC:SessionStatus 2026-09-13 DECISION: User: hide Last Active while the question dot is shown so they do not overlap, including when the session is not working.
         if !buttons_shown
             && folded_dots.is_none()
@@ -451,6 +465,7 @@ impl GhostexGpuiApp {
             && !approval
             && !failed
             && !quota_waiting
+            && !worker_working_dot
             && (timer.is_some()
                 || (show_time
                     && session.activity != "working"

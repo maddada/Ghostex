@@ -139,15 +139,24 @@ pub fn handle_coordinator_endpoint(
             })
         }
         // The work items: list them, or add, update, ask, wait on, finish or drop one (work.rs).
+        // Coordinators v2: an unresolved local worker thread may read and move its OWN attached
+        // work item(s) (`list`, `show`, `now`, `step`, `ask`, `wait`, `done`) directly on its
+        // coordinator's board, offloading routine ticket bookkeeping from the coordinator.
         "/api/coordinatorWork" => {
             let key = required_ids(params, "projectId", "sessionId")?;
-            // A coordinator's thread keeps none: an item it added would show nowhere.
-            if read_coordinator(db, &key.0, &key.1)?.is_none()
-                && read_thread(db, &key.0, &key.1)?.is_some()
-            {
-                return Err(DomainStateError::bad_request(
-                    super::session_work::THREAD_KEEPS_NONE,
-                ));
+            if read_coordinator(db, &key.0, &key.1)?.is_none() {
+                if let Some(thread) = read_thread(db, &key.0, &key.1)? {
+                    if thread.is_resolved() {
+                        return Err(DomainStateError::bad_request(
+                            "This thread is already resolved and cannot edit work items.",
+                        ));
+                    }
+                    let result = handle_worker_work_request(db, repository, &thread, params)?;
+                    return Ok(CoordinatorEndpointOutput {
+                        result,
+                        changed_sessions: Vec::new(),
+                    });
+                }
             }
             // An ordinary session keeps its own while Work items is on (session_work.rs).
             let ordinary = match resolve_coordinator(db, &key) {
@@ -176,10 +185,10 @@ pub fn handle_coordinator_endpoint(
             let ask_floor =
                 crate::session_chat_open_questions::highest_question_tag(&key.0, &key.1)
                     .max(crate::session_needs_you::highest_tag(db, &key));
-            // `fromThread` (session_needs_you/thread.rs) and `byUser` (board.rs user card clicks)
-            // are gxserver's own marks, never a caller's.
+            // `fromThread`, `byThread` and `byUser` are gxserver's own marks, never a caller's.
             let mut params = params.clone();
             params.remove("fromThread");
+            params.remove("byThread");
             params.remove("byUser");
             let (mut result, _) = super::work::handle_work_request(
                 db, &key, &threads, &params, ask_floor, &chat_tags,
@@ -436,6 +445,8 @@ pub fn handle_coordinator_endpoint(
                     ],
                 )
                 .map_err(super::records::sql_error)?;
+                // Only `start-thread` and `agents create` set the flag, so a re-link is not counted.
+                crate::telemetry::feature_used("coordinator", "thread_started", Some("cli"));
             }
             // A thread started for a Live page puts it on the user's Being built list
             // (coming_pages.rs): named by `--page`, or found in its brief. A session linked by
@@ -445,16 +456,16 @@ pub fn handle_coordinator_endpoint(
                 .and_then(Value::as_bool)
                 == Some(true);
             let page = text(params, "page");
+            let thread_title = text(params, "title")
+                .or_else(|| {
+                    repository
+                        .get_session(&thread_key.0, &thread_key.1)
+                        .ok()
+                        .flatten()
+                        .map(|session| session_title_of(&session))
+                })
+                .unwrap_or_default();
             if started || page.is_some() {
-                let thread_title = text(params, "title")
-                    .or_else(|| {
-                        repository
-                            .get_session(&thread_key.0, &thread_key.1)
-                            .ok()
-                            .flatten()
-                            .map(|session| session_title_of(&session))
-                    })
-                    .unwrap_or_default();
                 super::coming_pages::note_thread_page(
                     db,
                     &coordinator_key,
@@ -466,13 +477,33 @@ pub fn handle_coordinator_endpoint(
                     &thread_title,
                 );
             }
+            // Coordinators v2: auto-attach or auto-create a `moving` work item on `start-thread`
+            // (unless `noItem: true`), link any `--link` / GitHub issue & PR URLs, and link the
+            // `--from` or newest unlinked user request so coordinators skip manual `item add`.
+            let no_item = params.get("noItem").and_then(Value::as_bool) == Some(true);
+            let auto_item_ref = if started && !no_item {
+                auto_attach_thread_work_item(
+                    db,
+                    &coordinator_key,
+                    &thread_key,
+                    &thread_title,
+                    &task,
+                    params,
+                )
+            } else {
+                None
+            };
             let watching = watch_pending_message(db, &thread_key, params)?;
+            let mut result = json!({
+                "linked": true,
+                "watchingDelivery": watching,
+                "globalRef": create_global_session_ref(repository.server_id.as_str(), &thread_key.0, &thread_key.1),
+            });
+            if let Some(item_ref) = auto_item_ref {
+                result["itemRef"] = json!(item_ref);
+            }
             Ok(CoordinatorEndpointOutput {
-                result: json!({
-                    "linked": true,
-                    "watchingDelivery": watching,
-                    "globalRef": create_global_session_ref(repository.server_id.as_str(), &thread_key.0, &thread_key.1),
-                }),
+                result,
                 changed_sessions: vec![thread_key],
             })
         }
@@ -1297,4 +1328,400 @@ fn network_notice() -> Option<String> {
             crate::network_status::local_clock(since)
         )
     })
+}
+
+/// Coordinators v2: routes a worker thread's own `/api/coordinatorWork` call onto its parent
+/// coordinator's work items, strictly scoped to items where `item.has_thread(thread)`.
+fn handle_worker_work_request(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    thread: &ThreadRecord,
+    raw_params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let op = text(raw_params, "op").unwrap_or_else(|| "list".to_string());
+    let thread_key = thread.key();
+    let coordinator = thread.coordinator_key();
+    let threads = super::panel::cached_thread_rows(&coordinator);
+    let items = super::work::list_work_items(db, &coordinator)?;
+    let owns = |item: &super::work::WorkItem| {
+        item.dropped_at.is_none() && item.has_thread(&thread_key.0, &thread_key.1)
+    };
+    let thread_title = repository
+        .get_session(&thread_key.0, &thread_key.1)
+        .ok()
+        .flatten()
+        .map(|s| session_title_of(&s))
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| thread_key.1.clone());
+
+    match op.as_str() {
+        "list" => {
+            let owned_refs: std::collections::HashSet<String> = items
+                .iter()
+                .filter(|item| owns(item))
+                .map(|item| item.reference())
+                .collect();
+            let mut params = raw_params.clone();
+            params.insert("projectId".into(), json!(coordinator.0));
+            params.insert("sessionId".into(), json!(coordinator.1));
+            let (mut work, _) = super::work::handle_work_request(
+                db,
+                &coordinator,
+                &threads,
+                &params,
+                0,
+                &Default::default(),
+            )?;
+            if let Some(arr) = work.get_mut("items").and_then(Value::as_array_mut) {
+                arr.retain(|row| {
+                    row.get("ref")
+                        .and_then(Value::as_str)
+                        .is_some_and(|r| owned_refs.contains(r))
+                });
+            }
+            if let Some(arr) = work.get_mut("asks").and_then(Value::as_array_mut) {
+                arr.retain(|row| {
+                    row.get("item")
+                        .and_then(Value::as_str)
+                        .is_some_and(|r| owned_refs.contains(r))
+                });
+            }
+            if let Some(arr) = work.get_mut("problems").and_then(Value::as_array_mut) {
+                arr.retain(|row| {
+                    row.get("item")
+                        .and_then(Value::as_str)
+                        .is_some_and(|r| owned_refs.contains(r))
+                });
+            }
+            work["workerScoped"] = json!(true);
+            Ok(work)
+        }
+        "show" | "now" | "step" | "ask" | "wait" | "done" => {
+            let explicit_ref = text(raw_params, "item");
+            let target = if let Some(ref raw_ref) = explicit_ref {
+                let number = super::work::item_number_of(raw_ref).ok_or_else(|| {
+                    DomainStateError::bad_request(format!(
+                        "{raw_ref} is not a work item reference (use W<n>)."
+                    ))
+                })?;
+                let item = items
+                    .iter()
+                    .find(|item| item.number == number && item.dropped_at.is_none())
+                    .ok_or_else(|| DomainStateError::not_found(format!("No such item {raw_ref}.")))?;
+                if !item.has_thread(&thread_key.0, &thread_key.1) {
+                    return Err(DomainStateError {
+                        code: "forbidden",
+                        message: format!(
+                            "A worker thread can only update its own attached work item(s); {raw_ref} belongs to another line of work."
+                        ),
+                    });
+                }
+                item.clone()
+            } else {
+                items
+                    .iter()
+                    .filter(|item| owns(item) && item.finished_at.is_none())
+                    .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
+                    .or_else(|| {
+                        items
+                            .iter()
+                            .filter(|item| owns(item))
+                            .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
+                    })
+                    .cloned()
+                    .ok_or_else(|| {
+                        DomainStateError::not_found(
+                            "No work item is attached to this thread yet. Pass --item W<n> or report your update to your coordinator.",
+                        )
+                    })?
+            };
+
+            let target_ref = target.reference();
+            let mut params = raw_params.clone();
+            params.insert("projectId".into(), json!(coordinator.0));
+            params.insert("sessionId".into(), json!(coordinator.1));
+            params.insert("item".into(), json!(target_ref));
+            params.remove("byUser");
+            params.remove("fromThread");
+            params.remove("byThread");
+            if op == "ask" {
+                params.insert(
+                    "fromThread".into(),
+                    json!(super::work::WorkThread {
+                        server_id: String::new(),
+                        project_id: thread_key.0.clone(),
+                        session_id: thread_key.1.clone(),
+                    }),
+                );
+            }
+            if op == "done" {
+                let no_page = raw_params.get("noPage").and_then(Value::as_bool) == Some(true);
+                if !no_page && !super::digest::peek_thread_published_any_page(&thread_key) {
+                    if let Some(page_title) = super::coming_pages::unshown_page_title_for_thread(
+                        db,
+                        &coordinator,
+                        &thread_key,
+                    ) {
+                        return Err(DomainStateError::bad_request(format!(
+                            "This thread still has an unshown Live page in Being built (\"{page_title}\"). Publish it first with `ghostex show <file.html>` (it routes straight to the user's Inbox), then run `item done` — or pass `--no-page` if this task is draft-only."
+                        ).replace('\u{2014}', "-")));
+                    }
+                }
+                params.insert(
+                    "byThread".into(),
+                    json!({
+                        "projectId": thread_key.0,
+                        "sessionId": thread_key.1,
+                    }),
+                );
+            }
+            let chat_tags = crate::session_chat_open_questions::asked_question_tags(
+                &coordinator.0,
+                &coordinator.1,
+            );
+            let ask_floor = crate::session_chat_open_questions::highest_question_tag(
+                &coordinator.0,
+                &coordinator.1,
+            )
+            .max(crate::session_needs_you::highest_tag(db, &coordinator));
+            let (mut result, changed) = super::work::handle_work_request(
+                db,
+                &coordinator,
+                &threads,
+                &params,
+                ask_floor,
+                &chat_tags,
+            )?;
+            if changed {
+                match op.as_str() {
+                    "now" => {
+                        let line = text(raw_params, "text").unwrap_or_default();
+                        super::digest::record_coordinator_digest(
+                            db,
+                            &coordinator,
+                            &format!("{target_ref} (\"{thread_title}\") now: {line}"),
+                        );
+                    }
+                    "wait" => {
+                        let on = text(raw_params, "on")
+                            .or_else(|| text(raw_params, "until"))
+                            .unwrap_or_default();
+                        super::digest::record_coordinator_digest(
+                            db,
+                            &coordinator,
+                            &format!("{target_ref} (\"{thread_title}\") moved to Waiting ({on})"),
+                        );
+                    }
+                    "ask" => {
+                        let holds = raw_params.get("holds").and_then(Value::as_bool) == Some(true);
+                        let ask_text = text(raw_params, "text").unwrap_or_default();
+                        let tag = result["asks"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|a| a["open"] == true)
+                            .filter_map(|a| a["tag"].as_str())
+                            .max_by_key(|t| t.trim_start_matches('Q').parse::<u64>().unwrap_or(0))
+                            .unwrap_or_default()
+                            .to_string();
+                        super::digest::note_thread_ask_opened(
+                            &thread_key,
+                            &target_ref,
+                            &tag,
+                            &ask_text,
+                            holds,
+                        );
+                        let bucket = if holds { "Blocked" } else { "Pings" };
+                        super::digest::record_coordinator_digest(
+                            db,
+                            &coordinator,
+                            &format!(
+                                "Thread \"{thread_title}\" asked {tag} on {target_ref} ({bucket}): \"{ask_text}\""
+                            ),
+                        );
+                    }
+                    "done" => {
+                        let summary = text(raw_params, "text").unwrap_or_default();
+                        let landed = result["landed"].as_str().unwrap_or("none").to_string();
+                        let wake = raw_params.get("wake").and_then(Value::as_bool) == Some(true);
+                        super::digest::note_thread_item_done(
+                            &thread_key,
+                            &target_ref,
+                            &target.title,
+                            &summary,
+                            &landed,
+                            wake,
+                        );
+                        super::digest::record_coordinator_digest(
+                            db,
+                            &coordinator,
+                            &format!(
+                                "{target_ref} \"{}\" marked done by \"{thread_title}\" ({landed}): {summary}",
+                                target.title
+                            ),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            result["workerScoped"] = json!(true);
+            result["coordinatorProjectId"] = json!(coordinator.0);
+            result["coordinatorSessionId"] = json!(coordinator.1);
+            result["threadTitle"] = json!(thread_title);
+            Ok(result)
+        }
+        other => Err(DomainStateError {
+            code: "forbidden",
+            message: format!(
+                "Worker threads can only run list, show, now, step, ask, wait, or done on their own attached item (not `{other}`)."
+            ),
+        }),
+    }
+}
+
+/// Auto-attaches a newly started coordinator thread to `--item W<n>` or creates a fresh `moving`
+/// work item for it, linking any `--link` / GitHub issue & PR URLs and `--from` / newest unlinked
+/// user request `R<n>`. Returns the resulting `W<n>` reference on success.
+fn auto_attach_thread_work_item(
+    db: &Connection,
+    coordinator: &SessionKey,
+    thread_key: &SessionKey,
+    thread_title: &str,
+    task: &str,
+    raw_params: &Map<String, Value>,
+) -> Option<String> {
+    let threads = super::panel::cached_thread_rows(coordinator);
+    let existing = super::work::list_work_items(db, coordinator).ok()?;
+    let mut links: Vec<String> = Vec::new();
+    if let Some(arr) = raw_params.get("links").and_then(Value::as_array) {
+        for v in arr {
+            if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if !links.iter().any(|k| k == s) {
+                    links.push(s.to_string());
+                }
+            }
+        }
+    }
+    for url in extract_brief_urls(task) {
+        if !links.iter().any(|k| k == &url) {
+            links.push(url);
+        }
+    }
+    // Attach to an explicit `--item W<n>` when provided.
+    if let Some(explicit_item) = text(raw_params, "item") {
+        let mut p = Map::new();
+        p.insert("op".into(), json!("edit"));
+        p.insert("item".into(), json!(explicit_item));
+        p.insert("threadProjectId".into(), json!(thread_key.0));
+        p.insert("threadSessionId".into(), json!(thread_key.1));
+        if !links.is_empty() {
+            p.insert("links".into(), json!(links));
+        }
+        if let Ok((edited, _)) =
+            super::work::handle_work_request(db, coordinator, &threads, &p, 0, &Default::default())
+        {
+            return edited["ref"]
+                .as_str()
+                .map(str::to_string)
+                .or(Some(explicit_item));
+        }
+    }
+    // Already attached to an open item? Keep it.
+    if let Some(found) = existing.iter().find(|item| {
+        item.dropped_at.is_none()
+            && item.finished_at.is_none()
+            && item.has_thread(&thread_key.0, &thread_key.1)
+    }) {
+        return Some(found.reference());
+    }
+    // Otherwise create a new `moving` work item titled after the thread.
+    let title = {
+        let t = thread_title.trim();
+        if t.is_empty() {
+            let first = task
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("Thread task");
+            super::work::short_work_title(first.trim_start_matches('#').trim(), 72)
+        } else {
+            super::work::short_work_title(t, 72)
+        }
+    };
+    let mut from_refs: Vec<String> = Vec::new();
+    if let Some(raw_from) = raw_params.get("from") {
+        match raw_from {
+            Value::String(s) if !s.trim().is_empty() => from_refs.push(s.trim().to_string()),
+            Value::Array(arr) => {
+                for v in arr {
+                    if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        from_refs.push(s.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if from_refs.is_empty() {
+        let unlinked = super::work_requests::unlinked_user_requests(db, coordinator, &existing);
+        if let Some(latest) = unlinked.last() {
+            from_refs.push(latest.reference());
+        }
+    }
+    let mut p = Map::new();
+    p.insert("op".into(), json!("add"));
+    p.insert("title".into(), json!(title));
+    p.insert("threadProjectId".into(), json!(thread_key.0));
+    p.insert("threadSessionId".into(), json!(thread_key.1));
+    if !links.is_empty() {
+        p.insert("links".into(), json!(links));
+    }
+    if !from_refs.is_empty() {
+        p.insert("from".into(), json!(from_refs));
+    }
+    match super::work::handle_work_request(db, coordinator, &threads, &p, 0, &Default::default()) {
+        Ok((added, _)) => added["ref"].as_str().map(str::to_string),
+        Err(_) => {
+            // Retry without `from` if request lookup errored (e.g., stale ref).
+            p.remove("from");
+            super::work::handle_work_request(db, coordinator, &threads, &p, 0, &Default::default())
+                .ok()
+                .and_then(|(added, _)| added["ref"].as_str().map(str::to_string))
+        }
+    }
+}
+
+/// Extracts GitHub issue and pull-request URLs from a thread brief for automatic linking.
+fn extract_brief_urls(task: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    for token in task.split_whitespace() {
+        let cleaned = token.trim_matches(|c: char| {
+            matches!(
+                c,
+                '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | ',' | '.' | ';' | '`'
+            )
+        });
+        let Some(rest) = cleaned.strip_prefix("https://github.com/") else {
+            continue;
+        };
+        let parts: Vec<&str> = rest.split('/').collect();
+        if parts.len() >= 4
+            && matches!(parts[2], "issues" | "pull")
+            && parts[3]
+                .split(['#', '?'])
+                .next()
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        {
+            let num = parts[3].split(['#', '?']).next().unwrap_or_default();
+            let canonical = format!(
+                "https://github.com/{}/{}/{}/{num}",
+                parts[0], parts[1], parts[2]
+            );
+            if !urls.iter().any(|u| u == &canonical) {
+                urls.push(canonical);
+            }
+        }
+    }
+    urls.truncate(8);
+    urls
 }

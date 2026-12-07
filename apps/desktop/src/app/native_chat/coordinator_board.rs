@@ -23,7 +23,11 @@
 //! SEE-ALSO: apps/mobile/app/src/chat/native/cards/CoordinatorBoard.tsx (the phone's sheet),
 //! session_details/mod.rs (the other docked column, whose slide this reuses).
 
-use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use super::{
+    appearance::{ChatAppearance, ChatFilledButton as _},
+    state::NativeChatView,
+    transcript::text,
+};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -611,7 +615,7 @@ pub(crate) struct CoordinatorBoardView {
     /// The Topic line being rewritten in place, and what hears its Enter and Escape
     /// (work_topic.rs).
     pub(super) topic_edit: Option<(
-        gpui::Entity<gpui_component::input::InputState>,
+        gpui::Entity<gpui_component::input::TextareaState>,
         Vec<gpui::Subscription>,
     )>,
     /// The dock row whose ask is shown in its floating panel, by key (dock_ask_modal.rs).
@@ -1240,9 +1244,9 @@ impl NativeChatView {
             // A wheel turns the row only with Shift (the columns scroll up and down under it).
             .restrict_scroll_to_axis()
             .track_scroll(&scroll);
-        // The view switch on the first open column's head, when the board has no title row.
-        let mut switch = (!board_has_title_row(&board))
-            .then(|| self.board_view_switch(BoardPlace::Columns, p, cx));
+        // The Work panel's columns have List View at their top right (`board_header`); only an
+        // older gxserver's Board keeps the switch, in its title row, so no column head holds one.
+        let mut switch: Option<AnyElement> = None;
         for group in &groups {
             row = row.child(if is_collapsed(group) {
                 self.board_column_strip(group, p, cx)
@@ -3497,16 +3501,18 @@ impl NativeChatView {
         )
     }
 
-    /// The board's top: the Work panel's Topic, and "Nothing open" (holding the view switch) when no
-    /// group shows. Only an older gxserver's "Board", which no header button names, keeps its title
-    /// row with the switch and the close button.
+    /// The board's top: the Work panel's top row (its Topic, and the × at the right end, with List
+    /// View before it in the columns), and "Nothing open" (holding the list's view switch) when no
+    /// group shows. Only an older gxserver's "Board", which no header button names, keeps its
+    /// title row with the switch and the close button.
     ///
-    /// CDXC:Coordinators 2026-11-25 DECISION:
-    /// User (Q4867 B), of the header's Work button over the panel's own icon and "Work": "doesn't
-    /// look good". The panel starts with its first group, as Session details starts with its
-    /// cards; the switch moves to the end of the first group line (`board_groups`, the first open
-    /// column's head) and the × goes, since the Work button closes the docked list, the floating
-    /// card and the columns.
+    /// CDXC:Coordinators 2026-12-07 DECISION:
+    /// User: "please add a close button top right here" (the Work panel and Session details), and
+    /// in the columns "add 2 buttons here right aligned ... [List View] [X (close button)]". The
+    /// panel still has no icon or "Work" title (Q4867 B, 2026-11-25): the × and List View sit on
+    /// the Topic's row. The list keeps its Columns switch at the end of the first group line;
+    /// the columns lose theirs, since List View replaces it. Supersedes 2026-11-25's removal of
+    /// the ×.
     fn board_header(
         &self,
         board: &Value,
@@ -3516,7 +3522,18 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let s = p.scale;
         if !board_has_title_row(board) {
-            let topic = self.work_topic_row(board, p, cx);
+            let columns = place == BoardPlace::Columns;
+            let mut trailing = Vec::new();
+            if columns {
+                trailing.push(self.board_list_view_button(p, cx));
+            }
+            trailing.push(self.panel_close_button(
+                "chat-coordinator-board-close",
+                p,
+                cx,
+                move |this, _, cx| this.close_work_panel_from_x(place, cx),
+            ));
+            let topic = self.work_topic_row(board, trailing, p, cx);
             let unseen_bar = self.unseen_finished_bar(board, p, cx);
             let nothing_open = board_groups_empty(board).then(|| {
                 div()
@@ -3535,7 +3552,9 @@ impl NativeChatView {
                             .text_color(p.card_muted)
                             .child("Nothing open"),
                     )
-                    .child(self.board_view_switch(place, p, cx))
+                    .when(!columns, |line| {
+                        line.child(self.board_view_switch(place, p, cx))
+                    })
             });
             if topic.is_none() && unseen_bar.is_none() && nothing_open.is_none() {
                 return None;
@@ -3632,7 +3651,7 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .child(row)
-                .children(self.work_topic_row(board, p, cx))
+                .children(self.work_topic_row(board, Vec::new(), p, cx))
                 .children(self.unseen_finished_bar(board, p, cx))
                 .into_any_element(),
         )
@@ -3732,6 +3751,53 @@ impl NativeChatView {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// The × on the Work panel's top row: shuts the docked list, the floating card or the columns,
+    /// as the header's Work button does.
+    fn close_work_panel_from_x(&mut self, place: BoardPlace, cx: &mut Context<Self>) {
+        match place {
+            BoardPlace::Docked => self.board.open = false,
+            // The card and the columns are menu windows: the click came from inside them.
+            _ => self.close_pill_menu(cx),
+        }
+    }
+
+    /// List View at the columns' top right, before the ×: back to the list.
+    fn board_list_view_button(&self, p: &ChatAppearance, cx: &mut Context<Self>) -> AnyElement {
+        let s = p.scale;
+        div()
+            .id("chat-coordinator-board-list-view")
+            .role(gpui::Role::Button)
+            .aria_label("List View")
+            .flex_shrink_0()
+            .h(px(24.0 * s))
+            .px(px(8.0 * s))
+            .flex()
+            .items_center()
+            .gap(px(5.0 * s))
+            .rounded(px(6.0 * s))
+            .border_1()
+            .chat_filled(p.neutral_button_fills(), true)
+            .text_size(px(12.5 * s))
+            .text_color(p.foreground)
+            .chat_cursor_pointer()
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new("Show as a list beside the chat")
+                    .build(window, cx)
+            })
+            .child(
+                svg()
+                    .path("titlebar/layout-sidebar-right-expand.svg")
+                    .size(px(13.0 * s))
+                    .text_color(p.muted),
+            )
+            .child("List View")
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.switch_board_view(LIST_VIEW, window, cx);
+            }))
+            .into_any_element()
     }
 
     /// The switch to the other view: "Columns" in the list, "List" in the columns.

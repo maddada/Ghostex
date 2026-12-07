@@ -20,8 +20,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // coming in front of the app the user is in.
     ("ghostexCaptureSwitchToSession", J::Bool(true)),
     ("agentboxDefaultLocation", J::Str("local")),
-    // CDXC:AgentProviders 2026-09-04 DECISION:
-    // User: new installs must start with Agent approvals set to Keep default. Running supported agents without approval is an explicit opt-in.
+    // CDXC:Permissions 2026-12-06 SEE-ALSO: kept in step with `agentPermissionLevel` (on only for Skip permissions) for older readers; new installs pick their level in onboarding (permission_level.rs, where the user's decision is; it supersedes the 2026-09-04 Keep default decision).
     ("agentAcceptAllEnabled", J::Bool(false)),
     // Per-agent session mode map (`{ "<family>": "non-cli" | "agent-cli" }`). Absent defaults to
     // `"agent-cli"` (interactive terminal); `"non-cli"` runs supported agents through a structured
@@ -44,6 +43,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // beside it (never_stop.rs, where the user's decision is).
     ("nativeNeverStopApprovals", J::Bool(false)),
     ("nativeNeverStopApprovalsConfirmedAt", J::Str("")),
+    // CDXC:Permissions 2026-12-06 SEE-ALSO: the level for how agents ask before acting, Ask for risky things for new users (Q709); a settings file from before it is named from Agent approvals (permission_level.rs, where the user's decision is).
+    ("agentPermissionLevel", J::Str("ask-risky")),
+    ("agentPermissionLevelConfirmedAt", J::Str("")),
+    ("agentPermissionLevelProjects", J::Obj(&[])),
+    ("agentApprovePlanExit", J::Bool(false)),
+    ("agentCheckDeletesWithSupervisor", J::Bool(false)),
     ("agentHooksAutoInstall", J::Bool(false)),
     ("useAgentHooks", J::Bool(false)),
     // CDXC:Updates 2026-11-19 SEE-ALSO: Settings > Updates > Checking for updates, every hour by default (update_checks.rs, where the user's decision is).
@@ -375,11 +380,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Recommended is the first-run preset and keeps session agent icons visible
     // while showing detailed sidebar status chrome.
     ("hideSessionAgentIconUntilHover", J::Bool(false)),
-    // CDXC:Browser 2026-05-28-07:38:
-    // Browser page favicons are page identity, not agent chrome. Keep them
-    // visible in the default Codex and Detailed presets even when agent icons are
-    // hover-only, while Minimal can hide favicons until hover for a quieter list.
-    ("hideBrowserFaviconUntilHover", J::Bool(false)),
     // CDXC:Sessions 2026-05-09-17:00
     // Session-card close controls should be available out of the box. Users can
     // still turn the hover chrome off from Settings when they want quieter cards.
@@ -394,6 +394,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("showSidebarSessionTooltips", J::Bool(true)),
     // CDXC:Coordinators 2026-11-15 DECISION (issue #618, Q3275): "no bold" (the user dislikes bold text). A coordinator and its threads stand apart by the crown, colour and dimmer thread text; Bold coordinator title (off by default) bolds the coordinator's title for people who want it. Same key as the phone's own setting (apps/mobile/app/src/settings/store.ts).
     ("sessionsBoldCoordinatorTitle", J::Bool(false)),
+    // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/new_session_row.rs (#1353): the wide New session button shows by default; Cmd+N works either way.
+    ("sidebarShowNewSessionButton", J::Bool(true)),
+    // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/project_header.rs (#1353): off by default, a header's new-session buttons show on hover as before.
+    ("sidebarHeaderNewSessionAlwaysShown", J::Bool(false)),
     // CDXC:Sessions 2026-06-13-15:42
     // Recommended is the default sidebar style and hides session-card Last Active
     // timestamps by default. Settings still owns an explicit toggle for users who
@@ -534,6 +538,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("newSessionAgentScope", J::Str("project")),
     // CDXC:Sessions 2026-10-09 DECISION: User: "setting to enable this just for preferred chat view user (advanced). let's set disabled by default". Off until the user turns it on.
     ("closeEmptySessionsOnNew", J::Bool(false)),
+    // CDXC:Sessions 2026-12-07 DECISION in gx-core sidebar_actions/close_confirm.rs: Smart by default.
+    ("confirmSessionClose", J::Str("smart")),
     ("sidebarCollapseAnimationDurationMs", J::Num(400.0)),
     ("panelAnimationSpeed", J::Str("normal")),
     // CDXC:DesignSystem 2026-12-05 DECISION in the desktop's native_modal_kit/app_scrollbar.rs: starts on System.
@@ -549,7 +555,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarSpacesEnabled", J::Bool(true)),
     ("sidebarSpaceSwitchBehavior", J::Str("restore")),
     ("sidebarView", J::Str("project")),
-    ("sidebarLayout", J::Str("rail")),
     // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Usage, at the rail's foot over the Account usage switch since 2026-12-03); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
     (
         "sidebarRailPins",
@@ -588,6 +593,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarHideDisconnectedMachines", J::Bool(false)),
     // CDXC:RemoteMachines 2026-11-22 DECISION in apps/desktop native_sidebar/computer_mark.rs: on by default.
     ("hideComputerIconUntilHover", J::Bool(true)),
+    // CDXC:Sidebar 2026-12-07 DECISION in gx-core sidebar_view/inputs.rs: off by default.
+    ("allowSubprojectSessionGroups", J::Bool(false)),
     // CDXC:RemoteMachines 2026-11-20 DECISION in apps/desktop native_sidebar/computer_mark.rs: on by default.
     ("markComputerYouAreOn", J::Bool(false)),
     // CDXC:Worktrees 2026-11-06 DECISION in gx-core sidebar_view/worktree_fold.rs.
@@ -608,6 +615,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarSpaceFollowActiveSession", J::Bool(true)),
     // CDXC:Spaces 2026-11-12 DECISION in packages/settings-catalog/src/spaces.rs: Active projects is on by default.
     ("sidebarActiveProjects", J::Bool(true)),
+    // CDXC:Spaces 2026-12-07 DECISION in apps/desktop/src/app/helpers/space_tint.rs: the Space tint is on by default.
+    ("sidebarSpaceTint", J::Bool(true)),
     ("sidebarVisibilityMemory", J::Str("shared")),
     ("expandCollapsedProjectsOnJump", J::Bool(true)),
     // CDXC:Theming 2026-09-14 DECISION: User: default App theme to System, with Chat and Terminal on Follow app. Existing saved theme selections remain unchanged.
@@ -671,6 +680,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("grokIdleCompactAbove", J::Str("inherit")),
     // CDXC:SessionChat 2026-11-22 DECISION: User (Q4396, ask on enter): when pressing Enter on a long chat (>= Compact chats above) whose prompt cache has expired, offer to compact first to save usage, with Don't ask again for This chat or Always (which turns this off). On by default.
     ("offerCompactBeforeSending", J::Bool(true)),
+    // CDXC:SessionChat 2026-12-07 SEE-ALSO: the compact card's last pick ("compact" or "send"), which its 10-second countdown runs (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
+    ("compactBeforeSendingChoice", J::Str("compact")),
     ("compactWorkersBeforeReturn", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: a message sent to a busy OMP or Pi steers it, as Enter does in its own terminal (server/src/session_chat_queue_runtime/pi_channel_send.rs, where the user's decision is).
     ("piMessagesWhileWorking", J::Str("steer")),
@@ -706,6 +717,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
+    ("chatTypeToReply", J::Bool(true)),
     // CDXC:SessionChat 2026-12-03 SEE-ALSO: the user's words on the Branch changed card, off by
     // default, are on `branch_changed_card` in packages/gx-chat-core/src/extras/composer_cards.rs.
     ("chatBranchChangedCard", J::Bool(false)),
@@ -1055,15 +1067,15 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("jumpToProject7", J::Str("cmd+ctrl+7")),
             ("jumpToProject8", J::Str("cmd+ctrl+8")),
             ("jumpToProject9", J::Str("cmd+ctrl+9")),
-            ("goToSpace1", J::Str("cmd+alt+shift+1")),
-            ("goToSpace2", J::Str("cmd+alt+shift+2")),
-            ("goToSpace3", J::Str("cmd+alt+shift+3")),
-            ("goToSpace4", J::Str("cmd+alt+shift+4")),
-            ("goToSpace5", J::Str("cmd+alt+shift+5")),
-            ("goToSpace6", J::Str("cmd+alt+shift+6")),
-            ("goToSpace7", J::Str("cmd+alt+shift+7")),
-            ("goToSpace8", J::Str("cmd+alt+shift+8")),
-            ("goToSpace9", J::Str("cmd+alt+shift+9")),
+            ("goToSpace1", J::Str("ctrl+1")),
+            ("goToSpace2", J::Str("ctrl+2")),
+            ("goToSpace3", J::Str("ctrl+3")),
+            ("goToSpace4", J::Str("ctrl+4")),
+            ("goToSpace5", J::Str("ctrl+5")),
+            ("goToSpace6", J::Str("ctrl+6")),
+            ("goToSpace7", J::Str("ctrl+7")),
+            ("goToSpace8", J::Str("ctrl+8")),
+            ("goToSpace9", J::Str("ctrl+9")),
             ("goToWorkspace1", J::Str("ctrl+alt+1")),
             ("goToWorkspace2", J::Str("ctrl+alt+2")),
             ("goToWorkspace3", J::Str("ctrl+alt+3")),

@@ -38,37 +38,105 @@ const SWITCH_ARM_TIMEOUT: Duration = Duration::from_secs(4);
 const USE_GHOSTEX: &str = "Use Ghostex's Playbook";
 const USE_GHOSTEX_CONFIRM: &str = "Click again to switch";
 
-/// The overrides as gxserver answers them, with the old full copies still stored.
+/// One overridable `## ` section reported by `/api/readCoordinatorPlaybook` (`sections[]`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PlaybookSectionEntry {
+    pub(crate) id: String,
+    pub(crate) heading: String,
+    pub(crate) text: String,
+    pub(crate) overridden: bool,
+    pub(crate) default_changed: bool,
+    pub(crate) orphaned: bool,
+}
+
+impl PlaybookSectionEntry {
+    fn from_value(value: &Value) -> Option<Self> {
+        let id = value.get("id")?.as_str()?.trim().to_string();
+        if id.is_empty() {
+            return None;
+        }
+        let heading = value
+            .get("heading")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .unwrap_or(&id)
+            .to_string();
+        Some(Self {
+            id,
+            heading,
+            text: value
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            overridden: value.get("overridden").and_then(Value::as_bool) == Some(true),
+            default_changed: value.get("defaultChanged").and_then(Value::as_bool) == Some(true),
+            orphaned: value.get("orphaned").and_then(Value::as_bool) == Some(true),
+        })
+    }
+}
+
+/// The overrides as gxserver answers them, with per-section replace overrides and any old full
+/// copies still stored.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PlaybookOverrides {
     pub(crate) text: String,
+    pub(crate) sections: Vec<PlaybookSectionEntry>,
     /// Where each old full copy in use applies: "all projects" or a project's name.
     pub(crate) old_copies: Vec<String>,
 }
 
 impl PlaybookOverrides {
     fn from_view(view: &Value) -> Self {
+        let sections = view["sections"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(PlaybookSectionEntry::from_value)
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             text: view["overrides"]["text"]
                 .as_str()
                 .unwrap_or_default()
                 .trim()
                 .to_string(),
+            sections,
             old_copies: old_copy_places(view),
         }
+    }
+
+    fn section(&self, id: &str) -> Option<&PlaybookSectionEntry> {
+        self.sections.iter().find(|section| section.id == id)
+    }
+
+    fn overridden_section_count(&self) -> usize {
+        self.sections.iter().filter(|s| s.overridden).count()
+    }
+
+    fn has_updated_default(&self) -> bool {
+        self.sections
+            .iter()
+            .any(|s| s.overridden && s.default_changed)
     }
 }
 
 /// The open editor.
 pub(crate) struct PlaybookSheet {
     focus: FocusHandle,
+    /// `None` edits the legacy appended extra rules (`overrides.text`); `Some(id)` edits one `## `
+    /// playbook section override in place.
+    selected_section: Option<String>,
     /// Made by the first render after the text arrived (setting a field's text needs a window).
     input: Option<(Entity<TextareaState>, Subscription)>,
     /// Text for the field, applied at the next render.
     pending_text: Option<String>,
     saving: bool,
     error: Option<String>,
-    /// Where Use Ghostex's Playbook saved the old copies.
+    /// Status feedback inside the sheet (e.g. saved section override or retired old copies).
     saved_note: Option<String>,
     /// Use Ghostex's Playbook was clicked once and waits for its confirming click.
     switch_armed: bool,
@@ -150,6 +218,7 @@ pub(crate) fn open_playbook_sheet<V: HasOrchestratorPlaybook>(
         state.draft.clear();
         state.sheet = Some(PlaybookSheet {
             focus,
+            selected_section: None,
             input: None,
             pending_text: None,
             saving: false,
@@ -172,9 +241,26 @@ pub(crate) fn open_playbook_sheet<V: HasOrchestratorPlaybook>(
                 match result {
                     Ok(view) => {
                         let known = PlaybookOverrides::from_view(&view);
-                        state.draft = known.text.clone();
+                        let initial_section = known
+                            .sections
+                            .iter()
+                            .find(|s| s.overridden)
+                            .or_else(|| known.sections.first())
+                            .filter(|_| {
+                                known.text.is_empty() || known.overridden_section_count() > 0
+                            })
+                            .map(|s| s.id.clone());
+                        let initial_text = match initial_section.as_deref() {
+                            Some(id) => known
+                                .section(id)
+                                .map(|s| s.text.clone())
+                                .unwrap_or_default(),
+                            None => known.text.clone(),
+                        };
+                        state.draft = initial_text.clone();
                         if let Some(sheet) = state.sheet.as_mut() {
-                            sheet.pending_text = Some(known.text.clone());
+                            sheet.selected_section = initial_section;
+                            sheet.pending_text = Some(initial_text);
                         }
                         state.known = Some(known);
                     }
@@ -337,12 +423,40 @@ fn close_sheet<V: HasOrchestratorPlaybook>(page: &mut V, cx: &mut Context<V>) {
     cx.notify();
 }
 
-/// Sends `params` (`overrides`, or `retireOldCopies`), keeping the editor open until gxserver
-/// answers. `close` closes it on success; switching to Ghostex's playbook stays open.
+fn select_target<V: HasOrchestratorPlaybook>(
+    page: &mut V,
+    section_id: Option<String>,
+    cx: &mut Context<V>,
+) {
+    let state = page.orchestrator_playbook();
+    let Some(known) = state.known.as_ref() else {
+        return;
+    };
+    let next_text = match section_id.as_deref() {
+        Some(id) => known
+            .section(id)
+            .map(|s| s.text.clone())
+            .unwrap_or_default(),
+        None => known.text.clone(),
+    };
+    state.draft = next_text.clone();
+    if let Some(sheet) = state.sheet.as_mut() {
+        sheet.selected_section = section_id;
+        sheet.pending_text = Some(next_text);
+        sheet.error = None;
+        sheet.saved_note = None;
+    }
+    cx.notify();
+}
+
+/// Sends `params` (`sectionOverride`, `overrides`, or `retireOldCopies`), keeping the editor open
+/// until gxserver answers. `close` closes it on success; switching to Ghostex's playbook or
+/// resetting/saving one section stays open and refreshes the textarea.
 fn send_change<V: HasOrchestratorPlaybook>(
     page: &mut V,
     params: Value,
     close: bool,
+    status_note: Option<String>,
     cx: &mut Context<V>,
 ) {
     let store = page.settings_store().clone();
@@ -365,21 +479,37 @@ fn send_change<V: HasOrchestratorPlaybook>(
                 let state = page.orchestrator_playbook();
                 match result {
                     Ok(view) => {
-                        state.known = Some(PlaybookOverrides::from_view(&view));
+                        let known = PlaybookOverrides::from_view(&view);
+                        let refreshed = state
+                            .sheet
+                            .as_ref()
+                            .and_then(|sheet| sheet.selected_section.as_deref())
+                            .map(|id| match known.section(id) {
+                                Some(section) => (Some(section.id.clone()), section.text.clone()),
+                                None => (None, known.text.clone()),
+                            });
+                        state.known = Some(known);
                         if close {
                             state.sheet = None;
                         } else if let Some(sheet) = state.sheet.as_mut() {
                             sheet.saving = false;
+                            if let Some((next_sel, next_text)) = refreshed {
+                                sheet.selected_section = next_sel;
+                                state.draft = next_text.clone();
+                                sheet.pending_text = Some(next_text);
+                            }
                             let saved: Vec<&str> = view["savedFiles"]
                                 .as_array()
                                 .map(|files| files.iter().filter_map(Value::as_str).collect())
                                 .unwrap_or_default();
-                            sheet.saved_note = (!saved.is_empty()).then(|| {
-                                format!(
+                            sheet.saved_note = if !saved.is_empty() {
+                                Some(format!(
                                     "Every coordinator follows Ghostex's playbook now. The old playbook is saved in {}.",
                                     saved.join(", ")
-                                )
-                            });
+                                ))
+                            } else {
+                                status_note.clone()
+                            };
                         }
                     }
                     Err(message) => {
@@ -398,8 +528,52 @@ fn send_change<V: HasOrchestratorPlaybook>(
 }
 
 fn save_sheet<V: HasOrchestratorPlaybook>(page: &mut V, cx: &mut Context<V>) {
-    let text = page.orchestrator_playbook().draft.trim().to_string();
-    send_change(page, json!({ "overrides": text }), true, cx);
+    let state = page.orchestrator_playbook();
+    let text = state.draft.trim().to_string();
+    let selected = state
+        .sheet
+        .as_ref()
+        .and_then(|sheet| sheet.selected_section.clone());
+    match selected {
+        Some(section_id) => send_change(
+            page,
+            json!({
+                "sectionOverride": {
+                    "section": section_id,
+                    "text": text,
+                    "scope": "allProjects",
+                }
+            }),
+            false,
+            Some("Saved section override. Untouched sections keep Ghostex's updates.".to_string()),
+            cx,
+        ),
+        None => send_change(page, json!({ "overrides": text }), true, None, cx),
+    }
+}
+
+fn reset_selected_section<V: HasOrchestratorPlaybook>(page: &mut V, cx: &mut Context<V>) {
+    let Some(section_id) = page
+        .orchestrator_playbook()
+        .sheet
+        .as_ref()
+        .and_then(|sheet| sheet.selected_section.clone())
+    else {
+        return;
+    };
+    send_change(
+        page,
+        json!({
+            "sectionOverride": {
+                "section": section_id,
+                "reset": true,
+                "scope": "allProjects",
+            }
+        }),
+        false,
+        Some("Reset section to Ghostex's default text.".to_string()),
+        cx,
+    );
 }
 
 /// The first click arms Use Ghostex's Playbook; the confirming one saves the old copies as files
@@ -410,7 +584,7 @@ fn press_use_ghostex<V: HasOrchestratorPlaybook>(page: &mut V, cx: &mut Context<
     };
     if sheet.switch_armed {
         sheet.switch_armed = false;
-        send_change(page, json!({ "retireOldCopies": true }), false, cx);
+        send_change(page, json!({ "retireOldCopies": true }), false, None, cx);
         return;
     }
     sheet.switch_armed = true;
@@ -515,10 +689,15 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
     let focus = sheet.focus.clone();
     let input = sheet.input.as_ref().map(|(input, _)| input.clone());
     let (loaded, saving, armed) = (input.is_some(), sheet.saving, sheet.switch_armed);
+    let selected_section = sheet.selected_section.clone();
     let error = sheet.error.clone();
     let saved_note = sheet.saved_note.clone();
     let known = state.known.clone().unwrap_or_default();
-    let field_height = 8.0 * 20.0 + 24.0;
+    let active_section = selected_section
+        .as_deref()
+        .and_then(|id| known.section(id))
+        .cloned();
+    let field_height = 9.0 * 20.0 + 24.0;
     let field = match &input {
         Some(input) => settings_textarea(p, input, field_height, false, saving, window, cx),
         None => div()
@@ -533,7 +712,118 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
             .child(if error.is_some() { "" } else { "Loading…" })
             .into_any_element(),
     };
-    let mut body: Vec<AnyElement> = vec![field, note(p, OVERRIDES_HINT.to_string())];
+    let mut body: Vec<AnyElement> = Vec::new();
+    if !known.sections.is_empty() {
+        let mut picker = div().w_full().flex().flex_wrap().gap(px(6.0));
+        for section in &known.sections {
+            let is_selected = selected_section.as_deref() == Some(section.id.as_str());
+            let sec_id = section.id.clone();
+            let suffix = if section.orphaned {
+                " · Orphaned"
+            } else if section.overridden && section.default_changed {
+                " · Updated"
+            } else if section.overridden {
+                " · Edited"
+            } else {
+                ""
+            };
+            let mut tab = div()
+                .id(gpui::SharedString::from(format!(
+                    "playbook-section-tab:{}",
+                    section.id
+                )))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(hsla(if is_selected {
+                    p.foreground
+                } else {
+                    p.hairline
+                }))
+                .text_size(px(12.0))
+                .text_color(hsla(if is_selected { p.foreground } else { p.muted }))
+                .cursor_pointer()
+                .child(format!("{}{}", section.heading, suffix))
+                .on_click(cx.listener(move |page: &mut V, _, _window, cx| {
+                    select_target(page, Some(sec_id.clone()), cx);
+                }));
+            if is_selected {
+                tab = tab.bg(hsla(p.raised));
+            }
+            picker = picker.child(tab);
+        }
+        let extra_selected = selected_section.is_none();
+        let extra_label = if known.text.is_empty() {
+            "Extra rules"
+        } else {
+            "Extra rules · Edited"
+        };
+        let mut extra_tab = div()
+            .id("playbook-section-tab:extra")
+            .px(px(10.0))
+            .py(px(5.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(hsla(if extra_selected {
+                p.foreground
+            } else {
+                p.hairline
+            }))
+            .text_size(px(12.0))
+            .text_color(hsla(if extra_selected {
+                p.foreground
+            } else {
+                p.muted
+            }))
+            .cursor_pointer()
+            .child(extra_label)
+            .on_click(cx.listener(|page: &mut V, _, _window, cx| {
+                select_target(page, None, cx);
+            }));
+        if extra_selected {
+            extra_tab = extra_tab.bg(hsla(p.raised));
+        }
+        picker = picker.child(extra_tab);
+        body.push(picker.into_any_element());
+    }
+    if let Some(ref section) = active_section {
+        let status_label = if section.orphaned {
+            "Removed upstream (reset to clear)"
+        } else if section.overridden && section.default_changed {
+            "Overridden · Default updated upstream"
+        } else if section.overridden {
+            "Overridden (all projects)"
+        } else {
+            "Shipped default"
+        };
+        body.push(
+            h_flex()
+                .w_full()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(12.0))
+                        .text_color(hsla(p.foreground))
+                        .child(format!("## {}", section.heading)),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(hsla(p.muted))
+                        .child(status_label),
+                )
+                .into_any_element(),
+        );
+    }
+    body.push(field);
+    let hint_text = if active_section.is_some() {
+        "Replaces only this section for all projects; other sections keep Ghostex's updates. Leave empty or match the default to reset. Scope to one repo with `ghostex coordinator playbook --set-section <id> --this-project`.".to_string()
+    } else {
+        OVERRIDES_HINT.to_string()
+    };
+    body.push(note(p, hint_text));
     if let Some(saved) = saved_note {
         body.push(note(p, saved));
     } else if let Some(old) = old_copies_note(&known.old_copies) {
@@ -579,10 +869,29 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
                 )),
         );
     }
+    if let Some(ref section) = active_section {
+        if section.overridden {
+            footer = footer.child(settings_button(
+                p,
+                "orchestrator-playbook-reset-section",
+                "Reset section",
+                None,
+                ButtonVariant::Outline,
+                !loaded || saving,
+                None,
+                |page: &mut V, _window, cx| reset_selected_section(page, cx),
+                cx,
+            ));
+        }
+    }
     let cancel = settings_button(
         p,
         "orchestrator-playbook-cancel",
-        "Cancel",
+        if active_section.is_some() {
+            "Close"
+        } else {
+            "Cancel"
+        },
         None,
         ButtonVariant::Outline,
         false,
@@ -618,6 +927,11 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
     let title = "Playbook overrides";
     let description = Some(div().child(OVERRIDES_DESCRIPTION).into_any_element());
     let on_close = |page: &mut V, _window: &mut Window, cx: &mut Context<V>| close_sheet(page, cx);
+    let sheet_width = if known.sections.is_empty() {
+        560.0
+    } else {
+        640.0
+    };
     Some(if close_shown {
         settings_dialog_sheet_close_shown(
             p,
@@ -625,7 +939,7 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
             &focus,
             title,
             description,
-            560.0,
+            sheet_width,
             Some(max_height),
             24.0,
             12.0,
@@ -642,7 +956,7 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
             &focus,
             title,
             description,
-            560.0,
+            sheet_width,
             Some(max_height),
             24.0,
             12.0,
@@ -667,8 +981,22 @@ pub(crate) fn playbook_control<V: HasOrchestratorPlaybook>(
     let state = match known {
         None => "Loading…".to_string(),
         Some(known) if !known.old_copies.is_empty() => "Old edited playbook in use".to_string(),
-        Some(known) if known.text.is_empty() => "No overrides".to_string(),
-        Some(known) => overrides_summary(&known.text),
+        Some(known) => {
+            let section_count = known.overridden_section_count();
+            let updated = if known.has_updated_default() {
+                " (update available)"
+            } else {
+                ""
+            };
+            match (section_count, known.text.is_empty()) {
+                (0, true) => "No overrides".to_string(),
+                (0, false) => overrides_summary(&known.text),
+                (1, true) => format!("1 section overridden{updated}"),
+                (n, true) => format!("{n} sections overridden{updated}"),
+                (1, false) => format!("1 section · {}", overrides_summary(&known.text)),
+                (n, false) => format!("{n} sections · {}", overrides_summary(&known.text)),
+            }
+        }
     };
     let edit = settings_button(
         p,

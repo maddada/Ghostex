@@ -32,7 +32,7 @@ Then check it and publish it:
 
 --out      Where to write the page (default: the spec's path with .html).
 --example  Prints an example spec to start from (`--example status` for a status
-           page: title, summary, chips, bullets, left and details, no sections).
+           page: title, summary, chips, bullets and left, no sections).
 
 Pictures are paths to image files (relative to the spec's folder, or absolute),
 or `html` with a small mockup of your own. Run `ghostex visual guide pages` for
@@ -91,8 +91,7 @@ const STATUS_EXAMPLE_SPEC: &str = r#"{
     "Coordinators get a \"what can move now\" list ([#1317](https://github.com/maddada/Ghostex/pull/1317))",
     "Leftover test sessions are listed ([#1314](https://github.com/maddada/Ghostex/pull/1314))"
   ],
-  "left": "A run on macOS and Windows. Only Linux has built it so far.",
-  "details": "The full report, in Markdown. It stays folded under Details."
+  "left": "A run on macOS and Windows. Only Linux has built it so far."
 }
 "#;
 
@@ -262,7 +261,8 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
 
 /// A status page (a report that asks nothing, layout B): the title, `area`, `summary` (the lede),
 /// `chips` (or `facts`), two to four `bullets`, `left` (what is left, only when something is) and
-/// `details` (the full report in Markdown, under a closed Details fold).
+/// the optional `details` (Markdown under a closed Details fold; the example leaves it out, since
+/// the full report stays in the chat).
 fn build_status_page(spec: &Value, title: &str) -> Result<String, String> {
     let bullets = strings(spec, "bullets");
     let summary = text(spec, "summary");

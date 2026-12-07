@@ -138,22 +138,13 @@ struct RailButtonLook {
 }
 
 impl GhostexGpuiApp {
-    /// Whether this window draws the rail.
-    pub(crate) fn sidebar_rail_shown(&self) -> bool {
-        sidebar_rail_on()
-    }
-
-    /// The rail's width in this window: 0 without it.
+    /// The rail's width in this window.
     pub(crate) fn sidebar_rail_width(&self) -> f32 {
-        if self.sidebar_rail_shown() {
-            RAIL_WIDTH
-        } else {
-            0.0
-        }
+        RAIL_WIDTH
     }
 
-    /// How far right of their Classic place the window's traffic lights sit: the rail's width on
-    /// macOS while the rail shows, so they are at the sidebar's top left, not over the rail; 0
+    /// How far right of their usual place the window's traffic lights sit: the rail's width on
+    /// macOS, so they are at the sidebar's top left, not over the rail; 0
     /// elsewhere (Windows and Linux draw no lights on the left).
     ///
     /// CDXC:Sidebar 2026-11-21 DECISION:
@@ -167,7 +158,7 @@ impl GhostexGpuiApp {
     }
 
     /// Moves the window's traffic lights by `window_lights_rail_shift` when it changes (the rail
-    /// shown or hidden; `workspace_traffic_light_position` is their Classic place).
+    /// shown or hidden; `workspace_traffic_light_position` is their usual place).
     #[cfg(all(target_os = "macos", not(ghostex_web)))]
     pub(crate) fn sync_window_lights_rail_shift(&mut self, window: &Window) {
         let shift = self.window_lights_rail_shift();
@@ -188,10 +179,8 @@ impl GhostexGpuiApp {
         use crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
         if sidebar_in_row {
             WORK_AREA_FRAME_MARGIN - SIDEBAR_DIVIDER_WIDTH
-        } else if self.sidebar_rail_shown() {
-            0.0
         } else {
-            WORK_AREA_FRAME_MARGIN
+            0.0
         }
     }
 
@@ -1043,7 +1032,7 @@ impl GhostexGpuiApp {
     /// The account usage tiles' switch: one click shows or hides them at the sidebar's foot.
     ///
     /// CDXC:Sidebar 2026-11-20 DECISION:
-    /// User (rail page): "account usage pinning at the bottom of the sidebar can be a toggle there in that bar at the bottom of it instead of the hidden button we have now". With the rail on, the chart at the rail's foot shows and hides the tiles in one click; the sidebar's hidden handle and its hover peek are not drawn (native_sidebar/usage.rs). Classic keeps the handle.
+    /// User (rail page): "account usage pinning at the bottom of the sidebar can be a toggle there in that bar at the bottom of it instead of the hidden button we have now". With the rail on, the chart at the rail's foot shows and hides the tiles in one click; the sidebar's hidden handle and its hover peek are not drawn (native_sidebar/usage.rs).
     ///
     /// CDXC:Sidebar 2026-11-21 DECISION:
     /// User: "make this button for the usages not have a background when it is enabled or disabled. No need for that. Just make it a toggle. Should stay the same look, basically, if it is enabled, if it is pinned or not pinned." The chart looks the same whether the tiles show or not: no fill and the rail's usual icon ink, with the rail's hover fill under the pointer. This supersedes "filled while they show" above; the tooltip still says Show or Hide, and the button still reports its state to screen readers.

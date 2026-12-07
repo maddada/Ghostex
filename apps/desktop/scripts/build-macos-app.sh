@@ -1634,8 +1634,8 @@ with open(plist_path, "rb") as file:
     info = plistlib.load(file)
 info["LSEnvironment"] = {key: os.environ[key] for key in (
     "GHOSTEX_HOME", "GHOSTEX_GXSERVER_DEV_PORT", "GHOSTEX_GPUI_CEF_REMOTE_DEBUGGING_PORT", "GHOSTEX_CODE_SERVER_PORT", "CODE_SERVER_CONFIG",
-    "GHOSTEX_GXSERVER_CLI", "GHOSTEX_GXSERVER_BIN",
-)}
+    "GHOSTEX_GXSERVER_CLI", "GHOSTEX_GXSERVER_BIN", "GHOSTEX_TELEMETRY_DISABLED",
+) if key in os.environ}
 with open(plist_path, "wb") as file:
     plistlib.dump(info, file)
 PY_ISOLATED_PLIST

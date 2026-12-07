@@ -241,7 +241,7 @@ pub fn current_cli_executable() -> PathBuf {
 
 /// CDXC:Cli 2026-10-23 WHY:
 /// On macOS and Linux `ghostex` is a link to gxserver (CDXC:Release 2026-10-23 in server/src/main.rs), so the realpath above names gxserver, and Linux reports that path as the executable even before it. Callers need the CLI's own entry: its folder holds `skills/` in the app bundle, and the path is what sessions run as `GHOSTEX_CLI_EXECUTABLE`, where gxserver's own name would start the server instead. The bundle's entry is `Contents/Resources/CLI/ghostex`; every other layout keeps the `ghostex` link beside gxserver. Windows reports a hard link under its own name, so `ghostex.exe` needs no mapping.
-fn merged_cli_entry(executable: &Path) -> Option<PathBuf> {
+pub(crate) fn merged_cli_entry(executable: &Path) -> Option<PathBuf> {
     if executable.file_name()? != "gxserver" {
         return None;
     }
@@ -865,6 +865,7 @@ pub fn zehn_search_command(args: &[String]) -> CliResult<()> {
         current_cli_executable().as_os_str(),
     );
     let zehn_args = resolve_zehn_search_args(args);
+    report_terminal_find_opened();
     // Read chats from outside Ghostex off: only the chats Ghostex started
     // (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
     let scope = crate::agent_data_access::session_scope(&crate::paths::get_gxserver_paths(None));
@@ -873,6 +874,25 @@ pub fn zehn_search_command(args: &[String]) -> CliResult<()> {
         crate::ghostex_cli::set_exit_code(code);
     }
     Ok(())
+}
+
+/// CDXC:Telemetry 2026-12-06 WHY: the picker searches in this process, so gxserver never sees it;
+/// this hands it `feature.used` `prompt_find` `opened` (`cli`), which it checks and sends only
+/// when analytics allow it (server/src/telemetry/client_events.rs). Fire and forget on a thread,
+/// so a stopped or slow gxserver never delays the picker.
+fn report_terminal_find_opened() {
+    let _ = std::thread::Builder::new()
+        .name("ghostex-find-ping".to_string())
+        .spawn(|| {
+            let _ = crate::ghostex_cli::rpc::call_gxserver_flat_body(
+                "/api/recordClientEvent",
+                &json!({
+                    "event": "feature.used",
+                    "properties": { "feature": "prompt_find", "action": "opened", "client": "cli" },
+                }),
+                &Flags::default(),
+            );
+        });
 }
 
 pub fn history_command(args: &[String]) -> CliResult<()> {

@@ -1,5 +1,5 @@
-//! The Power User Flags fold at the bottom of a page: one clickable card row that opens the page's
-//! Power User Flags under it (CDXC:Settings 2026-11-27 DECISION in search.rs; it was the Advanced
+//! The Power User Flags fold at the bottom of a page: a line of muted text with a chevron that opens
+//! the page's Power User Flags under it (CDXC:Settings 2026-11-27 DECISION in search.rs; it was the Advanced
 //! fold of CDXC:Settings 2026-10-29). Cloud Boxes keeps an Advanced fold of its own for its older
 //! providers (`advanced_fold_header`). The sections themselves are ordinary `settings_section`s the page appends
 //! after this header while it is open. Settings > Projects draws its Global settings fold with the
@@ -17,25 +17,51 @@ use gpui::{
 use gpui_component::h_flex;
 
 /// The Power User Flags fold row (`ghostex_settings_catalog::power_user_flags::SECTION_TITLE`).
+///
+/// CDXC:Settings 2026-12-07 DECISION:
+/// User: "also i want power user flags to be just plain text with a chevron next to it to not entice people to click it. it's basically there to hide features i don't think most people would use". So the row is muted text with a small chevron after it: no card, border, fill or hover wash. Supersedes the 2026-11-27 card look (the fold itself, CDXC:Settings 2026-11-27 in search.rs, is unchanged).
 pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
     p: &SettingsPalette,
     open: bool,
     on_toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    settings_fold_row(
-        p,
-        FoldRow {
-            id: "settings-power-user-flags-fold",
-            label: ghostex_settings_catalog::power_user_flags::SECTION_TITLE,
-            open,
-            frame: FoldFrame::Card,
-            trailing: None,
-            held_open: None,
-        },
-        on_toggle,
-        cx,
-    )
+    let id = "settings-power-user-flags-fold";
+    let label = ghostex_settings_catalog::power_user_flags::SECTION_TITLE;
+    h_flex()
+        .w_full()
+        .pt(px(6.0))
+        .child(
+            h_flex()
+                .id(id)
+                .aria_label(label)
+                .aria_expanded(open)
+                .accessibility_id(id)
+                .role(gpui::Role::Button)
+                .cursor_pointer()
+                .on_press(cx, move |page, window, cx| on_toggle(page, window, cx))
+                .gap(px(4.0))
+                .py(px(4.0))
+                .px(px(ROW_PADDING_X))
+                .items_center()
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(17.0))
+                        .text_color(hsla(p.muted))
+                        .child(label),
+                )
+                .child(settings_icon(
+                    if open {
+                        icon::CHEVRON_DOWN
+                    } else {
+                        icon::CHEVRON_RIGHT
+                    },
+                    12.0,
+                    p.muted,
+                )),
+        )
+        .into_any_element()
 }
 
 /// Cloud Boxes' Advanced fold (its older agentbox providers, CDXC:CloudBoxes 2026-11-02).

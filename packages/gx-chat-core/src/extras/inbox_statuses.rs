@@ -220,12 +220,25 @@ pub fn note_rows(
             "todoTags": [],
             "statusIds": [id],
         });
+        let raw_kind = text(&note, "kind");
+        let note_kind = if !raw_kind.is_empty() {
+            raw_kind
+        } else if title
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("suggestion:")
+        {
+            "suggestion"
+        } else {
+            ""
+        };
         let row = json!({
             "key": key,
             "kind": "status",
             "status": "status",
             // A to-do style status: no page; a click opens its floating card.
             "note": true,
+            "noteKind": note_kind,
             "statusId": id,
             "title": title,
             "titleRuns": crate::questions::form_links::word_runs(title),

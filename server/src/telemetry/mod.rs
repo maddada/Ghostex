@@ -24,6 +24,7 @@ Layout:
 - `state`: durable `analytics.state.v1` metadata row.
 - `client_events`: `/api/recordClientEvent` body handling.
 - `client_platform`: web client OS family from the User-Agent.
+- `onboarding`: the first-run funnel's once-per-install milestones.
 - `extensions`: the built-in / official Store extension whitelist.
 - `settings_snapshot`: the daily install snapshot (settings, Linux, accounts, Boosts).
 */
@@ -37,6 +38,7 @@ pub mod extensions;
 pub mod gate;
 pub mod heartbeat;
 pub mod identity;
+pub mod onboarding;
 pub mod profile;
 pub mod queue;
 pub mod role;
@@ -49,10 +51,12 @@ mod tests;
 
 pub use capture::{
     boosts_used, client_connected, extension_installed, extension_toggled, extension_uninstalled,
-    install_weekly_count, mobile_keep_awake_connected, onboarding_step, prompt_sent,
-    prompt_source_for_diagnostic_input_source, reliability_error, reliability_error_for_session,
-    resolve_install_session_modes, session_mode_state, session_mode_switched, session_started,
-    ClientPlatform, InstallSessionModes, LiveSessionModeCounts,
+    feature_client_for, feature_used, install_weekly_count, mobile_keep_awake_connected,
+    onboarding_milestone, onboarding_step, project_added, prompt_sent,
+    prompt_source_for_diagnostic_input_source, reliability_error, reliability_error_at,
+    reliability_error_for_session, reliability_error_for_session_at, resolve_install_session_modes,
+    session_mode_state, session_mode_switched, session_started, ClientPlatform,
+    InstallSessionModes, LiveSessionModeCounts,
 };
 pub use client_events::record_client_event;
 pub use gate::{

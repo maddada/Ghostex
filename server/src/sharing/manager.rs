@@ -20,7 +20,7 @@ use super::{
     config::{
         load_config, save_config, validate_relay_url, ShareExpiry, SharingConfig, DEFAULT_PROVIDER,
     },
-    provider::{OpenTunnelProvider, TunnelProvider},
+    provider::{AddedRoute, OpenTunnelProvider, TunnelProvider},
     proxy::{spawn_share_proxy, RunningShareProxy, ShareProxyTarget},
 };
 
@@ -202,6 +202,11 @@ impl ShareManager {
         if let Some(provider) = stop_all_provider {
             let _ = provider.stop_all().await;
         }
+        // Turned on: the first identity's certificate (half a minute) is issued now, not on the
+        // first link.
+        if fields.get("enabled").and_then(Value::as_bool) == Some(true) {
+            self.prepare().await;
+        }
         broadcast_sharing_changed(state);
         Ok(self.read_status().await)
     }
@@ -271,13 +276,16 @@ impl ShareManager {
         .await?;
 
         let listen_addr = proxy.listen_addr;
-        let url = match provider.add_route(route_name.clone(), listen_addr).await {
-            Ok(url) => url,
+        let started = std::time::Instant::now();
+        let added = match provider.add_route(route_name, listen_addr).await {
+            Ok(added) => added,
             Err(error) => {
                 proxy.stop();
                 return Err(error);
             }
         };
+        log_slow_link(&state, started, &added);
+        let (route_name, url) = (added.route_name, added.url);
 
         let active = ActiveShare {
             share_id: share_id.clone(),
@@ -388,13 +396,16 @@ impl ShareManager {
         .await?;
 
         let listen_addr = proxy.listen_addr;
-        let url = match provider.add_route(route_name.clone(), listen_addr).await {
-            Ok(url) => url,
+        let started = std::time::Instant::now();
+        let added = match provider.add_route(route_name, listen_addr).await {
+            Ok(added) => added,
             Err(error) => {
                 proxy.stop();
                 return Err(error);
             }
         };
+        log_slow_link(&state, started, &added);
+        let (route_name, url) = (added.route_name, added.url);
 
         let active = ActiveShare {
             share_id: share_id.clone(),
@@ -419,6 +430,22 @@ impl ShareManager {
             "share": share_json,
             "status": self.read_status().await,
         }))
+    }
+
+    /// Gets the tunnel ready for the next link while sharing is on (the Share link popover opened,
+    /// or sharing was turned on), off the caller's path (CDXC:Sharing 2026-12-07 WHY on
+    /// `OpenTunnelProvider`).
+    pub(crate) async fn prepare(&self) {
+        let provider = {
+            let guard = self.inner.lock().await;
+            if !guard.config.enabled {
+                return;
+            }
+            guard.provider.clone()
+        };
+        tokio::spawn(async move {
+            let _ = provider.prepare().await;
+        });
     }
 
     pub(crate) async fn stop_share(
@@ -522,7 +549,7 @@ fn broadcast_sharing_changed(state: &AppState) {
     }));
 }
 
-fn random_hex(num_bytes: usize) -> String {
+pub(super) fn random_hex(num_bytes: usize) -> String {
     let mut bytes = vec![0u8; num_bytes];
     rand::rngs::SysRng
         .try_fill_bytes(&mut bytes)
@@ -537,4 +564,27 @@ fn generate_passcode() -> String {
         .expect("OS RNG failed");
     let value = u32::from_be_bytes(bytes) % 1_000_000;
     format!("{value:06}")
+}
+
+/// A link that took over 5 seconds says where the time went, so a slow relay, a certificate issued
+/// again, or a reconnect can be told apart from the logs.
+fn log_slow_link(state: &AppState, started: std::time::Instant, added: &AddedRoute) {
+    let total_ms = started.elapsed().as_millis();
+    if total_ms < 5_000 {
+        return;
+    }
+    let _ = state.logger.log(crate::logging::GxserverLogInput {
+        level: crate::logging::LogLevel::Warn,
+        event: "sharing.slowLink".to_string(),
+        server_id: None,
+        request_id: None,
+        client: None,
+        duration_ms: Some(total_ms),
+        error: None,
+        details: Some(json!({
+            "identityCheckMs": added.checked_ms,
+            "servedMs": added.served_ms,
+            "tookSpareRoute": added.took_spare,
+        })),
+    });
 }

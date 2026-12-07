@@ -52,7 +52,6 @@ pub(crate) mod service;
 pub(crate) mod session_tags_default;
 pub(crate) mod setups_split;
 pub(crate) mod sidebar_rail_bell;
-pub(crate) mod sidebar_rail_default;
 pub(crate) mod snapshot;
 pub(crate) mod terminal_layout;
 pub(crate) mod types;

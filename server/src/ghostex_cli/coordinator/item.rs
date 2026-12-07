@@ -450,18 +450,31 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             }
         }
         "now" | "step" | "ask" | "wait" | "done" | "drop" | "restore" | "edit" | "link" => {
-            let reference = words
-                .first()
-                .cloned()
-                .ok_or_else(|| usage_error(&format!("{verb} needs an item (W7).")))?;
-            params.insert("item".into(), json!(reference));
             let done = switch(parsed, "done", &mut words);
             let holds = switch(parsed, "holds", &mut words);
             let chore = switch(parsed, "chore", &mut words);
             let multiple = switch(parsed, "multiple", &mut words);
             // The parser stores `--free-text` camel-cased (args.rs `to_camel_case`).
             let free_text = switch(parsed, "freeText", &mut words);
-            let line = words.get(1).cloned();
+            let worker_can_omit = matches!(verb, "now" | "step" | "ask" | "wait" | "done")
+                && std::env::var("GHOSTEX_COORDINATOR_ROLE")
+                    .ok()
+                    .is_some_and(|r| r.trim().eq_ignore_ascii_case("thread"));
+            let first_is_item_ref = words.first().is_some_and(|w| {
+                w.trim()
+                    .strip_prefix(['W', 'w', 'B', 'b'])
+                    .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
+            });
+            let (line, rest_idx) = if worker_can_omit && !first_is_item_ref {
+                (words.first().cloned(), 0usize)
+            } else {
+                let reference = words
+                    .first()
+                    .cloned()
+                    .ok_or_else(|| usage_error(&format!("{verb} needs an item (W7).")))?;
+                params.insert("item".into(), json!(reference));
+                (words.get(1).cloned(), 1usize)
+            };
             match verb {
                 "now" => {
                     params.insert(
@@ -512,7 +525,7 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     } else {
                         params.insert(
                             "text".into(),
-                            json!(words.get(1).cloned().ok_or_else(|| usage_error(
+                            json!(words.get(rest_idx).cloned().ok_or_else(|| usage_error(
                                 "ask needs what you ask the user, in their words."
                             ))?),
                         );
@@ -569,7 +582,19 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     if force {
                         params.insert("force".into(), json!(true));
                     }
-                    let line = words.get(1).cloned().or(line);
+                    let wake = switch(parsed, "wake", &mut words);
+                    if wake {
+                        params.insert("wake".into(), json!(true));
+                    }
+                    let no_status = switch(parsed, "noStatus", &mut words);
+                    if no_status {
+                        params.insert("noStatus".into(), json!(true));
+                    }
+                    let no_page = switch(parsed, "noPage", &mut words);
+                    if no_page {
+                        params.insert("noPage".into(), json!(true));
+                    }
+                    let line = words.get(rest_idx).cloned().or(line);
                     if let Some(line) = line {
                         params.insert("text".into(), json!(line));
                     }

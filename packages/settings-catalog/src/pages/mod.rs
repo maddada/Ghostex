@@ -17,6 +17,7 @@ mod grok_bot;
 mod integrations;
 mod open_targets;
 mod os_integration;
+mod permissions;
 mod projects;
 mod remote;
 mod secrets;
@@ -38,6 +39,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         actions::page(),
         accounts::page(),
         coordinators::page(),
+        permissions::page(),
         autopilot::page(),
         collab::page(),
         agents::page(),

@@ -361,6 +361,32 @@ pub const EVENT_RELIABILITY_ERROR: &str = "reliability.error";
 pub const EVENT_SESSION_MODE_STATE: &str = "session_mode.state";
 pub const EVENT_SESSION_MODE_SWITCHED: &str = "session_mode.switched";
 pub const EVENT_SESSION_MODE_DAILY_ROLLUP: &str = "session_mode.daily_rollup";
+pub const EVENT_FEATURE_USED: &str = "feature.used";
+
+/*
+CDXC:Telemetry 2026-12-06 WHY:
+The December 2026 PostHog audit found four of Ghostex's own features had no
+events at all: Live pages (`ghostex show`), Coordinators, Saved prompts and
+prompt-history Find (`ghostex f`, Search by Prompt, the phone's Find). One
+event, `feature.used`, says which feature and what happened, from a closed
+table each, plus which client when gxserver knows it. Nothing about the page,
+prompt, coordinator or search itself (titles, text, queries, paths) is sent.
+*/
+pub const FEATURES: &[&str] = &["coordinator", "live_page", "prompt_find", "saved_prompt"];
+pub const FEATURE_ACTIONS: &[&str] = &[
+    "created",
+    "opened",
+    "picked",
+    "published",
+    "searched",
+    "thread_started",
+    "used",
+];
+pub const FEATURE_CLIENTS: &[&str] = &["cli", "desktop", "mobile", "web"];
+/// The `feature.used` pairs a client may report through `/api/recordClientEvent`
+/// (what gxserver cannot see itself); every other pair is gxserver's own.
+pub const CLIENT_FEATURE_ACTIONS: &[(&str, &str)] =
+    &[("prompt_find", "opened"), ("saved_prompt", "used")];
 
 /// Zero-PII onboarding funnel milestones emitted by desktop onboarding.
 pub const ONBOARDING_STEPS: &[&str] = &[
@@ -389,6 +415,14 @@ pub const RELIABILITY_ERROR_CATEGORIES: &[&str] = &[
     "wmx_start_failed",
     "zmx_attach_failed",
 ];
+
+/// Where an agent launch failed, for `session_launch_failed`, `wmx_start_failed` and
+/// `cli_not_found`: `launch_refused` (the launch was refused before any session existed, its CLI
+/// missing), `start_command` (the zmx/wmx daemon that hosts the terminal did not start), or
+/// `agent_not_started` (the terminal started, but the agent's command ended back at a shell
+/// prompt; the failed-start card). Older gxservers send no `stage`.
+pub const RELIABILITY_ERROR_STAGES: &[&str] =
+    &["agent_not_started", "launch_refused", "start_command"];
 
 /*
 CDXC:Telemetry 2026-12-06:
@@ -452,6 +486,11 @@ CDXC:Telemetry 2026-11-28: the Meet the rail pop-up was removed (user: "take it
 out no need anymore"), so `rail_intro.shown` and `rail_intro.answered` are gone
 and an older build that still sends them is refused as an unknown client event.
 `sidebar_layout.changed` keeps accepting source `intro`, which such builds send.
+
+CDXC:Telemetry 2026-12-07: the Classic layout is gone (CDXC:Sidebar 2026-12-07
+in gx-core sidebar_rail.rs), so the snapshot no longer carries `sidebar_layout`
+and no current build sends `sidebar_layout.changed`; the event is still accepted
+from older builds.
 */
 pub const SIDEBAR_LAYOUTS: &[&str] = &["rail", "classic"];
 pub const SIDEBAR_LAYOUT_SOURCES: &[&str] = &["settings", "intro"];
@@ -465,9 +504,10 @@ pub const PERSON_SET_KEY: &str = "$set";
 /// so the minimal weekly active install count never creates or updates a person profile.
 pub const PROCESS_PERSON_PROFILE_KEY: &str = "$process_person_profile";
 
-/// The events a client process is allowed to push over the loopback API: the
-/// desktop's two pings, plus the mobile hello that `ghostex client-hello`
-/// forwards. Everything else is dropped by `/api/recordClientEvent`.
+/// The events a client process (the desktop, the web build, or the phone through
+/// `ghostex client-hello`, `client-view` and `client-error`) may push over the
+/// loopback API; `client_events.rs` re-checks each one's properties. Everything
+/// else is dropped by `/api/recordClientEvent`.
 pub const CLIENT_PING_EVENTS: &[&str] = &[
     EVENT_APP_LAUNCHED,
     EVENT_SURFACE_OPENED,
@@ -476,6 +516,11 @@ pub const CLIENT_PING_EVENTS: &[&str] = &[
     EVENT_ONBOARDING_STEP,
     EVENT_RELIABILITY_ERROR,
     EVENT_SESSION_MODE_SWITCHED,
+    // A built-in extension's switch pressed on the desktop's Extensions page (client_events.rs).
+    EVENT_EXTENSION_ENABLED,
+    EVENT_EXTENSION_DISABLED,
+    // Only the `CLIENT_FEATURE_ACTIONS` pairs.
+    EVENT_FEATURE_USED,
 ];
 
 const MAX_VERSION_LENGTH: usize = 32;
@@ -560,6 +605,7 @@ pub fn is_known_event(event: &str) -> bool {
             | EVENT_SESSION_MODE_STATE
             | EVENT_SESSION_MODE_SWITCHED
             | EVENT_SESSION_MODE_DAILY_ROLLUP
+            | EVENT_FEATURE_USED
     )
 }
 
@@ -751,6 +797,7 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
         (EVENT_RELIABILITY_ERROR, "reason") => {
             Some(PropertySpec::Enum(MOBILE_CONNECT_FAILURE_REASONS))
         }
+        (EVENT_RELIABILITY_ERROR, "stage") => Some(PropertySpec::Enum(RELIABILITY_ERROR_STAGES)),
         (EVENT_SESSION_MODE_STATE, "trigger") => {
             Some(PropertySpec::Enum(SESSION_MODE_STATE_TRIGGERS))
         }
@@ -769,6 +816,9 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
             Some(PropertySpec::Enum(SESSION_MODE_SWITCH_SOURCES))
         }
         (EVENT_SESSION_MODE_SWITCHED, "client") => Some(PropertySpec::Enum(SESSION_MODE_CLIENTS)),
+        (EVENT_FEATURE_USED, "feature") => Some(PropertySpec::Enum(FEATURES)),
+        (EVENT_FEATURE_USED, "action") => Some(PropertySpec::Enum(FEATURE_ACTIONS)),
+        (EVENT_FEATURE_USED, "client") => Some(PropertySpec::Enum(FEATURE_CLIENTS)),
         (EVENT_SESSION_MODE_DAILY_ROLLUP, "preferred_view") => {
             Some(PropertySpec::Enum(INTERFACE_KINDS))
         }

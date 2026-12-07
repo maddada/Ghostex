@@ -8,11 +8,12 @@
 //!   `flaggedRemovals` (`leaveForMe` or `askSupervisor`; the old `leaveFlaggedRemovals: true |
 //!   false` still sets it), `ghCommands` (`allowAll`, `checkSupervisor` or `holdRisky`),
 //!   `useLimitResets`, `supervisor`, `supervisorPick`,
-//!   `supervisorFallbacks`, `sweepSeconds`, `checkupMinutes`). `supervisorPick` is `{agent, model, effort}` (effort empty for a model
+//!   `supervisorFallbacks`, `sweepSeconds`, `checkupMinutes`, `allowedFolders`: the whole list of
+//!   Allowed folders, server/src/autopilot/allowed_folders.rs). `supervisorPick` is `{agent, model, effort}` (effort empty for a model
 //!   with none); `supervisor` is the old `opusMedium` / `solHigh` (`custom` for any other pick).
 //!   Only the user's own computer or phone may turn `useLimitResets` on, change
 //!   `supervisorPick` / `supervisorFallbacks`, turn Autopilot on (`enabled`), widen its `scope`,
-//!   or let it do more (a `limits` switch on, a `ghCommands` choice that holds less, a wider
+//!   or let it do more (a `limits` switch on, a folder added to `allowedFolders`, a `ghCommands` choice that holds less, a wider
 //!   `tier`, `answerApprovals`,
 //!   `answerQuestions` or `readOnlyLeavePlan` on, a shorter `answerAfterMinutes`,
 //!   `checkupMinutes` on from off); an agent's call is refused.
@@ -110,7 +111,7 @@ const SUPERVISOR_ONLY_YOU: &str = "Only the user can change the agent, model or 
 const FLAGGED_SUPERVISOR_ONLY_YOU: &str = "Only the user can turn on \"Approve dangerous commands after checking with supervisor model\", in Settings > Autopilot or with ghostex autopilot flagged-removals supervisor in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
 
 /// What Autopilot may approve without the user is the user's to widen.
-const MORE_ONLY_YOU: &str = "Only the user can let Autopilot do more: allow a hard limit, raise its level, let it answer approval cards or questions, turn on its check-up, or let it take read-only threads out of plan mode. They change it in Settings > Autopilot, or with ghostex autopilot in their own terminal outside Ghostex. Tell the user; never change it for them.";
+const MORE_ONLY_YOU: &str = "Only the user can let Autopilot do more: allow a hard limit, add an allowed folder, raise its level, let it answer approval cards or questions, turn on its check-up, or let it take read-only threads out of plan mode. They change it in Settings > Autopilot, or with ghostex autopilot in their own terminal outside Ghostex. Tell the user; never change it for them.";
 
 /// CDXC:Autopilot 2026-11-30 DECISION:
 /// User (Q306, "Stop agents turning Autopilot on themselves?"): "Only me". Turning Autopilot on, and putting a project or a session in it (or widening which sessions the switch covers), is the user's own call only: this computer's app, the CLI outside a Ghostex pane, a paired phone of any version. An agent's session token, or an agent in a pane that dropped it, is refused on `/api/autopilot` and in `ghostex autopilot` alike, and the refusal is kept in the security log. Turning it off, or taking a project or a session out, stays open to agents. Supersedes "turning Autopilot on is open to everyone unless the limit-reset switch is on" (2026-11-21).
@@ -230,8 +231,16 @@ fn lets_autopilot_do_more(
     let allows_a_limit = limits(after).iter().any(|(limit, allowed)| {
         *allowed == Value::Bool(true) && allowed_before.get(limit) != Some(&Value::Bool(true))
     });
+    // CDXC:Autopilot 2026-12-07 SEE-ALSO: server/src/autopilot/allowed_folders.rs (an added
+    // Allowed folder lets it change and delete there, so only the user adds one).
+    let adds_a_folder = after
+        .allowed_folders
+        .iter()
+        .any(|folder| !before.allowed_folders.contains(folder));
     if allows_a_limit {
         Some("Let Autopilot cross a hard limit")
+    } else if adds_a_folder {
+        Some("Let Autopilot change and delete files in another folder outside the project")
     } else if after.gh_commands.lets_more_than(before.gh_commands) {
         Some("Let Autopilot run more GitHub commands")
     } else if level(after.tier) > level(before.tier) {
@@ -447,6 +456,11 @@ fn autopilot_widening(before: &AutopilotConfig, after: &AutopilotConfig) -> Opti
     for (limit, allowed) in limits(after) {
         if allowed == Value::Bool(true) && old_limits.get(&limit) != Some(&Value::Bool(true)) {
             changes.push(format!("Autopilot may now {limit}"));
+        }
+    }
+    for folder in &after.allowed_folders {
+        if !before.allowed_folders.contains(folder) {
+            changes.push(format!("Autopilot may change and delete files in {folder}"));
         }
     }
     let added = after
@@ -836,6 +850,11 @@ async fn decide_flagged(
         let note = decline.unwrap_or_default();
         let mut params = check.approve.clone();
         params["approvalSend"] = json!("");
+        // An explicit decision outranks `approvalSend` for a Native chat (answer_http.rs), so a
+        // decline must never carry the approve answer's.
+        if let Some(object) = params.as_object_mut() {
+            object.remove("decision");
+        }
         super::autopilot_runtime::answer(state, key, &params)
             .await
             .map_err(failed)?;
@@ -845,6 +864,7 @@ async fn decide_flagged(
             super::autopilot_judge::CheckKind::Github => {
                 super::autopilot_github_check::DECLINE_MESSAGE
             }
+            super::autopilot_judge::CheckKind::Delete => super::delete_check::DECLINE_MESSAGE,
         }
         .replace(
             "{note} ",

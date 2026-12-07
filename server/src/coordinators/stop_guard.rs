@@ -272,13 +272,21 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
     if !is_long_reply_without_page(ctx.reply, ctx.role) {
         return None;
     }
+    if ctx.role == StopRole::Thread
+        && super::digest::peek_thread_handled_status(&(
+            ctx.project_id.to_string(),
+            ctx.session_id.to_string(),
+        ))
+    {
+        return None;
+    }
     let lines = prose_line_count(&without_code(ctx.reply));
     Some(match ctx.role {
         StopRole::Coordinator => format!(
             "Your reply is long ({lines} lines) with no Live page. Build a page from your items with `ghostex coordinator item page` (or write one and run `ghostex show <file.html>`), then reply with its ```visual block and a 1-2 line summary."
         ),
         StopRole::Thread => format!(
-            "Your reply is long ({lines} lines) with no Live page. Put long reports, findings, or comparisons in a Live page HTML file (checked with `ghostex visual check <file.html>`) and report its full file path in a short handover reply so your coordinator can publish it."
+            "Your reply is long ({lines} lines) with no Live page. Build a v2 status page with `ghostex visual build` and publish it directly with `ghostex show <file.html>` (auto-checked and routed to the user's Statuses Inbox), then reply in 1-3 short lines."
         ),
     })
 }
@@ -306,12 +314,25 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     if read_converted_identity(&db, project_id, session_id).as_deref() == Some(identity.as_str()) {
         return;
     }
+    // Coordinators v2: auto-route any `💡 Suggestions` bullets in a coordinator's reply into
+    // Statuses as silent `Suggestion: <xyz>` items (deduplicated against existing statuses).
+    if role == StopRole::Coordinator {
+        extract_and_post_suggestions(state, &db, &repository, project_id, session_id, &reply);
+    }
     if !is_long_reply_without_page(&reply, role) {
         return;
     }
-    // If this session already published a page during this turn (even if unpasted), do not wrap
-    // its reply into a second duplicate report page.
-    if published_page_this_turn(state, &db, project_id, session_id, &session) {
+    // If this session already handled Statuses during this turn (worker `item done` auto-status,
+    // `needs-you status`, or a direct-published Live page), do not wrap its reply into a duplicate
+    // fallback report page.
+    let worker_already_handled = role == StopRole::Thread
+        && super::digest::peek_thread_handled_status(&(
+            project_id.to_string(),
+            session_id.to_string(),
+        ));
+    if worker_already_handled
+        || published_page_this_turn(state, &db, project_id, session_id, &session)
+    {
         record_converted_identity(&db, project_id, session_id, &identity);
         return;
     }
@@ -329,10 +350,41 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
             .map(|thread| thread.task),
         StopRole::Coordinator => None,
     };
-    let (title, raw_html) =
-        super::report_page::fallback_status_page(task.as_deref(), session_title, &reply);
-    let Ok(prepared) = crate::visual_pages::prepare_page(&raw_html, Path::new("/")) else {
-        return;
+    let built = super::report_page::fallback_status_page(task.as_deref(), session_title, &reply)
+        .ok_or_else(|| "no title that says what happened".to_string())
+        .and_then(|(title, raw_html)| {
+            crate::visual_pages::prepare_page(&raw_html, Path::new("/"))
+                .map(|prepared| (title, prepared.html))
+        })
+        .and_then(|(title, html)| match auto_page_refusal(&title, &html) {
+            Some(refusal) => Err(refusal),
+            None => Ok((title, html)),
+        });
+    let (title, html) = match built {
+        Ok(page) => page,
+        Err(refusal) => {
+            // The reply stays in the chat as it is; this reply is not tried again.
+            record_converted_identity(&db, project_id, session_id, &identity);
+            let _ = state.logger.log_routine(
+                crate::logging::DiagnosticLogScenario::AgentActivity,
+                GxserverLogInput {
+                    level: LogLevel::Info,
+                    event: "coordinatorStopGuardAutoReportPageSkipped".to_string(),
+                    server_id: Some(state.metadata.server_id.clone()),
+                    request_id: None,
+                    client: None,
+                    duration_ms: None,
+                    error: None,
+                    details: Some(serde_json::json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "reason": refusal,
+                        "role": format!("{role:?}"),
+                    })),
+                },
+            );
+            return;
+        }
     };
     let session_ref = crate::ids::create_global_session_ref(
         state.metadata.server_id.as_str(),
@@ -343,7 +395,7 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     match crate::visual_pages::publish_page(
         &shared_state,
         &title,
-        &prepared.html,
+        &html,
         Some(&session_ref),
         None,
         true,
@@ -371,6 +423,31 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
             );
         }
         Err(_) => {}
+    }
+}
+
+/// Why the page built from a long reply must not be published: the checks `ghostex show` runs
+/// before publishing (generic title, question placement, and the six-size Chrome check, which
+/// fails a page that shows none of its text), with no way to skip them.
+///
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User, of a status page Ghostex built from a coordinator's reply that showed up blank: "wtf is this status page? it's completely blank ... ???? please never again". A page Ghostex builds by itself is published only when it passes every check `ghostex show` runs; when a check fails or cannot run (no Chrome on this computer), no page is published and the reply stays in the chat. Narrows the 2026-12-06 Q642 fallback above.
+fn auto_page_refusal(title: &str, html: &str) -> Option<String> {
+    if let Some(refusal) = crate::visual_pages::generic_title_refusal(title) {
+        return Some(refusal);
+    }
+    if let Some(refusal) = crate::visual_pages::internal_id_title_refusal(title) {
+        return Some(refusal);
+    }
+    if let Some(refusal) = crate::visual_pages::question_placement_refusal(html) {
+        return Some(refusal);
+    }
+    if let Some(refusal) = crate::visual_pages::page_look_refusal(html, false) {
+        return Some(refusal);
+    }
+    match crate::ghostex_cli::visual_page_check::check_for_show(html) {
+        Ok(report) => report.blocking.into_iter().next(),
+        Err(error) => Some(format!("the page check could not run: {error}")),
     }
 }
 
@@ -594,4 +671,81 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     })
+}
+
+/// Extracts top-level bullets under a `💡 Suggestions` heading from a coordinator's final reply
+/// and posts each as a silent `Suggestion: <xyz>` note under Statuses (deduplicated).
+fn extract_and_post_suggestions(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    reply: &str,
+) {
+    let mut in_suggestions = false;
+    let mut fenced = false;
+    let mut count = 0usize;
+    for raw in reply.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if trimmed.starts_with('💡') {
+            in_suggestions = true;
+            continue;
+        }
+        if in_suggestions {
+            let starts_other_section = trimmed.starts_with('#')
+                || trimmed.starts_with(['✅', '🚀', '📣', '🛫', '🔄', '📦', '🧪', '⚠', '🛑', '❓']);
+            if starts_other_section {
+                in_suggestions = false;
+                continue;
+            }
+            let bullet = trimmed
+                .strip_prefix("- ")
+                .or_else(|| trimmed.strip_prefix("* "))
+                .map(str::trim);
+            let Some(bullet) =
+                bullet.filter(|b| !b.is_empty() && raw.len() - raw.trim_start().len() < 2)
+            else {
+                continue;
+            };
+            let clean = bullet.replace("**", "");
+            let (title_part, detail_part) = match clean.split_once(": ") {
+                Some((head, rest)) if !head.is_empty() && head.chars().count() <= 96 => {
+                    (head.trim(), rest.trim())
+                }
+                _ => (clean.as_str(), ""),
+            };
+            let title = if title_part.to_ascii_lowercase().starts_with("suggestion:") {
+                title_part.to_string()
+            } else {
+                format!("Suggestion: {title_part}")
+            };
+            let _ = crate::session_needs_you::add_auto_status_note(
+                state,
+                db,
+                repository,
+                project_id,
+                session_id,
+                &title,
+                if detail_part.is_empty() {
+                    bullet
+                } else {
+                    detail_part
+                },
+                "",
+                "suggestion",
+            );
+            count += 1;
+            if count >= 5 {
+                break;
+            }
+        }
+    }
 }

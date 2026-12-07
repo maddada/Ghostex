@@ -87,6 +87,11 @@ pub(crate) mod helpers {
     use gpui::{FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px, rgb, svg};
     use gpui_component::h_flex;
 
+    /// The preview sends no analytics (app/helpers/telemetry.rs).
+    pub(crate) mod telemetry {
+        pub(crate) fn record_gpui_built_in_extension_toggled_telemetry(_id: &str, _enabled: bool) {}
+    }
+
     /// An agent logo's brand tone (app/helpers): the preview draws every logo white.
     pub(crate) fn workspace_tab_agent_icon_accent_color(_icon: &str) -> u32 {
         0xffffff
@@ -571,6 +576,10 @@ pub(crate) mod titlebar {
         pub(crate) fn provider_label(provider: &str) -> &'static str {
             match provider {
                 "codex" => "Codex",
+                "cursor" => "Cursor",
+                "antigravity" => "Antigravity",
+                "copilot" => "Copilot",
+                "grok" => "Grok Build",
                 _ => "Claude",
             }
         }

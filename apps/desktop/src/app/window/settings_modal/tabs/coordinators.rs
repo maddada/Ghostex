@@ -13,8 +13,8 @@ use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
     ButtonVariant, FieldStates, RowSpec, SettingsPage, reset_key, segmented_field, select_field,
-    setting_row, settings_button, settings_section, settings_segmented, settings_select,
-    static_note, switch_control, toggle_field,
+    setting_row, settings_button, settings_section, settings_select, static_note, switch_control,
+    toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -45,11 +45,9 @@ const KINDS: [(&str, &str, &str); 3] = [
     ("hard", "focused", "Hard, focused work"),
     ("simple", "simple", "Simple work"),
 ];
-/// The effort levels a Thread models row shows: three, starting here for each kind of work,
-/// moved along to keep the picked one in view.
-const EFFORT_WINDOW: usize = 3;
-/// Efforts above XHigh show only with Every effort level in coordinator pickers.
-const ABOVE_XHIGH: [&str; 3] = ["max", "ultra", "ultrathink"];
+/// The Thread models selects' widths: every row's model and effort select line up.
+const MODEL_SELECT_WIDTH: f32 = 220.0;
+const EFFORT_SELECT_WIDTH: f32 = 140.0;
 /// Keep every account under: the weekly caps offered, in percent.
 const WEEKLY_CAPS: [u32; 5] = [70, 80, 85, 90, 95];
 
@@ -328,8 +326,8 @@ impl CoordinatorsTab {
         options
     }
 
-    /// The efforts the picked model has, as the row shows them.
-    fn effort_options(&self, pick: &Value, index: usize, all_efforts: bool) -> Vec<SettingOption> {
+    /// Every effort the picked model has (gxserver's lineup, setup_options.rs `threadEfforts`).
+    fn effort_options(&self, pick: &Value) -> Vec<SettingOption> {
         let agent = self
             .agents()
             .into_iter()
@@ -346,34 +344,12 @@ impl CoordinatorsTab {
         }) else {
             return Vec::new();
         };
-        let efforts: Vec<SettingOption> = model["efforts"]
+        model["efforts"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|effort| all_efforts || !ABOVE_XHIGH.contains(&text(effort, "value")))
             .map(|effort| option(text(effort, "label"), text(effort, "value")))
-            .collect();
-        if all_efforts || efforts.len() <= EFFORT_WINDOW {
-            return efforts;
-        }
-        // Large work starts its three at Medium, the others at Low (the mockup the user approved).
-        let first = if index == 0 { "medium" } else { "low" };
-        let mut start = efforts
-            .iter()
-            .position(|effort| effort.value == first)
-            .unwrap_or(0);
-        if let Some(picked) = efforts
-            .iter()
-            .position(|effort| effort.value == text(pick, "effort"))
-        {
-            if picked < start {
-                start = picked;
-            } else if picked >= start + EFFORT_WINDOW {
-                start = picked + 1 - EFFORT_WINDOW;
-            }
-        }
-        let start = start.min(efforts.len() - EFFORT_WINDOW);
-        efforts[start..start + EFFORT_WINDOW].to_vec()
+            .collect()
     }
 
     fn thread_models_section(
@@ -383,11 +359,10 @@ impl CoordinatorsTab {
         cx: &mut Context<Self>,
     ) -> Option<PageBlock> {
         let view = self.view.clone()?;
-        let all_efforts = self.store.read(cx).bool("orchestratorAllEfforts");
         let models = self.model_options();
         let search = self.store.read(cx).tab_search(SettingsTabId::Coordinators);
         let mut rows = Vec::new();
-        for (index, (key, kind, title)) in KINDS.into_iter().enumerate() {
+        for (key, kind, title) in KINDS {
             if !search.row_visible("models", &format!("coordinatorWork-{kind}")) {
                 continue;
             }
@@ -403,7 +378,7 @@ impl CoordinatorsTab {
                 SharedString::from(format!("coordinator-work-{kind}-model")),
                 &models,
                 &value,
-                Some(200.0),
+                Some(MODEL_SELECT_WIDTH),
                 false,
                 None,
                 move |page: &mut Self, next, _window, cx| {
@@ -419,28 +394,33 @@ impl CoordinatorsTab {
                 window,
                 cx,
             );
-            let efforts = self.effort_options(&pick, index, all_efforts);
-            let effort_control = (!efforts.is_empty()).then(|| {
-                settings_segmented(
+            // CDXC:Coordinators 2026-12-07 DECISION:
+            // User: "pls make all these 3 same alignment ... also please make them dropdowns so i can pick any effort i want". Each row's effort is a select listing every level the model has, and both selects keep one width in every row; an agent whose launch takes no effort keeps the effort select's room empty so its model select still lines up. Supersedes the three-level segmented control.
+            let efforts = self.effort_options(&pick);
+            let effort_control = if efforts.is_empty() {
+                div().w(px(EFFORT_SELECT_WIDTH)).into_any_element()
+            } else {
+                settings_select(
+                    self,
                     p,
-                    [
-                        "coordinator-work-large-effort",
-                        "coordinator-work-focused-effort",
-                        "coordinator-work-simple-effort",
-                    ][index],
+                    SharedString::from(format!("coordinator-work-{kind}-effort")),
                     &efforts,
-                    Some(text(&pick, "effort")),
+                    text(&pick, "effort"),
+                    Some(EFFORT_SELECT_WIDTH),
+                    false,
+                    None,
                     move |page: &mut Self, effort, _window, cx| {
                         page.set(json!({ "work": { "kind": kind, "effort": effort } }), cx);
                     },
+                    window,
                     cx,
                 )
-            });
+            };
             let control = h_flex()
                 .gap(px(10.0))
                 .items_center()
                 .child(select)
-                .children(effort_control)
+                .child(effort_control)
                 .into_any_element();
             rows.push(setting_row(
                 p,
@@ -706,7 +686,7 @@ impl CoordinatorsTab {
                 p,
                 "orchestratorAllEfforts",
                 RowSpec::new("Every effort level in coordinator pickers")
-                    .description("Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers and in Thread models, where the agent has them. Coordinators work best on High or XHigh.")
+                    .description("Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.")
                     .keyed(&values, "orchestratorAllEfforts"),
                 values.bool("orchestratorAllEfforts"),
                 cx,

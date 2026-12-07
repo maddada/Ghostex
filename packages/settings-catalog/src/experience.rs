@@ -130,7 +130,7 @@ impl Area {
 }
 
 /// CDXC:Experience 2026-11-15 DECISION:
-/// Q3281 A, Chill's chat box keeps the model name and the paperclip; and "we have to keep effort shown please always, and when mode is hidden in chill just always keep it on auto or bypass permissions based on the setting on that machine basically", so no preset hides the effort, and with the mode picker off the session runs in Auto or Bypass permissions as that computer's Skip permissions setting says. Q3282 A, off Advanced the terminal button leaves the row for a Terminal View row in •••. From the page's table: Regular also drops the context ring, and Chill drops the mode and the computer's Maximize.
+/// Q3281 A, Chill's chat box keeps the model name and the paperclip; and "we have to keep effort shown please always, and when mode is hidden in chill just always keep it on auto or bypass permissions based on the setting on that machine basically", so no preset hides the effort. With the mode picker off a new chat follows the computer's permission level (CDXC:Permissions 2026-12-06 in server/src/agents/permission_level.rs, which replaced the Auto-or-Bypass part of this rule). Q3282 A, off Advanced the terminal button leaves the row for a Terminal View row in •••. From the page's table: Regular also drops the context ring, and Chill drops the mode and the computer's Maximize.
 const CHAT_BOX: Area = Area {
     id: "chatBox",
     label: "Chat box",
@@ -142,7 +142,7 @@ const CHAT_BOX: Area = Area {
     ],
     always: &["Field", "Model", "Effort", "•••", "Attach", "Mic", "Send"],
     controls: &[
-        Control { key: COMPOSER_MODE_PICKER_KEY, label: "Mode picker", hint: "Off, sessions run in Auto, or in Full permissions while Agent approvals is set to Full permissions.", shown_when: true },
+        Control { key: COMPOSER_MODE_PICKER_KEY, label: "Mode picker", hint: "Off, new chats follow the permission level in Settings > Permissions.", shown_when: true },
         Control { key: COMPOSER_MAXIMIZE_KEY, label: "Maximize chat box", hint: "The button that makes the chat box fill the chat.", shown_when: true },
         Control { key: COMPOSER_TERMINAL_BUTTON_KEY, label: "Terminal button", hint: "Off, Terminal View is in the ••• menu.", shown_when: true },
         Control { key: COMPOSER_CONTEXT_RING_KEY, label: "Context ring", hint: "On the phone. Off, it stays in ••• › More. On the computer the Session Details button at the top shows it.", shown_when: true },
@@ -225,24 +225,47 @@ const SESSIONS_LIST: Area = Area {
     description:
         "Chill is the Sidebar's Minimal preset, Regular its Recommended and Advanced its Detailed.",
     words: [
-        "Names only. Agent icons and favicons show when you point at a row. No times, no +/− counts.",
-        "Adds project icons, agent icons, favicons and +/− counts.",
+        "Names only. Agent icons show when you point at a row. No times, no +/− counts.",
+        "Adds project icons, agent icons and +/− counts.",
         "Adds last active times.",
     ],
     always: &["Session names", "Computer"],
     controls: &[
-        Control { key: "showProjectIcons", label: "Project icons", hint: "Project artwork beside each project's name.", shown_when: true },
-        Control { key: "hideSessionAgentIconUntilHover", label: "Agent icons", hint: "Off, they show when you point at a row.", shown_when: false },
-        Control { key: "hideBrowserFaviconUntilHover", label: "Browser favicons", hint: "Off, they show when you point at a row.", shown_when: false },
-        Control { key: "hideProjectHeaderDiffStats", label: "Project +/− counts", hint: "Lines added and removed beside each project.", shown_when: false },
-        Control { key: "hideLastActiveTimeOnSessionCards", label: "Last active time", hint: "How long ago each session was active.", shown_when: false },
-        Control { key: "showProjectEditorDiffFileCount", label: "Changed-file count", hint: "Off in all three levels.", shown_when: true },
+        Control {
+            key: "showProjectIcons",
+            label: "Project icons",
+            hint: "Project artwork beside each project's name.",
+            shown_when: true,
+        },
+        Control {
+            key: "hideSessionAgentIconUntilHover",
+            label: "Agent icons",
+            hint: "Off, they show when you point at a row.",
+            shown_when: false,
+        },
+        Control {
+            key: "hideProjectHeaderDiffStats",
+            label: "Project +/− counts",
+            hint: "Lines added and removed beside each project.",
+            shown_when: false,
+        },
+        Control {
+            key: "hideLastActiveTimeOnSessionCards",
+            label: "Last active time",
+            hint: "How long ago each session was active.",
+            shown_when: false,
+        },
+        Control {
+            key: "showProjectEditorDiffFileCount",
+            label: "Changed-file count",
+            hint: "Off in all three levels.",
+            shown_when: true,
+        },
     ],
     presets: [
         &[
             ("showProjectIcons", J::Bool(false)),
             ("hideSessionAgentIconUntilHover", J::Bool(true)),
-            ("hideBrowserFaviconUntilHover", J::Bool(true)),
             ("hideLastActiveTimeOnSessionCards", J::Bool(true)),
             ("hideProjectHeaderDiffStats", J::Bool(true)),
             ("showProjectEditorDiffFileCount", J::Bool(false)),
@@ -250,7 +273,6 @@ const SESSIONS_LIST: Area = Area {
         &[
             ("showProjectIcons", J::Bool(true)),
             ("hideSessionAgentIconUntilHover", J::Bool(false)),
-            ("hideBrowserFaviconUntilHover", J::Bool(false)),
             ("hideLastActiveTimeOnSessionCards", J::Bool(true)),
             ("hideProjectHeaderDiffStats", J::Bool(false)),
             ("showProjectEditorDiffFileCount", J::Bool(false)),
@@ -258,7 +280,6 @@ const SESSIONS_LIST: Area = Area {
         &[
             ("showProjectIcons", J::Bool(true)),
             ("hideSessionAgentIconUntilHover", J::Bool(false)),
-            ("hideBrowserFaviconUntilHover", J::Bool(false)),
             ("hideLastActiveTimeOnSessionCards", J::Bool(false)),
             ("hideProjectHeaderDiffStats", J::Bool(false)),
             ("showProjectEditorDiffFileCount", J::Bool(false)),

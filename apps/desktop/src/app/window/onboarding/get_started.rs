@@ -1,11 +1,10 @@
-//! Panel 2, Preferences: top Day-0 setup choices inline (Experience preset, agent approvals,
-//! optional phone pairing after first reply, and appearance/theme with a live Native Chat preview).
+//! Preferences: top Day-0 setup choices inline (Experience preset, optional phone pairing after first reply, and appearance/theme with a live Native Chat preview).
 //!
 //! CDXC:Onboarding 2026-11-24 DECISION:
 //! User: "pls make native chat default for all new useres and dont even offerthem anything about
 //! terminal based chat which we're taking out soon". The Default session view (Chat | Terminal)
 //! picker is removed completely; the live preview always shows Native Chat, and the top Day-0
-//! friction controls (Experience preset, Agent approvals, and theme) live inline here.
+//! friction controls (Experience preset and theme) live inline here; the permission level has its own step since 2026-12-06 (permissions_step.rs).
 use super::ArtPreview;
 use super::FinishTarget;
 use super::GpuiOnboardingWindow;
@@ -589,8 +588,6 @@ impl GpuiOnboardingWindow {
                     .mb(s.px(16.0))
                     .child(shown_preset.description()),
             )
-            .child(div().mb(s.px(10.0)).child(label(s, "Agent approvals")))
-            .child(self.render_agent_approvals(s, cx))
             .child(phone_row)
             .child(
                 div()
@@ -834,38 +831,6 @@ impl GpuiOnboardingWindow {
                             ),
                     ),
             )
-            .into_any_element()
-    }
-
-    /// CDXC:Onboarding 2026-10-11 DECISION:
-    /// User: add the "Agent approvals" setting (Keep default / Skip permissions) to the last page of the setup flow, with the same shared segmented control and the same setting key as Settings -> Agents -> Defaults so the two always agree, plus a one-line explanation. The line already warns what Skip permissions does, so the pick saves at once without Settings' "Skip permissions?" confirmation.
-    fn render_agent_approvals(&mut self, s: S, cx: &mut Context<Self>) -> AnyElement {
-        use super::super::native_modal_kit::{ModalRailItem, modal_bordered_segmented_control};
-        let items = ["Keep default", "Full permissions"].map(|label| ModalRailItem {
-            label: label.into(),
-            trailing: None,
-            dot: None,
-        });
-        let control = modal_bordered_segmented_control(
-            gpui::rgb(0xeef1f7),
-            gpui::rgba(0xffffff1f),
-            gpui::rgb(0x9ea7b6),
-            "onboarding-agent-approvals",
-            &items,
-            usize::from(self.settings.accept_all),
-            |this: &mut Self, index, _window, cx| {
-                this.update_one("agentAcceptAllEnabled", Value::Bool(index == 1), cx);
-            },
-            cx,
-        )
-        .w_full();
-        div()
-            .flex()
-            .flex_col()
-            .child(control)
-            .child(ss(s, 13.0).mt(s.px(10.0)).child(
-                "Full permissions: the agent won't ask for permission before edits or commands. At your own risk. Change it in Settings → Agents.",
-            ))
             .into_any_element()
     }
 

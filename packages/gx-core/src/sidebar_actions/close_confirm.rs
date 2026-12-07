@@ -7,7 +7,16 @@
 //! ask again": no other confirmation here has one. A Main Coordinator closed by a stray tab close
 //! on 2026-11-02 is what asked for it. Since 2026-12-06 a Close row in a right-click or ⋯ menu asks
 //! "Are you sure?" in its own row instead, busy or not, and this dialog then stays away
-//! (CDXC:ContextMenus 2026-12-06 in confirm_in_place.rs); every other way to close still asks it.
+//! (CDXC:ContextMenus 2026-12-07 in confirm_in_place.rs); every other way to close still asks it.
+//!
+//! CDXC:Sessions 2026-12-07 DECISION:
+//! #1352, the coordinator for the user: a power-user setting "Confirm before closing a session"
+//! (`confirmSessionClose`): Smart (the rule above, the default), Always (every session asks, idle
+//! ones too, so a stray click on a row's hover Close never closes one) or Never (no dialog). It
+//! covers the dialog's doors (a row's hover Close and middle click, a selection's Close, Close
+//! Inactive, Cmd+W and a tab's x). User (Q746, "Yes, Never skips it too"): with Never, a menu's
+//! Close rows skip their "Are you sure?" as well (`menu_row_asks_first`, asked by the sidebar's
+//! menus in apps/desktop/src/app/native_sidebar/menus.rs); Smart and Always keep it.
 //! SEE-ALSO: apps/desktop/src/app/gx_store/sidebar_close_confirm.rs (the desktop and web doors that
 //! ask), apps/mobile/app/src/screens/sessions-screen/close-confirm.ts (the phone's words), server/src/server/coordinator_close.rs
 //! (closing a coordinator closes its open threads).
@@ -29,6 +38,55 @@ pub struct CloseConfirmation {
     pub confirm_label: String,
 }
 
+/// The settings key of Settings > Sidebar & Sessions > Confirm before closing a session.
+pub const CONFIRM_SESSION_CLOSE_SETTING_KEY: &str = "confirmSessionClose";
+
+/// When a close asks first (`confirmSessionClose`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CloseConfirmMode {
+    /// Only a coordinator or a busy agent asks.
+    #[default]
+    Smart,
+    /// Every session asks, idle ones too.
+    Always,
+    /// Nothing asks.
+    Never,
+}
+
+impl CloseConfirmMode {
+    /// The saved value; anything unknown is Smart.
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("always") => Self::Always,
+            Some("never") => Self::Never,
+            _ => Self::Smart,
+        }
+    }
+}
+
+/// Whether a menu row that asks "Are you sure?" in its own place (crate::confirm_in_place) still
+/// asks before `command` (the row's `command`): with Never, a row that only closes sessions (Close,
+/// Close Below, Close Inactive, Close Selected) runs on its first press. Every other row asks.
+pub fn menu_row_asks_first(command: &Value, mode: CloseConfirmMode) -> bool {
+    mode != CloseConfirmMode::Never || !closes_sessions_only(command)
+}
+
+fn closes_sessions_only(command: &Value) -> bool {
+    let closes = |message: &Value| {
+        matches!(
+            message["type"].as_str(),
+            Some("closeSession" | "closeSessions" | "closeInactiveProjectSessions")
+        )
+    };
+    match command["type"].as_str() {
+        Some("command") => closes(&command["message"]),
+        Some("batch") => command["messages"]
+            .as_array()
+            .is_some_and(|messages| !messages.is_empty() && messages.iter().all(closes)),
+        _ => false,
+    }
+}
+
 /// Why one session asks before it closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Busy {
@@ -41,6 +99,8 @@ enum Busy {
     Working,
     Waiting,
     Background,
+    /// Nothing is running; it asks only under Always.
+    Idle,
 }
 
 /// A coordinator's threads that are open in the sidebar: the ones closing it closes.
@@ -138,19 +198,40 @@ fn reason(name: &str, busy: Busy) -> String {
         Busy::Working => format!("{name} is in the middle of a turn, which stops."),
         Busy::Waiting => format!("{name} is waiting for your answer to a question or approval."),
         Busy::Background => format!("{name} still has background work running, which stops."),
+        Busy::Idle => String::new(),
     }
 }
 
 /// The question for closing `sessions` (every session the close takes, in order), or `None` when
 /// none of them is busy and the close runs as it always has.
 pub fn close_confirmation(core: &Core, sessions: &[SessionKey]) -> Option<CloseConfirmation> {
-    let asking: Vec<(String, Busy)> = sessions
+    close_confirmation_for(core, sessions, CloseConfirmMode::Smart)
+}
+
+/// [`close_confirmation`] under the user's `confirmSessionClose` choice: Always asks for any
+/// session the close takes, Never for none.
+pub fn close_confirmation_for(
+    core: &Core,
+    sessions: &[SessionKey],
+    mode: CloseConfirmMode,
+) -> Option<CloseConfirmation> {
+    if mode == CloseConfirmMode::Never {
+        return None;
+    }
+    let mut asking: Vec<(String, Busy)> = sessions
         .iter()
         .filter_map(|session| {
             let row = core.presentation().session(session)?;
-            Some((name(&row), busy(core, session, &row)?))
+            let busy = match (busy(core, session, &row), mode) {
+                (Some(busy), _) => busy,
+                (None, CloseConfirmMode::Always) => Busy::Idle,
+                (None, _) => return None,
+            };
+            Some((name(&row), busy))
         })
         .collect();
+    // The busy ones lead, so the question names what stops first.
+    asking.sort_by_key(|(_, busy)| *busy == Busy::Idle);
     let (first_name, first_busy) = asking.first()?.clone();
     const KEEP: &str = "Conversations stay in Previous Sessions, where you can restore them.";
     if sessions.len() == 1 {
@@ -164,6 +245,9 @@ pub fn close_confirmation(core: &Core, sessions: &[SessionKey]) -> Option<CloseC
             Busy::Coordinator { open_threads, .. } if open_threads > 0 => {
                 reason(&first_name, first_busy)
             }
+            Busy::Idle => {
+                "Its conversation stays in Previous Sessions, where you can restore it.".to_string()
+            }
             _ => format!(
                 "{} Its conversation stays in Previous Sessions, where you can restore it.",
                 reason(&first_name, first_busy)
@@ -175,15 +259,19 @@ pub fn close_confirmation(core: &Core, sessions: &[SessionKey]) -> Option<CloseC
             confirm_label: "Close".to_string(),
         });
     }
+    let busy_count = asking
+        .iter()
+        .filter(|(_, busy)| *busy != Busy::Idle)
+        .count();
     let mut lines: Vec<String> = asking
         .iter()
-        .take(3)
+        .take(busy_count.min(3))
         .map(|(name, busy)| reason(name, *busy))
         .collect();
-    if asking.len() > 3 {
+    if busy_count > 3 {
         lines.push(format!(
             "{} busy too.",
-            ghostex_gx_protocol::plural(asking.len() - 3, "more is", "more are")
+            ghostex_gx_protocol::plural(busy_count - 3, "more is", "more are")
         ));
     }
     lines.push(KEEP.to_string());

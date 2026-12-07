@@ -1,5 +1,5 @@
 //! The rail: a 40pt column of pinnable icons at the window's left edge, left of the sidebar, that
-//! stays when the sidebar hides (`sidebarLayout` "rail"). The rules (items, default pins, pin and
+//! stays when the sidebar hides. The rules (items, default pins, pin and
 //! move) are gx-core's `sidebar_rail`; this draws it and runs its icons. Per-concern files; this
 //! barrel stays thin. The web build compiles the same files and supplies its own `host`.
 //!

@@ -170,6 +170,13 @@ pub(super) async fn route_sessions_http(
                     apply_created_session_identity(repository, &created_session, &create_params)?;
                 let is_coordinator =
                     crate::coordinators::register_created_coordinator(db, params, &session)?;
+                if is_coordinator {
+                    crate::telemetry::feature_used(
+                        "coordinator",
+                        "created",
+                        crate::telemetry::feature_client_for(&caller),
+                    );
+                }
                 // Another computer's GBot chat gets the playbook its first message names.
                 crate::gbots::install_gbots_skill_for_visiting_chat(
                     &state.paths,
@@ -369,7 +376,25 @@ pub(super) async fn route_sessions_http(
                 } else {
                     sessions
                 };
-                Ok(moved_result("sessions", Value::Array(sessions)))
+                let mut result = moved_result("sessions", Value::Array(sessions));
+                // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
+                // When a request authenticates with a session's own `gxs_` token, report the
+                // token-proven `(projectId, sessionId)` alongside `sessions` so the `ghostex` CLI
+                // resolves its own sender identity from proof rather than trusting an inherited
+                // `ZMX_SESSION` or `GHOSTEX_*` environment variable. Omitted for non-session
+                // callers (phones, desktop, token file) so their response shape is unchanged.
+                if let Some((caller_project_id, caller_session_id)) = caller_session(&caller) {
+                    if let Some(map) = result.as_object_mut() {
+                        map.insert(
+                            "callerSession".to_string(),
+                            json!({
+                                "projectId": caller_project_id,
+                                "sessionId": caller_session_id,
+                            }),
+                        );
+                    }
+                }
+                Ok(result)
             },
         ),
         // The sessions a CLI selector can name by an id (domain/repository/session_find.rs).
@@ -1004,12 +1029,32 @@ pub(super) async fn route_sessions_http(
         | "/api/setCoordinatorPlaybook"
         | "/api/readCoordinatorGuide" => {
             let path = endpoint.path.clone();
+            let caller_session: Option<(String, String)> = match &caller {
+                crate::security::Principal::Session {
+                    project_id,
+                    session_id,
+                    ..
+                } => Some((project_id.clone(), session_id.clone())),
+                _ => None,
+            };
             handle_domain_http(
                 &state,
                 endpoint.path,
                 request_id,
                 &body_json,
                 |repository, db, params, _| {
+                    if path == "/api/setCoordinatorPlaybook" {
+                        if let Some((ref pid, ref sid)) = caller_session {
+                            if crate::coordinators::read_thread(db, pid, sid)?.is_some() {
+                                return Err(crate::domain::DomainStateError {
+                                    code: "forbidden",
+                                    message:
+                                        "Worker threads cannot change the coordinator playbook."
+                                            .to_string(),
+                                });
+                            }
+                        }
+                    }
                     crate::coordinators::handle_coordinator_playbook_endpoint(
                         &path, db, repository, params,
                     )

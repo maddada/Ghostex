@@ -40,6 +40,9 @@ pub(super) async fn route_projects_http(
                 let project = repository.create_project(params)?;
                 let project =
                     crate::workspaces::place_added_project(repository, db, project, params)?;
+                if caller.is_user_device() {
+                    crate::telemetry::project_added(&project);
+                }
                 invalidate_places_cache(&state.paths);
                 let project_id = value_text(&project, "projectId")?;
                 schedule_presentation_project_delta(
@@ -257,6 +260,10 @@ pub(super) async fn route_projects_http(
                 let project = repository.add_project_path(params)?;
                 let project =
                     crate::workspaces::place_added_project(repository, db, project, params)?;
+                // CDXC:Telemetry 2026-12-06 WHY: the onboarding funnel's `project_added` counts a project the user added from a client (desktop, web, phone, their own CLI), not the ones gxserver registers on its own (imported sessions, bots, automations) or an agent adds.
+                if caller.is_user_device() {
+                    crate::telemetry::project_added(&project);
+                }
                 if let Some(path) = project.get("path").and_then(Value::as_str) {
                     note_recent_location(&state.paths, path);
                 }

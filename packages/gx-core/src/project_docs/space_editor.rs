@@ -57,6 +57,9 @@ pub struct SpaceEditorResult {
     /// The workspace a NEW Space joins: the window's, on this computer. `None` = the default
     /// workspace.
     pub workspace_id: Option<String>,
+    /// The logo the dialog leaves the Space with: `None` leaves it as it is (an older dialog sends
+    /// no `logo`), `Some(None)` removes it (`logo` empty or null), `Some(Some(url))` sets it.
+    pub logo: Option<Option<String>>,
 }
 
 impl SpaceEditorResult {
@@ -80,6 +83,11 @@ impl SpaceEditorResult {
             member_project_id: text("memberProjectId"),
             remote_machine_id: text("remoteMachineId"),
             workspace_id: text("workspaceId"),
+            logo: message.get("logo").map(|logo| {
+                logo.as_str()
+                    .filter(|logo| !logo.is_empty())
+                    .map(str::to_string)
+            }),
         })
     }
 }
@@ -177,6 +185,7 @@ fn update_space(
             space_id: space.space_id.clone(),
             workspace_id: space.workspace_id.clone(),
             hidden: space.hidden,
+            logo: result.logo.clone().unwrap_or_else(|| space.logo.clone()),
         },
     );
     Some(SpacesDocument {
@@ -238,6 +247,7 @@ fn create_space(
                     name: &space.name,
                     workspace_id: space.workspace_id.as_deref(),
                     hidden: space.hidden,
+                    logo: space.logo.as_deref(),
                 },
             )
         })
@@ -253,6 +263,7 @@ fn create_space(
             name,
             workspace_id: result.workspace_id.as_deref(),
             hidden: false,
+            logo: result.logo.as_ref().and_then(|logo| logo.as_deref()),
         },
     ));
     let state = SpacesState::sanitize(&order, raw);

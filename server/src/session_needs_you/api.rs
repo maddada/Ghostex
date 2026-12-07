@@ -70,10 +70,12 @@ pub(crate) fn insert_needs_you(frame: &mut Map<String, Value>, project_id: &str,
             .map(|session| NeedsYouRecord::of(&session))
             .unwrap_or_default();
         let value = store::frame_value(&record);
-        if let Ok(mut frames) = frames().lock() {
-            frames.insert(key, value.clone());
+        // A write that landed while this read the database has already put the newer rows here;
+        // replacing them would keep an answered ping open in every frame until the next write.
+        match frames().lock() {
+            Ok(mut frames) => frames.entry(key).or_insert(value).clone(),
+            Err(_) => value,
         }
-        value
     });
     let command_runs = super::runner::runs_for_session(project_id, session_id);
     if !command_runs.is_empty() {
@@ -358,6 +360,7 @@ pub(crate) fn handle_needs_you_request(
                     .collect(),
                 recommended: text(params, "recommended"),
                 free_text: params.get("freeText").and_then(Value::as_bool) == Some(true),
+                holds: params.get("holds").and_then(Value::as_bool) == Some(true),
             }
             .checked()?;
             if let Some(thread) = thread {
@@ -422,17 +425,42 @@ pub(crate) fn handle_needs_you_request(
             let _lock = store::write_lock();
             let session = session_of(repository, &owner.0, &owner.1)?;
             let mut record = NeedsYouRecord::of(&session);
-            let note = record.add_status(
-                &text(params, "title"),
+            let kind = text(params, "kind");
+            let mut title = text(params, "title");
+            if kind.eq_ignore_ascii_case("suggestion")
+                && !title.to_ascii_lowercase().starts_with("suggestion:")
+            {
+                title = format!("Suggestion: {title}");
+            }
+            let note = record.add_status_with_kind(
+                &title,
                 &text(params, "detail"),
                 &from_thread,
                 &crate::coordinators::now_iso(),
+                &kind,
             )?;
             store::write(db, &owner.0, &owner.1, &record)?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
+            if let Some(thread) = &thread {
+                crate::coordinators::note_thread_status_posted(&key, &note.title);
+                let label = if from_thread.is_empty() {
+                    thread.session_id.as_str()
+                } else {
+                    from_thread.as_str()
+                };
+                crate::coordinators::record_coordinator_digest(
+                    db,
+                    &owner,
+                    &format!(
+                        "Thread \"{label}\" posted status {}: \"{}\"",
+                        note.id, note.title
+                    ),
+                );
+            }
             Ok(json!({
                 "id": note.id,
                 "title": note.title,
+                "kind": note.kind,
                 "status": true,
                 "coordinator": thread.is_some(),
             }))
@@ -483,14 +511,20 @@ pub(crate) fn handle_needs_you_request(
                             })
                             .unwrap_or_else(|| "Live page".to_string());
                         let awaits_seen = summary.as_ref().is_some_and(|s| s.awaits_seen);
-                        pages.push(json!({
+                        let mut page_row = json!({
                             "id": asker.id,
                             "title": title,
                             "tags": asker.waiting_tags(),
                             "questions": asker.count(),
                             "unpasted": asker.unpasted_published,
                             "awaitsSeen": awaits_seen,
-                        }));
+                        });
+                        if let Some(from_thread) =
+                            summary.as_ref().and_then(|s| s.from_thread.as_ref())
+                        {
+                            page_row["fromThread"] = from_thread.clone();
+                        }
+                        pages.push(page_row);
                     }
                     ghostex_gx_chat_core::transcript::open_questions::AskerKind::Form => {
                         let title = asker
@@ -540,7 +574,19 @@ pub(crate) fn handle_needs_you_request(
                     .statuses
                     .iter()
                     .filter(|note| note.seen_at.is_empty())
-                    .map(|note| json!({ "id": note.id, "title": note.title, "sentAt": note.sent_at }))
+                    .map(|note| {
+                        let mut row = json!({ "id": note.id, "title": note.title, "sentAt": note.sent_at });
+                        if !note.thread.is_empty() {
+                            row["thread"] = json!(note.thread);
+                        }
+                        if !note.kind.is_empty() {
+                            row["kind"] = json!(note.kind);
+                        }
+                        if !note.detail.is_empty() {
+                            row["detail"] = json!(note.detail);
+                        }
+                        row
+                    })
                     .collect::<Vec<_>>(),
                 "pages": pages,
                 "forms": forms,
@@ -653,6 +699,7 @@ pub(crate) fn add_ghostex_item(
             answers: Vec::new(),
             recommended: String::new(),
             free_text: false,
+            holds: false,
         },
         floor,
         &crate::coordinators::now_iso(),
@@ -685,6 +732,7 @@ pub(crate) fn add_question_item(
         answers,
         recommended: recommended.to_string(),
         free_text,
+        holds: false,
     }
     .checked()?;
     crate::session_chat_open_questions::read_up_to_date(
@@ -698,6 +746,64 @@ pub(crate) fn add_question_item(
     store::write(db, project_id, session_id, &record)?;
     changed(state, db, repository, project_id, session_id, &record);
     Ok(item.tag)
+}
+
+/// Posts a silent to-do style status note (`S<n>`) directly into `session`'s Inbox Statuses
+/// section (used by Coordinators v2 for completed work items and `Suggestion:` extractions).
+/// Deduplicates against existing unseen/recent statuses with the same normalized title.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_auto_status_note(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+    thread: &str,
+    kind: &str,
+) -> Option<String> {
+    let trimmed = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.is_empty() {
+        return None;
+    }
+    let clipped_title: String = if trimmed.chars().count() > 140 {
+        let mut s: String = trimmed.chars().take(139).collect();
+        s.push('\u{2026}');
+        s
+    } else {
+        trimmed
+    };
+    let clean_detail: String = detail
+        .trim()
+        .replace("![", "[")
+        .replace("<img", "&lt;img")
+        .chars()
+        .take(3_800)
+        .collect();
+    let _lock = store::write_lock();
+    let session = session_of(repository, project_id, session_id).ok()?;
+    let mut record = NeedsYouRecord::of(&session);
+    let wanted = clipped_title.to_ascii_lowercase();
+    if record
+        .statuses
+        .iter()
+        .any(|existing| existing.title.trim().to_ascii_lowercase() == wanted)
+    {
+        return None;
+    }
+    let note = record
+        .add_status_with_kind(
+            &clipped_title,
+            &clean_detail,
+            thread,
+            &crate::coordinators::now_iso(),
+            kind,
+        )
+        .ok()?;
+    store::write(db, project_id, session_id, &record).ok()?;
+    changed(state, db, repository, project_id, session_id, &record);
+    Some(note.id)
 }
 
 /// Updates an open to-do [`add_ghostex_item`] made in place, keeping its tag, ask time,

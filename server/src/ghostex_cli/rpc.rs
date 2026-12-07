@@ -464,9 +464,10 @@ fn with_agent_caller(pathname: &str, body: &Value) -> Option<Value> {
     Some(body)
 }
 
-/// The session this CLI runs in, from the variables Ghostex sets in every session.
+/// The session this CLI runs in, from the variables Ghostex sets in every session, only when
+/// proven by a `gxs_` session token or by running inside a Ghostex session pane.
 pub(crate) fn caller_session_from_env() -> Option<String> {
-    [
+    let env_session = [
         "GHOSTEX_GLOBAL_SESSION_REF",
         "GHOSTEX_NATIVE_SESSION_ID",
         "GHOSTEX_SESSION_ID",
@@ -478,7 +479,25 @@ pub(crate) fn caller_session_from_env() -> Option<String> {
             .ok()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
-    })
+    });
+    let has_token = std::env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
+        token
+            .trim()
+            .starts_with(crate::security::SESSION_TOKEN_PREFIX)
+    });
+    if has_token {
+        return env_session;
+    }
+    // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
+    // Without the session's `gxs_` token, an inherited `ZMX_SESSION` (or `GHOSTEX_*` id) outside a
+    // Ghostex session pane is not proof of being that session (e.g. a menu-bar app opened from an
+    // agent pane). Inside a session pane (`in_session_pane`), keep naming the session so
+    // `env -u GHOSTEX_SESSION_TOKEN` inside a pane still sets `x-ghostex-caller-session` and
+    // cannot bypass gxserver's token-file gates (`token_file_names_session`).
+    if env_session.is_some() && crate::agent_hooks::caller_ancestry().in_session_pane {
+        return env_session;
+    }
+    None
 }
 
 /// The gxserver response envelope (`{ok, result, requestId, ...}`) exactly as the daemon sent it,

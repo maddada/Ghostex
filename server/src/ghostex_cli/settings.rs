@@ -156,6 +156,8 @@ pub(super) fn read_settings_file() -> CliResult<Map<String, Value>> {
     ghostex_settings_catalog::migrate_retired_chat_looks(&mut object);
     // Marked handovers is Off, Coordinators only or Every session (CDXC:MarkedHandovers 2026-11-13).
     ghostex_settings_catalog::migrate_marked_handovers(&mut object);
+    // Named from Agent approvals when it has no level yet (CDXC:Permissions 2026-12-06).
+    ghostex_settings_catalog::permission_level::migrate_permission_level(&mut object);
     // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
     ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
     Ok(object)

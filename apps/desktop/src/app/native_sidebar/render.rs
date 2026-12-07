@@ -34,11 +34,10 @@ impl GhostexGpuiApp {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        // The Floating sidebar layout's card (with the rail its left half while it shows) holds
+        // The Floating sidebar layout's card (the rail its left half) holds
         // the docked sidebar only, never the floating reveal's.
         let in_card = crate::app::helpers::floating_sidebar_layout()
             && !IN_FLOATING_REVEAL.with(std::cell::Cell::get);
-        let rail_joined = self.sidebar_rail_shown();
         if !cx.has_active_drag() {
             self.native_sidebar.drop_command = None;
             self.native_sidebar.drop_memo = None;
@@ -97,15 +96,18 @@ impl GhostexGpuiApp {
         let extension_view = self.native_extension_sidebar_view();
         // The rows keep the Project sidebar's even spacing (selectors.rs): the filter has its own row.
         let gap = |height: f32| div().h(px(height * appearance.scale)).flex_shrink_0();
+        let new_session_button = super::new_session_row::new_session_button_shown(&snapshot.hud);
         let unified_header = unified.as_ref().map(|unified| {
-            let space_row =
-                self.render_native_sidebar_space_row(&snapshot, &appearance, false, false, cx);
+            let space_row = self.render_native_sidebar_space_row(&snapshot, &appearance, false, cx);
             let row_gap = self.native_sidebar_space_row_gap();
             v_flex()
                 .w_full()
                 .flex_shrink_0()
-                .child(self.render_native_sidebar_new_session_row(&appearance, window, cx))
-                .child(gap(super::selectors::SIDEBAR_TOP_ROW_GAP))
+                .when(new_session_button, |header| {
+                    header
+                        .child(self.render_native_sidebar_new_session_row(&appearance, window, cx))
+                        .child(gap(super::selectors::SIDEBAR_TOP_ROW_GAP))
+                })
                 .child(self.render_native_unified_header(unified, &appearance, window, cx))
                 .children(
                     space_row
@@ -135,6 +137,27 @@ impl GhostexGpuiApp {
         let extension_mode = extension_view.active.clone().filter(|_| classic);
         // The classic list's own rows, which an extension's mode replaces.
         let list_classic = classic && extension_mode.is_none();
+        if let Some(view) = &extension_mode {
+            self.note_extension_panel_rendered(
+                &view.extension_id,
+                "sidebar",
+                view.revision,
+                window,
+            );
+        } else if list_classic && !content.bots_mode && !content.autopilot_mode {
+            for section in extension_view
+                .sections_top
+                .iter()
+                .chain(&extension_view.sections_bottom)
+            {
+                self.note_extension_panel_rendered(
+                    &section.extension_id,
+                    "sidebar",
+                    section.revision,
+                    window,
+                );
+            }
+        }
         // An extension's mode draws no project rows, so no project header is pinned over it; nor
         // does Autopilot's list, whose rows have no header (rows.rs).
         let headers_drawn = list_classic && !content.autopilot_mode;
@@ -153,7 +176,6 @@ impl GhostexGpuiApp {
         // Built once per frame for the Commands row's button and whichever strip can draw: the
         // pinned one and the peek are exclusive (`sidebar_usage_visible`).
         let usage_meters = self.account_usage_meters();
-        let usage_meter_count = usage_meters.len();
         let (pinned_usage_meters, peek_usage_meters) = if self.sidebar_usage_visible {
             (usage_meters, Vec::new())
         } else {
@@ -259,15 +281,11 @@ impl GhostexGpuiApp {
                     crate::app::helpers::sidebar_chrome_fill(appearance.glass, 180.0)
                 },
             )
-            // The Floating sidebar layout's card rounds the fill on its outer corners: all four, or
-            // the right two while the rail is the card's left half (`render_sidebar_card`).
+            // The Floating sidebar layout's card rounds the fill on its outer corners: the right two,
+            // the rail being the card's left half (`render_sidebar_card`).
             .when(in_card, |this| {
                 let radius = px(crate::app::helpers::WORK_AREA_FRAME_INNER_RADIUS);
-                if rail_joined {
-                    this.rounded_tr(radius).rounded_br(radius)
-                } else {
-                    this.rounded(radius)
-                }
+                this.rounded_tr(radius).rounded_br(radius)
             })
             .text_color(appearance.foreground)
             .text_size(px(super::appearance::SIDEBAR_TEXT_SIZE * appearance.scale))
@@ -555,20 +573,17 @@ impl GhostexGpuiApp {
                                 cx,
                             ))
                         },
-                    ),
+                    )
+                    // Actions on their way to gxserver, over the bottom of the list
+                    // (pending_actions.rs).
+                    .children(self.render_native_sidebar_pending_actions(&appearance, cx)),
             )
             /*
-            The bottom (the workspace button's line, the usage strip or its handle) is one footer
+            The bottom (the usage strip) is one footer
             child on purpose, and always there: `on_children_prepainted` above measures the
             sidebar from its fourth child, so parts that come and go must not shift that index.
             */
-            .child(self.render_native_sidebar_bottom(
-                &appearance,
-                pinned_usage_meters,
-                usage_meter_count,
-                window,
-                cx,
-            ))
+            .child(self.render_native_sidebar_bottom(&appearance, pinned_usage_meters, window, cx))
             .child(
                 gpui::canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),

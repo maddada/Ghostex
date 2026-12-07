@@ -768,6 +768,10 @@ export interface GxserverSidebarSpace {
   spaceId: string;
   /** The workspace the Space belongs to; absent = the default workspace. */
   workspaceId?: string;
+  /** Hidden from the Space row; absent = shown. */
+  hidden?: boolean;
+  /** The uploaded logo, a small square `data:image/png;base64,` URL (gx-protocol `is_space_logo`); absent = the icon. */
+  logo?: string;
 }
 
 export interface GxserverSidebarSpacesState {

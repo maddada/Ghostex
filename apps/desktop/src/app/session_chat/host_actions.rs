@@ -288,6 +288,30 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        // The compact card's pick, kept app-wide for its countdown (CDXC:SessionChat 2026-12-07 in
+        // packages/gx-chat-core/src/composer/compact_prompt.rs).
+        if action == ghostex_gx_chat_core::composer::compact_prompt::REMEMBER_CHOICE_HOST_ACTION {
+            let choice = message
+                .get("choice")
+                .or_else(|| {
+                    message
+                        .get("params")
+                        .and_then(|params| params.get("choice"))
+                })
+                .and_then(serde_json::Value::as_str)
+                .filter(|choice| matches!(*choice, "compact" | "send"));
+            if let Some(choice) = choice {
+                self.handle_gpui_app_modal_update_settings_patch_message(
+                    &serde_json::json!({
+                        "patch": { "compactBeforeSendingChoice": choice },
+                        "source": "chat:compactBeforeSend",
+                        "type": "updateSettingsPatch",
+                    }),
+                    cx,
+                );
+            }
+            return;
+        }
         // "Switch to Native" strip chip & `•••` menu actions (`Q4768`–`Q4772`).
         if action == "switchToNative" {
             let family = message

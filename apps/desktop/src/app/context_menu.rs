@@ -243,11 +243,11 @@ impl GpuiContextMenu {
 
     /// The row just added asks "Are you sure?" in its own place before it runs: the first click
     /// arms it and the menu stays open, a second under 200 ms counts for nothing, and it stands
-    /// down after 4 s (gx-core confirm_in_place.rs, CDXC:ContextMenus 2026-12-06). While armed it
+    /// down after 4 s (gx-core confirm_in_place.rs, CDXC:ContextMenus 2026-12-07). While armed it
     /// draws in the destructive red, bold.
     ///
     /// CDXC:ContextMenus 2026-10-10 DECISION:
-    /// User: "please when i click on delete in the files list make confirm delete text show red color text not stay normal color and make it bold so it's noticeable". A menu row asking to confirm a destructive action draws its label and icon in the destructive red the native modals use for their destructive buttons (`titlebar_popup_menu_destructive`), bold, until it is confirmed or the menu closes. Since 2026-12-06 that row reads "Are you sure?" (CDXC:ContextMenus 2026-12-06).
+    /// User: "please when i click on delete in the files list make confirm delete text show red color text not stay normal color and make it bold so it's noticeable". A menu row asking to confirm a destructive action draws its label and icon in the destructive red the native modals use for their destructive buttons (`titlebar_popup_menu_destructive`), bold, until it is confirmed or the menu closes. Since 2026-12-06 that row reads "Are you sure?" (CDXC:ContextMenus 2026-12-07 in gx-core confirm_in_place.rs).
     pub(crate) fn confirm_in_place(mut self) -> Self {
         if let Some(ContextMenuEntry::Row(row)) = self.entries.last_mut() {
             row.confirm = true;

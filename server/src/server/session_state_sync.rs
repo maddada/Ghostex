@@ -786,13 +786,14 @@ pub(crate) fn apply_session_state_sidecar(
     if crate::hookless_activity::hook_superseded(state, "/api/ingestAgentHookEvent", &params) {
         return Ok(false);
     }
-    let output = dispatch_agent_endpoint(
+    let output = dispatch_agent_endpoint_with_presence(
         repository,
         db,
         &state.paths.home_dir,
         "/api/ingestAgentHookEvent",
         &params,
         None,
+        Some(&state.client_presence),
     )
     .map_err(|error| match error {
         AgentEndpointError::Domain(error) => error,

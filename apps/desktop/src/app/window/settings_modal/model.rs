@@ -21,6 +21,9 @@ pub(crate) enum SettingsTabId {
     Updates,
     Experience,
     Chat,
+    /// Sidebar (id `sidebarLook`): how the sidebar looks, beside a preview of it
+    /// (tabs/general/sidebar_look/), right before Sidebar & Sessions.
+    SidebarLook,
     Sidebar,
     Terminal,
     Notifications,
@@ -48,6 +51,8 @@ pub(crate) enum SettingsTabId {
     Accounts,
     /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
     Coordinators,
+    /// Permissions (id `permissions`): how agents ask before acting (tabs/permissions.rs).
+    Permissions,
     Autopilot,
     Boosts,
     Collab,
@@ -196,16 +201,18 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 41] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 43] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
         SettingsTabId::TextFonts,
         SettingsTabId::SizeZoom,
         SettingsTabId::WindowLayout,
+        // CDXC:Settings 2026-12-07 DECISION (#1353, in the settings catalog's general/sidebar.rs `sidebar_look`): the Sidebar page sits right before Sidebar & Sessions.
+        SettingsTabId::SidebarLook,
+        SettingsTabId::Sidebar,
         SettingsTabId::Chat,
         SettingsTabId::Boosts,
-        SettingsTabId::Sidebar,
         SettingsTabId::Terminal,
         SettingsTabId::FilesLinks,
         // CDXC:Settings 2026-11-26 DECISION:
@@ -222,6 +229,8 @@ impl SettingsTabId {
         SettingsTabId::Accounts,
         // CDXC:Coordinators 2026-12-04 DECISION: User (Q401): "A Coordinators page in Settings, under Agents and accounts", after Accounts.
         SettingsTabId::Coordinators,
+        // CDXC:Permissions 2026-12-06 DECISION: the design page puts Permissions under Agents & accounts, between Agents and Autopilot (Coordinators keeps its place after Accounts). User: "I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for".
+        SettingsTabId::Permissions,
         SettingsTabId::Autopilot,
         SettingsTabId::Secrets,
         SettingsTabId::Integrations,
@@ -279,9 +288,12 @@ impl SettingsTabId {
             SettingsTabId::Theme
             | SettingsTabId::TextFonts
             | SettingsTabId::SizeZoom
-            | SettingsTabId::WindowLayout => RailTier::Interface,
+            | SettingsTabId::WindowLayout
+            // CDXC:Settings 2026-12-07 DECISION:
+            // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are the Interface group's last two pages, after Window & Layout; Working keeps Chat, Boosts, Terminal, Files & Links, Browser, Browser Profiles and Projects.
+            | SettingsTabId::SidebarLook
+            | SettingsTabId::Sidebar => RailTier::Interface,
             SettingsTabId::Chat
-            | SettingsTabId::Sidebar
             | SettingsTabId::Terminal
             | SettingsTabId::FilesLinks
             | SettingsTabId::Browser
@@ -294,6 +306,7 @@ impl SettingsTabId {
             SettingsTabId::Agents
             | SettingsTabId::Accounts
             | SettingsTabId::Coordinators
+            | SettingsTabId::Permissions
             | SettingsTabId::Autopilot
             | SettingsTabId::Secrets
             | SettingsTabId::Integrations
@@ -322,6 +335,7 @@ impl SettingsTabId {
         match self {
             SettingsTabId::Experience => Some("experience"),
             SettingsTabId::Chat => Some("chat"),
+            SettingsTabId::SidebarLook => Some("sidebarLook"),
             SettingsTabId::Sidebar => Some("sidebar"),
             SettingsTabId::Terminal => Some("terminal"),
             SettingsTabId::Notifications => Some("notifications"),
@@ -350,6 +364,7 @@ impl SettingsTabId {
             SettingsTabId::Updates => "updates",
             SettingsTabId::Experience => "experience",
             SettingsTabId::Chat => "chat",
+            SettingsTabId::SidebarLook => "sidebarLook",
             SettingsTabId::Sidebar => "sidebar",
             SettingsTabId::Terminal => "terminal",
             SettingsTabId::Notifications => "notifications",
@@ -372,6 +387,7 @@ impl SettingsTabId {
             SettingsTabId::Agents => "agents",
             SettingsTabId::Accounts => "accounts",
             SettingsTabId::Coordinators => "coordinators",
+            SettingsTabId::Permissions => "permissions",
             SettingsTabId::Autopilot => "autopilot",
             SettingsTabId::Boosts => "boosts",
             SettingsTabId::Collab => "collab",
@@ -411,6 +427,7 @@ impl SettingsTabId {
             SettingsTabId::Updates => "Updates",
             SettingsTabId::Experience => "Experience",
             SettingsTabId::Chat => "Chat",
+            SettingsTabId::SidebarLook => "Sidebar",
             SettingsTabId::Sidebar => "Sidebar & Sessions",
             SettingsTabId::Terminal => "Terminal",
             SettingsTabId::Notifications => "Notifications",
@@ -434,6 +451,7 @@ impl SettingsTabId {
             SettingsTabId::Agents => "Agents",
             SettingsTabId::Accounts => "Accounts",
             SettingsTabId::Coordinators => "Coordinators",
+            SettingsTabId::Permissions => "Permissions",
             SettingsTabId::Autopilot => "Autopilot",
             SettingsTabId::Boosts => "Boosts",
             SettingsTabId::Collab => "Collab",
@@ -459,6 +477,7 @@ impl SettingsTabId {
             SettingsTabId::Updates => "modals/settings/circle-arrow-up.svg",
             SettingsTabId::Experience => "modals/settings/adjustments-horizontal.svg",
             SettingsTabId::Chat => "modals/settings/message-circle.svg",
+            SettingsTabId::SidebarLook => "titlebar/layout-sidebar-left-expand.svg",
             SettingsTabId::Sidebar => "modals/settings/layout-sidebar.svg",
             SettingsTabId::Terminal => "modals/settings/terminal-2.svg",
             SettingsTabId::Notifications => "modals/settings/bell.svg",
@@ -482,6 +501,7 @@ impl SettingsTabId {
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
             SettingsTabId::Accounts => "modals/settings/users.svg",
             SettingsTabId::Coordinators => "modals/settings/sitemap.svg",
+            SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
             SettingsTabId::Autopilot => "modals/settings/plane.svg",
             SettingsTabId::Boosts => "modals/settings/sparkles.svg",
             SettingsTabId::Collab => "modals/settings/users-group.svg",
@@ -785,7 +805,14 @@ mod tests {
                 (
                     "Interface",
                     "Interface",
-                    vec!["Themes", "Text & Fonts", "Size & Zoom", "Window & Layout"]
+                    vec![
+                        "Themes",
+                        "Text & Fonts",
+                        "Size & Zoom",
+                        "Window & Layout",
+                        "Sidebar",
+                        "Sidebar & Sessions"
+                    ]
                 ),
                 (
                     "Working",
@@ -793,7 +820,6 @@ mod tests {
                     vec![
                         "Chat",
                         "Boosts",
-                        "Sidebar & Sessions",
                         "Terminal",
                         "Files & Links",
                         "Browser",
@@ -813,6 +839,7 @@ mod tests {
                         "Agents",
                         "Accounts",
                         "Coordinators",
+                        "Permissions",
                         "Autopilot",
                         "Secrets",
                         "Integrations",

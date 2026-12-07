@@ -747,6 +747,14 @@ pub const AUTO_PARK_IDLE_OPTIONS: &[Opt] = &[
     opt("30 days", "30"),
 ];
 
+/// Confirm before closing a session (gx-core `CloseConfirmMode`). CDXC:Sessions 2026-12-07
+/// DECISION in packages/gx-core/src/sidebar_actions/close_confirm.rs.
+pub const CONFIRM_SESSION_CLOSE_OPTIONS: &[Opt] = &[
+    opt("Smart (only when busy)", "smart"),
+    opt("Always", "always"),
+    opt("Never", "never"),
+];
+
 pub const PINNED_SESSION_ORDER_OPTIONS: &[Opt] = &[
     opt("Manual (drag to rearrange)", "manual"),
     opt("Most recently updated", "recent"),
@@ -758,10 +766,6 @@ pub const SIDEBAR_VIEW_OPTIONS: &[Opt] = &[
     opt("Project sidebar", "project"),
     opt("Unified sidebar", "unified"),
 ];
-
-/// CDXC:Sidebar 2026-11-20 DECISION:
-/// User (rail page, Q4297 C, then for 11.12.0): the sidebar gets a narrow rail of pinnable icons at the window's left that stays when the sidebar hides. New installs start on Rail; anyone who already had a settings file is switched to Rail on the first start of 11.12.0 (`switch_existing_settings_to_rail`). Either can be picked here any time.
-pub const SIDEBAR_LAYOUT_OPTIONS: &[Opt] = &[opt("Rail", "rail"), opt("Classic", "classic")];
 
 pub const SIDEBAR_THEME_SETTING_OPTIONS: &[Opt] = &[
     opt("Dark", "dark-2"),

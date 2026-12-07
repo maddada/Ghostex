@@ -475,7 +475,7 @@ impl GpuiOnboardingWindow {
                 interact::Ring::new(8.0, 1.0),
                 interact::Keys::EnterSpace,
                 cx,
-                |this, _, cx| this.go(PREFERENCES_PANEL, cx),
+                |this, _, cx| this.go(PERMISSIONS_PANEL, cx),
             ));
         }
         let (label, disabled) = if finished {
@@ -502,7 +502,7 @@ impl GpuiOnboardingWindow {
             cx,
             move |this, _, cx| {
                 if finished {
-                    this.go(PREFERENCES_PANEL, cx);
+                    this.go(PERMISSIONS_PANEL, cx);
                 } else {
                     this.start_import_chats(cx);
                 }

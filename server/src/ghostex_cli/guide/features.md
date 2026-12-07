@@ -369,7 +369,10 @@ view from the strip.
   your answer to a question or approval, or still running background work) or
   a coordinator asks first, naming what closes; an idle session closes at once.
   The sidebar row's x, a tab's x, Cmd+W, the tab menu's Close Others, Left and
-  Right, and Running Sessions all ask that way. A closed session's conversation
+  Right, and Running Sessions all ask that way. Settings > Sidebar & Sessions >
+  Power User Flags > Confirm before closing a session changes that: Smart (the
+  default, as above), Always (every session asks, idle ones too) or Never (no
+  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). A closed session's conversation
   stays in Previous Sessions, where you can restore it. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
@@ -841,18 +844,18 @@ the rail's foot is the account usage switch (once
 an account is starred): one click pins or unpins the usage tiles at the bottom
 of the sidebar, and pointing at it shows them there while they are not pinned
 (they stay while you move onto them, and hide again when the pointer leaves).
-With the rail on, the pinned tiles have no hide chevron above them; use the
+The pinned tiles have no hide chevron above them; use the
 rail's switch or right-click them for Hide account usage. The very last button
 on the rail, under the usage switch, is the Settings gear, which opens Settings
 like the ☰ menu's Settings row. It is on by default and always stays at the
 bottom; right-click it for Unpin from rail, and pin it again from Settings in
-⋯, where it shows only while unpinned. With the rail on,
+⋯, where it shows only while unpinned.
 Toggle sidebar is the rail's top button, above Search, whether the sidebar is
 shown, hidden or sliding out (on macOS, Windows and Linux), and the sidebar's
 top bar and the work area header have none. On macOS the window buttons sit at
 the top left of the sidebar itself, not above the rail. The bell sits on the
-right of the sidebar's top bar, as in Classic, and in the work area header while
-the sidebar is hidden. The Spaces row sits a little lower than in Classic. A
+right of the sidebar's top bar, and in the work area header while
+the sidebar is hidden. A
 thin line parts the rail from the docked sidebar, from under the top row down;
 with the sidebar hidden the work area starts right at the rail's edge. While the sidebar is hidden, resting
 the pointer on the rail for a moment slides out what hovering the window's left
@@ -860,20 +863,18 @@ edge does: the sidebar from the rail's top half, and the Agents Panel (your
 chats) from its bottom half while an expanded view has folded it away; with the
 Agents Panel on screen the whole rail slides out the sidebar. Move onto it to
 use it, and it slides away when the pointer leaves both. A quick click on an icon opens only
-that icon. Search leaves the sidebar's top row, Hermes leaves the Spaces
-row and
-Claude and Grok Bot leave the work area header (the workspace tile stays at the
-start of the Spaces row). Pick Rail or Classic (the
-sidebar without the rail) in Settings > Sidebar > Sidebar layout
-(`sidebarLayout`: `rail` or `classic`). New installs start on Rail. If you had
-Ghostex before the rail, the first start of 11.12.0 switched you to it. The pinned icons are saved per computer
+that icon. Search, Hermes, Claude and Grok Bot are on the rail, not in the
+sidebar's top row, the Spaces row or the work area header (the workspace tile
+stays at the start of the Spaces row). The rail is the only sidebar layout:
+the Classic layout without it is gone, and a Sidebar layout saved by an older
+version is ignored. The pinned icons are saved per computer
 (`sidebarRailPins`). The web app shows the rail with the items a browser can
 open (no Settings gear and no Theme row, since a browser page has neither
 window); pinning, dragging and moving icons are on the computer only.
 
 ### Project and Unified sidebars
 
-There are two sidebars, picked in Settings > Sidebar & Sessions > Sidebar
+There are two sidebars, picked in Settings > Sidebar > Sidebar
 (`sidebarView`: `project`, the default, or `unified`) or with Switch to Unified
 View / Switch to Project View in the sidebar menu's Sort & Filter. The Project sidebar,
 described below, shows one Space at a time, project by project, with every
@@ -953,6 +954,28 @@ a message is sent the setup bar is gone and the chat stays in its project. To
 open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
 (☰) or a project header's chat menu.
 
+**Settings > Sidebar** is where you choose how the sidebar looks and is laid out.
+On the left a made-up sidebar (projects, a group and sessions) shows every setting
+on the page: turn one on and its part grows in with a short highlight, turn one
+off and it is outlined before it folds away, and the line under the preview names
+what just changed; switching Project and Unified, grouping or the session order
+rearranges its list. Point at a setting to outline the part it changes. The page
+holds the Preset, the Sidebar choice (Project or Unified), Computers, the Unified
+sidebar's Group sessions by tags, Group by project, Moving section and Session
+order, Group working sessions, Hide projects without sessions and the Project
+sidebar's Session order, Merge copies of the same repository, the Spaces switch
+with its Active projects star and Space tint, Card details, Session links, bold
+coordinator titles and, under Power User Flags, the unanswered question highlight
+and the computer icon rows (with Hide sessions and projects from computers that
+aren't connected). **New session button** (on by default) shows the wide
+New session button; turn it off to start sessions from each project's header
+instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
+new session on headers** (off by default) keeps the new-session button on every
+project and group header instead of only while you point at it. Settings:
+`sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
+`sidebarSettingsPreset`, `sidebarSessionLinks`,
+`sessionsBoldCoordinatorTitle`.
+
 The Unified sidebar has its own hover strip (`unifiedSessionCardHoverButtons`):
 by default Snooze, Park and Close always show on a hovered card and the chevron
 brings out Tag and Sleep, and opening the chevron opens it on every card. Settings
@@ -976,7 +999,7 @@ Section here (Moving Section only while grouping is off), and Collapse All folds
 the project groups while Group by Project is on and Group sessions by tags is off.
 
 Group sessions by tags (`groupSessionsByTags`, off by default, in Settings >
-Sidebar & Sessions and in Sort & Filter while the Unified sidebar is selected)
+Sidebar and in Sort & Filter while the Unified sidebar is selected)
 puts the Unified sidebar's sessions into groups across all your projects, in the
 order of the Session Tags list: by default Needs you (an approval, a wait for
 your input, or a finished turn whose handover ends with a Blocked or Needs you
@@ -1031,8 +1054,8 @@ included, and a Space with no sessions says so. Spaces are shared by all your
 connected computers, so every computer's sessions follow the active Space; with
 Computers set to A tab each, sessions on your other computers stay in the list in
 every Space under their computer's name. Switch Space by clicking it, swiping sideways over
-the list, dragging sideways on an empty part of the list, or with
-Cmd+Option+Shift+1 to 9, with the same slide as the Project sidebar. The filter
+the list, dragging sideways on an empty part of the list, or with the Go to
+Space hotkeys (Ctrl+1 to 9 on a Mac), with the same slide as the Project sidebar. The filter
 narrows inside the active Space: its Projects list holds that Space's projects,
 and, with Separate by machine on, its Spaces list offers only other computers'
 Spaces. A session you start, or a draft you move, in a project of another Space
@@ -1040,14 +1063,14 @@ switches to that Space so you see it. Turn Spaces off and the Unified list shows
 every Space again.
 
 **One list for every computer.** Unless Computers is set to A tab each (Settings >
-Sidebar & Sessions > Computers: One list / A tab each, `sidebarSeparateByMachine`,
+Sidebar > Computers: One list / A tab each, `sidebarSeparateByMachine`,
 One list by default), the Project sidebar has no machine tabs: every connected computer's
 projects are in one list. A project on several computers (the same git remote,
 else the same folder name), or cloned twice on one computer, is one entry with
 the sessions of every copy mixed under it; a session on another computer shows
 that computer's name, and the project's header names the computers it is on.
 To keep two copies on one computer apart (say a folder copied to a new name),
-turn off Merge copies of the same repository (Settings > Sidebar & Sessions >
+turn off Merge copies of the same repository (Settings > Sidebar >
 Power User Flags, `sidebarMergeRepositoryCopies`, on by default): each folder is then its own
 project with only its own sessions, and a copy on another computer still joins
 the one with its folder's name. The phone's project list follows the same
@@ -1062,7 +1085,7 @@ No project is one group for every computer too, with no computer icons on its
 header: its chats from every computer are listed together (one Pinned section),
 each showing its computer's icon, and its New Chat starts on this computer.
 To leave out computers that aren't connected, turn on Hide sessions and
-projects from computers that aren't connected (Settings > Sidebar & Sessions >
+projects from computers that aren't connected (Settings > Sidebar >
 Power User Flags, `sidebarHideDisconnectedMachines`, off by default): such a computer's
 sessions leave every project, and a project only it has is hidden, until it
 reconnects. Off, its last sessions stay, faded. The Unified sidebar always
@@ -1135,7 +1158,11 @@ also skips unanswered question cards, approvals and background shells.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
-own, with a folder icon. To make one, right-click a session and choose
+own, with a folder icon. They are off by default: turn on Allow subproject
+session groups (Settings > Sidebar > Power User Flags) to get the menu rows below
+(`allowSubprojectSessionGroups`). While it is off, a session already in a group
+stays there, can still be dragged out, and its menu offers Remove from Group.
+To make one, right-click a session and choose
 More > Move to New Group (or New Sessions Group on the Move to Group
 page): the new group's name opens for renaming with the default name
 selected, so type a name and press Enter, or press Escape to keep it. Once
@@ -1201,7 +1228,7 @@ Settings > Projects or, from the command line, `ghostex remove-project` with
 them. Removing a project deletes its session records, so close its sessions first
 (`ghostex close-session`) if they are still running.
 Session rows show the agent icon, title, status, tags, and last-active time.
-In Settings > Sidebar & Sessions, open Power User Flags at the bottom of the page to find **Highlight unanswered
+In Settings > Sidebar, open Power User Flags at the bottom of the page to find **Highlight unanswered
 questions**. It adds a soft pink background to sessions with a detected unanswered
 question, even while the agent keeps working. It is off by default and currently
 supports Codex asynchronous questions (`highlightPendingQuestions`).
@@ -1221,13 +1248,11 @@ switched on); then, between lines, Join Discord and Send Bug / Feedback; then tw
 submenus: Tools (Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
 for Updates, Restart Ghostex and the Quit rows); and Settings as the last row
 (there is no Settings gear at the bottom of the sidebar). Add Project is
-the folder button right of Search; it is the menu's first row only while the
+the folder button in the sidebar's top row; it is the menu's first row only while the
 sidebar is too narrow for that button. On another computer's tab the menu also
-has Edit Machine. With the rail on, the menu leaves out what the rail already
+has Edit Machine. The menu leaves out what the rail already
 opens, pinned or under its ⋯: Commands, Agents Hub, All Automations and Ask Ghostex
-AI (use their rail icons, or the rail's ⋯). With the Classic
-sidebar there is no rail, so the menu lists them too: Commands, Agents Hub and
-All Automations above Connect a Phone, and Ask Ghostex AI above Join Discord.
+AI (use their rail icons, or the rail's ⋯).
 **Links in the rail menu** (desktop app). Add link… under the Links heading in
 the rail's ⋯ menu (not in the sidebar's ☰ menu) saves any web page there, such
 as a local dashboard. The address can be a full address or just a host and port:
@@ -1381,8 +1406,8 @@ Delete moves its projects and Spaces to Personal. From the command line:
 its name or id; a project also by its folder).
 Spaces group projects or groups together; they are not saved filters, and a
 filter cannot be saved as a Space. Spaces is off by default: turn it on with
-its switch in Settings > Sidebar & Sessions > Spaces, where its other settings
-sit too. While it is off the sidebar has no Space row or Space menus, the Space settings are
+its switch in Settings > Sidebar, with the Active projects star and the Space
+tint under it; what switching Spaces does is in Settings > Sidebar & Sessions > Spaces. While it is off the sidebar has no Space row or Space menus, the Space settings are
 hidden, and a view limited to some Spaces shows everywhere; your Spaces are
 kept and come back when you turn it on (`sidebarSpacesEnabled`). Spaces follow the
 machine: a remote machine shows its own Spaces when Spaces is turned on on that
@@ -1394,9 +1419,10 @@ button or a Space icon and choosing New Space, or from the More menu when
 Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
-To jump straight to a Space, press Cmd+Option+Shift+1 to 9 (Ctrl+Alt+Shift+1 to 9
-on Windows and Linux) for the first to ninth Space in the order the Space row
-shows them; rebind them under Go to Space 1-9 in Settings > Hotkeys.
+To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
+still works there too) or Ctrl+Alt+1 to 9 on Windows and Linux, for the
+first to ninth Space in the order the Space row shows them; rebind them under
+Go to Space 1-9 in Settings > Hotkeys.
 **Active projects** is the star at the start of the Space row, before your
 Spaces. Click it to see, in one list, the projects you are working on from
 every Space and every connected computer: any project with a session working,
@@ -1408,7 +1434,7 @@ stays. Click a session to open it without switching Spaces. In the Unified
 sidebar the star shows only those projects' sessions. Its status dots count
 what works and waits there. It is on by default: right-click the star and
 choose Remove Active projects to hide it, and turn it back on with Active
-projects in Settings > Sidebar & Sessions > Spaces (`sidebarActiveProjects`).
+projects in Settings > Sidebar (`sidebarActiveProjects`).
 The Go to Space hotkeys count your Spaces, not the star.
 On the phone, a star chip leads the Space row above the Sessions list and lists
 the active projects of every connected computer; long-press it to remove it.
@@ -1569,7 +1595,7 @@ where they are while you open, change and close views.
 - Pane width: agent panes have a minimum resize width of 388px, and so does the
   Agents Panel when a view is open beside it. In the desktop app, an open Code,
   Browser, Beads, Automate, or Files view has a minimum width of 455px.
-- Presets: Settings > Sidebar & Sessions > Sidebar > Preset switches groups of card
+- Presets: Settings > Sidebar > Preset switches groups of card
   details at once; the Card details row below it shows the individual parts.
 - Delayed Send and Close After Done are Staff pick extensions, both off by
   default for everyone (Settings > Extensions > Staff picks,
@@ -1597,8 +1623,8 @@ where they are while you open, change and close views.
   Projects without artwork show a square with the first letter of their name.
   Your home folder always shows a house and a drive (C:\, /, a mounted disk)
   always shows a drive, never an icon from an app inside it; an icon you set
-  yourself still wins. Toggle them in Settings > Sidebar & Sessions > Sidebar (`showProjectIcons`).
-- Session cards: agent icon, favicon, last-active time, git stats, colored
+  yourself still wins. Toggle them in Settings > Sidebar (`showProjectIcons`).
+- Session cards: agent icon, last-active time, git stats, colored
   icons, and rename-on-double-click are all toggles.
 - Session hover buttons (click to toggle, drag to reorder), under Sidebar & Sessions >
   Power User Flags (at the bottom of the page), is a strip
@@ -1795,15 +1821,14 @@ where they are while you open, change and close views.
 - Every computer goes by its icon and its own name, the one you're on too:
   Ghostex never calls it "This computer" (the where pill's card, Session
   details, Run on, menus, usage cards and Settings all name it).
-- While another computer in the sidebar is connected, the computer you're on
-  has a small faint dot under its icon, like the macOS Dock's, wherever that
-  icon shows: its computer tile (and the folded computers button), its session
-  rows and Unified cards, a project's header, the chat's where pill and its
+- Turn on Mark the computer you're on (Settings > Sidebar > Power User Flags,
+  `markComputerYouAreOn`, off by default) to give the computer you're on a small
+  faint dot under its icon, like the macOS Dock's, while another computer in the
+  sidebar is connected. The dot shows wherever that icon shows: its computer
+  tile (and the folded computers button), its session rows and Unified cards, a project's header, the chat's where pill and its
   card, Session details and its row in Settings > Remote. A computer that is
   offline or can't be reached doesn't count, and with one computer nothing is
-  marked; the phone marks nothing. Turn the dot off with Mark the computer
-  you're on in Settings > Sidebar & Sessions > Power User Flags (`markComputerYouAreOn`, on by
-  default).
+  marked; the phone marks nothing.
 - Every computer has an icon. While more than one computer is in the
   sidebar, every session row ends with its computer's icon, this computer's
   sessions included (a Unified card shows it after the branch), and a
@@ -1818,7 +1843,7 @@ where they are while you open, change and close views.
   computers a desktop (a computer whose kind Ghostex can't tell shows its
   Windows, Apple or Ubuntu mark).
 
-Related settings: everything under Sidebar & Sessions > Sidebar, `interfaceScalePercent`
+Related settings: everything under Settings > Sidebar and Sidebar & Sessions > Sidebar, `interfaceScalePercent`
 and `agentManagerZoomPercent` (the sidebar's size, Settings > Size & Zoom), `sidebarSpacesEnabled`,
 `sidebarSpaceSwitchBehavior`, `sidebarSpaceFollowActiveSession`.
 
@@ -2047,10 +2072,10 @@ first, and repeats send only turns added since the last Bring back:
   everything else the row can do (star, tag, copy, edit, delete, remove, New
   Prompt) with each action's hotkey. Cmd+Shift+P opens Commands directly to
   search app commands, pane actions, and project actions. Commands on the
-  rail (its ⋯ menu, or the sidebar's menu with the Classic sidebar) opens the
+  rail (its ⋯ menu) opens the
   same thing, and Settings is the sidebar menu's last row
   (Cmd+, opens it too).
-  The Search button at the top of the sidebar opens Quick Access > Sessions,
+  The Search button on the rail opens Quick Access > Sessions,
   which lists past conversations from every agent CLI with resume and fork,
   with the ones from outside Ghostex on its External tab. History in a project's menu (its ⋯ button or a
   right-click on the project) opens Quick Access > Sessions with that project
@@ -2297,7 +2322,9 @@ your own message, tool output or code) and a small bar of buttons shows by
 where you let go: Copy, Add to Chat (puts the text in the chat box as a quote
 pill) and Reply (opens a small box for your answer, which goes in after the
 pill). The bar goes away when you click elsewhere, scroll or press Escape. The
-same three are in the right-click menu.
+same three are in the right-click menu. With Type to reply on (`chatTypeToReply`,
+on by default, Settings > Chat), you can skip the Reply button: select the text
+and start typing, and the Reply box opens with what you type in it.
 **Quote pills**: a quote sits in the chat box as one small pill showing its
 first words; point at it to read the whole quote. Drag a pill to move it
 anywhere in the chat box. Double-click it (or right-click it and pick Expand
@@ -2786,8 +2813,8 @@ or Shift+Tab in the terminal) stays on. When Claude proposes a plan, the plan st
 chat as a one-line Plan card: click it to read the whole plan, or use its Copy
 and Save to Markdown buttons to keep it. While Claude waits for your answer, the
 Ready to code? card below it shows only the choices. In Terminal-based sessions, Claude can
-only use Full permissions when it was started with it allowed (Settings > Agents >
-Agent approvals > Full permissions does that for new chats). For a chat started
+only use Full permissions when it was started with it allowed (Skip permissions in
+Settings > Permissions does that for new chats). For a chat started
 without it, the Mode menu greys Full permissions out and shows a Restart in Full
 permissions when idle switch under it: turn it on and Ghostex restarts Claude in
 Full permissions as soon as it has finished what it is doing (at once if it is
@@ -2814,8 +2841,9 @@ unsafe ones come to you), Full permissions (the agent won't ask for permission
 before edits or commands, at your own risk) or Read Only. The check follows the
 mode Codex is in, also when you change it with `/permissions` in the terminal,
 and a pick applies to the running session as soon as Codex finishes what it is
-doing (at once if it is idle). A session started with Agent approvals set to
-Full permissions starts in Full permissions. Plan mode stays in the options menu.
+doing (at once if it is idle). A session started while the permission level is
+Skip permissions starts in Full permissions, and one at Ask for risky things in
+Approve for me. Plan mode stays in the options menu.
 From the CLI:
 `ghostex select-session-chat-model <session> --permissions ask-for-approval|approve-for-me|full-access|read-only --defer`.
 `/resume` works from the chat. In Claude Code and Codex chats it opens a Resume a
@@ -2991,7 +3019,7 @@ menu lists your Copilot skills and Copilot's own commands; skills run as
 `/skill-name`. Sleeping and waking a Copilot session, Full Reload and Fork
 keep the same conversation.
 Grok Build chats show the same cards. When Grok asks for permission (any mode
-but Full permissions, which Grok starts in while Agent approvals is set to Full
+but Full permissions, which Grok starts in while the permission level is Skip
 permissions), the request appears as a card naming the
 command, with Grok's own choices: Yes, proceed (Cmd+Enter), always approve, No
 (Esc) and never allow. Its questions appear as a question card: pick one or more
@@ -3140,6 +3168,10 @@ buttons: clicks in Ghostex then leave it where it is, and Hide, the x and Escape
 still put it away. Ghostex remembers the pin for every page you open after, in
 any project and on your other computers. Your answers reach the agent the same way
 from all three, and the picture viewer and the remembered scroll position below work in all three.
+In the popup, Send and Archive close the page at once: Ghostex sends your answers in the
+background and shows a small row at the bottom of the sidebar until they arrive, even after a
+restart. If they can't be sent, the row says so (point at it for the reason) with Retry and
+Dismiss. On the phone the page closes at once too and sends in the background.
 A page that links to other pages the agent wrote beside it (a cover page and its decks) opens
 each one in place when you click it, also for an agent on another computer. A page opened
 that way answers to the agent that sent the cover: your answers and replies reach it,
@@ -3289,9 +3321,12 @@ numbers and which one is recommended), with the Pick buttons, the Recommended
 mark and each question under its options already right; `ghostex visual build
 --example` prints a spec to start from. A status spec (`--example status`)
 writes a status page: a title that says the outcome, a one-line summary, a row
-of chips, a few short points, what is left, and the full report folded under
-Details. When a coordinator or its thread ends a long reply with no page,
-Ghostex builds the same kind of page from the reply itself. The reader switches a page between Dark
+of chips, a few short points and what is left, without the full report (it
+stays in the chat, for when you ask). When a coordinator or its thread ends a long reply with no page,
+Ghostex builds the same kind of page from the reply itself, and shows it only
+when it passes the same checks as `ghostex show` (its text shows, nothing
+overflows, and its title says what happened rather than the session's name).
+The reader switches a page between Dark
 and Light in the ⋯ menu of the floating page window, of the Files view's page
 header, and of the phone's page sheet (in a browser, the switch stays beside
 the page's title).
@@ -3563,17 +3598,17 @@ folder the way it does when you answer in its own prompt, which Terminal view
 still shows as it is. Older Claude Code builds' "Do you trust the files in this
 folder?" screen has no safe automatic answer, so that card asks you to answer in
 the terminal.
-**Trust project folders automatically** in Settings > Agents > Defaults
-(`trustProjectFoldersAutomatically`) is off by default. Turned on, Ghostex marks
+**Trust project and worktree folders** in Settings > Permissions > Everyday
+auto-approvals (`trustProjectFoldersAutomatically`) is on with the Ask for risky
+things and Skip permissions levels and off with Ask for everything. Turned on, Ghostex marks
 each project and worktree folder trusted the way the agent would if you answered
 yes before it starts an agent there, and answers the question for you when a
 session runs in a project you added, a folder inside it or a worktree Ghostex
 made for it, so sessions never stop at it. Only the folder the session runs in
 is trusted, never your home folder or a folder above it, and the agent's own
-approvals of commands and edits still ask you. Turning it on asks for Touch ID
-or your Mac password (Windows Hello or your Windows password, or your system
-password on Linux) on that computer, in its own Settings window; the phone,
-another computer, the `ghostex` CLI and agents can turn it off but not on.
+approvals of commands and edits still ask you. Only the setup flow or Settings
+on that computer turn it on; the phone, another computer, the `ghostex` CLI and
+agents can turn it off but not on.
 Folders remembered earlier with Trust and Remember are still answered for you,
 whichever agent asks; they are kept per computer in `workspace-trust.json`
 inside Ghostex's gxserver state folder, and deleting a folder's entry there
@@ -3893,7 +3928,10 @@ prompt cache (off by default). When Offer to compact long chats before sending i
 Enter on a chat at or above Compact chats above whose prompt cache has expired (for any agent with a
 compact command), Ghostex shows a card above the chat box explaining that compacting first saves
 usage, with Compact, then send (Option + Enter), Send now (Enter again) and Don't ask again for This
-chat or Always. Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
+chat or Always. If you pick nothing for 10 seconds, the card does what you picked on it last time
+(Compact, then send until you have picked once), counting down on that button ("Compacting in 7s");
+typing, pressing anywhere on the card or switching chats stops the countdown. Your last pick is
+kept for every project and chat on that computer (`compactBeforeSendingChoice`). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
 API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
@@ -4939,11 +4977,13 @@ A running Terminal-based chat that switches to Native keeps the mode it was in: 
 Code's Auto, Accept edits or Bypass permissions, or Codex's Approve for me or Full
 permissions, become the Native chat's Auto, Auto-edits or Full permissions. A chat in
 Manual or Plan starts in its usual Native mode.
-A Native chat with no mode picked in its Mode menu follows Settings > Agents: Agent
-approvals, the agent's Permission mode, and a bypass flag in the agent's command
+A Native chat with no mode picked in its Mode menu follows the permission level
+(Settings > Permissions, or its project's own level): Ask for everything is Ask, Ask
+for risky things is Auto, Skip permissions is Full permissions. The agent's
+Permission mode in Settings > Agents and a bypass flag in the agent's command
 (Claude's `--dangerously-skip-permissions`, Codex's
-`--dangerously-bypass-approvals-and-sandbox`) count as Full permissions, as in
-Terminal-based mode. 12.0 saved Ask on every Native chat by itself; the first start of
+`--dangerously-bypass-approvals-and-sandbox`, which count as Full permissions) win
+over it, as in Terminal-based mode. 12.0 saved Ask on every Native chat by itself; the first start of
 12.1.1 drops that saved Ask so those chats follow settings again (an Ask picked in the
 Mode menu from 12.1.1 on is kept).
 A Native Claude Code chat shows a card for what Claude Code itself flags and sends to
@@ -4964,21 +5004,20 @@ command that one of your Claude ask rules matches is asked, also when the rule m
 only one part of a longer command (such as `cd app && git push`), and the card names the
 rule and the part. A part Ghostex can't read (a program taken from a variable, `eval`, a
 script fed to a shell) is asked too, with the reason on the card; other longer commands
-run without a card. Autopilot answers these cards like any other, except one: a card
+run without a card. On Skip permissions with **Check delete commands with the
+supervisor** on, a removal Claude flags goes to the supervisor instead of being
+refused (a whole home, system or project folder stays refused). Autopilot answers these cards like any other, except one: a card
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
 with "This removal was flagged as dangerous.") is never approved by its rules; it waits
-for you, or goes to Autopilot's supervisor first (Settings > Autopilot, **Removals
-Claude flags as dangerous**).
-To have Native chats in Full permissions never stop for a card, turn on **Never stop for
-approvals** in Settings > Agents > Defaults (below Agent approvals), or on your phone's
-page for that computer. Every command and edit then runs right away, as in Terminal-based
-chats: your Claude ask rules, Claude's own safety checks and Codex's network asks no
-longer show a card. Removing a whole home, system or project folder is still refused,
-and the chat goes on without it. Questions, a plan's "Ready to code?", sign-in and
-folder trust still show. Use it at your own risk. Turning it on asks you to confirm, then
-for Touch ID, Windows Hello or your password on that computer (Face ID or your
-fingerprint on the phone); an agent or the CLI can only turn it off. Setting:
-`nativeNeverStopApprovals`.
+for you, or goes to Autopilot's supervisor first.
+Skip permissions (Settings > Permissions) also makes Native chats in Full permissions
+never stop for a card (**Never stop for approvals** on your phone's page for that
+computer is the same switch). Every command and edit then runs right away, as in
+Terminal-based chats: your Claude ask rules, Claude's own safety checks and Codex's
+network asks no longer show a card, and a plan's "Ready to code?" is approved. Delete
+commands go to the supervisor first (above), and removing a whole home, system or
+project folder is still refused, and the chat goes on without it. Questions and sign-in
+still show. Use it at your own risk. Setting: `nativeNeverStopApprovals`.
 Kiro CLI runs Native too (`kiro-cli acp`): the model picker shows Kiro's own models and
 efforts, its Agent button picks the Kiro agent the chat runs (Default, Spec, Plan and the
 ones in `~/.kiro/agents`), Full permissions turns on Kiro's autopilot, and a
@@ -5096,9 +5135,9 @@ Agents with that computer picked. From a terminal, `ghostex agent-hooks status`,
 `ghostex agent-hooks install <agent>` (or `--all`) and `ghostex agent-hooks
 uninstall <agent>` (or `--all`) do what the Session resume hooks card does; add
 `--computer <name>` to run them on a connected computer.
-Agent approvals (Keep default or Full permissions) is a
-per-machine default with per-agent (including Auto for Claude Code, Codex and
-Antigravity) and per-project overrides. Actions (Settings > Actions)
+The permission level (Settings > Permissions) is a
+per-machine default with per-agent (an agent's Permission mode, including Auto for
+Claude Code, Codex and Antigravity) and per-project overrides. Actions (Settings > Actions)
 are saved terminal commands or browser URLs shown on project headers and in
 the header’s Quick Actions button, which shows the name and icon of the Action
 you used last and runs it again on click (its caret opens the full list; it
@@ -5174,12 +5213,14 @@ session with `--chrome` so its Claude in Chrome browser tools are connected; `--
 short standing role line, up to 600 characters, handed back after `/clear` or
 compaction). `agents role set "<line>" [--session <ref>]`, `agents role show
 [--session <ref>]`, and `agents role clear [--session <ref>]` (also `--role` on
-`agents link`) manage a session's standing role line directly: Claude Code and
-Codex receive it via their `SessionStart` hook on `clear`, `compact`, and
-`startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder receive it on
-`SessionStart` (`agentSpawn` on Kiro, skipped on resume and fork), and agents
-emitting `Context compacted` in their transcripts (OpenCode, Copilot, Hermes)
-receive it once with the next delivered message after compaction. An agent turned off in
+`agents link`) manage a session's standing role line directly: Claude Code
+(both Terminal and Native mode, where Ghostex wires its `SessionStart` hook
+automatically) and Codex receive it via their `SessionStart` hook on `clear`,
+`compact`, and `startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder
+receive it on `SessionStart` (`agentSpawn` on Kiro, skipped on resume and
+fork), and agents emitting `Context compacted` in their transcripts (OpenCode,
+Copilot, Hermes) receive it once with the next delivered message after
+compaction. An agent turned off in
 Settings > Agents is not listed, and `agents create`, `create-agent`,
 `run-agent`, `coordinator create`/`start-thread --agent` and `board start-work
 --agent` refuse it, naming the agents to use instead, unless `--allow-hidden` is
@@ -5380,7 +5421,10 @@ version of the Projects features in Cursor and Claude Code.
   threads are working. When neither, the crew icon is hidden. Point at the
   crown or the crew icon for a tooltip that says what they mean. The crown shows
   even with **Card details: agent icon** (`hideSessionAgentIconUntilHover`) on. Its
-  threads sit indented right under it, without status dots of their own: the ones
+  threads sit indented right under it, each showing only the yellow working dot
+  while it works (no other status dots of their own) and, while the sidebar has
+  more than one computer, always the icon of the computer it runs on, even with
+  computer icons set to show only on hover: the ones
   working, waiting, or active in the last 2 hours. Older threads wait behind an
   "N older threads" row at the end, which lists them all (and "Hide older
   threads" tucks them away again; both remembered across restarts). A thread
@@ -5579,9 +5623,11 @@ version of the Projects features in Cursor and Claude Code.
   **Being built** with its count lists the Live pages you asked for that are not
   ready yet: click it (tap it on the phone) for each page's title, what you asked
   in your own words, which thread (or the coordinator itself) is making it, when
-  you asked and how far along it is (Being built, Almost ready once its thread
-  handed it in, or Stopped when its thread ended first, with **Restart**, which
-  asks the coordinator to start it again on the same brief, and **Drop**). A page
+  you asked and how far along it is (Almost ready once its thread handed it in,
+  or Stopped when its thread ended first, with **Restart**, which asks the
+  coordinator to start it again on the same brief, and **Drop**). On the computer
+  and the web, **Read message** shows the whole message you asked for the page in,
+  with the pictures you sent, as the chat shows it. A page
   leaves the list when it is shown and then waits in the Inbox like any Live page
   (under Statuses when it asks nothing).
   A coordinator adds a thread's page with `ghostex coordinator start-thread
@@ -5633,7 +5679,8 @@ version of the Projects features in Cursor and Claude Code.
   dismissed, clears them. On the computer the list
   has a header: the counts as marks and numbers (need you, blocked, in
   progress; point at one to see what it counts), a button that opens the Work
-  panel, and a chevron. While the agent works, its status ("Running 1 shell
+  panel, and a chevron. Clicking the blocked count opens the list itself and,
+  when one thing is blocked, that item; the other counts open the Work panel. While the agent works, its status ("Running 1 shell
   command…", then "Worked for 28s" and what changed, for a minute after the turn)
   sits at the header's left, on the same bar whether the list is open or not; the
   counts drop their names first when the bar is short. Click anywhere on the header to collapse the list to
@@ -5907,7 +5954,8 @@ version of the Projects features in Cursor and Claude Code.
   --use-ghostex` moves off an old copy.
 - **Settings > Coordinators**: one setup every coordinator shares. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
-  for large and complex, hard and focused, and simple work. **When usage runs
+  for large and complex, hard and focused, and simple work; each effort list
+  holds every level that model has (Max included). **When usage runs
   low** picks what new threads do once every account of their agent has little
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or
@@ -6127,6 +6175,54 @@ start-thread --no-project` an agent or a coordinator's thread there, and
 `ghostex move-session-to-project <session> --to <project id, name or folder>`
 moves a chat out of No project.
 
+## Permissions (how agents ask before acting)
+
+Every agent on a computer asks before acting at one **permission level**, picked
+in the setup flow's Permissions step and changed anytime in **Settings >
+Permissions** (under Agents & accounts):
+
+- **Ask for everything**: agents ask before edits, commands and leaving plan mode.
+- **Ask for risky things** (the default for new users): agents edit, build and
+  test in the project and its project and worktree folders are trusted; risky
+  commands still ask. Claude starts in its auto mode, Codex in Approve for me,
+  Antigravity in its auto mode, and Native chats in Auto.
+- **Skip permissions**: agents do everything without asking (Claude with
+  `--dangerously-skip-permissions`, Codex with `--yolo`, Native chats in Full
+  permissions with no approval cards, a plan's "Ready to code?" approved).
+  Picking it shows a notice (back up your data, run agents in a sandbox or Cloud
+  Box for untrusted code) and asks for Touch ID, Windows Hello or your password
+  once. **Check delete commands with the supervisor** (on with it) hands every
+  delete command a Native chat runs (`rm`, `git clean`, `find -delete`, dropping
+  a database, a removal Claude flags) to Autopilot's supervisor model first, even
+  while Autopilot is off: it runs if the supervisor approves, otherwise it is
+  blocked and the agent is told to try another way; if the supervisor doesn't
+  answer in 10 minutes, the card waits for you. Removing your home, system or
+  project folder is always blocked. Terminal-based chats started with an
+  agent's own skip flag have no delete check.
+
+Pairing a phone or computer, Easy Connect, Collab shares and private secret
+cards always ask, whatever the level (Settings > Security). Under the level
+cards are **Delete commands** (the switch and the supervisor model, changed in
+Settings > Autopilot > Advanced), **Everyday auto-approvals** (Trust project and
+worktree folders, Switch from plan mode to edit mode, Open preview pages in the
+Browser, Let read-only helper threads leave plan mode) and two folds:
+**Overrides** gives a project its own level (its worktrees follow it; an agent's
+own Permission mode in Settings > Agents wins for that agent) and **Protected
+folders and extra guardrails** links to the folders agents can't read in your
+home folder and to Connectors, and holds Autopilot's hard-limit switches and
+GitHub commands. Changing one of these switches so it no longer matches the level
+shows **Custom** beside the heading. A computer updated from before levels gets
+the level its Agent approvals switch meant (Full permissions is Skip
+permissions, Keep default is Ask for everything) and keeps every other switch as
+it was. On the phone, **Settings › Permissions** shows the same three levels for
+the computer picked at the top: lowering takes one tap, and Skip permissions
+shows the same notice and then asks for Face ID or your fingerprint. Pairing a
+computer that has no level yet asks for one once. An agent, the CLI or another
+computer can lower the level but never raise it. Settings:
+`agentPermissionLevel`, `agentPermissionLevelProjects`,
+`agentCheckDeletesWithSupervisor`, `agentApprovePlanExit`,
+`trustProjectFoldersAutomatically`.
+
 ## Autopilot (keep sessions going while you are away)
 
 Autopilot keeps your agent sessions moving while you are away, until you turn it
@@ -6134,11 +6230,10 @@ off. Turn it on in **Settings > Autopilot** (on the phone too: Settings ›
 Autopilot, per computer), from the **Autopilot** pill in any coordinator's chat
 (above its chat box, beside Board), or with `ghostex autopilot on` in your own
 terminal outside Ghostex. Only you turn it on or put a project or a session in
-it; an agent that tries is refused, and can only turn it off or take one out. The top of
-the page picks how much it does: **Off**, **Careful** (answers questions after
-15 minutes and approves safe steps), **Full** (answers questions after 10
-minutes and approves anything that is not a hard limit), or **Custom** (your own
-mix of the rows below; changing a row makes it Custom). While it is on, Ghostex
+it; an agent that tries is refused, and can only turn it off or take one out. The
+page is an On/Off switch for when you go to sleep or step away, Which sessions,
+When it asks a question, the limit resets, the supervisor and What it did; what
+agents may do without asking is on Settings > Permissions. While it is on, Ghostex
 looks at every session it covers as soon as an agent finishes a turn, and sweeps
 all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 
@@ -6163,8 +6258,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   unanswered for 5, 10 or 15 minutes it picks each question's recommended
   choice, for an agent's own question and for a question form in its chat
   alike.
-- **Answers approval cards** (permission prompts, Connectors cards and folder
-  trust), as **When it asks permission** says: **Wait for me** (only your click
+- **Answers approval cards** only where it was set to on an older Ghostex or
+  on the phone's Autopilot page (the computer's Settings > Permissions now sets
+  what agents may do without asking), as **When it asks permission** says: **Wait for me** (only your click
   answers them), **Safe steps** (approves reads, builds, tests, edits and local
   commits inside the project, and a chained or piped command only when every
   part of it is one; anything else waits for you and every hard limit is
@@ -6185,8 +6281,9 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   the plan with **Yes, manually approve edits** (or auto-accept edits on **All
   but limits** when Claude offers it, never auto mode) and judges the thread's
   edits and commands like any other session's.
-- **Removals Claude flags as dangerous** (shown on All but limits; on Safe
-  steps these always wait for you): a command like `rm -rf .` that Claude's own safety check
+- **Removals Claude flags as dangerous** (on the phone's Autopilot page, on
+  All but limits; the computer's Skip permissions has its own delete check,
+  above): a command like `rm -rf .` that Claude's own safety check
   stops is never approved by Autopilot's rules. **Leave for me** (the default)
   leaves the card for you. **Approve dangerous commands after checking with
   supervisor model** hands it to the supervisor with
@@ -6224,10 +6321,19 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   in the security log and the bell. Only you turn it on (here, on the phone or in
   your own terminal outside Ghostex); an agent that tries is refused.
 
-**Hard limits it may cross** show with **All but limits** only, each a switch
+**Hard limits it may cross** (on the computer in Settings > Permissions >
+Protected folders and extra guardrails; on the phone with **All but limits**), each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
 main, merge pull requests, delete outside the project, change files outside the
-project, post publicly. A prompt that would cross one you
+project, post publicly. While delete outside the project or change files outside
+the project is off, **Allowed folders** (Edit folders opens the list; add with the
+folder picker, remove with Remove) names folders outside the project where
+Autopilot may still change and delete files, such as the temporary folders a
+build tool leaves behind; changes there count as inside the project. Keys,
+logins and settings files stay protected inside them, `/` and your home folder
+can't be added, and only you add a folder (also `ghostex autopilot
+allowed-folders list|add <folder>|remove <folder>`; an agent that tries is
+refused). A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,
@@ -7348,7 +7454,7 @@ agents, a connection from either side is enough.
   with the reason on hover; click it to open Resources. It goes by itself once
   there is room again.
 - **One sidebar, shared projects (yes, the default)**: with Separate by
-  machine off (Settings > Sidebar & Sessions, `sidebarSeparateByMachine`, off
+  machine off (Settings > Sidebar, `sidebarSeparateByMachine`, off
   by default) every connected computer's projects and sessions are in one
   Project sidebar, with no tab per computer. A project on several computers
   (the same git remote, else the same folder name) is one entry with the
@@ -8437,7 +8543,7 @@ The link's traffic goes through Ghostex's share relay, locked end to end with th
 
 Ghostex lets you share a Live page or a local development port through a public HTTPS link straight from your computer, using a built-in OpenTunnel tunnel (blind end-to-end TLS: the relay only routes by TLS hostname and never sees HTTP plaintext or cookies). Open **Settings > Sharing** (under Connections, beside Remote, Sync and Collab) to turn Sharing on or off, set a custom self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), choose the default link expiry (1 hour, 24 hours, 7 days, or Until stopped; default 24 hours) and whether new links ask for a 6-digit passcode (off by default), and manage active share links with Copy, Stop, and Stop all. Turning Sharing off stops every active share link immediately.
 
-To share a Live page, open its **⋯** menu in the floating page window (or on the phone, the page card's or page sheet's **⋯** menu) and choose **Share link…**, or press **Share** on the Live page card in chat. Pick an expiry and optional passcode, then press **Create share link**. Export page stays right alongside it whenever you want a downloadable standalone HTML file instead. Anyone with a shared Live page link can view the page and answer its open questions directly in their browser: they enter their name once (required) and send their answers, which arrive back in the posting session labeled with their name and clearly marked to the agent as outside input. The page also pings in your Inbox with **Answered by <name>**, and you can still answer or override the questions yourself at any time. Multiple visitors can each submit their own labeled answers.
+To share a Live page, open its **⋯** menu in the floating page window (or on the phone, the page card's or page sheet's **⋯** menu) and choose **Share link…**, or press **Share** on the Live page card in chat. Pick an expiry and optional passcode, then press **Create share link**. On the desktop the popover closes right away and a **Creating share link** row shows at the bottom of the sidebar while the link is made; when it is ready a **Share link ready** notice offers **Copy link** (and shows the passcode, if any), and if it could not be made the row says why on hover, with **Retry** and **Dismiss**. Opening the popover again shows the active link with Copy and Stop sharing. Export page stays right alongside it whenever you want a downloadable standalone HTML file instead. Anyone with a shared Live page link can view the page and answer its open questions directly in their browser: they enter their name once (required) and send their answers, which arrive back in the posting session labeled with their name and clearly marked to the agent as outside input. The page also pings in your Inbox with **Answered by <name>**, and you can still answer or override the questions yourself at any time. Multiple visitors can each submit their own labeled answers.
 
 To share a local server port, open **Dev servers** on desktop (or **Pages & ports** on your phone) and press **Share** on a detected local port. Each share runs behind its own isolated local proxy bound only to that one page or that one port: every other path (including `/api/*` and other pages) returns 404, and Ghostex blocks sharing its own server port, SSH, databases, and sensitive local services. Passcode-protected links set an HttpOnly cookie after unlocking and lock out repeated wrong guesses; expired links return 410 Gone, and **Stop sharing** tears down the tunnel route immediately. Creating a share link always requires an explicit click from you (agents cannot create public share links on their own).
 
@@ -9990,9 +10096,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   them again in Executor; their data is deleted after 30 days or with Remove.
   Rules set for the old built-in Executor's tools were dropped when Ghostex
   moved to the CLI, so they don't carry over to an app of the same name.
-- Extensions, Dev servers and Resources are under Tools in the sidebar's menu,
-  and with the Classic sidebar Ask Ghostex AI is a row of it too (below Keep
-  Awake; with the rail on, use the rail's Ask Ghostex AI). Each opens a panel under the menu
+- Extensions, Dev servers and Resources are under Tools in the sidebar's menu
+  (Ask Ghostex AI is the rail's). Each opens a panel under the menu
   button that closes when you click away. Ask Ghostex AI and Resources are
   available in every project. Resources lists what Ghostex is running with
   per-session CPU and RAM, and can put a session or the editor to sleep; Ask
@@ -10798,7 +10903,9 @@ for the full table):
   `project_opened`, `first_session`, `first_prompt`, `completed`, `skipped`)
   and closed reliability failure categories (`reliability.error`, such as
   `cli_not_found`, `session_launch_failed`, `zmx_attach_failed`, or
-  `provider_auth_failed`, never error messages, paths, or stack traces).
+  `provider_auth_failed`, and for a failed agent start which step failed:
+  `launch_refused`, `start_command` or `agent_not_started`; never error
+  messages, paths, or stack traces).
 - Session modes: whether Antigravity, Claude Code, and Codex are set to Native
   or Terminal mode (`session_mode.state`), switches between them
   (`session_mode.switched`), and a daily active rollup
@@ -10809,6 +10916,10 @@ for the full table):
 - Extensions: installs, uninstalls, and switching an extension on or off, named
   only when it is a built-in extension or one from the official Ghostex Store
   (with its version); your own extensions are counted in buckets, never named.
+- Feature use (`feature.used`): that a Live page was published or opened, a
+  coordinator was created or started a thread, a saved prompt was created or
+  used, and that prompt-history Find was opened, searched or a result picked;
+  never the page, prompt, goal or search text.
 - Once per active day (`heartbeat` and `settings.snapshot`), what your setup
   looks like: your computer's operating system and major version (on Linux the
   distribution and numeric version for known distros, the desktop environment,
@@ -10819,8 +10930,6 @@ for the full table):
   on or off, and Lean Codex workers. Numbers such as tints, zoom, and sidebar
   width are sent as ranges, and a background picture or video only as "set or
   not".
-- The sidebar layout: Rail or Classic (also in the daily snapshot), when you
-  switch it; never your pinned icons or their order.
 - Accounts: bucketed counts of Claude, Codex, Cursor, and Copilot
   accounts, and the plan tier Claude and Codex report for them (such as Pro,
   Max, Team, or Plus); never emails, account names, org names, or account ids.

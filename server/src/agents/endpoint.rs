@@ -56,6 +56,26 @@ pub fn dispatch_agent_endpoint(
     params: &Map<String, Value>,
     zmx_context: Option<&ZmxServerContext>,
 ) -> Result<AgentEndpointOutput, AgentEndpointError> {
+    dispatch_agent_endpoint_with_presence(
+        repository,
+        db,
+        home_dir,
+        endpoint_path,
+        params,
+        zmx_context,
+        None,
+    )
+}
+
+pub(crate) fn dispatch_agent_endpoint_with_presence(
+    repository: &DomainRepository<'_>,
+    db: &Connection,
+    home_dir: &Path,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+    zmx_context: Option<&ZmxServerContext>,
+    client_presence: Option<&crate::client_presence::ClientPresence>,
+) -> Result<AgentEndpointOutput, AgentEndpointError> {
     let _identity_source =
         crate::session_identity_log::identity_write_source(format!("endpoint:{endpoint_path}"));
     // CDXC:SessionTitles 2026-09-10 WHY:
@@ -214,8 +234,13 @@ pub fn dispatch_agent_endpoint(
         }
         "/api/ingestTerminalTitleEvent" => {
             let lifecycle = read_lifecycle(params)?;
-            let output =
-                ingest_terminal_title_event_with_home(repository, &lifecycle, params, home_dir)?;
+            let output = ingest_terminal_title_event_with_home_and_presence(
+                repository,
+                &lifecycle,
+                params,
+                home_dir,
+                client_presence,
+            )?;
             AgentEndpointOutput {
                 presentation_session: output
                     .schedule_presentation_delta
@@ -225,7 +250,12 @@ pub fn dispatch_agent_endpoint(
         }
         "/api/updateAgentActivity" => {
             let lifecycle = read_lifecycle(params)?;
-            let result = update_agent_activity_endpoint(repository, &lifecycle, params)?;
+            let result = update_agent_activity_endpoint_with_presence(
+                repository,
+                &lifecycle,
+                params,
+                client_presence,
+            )?;
             AgentEndpointOutput {
                 presentation_session: Some((lifecycle.project_id, lifecycle.session_id)),
                 result,
@@ -244,7 +274,13 @@ pub fn dispatch_agent_endpoint(
         }
         "/api/ingestAgentHookEvent" => {
             let lifecycle = read_lifecycle(params)?;
-            let result = ingest_agent_hook_event(repository, &lifecycle, params, home_dir)?;
+            let result = ingest_agent_hook_event_with_presence(
+                repository,
+                &lifecycle,
+                params,
+                home_dir,
+                client_presence,
+            )?;
             let rejected = matches!(
                 result.get("reason").and_then(Value::as_str),
                 Some("agent-hook-agent-mismatch" | "passive-session-identity-conflict")
@@ -259,7 +295,7 @@ pub fn dispatch_agent_endpoint(
             return Err(DomainStateError::not_found(format!(
                 "{endpoint_path} is not a gxserver agent endpoint."
             ))
-            .into())
+            .into());
         }
     };
     if let Some(transaction) = transaction {

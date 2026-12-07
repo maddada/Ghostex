@@ -134,11 +134,39 @@ fn merge_and_write_with(
     // already been answered on disk flips to `answered` so clients clear it from Needs you.
     if let Some(root_dir) = root_dir {
         for entry in &mut merged {
-            if entry.kind == "page"
-                && entry.status == "waiting"
-                && crate::visual_pages::page_answered(root_dir, &entry.id)
-            {
-                entry.status = "answered".to_string();
+            if entry.kind == "page" {
+                if entry.status == "waiting"
+                    && crate::visual_pages::page_answered(root_dir, &entry.id)
+                {
+                    entry.status = "answered".to_string();
+                }
+                if entry.thread.is_none() {
+                    if let Some(from) = crate::visual_pages::page_from_thread(root_dir, &entry.id) {
+                        let title = from
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or_default()
+                            .to_string();
+                        let pid = from
+                            .get("projectId")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let sid = from
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        if !title.is_empty() && !pid.is_empty() && !sid.is_empty() {
+                            entry.thread = Some(ThreadRef {
+                                title,
+                                project_id: pid,
+                                session_id: sid,
+                            });
+                        }
+                    }
+                }
             }
         }
     }

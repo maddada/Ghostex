@@ -3,20 +3,28 @@
 //!
 //! CDXC:Coordinators 2026-12-06 DECISION:
 //! User: "When you give a thread the task to give a live page, then you should show me here in my inbox something called "Being built". I can click on it to see which live pages are coming ... because sometimes I forget what live pages I asked for and what I didn't ask for". On the mockup they picked a row inside the Inbox next to Snoozed and Recent that opens the list (Q609 A, not a tab), the coordinator's own pages on it too (Q610 A), on desktop, web and phone (Q611). A page is added when a coordinator starts a thread whose brief asks for a Live page (`brief_asks_for_page`) or names it (`start-thread --page`), or adds its own (`ghostex coordinator page add`). It leaves the list when the page is shown (`note_page_shown`, from every `ghostex show`) or the user drops it; a thread that ended before it was done reads Stopped, with Restart and Drop.
+//! CDXC:Coordinators 2026-12-07 WHY:
+//! A thread's page stayed on Being built as "Almost ready" for 5 hours after the coordinator showed it (`ghostex show page.html`) and resolved the thread: its `<title>` differed from the thread title, `coordinator_threads.lastReport` is a 600-char excerpt (`COORDINATOR_THREAD_REPORT_EXCERPT_MAX_CHARS`) that can cut off file paths, `ghostex show` did not clean `.`/`..` or send a remote path, reports often name `page.json` (`ghostex visual build`) or use `file://`/`$HOME`/URL-encoded spellings, and `page_state` mapped a resolved (`done`) thread with a report to `almost` forever. `shown_page` now cleans and canonicalizes `source`, checks the thread's full recent transcript replies, `lastReport`, `lastNote`, brief (`task`) and handed read-grant folders against both the HTML path and its sibling `.json` spec in any path spelling, and falls back to matching the thread's specific job folder (including after `coordinator resolve`); `page_state` now renders any resolved (`done`) thread whose page was never shown as `stopped` (with Drop and Restart) rather than `almost` forever.
 //! SEE-ALSO: server/src/coordinators/panel.rs (rides as `work.beingBuilt`), server/src/visual_pages/publish.rs (`note_page_shown`), packages/gx-chat-core/src/extras/being_built.rs (the Inbox row and list), apps/desktop/src/app/native_chat/being_built.rs and apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx (drawn).
 
 use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::records::{now_iso, sql_error, SessionKey, ThreadRecord};
 use super::remote_threads::RemoteThreadRecord;
-use crate::domain::DomainStateError;
+use crate::domain::{DomainRepository, DomainStateError};
+use crate::session_chat::{SessionChatBlock, SessionChatRole};
 
 /// The longest a page's title and the user's words are kept.
 const TITLE_MAX_CHARS: usize = 120;
 const ASK_MAX_CHARS: usize = 280;
+/// How far back the coordinator's transcript is read for the message a page was asked in, and the
+/// longest text kept of it.
+const REQUEST_SCAN_MESSAGES: usize = 400;
+const REQUEST_MAX_CHARS: usize = 40_000;
 
 /// One page on a coordinator's Being built list.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +40,9 @@ pub struct ComingPage {
     /// `brief` (its thread's brief asked for a page), `flag` (`start-thread --page`), `own`.
     pub source: String,
     pub asked_at: String,
+    /// The user's whole message the page was asked in (`find_request`), as JSON; `None` before it
+    /// was looked for, `Some("")` when it was not found.
+    pub request: Option<String>,
 }
 
 impl ComingPage {
@@ -117,7 +128,8 @@ pub fn users_words(brief: &str) -> String {
                 break;
             };
             let quoted = after[..end].trim();
-            if quoted.chars().count() >= 15 && !quoted.contains('\n') {
+            let looks_like_placeholder = quoted.contains('<') && quoted.contains('>');
+            if quoted.chars().count() >= 15 && !quoted.contains('\n') && !looks_like_placeholder {
                 let position = offset + start;
                 if best.as_ref().is_none_or(|(at, _)| position < *at) {
                     best = Some((position, quoted.to_string()));
@@ -146,7 +158,96 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ComingPage> {
         ask: row.get("ask")?,
         source: row.get("source")?,
         asked_at: row.get("askedAt")?,
+        request: row.get("request")?,
     })
+}
+
+/// What the user's message must contain to be the one `ask` quotes: the longest stretch of the
+/// quote between ellipses, as compared (`normalized`), cut to its first 16 words. `None` when the
+/// quote is too short to tell one message from another.
+fn request_needle(ask: &str) -> Option<String> {
+    let longest = ask
+        .split(['\u{2026}'])
+        .flat_map(|part| part.split("..."))
+        .map(normalized)
+        .max_by_key(|part| part.len())?;
+    let needle = longest.split(' ').take(16).collect::<Vec<_>>().join(" ");
+    (needle.chars().count() >= 15).then_some(needle)
+}
+
+/// The user's whole message in the coordinator's chat that `ask` quotes, newest first, as
+/// `{id, timestamp, blocks}` with only its text and picture blocks (a picture sent as bytes keeps
+/// its name only). `None` when no message in the transcript's tail holds the quote.
+///
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User, on a Being built row: "let me click on a button to read the full text that i sent here if possible (show it with images i sent pls like we show it in the chat message". The row only had the coordinator's quote of the message (`ask`, often cut short), so the message itself is kept here when the page is added, found by that quote in the coordinator's own transcript, and every client draws it as the chat draws a sent message (gx-chat-core `extras::being_built`).
+fn find_request(db: &Connection, coordinator: &SessionKey, ask: &str) -> Option<Value> {
+    let needle = request_needle(ask)?;
+    let session = DomainRepository::new(db, "")
+        .get_session(&coordinator.0, &coordinator.1)
+        .ok()??;
+    let messages =
+        crate::notification_feed::body::tail_messages_within(&session, REQUEST_SCAN_MESSAGES)?;
+    messages
+        .iter()
+        .rev()
+        .filter(|message| message.role == SessionChatRole::User && !message.queued)
+        .find_map(|message| {
+            let mut left = REQUEST_MAX_CHARS;
+            let blocks: Vec<Value> = message
+                .blocks
+                .iter()
+                .filter_map(|block| match block {
+                    SessionChatBlock::Text { text } => {
+                        let kept: String = text.chars().take(left).collect();
+                        left = left.saturating_sub(kept.chars().count());
+                        Some(json!({ "type": "text", "text": kept }))
+                    }
+                    SessionChatBlock::ImageRef { path, url, alt } => {
+                        let url = url
+                            .as_deref()
+                            .filter(|url| !url.trim_start().to_lowercase().starts_with("data:"));
+                        Some(json!({ "type": "image-ref", "path": path, "url": url, "alt": alt }))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let words: String = blocks
+                .iter()
+                .filter_map(|block| block["text"].as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            normalized(&words).contains(&needle).then(|| {
+                json!({
+                    "id": message.id,
+                    "timestamp": message.timestamp,
+                    "blocks": blocks,
+                })
+            })
+        })
+}
+
+/// True the first time page `id` is asked about in this gxserver's life.
+fn request_looked_up_now(id: i64) -> bool {
+    static LOOKED: std::sync::Mutex<std::collections::BTreeSet<i64>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    LOOKED
+        .lock()
+        .map(|mut looked| looked.insert(id))
+        .unwrap_or(false)
+}
+
+/// Keeps page `id`'s request (`find_request`), or '' when there is none, so it is looked for once.
+fn store_request(db: &Connection, id: i64, coordinator: &SessionKey, ask: &str) -> Option<String> {
+    let request = find_request(db, coordinator, ask)
+        .map(|request| request.to_string())
+        .unwrap_or_default();
+    db.execute(
+        "UPDATE coordinator_coming_pages SET request = ?2 WHERE id = ?1",
+        params![id, request],
+    )
+    .ok()?;
+    Some(request)
 }
 
 const OPEN_PAGES: &str = "SELECT * FROM coordinator_coming_pages WHERE shownAt IS NULL AND droppedAt IS NULL ORDER BY id";
@@ -159,7 +260,12 @@ pub fn list_open_coming_pages(db: &Connection) -> HashMap<SessionKey, Vec<Coming
             .query_map([], read_row)?
             .collect::<rusqlite::Result<Vec<_>>>()
     });
-    for page in pages.unwrap_or_default() {
+    for mut page in pages.unwrap_or_default() {
+        // A page added before requests were kept is looked up once, even when the row cannot be
+        // written.
+        if page.request.is_none() && request_looked_up_now(page.id) {
+            page.request = store_request(db, page.id, &page.coordinator, &page.ask);
+        }
         by_coordinator
             .entry(page.coordinator.clone())
             .or_default()
@@ -172,6 +278,18 @@ fn open_pages_of(db: &Connection, coordinator: &SessionKey) -> Vec<ComingPage> {
     list_open_coming_pages(db)
         .remove(coordinator)
         .unwrap_or_default()
+}
+
+/// First unshown `Being built` Live page title owned by local `thread`, when one is still pending.
+pub fn unshown_page_title_for_thread(
+    db: &Connection,
+    coordinator: &SessionKey,
+    thread: &SessionKey,
+) -> Option<String> {
+    open_pages_of(db, coordinator)
+        .into_iter()
+        .find(|p| p.builder_server_id.is_none() && p.builder == *thread)
+        .map(|p| p.title)
 }
 
 /// Adds a page to a coordinator's list and gives its id. A page of the same title still on the
@@ -201,6 +319,9 @@ pub fn add_coming_page(
             params![page.id, builder_server_id, builder.0, builder.1, ask],
         )
         .map_err(sql_error)?;
+        if !ask.is_empty() {
+            store_request(db, page.id, coordinator, &ask);
+        }
         return Ok(page.id);
     }
     db.execute(
@@ -218,7 +339,9 @@ pub fn add_coming_page(
         ],
     )
     .map_err(sql_error)?;
-    Ok(db.last_insert_rowid())
+    let id = db.last_insert_rowid();
+    store_request(db, id, coordinator, &ask);
+    Ok(id)
 }
 
 /// A thread just linked to its coordinator: its page goes on the list when `page` names it
@@ -274,51 +397,544 @@ pub fn drop_coming_page(
     Ok(changed > 0)
 }
 
-/// The latest report of a page's thread (here or on another computer), where it names the page
-/// file it made.
-fn thread_report(db: &Connection, page: &ComingPage) -> Option<String> {
-    let report: Option<Option<String>> = match &page.builder_server_id {
-        Some(server_id) => db
-            .query_row(
-                "SELECT lastReport FROM coordinator_remote_threads WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3",
-                params![server_id, page.builder.0, page.builder.1],
-                |row| row.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten(),
-        None => db
-            .query_row(
-                "SELECT lastReport FROM coordinator_threads WHERE projectId = ?1 AND sessionId = ?2",
-                params![page.builder.0, page.builder.1],
-                |row| row.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten(),
-    };
-    report.flatten()
+/// Lexically cleans `.` and `..` components from `path` without touching the filesystem.
+pub(crate) fn clean_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(component),
+            },
+            other => out.push(other),
+        }
+    }
+    out
 }
 
-/// `path` as a report may write it: whole, or under `~`.
-fn path_spellings(path: &std::path::Path) -> Vec<String> {
-    let whole = path.to_string_lossy().to_string();
-    let mut spellings = vec![whole.clone()];
-    let home = crate::resume_lookup::home_dir();
-    if let Ok(rest) = path.strip_prefix(&home) {
-        spellings.push(format!("~/{}", rest.to_string_lossy()));
+/// Percent-decodes `%XX` sequences in `text` (UTF-8 safe; malformed escapes are kept verbatim).
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let mut decoded = Vec::new();
+            let start = i;
+            while i + 2 < bytes.len() && bytes[i] == b'%' {
+                let Some(hi) = (bytes[i + 1] as char).to_digit(16) else {
+                    break;
+                };
+                let Some(lo) = (bytes[i + 2] as char).to_digit(16) else {
+                    break;
+                };
+                decoded.push(((hi << 4) | lo) as u8);
+                i += 3;
+            }
+            if !decoded.is_empty() {
+                match std::str::from_utf8(&decoded) {
+                    Ok(valid) => out.push_str(valid),
+                    Err(_) => out.push_str(&text[start..i]),
+                }
+                continue;
+            }
+        }
+        let ch = text[i..].chars().next().unwrap_or_default();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Strips a leading `file://` (or `file://localhost`) prefix from a path string.
+fn strip_file_url_prefix(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("file://localhost/") {
+        let tail = &raw[raw.len() - rest.len()..];
+        return format!("/{tail}");
+    }
+    if lower.starts_with("file://") {
+        let tail = &raw[7..];
+        // `file:///C:/...` -> `C:/...`
+        let trimmed = tail.trim_start_matches('/');
+        if trimmed.len() >= 2
+            && trimmed.as_bytes()[0].is_ascii_alphabetic()
+            && trimmed.as_bytes()[1] == b':'
+        {
+            return trimmed.to_string();
+        }
+        if tail.starts_with("~/") {
+            return tail.to_string();
+        }
+        if tail.starts_with('/') {
+            return format!("/{}", tail.trim_start_matches('/'));
+        }
+        return tail.to_string();
+    }
+    raw.to_string()
+}
+
+/// Normalizes a `sourcePath` or `remoteSourcePath` sent to `/api/publishVisualPage`: strips
+/// `file://`, percent-decodes, expands `~/` or `$HOME/`, and lexically cleans `.`/`..`.
+pub(crate) fn normalize_source_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    let decoded = percent_decode(&strip_file_url_prefix(trimmed));
+    let expanded = if let Some(rest) = decoded
+        .strip_prefix("$HOME/")
+        .or_else(|| decoded.strip_prefix("${HOME}/"))
+    {
+        crate::resume_lookup::home_dir().join(rest)
+    } else {
+        crate::resume_lookup::expand_home(&decoded)
+    };
+    clean_path(&expanded)
+}
+
+/// Forward-slash path with repeated slashes collapsed, for consistent text comparison.
+fn slash_string(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    collapse_slashes(&raw)
+}
+
+fn collapse_slashes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_slash = false;
+    for ch in text.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                out.push('/');
+            }
+            prev_slash = true;
+        } else {
+            out.push(ch);
+            prev_slash = false;
+        }
+    }
+    out
+}
+
+/// Prepares report/brief/note text so paths written with `file://`, `///`, `\\`, `%20`, `$HOME`,
+/// `./`, or `..` match canonical forward-slash spellings.
+fn normalize_text_for_path_search(text: &str) -> String {
+    let mut s = percent_decode(&text.replace('\\', "/"));
+    // Strip `file://localhost/` and `file://` case-insensitively without changing path casing.
+    let mut stripped = String::with_capacity(s.len());
+    let mut rest = s.as_str();
+    while !rest.is_empty() {
+        let lower = rest.to_ascii_lowercase();
+        if let Some(pos) = lower.find("file://") {
+            stripped.push_str(&rest[..pos]);
+            let after = &rest[pos + 7..];
+            if after
+                .as_bytes()
+                .get(..10)
+                .is_some_and(|head| head.eq_ignore_ascii_case(b"localhost/"))
+            {
+                stripped.push('/');
+                rest = &after[10..];
+            } else {
+                rest = after;
+            }
+        } else {
+            stripped.push_str(rest);
+            break;
+        }
+    }
+    s = collapse_slashes(&stripped)
+        .replace("${HOME}/", "~/")
+        .replace("$HOME/", "~/");
+    while s.contains("/./") {
+        s = s.replace("/./", "/");
+    }
+    if s.contains("/../") {
+        let mut extras = Vec::new();
+        for token in s.split(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '`' | '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';'
+                )
+        }) {
+            if token.contains("/../") {
+                extras.push(slash_string(&clean_path(Path::new(token))));
+            }
+        }
+        if !extras.is_empty() {
+            s.push(' ');
+            s.push_str(&extras.join(" "));
+        }
+    }
+    s
+}
+
+fn push_unique(list: &mut Vec<String>, value: String) {
+    if !value.is_empty() && !list.contains(&value) {
+        list.push(value);
+    }
+}
+
+/// `path` as a report or brief may write it: cleaned and canonicalized, whole and under `~`.
+fn path_spellings(path: &Path) -> Vec<String> {
+    let mut variants = vec![clean_path(path)];
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        if !variants.contains(&canon) {
+            variants.push(canon);
+        }
+    }
+    let home = clean_path(&crate::resume_lookup::home_dir());
+    let mut homes = vec![home.clone()];
+    if let Ok(canon_home) = std::fs::canonicalize(&home) {
+        if !homes.contains(&canon_home) {
+            homes.push(canon_home);
+        }
+    }
+    let mut spellings = Vec::new();
+    for variant in &variants {
+        push_unique(&mut spellings, slash_string(variant));
+        for home_variant in &homes {
+            if let Ok(rest) = variant.strip_prefix(home_variant) {
+                let tail = slash_string(rest);
+                let tail = tail.trim_start_matches('/');
+                if !tail.is_empty() {
+                    push_unique(&mut spellings, format!("~/{tail}"));
+                }
+            }
+        }
     }
     spellings
 }
 
+/// Spellings of `source` itself and, for an HTML page, the `page.json` spec it was built from
+/// (`ghostex visual build` defaults `<spec>.json` -> `<spec>.html`, or `page.json --out <name>`).
+fn file_and_spec_spellings(source: &Path) -> Vec<String> {
+    let mut spellings = path_spellings(source);
+    let is_html = source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"));
+    if is_html {
+        let same_stem_json = source.with_extension("json");
+        for spelling in path_spellings(&same_stem_json) {
+            push_unique(&mut spellings, spelling);
+        }
+        if let Some(dir) = source.parent() {
+            let page_json = dir.join("page.json");
+            if page_json != same_stem_json && page_json.is_file() {
+                for spelling in path_spellings(&page_json) {
+                    push_unique(&mut spellings, spelling);
+                }
+            }
+        }
+    }
+    spellings
+}
+
+fn is_path_start_boundary(prefix: &str, needle: &str) -> bool {
+    let Some(prev) = prefix.chars().next_back() else {
+        return true;
+    };
+    if needle.starts_with("~/") {
+        !(prev.is_alphanumeric() || matches!(prev, '_' | '-' | '/'))
+    } else if needle.starts_with('/') {
+        !(prev.is_alphanumeric() || matches!(prev, '_' | '-' | '.' | '~'))
+    } else {
+        !(prev.is_alphanumeric() || matches!(prev, '_' | '-'))
+    }
+}
+
+fn is_path_end_boundary(rest: &str, is_dir: bool) -> bool {
+    let mut chars = rest.chars();
+    match chars.next() {
+        None => true,
+        Some('/') if is_dir => true,
+        Some('.') => !chars
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_'),
+        Some(c) => !(c.is_alphanumeric() || matches!(c, '_' | '-')),
+    }
+}
+
+fn is_windows_drive_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/'
+}
+
+/// Whether `normalized_haystack` (from [`normalize_text_for_path_search`]) names `needle` at
+/// path boundaries (so `page.html` does not match `page.html.bak`, and `/a/foo` does not match
+/// `/a/foobar`).
+fn contains_path(normalized_haystack: &str, needle: &str, is_dir: bool) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let case_insensitive = is_windows_drive_path(needle);
+    let hay_cmp;
+    let needle_cmp;
+    let (hay, pat) = if case_insensitive {
+        hay_cmp = normalized_haystack.to_ascii_lowercase();
+        needle_cmp = needle.to_ascii_lowercase();
+        (hay_cmp.as_str(), needle_cmp.as_str())
+    } else {
+        (normalized_haystack, needle)
+    };
+    let mut from = 0;
+    while let Some(found) = hay[from..].find(pat) {
+        let start = from + found;
+        let end = start + pat.len();
+        if is_path_start_boundary(&hay[..start], pat) && is_path_end_boundary(&hay[end..], is_dir) {
+            return true;
+        }
+        let step = hay[start..].chars().next().map_or(1, char::len_utf8);
+        from = start + step;
+    }
+    false
+}
+
+/// Whether `dir` is a job-specific folder rather than a broad shared root (`/`, `$HOME`, `/tmp`,
+/// `agent-work`, `agent-work/<project>`, or the thread's whole project root).
+fn is_specific_folder(dir: &Path, project_root: Option<&Path>) -> bool {
+    let cleaned = clean_path(dir);
+    let normal_count = cleaned
+        .components()
+        .filter(|component| matches!(component, Component::Normal(_)))
+        .count();
+    if normal_count < 2 {
+        return false;
+    }
+    let mut dir_variants = vec![cleaned.clone()];
+    if let Ok(canon) = std::fs::canonicalize(&cleaned) {
+        if !dir_variants.contains(&canon) {
+            dir_variants.push(canon);
+        }
+    }
+    let same_as = |other: &Path| {
+        let other_clean = clean_path(other);
+        let other_canon = std::fs::canonicalize(&other_clean).ok();
+        dir_variants.iter().any(|candidate| {
+            *candidate == other_clean
+                || other_canon.as_ref().is_some_and(|canon| candidate == canon)
+        })
+    };
+    let home = crate::resume_lookup::home_dir();
+    if same_as(&home) {
+        return false;
+    }
+    for tmp in [
+        std::env::temp_dir(),
+        PathBuf::from("/tmp"),
+        PathBuf::from("/private/tmp"),
+    ] {
+        if same_as(&tmp) {
+            return false;
+        }
+    }
+    let mut agent_work_roots = Vec::new();
+    if home.is_absolute() {
+        agent_work_roots.push(home.join(".local/share/agent-work"));
+    }
+    if let Some(data) = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|data| data.is_absolute())
+    {
+        agent_work_roots.push(data.join("agent-work"));
+    }
+    for root in &agent_work_roots {
+        if same_as(root) {
+            return false;
+        }
+        if dir_variants.iter().any(|candidate| {
+            candidate.parent().is_some_and(|parent| {
+                parent == clean_path(root)
+                    || std::fs::canonicalize(root)
+                        .ok()
+                        .is_some_and(|canon| parent == canon)
+            })
+        }) {
+            return false;
+        }
+    }
+    if let Some(project) = project_root {
+        if same_as(project) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Everything known about a thread that helps match a shown page to its Being built entry.
+struct ThreadMatchContext {
+    /// Normalized texts from the thread's full recent transcript replies, `lastReport`, and
+    /// `lastNote`.
+    reports: Vec<String>,
+    /// Normalized text from the thread's brief (`task`).
+    task: Option<String>,
+    /// Folder read grants handed to this thread (e.g. from `--body-file <folder>/brief.md`).
+    grant_folders: Vec<PathBuf>,
+    project_root: Option<PathBuf>,
+    resolved: bool,
+    reported_since: bool,
+}
+
+impl ThreadMatchContext {
+    fn load(db: &Connection, page: &ComingPage) -> Self {
+        let mut reports = Vec::new();
+        let mut task = None;
+        let mut grant_folders = Vec::new();
+        let mut project_root = None;
+        let mut resolved = false;
+        let mut reported_at: Option<String> = None;
+        match &page.builder_server_id {
+            Some(server_id) => {
+                if let Ok(Some((last_report, brief, res, rep))) = db
+                    .query_row(
+                        "SELECT lastReport, task, resolvedAt, reportedAt FROM coordinator_remote_threads WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3",
+                        params![server_id, page.builder.0, page.builder.1],
+                        |row| {
+                            Ok((
+                                row.get::<_, Option<String>>(0)?,
+                                row.get::<_, Option<String>>(1)?,
+                                row.get::<_, Option<String>>(2)?,
+                                row.get::<_, Option<String>>(3)?,
+                            ))
+                        },
+                    )
+                    .optional()
+                {
+                    if let Some(report) = last_report.filter(|s| !s.trim().is_empty()) {
+                        reports.push(normalize_text_for_path_search(&report));
+                    }
+                    task = brief
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| normalize_text_for_path_search(&s));
+                    resolved = res.is_some();
+                    reported_at = rep;
+                }
+            }
+            None => {
+                if let Ok(Some((last_report, last_note, brief, res, rep))) = db
+                    .query_row(
+                        "SELECT lastReport, lastNote, task, resolvedAt, reportedAt FROM coordinator_threads WHERE projectId = ?1 AND sessionId = ?2",
+                        params![page.builder.0, page.builder.1],
+                        |row| {
+                            Ok((
+                                row.get::<_, Option<String>>(0)?,
+                                row.get::<_, Option<String>>(1)?,
+                                row.get::<_, Option<String>>(2)?,
+                                row.get::<_, Option<String>>(3)?,
+                                row.get::<_, Option<String>>(4)?,
+                            ))
+                        },
+                    )
+                    .optional()
+                {
+                    if let Some(report) = last_report.filter(|s| !s.trim().is_empty()) {
+                        reports.push(normalize_text_for_path_search(&report));
+                    }
+                    if let Some(note) = last_note.filter(|s| !s.trim().is_empty()) {
+                        reports.push(normalize_text_for_path_search(&note));
+                    }
+                    task = brief
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| normalize_text_for_path_search(&s));
+                    resolved = res.is_some();
+                    reported_at = rep;
+                }
+                // `lastReport` is truncated to 600 chars (`COORDINATOR_THREAD_REPORT_EXCERPT_MAX_CHARS`),
+                // so also read the thread's full recent assistant replies from its transcript.
+                let repository = DomainRepository::new(db, "");
+                if let Ok(Some(session)) = repository.get_session(&page.builder.0, &page.builder.1)
+                {
+                    if let Some(full) =
+                        crate::notification_feed::body::recent_assistant_messages_text(&session, 5)
+                    {
+                        reports.push(normalize_text_for_path_search(&full));
+                    }
+                }
+                if let Ok(Some(project)) = repository.get_project(&page.builder.0) {
+                    project_root = project
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|path| !path.is_empty())
+                        .map(PathBuf::from);
+                }
+                grant_folders = super::read_grants(db, &page.builder.0, &page.builder.1)
+                    .into_iter()
+                    .filter(|grant| grant.folder)
+                    .map(|grant| grant.path)
+                    .collect();
+            }
+        }
+        let reported_since = reported_at
+            .as_deref()
+            .is_some_and(|at| at > page.asked_at.as_str());
+        Self {
+            reports,
+            task,
+            grant_folders,
+            project_root,
+            resolved,
+            reported_since,
+        }
+    }
+
+    fn reports_mention_any(&self, needles: &[String], is_dir: bool) -> bool {
+        self.reports.iter().any(|text| {
+            needles
+                .iter()
+                .any(|needle| contains_path(text, needle, is_dir))
+        })
+    }
+
+    fn task_mentions_any(&self, needles: &[String], is_dir: bool) -> bool {
+        self.task.as_deref().is_some_and(|text| {
+            needles
+                .iter()
+                .any(|needle| contains_path(text, needle, is_dir))
+        })
+    }
+
+    fn owns_folder(&self, source_dir: &Path, dir_needles: &[String]) -> bool {
+        if !is_specific_folder(source_dir, self.project_root.as_deref()) {
+            return false;
+        }
+        let mut source_dirs = vec![clean_path(source_dir)];
+        if let Ok(canon) = std::fs::canonicalize(source_dir) {
+            if !source_dirs.contains(&canon) {
+                source_dirs.push(canon);
+            }
+        }
+        let grant_matches = self.grant_folders.iter().any(|grant| {
+            if !is_specific_folder(grant, self.project_root.as_deref()) {
+                return false;
+            }
+            let grant_clean = clean_path(grant);
+            let grant_canon = std::fs::canonicalize(&grant_clean).ok();
+            source_dirs.iter().any(|dir| {
+                dir.starts_with(&grant_clean)
+                    || grant_canon
+                        .as_ref()
+                        .is_some_and(|canon| dir.starts_with(canon))
+            })
+        });
+        grant_matches
+            || self.reports_mention_any(dir_needles, true)
+            || self.task_mentions_any(dir_needles, true)
+    }
+}
+
 /// Which page on the list a page just shown by `publisher` is: one its own thread makes (a thread
 /// showing its page), or, shown by the coordinator, the one of the same title, else the one whose
-/// thread's report names the file it was shown from.
+/// thread's report, transcript, brief or handed folder names the file, its `page.json` spec, or
+/// its job folder.
 fn shown_page(
     db: &Connection,
     publisher: &SessionKey,
     title: &str,
-    source: Option<&std::path::Path>,
+    source: Option<&Path>,
 ) -> Option<i64> {
     let title = normalized(title);
     let all = list_open_coming_pages(db);
@@ -348,18 +964,41 @@ fn shown_page(
         return Some(page.id);
     }
     let source = source?;
-    let spellings = path_spellings(source);
-    of_coordinator
+    let file_needles = file_and_spec_spellings(source);
+    let candidates: Vec<(&ComingPage, ThreadMatchContext)> = of_coordinator
         .iter()
         .filter(|page| !page.by_coordinator())
-        .find(|page| {
-            thread_report(db, page).is_some_and(|report| {
-                spellings
-                    .iter()
-                    .any(|spelling| report.contains(spelling.as_str()))
-            })
-        })
-        .map(|page| page.id)
+        .map(|page| (**page, ThreadMatchContext::load(db, page)))
+        .collect();
+    // 1. Exact file or sibling `page.json` named in the thread's report, transcript or note.
+    if let Some((page, _)) = candidates
+        .iter()
+        .find(|(_, ctx)| ctx.reports_mention_any(&file_needles, false))
+    {
+        return Some(page.id);
+    }
+    // 2. Exact file or sibling `page.json` named in the thread's brief.
+    if let Some((page, _)) = candidates
+        .iter()
+        .find(|(_, ctx)| ctx.task_mentions_any(&file_needles, false))
+    {
+        return Some(page.id);
+    }
+    // 3. Safety net: any page shown from the thread's specific job folder (preferring a thread
+    // that already reported, and one the coordinator resolved after its report).
+    let source_dir = source.parent()?;
+    let dir_needles = path_spellings(source_dir);
+    let folder_matches: Vec<(&ComingPage, &ThreadMatchContext)> = candidates
+        .iter()
+        .filter(|(_, ctx)| ctx.owns_folder(source_dir, &dir_needles))
+        .map(|(page, ctx)| (*page, ctx))
+        .collect();
+    folder_matches
+        .iter()
+        .find(|(_, ctx)| ctx.resolved && ctx.reported_since)
+        .or_else(|| folder_matches.iter().find(|(_, ctx)| ctx.reported_since))
+        .or_else(|| folder_matches.first())
+        .map(|(page, _)| page.id)
 }
 
 /// A page was just shown (`ghostex show`, a thread's page shown again in its coordinator's chat):
@@ -405,7 +1044,8 @@ pub fn coming_pages_input(
 
 /// Where a page stands: `building`, `almost` (its thread handed it in after it was asked for, and
 /// the coordinator is checking it before it shows it), or `stopped` (its thread ended or was
-/// dropped before the page was done), with why for a stopped one.
+/// dropped before the page was done, or finished without a page being shown), with why for a
+/// stopped one.
 fn page_state(
     page: &ComingPage,
     row: Option<&Value>,
@@ -426,6 +1066,7 @@ fn page_state(
         "working" | "waiting" => ("building", ""),
         "closed" if !reported_since => ("stopped", "The thread ended before the page was done."),
         "done" if !reported_since => ("stopped", "The thread ended before the page was done."),
+        "done" => ("stopped", "The thread finished, and no page was shown."),
         _ if reported_since => ("almost", ""),
         _ if row["stuck"] == true => ("stopped", "The thread stopped before the page was done."),
         _ => ("building", ""),
@@ -484,6 +1125,13 @@ pub fn coming_pages_value(
                     "title": page.title,
                     "ask": page.ask,
                     "askedAt": page.asked_at,
+                    // The user's whole message, for "Read message"; left out when not found.
+                    "request": page
+                        .request
+                        .as_deref()
+                        .filter(|request| !request.is_empty())
+                        .and_then(|request| serde_json::from_str::<Value>(request).ok())
+                        .unwrap_or(Value::Null),
                     "state": state,
                     "why": why,
                     "builder": builder,

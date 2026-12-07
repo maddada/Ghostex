@@ -341,6 +341,8 @@ impl Server {
             // and never asks the login Keychain, Credential Manager or the Secret Service
             // (CDXC:Security 2026-11-26 in packages/owner-keys/src/store.rs).
             ("GHOSTEX_OWNER_KEYS_STORE", "file".into()),
+            // CDXC:Telemetry 2026-12-06 WHY: throwaway test servers (and the CLI, `ghostex web` or test app copies started from this env) made about 43% of a week's PostHog counts under ~1,500 dev install ids; the hard opt-out keeps them at zero events (server/src/telemetry/gate.rs).
+            ("GHOSTEX_TELEMETRY_DISABLED", "1".into()),
         ]
         .into_iter()
         .chain(self.isolated_home_environment())

@@ -11,11 +11,11 @@ use ghostex_gx_protocol::{LifecycleState, PresentationSession, SessionKind};
 use crate::keys::{MachineId, SessionKey};
 use crate::presentation_store::PresentationStore;
 
-use super::agents::{resolve_agent_icon, BROWSER_AGENT_ICON};
-use super::inputs::{BrowserTabInput, CloseAfterDoneInput, DelayedSendInput};
+use super::agents::resolve_agent_icon;
+use super::inputs::{CloseAfterDoneInput, DelayedSendInput};
 use super::session_text::{session_heading, session_tooltip, TitleInput};
 use super::tags::{effective_tag, tag_presentation, TagCatalog, FAVORITE_TAG};
-use super::text::{encode_uri_component, js_trim, parse_iso_ms};
+use super::text::{js_trim, parse_iso_ms};
 use super::view::{DelayedSendView, SessionMenuFacts, SessionRow, SessionTiming};
 
 const GENERATING_TITLE_LABEL: &str = "Generating title...";
@@ -71,15 +71,6 @@ pub(crate) fn side_chat_needs(
         entry.approval |= session.awaiting_approval;
     }
     needs
-}
-
-/// `gpui-browser:<project>:<tab>`.
-pub(crate) fn browser_row_id(project_id: &str, tab_id: &str) -> String {
-    format!(
-        "gpui-browser:{}:{}",
-        encode_uri_component(project_id),
-        tab_id
-    )
 }
 
 /// `presentationLifecycleStateForSidebar`.
@@ -528,55 +519,5 @@ pub(crate) fn session_row(
             .filter(|id| !id.is_empty())
             .map(str::to_string),
         key: Some(key),
-    }
-}
-
-/// A browser tab as a sidebar row. Browser tabs are host state, not sessions, so the row carries
-/// no store key.
-pub(crate) fn browser_row(tab: &BrowserTabInput, context: &RowContext<'_>) -> SessionRow {
-    let lifecycle_state = if tab.is_sleeping {
-        "sleeping"
-    } else {
-        "running"
-    };
-    let native_pane_state = if tab.is_sleeping {
-        "unmounted"
-    } else {
-        "mounted"
-    };
-    let title_input = TitleInput {
-        agent_icon: Some(BROWSER_AGENT_ICON),
-        alias: &tab.title,
-        display_title: Some(tab.title.as_str()),
-        is_browser: true,
-        primary_title: Some(tab.title.as_str()),
-        activity: "idle",
-        is_live: Some(!tab.is_sleeping),
-        is_running: Some(!tab.is_sleeping),
-        is_sleeping: Some(tab.is_sleeping),
-        lifecycle_state: Some(lifecycle_state),
-        native_pane_state: Some(native_pane_state),
-        ..TitleInput::default()
-    };
-    SessionRow {
-        sidebar_session_id: browser_row_id(&tab.project_id, &tab.tab_id),
-        key: None,
-        is_browser: true,
-        alias: tab.title.clone(),
-        display_title: session_heading(&title_input, false),
-        title_tooltip: session_tooltip(
-            &title_input,
-            context.catalog,
-            context.debugging_mode,
-            context.always_show_state_tooltip,
-        ),
-        activity: "idle".to_string(),
-        agent_icon: Some(BROWSER_AGENT_ICON.to_string()),
-        session_kind: Some("browser".to_string()),
-        lifecycle_state: lifecycle_state.to_string(),
-        favicon_data_url: tab.favicon_url.clone(),
-        browser_is_active: tab.is_active,
-        browser_is_visible: tab.is_visible,
-        ..SessionRow::default()
     }
 }

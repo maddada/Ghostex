@@ -353,6 +353,10 @@ pub(crate) fn start_session_provider_with_observed_state(
         &lifecycle.project_id,
         &lifecycle.session_id,
     );
+    crate::session_chat_start_failure::forget_start_failure_report(
+        &lifecycle.project_id,
+        &lifecycle.session_id,
+    );
     let mut launched_acp: Option<(String, Option<crate::acp::AcpApprovalLevel>)> = None;
     let command = if should_start_with_startup_text {
         crate::agent_folder_trust::trust_session_folder_before_launch(
@@ -459,13 +463,14 @@ pub(crate) fn start_session_provider_with_observed_state(
     let start = match run_zmx_start_command(&zmx_name, &zmx.executable_path, command) {
         Ok(start) => start,
         Err(error) => {
-            crate::telemetry::reliability_error_for_session(
+            crate::telemetry::reliability_error_for_session_at(
                 if cfg!(windows) {
                     "wmx_start_failed"
                 } else {
                     "session_launch_failed"
                 },
                 &probed_session,
+                Some("start_command"),
             );
             return Err(error);
         }

@@ -1377,6 +1377,11 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 continue;
             }
             let key = format!("work-ask:{}:{ask_tag}", text(item, "ref"));
+            // Answered here: it leaves at once, as a to-do does (CDXC:SessionChat 2026-12-07 in
+            // `needs_you::rows_split`).
+            if answers.contains_key(&key) {
+                continue;
+            }
             // A snoozed ask waits out of the live rows until its end, under Snoozed.
             let is_snoozed = snoozed(ask, &key, state, now_ms);
             let at = at_ms(text(ask, "askedAt")).unwrap_or(now_ms);
@@ -1856,8 +1861,20 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             },
         })
     };
+    let blocked_rows: Vec<Value> = rows
+        .iter()
+        .filter(|row| {
+            row["settled"] != true
+                && (text(row, "status") == "blocked" || text(row, "kind") == "blocked")
+        })
+        .cloned()
+        .collect();
     json!({
         "rows": rows,
+        "blocked": {
+            "count": blocked_rows.len(),
+            "rows": blocked_rows,
+        },
         "hidden": hidden,
         "limit": 4,
         "phoneLimit": 3,

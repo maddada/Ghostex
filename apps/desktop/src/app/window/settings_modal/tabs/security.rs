@@ -187,6 +187,36 @@ impl SecurityTab {
         );
     }
 
+    /// One line pointing at Settings > Permissions, where what agents may do without asking is.
+    fn permissions_link(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        let open = settings_button(
+            p,
+            "security-open-permissions",
+            "Open Permissions",
+            Some("modals/settings/arrow-up-right.svg"),
+            ButtonVariant::Outline,
+            false,
+            None,
+            |page: &mut Self, _window, cx| {
+                page.store.update(cx, |store, cx| {
+                    store.set_active_tab(SettingsTabId::Permissions, cx)
+                });
+            },
+            cx,
+        );
+        h_flex()
+            .w_full()
+            .gap(px(12.0))
+            .items_center()
+            .child(div().flex_1().min_w_0().child(static_note(
+                p,
+                "This page is about who can reach this computer. What agents may do without asking is on Settings > Permissions.",
+                false,
+            )))
+            .child(open)
+            .into_any_element()
+    }
+
     /// "Approve with: One click / Touch ID or password" (`approvalsRequirePresence`, off by
     /// default; CDXC:Security 2026-11-10 in packages/settings-catalog/src/pages/security.rs). The
     /// approving device checks it before it sends the plain approval (`owner_security`).
@@ -464,6 +494,10 @@ impl Render for SecurityTab {
             return settings_page(&self.store, SettingsTabId::Security, &p, blocks, cx);
         }
         self.open_log_for_deep_link(cx);
+        // CDXC:Permissions 2026-12-06 WHY: Security is where people look for agent permissions, but it only guards who can reach this computer (the user kept it separate, Q711), so its first line points at Settings > Permissions.
+        if !search.tab.is_searching {
+            blocks.push(PageBlock::plain(self.permissions_link(&p, cx)));
+        }
         if let Some(section) = self.approvals_section(&p, cx) {
             blocks.push(PageBlock::section("approvals", section));
         }

@@ -19,9 +19,9 @@ use crate::server::autopilot_limit_words::{
     Unreads, Word,
 };
 use crate::server::autopilot_write_reach::{
-    base_name, changes_files, copies_trees, deletes_files, holds_protected, is_project_root,
-    makes_link, named_paths, names_records_folder, names_windows_variable, reach, reach_strict,
-    refresh_claude_folders, written_by, Reach,
+    allowed_as_written, base_name, changes_files, copies_trees, deletes_files, holds_protected,
+    is_project_root, makes_link, named_paths, names_records_folder, names_windows_variable, reach,
+    reach_strict, refresh_claude_folders, written_by, Reach,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -881,6 +881,10 @@ pub(super) const DELETES: [&str; 9] = [
 /// switch such as `/s` or `/q` is not a path; the root folder, alone or with a wildcard, is one
 /// (the security review of PR #880, where a delete of the root counted as inside the project).
 pub(super) fn outside_as_written(word: &str, project: Option<&str>) -> bool {
+    // In one of the user's Allowed folders (server/src/autopilot/allowed_folders.rs).
+    if allowed_as_written(word) {
+        return false;
+    }
     let word = word.replace('\\', "/");
     if word.starts_with('~')
         || word.starts_with("$home")
@@ -960,6 +964,11 @@ fn reads_text(name: &str) -> bool {
 /// temporary folder or under one of them (`<project>-old` is not). `switches` reads `/s` or `/q`
 /// as a cmd switch.
 pub(in crate::server) fn outside(word: &str, project: Option<&str>, switches: bool) -> bool {
+    // In one of the user's Allowed folders as written; where its links lead is judged by
+    // `reach` (server/src/autopilot/allowed_folders.rs).
+    if allowed_as_written(word) {
+        return false;
+    }
     let word = word.replace('\\', "/");
     if word.starts_with('~')
         || word.starts_with("$home")

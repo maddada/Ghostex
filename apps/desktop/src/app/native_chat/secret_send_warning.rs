@@ -109,42 +109,6 @@ impl NativeChatView {
             })
     }
 
-    /// A quiet note while the chat box holds a key or a piece of one and the warning is not up: the
-    /// chat core keeps this draft off gxserver, so it does not follow to other devices
-    /// (`draftKeptOnDevice`, packages/gx-chat-core/src/composer/draft_sync.rs).
-    pub(super) fn render_draft_kept_note(&self, p: &ChatAppearance) -> Option<AnyElement> {
-        if self.snapshot["draftKeptOnDevice"] != true || self.secret_send_warned() {
-            return None;
-        }
-        let s = p.scale;
-        let words =
-            "This draft stays on this device because it looks like it holds a key or token.";
-        Some(
-            div()
-                .id("draft-kept-note")
-                .role(gpui::Role::Status)
-                .aria_label(words)
-                .flex()
-                .items_start()
-                .gap(px(6.0 * s))
-                .w_full()
-                .px(px(4.0 * s))
-                .text_size(px(12.0 * s))
-                .line_height(px(16.0 * s))
-                .text_color(p.muted)
-                .child(
-                    gpui::svg()
-                        .path("titlebar/lock.svg")
-                        .size(px(12.0 * s))
-                        .mt(px(2.0 * s))
-                        .flex_shrink_0()
-                        .text_color(p.muted),
-                )
-                .child(div().min_w_0().whitespace_normal().child(words))
-                .into_any_element(),
-        )
-    }
-
     /// The warning line, while the text whose Send was held is still in the box unedited.
     pub(super) fn render_secret_send_warning(&self, p: &ChatAppearance) -> Option<AnyElement> {
         if !self.secret_send_warned() {

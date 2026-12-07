@@ -219,6 +219,10 @@ impl GhostexGpuiApp {
                 else {
                     return;
                 };
+                crate::app::helpers::telemetry::record_gpui_feature_used_telemetry(
+                    "saved_prompt",
+                    "used",
+                );
                 let session_id = command
                     .get("sessionId")
                     .and_then(serde_json::Value::as_str)

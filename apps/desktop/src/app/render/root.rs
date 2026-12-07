@@ -200,6 +200,8 @@ impl Render for GhostexGpuiApp {
         #[cfg(target_os = "macos")]
         self.sync_terminal_model_picker_keyboard_scope();
         self.main_window_bounds = window.bounds();
+        // This window's Space colour, before anything paints (helpers/space_tint.rs).
+        self.sync_space_tint();
         // A popped-out side panel's own app draws only that panel (app/side_panel_window/instance.rs).
         if self.is_side_panel_instance() {
             self.main_window_handle = Some(gpui::Window::window_handle(window));
@@ -251,6 +253,7 @@ impl Render for GhostexGpuiApp {
             current_sidebar_max_width(window, self.active_mode),
         );
         self.sample_panel_motion(window, cx);
+        self.sync_client_viewed_sessions(window, cx);
         // The shown sessions are reported to gxserver's Auto Sleep; while the selection is still moving that would happen once per tab step. The settle repaints, so the set is reported for the tab the user landed on.
         if !self.gx_store_selection_is_settling() {
             self.gx_store_report_shown_sessions(cx);
@@ -278,14 +281,14 @@ impl Render for GhostexGpuiApp {
         // Collapsing or expanding, the sidebar and its divider slide at their full width inside a
         // clip that tweens (panel_motion.rs).
         let sidebar_frame = self.panel_motion.sidebar.frame();
-        let rail = self.sidebar_rail_shown().then(|| {
+        let rail = {
             let rail = self.render_sidebar_rail(window, cx);
             if floating_sidebar_layout() {
                 self.render_rail_card(rail, sidebar_frame.animating || sidebar_chrome_visible)
             } else {
                 rail
             }
-        });
+        };
         let card_left_gutter =
             self.work_area_frame_left_gutter(sidebar_frame.animating || sidebar_chrome_visible);
         // Read before the header and the floating sidebar lay out from `window_controls_shown`.
@@ -597,7 +600,7 @@ impl Render for GhostexGpuiApp {
                     )
                     // The rail, left of the sidebar; it stays when the sidebar hides
                     // (app/sidebar_rail/).
-                    .children(rail)
+                    .child(rail)
                     .when(sidebar_frame.animating, |this| {
                         this.child(crate::app::panel_motion::clip_panel_horizontally(
                             sidebar_frame,

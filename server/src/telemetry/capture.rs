@@ -150,6 +150,7 @@ pub fn session_started(session: &Value) {
         taxonomy::EVENT_SESSION_STARTED,
         &agent_properties(session_agent_id(session)),
     );
+    onboarding_milestone("first_session");
 }
 
 /// A prompt was dispatched to an agent. `source` must already be one of the
@@ -161,6 +162,7 @@ pub fn prompt_sent(session: &Value, source: &'static str) {
     let mut properties = agent_properties(session_agent_id(session));
     properties.push(("source", PropertyValue::Enum(source)));
     capture(taxonomy::EVENT_PROMPT_SENT, &properties);
+    onboarding_milestone("first_prompt");
 }
 
 /// What a connecting web or mobile client said about itself. Every field is
@@ -237,9 +239,18 @@ pub fn mobile_keep_awake_connected() {
     }
 }
 
-/// Zero-PII onboarding funnel milestone (`taxonomy::ONBOARDING_STEPS`).
+/// Zero-PII onboarding funnel milestone (`taxonomy::ONBOARDING_STEPS`). The four
+/// once-per-install milestones (`super::onboarding::FUNNEL_MILESTONES`) go through
+/// [`onboarding_milestone`], wherever they come from.
 pub fn onboarding_step(step: &'static str) {
+    if super::onboarding::FUNNEL_MILESTONES.contains(&step) {
+        onboarding_milestone(step);
+        return;
+    }
     note_active_usage();
+    if step == "started" {
+        super::onboarding::note_started();
+    }
     capture(
         taxonomy::EVENT_ONBOARDING_STEP,
         &[("step", PropertyValue::Enum(step))],
@@ -250,10 +261,78 @@ pub fn onboarding_step(step: &'static str) {
     }
 }
 
+/// A once-per-install onboarding milestone (`first_session`, `first_prompt`,
+/// `project_added`, `project_opened`): sent only while the first-run funnel this
+/// install started is open, and only the first time (`super::onboarding`).
+pub fn onboarding_milestone(step: &'static str) {
+    if !super::onboarding::claim(step) {
+        return;
+    }
+    capture(
+        taxonomy::EVENT_ONBOARDING_STEP,
+        &[("step", PropertyValue::Enum(step))],
+    );
+}
+
+/// The user added a project from a client (`/api/addProjectPath`, `/api/createProject`); a
+/// hidden or system project (a Remote Attach carrier) is not one.
+pub fn project_added(project: &Value) {
+    let visible = project.get("visibility").and_then(Value::as_str) != Some("hidden")
+        && project
+            .get("systemKind")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty);
+    if visible {
+        onboarding_milestone("project_added");
+    }
+}
+
+/// How often the frequent `feature.used` actions (a Find search, a Live page
+/// loaded in a browser) are counted per feature, action and client.
+pub const FEATURE_USED_THROTTLE: Duration = Duration::from_secs(60 * 60);
+
+/// One of Ghostex's own features was used (`taxonomy::FEATURES`, CDXC:Telemetry
+/// 2026-12-06 in taxonomy.rs). `client` is set when gxserver knows who asked.
+/// `searched` and a Live page `opened` are throttled to one per hour; the rest
+/// count every time.
+pub fn feature_used(feature: &'static str, action: &'static str, client: Option<&'static str>) {
+    note_active_usage();
+    let mut properties = vec![
+        ("feature", PropertyValue::Enum(feature)),
+        ("action", PropertyValue::Enum(action)),
+    ];
+    if let Some(client) = client {
+        properties.push(("client", PropertyValue::Enum(client)));
+    }
+    if matches!((feature, action), (_, "searched") | ("live_page", "opened")) {
+        let throttle_key = format!("{feature}:{action}:{}", client.unwrap_or("none"));
+        capture_throttled(
+            taxonomy::EVENT_FEATURE_USED,
+            &throttle_key,
+            FEATURE_USED_THROTTLE,
+            &properties,
+        );
+    } else {
+        capture(taxonomy::EVENT_FEATURE_USED, &properties);
+    }
+}
+
+/// The `feature.used` client a request came from: the desktop (owner), a paired
+/// phone (device), or the `ghostex` CLI and agents (session token).
+pub fn feature_client_for(caller: &crate::security::Principal) -> Option<&'static str> {
+    use crate::security::Principal;
+    match caller {
+        Principal::Owner { .. } => Some("desktop"),
+        Principal::Device { .. } => Some("mobile"),
+        Principal::Session { .. } | Principal::LocalAgent => Some("cli"),
+        _ => None,
+    }
+}
+
 /// Zero-PII reliability failure counter (`taxonomy::RELIABILITY_ERROR_CATEGORIES`).
 /// Throttled per `(category, agent_id)` so a retry loop never floods the queue.
 pub fn reliability_error(category: &'static str, agent_id: Option<&str>) {
-    reliability_error_with_reason(category, agent_id, None);
+    reliability_error_properties(category, agent_id, None, None);
 }
 
 /// [`reliability_error`] with the closed `reason` a phone gives for `mobile_connect_failed`
@@ -261,6 +340,25 @@ pub fn reliability_error(category: &'static str, agent_id: Option<&str>) {
 pub fn reliability_error_with_reason(
     category: &'static str,
     agent_id: Option<&str>,
+    reason: Option<&'static str>,
+) {
+    reliability_error_properties(category, agent_id, None, reason);
+}
+
+/// [`reliability_error`] naming where an agent launch failed
+/// (`taxonomy::RELIABILITY_ERROR_STAGES`).
+pub fn reliability_error_at(
+    category: &'static str,
+    agent_id: Option<&str>,
+    stage: Option<&'static str>,
+) {
+    reliability_error_properties(category, agent_id, stage, None);
+}
+
+fn reliability_error_properties(
+    category: &'static str,
+    agent_id: Option<&str>,
+    stage: Option<&'static str>,
     reason: Option<&'static str>,
 ) {
     let normalized_agent = agent_id
@@ -271,13 +369,18 @@ pub fn reliability_error_with_reason(
     if let Some(agent) = normalized_agent {
         properties.push(("agent_id", PropertyValue::Enum(agent)));
     }
+    if let Some(stage) = stage {
+        properties.push(("stage", PropertyValue::Enum(stage)));
+    }
     if let Some(reason) = reason {
         properties.push(("reason", PropertyValue::Enum(reason)));
     }
-    let throttle_key = match reason {
-        Some(reason) => format!("{category}:{}:{reason}", normalized_agent.unwrap_or("none")),
-        None => format!("{category}:{}", normalized_agent.unwrap_or("none")),
-    };
+    let throttle_key = format!(
+        "{category}:{}:{}:{}",
+        normalized_agent.unwrap_or("none"),
+        stage.unwrap_or("none"),
+        reason.unwrap_or("none")
+    );
     capture_throttled(
         taxonomy::EVENT_RELIABILITY_ERROR,
         &throttle_key,
@@ -289,6 +392,15 @@ pub fn reliability_error_with_reason(
 /// [`reliability_error`] resolving the agent id from a session row, omitting
 /// `agent_id` for plain terminal sessions.
 pub fn reliability_error_for_session(category: &'static str, session: &Value) {
+    reliability_error_for_session_at(category, session, None);
+}
+
+/// [`reliability_error_for_session`] naming where an agent launch failed.
+pub fn reliability_error_for_session_at(
+    category: &'static str,
+    session: &Value,
+    stage: Option<&'static str>,
+) {
     let has_agent = session
         .get("agentId")
         .and_then(Value::as_str)
@@ -298,7 +410,7 @@ pub fn reliability_error_for_session(category: &'static str, session: &Value) {
             .and_then(Value::as_str)
             .is_some_and(|value| !value.trim().is_empty());
     let agent = has_agent.then(|| session_agent_id(session));
-    reliability_error(category, agent);
+    reliability_error_at(category, agent, stage);
 }
 
 /*

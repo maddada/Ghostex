@@ -10,6 +10,15 @@
 //! - "Always" (`scope: "always"`): turns off `offerCompactBeforeSending` in Settings, which can be
 //!   switched back on under Settings > Agents > Claude Code.
 //!
+//! CDXC:SessionChat 2026-12-07 DECISION:
+//! User: "when u show the compact and send thing please keep it shown for 10 seconds if user
+//! doesn't pick just do the last action he did when he saw this last time (save it accross all
+//! projects and sessions once and use it, if he didn't do this action before then just do compact
+//! and send)". The open card counts down 10 seconds and then runs the user's last pick, kept
+//! app-wide in the computer's `compactBeforeSendingChoice` setting (Compact, then send when there
+//! is none). Typing, any press on the card, or switching away stops the countdown; closing the
+//! card ends it. Supersedes the 2026-11-22 card that waited for a pick indefinitely.
+//!
 //! Cache expiry rules:
 //! - Claude Code: uses `claudeStatus.promptCache` (`warm == false` or `now_ms >= expiresAt * 1000`),
 //!   falling back to 1 hour since the newest transcript row when `promptCache` is absent.
@@ -41,6 +50,27 @@ pub const COMPACT_PROMPT_TIMER: &str = "composer.compactPrompt";
 
 /// Host action emitted when the user picks "Always" under "Don't ask again".
 pub const DISABLE_OFFER_HOST_ACTION: &str = "disableOfferCompactBeforeSending";
+
+/// The timer that steps the open card's countdown each second and runs the pick when it ends.
+pub const COMPACT_COUNTDOWN_TIMER: &str = "composer.compactCountdown";
+
+/// Host action that saves the user's pick app-wide (`compactBeforeSendingChoice`), with
+/// `{ "choice": "compact" | "send" }`.
+pub const REMEMBER_CHOICE_HOST_ACTION: &str = "rememberCompactBeforeSendingChoice";
+
+/// The settings key holding the user's last pick.
+pub const CHOICE_SETTING: &str = "compactBeforeSendingChoice";
+
+/// How long the card waits for a pick before running the last one.
+pub const COUNTDOWN_MS: f64 = 10_000.0;
+
+/// The pick the countdown runs: the user's last one, or Compact, then send before any.
+pub fn choice(state: &ChatState) -> &'static str {
+    match state.core.compact_before_sending_choice.as_deref() {
+        Some("send") => "send",
+        _ => "compact",
+    }
+}
 
 enum CacheStatus {
     /// Prompt cache is currently warm; `expires_at_ms` is when it will expire.
@@ -111,7 +141,13 @@ fn context_tokens(state: &ChatState) -> Option<u64> {
         .get("contextUsage")?;
     let used = usage
         .get("usedTokens")
-        .and_then(|v| v.as_u64().or_else(|| v.as_f64().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n.round() as u64)))
+        .and_then(|v| {
+            v.as_u64().or_else(|| {
+                v.as_f64()
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .map(|n| n.round() as u64)
+            })
+        })
         .or_else(|| {
             let pct = usage.get("usedPercentage")?.as_f64()?;
             let win = usage.get("windowSize")?.as_f64()?;
@@ -127,7 +163,9 @@ fn context_tokens(state: &ChatState) -> Option<u64> {
 /// Determines whether the chat's prompt cache has expired (or when it will).
 fn cache_status(state: &ChatState, agent: &str, now_ms: i64) -> CacheStatus {
     let newest = newest_transcript_row_at(state);
-    let idle_ms = newest.map(|ts| now_ms.saturating_sub(ts)).filter(|ms| *ms >= 0);
+    let idle_ms = newest
+        .map(|ts| now_ms.saturating_sub(ts))
+        .filter(|ms| *ms >= 0);
 
     if matches!(agent, "claude" | "openclaude") {
         if let Some(cache) = state
@@ -222,7 +260,9 @@ fn eligible_base(state: &ChatState) -> Option<(&'static str, u64)> {
     if !is_enabled(state)
         || state.composer.compact_prompt_dismissed_session
         || crate::session::working::is_working(state)
-        || !crate::composer::document::queue(state).capabilities.can_queue
+        || !crate::composer::document::queue(state)
+            .capabilities
+            .can_queue
     {
         return None;
     }
@@ -249,13 +289,28 @@ pub fn compact_before_send(
     };
     let tokens_label = format_tokens(tokens);
     let idle_label = idle_ms.and_then(format_idle_duration);
+    let open = state.composer.compact_prompt_open;
+    let choice = choice(state);
+    let countdown_seconds = state
+        .composer
+        .compact_prompt_countdown_until
+        .filter(|_| open)
+        .map(|until| ((until - context.now_ms) / 1000.0).ceil().clamp(1.0, 10.0) as u32);
+    let countdown_label = countdown_seconds.map(|seconds| match choice {
+        "send" => format!("Sending in {seconds}s"),
+        _ => format!("Compacting in {seconds}s"),
+    });
     Some(CompactBeforeSendOffer {
-        open: state.composer.compact_prompt_open,
+        open,
         tokens,
         tokens_label,
         idle_label,
         title: "Compact this chat first?".to_string(),
         detail: "This chat is long and its prompt cache has expired. Compacting first shrinks it before sending, which saves usage.".to_string(),
+        choice: choice.to_string(),
+        countdown_seconds,
+        countdown_label,
+        auto_run: state.composer.compact_prompt_auto_run.filter(|_| open),
     })
 }
 
@@ -263,6 +318,9 @@ pub fn compact_before_send(
 pub fn open(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     if compact_before_send(state, context).is_some() {
         state.composer.compact_prompt_open = true;
+        state.composer.compact_prompt_opens += 1;
+        state.composer.compact_prompt_auto_run = None;
+        state.composer.compact_prompt_countdown_until = Some(context.now_ms + COUNTDOWN_MS);
         state.core.request_publish();
     }
     Vec::new()
@@ -274,13 +332,86 @@ pub fn close(state: &mut ChatState) -> Vec<Effect> {
         state.composer.compact_prompt_open = false;
         state.core.request_publish();
     }
+    hold(state);
     Vec::new()
+}
+
+/// Stops the card's countdown (typing, a press on the card, switching away); the card stays.
+pub fn hold(state: &mut ChatState) {
+    if state
+        .composer
+        .compact_prompt_countdown_until
+        .take()
+        .is_some()
+    {
+        state.core.request_publish();
+    }
+    state.core.timers.cancel(COMPACT_COUNTDOWN_TIMER);
+}
+
+/// Keeps a Send or Compact made while the card is open as the app-wide pick, saving it through
+/// the host when it differs from the one already kept.
+pub fn remember_pick(
+    state: &mut ChatState,
+    kind: &crate::action::ActionKind,
+    text: &str,
+) -> Vec<Effect> {
+    use crate::action::ActionKind;
+    // A slash command goes past the card and is not a pick.
+    if !state.composer.compact_prompt_open || text.trim_start().starts_with('/') {
+        return Vec::new();
+    }
+    let picked = match *kind {
+        ActionKind::Compact => "compact",
+        ActionKind::Send => "send",
+        _ => return Vec::new(),
+    };
+    let unchanged = state.core.compact_before_sending_choice.as_deref() == Some(picked);
+    state.core.compact_before_sending_choice_from_host = true;
+    state.core.compact_before_sending_choice = Some(picked.to_string());
+    if unchanged {
+        return Vec::new();
+    }
+    vec![Effect::HostAction {
+        action: REMEMBER_CHOICE_HOST_ACTION.to_string(),
+        params: Box::new(json!({ "choice": picked })),
+    }]
+}
+
+/// Steps the open card's countdown: a redraw each whole second, and the pick once it ends.
+fn settle_countdown(state: &mut ChatState, context: &ChatContext) {
+    if state.core.timer_fired(COMPACT_COUNTDOWN_TIMER) {
+        state.core.request_publish();
+    }
+    if !state.composer.compact_prompt_open {
+        hold(state);
+        return;
+    }
+    let Some(until) = state.composer.compact_prompt_countdown_until else {
+        state.core.timers.cancel(COMPACT_COUNTDOWN_TIMER);
+        return;
+    };
+    let left = until - context.now_ms;
+    if left <= 0.0 {
+        state.composer.compact_prompt_countdown_until = None;
+        state.composer.compact_prompt_auto_run = Some(state.composer.compact_prompt_opens);
+        state.core.timers.cancel(COMPACT_COUNTDOWN_TIMER);
+        state.core.request_publish();
+        return;
+    }
+    // Due when the shown whole-second count next drops, or when the countdown ends.
+    let next_step = left - ((left / 1000.0).ceil() - 1.0) * 1000.0;
+    state
+        .core
+        .timers
+        .arm(COMPACT_COUNTDOWN_TIMER, context.now_ms, next_step.max(1.0));
 }
 
 /// Handles "Don't ask again": `"session"` suppresses for this chat only; `"always"` turns off
 /// `offerCompactBeforeSending` globally via a host action.
 pub fn dismiss(state: &mut ChatState, scope: &str) -> Vec<Effect> {
     state.composer.compact_prompt_open = false;
+    hold(state);
     state.composer.compact_prompt_dismissed_session = true;
     state.core.request_publish();
     if scope == "always" {
@@ -295,9 +426,15 @@ pub fn dismiss(state: &mut ChatState, scope: &str) -> Vec<Effect> {
     }
 }
 
+/// Settles the offer and the open card's countdown.
+pub fn settle(state: &mut ChatState, context: &ChatContext) {
+    settle_offer(state, context);
+    settle_countdown(state, context);
+}
+
 /// Arms the redraw timer for when an open qualifying chat's cache expires, and closes an open
 /// prompt if the chat is no longer eligible.
-pub fn settle(state: &mut ChatState, context: &ChatContext) {
+fn settle_offer(state: &mut ChatState, context: &ChatContext) {
     if state.core.timer_fired(COMPACT_PROMPT_TIMER) {
         state.core.request_publish();
     }
@@ -323,12 +460,11 @@ pub fn settle(state: &mut ChatState, context: &ChatContext) {
                 .map(|at| (at.saturating_add(1)) as f64)
                 .filter(|due| *due > context.now_ms);
             match due {
-                Some(due) => {
-                    state
-                        .core
-                        .timers
-                        .arm(COMPACT_PROMPT_TIMER, context.now_ms, due - context.now_ms)
-                }
+                Some(due) => state.core.timers.arm(
+                    COMPACT_PROMPT_TIMER,
+                    context.now_ms,
+                    due - context.now_ms,
+                ),
                 None => {
                     state.core.timers.cancel(COMPACT_PROMPT_TIMER);
                 }

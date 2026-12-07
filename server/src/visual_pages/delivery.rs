@@ -232,7 +232,74 @@ async fn attempt(
     record: &Value,
     job: Delivery,
 ) -> Result<(), String> {
-    let reference = record["sessionRef"].as_str().unwrap_or_default().trim();
+    let owner_ref = record["sessionRef"].as_str().unwrap_or_default().trim();
+    // Coordinators v2: when a worker thread published this question page directly into its
+    // coordinator's Inbox (`replyToSessionRef`), deliver the user's answers straight back to that
+    // worker thread while it is still open and unresolved, and record only a passive digest note
+    // on the coordinator (avoiding a needless coordinator wake-up).
+    let direct_worker_target: Option<(String, String, String)> = record["replyToSessionRef"]
+        .as_str()
+        .map(str::trim)
+        .filter(|r| !r.is_empty() && r.starts_with(&format!("{}:", state.metadata.server_id)))
+        .and_then(|worker_ref| {
+            let (Some(wp), Some(ws)) =
+                crate::agent_hooks::probing::parse_global_session_ref(worker_ref)
+            else {
+                return None;
+            };
+            let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+            let thread = crate::coordinators::read_thread(&db, &wp, &ws).ok()??;
+            if thread.is_resolved() {
+                return None;
+            }
+            let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+            let title = repo
+                .get_session(&wp, &ws)
+                .ok()??
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("thread")
+                .to_string();
+            Some((wp, ws, title))
+        });
+    if let Some((wp, ws, thread_title)) = direct_worker_target {
+        let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
+        let started = Instant::now();
+        let (error, _) = super::answers::deliver_message(
+            state,
+            wp,
+            ws,
+            job.message,
+            request_id,
+            job.as_user,
+            job.collab,
+        )
+        .await;
+        log_timing(
+            state,
+            "visualPageWorkerDirectSend",
+            started.elapsed(),
+            json!({"pageId": id}),
+        );
+        if error.is_none() {
+            if let (Some(cp), Some(cs)) =
+                crate::agent_hooks::probing::parse_global_session_ref(owner_ref)
+            {
+                let page_title = record["title"].as_str().unwrap_or("Live page");
+                if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+                    crate::coordinators::record_coordinator_digest(
+                        &db,
+                        &(cp, cs),
+                        &format!(
+                            "User answered Live page \"{page_title}\" (routed directly to thread \"{thread_title}\")"
+                        ),
+                    );
+                }
+            }
+        }
+        return error.map_or(Ok(()), |error| Err(plain_reason(&error)));
+    }
+    let reference = owner_ref;
     let Some((server_id, _)) = reference.split_once(':') else {
         return Err("The original chat could not be found.".to_string());
     };

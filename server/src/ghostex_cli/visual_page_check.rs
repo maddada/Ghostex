@@ -321,7 +321,7 @@ pub(crate) fn has_chrome() -> bool {
 /// returning blocking defects separately from non-blocking warnings. Used by `ghostex show`
 /// (both local and `--computer` remote pages) and `forward_thread_pages`.
 pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport> {
-    let checks = DEFAULT_CHECKS
+    let mut checks: Vec<PageCheck> = DEFAULT_CHECKS
         .iter()
         .map(|&(width, text_scale)| PageCheck {
             width,
@@ -329,7 +329,15 @@ pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport
             light: false,
             screenshot: None,
         })
-        .collect::<Vec<_>>();
+        .collect();
+    // Coordinators v2: also validate a light-mode desktop render so dark-only contrast bugs fail
+    // before a page reaches the user's Inbox.
+    checks.push(PageCheck {
+        width: 900,
+        text_scale: 1.0,
+        light: true,
+        screenshot: None,
+    });
     let results = check_prepared_html(prepared_html, &checks)?;
     let mut blocking = Vec::new();
     let mut phone = Vec::new();
@@ -533,9 +541,10 @@ return new Promise(function(done){
 ///   reaches (a centred row in an `overflow-x:auto` box);
 /// - `overlap`: text drawn over other text, a fixed box included; the answered pill floats over
 ///   the page on purpose, so it counts only when it covers text or a control with the page
-///   scrolled to its end, where the kit gives it room.
+///   scrolled to its end, where the kit gives it room;
+/// - `ink`: how many of the page's characters show (`blank_finding`).
 ///
-/// Each names the element by a CSS selector unique in the page.
+/// Each of the others names the element by a CSS selector unique in the page.
 const INSPECT: &str = r###"function(scale){
 return new Promise(function(done){
 var LIMIT=8000,SHOWN=12,SKIP=/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|BR|WBR|HEAD|META|LINK|TITLE|OPTION|TEXTAREA|INPUT|SELECT)$/;
@@ -667,7 +676,44 @@ function problems(){
     if(hit&&out.overlap.length<SHOWN)out.overlap.push({element:selector(pill),text:pill.textContent.trim(),fixed:true,other:selector(hit),otherText:hit.textContent.trim().slice(0,60),end:true});
   }
   });
+  out.ink=ink();
   return out;
+}
+/* How much of the page's own text a reader can see (characters, spaces aside): text that is hidden, see-through, the colour of what is behind it, or placed off the page does not count; the kit's own controls are left out. `media` is whether a picture, chart or frame shows. */
+function ink(){
+  var KIT=".gx-theme-switch,#gx-tip,#gx-peek,#gx-layout-notice,.gx-outside-bar,.gx-tally,.gx-rowbar,gx-questions[data-gx-seen]";
+  var de=document.documentElement,W=Math.max(de.scrollWidth,de.clientWidth),H=Math.max(de.scrollHeight,document.body.scrollHeight),sx=scrollX,sy=scrollY;
+  var total=0,seen=0,w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),t;
+  while((t=w.nextNode())){
+    var chars=t.data.replace(/\s+/g,"").length;if(!chars)continue;var p=t.parentElement;
+    if(!p||p.closest("script,style,noscript,template,textarea,select,title")||p.closest(KIT))continue;
+    total+=chars;
+    if(!visible(p)||!inked(p))continue;
+    if(textRects(t).some(function(r){var x=r.left+sx,y=r.top+sy;return x+r.width>0&&y+r.height>0&&x<W&&y<H;}))seen+=chars;
+  }
+  var media=Array.prototype.some.call(document.body.querySelectorAll("img,svg,canvas,video,iframe,object,embed"),function(m){
+    if(m.closest(KIT)||!visible(m))return false;var r=m.getBoundingClientRect();return r.width>=24&&r.height>=24;
+  });
+  return {text:total,shown:seen,media:media};
+}
+function rgba(c){
+  var m=/^rgba?\(([^)]*)\)$/.exec((c||"").trim());if(!m)return null;
+  var v=m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat);if(v.length<3||v.some(isNaN))return null;
+  return {r:v[0],g:v[1],b:v[2],a:v.length>3?v[3]:1};
+}
+function lum(c){return [c.r,c.g,c.b].map(function(x){x/=255;return x<=0.03928?x/12.92:Math.pow((x+0.055)/1.055,2.4);}).reduce(function(s,x,i){return s+x*[0.2126,0.7152,0.0722][i];},0);}
+/* Whether the text of `e` is drawn in a colour that stands out from the solid colour behind it. A colour the check cannot read counts as drawn. */
+function inked(e){
+  var cs=getComputedStyle(e),fill=rgba(cs.webkitTextFillColor)||rgba(cs.color);
+  if(!fill)return true;if(fill.a<0.15)return false;
+  var back=null;
+  for(var n=e;n;n=n.parentElement){
+    var ns=getComputedStyle(n),b=rgba(ns.backgroundColor);
+    if(n!==document.documentElement&&ns.backgroundImage&&ns.backgroundImage!=="none")return true;
+    if(b&&b.a>=0.9){back=b;break;}
+  }
+  if(!back)return true;
+  var a=lum(fill),b2=lum(back);return (Math.max(a,b2)+0.05)/(Math.min(a,b2)+0.05)>=1.15;
 }
 });
 }"###;
@@ -889,7 +935,26 @@ pub(crate) fn problem_findings(report: &Value) -> Vec<String> {
         "Scrolled to the end, the answered pill covers content. The kit leaves room for it after the page's last box, so something reaches into that room (a fixed height on html or body, or a box placed at the bottom):",
         over(pill_at_end),
     ));
+    findings.extend(blank_finding(problems.get("ink")));
     findings
+}
+
+/// A page that shows the reader none of its text (and no picture in its place) reads as blank.
+///
+/// CDXC:SessionChat 2026-12-07 WHY:
+/// A status page with its words in the HTML reached the user as "completely blank"; the other checks only look at boxes that overflow or overlap, so nothing ever asked whether the words show. Words that are hidden, see-through, drawn in the colour of the solid box behind them, or placed off the page count as not shown; a colour the check cannot read counts as shown, so it never refuses a page it cannot judge.
+fn blank_finding(ink: Option<&Value>) -> Option<String> {
+    let ink = ink.filter(|ink| ink.is_object())?;
+    let count = |key: &str| ink.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    if count("shown") > 0.0 {
+        return None;
+    }
+    if count("text") > 0.0 {
+        return Some("The page shows none of its text: every word is hidden (display:none, visibility:hidden or opacity:0 on it or a box around it), see-through, the same colour as the box behind it, or placed off the page. Make the text visible.".to_string());
+    }
+    (ink.get("media").and_then(Value::as_bool) != Some(true)).then(|| {
+        "The page shows nothing: it has no text and no picture, chart or frame. Put what the page is about in it.".to_string()
+    })
 }
 
 /// The questions that sit under mockups although none of the mockups got a Pick button, from the

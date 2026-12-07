@@ -264,6 +264,7 @@ pub fn has_recent_activity_since_heartbeat(
 pub fn wipe_all_state(db: &Connection) {
     clear_pending_switches();
     clear_pending_activity();
+    super::onboarding::clear();
     if let Err(error) = db.execute(
         "DELETE FROM metadata WHERE key = ?1",
         [ANALYTICS_STATE_METADATA_KEY],
@@ -274,11 +275,12 @@ pub fn wipe_all_state(db: &Connection) {
 
 /// Wipes all product telemetry detail fields from `analytics.state.v1`
 /// (`lastHeartbeatAt`, `lastActivityAt`, `cachedAccounts`, `builtInExtensionsOn`,
-/// `builtInExtensionsKnown`, `lastMobileHelloAt`, `sessionModeSwitches`),
+/// `builtInExtensionsKnown`, `lastMobileHelloAt`, `sessionModeSwitches`, `onboardingFunnel`),
 /// retaining ONLY `lastWeeklyCountAt` so `install.weekly_count` never fires
 /// more than once every 7 days when the UI toggle is OFF (Q29).
 pub fn wipe_product_state(db: &Connection) {
     clear_pending_switches();
+    super::onboarding::clear();
     let kept_weekly = read_analytics_state(db).and_then(|value| {
         value
             .get(LAST_WEEKLY_COUNT_AT_KEY)
@@ -598,6 +600,12 @@ pub fn clear_cached_accounts(db: &Connection) {
     update_state(db, |state| {
         state.remove(CACHED_ACCOUNTS_KEY);
     });
+}
+
+/// The first-run onboarding funnel (`super::onboarding`): when it started and
+/// which milestones already fired.
+pub fn write_onboarding_funnel(db: &Connection, funnel: Value) {
+    write_state_key(db, super::onboarding::ONBOARDING_FUNNEL_KEY, funnel);
 }
 
 fn write_state_key(db: &Connection, key: &str, value: Value) {
