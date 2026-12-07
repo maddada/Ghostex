@@ -4,7 +4,7 @@
 //! event's fixed words from `ALERT_WORDS` under the fixed title `ALERT_TITLE`, so nobody can put their own words
 //! into the alert's clear text through the relay. The names are meant to travel only inside `envelope`, which the
 //! computer is meant to encrypt for the phone's notification service extension. What else reaches Apple readable
-//! is held to the form of identifiers: `threadId` is `<machineId>:<sessionId>`, `data` carries the identifiers a
+//! is held to the form of identifiers: `threadId` is one identifier, `data` carries the identifiers a
 //! tap needs and an app link, and `sound` names a sound file of the app. The relay enforces form and size; that the
 //! envelope really is encrypted and that the identifiers carry no names only the computer that sends and the phone
 //! that receives can guarantee. A widget push carries no snapshot content: its fixed payload, the token, push type,
@@ -52,6 +52,8 @@ const ENVELOPE_TAG_BYTES: usize = 16;
 /// Meant to match the phone's limits for the identifiers of a push (`src/notifications/pushMessage.ts` in the
 /// phone app; not checked here).
 const IDENTIFIER_MAX: usize = 64;
+/// gxserver's machine id and session id, each up to `IDENTIFIER_MAX`, joined by `:`.
+const THREAD_ID_MAX: usize = 2 * IDENTIFIER_MAX + 1;
 const NOTIFICATION_ID_MAX: usize = 128;
 /// The only links an alert carries open the phone app.
 const APP_LINK_PREFIX: &str = "ghostex://";
@@ -82,7 +84,8 @@ pub struct AlertRequest {
     /// only the form). Alerts only.
     #[serde(default)]
     pub envelope: Option<String>,
-    /// `<machineId>:<sessionId>`; iOS stacks the alerts of one thread together (Apple's documentation). Alerts only.
+    /// gxserver's `<machineId>:<sessionId>`, taken whole; iOS stacks the alerts of one thread together (Apple's
+    /// documentation). Alerts only.
     #[serde(default)]
     pub thread_id: Option<String>,
     /// What a tap on the alert is meant to open, as the phone reads it (not checked here). Alerts only.
@@ -189,11 +192,11 @@ fn identifier(value: &str, max: usize) -> bool {
     (1..=max).contains(&value.len()) && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
 }
 
-/// `<machineId>:<sessionId>`, each an identifier.
+/// One identifier of up to `THREAD_ID_MAX` characters, not split.
+///
+/// CDXC:Notifications 2026-12-07 WHY: gxserver writes `<machineId>:<sessionId>` (server/src/push/message.rs, `thread_id`), but the machine id the phone registers may itself hold a colon, so splitting at the first `:` refused alerts that gxserver's Expo push delivers (a machine id `:lab`, or a colon in a long one). Expo takes the thread id as an opaque string; so does the relay, with the identifier rule for its characters.
 fn valid_thread_id(thread_id: &str) -> bool {
-    thread_id.split_once(':').is_some_and(|(machine, session)| {
-        identifier(machine, IDENTIFIER_MAX) && identifier(session, IDENTIFIER_MAX)
-    })
+    identifier(thread_id, THREAD_ID_MAX)
 }
 
 fn valid_data(data: &AlertData) -> bool {
@@ -291,7 +294,7 @@ pub fn prepare_alert(request: AlertRequest, now: i64) -> Result<NativePush, Refu
     if let Some(thread_id) = request.thread_id {
         if !valid_thread_id(&thread_id) {
             return Err(Refusal::bad(
-                "threadId must be <machineId>:<sessionId>, each 1 to 64 printable characters without spaces.",
+                "threadId must be 1 to 129 printable characters without spaces.",
             ));
         }
         aps.insert("thread-id".into(), json!(thread_id));
