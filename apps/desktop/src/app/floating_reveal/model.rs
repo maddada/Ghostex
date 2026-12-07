@@ -342,25 +342,44 @@ impl GhostexGpuiApp {
             && self.floating_reveal_full_height(content)
     }
 
-    /// The floating sidebar's top row while the panel shows the window's lights at its start: where
-    /// its buttons may start (the docked row's reserve) and how much lower than the docked row's
-    /// the lights sit in the panel (native_sidebar/navigation.rs). None while it shows no lights.
-    /// The lights sit in and down by the work area frame's gutter and so does the panel
+    /// The floating sidebar's top row while the panel shows the window's lights at its start: the
+    /// window x its buttons may start at (the docked row's reserve) and how much lower than the
+    /// docked row's the lights sit in the panel (native_sidebar/navigation.rs). None while it shows
+    /// no lights. The lights sit in and down by the work area frame's gutter and so does the panel
     /// (`floating_reveal_card_inset`), so in the panel they sit at AppKit's own place.
     ///
     /// A panel that joins the rail (`floating_panel_joins_rail`) starts at the window's top, a
-    /// frame gutter above the lights' row, so its row starts that much lower.
+    /// frame gutter above the lights' row, so its row starts that much lower, and its buttons start
+    /// past the step it takes around the lights (`floating_reveal_lights_tab`), as the header's do.
     pub(crate) fn floating_sidebar_lights_row(&self) -> Option<(f32, f32)> {
         let content = self.floating_reveal_content();
         self.floating_reveal_carries_window_controls(content)
             .then(|| {
-                let gutter = if self.floating_panel_joins_rail(content) {
-                    crate::app::helpers::WORK_AREA_FRAME_MARGIN
+                if self.floating_panel_joins_rail(content) {
+                    (
+                        crate::app::helpers::mac_lights_tab_button_x(),
+                        crate::app::helpers::WORK_AREA_FRAME_MARGIN,
+                    )
                 } else {
-                    0.0
-                };
-                (crate::app::helpers::sidebar_toggle_edge_x(true), gutter)
+                    (crate::app::helpers::sidebar_toggle_leading_x(true), 0.0)
+                }
             })
+    }
+
+    /// The step the floating panel carrying `content` takes from its top-left corner around the
+    /// window's lights, in the panel's own coordinates: the tab under the lights that the work area
+    /// card steps around with the sidebar hidden, the same shape at the same place in the window
+    /// (`window_lights_tab`), here from the window's top. Only a panel that joins the rail has one.
+    ///
+    /// CDXC:Titlebar 2026-12-08 DECISION:
+    /// User, on the floating sidebar the rail's hover opens from the window's top (Q776): "floating but expanded on hover sidebar showing the traffic lights looking wrongly plced". The panel started at the rail's edge, under the green light, so the lights sat half on the rail and half on the panel, through holes in it. The panel now leaves out the same tab the work area card steps around, so the lights sit wholly on the rail's colour as they do with the panel closed, and the panel's hairline follows the step (floating_reveal/window.rs). The floating chat that joins the rail takes the same step. Full screen, Windows and Linux are unchanged.
+    pub(crate) fn floating_reveal_lights_tab(
+        &self,
+        content: FloatingRevealContent,
+    ) -> Option<crate::app::element::WorkAreaCardNotch> {
+        self.floating_panel_joins_rail(content).then(|| {
+            crate::app::sidebar_rail::window_lights_tab(self.floating_reveal_left_inset(), 0.0)
+        })
     }
 
     /// macOS, outside full screen: the full-height panel joins the rail as the docked

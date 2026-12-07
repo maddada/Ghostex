@@ -86,10 +86,18 @@ const RAIL_DIVIDER_TOP: f32 = -crate::app::helpers::WORK_AREA_FRAME_MARGIN;
 #[cfg(ghostex_web)]
 const RAIL_DIVIDER_TOP: f32 = 0.0;
 
-/// How far the card's step around the macOS lights (`work_area_card_notch`) ends before the header's
-/// first button, so the bell keeps its place and a little air from the tab's edge.
+/// The rail-coloured tab under the macOS lights, for a surface whose top-left corner is at window
+/// (`left`, `top`) and steps around them: the work area card with the sidebar hidden
+/// (`work_area_card_notch`) and the floating panels that join the rail (`floating_reveal_lights_tab`).
+/// One shape for both, so the panel's step lands exactly on the card's: it ends
+/// `mac_lights_tab_right` in from the window's left, at the header's bottom.
 #[cfg(not(ghostex_web))]
-const WORK_AREA_CARD_NOTCH_BUTTON_GAP: f32 = 4.0;
+pub(crate) fn window_lights_tab(left: f32, top: f32) -> crate::app::element::WorkAreaCardNotch {
+    crate::app::element::WorkAreaCardNotch {
+        width: crate::app::helpers::mac_lights_tab_right() - left,
+        height: WORK_AREA_FRAME_MARGIN + crate::app::consts::WORKAREA_HEADER_HEIGHT - top,
+    }
+}
 
 /// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drag.rs::drop_line`).
 const RAIL_DROP_LINE_HEIGHT: f32 = 2.0;
@@ -180,16 +188,14 @@ impl GhostexGpuiApp {
         // spacer takes the border off it, render/workarea_header/band.rs).
         (width > WORK_AREA_FRAME_BORDER).then(|| crate::app::element::WorkAreaCardNotch {
             width,
-            height: crate::app::consts::WORKAREA_HEADER_HEIGHT,
+            ..window_lights_tab(self.sidebar_rail_width(), WORK_AREA_FRAME_MARGIN)
         })
     }
 
     /// The step's width with the sidebar hidden, from the rail's edge.
     #[cfg(not(ghostex_web))]
     pub(crate) fn work_area_card_notch_full_width(&self) -> f32 {
-        crate::app::helpers::sidebar_toggle_leading_x(true)
-            - WORK_AREA_CARD_NOTCH_BUTTON_GAP
-            - self.sidebar_rail_width()
+        window_lights_tab(self.sidebar_rail_width(), WORK_AREA_FRAME_MARGIN).width
     }
 
     /// The work area frame's gutter left of the card: none beside the rail while the sidebar is

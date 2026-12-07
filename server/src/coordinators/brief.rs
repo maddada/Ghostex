@@ -254,7 +254,12 @@ pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
     );
     // CDXC:Coordinators 2026-11-20 WHY: user: "people really love screenshots ... when a coordinator has a worker use cua-driver (or test a website, any GUI work), it should tell the worker to take screenshots". The coordinator playbook asks for them in its brief; this line makes the thread do it even when the brief forgot, but only when it already drives a GUI, where they cost nothing.
     brief.push_str(
-        "\n- Only when driving an app or browser: size it to at least 1650x962 points, save screenshots of each UI state (before, each step, after) to `~/.local/share/ghostex/i/` and link them. For desktop apps, include occasional full-desktop shots (`-fullscreen` in the name).",
+        "\n- Only when driving an app or browser: size it to at least 1650x962 points, save screenshots of each UI state (before, each step, after) to `~/.local/share/ghostex/i/` and show them as the next line says. For desktop apps, include occasional full-desktop shots (`-fullscreen` in the name).",
+    );
+    // CDXC:Coordinators 2026-12-08 DECISION: user: "live page with the pngs please never paste pngs as text here.. ask the coordinator v2 thread to make sure this doesn't happen!!!" (a coordinator had pasted two screenshot paths from another computer into its reply and a ping). Pictures are shown on a Live page with them embedded, never as image paths in text; a thread on another computer builds the page and gives its path for the coordinator's `ghostex show --computer`.
+    // SEE-ALSO: "Pictures go on a Live page" in playbook.md, the briefs chapter of playbook_chapters.md and "When a report arrives" in playbook_v1.md (releases 2.2 and 1.1 in versions.rs).
+    brief.push_str(
+        "\n- Pictures: show any picture the user should see on a Live page with it embedded (`ghostex show`), never as an image path (`.png`, `.jpg`, `.gif`, `.webp`) pasted as text in your report, a `needs-you` detail, a question or a status: the user can't see a picture from a path. On a different computer from the coordinator, build that page and give its full path in your report; the coordinator publishes it with `ghostex show --computer`.",
     );
     brief
 }

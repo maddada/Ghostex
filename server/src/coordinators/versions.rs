@@ -29,11 +29,18 @@ pub struct CoordinatorRelease {
 }
 
 /// Coordinators v1 (`playbook_v1.md`, `playbook_chapters_v1.md`), oldest first.
-pub const V1_RELEASES: &[CoordinatorRelease] = &[CoordinatorRelease {
-    version: "1.0",
-    instructions: "e5172525df18f103",
-    changes: "",
-}];
+pub const V1_RELEASES: &[CoordinatorRelease] = &[
+    CoordinatorRelease {
+        version: "1.0",
+        instructions: "e5172525df18f103",
+        changes: "",
+    },
+    CoordinatorRelease {
+        version: "1.1",
+        instructions: "056a01efda32165a",
+        changes: "- Pictures go on a Live page: never paste an image path (.png, .jpg, .gif, .webp) as text in a reply, ask, needs-you detail, question or status, because the user can't see a picture from a path. Embed it in a Live page (`ghostex show`); a short reply may use a Markdown image link to a copy in `~/.local/share/ghostex/i/` only when the file is on this computer.\n- A thread on another computer builds the page with its pictures embedded and gives you its path: publish it with `ghostex show --computer <name> <path>`. Briefs that ask for screenshots say the same.",
+    },
+];
 
 /// Coordinators v2 (`playbook.md`, `playbook_chapters.md`), oldest first.
 pub const V2_RELEASES: &[CoordinatorRelease] = &[
@@ -46,6 +53,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         version: "2.1",
         instructions: "056fafe2faa7213c",
         changes: "- When Ghostex updates your instructions it sends you a short \"What changed in Coordinator 2.x\" message like this one, listing only the changes. Follow them from then on; you don't need to re-read your whole guide for it.",
+    },
+    CoordinatorRelease {
+        version: "2.2",
+        instructions: "1cca29a6878bf41e",
+        changes: "- Pictures go on a Live page: never paste an image path (.png, .jpg, .gif, .webp) as text in a reply, ask, needs-you detail, question or status, because the user can't see a picture from a path. Embed it in a Live page (`ghostex show`); a short reply may use a Markdown image link to a copy in `~/.local/share/ghostex/i/` only when the file is on this computer.\n- A thread on another computer builds the page with its pictures embedded and gives you its path: publish it with `ghostex show --computer <name> <path>`. Briefs that ask for screenshots say the same.",
     },
 ];
 

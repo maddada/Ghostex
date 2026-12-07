@@ -146,6 +146,12 @@ static void GhostexGpuiRevealPanelNeverMain(NSWindow *panel) {
 @property(nonatomic) CGFloat bottomRightRadius;
 @property(nonatomic) CGFloat bottomLeftRadius;
 @property(nonatomic) BOOL cornersOwned;
+/// The step the panel's top-left corner takes around the window's lights (`floating_reveal_lights_tab`
+/// in app/floating_reveal/model.rs): the tab's width and height from the panel's left and top edges
+/// and its rounded bottom-right corner's radius. No step while the width is 0.
+@property(nonatomic) CGFloat lightsTabWidth;
+@property(nonatomic) CGFloat lightsTabHeight;
+@property(nonatomic) CGFloat lightsTabRadius;
 - (void)layoutReveal;
 - (void)animateIn;
 - (void)animateTo:(double)target;
@@ -254,12 +260,31 @@ static double GhostexGpuiRevealEaseOut(double t) {
   CGFloat minX = NSMinX(bounds), maxX = NSMaxX(bounds);
   CGFloat topY = content.flipped ? NSMinY(bounds) : NSMaxY(bounds);
   CGFloat bottomY = content.flipped ? NSMaxY(bounds) : NSMinY(bounds);
+  // The tab the panel leaves out under the window's lights, clamped to the panel's live bounds:
+  // while it slides in it can be narrower than the tab. Its left edge stays put through the slide,
+  // so the step keeps its place in the window, level with the work area card's.
+  CGFloat tabWidth = MIN(MAX(0, self.lightsTabWidth), maxX - minX);
+  CGFloat tabHeight = MIN(MAX(0, self.lightsTabHeight), NSHeight(bounds));
+  BOOL tab = tabWidth > 0 && tabHeight > 0;
   CGMutablePathRef path = CGPathCreateMutable();
-  CGPathMoveToPoint(path, NULL, minX, (topY + bottomY) / 2);
-  CGPathAddArcToPoint(path, NULL, minX, topY, maxX, topY, top);
-  CGPathAddArcToPoint(path, NULL, maxX, topY, maxX, bottomY, topRight);
-  CGPathAddArcToPoint(path, NULL, maxX, bottomY, minX, bottomY, bottomRight);
-  CGPathAddArcToPoint(path, NULL, minX, bottomY, minX, topY, bottom);
+  if (tab) {
+    CGFloat stepX = minX + tabWidth;
+    CGFloat stepY = content.flipped ? topY + tabHeight : topY - tabHeight;
+    CGFloat inner = MIN(MAX(0, self.lightsTabRadius), MIN(tabWidth, tabHeight));
+    CGPathMoveToPoint(path, NULL, stepX, topY);
+    CGPathAddArcToPoint(path, NULL, maxX, topY, maxX, bottomY, topRight);
+    CGPathAddArcToPoint(path, NULL, maxX, bottomY, minX, bottomY, bottomRight);
+    CGPathAddArcToPoint(path, NULL, minX, bottomY, minX, topY, bottom);
+    CGPathAddLineToPoint(path, NULL, minX, stepY);
+    CGPathAddArcToPoint(path, NULL, stepX, stepY, stepX, topY, inner);
+    CGPathAddLineToPoint(path, NULL, stepX, topY);
+  } else {
+    CGPathMoveToPoint(path, NULL, minX, (topY + bottomY) / 2);
+    CGPathAddArcToPoint(path, NULL, minX, topY, maxX, topY, top);
+    CGPathAddArcToPoint(path, NULL, maxX, topY, maxX, bottomY, topRight);
+    CGPathAddArcToPoint(path, NULL, maxX, bottomY, minX, bottomY, bottomRight);
+    CGPathAddArcToPoint(path, NULL, minX, bottomY, minX, topY, bottom);
+  }
   CGPathCloseSubpath(path);
   // A hole over each of the window's lights, half a point wider than its 14pt frame, so the light
   // keeps its whole anti-aliased rim over the window's own background, as it does docked. What the
@@ -267,9 +292,9 @@ static double GhostexGpuiRevealEaseOut(double t) {
   // while the lights are lent (`window_lights_over_header` in app/floating_reveal/model.rs). A hole
   // inside the frame covered the rim and made each light look smaller beside the window's own, and
   // one exactly on it still dimmed the rim's outer device pixel (compared at 2x with the docked
-  // lights, 2026-11-07).
+  // lights, 2026-11-07). A panel that steps around the lights leaves them out whole and needs none.
   NSWindow *owner = self.windowLightsOwner;
-  if (self.windowLightsOpen && owner) {
+  if (self.windowLightsOpen && owner && !tab) {
     for (size_t i = 0; i < 3; i++) {
       NSButton *button = [owner standardWindowButton:GhostexGpuiRevealWindowButtons[i]];
       if (!button || button.hidden) continue;
@@ -291,10 +316,15 @@ static double GhostexGpuiRevealEaseOut(double t) {
   if (fresh) [self.panel invalidateShadow];
 }
 
-- (void)setCornerRadii:(const double *)radii {
+- (void)setCornerRadii:(const double *)radii lightsTab:(const double *)lightsTab {
   if (!radii) return;
+  CGFloat tabWidth = lightsTab ? lightsTab[0] : 0;
+  CGFloat tabHeight = lightsTab ? lightsTab[1] : 0;
+  CGFloat tabRadius = lightsTab ? lightsTab[2] : 0;
   if (self.cornersOwned && self.topLeftRadius == radii[0] && self.topRightRadius == radii[1] &&
-      self.bottomRightRadius == radii[2] && self.bottomLeftRadius == radii[3]) {
+      self.bottomRightRadius == radii[2] && self.bottomLeftRadius == radii[3] &&
+      self.lightsTabWidth == tabWidth && self.lightsTabHeight == tabHeight &&
+      self.lightsTabRadius == tabRadius) {
     return;
   }
   if (!self.cornersOwned) {
@@ -306,6 +336,9 @@ static double GhostexGpuiRevealEaseOut(double t) {
   self.topRightRadius = radii[1];
   self.bottomRightRadius = radii[2];
   self.bottomLeftRadius = radii[3];
+  self.lightsTabWidth = tabWidth;
+  self.lightsTabHeight = tabHeight;
+  self.lightsTabRadius = tabRadius;
   [self layoutCornerMask];
   [self.panel invalidateShadow];
 }
@@ -438,7 +471,8 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
                                          double width, double titlebarHeight, double leftInset,
                                          double bottomInset,
                                          bool requested, bool sticky, double slideSeconds,
-                                         bool windowControls, const double *radii) {
+                                         bool windowControls, const double *radii,
+                                         const double *lightsTab) {
   NSView *root = (__bridge NSView *)rootPtr;
   NSView *popup = (__bridge NSView *)popupPtr;
   NSWindow *parent = root.window;
@@ -483,7 +517,7 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
     objc_setAssociatedObject(popup, GhostexGpuiSidebarRevealKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     GhostexGpuiRevealPanelNeverMain(state.panel);
     [state wantWindowLights:windowControls];
-    [state setCornerRadii:radii];
+    [state setCornerRadii:radii lightsTab:lightsTab];
     if (sticky) {
       state.revealTarget = 1;
       state.revealProgress = 1;
@@ -497,7 +531,7 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
     // A settings change reaches the next slide; one already running keeps its clock.
     if (!state.animationTimer) state.slideDuration = slideSeconds;
     [state wantWindowLights:windowControls];
-    [state setCornerRadii:radii];
+    [state setCornerRadii:radii lightsTab:lightsTab];
     [state layoutReveal];
   }
   NSPoint pointer = NSEvent.mouseLocation;
@@ -534,11 +568,11 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
 }
 
 bool GhostexGpuiCompanionRevealUpdate(void *root, void *popup, bool enabled, double width, double titlebarHeight) {
-  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, 0, false, false, 0, 0.22, false, NULL);
+  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, 0, false, false, 0, 0.22, false, NULL, NULL);
 }
 
-bool GhostexGpuiNativeSidebarRevealUpdate(void *root, void *popup, bool enabled, double width, double titlebarHeight, double leftInset, double bottomInset, bool requested, bool sticky, double slideSeconds, bool windowControls, const double *radii) {
-  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, leftInset, bottomInset, requested, sticky, slideSeconds, windowControls, radii);
+bool GhostexGpuiNativeSidebarRevealUpdate(void *root, void *popup, bool enabled, double width, double titlebarHeight, double leftInset, double bottomInset, bool requested, bool sticky, double slideSeconds, bool windowControls, const double *radii, const double *lightsTab) {
+  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, leftInset, bottomInset, requested, sticky, slideSeconds, windowControls, radii, lightsTab);
 }
 
 // Hides or shows the main window's own traffic lights as Rust asks: hidden while the sidebar is
@@ -682,5 +716,22 @@ bool GhostexGpuiReparentPaneNativeView(void *viewPtr, void *parentPtr, void *fro
   if (from && view.window != from.window) return false;
   [view removeFromSuperview];
   [parent addSubview:view];
+  return true;
+}
+
+// Where AppKit put the window's traffic lights, in points from the window's left edge: the close
+// button's left and the zoom button's right (`refresh_window_lights_span` in
+// app/floating_reveal/host_macos.rs). Their size and spacing change between macOS releases, so the
+// tab the work area card and the floating panels step around is measured from them.
+bool GhostexGpuiWindowLightsSpan(void *rootPtr, double *left, double *right) {
+  NSWindow *window = ((__bridge NSView *)rootPtr).window;
+  NSButton *close = [window standardWindowButton:NSWindowCloseButton];
+  NSButton *zoom = [window standardWindowButton:NSWindowZoomButton];
+  if (!close.superview || !zoom.superview || !left || !right) return false;
+  NSRect closeFrame = [close convertRect:close.bounds toView:nil];
+  NSRect zoomFrame = [zoom convertRect:zoom.bounds toView:nil];
+  if (NSMaxX(zoomFrame) <= NSMinX(closeFrame) || NSMinX(closeFrame) < 0) return false;
+  *left = NSMinX(closeFrame);
+  *right = NSMaxX(zoomFrame);
   return true;
 }

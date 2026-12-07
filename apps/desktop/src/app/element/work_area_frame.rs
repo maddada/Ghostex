@@ -240,7 +240,7 @@ const WORK_AREA_CARD_NOTCH_RADIUS: f32 = 10.0;
 impl WorkAreaCardNotch {
     /// The tab's corner radius: `WORK_AREA_CARD_NOTCH_RADIUS`, or the tab's width while it is
     /// narrower, as it gets while the sidebar slides open (`work_area_card_notch`).
-    fn radius(self) -> f32 {
+    pub(crate) fn radius(self) -> f32 {
         WORK_AREA_CARD_NOTCH_RADIUS.min(self.width.max(0.0))
     }
 }
@@ -262,10 +262,8 @@ fn add_notched_card(
         card.right() - d,
         card.bottom() - d,
     );
-    let step_x = card.left() + px(notch.width) + d;
-    let step_y = card.top() + px(notch.height) + d;
+    let (step_x, step_y) = notch_step(card, notch, inset);
     let outer = px(WORK_AREA_FRAME_RADIUS - inset);
-    let inner = px(notch.radius() + inset);
     let convex = |path: &mut PathBuilder, radius: Pixels, to: gpui::Point<Pixels>| {
         path.arc_to(point(radius, radius), px(0.0), false, true, to);
     };
@@ -277,6 +275,33 @@ fn add_notched_card(
     path.line_to(point(left + outer, bottom));
     convex(path, outer, point(left, bottom - outer));
     path.line_to(point(left, step_y));
+    add_notch_corner(path, notch, inset, step_x, step_y);
+    path.line_to(point(step_x, top + outer));
+    convex(path, outer, point(step_x + outer, top));
+    path.close();
+}
+
+/// Where the step's corner is on the edge of a surface whose outer bounds are `surface`, `inset` in
+/// from that edge (half the border for its centre line).
+fn notch_step(surface: Bounds<Pixels>, notch: WorkAreaCardNotch, inset: f32) -> (Pixels, Pixels) {
+    let d = px(inset);
+    (
+        surface.left() + px(notch.width) + d,
+        surface.top() + px(notch.height) + d,
+    )
+}
+
+/// Continues `path` from the tab's bottom edge round the tab's rounded corner up to its right edge,
+/// the edge following the tab on the inside, `inset` in. The work area card's outline and the
+/// floating panel's hairline (`floating_panel_lights_tab_edge`) both take the step from here.
+fn add_notch_corner(
+    path: &mut PathBuilder,
+    notch: WorkAreaCardNotch,
+    inset: f32,
+    step_x: Pixels,
+    step_y: Pixels,
+) {
+    let inner = px(notch.radius() + inset);
     path.line_to(point(step_x - inner, step_y));
     path.arc_to(
         point(inner, inner),
@@ -285,9 +310,6 @@ fn add_notched_card(
         false,
         point(step_x, step_y - inner),
     );
-    path.line_to(point(step_x, top + outer));
-    convex(path, outer, point(step_x + outer, top));
-    path.close();
 }
 
 /// Adds the tab, the part of the card's rectangle the step leaves out, as one closed subpath.
@@ -391,6 +413,35 @@ pub(crate) fn work_area_card_notch_overlay(
             }
             let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
             add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_BORDER / 2.0);
+            if let Ok(path) = line.build() {
+                window.paint_path(path, border);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The hairline of a floating panel that steps around the lights from its top-left corner
+/// (`floating_reveal_lights_tab` in app/floating_reveal/model.rs): the work area card's border along
+/// the same step, from the panel's left edge round the tab's corner up to the panel's top. The panel
+/// leaves the tab out of its shape (native/macos/GpuiSidebarReveal.m), so the window's own tab under
+/// the lights shows there. `notch` is from the top-left of this element's bounds.
+pub(crate) fn floating_panel_lights_tab_edge(
+    notch: WorkAreaCardNotch,
+    border: gpui::Hsla,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            let inset = WORK_AREA_FRAME_BORDER / 2.0;
+            let (step_x, step_y) = notch_step(bounds, notch, inset);
+            let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
+            line.move_to(point(bounds.left(), step_y));
+            add_notch_corner(&mut line, notch, inset, step_x, step_y);
+            line.line_to(point(step_x, bounds.top()));
             if let Ok(path) = line.build() {
                 window.paint_path(path, border);
             }
