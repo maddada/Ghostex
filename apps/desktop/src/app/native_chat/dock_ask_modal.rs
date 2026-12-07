@@ -703,7 +703,6 @@ impl NativeChatView {
     pub(super) fn close_dock_ask_modal(&mut self, cx: &mut Context<Self>) {
         let shown = self.board.dock_modal.take().is_some();
         self.board.recent_search = None;
-        self.board.suggestion_reply = None;
         self.board.recent_back = false;
         self.board.dock_modal_closed = None;
         let Some(handle) = self.board.dock_modal_window.take() else {
@@ -1175,8 +1174,8 @@ impl NativeChatView {
             let logo = self.work_thread_logo(chip, &format!("dock-ask:{key}:t{index}"), p, cx);
             self.closes_panel(logo, cx)
         }));
-        // A coordinator's suggestion: Not now at the left, Reply and Do it at the right, or the
-        // Reply box with its Send (suggestion_card.rs).
+        // A coordinator's suggestion: Not now at the left, Reply and Do it at the right
+        // (suggestion_card.rs).
         if row["suggestion"].is_object() {
             (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
         }

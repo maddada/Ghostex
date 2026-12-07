@@ -269,7 +269,7 @@ pub fn note_rows(
             // Its card's one button, where a to-do's Done stands. A suggestion's card draws its own
             // three (`suggestion`) in place of it; an older renderer keeps this Seen.
             "buttons": [{ "label": "Seen", "command": seen_command }],
-            "suggestion": if answerable { suggestion_actions(id, &seen_command) } else { Value::Null },
+            "suggestion": if answerable { suggestion_actions(id, &key, title, &seen_command) } else { Value::Null },
             "showInChat": Value::Null,
             "mention": "",
             "reference": "",
@@ -280,18 +280,24 @@ pub fn note_rows(
 }
 
 /// A suggestion card's foot: Not now at the left (its Seen: the card goes, the agent is told
-/// nothing now), Reply and Do it at the right. Reply opens a box in the card whose Send carries
-/// `command` with the words as `text`. The user's decision is in
+/// nothing now), Reply and Do it at the right. Reply is every ping's Reply: its `reply` opens the
+/// floating reply box (desktop reply_popover.rs, the phone's QuestionReply sheet) on the session's
+/// one Reply draft, and the box sends its words through `send` as `text`. The user's decision is in
 /// server/src/session_needs_you/suggestion_answers.rs.
-fn suggestion_actions(id: &str, seen_command: &Value) -> Value {
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User, of the first build's text field in the card: "this way of replying is different than the
+/// usual way i have on todo ping modals here in ghostex ... pls use the floating reply we use
+/// everywhere not this new one!!". Supersedes the 2026-12-07 box inside the card.
+fn suggestion_actions(id: &str, key: &str, title: &str, seen_command: &Value) -> Value {
     let answer = |answer: &str| json!({ "type": "inboxStatuses", "op": "answer", "id": id, "answer": answer });
     json!({
         "notNow": { "label": "Not now", "command": seen_command },
         "reply": {
-            "label": "Reply",
-            "placeholder": "Reply to the coordinator",
-            "send": "Send",
-            "command": answer("reply"),
+            "key": key,
+            "tag": "",
+            "name": title,
+            "send": answer("reply"),
         },
         "doIt": { "label": "Do it", "command": answer("do") },
     })

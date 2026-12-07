@@ -243,6 +243,9 @@ pub(super) struct QuestionReply {
     /// the words go after, its open tags ("Q12 Q13") or, for a page that asks nothing, its
     /// mention. The words go to the agent as one message ("Q12 Q13: words", `questionsReply`).
     questions: Option<(String, String)>,
+    /// A command the words go through as its `text`, for a Reply that is none of the above (a
+    /// coordinator suggestion's, gx-chat-core extras/inbox_statuses.rs `suggestion_actions`).
+    send: Option<Value>,
     /// What its box calls it: a page's or form's title, a question's words (gx-chat-core
     /// `reply_name`), never its tags; empty when the opener has no name for it.
     ///
@@ -885,6 +888,19 @@ impl NativeChatView {
             if reply.is_empty() {
                 return;
             }
+            // Its own command (a suggestion's Reply): the words as its `text`; Reply in chat box
+            // puts them in the chat box as they are, since it names no question.
+            if let Some(command) = &question.send {
+                match action {
+                    ReplyAction::Send => {
+                        let mut command = command.clone();
+                        command["text"] = serde_json::json!(reply);
+                        self.invoke(command, cx);
+                    }
+                    ReplyAction::AddToPrompt => self.append_prompt(reply, cx),
+                }
+                return;
+            }
             // A whole form or page: the words go to the agent after its open tags, and its
             // questions stay open.
             if let Some((id, to)) = &question.questions {
@@ -970,10 +986,14 @@ pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
                     .to_owned(),
             )
         });
+    let send = Some(&command["question"]["send"])
+        .filter(|send| send.is_object())
+        .cloned();
     command["question"]["tag"]
         .as_str()
-        .filter(|tag| !tag.is_empty() || !item.is_empty() || questions.is_some())
+        .filter(|tag| !tag.is_empty() || !item.is_empty() || questions.is_some() || send.is_some())
         .map(|tag| QuestionReply {
+            send: send.clone(),
             name: command["question"]["name"]
                 .as_str()
                 .unwrap_or_default()
