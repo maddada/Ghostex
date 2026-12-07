@@ -3308,7 +3308,10 @@ mark and each question under its options already right; `ghostex visual build
 writes a status page: a title that says the outcome, a one-line summary, a row
 of chips, a few short points, what is left, and the full report folded under
 Details. When a coordinator or its thread ends a long reply with no page,
-Ghostex builds the same kind of page from the reply itself. The reader switches a page between Dark
+Ghostex builds the same kind of page from the reply itself, and shows it only
+when it passes the same checks as `ghostex show` (its text shows, nothing
+overflows, and its title says what happened rather than the session's name).
+The reader switches a page between Dark
 and Light in the ⋯ menu of the floating page window, of the Files view's page
 header, and of the phone's page sheet (in a browser, the switch stays beside
 the page's title).
