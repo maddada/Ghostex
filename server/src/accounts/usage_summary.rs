@@ -108,6 +108,7 @@ fn read_whole(
 ) -> std::io::Result<(Vec<Entry>, Option<HashSet<String>>)> {
     let plain = |read: std::io::Result<Vec<Entry>>| read.map(|entries| (entries, None));
     match source {
+        Source::Antigravity => plain(history_antigravity::read_db(path, oldest)),
         Source::OpenCode => plain(history_opencode::read(path, oldest)),
         Source::Grok => plain(history_grok::read(path)),
         Source::CommandCode => plain(history_commandcode::read(path)),
@@ -183,15 +184,24 @@ impl UsageSummaryRuntime {
                 partial |= walk_partial;
                 files.retain(|(s, path), _| *s != source || found.contains_key(path));
                 let mut unique: HashMap<String, Entry> = HashMap::new();
-                for (path, metadata) in found {
+                // For Antigravity, read JSONL step logs before `.db` stores so any conversation
+                // already covered by its step log is not double-counted from `conversations/*.db`.
+                let mut ordered: Vec<(PathBuf, std::fs::Metadata)> = found.into_iter().collect();
+                if source == Source::Antigravity {
+                    ordered.sort_by_key(|(path, _)| history_antigravity::is_db_file(path));
+                }
+                let mut antigravity_log_sessions: HashSet<String> = HashSet::new();
+                for (path, metadata) in ordered {
                     let cached = files.entry((source, path.clone())).or_default();
-                    let (size, modified) = if source.shared_store() {
+                    let is_antigravity_db =
+                        source == Source::Antigravity && history_antigravity::is_db_file(&path);
+                    let (size, modified) = if source.shared_store() || is_antigravity_db {
                         history_opencode::stamp(&path, &metadata)
                     } else {
                         (metadata.len(), metadata.modified().ok())
                     };
                     if cached.size != size || cached.modified != modified {
-                        let read = if source.read_whole() {
+                        let read = if source.read_whole() || is_antigravity_db {
                             // Rewritten or a database: read whole, in place of what was read
                             // (added to it where the agent deletes old usage).
                             read_whole(source, &path, oldest).map(|(read, replaces)| {
@@ -229,6 +239,12 @@ impl UsageSummaryRuntime {
                         if source.shared_store() && !scope.is_all() && !scope.allows(&entry.session)
                         {
                             continue;
+                        }
+                        if is_antigravity_db && antigravity_log_sessions.contains(&entry.session) {
+                            continue;
+                        }
+                        if source == Source::Antigravity && !is_antigravity_db {
+                            antigravity_log_sessions.insert(entry.session.clone());
                         }
                         merge(&mut unique, entry.clone());
                     }
