@@ -1923,6 +1923,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // The Pings header over the rows: its fold, Snooze all and Mark all read (`inbox_pings`); a
     // renderer from before it draws the rows with no header.
     let pings = super::inbox_pings::section(state, &rows);
+    let ping_count = super::inbox_pings::unread_count(state, &rows);
     json!({
         "rows": rows,
         "pings": pings,
@@ -1951,6 +1952,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUp": super::inbox_catch_up::value(state, context, &rows, &page_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
+        // How many pings count: the header's pink number on a chat with no board, less the
+        // pings marked read (`inbox_pings::unread_count`). A renderer from before it counts the
+        // rows itself.
+        "pingCount": ping_count,
         // The Being built row and the list it opens, `null` when nothing is coming
         // (`being_built::dock_value`); a renderer from before it draws nothing for it.
         "beingBuilt": being_built,

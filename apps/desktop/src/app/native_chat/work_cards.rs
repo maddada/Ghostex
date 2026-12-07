@@ -1366,10 +1366,14 @@ impl NativeChatView {
                 .map(|id| (id, count_of(id)))
                 .collect()
         } else {
-            let needs = rows
-                .iter()
-                .filter(|row| row["needs"] == true && row["opened"] != true)
-                .count() as u64;
+            // The core's count leaves out the pings marked read (gx-chat-core `inbox_pings`).
+            let needs = self.snapshot["workDock"]["pingCount"]
+                .as_u64()
+                .unwrap_or_else(|| {
+                    rows.iter()
+                        .filter(|row| row["needs"] == true && row["opened"] != true)
+                        .count() as u64
+                });
             let blocked = rows.iter().filter(|row| row["kind"] == "blocked").count() as u64;
             vec![("needs", needs), ("blocked", blocked)]
         };

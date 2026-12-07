@@ -5616,9 +5616,10 @@ version of the Projects features in Cursor and Claude Code.
   **Snooze all**, which offers the same times as a single Snooze (1 hour, 6
   hours, 24 hours, 1 week) and moves every ping that can be snoozed to Snoozed,
   each coming back with its own Unsnooze, and **Mark all read**, which dims
-  every ping's title so new ones stand out: nothing is answered or dismissed,
-  the pings stay in the list and in the pink count, and the computer and the
-  phone agree on what is read. Approvals and other waits that can't be snoozed
+  every ping's title and clears the pink number and the sidebar's pink dot, as
+  in email: nothing is answered or dismissed, the pings stay in the list, a
+  ping that arrives later counts again, and the computer and the phone agree on
+  what is read. Approvals and other waits that can't be snoozed
   stay put. Right under
   the questions, **Statuses** lists the reports that ask nothing (what was
   done, answers to something you asked) apart from your asks, newest first, each

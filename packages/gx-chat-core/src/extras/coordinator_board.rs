@@ -1445,6 +1445,24 @@ pub fn coordinator_board_with(
     // count, the same number the panel's header and groups show (the user's "the counts
     // disagree").
     let _ = asked;
+    // A Needs you card whose Inbox ping was marked read leaves the pill's count, as it leaves the
+    // Inbox's pink number (the user's Q779 "Clear the count", `inbox_pings`); it stays listed.
+    let read = crate::extras::inbox_pings::read_keys(state);
+    let read_needs = if read.is_empty() {
+        0
+    } else {
+        out.iter()
+            .filter(|group| group.id == "needs")
+            .flat_map(|group| group.column_rows.iter())
+            .filter(|row| {
+                row.dock
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .is_some_and(|key| read.contains(key))
+            })
+            .count()
+    };
+    let needs = needs.saturating_sub(read_needs);
     let pill_counts = [("needs", needs), ("blocked", blocked), ("moving", moving)]
         .into_iter()
         .filter(|(_, count)| *count > 0)

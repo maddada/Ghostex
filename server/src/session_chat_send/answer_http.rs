@@ -555,7 +555,8 @@ async fn answer_session_chat_prompt(
         };
     }
     // The Inbox's Mark all read on its Pings is the chat's own bookkeeping too: the pings keep their
-    // rows and count, nothing reaches the agent (session_chat_open_questions.rs `set_pings_read`).
+    // rows but leave the count, nothing reaches the agent (session_chat_open_questions.rs
+    // `set_pings_read`).
     if kind == "pingsRead" {
         let keys: Vec<String> = params
             .get("keys")

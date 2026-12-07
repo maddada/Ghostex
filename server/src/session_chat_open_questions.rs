@@ -119,8 +119,9 @@ const OPENED_KEY: &str = "sessionChatPagesOpened";
 /// How many opened pages a session keeps at most; the oldest are dropped first.
 const OPENED_LIMIT: usize = 500;
 /// Where the Inbox's pings the reader marked read are kept (dock row keys, `work-ask:W7:Q12`,
-/// `needs-you:T3`, `dock-questions:<id>`): they keep their row, answers and count and lose only
-/// their unread look (gx-chat-core extras/inbox_pings.rs, where the decision lives).
+/// `needs-you:T3`, `dock-questions:<id>`): they keep their row and answers but leave the count
+/// (the pink dot and the Inbox's pink number) and lose their unread look (gx-chat-core
+/// extras/inbox_pings.rs, where the decision lives).
 const READ_PINGS_KEY: &str = "sessionChatPingsRead";
 /// How many read pings a session keeps at most; the oldest are dropped first.
 const READ_PINGS_LIMIT: usize = 500;
@@ -247,7 +248,7 @@ fn ledgers() -> &'static Mutex<HashMap<String, Arc<Mutex<Ledger>>>> {
 /// excluded even if the stored `sessionChatOpenQuestions` record has not been refreshed from the
 /// transcript yet, so snoozed asks never feed the pink dot until their snooze ends.
 pub(crate) fn open_question_count(session: &Value) -> usize {
-    recorded_count(session, "ids", "count")
+    recorded_count(session, "ids", "count", &read_ping_question_ids(session))
 }
 
 /// How many of [`open_question_count`] were asked after the user's latest message in the chat
@@ -264,12 +265,12 @@ pub(crate) fn latest_open_question_count(session: &Value) -> Option<usize> {
         return Some(0);
     };
     record.get("latestIds")?;
-    Some(recorded_count(session, "latestIds", "latestCount"))
+    Some(recorded_count(session, "latestIds", "latestCount", &[]))
 }
 
 /// The record's `count_key`, less the ids of `ids_key` put off For later (with an unexpired
-/// snooze or no end), removed or opened.
-fn recorded_count(session: &Value, ids_key: &str, count_key: &str) -> usize {
+/// snooze or no end), removed or opened, and those in `read` (the Inbox's pings marked read).
+fn recorded_count(session: &Value, ids_key: &str, count_key: &str, read: &[String]) -> usize {
     let count = session
         .pointer(&format!("/runtimeSettings/{RUNTIME_KEY}/{count_key}"))
         .and_then(Value::as_u64)
@@ -296,6 +297,7 @@ fn recorded_count(session: &Value, ids_key: &str, count_key: &str) -> usize {
             !later.iter().any(|skip| skip == id)
                 && !removed.iter().any(|skip| skip == id)
                 && !opened.iter().any(|skip| skip.eq_ignore_ascii_case(id))
+                && !read.iter().any(|skip| skip.eq_ignore_ascii_case(id))
         })
         .count();
     if remaining == 0 {
@@ -765,8 +767,34 @@ pub(crate) fn read_read_ping_keys(
     read_id_list(db, project_id, session_id, READ_PINGS_KEY)
 }
 
+/// The Inbox's pings marked read, as last recorded on the session (dock row keys).
+pub(crate) fn read_ping_keys(session: &Value) -> Vec<String> {
+    session
+        .pointer(&format!("/runtimeSettings/{READ_PINGS_KEY}"))
+        .and_then(Value::as_array)
+        .map(|keys| {
+            keys.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The forms and pages whose Inbox ping was marked read (`dock-questions:<id>` keys): they leave
+/// the pink dot's count ([`open_question_count`]).
+fn read_ping_question_ids(session: &Value) -> Vec<String> {
+    read_ping_keys(session)
+        .iter()
+        .filter_map(|key| key.strip_prefix("dock-questions:"))
+        .map(str::to_string)
+        .collect()
+}
+
 /// `answerSessionChatPrompt` with `kind: "pingsRead"`: the Inbox's Mark all read on its Pings.
-/// The pings stay listed and counted; nothing reaches the agent. Blocking.
+/// The pings stay listed but leave the count (the pink dot and the Inbox's pink number), as an
+/// opened page does; nothing reaches the agent (gx-chat-core extras/inbox_pings.rs, where the
+/// decision lives). Blocking.
 pub(crate) fn set_pings_read(
     state: &AppState,
     project_id: &str,
@@ -787,8 +815,18 @@ pub(crate) fn set_pings_read(
     if read.len() > READ_PINGS_LIMIT {
         read.drain(..read.len() - READ_PINGS_LIMIT);
     }
-    // The counts do not move, so no recount: the write's own frame carries the list.
-    write_id_list(state, &db, project_id, session_id, READ_PINGS_KEY, &read)
+    // The write's own frame carries the list to the chats; the sidebar's pink dot
+    // (`pendingQuestionCount`) is counted again from the session.
+    write_id_list(state, &db, project_id, session_id, READ_PINGS_KEY, &read)?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::server::schedule_presentation_session_delta(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+    )?;
+    Ok(())
 }
 
 /// The opened pages as last recorded on the session.
