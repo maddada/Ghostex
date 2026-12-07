@@ -104,7 +104,9 @@ pub fn register_created_coordinator(
         &request.goal,
         &request.instructions,
     )?;
-    super::playbook::mark_new_coordinator(db, &(text("projectId"), text("sessionId")))?;
+    let key = (text("projectId"), text("sessionId"));
+    super::playbook::mark_new_coordinator(db, &key)?;
+    super::v2_rollout::mark_coordinator_v2(db, &key)?;
     Ok(true)
 }
 

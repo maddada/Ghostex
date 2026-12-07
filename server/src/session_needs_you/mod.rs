@@ -36,5 +36,6 @@ pub(crate) use api::{
 pub(crate) use runner::handle_board_command_op;
 pub(crate) use store::{
     had_open_since as had_open_todo_since, open_count, open_or_recent_todo_tags, paste_refusal,
+    NeedsYouRecord,
 };
 pub(crate) use thread::{forward_answer, thread_ask_of};

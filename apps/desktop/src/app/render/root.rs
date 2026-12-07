@@ -220,6 +220,8 @@ impl Render for GhostexGpuiApp {
         self.check_native_sidebar_keyboard_entry(cx);
         // Native mode announcement, once after updating on desktop (app/native_mode_intro.rs).
         self.maybe_open_native_mode_intro(cx);
+        // Coordinators v2 announcement, once for existing coordinator users (app/coordinators_v2_intro.rs).
+        self.maybe_open_coordinators_v2_intro(cx);
         crate::app::workspace_windows::sync_workspace_window_title(window, &self.project_name, cx);
         self.sync_main_window_glass(window, cx);
         crate::app::window::frosted_host::sync_frosted_tooltip_presenter(window, cx);

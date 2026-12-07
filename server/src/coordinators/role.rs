@@ -48,19 +48,33 @@ use ghostex_settings_catalog::MarkedHandovers;
 /// User (Q4262 "B"): Ghostex's own skills are retired for CLI help. The pointer skill is gone: every coordinator's first line sends it to `ghostex coordinator guide` itself (gx-chat-core `COORDINATOR_GUIDE_LINE`), nothing installs `ghostex-coordinator` any more, and the startup pass removes the copies Ghostex shipped (agent_skills.rs `RETIRED_GHOSTEX_AGENT_SKILL_NAMES`). An app from before this keeps its own copy, since the signed skill list no longer has it.
 /// SEE-ALSO: apps/desktop/src/bin/native_modal_demo/new_coordinator.rs (`demo_guide`).
 pub const COORDINATOR_PLAYBOOK_MD: &str = include_str!("playbook.md");
+/// Verbatim Coordinators v1 playbook kept for existing coordinators until they convert to v2.
+pub const COORDINATOR_PLAYBOOK_V1_MD: &str = include_str!("playbook_v1.md");
 
 /// The playbook's chapters, read only when one comes up (`ghostex coordinator guide <chapter>`).
 ///
 /// CDXC:Coordinators 2026-12-04 DECISION:
 /// User (Q399 "Lean core"): the playbook a coordinator reads first keeps only what it needs every turn (about 3,400 tokens instead of 10,600), and rare situations (healing a thread, low usage, the full asking rules, work item statuses, start receipts, wide requests, a thread that looks busy after its work, memory verbs) move to chapters the core names and the coordinator reads when that happens. Chapters are not part of the guide's version: changing one sends no "playbook changed" note, since a coordinator reads it fresh each time.
 pub const COORDINATOR_PLAYBOOK_CHAPTERS_MD: &str = include_str!("playbook_chapters.md");
+/// Verbatim Coordinators v1 chapters kept for existing coordinators until they convert to v2.
+pub const COORDINATOR_PLAYBOOK_CHAPTERS_V1_MD: &str = include_str!("playbook_chapters_v1.md");
 
 /// The marker each chapter of [`COORDINATOR_PLAYBOOK_CHAPTERS_MD`] starts with.
 const CHAPTER_MARKER: &str = "<!-- chapter: ";
 
 /// Every chapter's name, in the file's order.
 pub fn coordinator_playbook_chapter_names() -> Vec<&'static str> {
-    COORDINATOR_PLAYBOOK_CHAPTERS_MD
+    coordinator_playbook_chapter_names_for(super::v2_rollout::CoordinatorVersion::V2)
+}
+
+pub fn coordinator_playbook_chapter_names_for(
+    version: super::v2_rollout::CoordinatorVersion,
+) -> Vec<&'static str> {
+    let source = match version {
+        super::v2_rollout::CoordinatorVersion::V1 => COORDINATOR_PLAYBOOK_CHAPTERS_V1_MD,
+        super::v2_rollout::CoordinatorVersion::V2 => COORDINATOR_PLAYBOOK_CHAPTERS_MD,
+    };
+    source
         .split(CHAPTER_MARKER)
         .skip(1)
         .filter_map(|part| part.split_once(" -->").map(|(name, _)| name.trim()))
@@ -69,14 +83,24 @@ pub fn coordinator_playbook_chapter_names() -> Vec<&'static str> {
 
 /// One chapter's text, without its marker; `None` for a name the playbook has no chapter for.
 pub fn coordinator_playbook_chapter(name: &str) -> Option<&'static str> {
+    coordinator_playbook_chapter_for(name, super::v2_rollout::CoordinatorVersion::V2).or_else(
+        || coordinator_playbook_chapter_for(name, super::v2_rollout::CoordinatorVersion::V1),
+    )
+}
+
+pub fn coordinator_playbook_chapter_for(
+    name: &str,
+    version: super::v2_rollout::CoordinatorVersion,
+) -> Option<&'static str> {
     let wanted = name.trim().to_ascii_lowercase();
-    COORDINATOR_PLAYBOOK_CHAPTERS_MD
-        .split(CHAPTER_MARKER)
-        .skip(1)
-        .find_map(|part| {
-            let (chapter, text) = part.split_once(" -->")?;
-            (chapter.trim() == wanted).then(|| text.trim())
-        })
+    let source = match version {
+        super::v2_rollout::CoordinatorVersion::V1 => COORDINATOR_PLAYBOOK_CHAPTERS_V1_MD,
+        super::v2_rollout::CoordinatorVersion::V2 => COORDINATOR_PLAYBOOK_CHAPTERS_MD,
+    };
+    source.split(CHAPTER_MARKER).skip(1).find_map(|part| {
+        let (chapter, text) = part.split_once(" -->")?;
+        (chapter.trim() == wanted).then(|| text.trim())
+    })
 }
 
 /// The bundled skill every coordinator works by (the name is written once, in
@@ -130,6 +154,21 @@ pub fn coordinator_role_is_skill(session: &serde_json::Value) -> bool {
 /// The playbook Ghostex ships ([`COORDINATOR_PLAYBOOK_MD`]).
 pub fn coordinator_playbook() -> &'static str {
     COORDINATOR_PLAYBOOK_MD.trim_start()
+}
+
+/// The verbatim v1 playbook kept for existing coordinators that have not converted yet.
+pub fn coordinator_playbook_v1() -> &'static str {
+    COORDINATOR_PLAYBOOK_V1_MD.trim_start()
+}
+
+/// Shipped playbook for an explicit coordinator version (`V1` or `V2`).
+pub fn coordinator_playbook_for_version(
+    version: super::v2_rollout::CoordinatorVersion,
+) -> &'static str {
+    match version {
+        super::v2_rollout::CoordinatorVersion::V1 => coordinator_playbook_v1(),
+        super::v2_rollout::CoordinatorVersion::V2 => coordinator_playbook(),
+    }
 }
 
 /// What `ghostex orchestrator guide` prints, and what the older role channels carry: the playbook

@@ -690,7 +690,7 @@ fn still_waits_on(state: &AppState, thread: &ThreadRecord, key: &str) -> bool {
     waiting && waiting_report_prompt(&session).0 == key
 }
 
-fn tick(state: &AppState, memory: &Mutex<SupervisorMemory>) -> TickOutput {
+fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return TickOutput::default();
     };
@@ -726,6 +726,9 @@ fn tick(state: &AppState, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     };
     let output = supervise(state, &db, &repository, &mut memory, threads);
     drop(memory);
+    // Execute any queued v1 -> v2 coordinator upgrades whose coordinator and active awake
+    // helper threads have all gone idle.
+    let _ = crate::coordinators::run_ready_queued_conversions(state, &db, &repository);
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.
@@ -2286,56 +2289,64 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
         // Coordinators v2: evaluate whether this report was already handled directly via the
         // Inbox (self-completed `item done`, direct worker question page / `fromThread` ask, or
         // round-1 silent stall/idle nudge) so the coordinator is not woken needlessly.
+        // Existing v1 coordinators keep full v1 report wake-ups until converted.
+        let coord_is_v2 = open_gxserver_database(&state.paths)
+            .map(|db| coordinators::is_coordinator_v2(&db, &coordinator))
+            .unwrap_or(false);
         let (suppress_wake, auto_resolve_thread, suppress_digest): (bool, bool, Option<String>) =
-            match &report.kind {
-                ReportKind::Stalled { due }
-                    if due.round == 1 && matches!(stall_nudge, Some(Ok(()))) =>
-                {
-                    (
-                        true,
-                        false,
-                        Some(format!(
+            if !coord_is_v2 {
+                (false, false, None)
+            } else {
+                match &report.kind {
+                    ReportKind::Stalled { due }
+                        if due.round == 1 && matches!(stall_nudge, Some(Ok(()))) =>
+                    {
+                        (
+                            true,
+                            false,
+                            Some(format!(
                             "Nudged quiet thread \"{}\" ({}); will alert if still quiet next round",
                             report.sender.title, thread_ref
                         )),
-                    )
-                }
-                ReportKind::IdleWaiting { due }
-                    if due.round == 1 && matches!(stall_nudge, Some(Ok(()))) =>
-                {
-                    (
-                        true,
-                        false,
-                        Some(format!(
+                        )
+                    }
+                    ReportKind::IdleWaiting { due }
+                        if due.round == 1 && matches!(stall_nudge, Some(Ok(()))) =>
+                    {
+                        (
+                            true,
+                            false,
+                            Some(format!(
                             "Nudged idle thread \"{}\" ({}); will alert if still idle next round",
                             report.sender.title, thread_ref
                         )),
-                    )
-                }
-                ReportKind::Finished { cut_off: false } => {
-                    let self_action = coordinators::take_thread_self_actions(&report.thread.key());
-                    let had_page_failure = body.contains("could not publish a page");
-                    let reply_str = finished_text.as_deref().unwrap_or_default();
-                    let needs_coord = reply_needs_coordinator_attention(
-                        reply_str,
-                        self_action
-                            .as_ref()
-                            .is_some_and(|a| a.asks.iter().any(|(_, _, _, holds)| *holds)),
-                    );
-                    if let Some(action) = self_action {
-                        if action.waiting_on_direct_user_input()
-                            && !action.wake_requested
-                            && !had_page_failure
-                        {
-                            let mut parts = Vec::new();
-                            for (_, title, tags) in &action.question_pages {
-                                parts.push(format!("page \"{title}\" ({})", tags.join(",")));
-                            }
-                            for (item_ref, tag, _, holds) in &action.asks {
-                                let kind = if *holds { "blocked" } else { "ping" };
-                                parts.push(format!("{item_ref} {tag} [{kind}]"));
-                            }
-                            (
+                        )
+                    }
+                    ReportKind::Finished { cut_off: false } => {
+                        let self_action =
+                            coordinators::take_thread_self_actions(&report.thread.key());
+                        let had_page_failure = body.contains("could not publish a page");
+                        let reply_str = finished_text.as_deref().unwrap_or_default();
+                        let needs_coord = reply_needs_coordinator_attention(
+                            reply_str,
+                            self_action
+                                .as_ref()
+                                .is_some_and(|a| a.asks.iter().any(|(_, _, _, holds)| *holds)),
+                        );
+                        if let Some(action) = self_action {
+                            if action.waiting_on_direct_user_input()
+                                && !action.wake_requested
+                                && !had_page_failure
+                            {
+                                let mut parts = Vec::new();
+                                for (_, title, tags) in &action.question_pages {
+                                    parts.push(format!("page \"{title}\" ({})", tags.join(",")));
+                                }
+                                for (item_ref, tag, _, holds) in &action.asks {
+                                    let kind = if *holds { "blocked" } else { "ping" };
+                                    parts.push(format!("{item_ref} {tag} [{kind}]"));
+                                }
+                                (
                                 true,
                                 false,
                                 Some(format!(
@@ -2344,44 +2355,46 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     parts.join(", ")
                                 )),
                             )
-                        } else if let Some(ref done_ref) = action.item_done_ref {
-                            let (has_waiter, has_unshown_page) = {
-                                let wait_state = state.clone();
-                                let coord_key = coordinator.clone();
-                                let th_key = report.thread.key();
-                                let target_ref = done_ref.clone();
-                                tokio::task::spawn_blocking(move || {
-                                    let Ok(db) = open_gxserver_database(&wait_state.paths) else {
-                                        return (false, false);
-                                    };
-                                    let waiter = coordinators::list_work_items(&db, &coord_key)
-                                        .ok()
-                                        .is_some_and(|items| {
-                                            items.iter().any(|it| {
-                                                it.dropped_at.is_none()
-                                                    && it.finished_at.is_none()
-                                                    && it.waits.iter().any(|w| {
-                                                        w.on.trim()
-                                                            .eq_ignore_ascii_case(&target_ref)
-                                                    })
-                                            })
-                                        });
-                                    let unshown = coordinators::unshown_page_title_for_thread(
-                                        &db, &coord_key, &th_key,
-                                    )
-                                    .is_some();
-                                    (waiter, unshown)
-                                })
-                                .await
-                                .unwrap_or((false, false))
-                            };
-                            let quiet_done = !action.wake_requested
-                                && !has_waiter
-                                && !has_unshown_page
-                                && !needs_coord
-                                && !had_page_failure;
-                            let summary = action.item_done_summary.as_deref().unwrap_or_default();
-                            (
+                            } else if let Some(ref done_ref) = action.item_done_ref {
+                                let (has_waiter, has_unshown_page) = {
+                                    let wait_state = state.clone();
+                                    let coord_key = coordinator.clone();
+                                    let th_key = report.thread.key();
+                                    let target_ref = done_ref.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        let Ok(db) = open_gxserver_database(&wait_state.paths)
+                                        else {
+                                            return (false, false);
+                                        };
+                                        let waiter = coordinators::list_work_items(&db, &coord_key)
+                                            .ok()
+                                            .is_some_and(|items| {
+                                                items.iter().any(|it| {
+                                                    it.dropped_at.is_none()
+                                                        && it.finished_at.is_none()
+                                                        && it.waits.iter().any(|w| {
+                                                            w.on.trim()
+                                                                .eq_ignore_ascii_case(&target_ref)
+                                                        })
+                                                })
+                                            });
+                                        let unshown = coordinators::unshown_page_title_for_thread(
+                                            &db, &coord_key, &th_key,
+                                        )
+                                        .is_some();
+                                        (waiter, unshown)
+                                    })
+                                    .await
+                                    .unwrap_or((false, false))
+                                };
+                                let quiet_done = !action.wake_requested
+                                    && !has_waiter
+                                    && !has_unshown_page
+                                    && !needs_coord
+                                    && !had_page_failure;
+                                let summary =
+                                    action.item_done_summary.as_deref().unwrap_or_default();
+                                (
                                 quiet_done,
                                 true,
                                 quiet_done.then(|| {
@@ -2391,14 +2404,15 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     )
                                 }),
                             )
+                            } else {
+                                (false, false, None)
+                            }
                         } else {
                             (false, false, None)
                         }
-                    } else {
-                        (false, false, None)
                     }
+                    _ => (false, false, None),
                 }
-                _ => (false, false, None),
             };
         let send_outcome = if suppress_wake {
             if let Some(line) = suppress_digest {
@@ -3457,7 +3471,13 @@ pub(crate) fn handle_coordinator_http(
                 }
             }
             let thread_label = output.result["threadTitle"].as_str().unwrap_or_default();
-            if !coord_pid.is_empty() && !coord_sid.is_empty() {
+            if !coord_pid.is_empty()
+                && !coord_sid.is_empty()
+                && crate::coordinators::is_coordinator_v2(
+                    db,
+                    &(coord_pid.clone(), coord_sid.clone()),
+                )
+            {
                 if let Some(status_id) = crate::session_needs_you::add_auto_status_note(
                     state,
                     db,
@@ -3708,7 +3728,10 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     // to its attached work item's `now` line so Being built reflects it live, and queued into the
     // coordinator's passive `<ghostex-system>` digest). Pass `wake: true` (`--wake`) only when an
     // urgent wake-up is genuinely needed.
-    let wake = params.get("wake").and_then(Value::as_bool) == Some(true);
+    let coord_is_v2 = open_gxserver_database(&state.paths)
+        .map(|db| coordinators::is_coordinator_v2(&db, &coordinator_key))
+        .unwrap_or(false);
+    let wake = !coord_is_v2 || params.get("wake").and_then(Value::as_bool) == Some(true);
     if !wake {
         let sync_state = state.clone();
         let sync_coord = coordinator_key.clone();

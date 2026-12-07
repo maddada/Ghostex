@@ -168,6 +168,18 @@ pub(crate) struct PublishOutcome {
     pub(crate) assigned_tags: Vec<String>,
 }
 
+/// Stores an internal gxserver-generated page (e.g. Coordinators v2 "Look at the numbers" or the
+/// interactive v1 -> v2 Import checklist) with explicit record `marks` from its first write.
+pub(crate) fn publish_system_page(
+    state: &Arc<AppState>,
+    title: &str,
+    html: &str,
+    session_ref: Option<&str>,
+    marks: &[(&str, Value)],
+) -> std::io::Result<String> {
+    super::store::write_page_marked(&state.paths.root_dir, title, html, session_ref, None, marks)
+}
+
 /// Stores a prepared page for the session `session_ref` (a global ref) and returns its id: the
 /// steps `/api/publishVisualPage` takes, also used to show a coordinator's thread's page in the
 /// coordinator's own chat (forward.rs) and turn-end fallback status pages (stop_guard.rs).
@@ -211,6 +223,9 @@ fn publish_page_detailed(
                     .flatten()
                     .filter(|t| !t.is_resolved())?;
                 let coord_key = thread.coordinator_key();
+                if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
+                    return None;
+                }
                 let repo =
                     crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
                 let thread_title = repo
@@ -548,6 +563,7 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) retired: bool,
     pub(crate) source_path: Option<String>,
     pub(crate) from_thread: Option<Value>,
+    pub(crate) immediate_surface: bool,
 }
 
 /// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
@@ -594,6 +610,10 @@ pub(crate) fn published_page_summary(
         .get("fromThread")
         .filter(|value| value.is_object())
         .cloned();
+    let immediate_surface = from_thread.is_some()
+        || record
+            .get(crate::coordinators::IMPORT_PAGE_MARK)
+            .is_some_and(Value::is_object);
     Some(PublishedPageSummary {
         id: id.to_string(),
         title,
@@ -604,6 +624,7 @@ pub(crate) fn published_page_summary(
         retired: record.get("retiredAt").is_some_and(|at| !at.is_null()),
         source_path,
         from_thread,
+        immediate_surface,
     })
 }
 

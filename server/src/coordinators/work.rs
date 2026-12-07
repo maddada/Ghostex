@@ -763,6 +763,9 @@ pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkI
 /// How many open, unsnoozed asks a coordinator's active work items currently hold.
 /// Snoozed asks are excluded until `snoozed_until` has passed.
 pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
+    if super::v2_rollout::is_v1_silenced(db, key) {
+        return 0;
+    }
     let now = Utc::now();
     let Ok(mut statement) = db.prepare_cached(
         "SELECT asksJson FROM coordinator_work_items \
@@ -806,6 +809,9 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
         return counts;
     };
     for (key, asks_json) in rows.flatten() {
+        if super::v2_rollout::is_v1_silenced(db, &key) {
+            continue;
+        }
         let open = serde_json::from_str::<Vec<WorkAsk>>(&asks_json)
             .unwrap_or_default()
             .into_iter()
