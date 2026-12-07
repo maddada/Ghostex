@@ -5652,7 +5652,8 @@ version of the Projects features in Cursor and Claude Code.
   dismissed, clears them. On the computer the list
   has a header: the counts as marks and numbers (need you, blocked, in
   progress; point at one to see what it counts), a button that opens the Work
-  panel, and a chevron. While the agent works, its status ("Running 1 shell
+  panel, and a chevron. Clicking the blocked count opens the list itself and,
+  when one thing is blocked, that item; the other counts open the Work panel. While the agent works, its status ("Running 1 shell
   command…", then "Worked for 28s" and what changed, for a minute after the turn)
   sits at the header's left, on the same bar whether the list is open or not; the
   counts drop their names first when the bar is short. Click anywhere on the header to collapse the list to
