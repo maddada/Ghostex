@@ -496,7 +496,14 @@ pub fn take_first_reply_line(
         return Ok(None);
     }
     let (setup, _) = shared_setup(db, &agents)?;
-    Ok(Some(first_reply_line(&setup)))
+    let hello = first_reply_line(&setup);
+    // A coordinator converted from v1 adds one line offering to bring back the old one's parts.
+    Ok(Some(
+        match super::v2_rollout::bring_back_line(db, repository, key) {
+            Some(line) => format!("{hello}\n{line}"),
+            None => hello,
+        },
+    ))
 }
 
 /// Moves every coordinator's old setup into the shared one, once. gxserver runs it at start,

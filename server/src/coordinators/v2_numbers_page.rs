@@ -466,7 +466,7 @@ pub fn numbers_page_html() -> &'static str {
     <section class="cv2-section">
       <h2>Moving an existing coordinator to v2</h2>
       <p class="cv2-lead">
-        Existing coordinators stay on v1 until you decide to upgrade them. Click "Upgrade to v2" inside any v1 coordinator's chat toolbar whenever you are ready. If it or any active helper is busy, the upgrade queues automatically and runs the moment they go idle. Your old v1 coordinator stays open as a silenced backup, and your new v2 coordinator starts blank with your standing instructions kept and an import checklist for anything else you want to bring over.
+        Existing coordinators stay on v1 until you decide to upgrade them. Click "Upgrade to v2" inside any v1 coordinator's chat toolbar whenever you are ready. If it or any active helper is busy, the upgrade queues automatically and runs the moment they go idle. Your old v1 coordinator stays open as a silenced backup, and your new v2 coordinator starts blank. Ask it any time to bring back anything from the old one.
       </p>
     </section>
   </gx-page>

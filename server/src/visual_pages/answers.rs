@@ -115,15 +115,7 @@ pub(crate) async fn submit(
                         .map(str::to_string)
                 })
                 .unwrap_or_else(|| "Live page".to_string());
-            let mut msg = tagged_answers_message(&state_dir, &id, &title, &answers);
-            if record
-                .as_ref()
-                .and_then(|r| r.get(crate::coordinators::IMPORT_PAGE_MARK))
-                .is_some_and(Value::is_object)
-            {
-                msg.push_str("\n\nNote: Ghostex applies the checked v1 import items automatically to this v2 coordinator record.");
-            }
-            Some(msg)
+            Some(tagged_answers_message(&state_dir, &id, &title, &answers))
         })
         .await
     };
@@ -207,26 +199,6 @@ pub(crate) async fn submit(
                    "delivered": true, "deliveryPending": false}),
         );
     }
-    let import_summary = if record
-        .get(crate::coordinators::IMPORT_PAGE_MARK)
-        .is_some_and(Value::is_object)
-    {
-        let (state_clone, id_clone, record_clone, answers_clone) =
-            (state.clone(), id.clone(), record.clone(), answers.clone());
-        tokio::task::spawn_blocking(move || {
-            crate::coordinators::apply_import_answers(
-                &state_clone,
-                &id_clone,
-                &record_clone,
-                &answers_clone,
-            )
-        })
-        .await
-        .ok()
-        .flatten()
-    } else {
-        None
-    };
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
@@ -243,11 +215,8 @@ pub(crate) async fn submit(
     });
     // Existing clients use ok/answeredAt to close the page. deliveryPending describes where
     // "delivered" is an acceptance acknowledgement for those clients.
-    let mut response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
+    let response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
            "delivered": true, "deliveryPending": true});
-    if let Some(summary) = import_summary {
-        response["importSummary"] = json!(summary);
-    }
     reply(StatusCode::OK, response)
 }
 

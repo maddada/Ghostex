@@ -6004,8 +6004,9 @@ version of the Projects features in Cursor and Claude Code.
   v2, with work items, an Inbox for what needs you and Live pages for status;
   off, new coordinators start on v1. Coordinators you already have keep their
   version either way; while the switch is on, a v1 coordinator shows **Upgrade
-  to v2**, which starts a fresh v2 coordinator and an import page for what to
-  bring over. When an update brings a newer version of the same generation (2.1
+  to v2**, which starts a blank v2 coordinator and keeps the old one open as a
+  silenced backup; ask the new one to bring back anything from the old one
+  (its goal, memory, standing instructions, open work or chat). When an update brings a newer version of the same generation (2.1
   to 2.2), each coordinator gets a short "What changed" message the next time
   it is idle and moves to it by itself; a new generation (3.0) waits for you to
   press Upgrade. **Your coordinators** and `ghostex coordinator status` show the
@@ -6013,7 +6014,8 @@ version of the Projects features in Cursor and Claude Code.
   coordinatorUseV2 true`.
 - **A new coordinator's first message**: one line naming the models its threads
   use and where to change them, then it gets on with what you asked. There
-  are no setup steps.
+  are no setup steps. One moved to v2 with **Upgrade to v2** adds a line saying
+  it can bring back anything from your old coordinator.
 - **Rules that change**: when Ghostex's playbook, your overrides or a
   coordinator's standing instructions change, a coordinator is reminded at
   the end of each turn until it reads them again, and the coordinator's next

@@ -610,10 +610,7 @@ pub(crate) fn published_page_summary(
         .get("fromThread")
         .filter(|value| value.is_object())
         .cloned();
-    let immediate_surface = from_thread.is_some()
-        || record
-            .get(crate::coordinators::IMPORT_PAGE_MARK)
-            .is_some_and(Value::is_object);
+    let immediate_surface = from_thread.is_some();
     Some(PublishedPageSummary {
         id: id.to_string(),
         title,
