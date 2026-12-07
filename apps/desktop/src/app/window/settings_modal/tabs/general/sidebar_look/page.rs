@@ -303,7 +303,7 @@ fn rows(
 /// the sidebar, each moving the preview's list.
 ///
 /// CDXC:Settings 2026-12-07 DECISION:
-/// User: "also please move more settings from "Sidebar & Sessions" to "Sidebar" and have previews for them (example unified or project based sidebar) and many others". The layout rows (Sidebar, Computers, the Unified sidebar's grouping, Moving section and order, Group working sessions, Hide projects without sessions, the Project sidebar's order, Hide disconnected computers) moved here from Sidebar & Sessions with their preview parts; rows about what sessions do (closing, parking, pinned order, what counts as one project) stay there, and so does the Spaces section (CDXC:Spaces 2026-11-10), though the preview draws the Spaces bar, its star and its tint.
+/// User: "also please move more settings from "Sidebar & Sessions" to "Sidebar" and have previews for them (example unified or project based sidebar) and many others". The layout rows (Sidebar, Computers, the Unified sidebar's grouping, Moving section and order, Group working sessions, Hide projects without sessions, the Project sidebar's order, Hide disconnected computers, Merge copies, and the Spaces switch with its star and tint per CDXC:Spaces 2026-12-07) moved here from Sidebar & Sessions with their preview parts; rows about what sessions do (closing, parking, pinned order, worktree placement, what switching Spaces does) stay there.
 fn layout_rows(
     page: &mut GeneralTab,
     g: &GeneralCx,
@@ -431,6 +431,21 @@ fn layout_rows(
     ) {
         rows.push(("sidebarSeparateByMachine", row));
     }
+    // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs (on by default);
+    // A tab each already keeps every copy apart.
+    if !g.values.bool("sidebarSeparateByMachine") {
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            "sidebarMergeRepositoryCopies",
+            "Merge copies of the same repository",
+            "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this.",
+            false,
+            cx,
+        ) {
+            rows.push(("sidebarMergeRepositoryCopies", row));
+        }
+    }
     // The sidebar's Sort & Filter menu writes the same setting (CDXC:Sidebar 2026-10-05 in gx-core
     // sidebar_view/ordering.rs `is_grouped_working`).
     if let Some(row) = page.toggle(
@@ -487,6 +502,45 @@ fn layout_rows(
             ) {
                 rows.push(("sidebarHideDisconnectedMachines", row));
             }
+        }
+    }
+    // The Spaces switch, then its look rows while it is on (CDXC:Spaces 2026-12-07 DECISION in
+    // packages/settings-catalog/src/spaces.rs). What switching Spaces does stays on Sidebar &
+    // Sessions.
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        ghostex_settings_catalog::spaces::SWITCH_KEY,
+        "Spaces",
+        "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. On by default; your saved Spaces are kept while it is off.",
+        false,
+        cx,
+    ) {
+        rows.push(("sidebarSpacesEnabled", row));
+    }
+    // CDXC:Settings 2026-09-11 DECISION: dependent rows are hidden, not disabled, while their parent is off.
+    if ghostex_settings_catalog::spaces::enabled_with(|key| Some(g.values.bool(key))) {
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY,
+            "Show the Active projects star in the Spaces bar",
+            "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
+            true,
+            cx,
+        ) {
+            rows.push(("sidebarActiveProjects", row));
+        }
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            ghostex_settings_catalog::spaces::TINT_KEY,
+            "Tint the app with the Space's colour",
+            "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.",
+            true,
+            cx,
+        ) {
+            rows.push(("sidebarSpaceTint", row));
         }
     }
 }

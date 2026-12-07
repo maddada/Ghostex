@@ -963,7 +963,8 @@ rearranges its list. Point at a setting to outline the part it changes. The page
 holds the Preset, the Sidebar choice (Project or Unified), Computers, the Unified
 sidebar's Group sessions by tags, Group by project, Moving section and Session
 order, Group working sessions, Hide projects without sessions and the Project
-sidebar's Session order, Card details, Session links, bold
+sidebar's Session order, Merge copies of the same repository, the Spaces switch
+with its Active projects star and Space tint, Card details, Session links, bold
 coordinator titles and, under Power User Flags, the unanswered question highlight
 and the computer icon rows (with Hide sessions and projects from computers that
 aren't connected). **New session button** (on by default) shows the wide
@@ -1069,7 +1070,7 @@ else the same folder name), or cloned twice on one computer, is one entry with
 the sessions of every copy mixed under it; a session on another computer shows
 that computer's name, and the project's header names the computers it is on.
 To keep two copies on one computer apart (say a folder copied to a new name),
-turn off Merge copies of the same repository (Settings > Sidebar & Sessions >
+turn off Merge copies of the same repository (Settings > Sidebar >
 Power User Flags, `sidebarMergeRepositoryCopies`, on by default): each folder is then its own
 project with only its own sessions, and a copy on another computer still joins
 the one with its folder's name. The phone's project list follows the same
@@ -1401,8 +1402,8 @@ Delete moves its projects and Spaces to Personal. From the command line:
 its name or id; a project also by its folder).
 Spaces group projects or groups together; they are not saved filters, and a
 filter cannot be saved as a Space. Spaces is off by default: turn it on with
-its switch in Settings > Sidebar & Sessions > Spaces, where its other settings
-sit too. While it is off the sidebar has no Space row or Space menus, the Space settings are
+its switch in Settings > Sidebar, with the Active projects star and the Space
+tint under it; what switching Spaces does is in Settings > Sidebar & Sessions > Spaces. While it is off the sidebar has no Space row or Space menus, the Space settings are
 hidden, and a view limited to some Spaces shows everywhere; your Spaces are
 kept and come back when you turn it on (`sidebarSpacesEnabled`). Spaces follow the
 machine: a remote machine shows its own Spaces when Spaces is turned on on that
@@ -1429,7 +1430,7 @@ stays. Click a session to open it without switching Spaces. In the Unified
 sidebar the star shows only those projects' sessions. Its status dots count
 what works and waits there. It is on by default: right-click the star and
 choose Remove Active projects to hide it, and turn it back on with Active
-projects in Settings > Sidebar & Sessions > Spaces (`sidebarActiveProjects`).
+projects in Settings > Sidebar (`sidebarActiveProjects`).
 The Go to Space hotkeys count your Spaces, not the star.
 On the phone, a star chip leads the Space row above the Sessions list and lists
 the active projects of every connected computer; long-press it to remove it.

@@ -21,16 +21,13 @@ pub(crate) fn session_cards() -> Section {
     )
 }
 
-/// CDXC:Spaces 2026-11-10 DECISION (spaces.rs): Spaces is a normal setting, its own section on
-/// Sidebar & Sessions right under Sidebar, with its switch first and the two Space rows it shows.
+/// What switching Spaces does, on Sidebar & Sessions while Spaces is on; the Spaces switch, its star
+/// and its tint are on the Sidebar page (CDXC:Spaces 2026-12-07 DECISION in spaces.rs).
 pub(crate) fn spaces() -> Section {
     section(
         "spaces",
         "Spaces",
         vec![
-            row("sidebarSpacesEnabled", "Spaces", "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. On by default; your saved Spaces are kept while it is off."),
-            row("sidebarActiveProjects", "Show the Active projects star in the Spaces bar", "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it."),
-            row("sidebarSpaceTint", "Tint the app with the Space's colour", "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on."),
             row("sidebarSpaceSwitchBehavior", "When switching to a Space", "Reopen the session you last had open in a Space when you switch to it, in the view its project was in. Shown while Spaces is on.").options(SIDEBAR_SPACE_SWITCH_BEHAVIOR_OPTIONS),
             row("sidebarSpaceFollowActiveSession", "Switch Space when opening a session from another Space", "Switch the selected Space to the one that owns a session you open from outside it, such as through Back/Forward or the Sessions search. Shown while Spaces is on."),
         ],
@@ -55,12 +52,17 @@ pub(crate) fn sidebar_look() -> Section {
             // CDXC:Sidebar 2026-11-17 DECISION in gx-core unified_sidebar/build.rs `unified_session_cmp`: Recent activity by default.
             row("unifiedSessionOrder", "Session order", "Order the Unified sidebar's sessions by recent activity (a session moves to the top when you send it a message and when it finishes or needs you), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works or finishes; turn off the Moving section too for a list that never moves. Pinned sessions follow Pinned order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Unified sidebar is selected.").options(UNIFIED_SESSION_ORDER_OPTIONS),
             row("sidebarSeparateByMachine", "Computers", "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces."),
+            // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs: on by default.
+            row("sidebarMergeRepositoryCopies", "Merge copies of the same repository", "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this. Shown while Computers is set to One list."),
             row("groupWorkingSessions", "Group working sessions", "Move sessions into a collapsed Working section under their project while their agent works; they return to Sessions when it stops or needs you. Also in the sidebar's Sort & Filter menu."),
             row("sidebarHideProjectsWithoutSessions", "Hide projects without sessions", "Leave projects with no sessions out of the Project sidebar, whatever state a session is in; the open project always stays, and a Show all projects row at the end of the list brings them back. Also in the sidebar's Sort & Filter menu."),
             // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs; Recent activity by default.
             row("projectSessionOrder", "Session order (Project sidebar)", "Order the Project sidebar's Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Project sidebar is selected.").options(PROJECT_SESSION_ORDER_OPTIONS),
             // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs: an advanced row, off by default.
             row("sidebarHideDisconnectedMachines", "Hide sessions and projects from computers that aren't connected", "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this. Shown while Computers is set to One list."),
+            row("sidebarSpacesEnabled", "Spaces", "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. On by default; your saved Spaces are kept while it is off."),
+            row("sidebarActiveProjects", "Show the Active projects star in the Spaces bar", "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it."),
+            row("sidebarSpaceTint", "Tint the app with the Space's colour", "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on."),
             // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/new_session_row.rs (#1353): on by default.
             row("sidebarShowNewSessionButton", "New session button", "Show the wide New session button at the top of the sidebar. It starts a chat in the project you have open. Turn off to start sessions from each project's header instead; Cmd+N (Ctrl+N on Windows and Linux) still starts one."),
             // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/project_header.rs (#1353): off by default.
@@ -96,8 +98,6 @@ pub(crate) fn sidebar() -> Section {
         "sidebar",
         "Sidebar",
         vec![
-            // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs: on by default.
-            row("sidebarMergeRepositoryCopies", "Merge copies of the same repository", "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this. Shown while Computers is set to One list."),
             // CDXC:Settings 2026-10-29 DECISION (wording Q23): shown as the switch Remember sidebar per view; Same in every view is off, Remembered per view is on.
             row("sidebarVisibilityMemory", "Remember sidebar per view", "Off: hiding the sidebar hides it everywhere. On: Agents and the wide views (Browser, VS Code, Files and other side views) each keep their own open or hidden sidebar; the Commands pane follows the same split.").options(SIDEBAR_VISIBILITY_MEMORY_OPTIONS),
             row("sidebarTooltipDelayMs", "Session tooltips delay (set with Session tooltips)", "Set how long sidebar hover labels wait before appearing. Set to 0 to show them immediately."),

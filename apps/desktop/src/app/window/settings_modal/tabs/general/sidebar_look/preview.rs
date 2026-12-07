@@ -336,7 +336,7 @@ fn computer_tabs(ink: &Ink) -> gpui::Div {
 }
 
 /// The made-up sessions, in the order they were last dragged into (Manual).
-const SESSIONS: [Session; 6] = [
+const SESSIONS: [Session; 7] = [
     Session {
         project: Project::Atlas,
         agent: Agent::Coordinator,
@@ -349,6 +349,7 @@ const SESSIONS: [Session; 6] = [
         question: false,
         working: false,
         offline: false,
+        copy: false,
         links: 0,
     },
     Session {
@@ -363,6 +364,7 @@ const SESSIONS: [Session; 6] = [
         question: false,
         working: false,
         offline: false,
+        copy: false,
         links: 2,
     },
     Session {
@@ -377,6 +379,7 @@ const SESSIONS: [Session; 6] = [
         question: true,
         working: false,
         offline: false,
+        copy: false,
         links: 0,
     },
     Session {
@@ -391,6 +394,7 @@ const SESSIONS: [Session; 6] = [
         question: false,
         working: true,
         offline: false,
+        copy: false,
         links: 0,
     },
     Session {
@@ -405,6 +409,7 @@ const SESSIONS: [Session; 6] = [
         question: false,
         working: false,
         offline: true,
+        copy: false,
         links: 0,
     },
     Session {
@@ -419,7 +424,23 @@ const SESSIONS: [Session; 6] = [
         question: false,
         working: false,
         offline: false,
+        copy: false,
         links: 1,
+    },
+    Session {
+        project: Project::Atlas,
+        agent: Agent::Claude,
+        title: "Checkout flow",
+        computer: None,
+        time: "6m",
+        minutes: 6,
+        created: 6,
+        selected: false,
+        question: false,
+        working: false,
+        offline: false,
+        copy: true,
+        links: 0,
     },
 ];
 
@@ -549,7 +570,17 @@ fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
                     ));
                 }
                 for index in ordered(&layout.order, in_project) {
-                    if SESSIONS[index].working {
+                    if SESSIONS[index].copy {
+                        // Under its repository's project while copies merge; its own project below
+                        // while they don't.
+                        let row = session_row(index, &SESSIONS[index], 20.0, ink, state);
+                        items.push(block_part(
+                            inverse(state.look(Part::RepoCopy)),
+                            28.0,
+                            ink,
+                            row,
+                        ));
+                    } else if SESSIONS[index].working {
                         let row = session_row(index, &SESSIONS[index], 20.0, ink, state);
                         items.push(block_part(inverse(fold), 28.0, ink, row));
                     } else {
@@ -559,6 +590,17 @@ fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
             }
         }
         if !layout.unified {
+            let copy = state.look(Part::RepoCopy);
+            items.push(block_part(
+                copy,
+                36.0,
+                ink,
+                project_header(3, Project::AtlasCopy.header(), ink, state),
+            ));
+            for index in ordered(&layout.order, |session| shown(session) && session.copy) {
+                let row = session_row(index, &SESSIONS[index], 20.0, ink, state);
+                items.push(block_part(copy, 28.0, ink, row));
+            }
             let empty = state.look(Part::EmptyProject);
             items.push(block_part(
                 empty,
@@ -626,6 +668,8 @@ const COUNTS: [&str; 7] = ["0", "1", "2", "3", "4", "5", "6"];
 enum Project {
     Atlas,
     Experiments,
+    /// A second folder with a copy of Atlas's repository, while copies don't merge.
+    AtlasCopy,
     /// A project with no sessions.
     Website,
 }
@@ -648,6 +692,14 @@ impl Project {
                 stats: false,
                 computers: false,
                 folder: true,
+            },
+            Project::AtlasCopy => Header {
+                name: "atlas-copy",
+                tile: Tile::Letter("A", 0x3b6fd6),
+                open: true,
+                stats: false,
+                computers: false,
+                folder: false,
             },
             Project::Website => Header {
                 name: "Website",
@@ -864,6 +916,8 @@ struct Session {
     working: bool,
     /// On a computer that isn't connected: faded.
     offline: bool,
+    /// In a second folder that is a copy of its project's repository.
+    copy: bool,
     /// How many pull requests and issues it is linked to.
     links: usize,
 }

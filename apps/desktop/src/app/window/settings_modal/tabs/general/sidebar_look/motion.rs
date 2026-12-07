@@ -37,6 +37,9 @@ pub(super) enum Part {
     OfflineRow,
     /// A tab for each computer (`sidebarSeparateByMachine`).
     ComputerTabs,
+    /// A second copy of a repository as its own project: while `sidebarMergeRepositoryCopies` is
+    /// off, and always with a tab per computer.
+    RepoCopy,
     /// The row of Space icons at the top (`sidebarSpacesEnabled`).
     SpacesBar,
     /// The Active projects star at the start of the Spaces bar.
@@ -80,6 +83,7 @@ impl Part {
             Part::EmptyProject => "Projects without sessions",
             Part::OfflineRow => "Offline computer's sessions",
             Part::ComputerTabs => "A tab per computer",
+            Part::RepoCopy => "Repository copy as its own project",
             Part::SpacesBar => "Spaces bar",
             Part::ActiveStar => "Active projects star",
             Part::SpaceTint => "Space colour",
@@ -114,6 +118,10 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         ],
         "sidebarView" | "unifiedSessionOrder" | "projectSessionOrder" => &[Part::SessionList],
         "sidebarSeparateByMachine" => &[Part::ComputerTabs],
+        "sidebarMergeRepositoryCopies" => &[Part::RepoCopy],
+        "sidebarSpacesEnabled" => &[Part::SpacesBar],
+        "sidebarActiveProjects" => &[Part::ActiveStar],
+        "sidebarSpaceTint" => &[Part::SpaceTint],
         "groupSessionsByTags" => &[Part::TagGroups],
         "unifiedGroupByProject" => &[Part::ProjectHeaders],
         "unifiedWorkingSection" => &[Part::MovingSection],
@@ -167,6 +175,10 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
             !layout.unified && !layout.separate && !on("sidebarHideDisconnectedMachines"),
         ),
         (Part::ComputerTabs, layout.separate),
+        (
+            Part::RepoCopy,
+            !layout.unified && (layout.separate || !on("sidebarMergeRepositoryCopies")),
+        ),
         (Part::SpacesBar, spaces),
         (
             Part::ActiveStar,

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Sidebar settings tidy-up: the rail is the only sidebar layout (Classic and the Sidebar layout setting are gone; a saved Classic choice opens on the rail), the unused Browser favicon setting is gone, and the Sidebar pages moved to Settings' Interface group.
-- Settings > Sidebar now holds the sidebar's layout too (Project or Unified, Computers, grouping, the Moving and Working sections, session order, hiding empty projects and disconnected computers), and its preview shows each of them: grouping by tags, a Moving or Working section and the session order rearrange the made-up sidebar as you change them.
+- Settings > Sidebar now holds the sidebar's layout too (Project or Unified, Computers, grouping, the Moving and Working sections, session order, hiding empty projects and disconnected computers, merging copies of a repository, and the Spaces switch with its star and tint), and its preview shows each of them: grouping by tags, a Moving or Working section and the session order rearrange the made-up sidebar as you change them.
 
 ## 12.12.0 - 2026-12-07
 

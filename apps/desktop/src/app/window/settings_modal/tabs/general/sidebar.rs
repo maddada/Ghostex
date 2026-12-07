@@ -25,19 +25,6 @@ fn sidebar_section(
     }
     let s = "sidebar";
     let mut rows: Vec<AnyElement> = Vec::new();
-    // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs (on by default);
-    // Separate by machine already keeps every copy apart.
-    if !g.values.bool("sidebarSeparateByMachine") {
-        rows.extend(page.toggle(
-            g,
-            s,
-            "sidebarMergeRepositoryCopies",
-            "Merge copies of the same repository",
-            "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this.",
-            false,
-            cx,
-        ));
-    }
     // CDXC:Settings 2026-10-29 DECISION (wording Q23): Sidebar visibility memory, a select of Same in
     // every view / Remembered per view, is the switch Remember sidebar per view; the key keeps its
     // two values.
@@ -229,7 +216,8 @@ fn sidebar_section(
     .map(|section| PageBlock::section("sidebar", section))
 }
 
-/// The Spaces section: its switch, then the two Space rows while it is on (CDXC:Spaces 2026-11-10
+/// The Spaces section: what switching Spaces does, while Spaces is on. The Spaces switch, its star
+/// and its tint are on the Sidebar page (sidebar_look/page.rs `layout_rows`; CDXC:Spaces 2026-12-07
 /// DECISION in packages/settings-catalog/src/spaces.rs).
 fn spaces_section(
     page: &mut GeneralTab,
@@ -242,35 +230,8 @@ fn spaces_section(
     }
     let s = "spaces";
     let mut rows: Vec<AnyElement> = Vec::new();
-    rows.extend(page.toggle(
-        g,
-        s,
-        ghostex_settings_catalog::spaces::SWITCH_KEY,
-        "Spaces",
-        "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. On by default; your saved Spaces are kept while it is off.",
-        false,
-        cx,
-    ));
     // CDXC:Settings 2026-09-11 DECISION: dependent rows are hidden, not disabled, while their parent is off.
     if ghostex_settings_catalog::spaces::enabled_with(|key| Some(g.values.bool(key))) {
-        rows.extend(page.toggle(
-            g,
-            s,
-            ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY,
-            "Show the Active projects star in the Spaces bar",
-            "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
-            true,
-            cx,
-        ));
-        rows.extend(page.toggle(
-            g,
-            s,
-            ghostex_settings_catalog::spaces::TINT_KEY,
-            "Tint the app with the Space's colour",
-            "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.",
-            true,
-            cx,
-        ));
         rows.extend(page.select(
             g,
             s,
@@ -279,7 +240,7 @@ fn spaces_section(
             "Reopen the session you last had open in a Space when you switch to it, in the view its project was in. If that session is closed, the one before it is used; a Space with nothing remembered opens its first project.",
             g.options("SIDEBAR_SPACE_SWITCH_BEHAVIOR_OPTIONS"),
             Some(256.0),
-            true,
+            false,
             window,
             cx,
         ));
@@ -289,7 +250,7 @@ fn spaces_section(
             "sidebarSpaceFollowActiveSession",
             "Switch Space when opening a session from another Space",
             "Switch the selected Space to the one that owns a session you open from outside it, such as through Back/Forward, a notification, or the Sessions search.",
-            true,
+            false,
             cx,
         ));
     }

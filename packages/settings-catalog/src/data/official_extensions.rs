@@ -269,7 +269,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Open In")),
         ("settingsPages", J::Arr(&[J::Str("openTargets")])),
     ]),
-    // CDXC:Spaces 2026-11-10 DECISION: Spaces is no longer a built-in extension; its switch is a normal setting on Settings > Sidebar & Sessions > Spaces (spaces.rs).
+    // CDXC:Spaces 2026-11-10 DECISION: Spaces is no longer a built-in extension; its switch is a normal setting on Settings > Sidebar (CDXC:Spaces 2026-12-07 in spaces.rs).
     // CDXC:CloudBoxes 2026-11-02 DECISION:
     // User (D11 "on everywhere"): Cloud Boxes is on by default on every desktop platform, Windows included, because boxes run Linux. This supersedes the 2026-10-06 AgentBox decision ("keep it off by default and only show it on linux/macos"); the switch stays, so it can still be turned off. The settings file stores every default, so the saved `cloudBoxesHidden: true` would have kept it off: the switch moved to a new key, `cloudBoxesEnabled` (default on, `settingsKeyEnables`), and the old key is no longer read. The agentbox part (Settings > Cloud Boxes > Advanced) still needs macOS or Linux and says so on Windows. Saved boxes, provider logins and `agentboxDefaultLocation` are kept while it is off.
     // CDXC:CloudBoxes 2026-11-27 DECISION:

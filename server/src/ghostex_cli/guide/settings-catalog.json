@@ -877,6 +877,19 @@
       "agentWritable": true
     },
     {
+      "key": "sidebarMergeRepositoryCopies",
+      "title": "Merge copies of the same repository",
+      "subtitle": "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this. Shown while Computers is set to One list.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "groupWorkingSessions",
       "title": "Group working sessions",
       "subtitle": "Move sessions into a collapsed Working section under their project while their agent works; they return to Sessions when it stops or needs you. Also in the sidebar's Sort & Filter menu.",
@@ -941,6 +954,42 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarSpacesEnabled",
+      "title": "Spaces",
+      "subtitle": "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. On by default; your saved Spaces are kept while it is off.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarActiveProjects",
+      "title": "Show the Active projects star in the Spaces bar",
+      "subtitle": "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarSpaceTint",
+      "title": "Tint the app with the Space's colour",
+      "subtitle": "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": true,
       "agentWritable": true
     },
     {
@@ -1123,19 +1172,6 @@
       "sectionTitle": "Sidebar look",
       "type": "boolean",
       "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sidebarMergeRepositoryCopies",
-      "title": "Merge copies of the same repository",
-      "subtitle": "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this. Shown while Computers is set to One list.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": true,
       "powerUserFlag": true,
       "agentWritable": true
     },
@@ -1372,42 +1408,6 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sidebarSpacesEnabled",
-      "title": "Spaces",
-      "subtitle": "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. On by default; your saved Spaces are kept while it is off.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "spaces",
-      "sectionTitle": "Spaces",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sidebarActiveProjects",
-      "title": "Show the Active projects star in the Spaces bar",
-      "subtitle": "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "spaces",
-      "sectionTitle": "Spaces",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sidebarSpaceTint",
-      "title": "Tint the app with the Space's colour",
-      "subtitle": "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "spaces",
-      "sectionTitle": "Spaces",
-      "type": "boolean",
-      "default": true,
       "agentWritable": true
     },
     {
