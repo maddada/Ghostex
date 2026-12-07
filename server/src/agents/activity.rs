@@ -621,9 +621,55 @@ Ghostex note, Marked handovers, and for an ordinary session the extensions' line
 pub(crate) const SESSION_START_NOTE_AGENTS: &[&str] =
     &["zcode", "antigravity", "kiro", "codebuddy", "qoder"];
 
+/// Read-only `SessionStart` `additionalContext` lookup (standing role line, coordinator role
+/// reminders, multi-repo note) without mutating session activity or lifecycle state. Used by
+/// Native Claude's `acp-claude-session-start` hook (`/api/readSessionStartContext`) so `acp-host`
+/// remains the sole owner of Native session activity.
+pub(crate) fn read_session_start_context(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    agent_name: &str,
+    hook_source: &str,
+    session: &Value,
+) -> Result<Option<String>, DomainStateError> {
+    let mut params = Map::new();
+    params.insert(
+        "agentName".to_string(),
+        Value::String(agent_name.to_string()),
+    );
+    params.insert(
+        "eventName".to_string(),
+        Value::String("SessionStart".to_string()),
+    );
+    if !hook_source.trim().is_empty() {
+        params.insert(
+            "hookSource".to_string(),
+            Value::String(hook_source.trim().to_string()),
+        );
+    }
+    coordinator_session_start_context_for_key(repository, project_id, session_id, &params, session)
+}
+
 fn coordinator_session_start_context(
     repository: &DomainRepository<'_>,
     lifecycle: &LifecycleParams,
+    params: &Map<String, Value>,
+    session: &Value,
+) -> Result<Option<String>, DomainStateError> {
+    coordinator_session_start_context_for_key(
+        repository,
+        &lifecycle.project_id,
+        &lifecycle.session_id,
+        params,
+        session,
+    )
+}
+
+fn coordinator_session_start_context_for_key(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
     params: &Map<String, Value>,
     session: &Value,
 ) -> Result<Option<String>, DomainStateError> {
@@ -651,10 +697,7 @@ fn coordinator_session_start_context(
         if cfg!(test) {
             return None;
         }
-        let project = repository
-            .get_project(&lifecycle.project_id)
-            .ok()
-            .flatten()?;
+        let project = repository.get_project(project_id).ok().flatten()?;
         if crate::workspaces::session_skips_workspace_context(&project, session_runtime) {
             return None;
         }
@@ -669,7 +712,7 @@ fn coordinator_session_start_context(
     // per-session standing role line (agents/standing_role.rs, GitHub #678) back on SessionStart.
     // Codex also receives per-workspace instructions here (never inline on a shell command line).
     if matches!(agent.as_str(), "claude" | "codex") && is_session_start {
-        let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+        let key = (project_id.to_string(), session_id.to_string());
         let skill_coordinator = crate::coordinators::coordinator_role_is_skill(session)
             && crate::coordinators::read_coordinator(repository.connection(), &key.0, &key.1)?
                 .is_some();
@@ -721,18 +764,11 @@ fn coordinator_session_start_context(
     if !(SESSION_START_NOTE_AGENTS.contains(&agent.as_str()) && is_session_start) || keeps_context {
         return Ok(None);
     }
-    let coordinator = crate::coordinators::read_coordinator(
-        repository.connection(),
-        &lifecycle.project_id,
-        &lifecycle.session_id,
-    )?
-    .is_some();
-    let thread = crate::coordinators::read_thread(
-        repository.connection(),
-        &lifecycle.project_id,
-        &lifecycle.session_id,
-    )?
-    .is_some();
+    let coordinator =
+        crate::coordinators::read_coordinator(repository.connection(), project_id, session_id)?
+            .is_some();
+    let thread = crate::coordinators::read_thread(repository.connection(), project_id, session_id)?
+        .is_some();
     let paths = crate::paths::get_gxserver_paths(None);
     let marked = if coordinator {
         super::coordinator_marks_replies(&paths)
@@ -751,12 +787,12 @@ fn coordinator_session_start_context(
     );
     let standing_role = crate::agents::standing_role::read_standing_role(
         repository.connection(),
-        &lifecycle.project_id,
-        &lifecycle.session_id,
+        project_id,
+        session_id,
     )
     .map(|record| {
         if source == "compact" {
-            let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+            let key = (project_id.to_string(), session_id.to_string());
             crate::agents::standing_role::note_hook_compaction(
                 repository.connection(),
                 &key,
