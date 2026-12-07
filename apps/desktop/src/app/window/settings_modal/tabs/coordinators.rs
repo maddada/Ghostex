@@ -636,6 +636,19 @@ impl CoordinatorsTab {
         let visible = |key: &str| search.row_visible("playbook", key);
         let catalog = settings_catalog();
         let mut rows = Vec::new();
+        // CDXC:Coordinators 2026-12-07 SEE-ALSO: the user's "Use Coordinator v2" decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs; gxserver reads the settings key when a coordinator is created.
+        if visible("coordinatorUseV2") {
+            rows.push(toggle_field(
+                self,
+                p,
+                "coordinatorUseV2",
+                RowSpec::new("Use Coordinator v2")
+                    .description("New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator offers Upgrade to v2.")
+                    .keyed(&values, "coordinatorUseV2"),
+                values.bool("coordinatorUseV2"),
+                cx,
+            ));
+        }
         if visible("orchestratorPlaybook") {
             let known = playbook_overrides(self, cx);
             let rpc_available = self.rpc_available(cx);
@@ -787,6 +800,11 @@ impl CoordinatorsTab {
                     (_, Some(day)) => format!("Rules changed {day}, not read yet"),
                     _ => "Rules changed, not read yet".to_string(),
                 }
+            };
+            // The version is answered by gxserver from 2026-12-07 on (coordinators/versions.rs).
+            let state = match text(&coordinator, "version") {
+                "" => state,
+                version => format!("Coordinator {version} · {state}"),
             };
             let told_key = format!("{key}@{}", text(rules, "since"));
             let told = self.told.contains(&told_key);

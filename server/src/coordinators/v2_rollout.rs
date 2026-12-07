@@ -2,8 +2,10 @@
 //! idle conversion, and blank v1 -> v2 coordinator creation.
 //!
 //! All rollout state lives in SQLite `metadata` under `coordinatorV2Rollout` so existing v1
-//! coordinators stay on v1 without schema downgrade hazards, while newly created, promoted, or
-//! converted coordinators are stamped `"v2"` automatically.
+//! coordinators stay on v1 without schema downgrade hazards. A new or promoted coordinator is
+//! stamped with the generation "Use Coordinator v2" picks (versions.rs), a converted one `"v2"`,
+//! and each with its `major.minor` release (`releases`, read by gxserver from 2026-12-07 on; an
+//! older gxserver ignores it and a coordinator without one is on its generation's first release).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,6 +21,7 @@ use super::records::{
 };
 use super::state::{classify_thread_session, ThreadProgress, ThreadState};
 use super::v2_import_page::{publish_import_page, IMPORT_PAGE_TITLE};
+use super::versions::{first_release, latest_release, Release};
 use crate::agents::launch_plan::create_agent_session_params_for_project;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::presentation::{
@@ -99,6 +102,9 @@ struct RolloutStore {
     converted_to: BTreeMap<String, ConvertedTarget>,
     #[serde(default)]
     converted_from: BTreeMap<String, ConvertedOrigin>,
+    /// `{ "<projectId>:<sessionId>": "<major.minor>" }`: the release each coordinator is on.
+    #[serde(default)]
+    releases: BTreeMap<String, String>,
 }
 
 fn map_key(key: &SessionKey) -> String {
@@ -156,11 +162,66 @@ pub fn is_coordinator_v2(db: &Connection, key: &SessionKey) -> bool {
     coordinator_version(db, key) == CoordinatorVersion::V2
 }
 
-/// Stamps a newly created, promoted, or converted coordinator as `v2`.
+/// Stamps a converted coordinator as `v2`, on the newest v2 release.
 pub fn mark_coordinator_v2(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
-    let mut store = read_store(db);
-    store.versions.insert(map_key(key), "v2".to_string());
-    write_store(db, &store)
+    stamp_coordinator(db, key, CoordinatorVersion::V2).map(|_| ())
+}
+
+/// Stamps a coordinator on `generation` at the newest release this app ships of it, and answers
+/// that release.
+pub fn stamp_coordinator(
+    db: &Connection,
+    key: &SessionKey,
+    generation: CoordinatorVersion,
+) -> Result<Release, DomainStateError> {
+    let release = latest_release(generation);
+    super::playbook::in_write_transaction(db, |db| {
+        let mut store = read_store(db);
+        store
+            .versions
+            .insert(map_key(key), generation.as_str().to_string());
+        store.releases.insert(map_key(key), release.to_string());
+        write_store(db, &store)
+    })?;
+    Ok(release)
+}
+
+/// The release `key` is on: the one recorded for it, or its generation's first (1.0, 2.0) when
+/// it has none (recorded before versions existed) or one of another generation.
+pub fn coordinator_release(db: &Connection, key: &SessionKey) -> Release {
+    release_in(&read_store(db), key)
+}
+
+fn release_in(store: &RolloutStore, key: &SessionKey) -> Release {
+    let key_str = map_key(key);
+    let generation = match store.versions.get(&key_str).map(String::as_str) {
+        Some("v2") => CoordinatorVersion::V2,
+        _ => CoordinatorVersion::V1,
+    };
+    store
+        .releases
+        .get(&key_str)
+        .and_then(|raw| Release::parse(raw))
+        .filter(|release| release.generation() == Some(generation))
+        .unwrap_or_else(|| first_release(generation))
+}
+
+/// Records that `key` is on `release` now.
+pub fn set_coordinator_release(
+    db: &Connection,
+    key: &SessionKey,
+    release: Release,
+) -> Result<(), DomainStateError> {
+    super::playbook::in_write_transaction(db, |db| {
+        let mut store = read_store(db);
+        store.releases.insert(map_key(key), release.to_string());
+        write_store(db, &store)
+    })
+}
+
+/// Whether `key` is a v1 backup another coordinator was converted to v2 from.
+pub fn is_converted_backup(db: &Connection, key: &SessionKey) -> bool {
+    read_store(db).converted_to.contains_key(&map_key(key))
 }
 
 /// Whether `key` is a converted v1 backup whose open items and pings stay silenced.
@@ -190,7 +251,7 @@ pub fn mark_import_completed(
     Ok(true)
 }
 
-fn is_regular_open_coordinator(
+pub(crate) fn is_regular_open_coordinator(
     _db: &Connection,
     repository: &DomainRepository<'_>,
     key: &SessionKey,
@@ -204,6 +265,14 @@ fn is_regular_open_coordinator(
     };
     effective_lifecycle_state(&session) != "stopped"
         && session.pointer("/runtimeSettings/gbot").is_none()
+}
+
+/// Whether v1 coordinators are offered the move to v2 (the startup notice and the Upgrade button).
+///
+/// CDXC:Coordinators 2026-12-07 WHY:
+/// "Use Coordinator v2" is off by default so customers stay on v1 until the user has tested v2 (versions.rs). Offering every v1 coordinator an Upgrade to v2 while new ones still start on v1 would undo that, so the offer follows the switch; a conversion already queued still runs.
+pub fn upgrade_to_v2_offered() -> bool {
+    super::versions::new_coordinator_generation() == CoordinatorVersion::V2
 }
 
 /// `/api/readCoordinatorsV2Notice`: shown once on startup ONLY to users who already have at least
@@ -229,8 +298,9 @@ pub fn read_v2_notice_state(
         }
     }
     let has_coordinators = (v1_count + v2_count) > 0;
+    let offered = upgrade_to_v2_offered();
     Ok(json!({
-        "show": !store.notice_seen && has_coordinators,
+        "show": !store.notice_seen && has_coordinators && offered,
         "seen": store.notice_seen,
         "hasCoordinators": has_coordinators,
         "v1Count": v1_count,
@@ -253,7 +323,7 @@ pub struct CoordinatorIdleState {
     pub busy_threads: Vec<(String, String, String)>,
 }
 
-fn coordinator_session_is_working(session: &Value, now: &str) -> bool {
+pub(crate) fn coordinator_session_is_working(session: &Value, now: &str) -> bool {
     if effective_lifecycle_state(session).as_str() != "running" {
         return false;
     }
@@ -333,7 +403,10 @@ pub fn v2_upgrade_panel_value(
     let converted_from = store.converted_from.get(&key_str);
     let silenced = store.silenced.contains_key(&key_str);
     let queued_at = store.queued.get(&key_str).cloned();
-    let eligible = regular && version == CoordinatorVersion::V1 && converted_to.is_none();
+    let eligible = regular
+        && version == CoordinatorVersion::V1
+        && converted_to.is_none()
+        && upgrade_to_v2_offered();
 
     let idle_info = if eligible {
         coordinator_idle_state(db, repository, key)
@@ -347,6 +420,7 @@ pub fn v2_upgrade_panel_value(
 
     let mut out = json!({
         "version": version.as_str(),
+        "release": release_in(&store, key).to_string(),
         "eligible": eligible,
         "queued": queued_at.is_some() && eligible,
         "idle": idle_info.idle,
@@ -700,6 +774,11 @@ pub(crate) fn execute_v1_to_v2_conversion(
     let old_map_key = map_key(old_key);
     let new_map_key = map_key(&new_key);
     store.versions.insert(new_map_key.clone(), "v2".to_string());
+    let old_release = release_in(&store, old_key);
+    let new_release = latest_release(CoordinatorVersion::V2);
+    store
+        .releases
+        .insert(new_map_key.clone(), new_release.to_string());
     store.queued.remove(&old_map_key);
     store
         .silenced
@@ -728,6 +807,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
         },
     );
     write_store(db, &store)?;
+    super::versions::report_upgraded(&created_session, old_release, new_release);
 
     // Stage the new v2 coordinator's first role prompt (zero chat handover; asks greeting).
     let mut role_params = prepared_req.clone();

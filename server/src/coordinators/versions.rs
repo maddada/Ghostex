@@ -1,0 +1,235 @@
+//! Coordinator versions: the major.minor number of the instructions Ghostex ships for each
+//! coordinator generation (v1, v2), the "Use Coordinator v2" switch that picks the generation new
+//! coordinators start on, and the note a coordinator on an older minor gets.
+//!
+//! CDXC:Coordinators 2026-12-07 DECISION:
+//! User: "we must have versions for what we do here please so we can have different releases to the client / so we need coordinator 2.1 2.2 etc when we do updates and sometimes we have breaking change we do 3.0 3.1 etc. / this is so we track on posthog which coordinator ppl are using". Picked on the options page: versions are major.minor and set by us, written here next to the instructions they number. A minor (2.1, 2.2) is new or changed instructions or behaviour a running coordinator can pick up as it is; a major (3.0) is anything it can't (a new way of keeping memory or work items) and needs a fresh coordinator and the import page, as v1 to v2 did. v2 starts at 2.0 and v1 at 1.0. `cargo xtask typecheck` fails when a generation's playbook or chapters change without a new release here (tooling/xtask/src/coordinator_versions.rs).
+//!
+//! CDXC:Coordinators 2026-12-07 DECISION:
+//! User: "we need to be better about updating older coordinators to newer instructions/behavior, i feel it's very bad previously". Picked: minors land by themselves, majors ask. When the app brings 2.2 and a coordinator is on 2.1, Ghostex sends it the "What changed in 2.2" note written below at its next idle moment (only the changes, never the whole guide) and marks it 2.2 (version_upgrades.rs). A major shows the Upgrade button and the import page instead (v2_rollout.rs). v1 gets minors too: it is what new coordinators start on while "Use Coordinator v2" is off, the default for everyone, so a fix to `playbook_v1.md` ships as 1.1 instead of waiting for a move to v2.
+//! SEE-ALSO: server/src/coordinators/v2_rollout.rs (each coordinator's recorded version), server/src/coordinators/version_upgrades.rs (the note at idle), server/src/telemetry/taxonomy.rs (`coordinator.started`, `coordinator.upgraded`, `coordinator.daily`), tooling/xtask/src/coordinator_versions.rs (the check).
+
+use std::fmt;
+
+use serde_json::Value;
+
+use super::v2_rollout::CoordinatorVersion;
+
+/// One release of a generation's instructions.
+pub struct CoordinatorRelease {
+    /// `major.minor`.
+    pub version: &'static str,
+    /// FNV-1a 64 (hex) of the generation's playbook, a NUL byte and its chapters, with every `\r`
+    /// removed. `cargo xtask typecheck` compares the newest release of each generation with the
+    /// files; it detects a change, nothing more.
+    pub instructions: &'static str,
+    /// What changed since the release before it, as the lines sent to a coordinator on an older
+    /// minor. Empty for a major's first release.
+    pub changes: &'static str,
+}
+
+/// Coordinators v1 (`playbook_v1.md`, `playbook_chapters_v1.md`), oldest first.
+pub const V1_RELEASES: &[CoordinatorRelease] = &[CoordinatorRelease {
+    version: "1.0",
+    instructions: "e5172525df18f103",
+    changes: "",
+}];
+
+/// Coordinators v2 (`playbook.md`, `playbook_chapters.md`), oldest first.
+pub const V2_RELEASES: &[CoordinatorRelease] = &[
+    CoordinatorRelease {
+        version: "2.0",
+        instructions: "e1e20bf396999371",
+        changes: "",
+    },
+    CoordinatorRelease {
+        version: "2.1",
+        instructions: "056fafe2faa7213c",
+        changes: "- When Ghostex updates your instructions it sends you a short \"What changed in Coordinator 2.x\" message like this one, listing only the changes. Follow them from then on; you don't need to re-read your whole guide for it.",
+    },
+];
+
+/// A `major.minor` coordinator version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Release {
+    pub major: u32,
+    pub minor: u32,
+}
+
+impl Release {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let (major, minor) = raw.trim().split_once('.')?;
+        Some(Self {
+            major: major.parse().ok()?,
+            minor: minor.parse().ok()?,
+        })
+    }
+
+    /// The generation this release belongs to, `None` for a major this build does not know.
+    pub fn generation(self) -> Option<CoordinatorVersion> {
+        match self.major {
+            1 => Some(CoordinatorVersion::V1),
+            2 => Some(CoordinatorVersion::V2),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Release {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}.{}", self.major, self.minor)
+    }
+}
+
+/// The releases of one generation, oldest first.
+pub fn releases_of(generation: CoordinatorVersion) -> &'static [CoordinatorRelease] {
+    match generation {
+        CoordinatorVersion::V1 => V1_RELEASES,
+        CoordinatorVersion::V2 => V2_RELEASES,
+    }
+}
+
+/// The generation's first release (1.0, 2.0): what a coordinator recorded before versions existed
+/// is on.
+pub fn first_release(generation: CoordinatorVersion) -> Release {
+    releases_of(generation)
+        .first()
+        .and_then(|release| Release::parse(release.version))
+        .expect("every generation has a release")
+}
+
+/// The newest release of a generation this app ships.
+pub fn latest_release(generation: CoordinatorVersion) -> Release {
+    releases_of(generation)
+        .last()
+        .and_then(|release| Release::parse(release.version))
+        .expect("every generation has a release")
+}
+
+/// The change notes of every release after `from` up to and including `to`, in order, as
+/// `(version, changes)`. Empty when `to` is not newer or the majors differ.
+pub fn changes_between(from: Release, to: Release) -> Vec<(&'static str, &'static str)> {
+    let Some(generation) = to.generation() else {
+        return Vec::new();
+    };
+    if from.major != to.major {
+        return Vec::new();
+    }
+    releases_of(generation)
+        .iter()
+        .filter_map(|release| {
+            let version = Release::parse(release.version)?;
+            (version > from && version <= to && !release.changes.trim().is_empty())
+                .then_some((release.version, release.changes.trim()))
+        })
+        .collect()
+}
+
+/// The message a coordinator on `from` gets once it is idle, to bring it to `to`.
+pub fn upgrade_message(from: Release, to: Release) -> String {
+    let mut message = format!(
+        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
+    );
+    for (version, changes) in changes_between(from, to) {
+        message.push_str(&format!(
+            "\n\nWhat changed in Coordinator {version}:\n{changes}"
+        ));
+    }
+    message
+}
+
+/// The settings-file key of "Use Coordinator v2" (Settings > Coordinators).
+pub const USE_COORDINATOR_V2_SETTING: &str = "coordinatorUseV2";
+
+/// The generation a coordinator created now starts on.
+///
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User: "have coordinator v2 available and have a toggle in settings called "Use coordinator v2" when enabled we use it for all new ones". Picked: on, every new coordinator starts on v2; off, on v1; coordinators that exist keep their version either way. Off by default for everyone, so customers stay on v1 until the user has tested v2. Replaces stamping every new coordinator v2 (2026-12 v2 rollout). A v1 coordinator moved with Upgrade to v2 is v2 whatever the switch says.
+pub fn new_coordinator_generation() -> CoordinatorVersion {
+    let paths = crate::paths::get_gxserver_paths(None);
+    if crate::session_chat_catch_up::chat_setting_enabled(&paths, USE_COORDINATOR_V2_SETTING) {
+        CoordinatorVersion::V2
+    } else {
+        CoordinatorVersion::V1
+    }
+}
+
+/// The model family a coordinator runs on, for telemetry: a closed set, never the model's own
+/// name, which may be a custom one.
+pub fn model_family(session: &Value) -> &'static str {
+    let model = session
+        .pointer("/runtimeSettings/agentModel")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if model.trim().is_empty() {
+        return "default";
+    }
+    crate::telemetry::COORDINATOR_MODEL_FAMILIES
+        .iter()
+        .copied()
+        .find(|family| !matches!(*family, "default" | "other") && model.contains(family))
+        .unwrap_or("other")
+}
+
+/// `coordinator.started` for a coordinator that was just created or promoted.
+pub fn report_started(session: &Value, release: Release) {
+    crate::telemetry::coordinator_started(
+        release.to_string(),
+        crate::telemetry::session_agent_id(session),
+        model_family(session),
+    );
+}
+
+/// `coordinator.upgraded` for a coordinator moved from `from` to `to`.
+pub fn report_upgraded(session: &Value, from: Release, to: Release) {
+    crate::telemetry::coordinator_upgraded(
+        from.to_string(),
+        to.to_string(),
+        if from.major == to.major {
+            "minor"
+        } else {
+            "major"
+        },
+        crate::telemetry::session_agent_id(session),
+        model_family(session),
+    );
+}
+
+/// How many open coordinators `coordinator.daily` reports at most per computer.
+const DAILY_COORDINATORS_MAX: usize = 50;
+
+/// Every open regular coordinator for the daily `coordinator.daily`: its version, agent, model
+/// family and number of threads. BLOCKING (SQLite reads).
+pub fn coordinator_daily_facts(
+    db: &rusqlite::Connection,
+    repository: &crate::domain::DomainRepository<'_>,
+) -> Vec<crate::telemetry::CoordinatorDaily> {
+    let Ok(records) = super::records::list_coordinators(db) else {
+        return Vec::new();
+    };
+    let chief = crate::chief::read_record(db).map(|record| record.key());
+    records
+        .iter()
+        .filter_map(|record| {
+            let key = record.key();
+            if !super::v2_rollout::is_regular_open_coordinator(db, repository, &key, chief.as_ref())
+            {
+                return None;
+            }
+            let session = repository.get_session(&key.0, &key.1).ok().flatten()?;
+            let threads = super::records::list_threads_for(db, &key.0, &key.1).unwrap_or_default();
+            Some(crate::telemetry::CoordinatorDaily {
+                version: super::v2_rollout::coordinator_release(db, &key).to_string(),
+                agent: crate::telemetry::session_agent_id(&session),
+                model: model_family(&session),
+                thread_count: threads.len(),
+                open_thread_count: threads
+                    .iter()
+                    .filter(|thread| !thread.is_resolved())
+                    .count(),
+            })
+        })
+        .take(DAILY_COORDINATORS_MAX)
+        .collect()
+}

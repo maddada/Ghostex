@@ -176,6 +176,14 @@ pub(super) async fn route_sessions_http(
                         "created",
                         crate::telemetry::feature_client_for(&caller),
                     );
+                    let key = (
+                        value_text(&session, "projectId")?,
+                        value_text(&session, "sessionId")?,
+                    );
+                    crate::coordinators::report_started(
+                        &session,
+                        crate::coordinators::coordinator_release(db, &key),
+                    );
                 }
                 // Another computer's GBot chat gets the playbook its first message names.
                 crate::gbots::install_gbots_skill_for_visiting_chat(

@@ -66,6 +66,8 @@ mod user_lists;
 mod v2_import_page;
 mod v2_numbers_page;
 mod v2_rollout;
+mod version_upgrades;
+mod versions;
 mod work;
 mod work_requests;
 
@@ -131,5 +133,7 @@ pub use user_lists::*;
 pub use v2_import_page::*;
 pub use v2_numbers_page::*;
 pub use v2_rollout::*;
+pub use version_upgrades::*;
+pub use versions::*;
 pub use work::*;
 pub use work_requests::*;

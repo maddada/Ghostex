@@ -262,6 +262,7 @@ fn coordinators_view(
             "title": super::session_title_of(&session),
             "project": project,
             "rules": super::guide_read_state(db, repository, &coordinator.key())?,
+            "version": super::coordinator_release(db, &coordinator.key()).to_string(),
         }));
     }
     Ok(rows)
@@ -280,6 +281,9 @@ fn read_view(
         "computers": computers_view(&setup),
         "coordinators": coordinators_view(db, repository)?,
         "flowPageSeen": super::flow_page_seen(db)?.is_some(),
+        // "Use Coordinator v2" (a settings-file key the phone shows and saves with
+        // `updateSettingsPatch`); a gxserver from before 2026-12-07 answers no such field.
+        "useCoordinatorV2": super::new_coordinator_generation() == super::CoordinatorVersion::V2,
     }))
 }
 
@@ -405,8 +409,8 @@ fn apply_change(
 }
 
 /// `/api/readCoordinatorSettings` `{}` answers `{ setup, agents, lowUsageChoices, computers,
-/// coordinators, flowPageSeen }` (`{ flowPage: true }` also writes the How coordinators work page
-/// and adds `flowPagePath`); `/api/setCoordinatorSettings` takes one change (see
+/// coordinators, flowPageSeen, useCoordinatorV2 }` (`{ flowPage: true }` also writes the How
+/// coordinators work page and adds `flowPagePath`); `/api/setCoordinatorSettings` takes one change (see
 /// [`apply_change`]) and answers the same. `/api/tellCoordinatorReread` is routed with the chat
 /// queue (server/route_http/sessions.rs), which [`tell_coordinator_reread`] checks for.
 pub fn handle_coordinator_settings_endpoint(

@@ -5996,6 +5996,20 @@ version of the Projects features in Cursor and Claude Code.
   it; it keeps that as a note. From a terminal: `ghostex coordinator setup
   show` prints the setup and `ghostex coordinator start-thread --work
   large|focused|simple` uses it.
+- **Coordinator v2 and versions**: every coordinator runs a version of
+  Ghostex's coordinator instructions, such as Coordinator 1.0 or Coordinator
+  2.1. **Use Coordinator v2** (Settings > Coordinators > Playbook, on the
+  computer and the phone; off by default) makes every new coordinator start on
+  v2, with work items, an Inbox for what needs you and Live pages for status;
+  off, new coordinators start on v1. Coordinators you already have keep their
+  version either way; while the switch is on, a v1 coordinator shows **Upgrade
+  to v2**, which starts a fresh v2 coordinator and an import page for what to
+  bring over. When an update brings a newer version of the same generation (2.1
+  to 2.2), each coordinator gets a short "What changed" message the next time
+  it is idle and moves to it by itself; a new generation (3.0) waits for you to
+  press Upgrade. **Your coordinators** and `ghostex coordinator status` show the
+  version each one is on. From a terminal: `ghostex settings set
+  coordinatorUseV2 true`.
 - **A new coordinator's first message**: one line naming the models its threads
   use and where to change them, then it gets on with what you asked. There
   are no setup steps.
@@ -10932,6 +10946,11 @@ for the full table):
   coordinator was created or started a thread, a saved prompt was created or
   used, and that prompt-history Find was opened, searched or a result picked;
   never the page, prompt, goal or search text.
+- Coordinators (`coordinator.started`, `coordinator.upgraded`, and
+  `coordinator.daily` once per active day): the coordinator version (such as
+  2.1, and the version it moved from), its catalog agent, its model family
+  (such as opus or gpt; any other model is `other`) and how many threads it
+  has; never its title, goal, project, messages or paths.
 - Once per active day (`heartbeat` and `settings.snapshot`), what your setup
   looks like: your computer's operating system and major version (on Linux the
   distribution and numeric version for known distros, the desktop environment,
