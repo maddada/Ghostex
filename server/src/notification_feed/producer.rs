@@ -261,7 +261,12 @@ fn record_attention_row(
             worker_alert_kind,
             crate::push::PushRoute::worker(),
         );
-    } else if verdict.bell_alerts {
+    } else {
+        if !verdict.bell_alerts {
+            if let Some(id) = row.get("id").and_then(Value::as_str) {
+                super::store::mark_notification_feed_row_read(&db, id)?;
+            }
+        }
         if verdict.push_alerts {
             match coordinator.as_ref() {
                 Some((_, coordinator_session_id)) => {
@@ -285,8 +290,6 @@ fn record_attention_row(
                 None => crate::push::announce_feed_row(state, &repository, session, &row),
             }
         }
-    } else if let Some(id) = row.get("id").and_then(Value::as_str) {
-        super::store::mark_notification_feed_row_read(&db, id)?;
     }
     Ok(true)
 }
@@ -354,7 +357,7 @@ fn attention_row_alert_verdict(
     let awaiting_approval =
         crate::session_approval::session_awaits_reported_approval(session, &now);
     let has_question = crate::session_approval::session_has_question(session);
-    let bell_alerts = crate::presentation::attention_state_alerts(
+    let rule_bell_alerts = crate::presentation::attention_state_alerts(
         role,
         &attention,
         awaiting_approval,
@@ -362,12 +365,19 @@ fn attention_row_alert_verdict(
         project_id,
         session_id,
     );
-    if !bell_alerts {
+    if !rule_bell_alerts {
         return RowAlertVerdict {
             bell_alerts: false,
             push_alerts: false,
         };
     }
+    // A finished reply that landed while the user was viewing that chat in a focused Ghostex
+    // window (`quietWhileViewing` -> `attention.alerts == false`) writes its bell row already read
+    // so it does not light the bell or dock badge, while phone pushes still go through
+    // `push/runtime.rs`'s `quietPhoneWhileActive` 2-minute interaction gate (so walking away with
+    // the window left focused still notifies the phone after 2 minutes).
+    let quiet_while_viewing = attention.get("alerts") == Some(&Value::Bool(false));
+    let bell_alerts = !quiet_while_viewing;
     let alerts_for = crate::presentation::computer_attention_alerts_for(&state.paths);
     let push_alerts = crate::presentation::attention_state_alerts_for(
         role,

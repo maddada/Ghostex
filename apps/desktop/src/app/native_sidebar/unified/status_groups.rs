@@ -2,6 +2,7 @@
 //! projects' headings. The groups are gx-core's (`unified_sidebar/status_groups.rs`); a header is a
 //! heading, never a control: no chevron, no fold, no drag.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, Rgba,
     StatefulInteractiveElement, Styled, div, px,
@@ -187,8 +188,16 @@ impl GhostexGpuiApp {
                     appearance,
                     cx,
                 )
-                .invisible()
-                .group_hover(hover_group, |control| control.visible()),
+                .when(
+                    !crate::app::native_sidebar::project_header::header_new_session_always_shown(
+                        hud,
+                    ),
+                    |control| {
+                        control
+                            .invisible()
+                            .group_hover(hover_group, |control| control.visible())
+                    },
+                ),
             )
             .child(
                 div()

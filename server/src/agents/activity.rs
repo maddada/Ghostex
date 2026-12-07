@@ -75,6 +75,15 @@ pub(crate) fn update_agent_activity_endpoint(
     lifecycle: &LifecycleParams,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
+    update_agent_activity_endpoint_with_presence(repository, lifecycle, params, None)
+}
+
+pub(crate) fn update_agent_activity_endpoint_with_presence(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    params: &Map<String, Value>,
+    client_presence: Option<&crate::client_presence::ClientPresence>,
+) -> Result<Value, DomainStateError> {
     let current = require_session(repository, lifecycle)?;
     if launch_agent_mismatch(&current, read_text(params, "agentName").as_deref()) {
         let previous = normalize_agent_activity_value(
@@ -107,6 +116,9 @@ pub(crate) fn update_agent_activity_endpoint(
     let quiet_turn_end = !compaction_turn_end
         && !no_model_turn_end
         && crate::coordinators::quiet_turn_end(repository, &current, &mut update);
+    if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
+        quiet_viewed_turn_end(&current, &mut update, client_presence);
+    }
     let mut runtime_settings = object_field(&current, "runtimeSettings");
     if compaction_turn_end {
         super::idle_compaction::forget_compaction_turn(&mut runtime_settings);
@@ -141,6 +153,37 @@ pub(crate) fn update_agent_activity_endpoint(
     Ok(result)
 }
 
+/// Marks a finished turn as quiet on this computer when it lands while the user already has that
+/// chat open and visible in a focused Ghostex window (GitHub #1312). Waits that need the user
+/// (pending approvals, question cards, terminal bells) are left alone so they still alert.
+pub(crate) fn quiet_viewed_turn_end(
+    session: &Value,
+    update: &mut crate::session_status::ActivityUpdate,
+    client_presence: Option<&crate::client_presence::ClientPresence>,
+) -> bool {
+    let Some(presence) = client_presence else {
+        return false;
+    };
+    if !crate::session_status::update_enters_turn_complete_attention(update)
+        || update.activity.get("sessionChatPrompt").is_some()
+        || session_chat_prompt_setting(session).is_some()
+        || crate::session_approval::session_has_question(session)
+    {
+        return false;
+    }
+    let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(session_id) = session.get("sessionId").and_then(Value::as_str) else {
+        return false;
+    };
+    if !presence.is_session_viewed(project_id, session_id) {
+        return false;
+    }
+    crate::session_status::mark_entered_turn_end_quiet_while_viewing(update);
+    true
+}
+
 /// CDXC:SessionStatus 2026-10-27 WHY:
 /// An approval answered with Escape in the terminal (every agent's permission prompt cancels on it: Claude's "Esc to cancel") ends through no hook, as the chat's own Deny does (CDXC:SessionChat 2026-09-25 in session_chat_interactive.rs), so the stored card, and with it the red waiting-for-approval dot, stayed until the next finished turn (seen live 2026-10-27, throwaway G0lnj). The Escape the terminal reports retires a stored approval card; a question card stays, since Escape in a question form can mean something else.
 fn escape_denies_stored_approval(session: &Value, params: &Map<String, Value>) -> bool {
@@ -160,6 +203,16 @@ pub(crate) fn ingest_agent_hook_event(
     lifecycle: &LifecycleParams,
     params: &Map<String, Value>,
     home_dir: &Path,
+) -> Result<Value, DomainStateError> {
+    ingest_agent_hook_event_with_presence(repository, lifecycle, params, home_dir, None)
+}
+
+pub(crate) fn ingest_agent_hook_event_with_presence(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    params: &Map<String, Value>,
+    home_dir: &Path,
+    client_presence: Option<&crate::client_presence::ClientPresence>,
 ) -> Result<Value, DomainStateError> {
     let current = require_session(repository, lifecycle)?;
     if crate::agent_hooks::resolution::is_codex_subagent_transcript(
@@ -395,6 +448,9 @@ pub(crate) fn ingest_agent_hook_event(
             quiet_turn_end = !compaction_turn_end
                 && !no_model_turn_end
                 && crate::coordinators::quiet_turn_end(repository, &session, &mut update);
+            if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
+                quiet_viewed_turn_end(&session, &mut update, client_presence);
+            }
             let next_activity_name = update
                 .activity
                 .get("activity")
@@ -621,9 +677,55 @@ Ghostex note, Marked handovers, and for an ordinary session the extensions' line
 pub(crate) const SESSION_START_NOTE_AGENTS: &[&str] =
     &["zcode", "antigravity", "kiro", "codebuddy", "qoder"];
 
+/// Read-only `SessionStart` `additionalContext` lookup (standing role line, coordinator role
+/// reminders, multi-repo note) without mutating session activity or lifecycle state. Used by
+/// Native Claude's `acp-claude-session-start` hook (`/api/readSessionStartContext`) so `acp-host`
+/// remains the sole owner of Native session activity.
+pub(crate) fn read_session_start_context(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    agent_name: &str,
+    hook_source: &str,
+    session: &Value,
+) -> Result<Option<String>, DomainStateError> {
+    let mut params = Map::new();
+    params.insert(
+        "agentName".to_string(),
+        Value::String(agent_name.to_string()),
+    );
+    params.insert(
+        "eventName".to_string(),
+        Value::String("SessionStart".to_string()),
+    );
+    if !hook_source.trim().is_empty() {
+        params.insert(
+            "hookSource".to_string(),
+            Value::String(hook_source.trim().to_string()),
+        );
+    }
+    coordinator_session_start_context_for_key(repository, project_id, session_id, &params, session)
+}
+
 fn coordinator_session_start_context(
     repository: &DomainRepository<'_>,
     lifecycle: &LifecycleParams,
+    params: &Map<String, Value>,
+    session: &Value,
+) -> Result<Option<String>, DomainStateError> {
+    coordinator_session_start_context_for_key(
+        repository,
+        &lifecycle.project_id,
+        &lifecycle.session_id,
+        params,
+        session,
+    )
+}
+
+fn coordinator_session_start_context_for_key(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
     params: &Map<String, Value>,
     session: &Value,
 ) -> Result<Option<String>, DomainStateError> {
@@ -651,10 +753,7 @@ fn coordinator_session_start_context(
         if cfg!(test) {
             return None;
         }
-        let project = repository
-            .get_project(&lifecycle.project_id)
-            .ok()
-            .flatten()?;
+        let project = repository.get_project(project_id).ok().flatten()?;
         if crate::workspaces::session_skips_workspace_context(&project, session_runtime) {
             return None;
         }
@@ -669,7 +768,7 @@ fn coordinator_session_start_context(
     // per-session standing role line (agents/standing_role.rs, GitHub #678) back on SessionStart.
     // Codex also receives per-workspace instructions here (never inline on a shell command line).
     if matches!(agent.as_str(), "claude" | "codex") && is_session_start {
-        let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+        let key = (project_id.to_string(), session_id.to_string());
         let skill_coordinator = crate::coordinators::coordinator_role_is_skill(session)
             && crate::coordinators::read_coordinator(repository.connection(), &key.0, &key.1)?
                 .is_some();
@@ -721,18 +820,11 @@ fn coordinator_session_start_context(
     if !(SESSION_START_NOTE_AGENTS.contains(&agent.as_str()) && is_session_start) || keeps_context {
         return Ok(None);
     }
-    let coordinator = crate::coordinators::read_coordinator(
-        repository.connection(),
-        &lifecycle.project_id,
-        &lifecycle.session_id,
-    )?
-    .is_some();
-    let thread = crate::coordinators::read_thread(
-        repository.connection(),
-        &lifecycle.project_id,
-        &lifecycle.session_id,
-    )?
-    .is_some();
+    let coordinator =
+        crate::coordinators::read_coordinator(repository.connection(), project_id, session_id)?
+            .is_some();
+    let thread = crate::coordinators::read_thread(repository.connection(), project_id, session_id)?
+        .is_some();
     let paths = crate::paths::get_gxserver_paths(None);
     let marked = if coordinator {
         super::coordinator_marks_replies(&paths)
@@ -751,12 +843,12 @@ fn coordinator_session_start_context(
     );
     let standing_role = crate::agents::standing_role::read_standing_role(
         repository.connection(),
-        &lifecycle.project_id,
-        &lifecycle.session_id,
+        project_id,
+        session_id,
     )
     .map(|record| {
         if source == "compact" {
-            let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+            let key = (project_id.to_string(), session_id.to_string());
             crate::agents::standing_role::note_hook_compaction(
                 repository.connection(),
                 &key,

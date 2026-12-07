@@ -59,6 +59,9 @@ pub fn run_hook_command(args: &[String]) -> Option<Result<()>> {
             crate::accounts::usage_only::run_antigravity_status_line_hook(args[1..].to_vec())
                 .map_err(anyhow::Error::from),
         ),
+        Some(crate::acp::claude_session_start_hook::NATIVE_CLAUDE_SESSION_START_COMMAND) => {
+            Some(crate::acp::claude_session_start_hook::run())
+        }
         Some("agent-hook-notify") => Some((|| {
             if let Some(answer) = run_notify_hook(args[1..].to_vec())? {
                 println!("{answer}");

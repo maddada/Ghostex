@@ -32,7 +32,7 @@ pub(crate) fn agent_write(selector_text: &str, flags: &Flags) -> CliResult<Optio
             // message would read as the user's own, so it is refused, the same check `agents send
             // --as-user` makes (identity.rs `sender`).
             if crate::agent_hooks::caller_ancestry().in_session_pane {
-                return Err(CliError::Other("This runs inside a Ghostex session, but its session can't be identified (its GHOSTEX_* variables are missing), so the message would read as the user's own. Run it from the agent's own shell, or from your own terminal outside Ghostex.".into()));
+                return Err(CliError::Other("This runs inside a Ghostex session, but its session can't be identified (its session token or GHOSTEX_* variables are missing), so the message would read as the user's own. Run it from the agent's own shell, or from your own terminal outside Ghostex.".into()));
             }
             return Ok(None);
         }

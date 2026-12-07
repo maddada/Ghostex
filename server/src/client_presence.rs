@@ -1,5 +1,7 @@
 //! Whether the user has recently interacted with Ghostex on this computer or a connected one,
-//! so phone push notifications stay quiet while they are already at a computer.
+//! so phone push notifications stay quiet while they are already at a computer, and which
+//! sessions are currently visible in a focused Ghostex window here so finished replies in that
+//! open chat stay quiet.
 //!
 //! CDXC:Notifications 2026-12-06 DECISION:
 //! User (W281, phone-quiet-at-pc): "If I interact with the Ghostex app on any PC, then we don't
@@ -15,9 +17,17 @@
 //! - Q716 ("On by default with a toggle"): on for everyone, with a switch in Settings >
 //!   Notifications (`quietPhoneWhileActive`) to turn it off.
 //!
+//! CDXC:Notifications 2026-12-07 DECISION:
+//! GitHub #1312: while a Ghostex window on this computer is focused and showing a chat, a finished
+//! reply in that chat must not buzz or show a system notification (or light the unread bell badge),
+//! while unfocused windows, other chats, and waits that need the user (approvals, questions, red
+//! dots) still alert. Focus/visible-session updates pass `interaction: false` so blurring or
+//! renewing a focused window never extends the 2-minute `quietPhoneWhileActive` interaction window.
+//!
 //! SEE-ALSO: server/src/push/runtime.rs (the push gate), server/src/settings_sync/ (peer presence
-//! sharing over `/api/settingsSyncExchange`), apps/desktop/src/app/gx_store/client_presence.rs
-//! (throttled desktop and GPUI web pings).
+//! sharing over `/api/settingsSyncExchange`), server/src/agents/activity.rs and
+//! server/src/presentation/session_attributes.rs (`quietWhileViewing`),
+//! apps/desktop/src/app/gx_store/client_presence.rs (desktop and GPUI web presence reports).
 
 use std::{
     collections::HashMap,
@@ -40,12 +50,21 @@ pub(crate) const REPORT_CLIENT_ACTIVITY_ENDPOINT: &str = "/api/reportClientActiv
 pub(crate) const QUIET_PHONE_WHILE_ACTIVE_SETTING: &str = "quietPhoneWhileActive";
 /// Phone pushes resume after 2 minutes with no Ghostex interaction (Q714).
 pub(crate) const DEFAULT_ACTIVE_WINDOW_MS: u64 = 120_000;
+/// Safety lease for a focused window's viewed sessions if the client crashes or closes without
+/// sending a blur report (clients renew every 30 s while focused and clear immediately on blur).
+pub(crate) const DEFAULT_VIEWED_WINDOW_MS: u64 = 90_000;
 /// Test-only override for the active window in milliseconds (`cargo xtask test-server` checks).
 const TEST_ACTIVE_WINDOW_ENV: &str = "GHOSTEX_PUSH_TEST_ACTIVE_WINDOW_MS";
+/// Test-only override for the viewed-session lease window in milliseconds.
+const TEST_VIEWED_WINDOW_ENV: &str = "GHOSTEX_CLIENT_VIEWED_WINDOW_MS";
 const MIN_TEST_ACTIVE_WINDOW_MS: u64 = 100;
 const MAX_TEST_ACTIVE_WINDOW_MS: u64 = 3_600_000;
 /// Minimum interval between immediate peer sync nudges while the user stays active here.
 const PEER_NUDGE_INTERVAL: Duration = Duration::from_secs(20);
+/// Cap on viewed sessions accepted per holder in one report.
+const MAX_VIEWED_SESSIONS_PER_HOLDER: usize = 32;
+/// Cap on distinct holders tracked simultaneously.
+const MAX_VIEWED_HOLDERS: usize = 32;
 
 /// Which computer's recent Ghostex interaction is currently holding phone pushes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,14 +73,21 @@ pub(crate) enum ActivePresence {
     Peer { server_id: String, age_ms: u64 },
 }
 
+struct ViewedEntry {
+    sessions: Vec<(String, String)>,
+    updated_at: Instant,
+}
+
 #[derive(Default)]
 struct PresenceState {
     local_active_at: Option<Instant>,
     last_peer_nudge_at: Option<Instant>,
     peers: HashMap<String, Instant>,
+    viewed_by_holder: HashMap<String, ViewedEntry>,
 }
 
-/// Tracks the last Ghostex interaction on this computer and on each connected computer.
+/// Tracks the last Ghostex interaction on this computer and on each connected computer, plus the
+/// sessions currently visible in any focused local Ghostex window.
 #[derive(Default)]
 pub(crate) struct ClientPresence {
     state: Mutex<PresenceState>,
@@ -175,6 +201,90 @@ impl ClientPresence {
                 ActivePresence::Local { age_ms } | ActivePresence::Peer { age_ms, .. } => *age_ms,
             })
     }
+
+    /// Updates the sessions currently visible in a focused window for `holder_id`.
+    /// Passing `focused = false` (or an empty list) clears `holder_id` immediately.
+    pub(crate) fn update_viewed_sessions(
+        &self,
+        holder_id: &str,
+        focused: bool,
+        sessions: Vec<(String, String)>,
+    ) -> usize {
+        let holder_id = holder_id.trim();
+        if holder_id.is_empty() {
+            return 0;
+        }
+        let now = Instant::now();
+        let window = viewed_window();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .viewed_by_holder
+            .retain(|_, entry| now.saturating_duration_since(entry.updated_at) < window);
+        if !focused || sessions.is_empty() {
+            state.viewed_by_holder.remove(holder_id);
+            return 0;
+        }
+        let mut deduped = Vec::new();
+        for (project_id, session_id) in sessions {
+            let project_id = project_id.trim();
+            let session_id = session_id.trim();
+            if project_id.is_empty() || session_id.is_empty() {
+                continue;
+            }
+            let pair = (project_id.to_string(), session_id.to_string());
+            if !deduped.contains(&pair) {
+                deduped.push(pair);
+                if deduped.len() >= MAX_VIEWED_SESSIONS_PER_HOLDER {
+                    break;
+                }
+            }
+        }
+        if deduped.is_empty() {
+            state.viewed_by_holder.remove(holder_id);
+            return 0;
+        }
+        let count = deduped.len();
+        if !state.viewed_by_holder.contains_key(holder_id)
+            && state.viewed_by_holder.len() >= MAX_VIEWED_HOLDERS
+        {
+            if let Some(oldest) = state
+                .viewed_by_holder
+                .iter()
+                .min_by_key(|(_, entry)| entry.updated_at)
+                .map(|(key, _)| key.clone())
+            {
+                state.viewed_by_holder.remove(&oldest);
+            }
+        }
+        state.viewed_by_holder.insert(
+            holder_id.to_string(),
+            ViewedEntry {
+                sessions: deduped,
+                updated_at: now,
+            },
+        );
+        count
+    }
+
+    /// Whether `(project_id, session_id)` is currently visible in any focused local Ghostex window
+    /// whose lease has not expired.
+    pub(crate) fn is_session_viewed(&self, project_id: &str, session_id: &str) -> bool {
+        let project_id = project_id.trim();
+        let session_id = session_id.trim();
+        if project_id.is_empty() || session_id.is_empty() {
+            return false;
+        }
+        let now = Instant::now();
+        let window = viewed_window();
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.viewed_by_holder.values().any(|entry| {
+            now.saturating_duration_since(entry.updated_at) < window
+                && entry
+                    .sessions
+                    .iter()
+                    .any(|(pid, sid)| pid == project_id && sid == session_id)
+        })
+    }
 }
 
 /// The active window after which phone pushes resume (2 minutes, or the test-only env override).
@@ -187,6 +297,18 @@ pub(crate) fn active_window() -> Duration {
         }
     }
     Duration::from_millis(DEFAULT_ACTIVE_WINDOW_MS)
+}
+
+/// The lease window for a focused window's viewed sessions (90 seconds, or the test-only override).
+pub(crate) fn viewed_window() -> Duration {
+    if let Ok(raw) = std::env::var(TEST_VIEWED_WINDOW_ENV) {
+        if let Ok(ms) = raw.trim().parse::<u64>() {
+            return Duration::from_millis(
+                ms.clamp(MIN_TEST_ACTIVE_WINDOW_MS, MAX_TEST_ACTIVE_WINDOW_MS),
+            );
+        }
+    }
+    Duration::from_millis(DEFAULT_VIEWED_WINDOW_MS)
 }
 
 /// Whether Settings > Notifications > Quiet the phone while I'm at a computer is on (`true` by
@@ -203,12 +325,13 @@ pub(crate) fn quiet_phone_while_active_enabled(paths: &GxserverPaths) -> bool {
 
 /// Answers `POST /api/reportClientActivity` from this computer's Ghostex desktop app or GPUI web
 /// build. Session tokens, paired phones, peers, guests and extensions are refused so agents and
-/// remote devices cannot silence the owner's phone pushes.
+/// remote devices cannot silence the owner's notifications.
 pub(crate) fn handle_report_client_activity_http(
     state: &AppState,
     caller: &Principal,
     endpoint_path: String,
     request_id: String,
+    body_json: &Value,
 ) -> RoutedResponse {
     if !matches!(caller, Principal::Owner { .. } | Principal::LocalAgent) {
         return routed_json(
@@ -221,19 +344,69 @@ pub(crate) fn handle_report_client_activity_http(
             ),
         );
     }
-    let nudge = state.client_presence.record_local_activity();
-    if nudge {
-        crate::settings_sync::nudge_presence_sync();
+    let params = body_json.get("params").and_then(Value::as_object);
+    let interaction = params
+        .and_then(|p| p.get("interaction"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if interaction {
+        let nudge = state.client_presence.record_local_activity();
+        if nudge {
+            crate::settings_sync::nudge_presence_sync();
+        }
+    }
+    let mut payload = json!({
+        "recorded": interaction,
+        "activeWindowMs": active_window().as_millis() as u64,
+    });
+    if let Some(window_focused) = params
+        .and_then(|p| p.get("windowFocused"))
+        .and_then(Value::as_bool)
+    {
+        let holder_id = params
+            .and_then(|p| p.get("holderId"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                params
+                    .and_then(|p| p.get("source"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or("default");
+        let sessions = if window_focused {
+            params
+                .and_then(|p| p.get("viewedSessions"))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            let obj = item.as_object()?;
+                            let project_id = obj.get("projectId")?.as_str()?.trim();
+                            let session_id = obj.get("sessionId")?.as_str()?.trim();
+                            (!project_id.is_empty() && !session_id.is_empty())
+                                .then(|| (project_id.to_string(), session_id.to_string()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let viewed_count =
+            state
+                .client_presence
+                .update_viewed_sessions(holder_id, window_focused, sessions);
+        payload["windowFocused"] = json!(window_focused);
+        payload["viewedCount"] = json!(viewed_count);
+        payload["viewedWindowMs"] = json!(viewed_window().as_millis() as u64);
     }
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
-        rpc_success(
-            request_id,
-            json!({
-                "recorded": true,
-                "activeWindowMs": active_window().as_millis() as u64,
-            }),
-        ),
+        rpc_success(request_id, payload),
     )
 }
