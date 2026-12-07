@@ -184,17 +184,23 @@ impl GhostexGpuiApp {
                         .bg(color)
                 }))
             })
-            .when(hovered, |row| {
-                row.child(self.render_native_unified_project_new_control(
-                    &key,
-                    &group.label,
-                    "native-unified-group",
-                    &key,
-                    &owner,
-                    appearance,
-                    cx,
-                ))
-            })
+            .when(
+                hovered
+                    || crate::app::native_sidebar::project_header::header_new_session_always_shown(
+                        hud,
+                    ),
+                |row| {
+                    row.child(self.render_native_unified_project_new_control(
+                        &key,
+                        &group.label,
+                        "native-unified-group",
+                        &key,
+                        &owner,
+                        appearance,
+                        cx,
+                    ))
+                },
+            )
             .child(
                 div()
                     .flex_shrink_0()

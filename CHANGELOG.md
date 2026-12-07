@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A Sidebar page in Settings with a live preview:** Settings > Sidebar gathers every setting that changes how the sidebar looks (Preset, layout, card details, session links and more) beside a made-up sidebar that shows each change as you make it, growing a part in or outlining it before it folds away. Two new switches: hide the wide New session button (Cmd+N still starts one), and always show the new-session button on project and group headers instead of only on hover.
 - **Codex sign-in and CLI-saved accounts work on Windows:** Settings > Accounts > Sign in with browser now runs Ghostex's own bundled CLI instead of a Scoop or PATH shim to the desktop app, so signing in saves and registers the account instead of failing silently, and accounts saved from the command line (`ghostex account-login`, `xswap`, `cswap`) are registered automatically and appear in Settings ([#1311](https://github.com/maddada/Ghostex/issues/1311)).
 - **Failed mise agent updates show the real error:** when a mise-managed agent update fails, the Updates popover tooltip and CLI output now show mise's actual `mise ERROR` and `caused by:` lines instead of only its trailing `Run with --verbose or MISE_VERBOSE=1` hint.
 - **Remote screen helper dependencies updated:** updated `pin-project-lite` in the remote screen helper off the yanked 0.2.18 release to 0.2.19 so the dependency checks pass.
