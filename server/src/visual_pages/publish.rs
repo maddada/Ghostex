@@ -73,11 +73,16 @@ pub(crate) fn handle_publish_visual_page_http(
             "publishVisualPage requires title.",
         );
     };
-    let source = text("sourcePath")
-        .map(std::path::Path::new)
+    let source_buf = text("sourcePath")
+        .map(crate::coordinators::normalize_source_path)
         .filter(|path| path.is_absolute() && path.is_file());
+    let remote_source_buf = text("remoteSourcePath")
+        .map(crate::coordinators::normalize_source_path)
+        .filter(|path| path.is_absolute());
+    let source = source_buf.as_deref();
     let awaits_seen = params.get("awaitsSeen").and_then(Value::as_bool) == Some(true);
-    let id = match publish_page(state, &title, html, text("sessionRef"), source, awaits_seen) {
+    let session_ref = text("sessionRef");
+    let id = match publish_page(state, &title, html, session_ref, source, awaits_seen) {
         Ok(id) => id,
         Err(PublishError::Refused(refusal)) => {
             return bad_request(endpoint_path, request_id, &refusal)
@@ -93,6 +98,27 @@ pub(crate) fn handle_publish_visual_page_http(
             )
         }
     };
+    if source.is_none() {
+        if let (Some(remote_source), Some((project_id, session_id))) = (
+            remote_source_buf.as_deref(),
+            session_ref
+                .map(crate::agent_hooks::probing::parse_global_session_ref)
+                .and_then(|parts| match parts {
+                    (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
+                    _ => None,
+                }),
+        ) {
+            if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+                crate::coordinators::note_page_shown(
+                    &db,
+                    &(project_id, session_id),
+                    &title,
+                    Some(remote_source),
+                    &id,
+                );
+            }
+        }
+    }
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,

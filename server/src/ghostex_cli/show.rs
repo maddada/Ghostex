@@ -164,9 +164,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         "html": page.html,
     });
     // gxserver keeps the file's path so the desktop's page window can offer to refresh the page
-    // when the file changes (visual_pages/source.rs); a file on another computer cannot be.
+    // when the file changes (visual_pages/source.rs); a file on another computer cannot be, so
+    // remote pages pass `remoteSourcePath` separately (only used to clear Being built).
     if computer.is_none() {
         params["sourcePath"] = json!(path.to_string_lossy());
+    } else {
+        params["remoteSourcePath"] = json!(path.to_string_lossy());
     }
     if let Some(session_ref) = calling_session_ref() {
         params["sessionRef"] = Value::String(session_ref);
@@ -547,13 +550,15 @@ pub(super) fn json_string(text: &str) -> String {
 }
 
 pub(super) fn absolute_path(file: &str) -> PathBuf {
-    let path = PathBuf::from(file);
-    if path.is_absolute() {
-        return path;
-    }
-    std::env::current_dir()
-        .map(|cwd| cwd.join(&path))
-        .unwrap_or(path)
+    let path = crate::resume_lookup::expand_home(file);
+    let joined = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&path))
+            .unwrap_or(path)
+    };
+    crate::coordinators::clean_path(&joined)
 }
 
 pub(super) fn read_source(path: &Path) -> CliResult<String> {
