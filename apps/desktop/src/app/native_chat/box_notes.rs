@@ -37,8 +37,8 @@ impl NativeChatView {
         });
         let lines: Vec<AnyElement> = [self.render_secret_send_warning(p), typing]
             .into_iter()
-        .flatten()
-        .collect();
+            .flatten()
+            .collect();
         (!lines.is_empty()).then(|| {
             div()
                 .w_full()

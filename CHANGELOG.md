@@ -79,7 +79,7 @@
 - **The model pill keeps its model when you open a chat again:** going back to a chat, most often one on another computer, no longer shows just "Model" in the chat box until the chat finishes loading, and asks again until it knows the model. On the computer, the web and the phone. A chat on another computer also notices within about 45 seconds when the link to it has gone silent and reconnects, instead of showing "Idle" while the agent works.
 - **A message for an agent that won't start stops retrying:** a message held for a sleeping chat whose agent keeps failing to start is marked Not sent with the error and Retry after 5 failed tries, instead of trying again every minute for a day.
 - **Type to reply:** select text in a chat message and just start typing: the Reply box opens holding what you type, without clicking Reply first. On by default; turn it off with Type to reply in Settings > Chat. On the computer and the web.
-- **A draft that looks like it holds a key stays on the device it was typed on, without a note about it in the chat box.** On the computer, the web and the phone.
+- **A draft that looks like it holds a key stays on the device it was typed on, without a note about it in the chat box, and links are no longer taken for keys:** a URL or its query parameters (such as `?sk=…` or `?token=…`) no longer hold Send or keep a draft off other devices, while a key pasted on its own still does. On the computer, the web and the phone.
 
 ### 📱 On the phone
 
