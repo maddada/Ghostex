@@ -225,24 +225,47 @@ const SESSIONS_LIST: Area = Area {
     description:
         "Chill is the Sidebar's Minimal preset, Regular its Recommended and Advanced its Detailed.",
     words: [
-        "Names only. Agent icons and favicons show when you point at a row. No times, no +/− counts.",
-        "Adds project icons, agent icons, favicons and +/− counts.",
+        "Names only. Agent icons show when you point at a row. No times, no +/− counts.",
+        "Adds project icons, agent icons and +/− counts.",
         "Adds last active times.",
     ],
     always: &["Session names", "Computer"],
     controls: &[
-        Control { key: "showProjectIcons", label: "Project icons", hint: "Project artwork beside each project's name.", shown_when: true },
-        Control { key: "hideSessionAgentIconUntilHover", label: "Agent icons", hint: "Off, they show when you point at a row.", shown_when: false },
-        Control { key: "hideBrowserFaviconUntilHover", label: "Browser favicons", hint: "Off, they show when you point at a row.", shown_when: false },
-        Control { key: "hideProjectHeaderDiffStats", label: "Project +/− counts", hint: "Lines added and removed beside each project.", shown_when: false },
-        Control { key: "hideLastActiveTimeOnSessionCards", label: "Last active time", hint: "How long ago each session was active.", shown_when: false },
-        Control { key: "showProjectEditorDiffFileCount", label: "Changed-file count", hint: "Off in all three levels.", shown_when: true },
+        Control {
+            key: "showProjectIcons",
+            label: "Project icons",
+            hint: "Project artwork beside each project's name.",
+            shown_when: true,
+        },
+        Control {
+            key: "hideSessionAgentIconUntilHover",
+            label: "Agent icons",
+            hint: "Off, they show when you point at a row.",
+            shown_when: false,
+        },
+        Control {
+            key: "hideProjectHeaderDiffStats",
+            label: "Project +/− counts",
+            hint: "Lines added and removed beside each project.",
+            shown_when: false,
+        },
+        Control {
+            key: "hideLastActiveTimeOnSessionCards",
+            label: "Last active time",
+            hint: "How long ago each session was active.",
+            shown_when: false,
+        },
+        Control {
+            key: "showProjectEditorDiffFileCount",
+            label: "Changed-file count",
+            hint: "Off in all three levels.",
+            shown_when: true,
+        },
     ],
     presets: [
         &[
             ("showProjectIcons", J::Bool(false)),
             ("hideSessionAgentIconUntilHover", J::Bool(true)),
-            ("hideBrowserFaviconUntilHover", J::Bool(true)),
             ("hideLastActiveTimeOnSessionCards", J::Bool(true)),
             ("hideProjectHeaderDiffStats", J::Bool(true)),
             ("showProjectEditorDiffFileCount", J::Bool(false)),
@@ -250,7 +273,6 @@ const SESSIONS_LIST: Area = Area {
         &[
             ("showProjectIcons", J::Bool(true)),
             ("hideSessionAgentIconUntilHover", J::Bool(false)),
-            ("hideBrowserFaviconUntilHover", J::Bool(false)),
             ("hideLastActiveTimeOnSessionCards", J::Bool(true)),
             ("hideProjectHeaderDiffStats", J::Bool(false)),
             ("showProjectEditorDiffFileCount", J::Bool(false)),
@@ -258,7 +280,6 @@ const SESSIONS_LIST: Area = Area {
         &[
             ("showProjectIcons", J::Bool(true)),
             ("hideSessionAgentIconUntilHover", J::Bool(false)),
-            ("hideBrowserFaviconUntilHover", J::Bool(false)),
             ("hideLastActiveTimeOnSessionCards", J::Bool(false)),
             ("hideProjectHeaderDiffStats", J::Bool(false)),
             ("showProjectEditorDiffFileCount", J::Bool(false)),

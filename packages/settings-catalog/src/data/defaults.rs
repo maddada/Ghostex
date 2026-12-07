@@ -380,11 +380,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Recommended is the first-run preset and keeps session agent icons visible
     // while showing detailed sidebar status chrome.
     ("hideSessionAgentIconUntilHover", J::Bool(false)),
-    // CDXC:Browser 2026-05-28-07:38:
-    // Browser page favicons are page identity, not agent chrome. Keep them
-    // visible in the default Codex and Detailed presets even when agent icons are
-    // hover-only, while Minimal can hide favicons until hover for a quieter list.
-    ("hideBrowserFaviconUntilHover", J::Bool(false)),
     // CDXC:Sessions 2026-05-09-17:00
     // Session-card close controls should be available out of the box. Users can
     // still turn the hover chrome off from Settings when they want quieter cards.
@@ -560,7 +555,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarSpacesEnabled", J::Bool(true)),
     ("sidebarSpaceSwitchBehavior", J::Str("restore")),
     ("sidebarView", J::Str("project")),
-    ("sidebarLayout", J::Str("rail")),
     // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Usage, at the rail's foot over the Account usage switch since 2026-12-03); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
     (
         "sidebarRailPins",
@@ -599,6 +593,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarHideDisconnectedMachines", J::Bool(false)),
     // CDXC:RemoteMachines 2026-11-22 DECISION in apps/desktop native_sidebar/computer_mark.rs: on by default.
     ("hideComputerIconUntilHover", J::Bool(true)),
+    // CDXC:Sidebar 2026-12-07 DECISION in gx-core sidebar_view/inputs.rs: off by default.
+    ("allowSubprojectSessionGroups", J::Bool(false)),
     // CDXC:RemoteMachines 2026-11-20 DECISION in apps/desktop native_sidebar/computer_mark.rs: on by default.
     ("markComputerYouAreOn", J::Bool(false)),
     // CDXC:Worktrees 2026-11-06 DECISION in gx-core sidebar_view/worktree_fold.rs.

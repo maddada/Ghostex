@@ -90,9 +90,6 @@ pub(crate) fn utf16_suffix(value: &str, start_units: usize) -> &str {
     ""
 }
 
-/// JavaScript `encodeURIComponent`, re-exported for the sidebar id builders.
-pub(crate) use crate::keys::encode_uri_component;
-
 /// `Date.parse` for the ISO-8601 forms gxserver and the app write: `YYYY-MM-DD`,
 /// `YYYY-MM-DDTHH:MM`, `YYYY-MM-DDTHH:MM:SS`, optional fraction, and `Z` or `±HH:MM`. A day past
 /// the end of its month rolls over the way `MakeDay` does (`2026-02-31` is 3 March) and a field

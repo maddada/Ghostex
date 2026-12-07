@@ -281,14 +281,14 @@ impl Render for GhostexGpuiApp {
         // Collapsing or expanding, the sidebar and its divider slide at their full width inside a
         // clip that tweens (panel_motion.rs).
         let sidebar_frame = self.panel_motion.sidebar.frame();
-        let rail = self.sidebar_rail_shown().then(|| {
+        let rail = {
             let rail = self.render_sidebar_rail(window, cx);
             if floating_sidebar_layout() {
                 self.render_rail_card(rail, sidebar_frame.animating || sidebar_chrome_visible)
             } else {
                 rail
             }
-        });
+        };
         let card_left_gutter =
             self.work_area_frame_left_gutter(sidebar_frame.animating || sidebar_chrome_visible);
         // Read before the header and the floating sidebar lay out from `window_controls_shown`.
@@ -600,7 +600,7 @@ impl Render for GhostexGpuiApp {
                     )
                     // The rail, left of the sidebar; it stays when the sidebar hides
                     // (app/sidebar_rail/).
-                    .children(rail)
+                    .child(rail)
                     .when(sidebar_frame.animating, |this| {
                         this.child(crate::app::panel_motion::clip_panel_horizontally(
                             sidebar_frame,
