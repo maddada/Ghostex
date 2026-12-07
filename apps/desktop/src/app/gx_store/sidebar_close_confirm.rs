@@ -25,6 +25,16 @@ use crate::app::window::{
 pub(crate) type PendingSessionClose =
     Box<dyn FnOnce(&mut GhostexGpuiApp, &mut gpui::Context<GhostexGpuiApp>)>;
 
+/// Confirm before closing a session, as saved (Smart when unset).
+pub(crate) fn close_confirm_mode() -> CloseConfirmMode {
+    CloseConfirmMode::from_setting(
+        crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get(CONFIRM_SESSION_CLOSE_SETTING_KEY)
+            .and_then(Value::as_str),
+    )
+}
+
 /// A confirmation callback that also receives the optional checkbox's final checked state.
 pub(crate) type PendingSessionConfirmWithCheckbox =
     Box<dyn FnOnce(&mut GhostexGpuiApp, bool, &mut gpui::Context<GhostexGpuiApp>)>;
@@ -43,12 +53,7 @@ impl GhostexGpuiApp {
         if self.gx_store.session_close_confirmed {
             return false;
         }
-        let mode = CloseConfirmMode::from_setting(
-            crate::shared_settings::shared_sidebar_settings_snapshot()
-                .object()
-                .get(CONFIRM_SESSION_CLOSE_SETTING_KEY)
-                .and_then(Value::as_str),
-        );
+        let mode = close_confirm_mode();
         let Some(confirmation) = close_confirmation_for(&self.gx_store.core, sessions, mode) else {
             return false;
         };
@@ -64,7 +69,7 @@ impl GhostexGpuiApp {
     /// one instead that looks like the other dialogs we have". The sidebar's confirmations (Remove
     /// GBot, Destroy Box) ask through the dialog a busy close already uses, not `window.prompt`.
     /// Close Group and Remove Department ask "Are you sure?" in their menu row instead since
-    /// 2026-12-06 (CDXC:ContextMenus 2026-12-06 in gx-core confirm_in_place.rs, CDXC:GBots
+    /// 2026-12-06 (CDXC:ContextMenus 2026-12-07 in gx-core confirm_in_place.rs, CDXC:GBots
     /// 2026-12-06 in native_sidebar/gbots_departments.rs).
     pub(crate) fn gx_store_confirm_in_app(
         &mut self,

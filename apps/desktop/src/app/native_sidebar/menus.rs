@@ -809,8 +809,18 @@ impl GhostexGpuiApp {
         }
         // A row that confirms in place (gx-core confirm_in_place.rs): the first click arms it and
         // the menu stays open; a second under 200 ms counts for nothing. Any other row's click
-        // stands an armed row down.
-        match panel.press_confirm_row(&item, arming) {
+        // stands an armed row down. With Confirm before closing a session set to Never, a Close
+        // row runs on its first press (gx-core `menu_row_asks_first`).
+        let asks_first = ghostex_gx_core::menu_row_asks_first(
+            &item["command"],
+            crate::app::gx_store::close_confirm_mode(),
+        );
+        let press = if asks_first {
+            panel.press_confirm_row(&item, arming)
+        } else {
+            None
+        };
+        match press {
             Some(ConfirmPress::Arm) => {
                 self.native_sidebar.next_menu_request = arming;
                 self.disarm_native_sidebar_menu_row_later(panel_index, arming, cx);

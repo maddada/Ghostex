@@ -270,7 +270,7 @@ fn sidebar_section(
         s,
         "confirmSessionClose",
         "Confirm before closing a session",
-        "Smart asks only when a session is busy or is a coordinator. Always asks for every session, idle ones too, so a stray click on Close never closes one. Never closes at once. A menu's Close still asks \"Are you sure?\" in its row.",
+        "Smart asks only when a session is busy or is a coordinator. Always asks for every session, idle ones too, so a stray click on Close never closes one. Never closes at once, and a menu's Close then skips its \"Are you sure?\" too.",
         g.options("CONFIRM_SESSION_CLOSE_OPTIONS"),
         Some(256.0),
         false,

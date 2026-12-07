@@ -66,8 +66,8 @@ pub use close::{
     owns_close_message, plan_close_request, CloseAnswer, CloseFollowUp, CloseRequest,
 };
 pub use close_confirm::{
-    close_confirmation, close_confirmation_for, sidebar_close_targets, CloseConfirmMode,
-    CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
+    close_confirmation, close_confirmation_for, menu_row_asks_first, sidebar_close_targets,
+    CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
 };
 pub use delayed_send::{delayed_send_seed, owns_delayed_send_command, plan_delayed_send_action};
 pub use flags::{

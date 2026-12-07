@@ -7,14 +7,16 @@
 //! ask again": no other confirmation here has one. A Main Coordinator closed by a stray tab close
 //! on 2026-11-02 is what asked for it. Since 2026-12-06 a Close row in a right-click or ⋯ menu asks
 //! "Are you sure?" in its own row instead, busy or not, and this dialog then stays away
-//! (CDXC:ContextMenus 2026-12-06 in confirm_in_place.rs); every other way to close still asks it.
+//! (CDXC:ContextMenus 2026-12-07 in confirm_in_place.rs); every other way to close still asks it.
 //!
 //! CDXC:Sessions 2026-12-07 DECISION:
 //! #1352, the coordinator for the user: a power-user setting "Confirm before closing a session"
 //! (`confirmSessionClose`): Smart (the rule above, the default), Always (every session asks, idle
 //! ones too, so a stray click on a row's hover Close never closes one) or Never (no dialog). It
 //! covers the dialog's doors (a row's hover Close and middle click, a selection's Close, Close
-//! Inactive, Cmd+W and a tab's x); a menu row's "Are you sure?" is its own rule and stays.
+//! Inactive, Cmd+W and a tab's x). User (Q746, "Yes, Never skips it too"): with Never, a menu's
+//! Close rows skip their "Are you sure?" as well (`menu_row_asks_first`, asked by the sidebar's
+//! menus in apps/desktop/src/app/native_sidebar/menus.rs); Smart and Always keep it.
 //! SEE-ALSO: apps/desktop/src/app/gx_store/sidebar_close_confirm.rs (the desktop and web doors that
 //! ask), apps/mobile/app/src/screens/sessions-screen/close-confirm.ts (the phone's words), server/src/server/coordinator_close.rs
 //! (closing a coordinator closes its open threads).
@@ -59,6 +61,29 @@ impl CloseConfirmMode {
             Some("never") => Self::Never,
             _ => Self::Smart,
         }
+    }
+}
+
+/// Whether a menu row that asks "Are you sure?" in its own place (crate::confirm_in_place) still
+/// asks before `command` (the row's `command`): with Never, a row that only closes sessions (Close,
+/// Close Below, Close Inactive, Close Selected) runs on its first press. Every other row asks.
+pub fn menu_row_asks_first(command: &Value, mode: CloseConfirmMode) -> bool {
+    mode != CloseConfirmMode::Never || !closes_sessions_only(command)
+}
+
+fn closes_sessions_only(command: &Value) -> bool {
+    let closes = |message: &Value| {
+        matches!(
+            message["type"].as_str(),
+            Some("closeSession" | "closeSessions" | "closeInactiveProjectSessions")
+        )
+    };
+    match command["type"].as_str() {
+        Some("command") => closes(&command["message"]),
+        Some("batch") => command["messages"]
+            .as_array()
+            .is_some_and(|messages| !messages.is_empty() && messages.iter().all(closes)),
+        _ => false,
     }
 }
 
