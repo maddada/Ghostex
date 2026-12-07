@@ -27,6 +27,7 @@ mod more_menu;
 mod more_menu_panel;
 pub(crate) mod open_timing;
 mod page;
+mod page_submit;
 mod question_steps;
 mod source;
 
@@ -188,6 +189,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     surface: Option<Entity<CefSurface>>,
     /// The microphone the page's text boxes dictate with (app/page_dictation.rs).
     dictation: Option<crate::app::page_dictation::PageDictation>,
+    /// Reads the page's bridge, for Dictate and for Send and Archive (`page_submit.rs`).
+    _page_bridge: Option<Task<()>>,
     /// The page has loaded once; until then the header shows a spinner and the page's area says
     /// it is opening (`opening_message`).
     loaded: bool,
@@ -237,6 +240,34 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// What the page typed that its computer does not have yet, kept on disk (`kept_draft.rs`).
     kept: kept_draft::KeptDraft,
     _open: crate::app::visual_page_quit::OpenPageWindow,
+}
+
+/// Fades the page window out and closes it: the page's own close request, and its Send or Archive
+/// handed to the app (`page_submit.rs`).
+pub(super) async fn fade_out_and_close(
+    modal: gpui::WeakEntity<GpuiVisualPageModalWindow>,
+    own_window: gpui::AnyWindowHandle,
+    cx: &mut gpui::AsyncApp,
+) {
+    let wait = own_window
+        .update(cx, |_, window, cx| {
+            crate::app::window::popup_frame::fade_out_popup_window(window, cx.reduce_motion())
+        })
+        .ok()
+        .flatten();
+    if let Some(wait) = wait {
+        cx.background_executor().timer(wait).await;
+    }
+    let _ = modal.update(cx, |this, cx| {
+        (this.host)(VisualPageModalCommand::Close, cx)
+    });
+    // A window the close left standing (it was put aside meanwhile) shows again when it comes
+    // back.
+    if wait.is_some() {
+        let _ = own_window.update(cx, |_, window, _| {
+            crate::app::window::popup_frame::fade_in_popup_window(window, true)
+        });
+    }
 }
 
 /// "Opening the page…", and once `slow` why it is taking a while.
@@ -347,6 +378,7 @@ impl GpuiVisualPageModalWindow {
             page_url,
             surface: None,
             dictation: None,
+            _page_bridge: None,
             loaded: false,
             slow_open: false,
             error: None,
@@ -450,12 +482,7 @@ impl GpuiVisualPageModalWindow {
                     .detach();
             })
         };
-        // CDXC:SessionChat 2026-10-11 DECISION: User: when the reader clicks Send on a page in this window, the window closes once the answers are sent, and stays open showing the error when sending fails. The page knows it floats (`gx-floating=1`, server/src/visual_pages/theme.rs) and closes itself only after gxserver accepted its answers; CEF reports that as a close request, which closes this window.
-        // CDXC:SessionChat 2026-11-12 DECISION:
-        // User: as soon as the reply is sent, close the question form popup and the Ghostex page
-        // popup with a short fade; keep it open with the answers if the send fails. The page's
-        // own close request (sent only after gxserver took its answers) fades this window out
-        // first (`popup_frame::fade_out_popup_window`), then closes it.
+        // CDXC:PendingActions 2026-12-07 DECISION: Send and Archive close this window on the click and hand the answers to the app's pending actions (`page_submit.rs`), which supersedes the 2026-10-11 and 2026-11-12 decisions that closed it only after gxserver took the answers and kept it open when the send failed. A page whose host offers no hand-off (a page from an older gxserver) still closes itself once gxserver took its answers, which CEF reports as a close request: this window then fades out (`fade_out_and_close`) and closes.
         let own_window = gpui::Window::window_handle(window);
         let page_closed: cef::BrowserPageMetadataHandler = {
             let modal = cx.weak_entity();
@@ -550,30 +577,7 @@ impl GpuiVisualPageModalWindow {
                 foreground
                     .spawn(async move {
                         let Some(title) = page_title else {
-                            let wait = own_window
-                                .update(&mut async_cx, |_, window, cx| {
-                                    crate::app::window::popup_frame::fade_out_popup_window(
-                                        window,
-                                        cx.reduce_motion(),
-                                    )
-                                })
-                                .ok()
-                                .flatten();
-                            if let Some(wait) = wait {
-                                async_cx.background_executor().timer(wait).await;
-                            }
-                            let _ = modal.update(&mut async_cx, |this, cx| {
-                                (this.host)(VisualPageModalCommand::Close, cx)
-                            });
-                            // A window the close left standing (it was put aside meanwhile)
-                            // shows again when it comes back.
-                            if wait.is_some() {
-                                let _ = own_window.update(&mut async_cx, |_, window, _| {
-                                    crate::app::window::popup_frame::fade_in_popup_window(
-                                        window, true,
-                                    )
-                                });
-                            }
+                            fade_out_and_close(modal, own_window, &mut async_cx).await;
                             return;
                         };
                         let _ =
@@ -691,8 +695,7 @@ impl GpuiVisualPageModalWindow {
                                 .unwrap_or(false)
                     })
                 };
-                self.dictation =
-                    crate::app::page_dictation::PageDictation::attach(&surface, shown, cx);
+                self.install_page_bridge(&surface, shown, window, cx);
                 surface.update(cx, |surface, _| {
                     surface.show_when_placed();
                     if !VIEW_WAITS_FOR_LOAD {
