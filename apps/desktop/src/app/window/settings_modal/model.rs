@@ -21,6 +21,9 @@ pub(crate) enum SettingsTabId {
     Updates,
     Experience,
     Chat,
+    /// Sidebar (id `sidebarLook`): how the sidebar looks, beside a preview of it
+    /// (tabs/general/sidebar_look/), right before Sidebar & Sessions.
+    SidebarLook,
     Sidebar,
     Terminal,
     Notifications,
@@ -198,7 +201,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 42] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 43] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -207,6 +210,8 @@ impl SettingsTabId {
         SettingsTabId::WindowLayout,
         SettingsTabId::Chat,
         SettingsTabId::Boosts,
+        // CDXC:Settings 2026-12-07 DECISION (#1353, in the settings catalog's general/sidebar.rs `sidebar_look`): the Sidebar page sits right before Sidebar & Sessions.
+        SettingsTabId::SidebarLook,
         SettingsTabId::Sidebar,
         SettingsTabId::Terminal,
         SettingsTabId::FilesLinks,
@@ -285,6 +290,7 @@ impl SettingsTabId {
             | SettingsTabId::SizeZoom
             | SettingsTabId::WindowLayout => RailTier::Interface,
             SettingsTabId::Chat
+            | SettingsTabId::SidebarLook
             | SettingsTabId::Sidebar
             | SettingsTabId::Terminal
             | SettingsTabId::FilesLinks
@@ -327,6 +333,7 @@ impl SettingsTabId {
         match self {
             SettingsTabId::Experience => Some("experience"),
             SettingsTabId::Chat => Some("chat"),
+            SettingsTabId::SidebarLook => Some("sidebarLook"),
             SettingsTabId::Sidebar => Some("sidebar"),
             SettingsTabId::Terminal => Some("terminal"),
             SettingsTabId::Notifications => Some("notifications"),
@@ -355,6 +362,7 @@ impl SettingsTabId {
             SettingsTabId::Updates => "updates",
             SettingsTabId::Experience => "experience",
             SettingsTabId::Chat => "chat",
+            SettingsTabId::SidebarLook => "sidebarLook",
             SettingsTabId::Sidebar => "sidebar",
             SettingsTabId::Terminal => "terminal",
             SettingsTabId::Notifications => "notifications",
@@ -417,6 +425,7 @@ impl SettingsTabId {
             SettingsTabId::Updates => "Updates",
             SettingsTabId::Experience => "Experience",
             SettingsTabId::Chat => "Chat",
+            SettingsTabId::SidebarLook => "Sidebar",
             SettingsTabId::Sidebar => "Sidebar & Sessions",
             SettingsTabId::Terminal => "Terminal",
             SettingsTabId::Notifications => "Notifications",
@@ -466,6 +475,7 @@ impl SettingsTabId {
             SettingsTabId::Updates => "modals/settings/circle-arrow-up.svg",
             SettingsTabId::Experience => "modals/settings/adjustments-horizontal.svg",
             SettingsTabId::Chat => "modals/settings/message-circle.svg",
+            SettingsTabId::SidebarLook => "titlebar/layout-sidebar-left-expand.svg",
             SettingsTabId::Sidebar => "modals/settings/layout-sidebar.svg",
             SettingsTabId::Terminal => "modals/settings/terminal-2.svg",
             SettingsTabId::Notifications => "modals/settings/bell.svg",
@@ -801,6 +811,7 @@ mod tests {
                     vec![
                         "Chat",
                         "Boosts",
+                        "Sidebar",
                         "Sidebar & Sessions",
                         "Terminal",
                         "Files & Links",

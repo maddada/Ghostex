@@ -77,4 +77,9 @@ pub const DIAGNOSTIC_LOGGING_SCENARIOS: J = J::Arr(&[
         ("id", J::Str("gxserver.hooklessActivity")),
         ("label", J::Str("Hook-free activity comparison")),
     ]),
+    J::Obj(&[
+        ("description", J::Str("Extension panel taps, panel updates received from gxserver, and how long each redraw takes to paint.")),
+        ("id", J::Str("native.extension.panels")),
+        ("label", J::Str("Extension panels")),
+    ]),
 ]);

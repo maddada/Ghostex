@@ -1,67 +1,17 @@
-//! The Sidebar group of General: Sidebar, Spaces, Session Cards and Sidebar Tags.
+//! The Sidebar & Sessions page: Sidebar, Spaces, Session Cards and Sidebar Tags. How the sidebar
+//! looks (its Preset, layout, card details and the rows that change what a row shows) is on the
+//! Sidebar page (sidebar_look/).
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    Chip, HoverStripKind, PageAction, RowSpec, SettingsPage as _, card_inset, chips_field,
-    custom_note, hover_actions_field, hover_buttons_are_default, normalize_hover_buttons,
-    reset_key, segmented_field, select_field, settings_note_row, settings_section, tag_list_field,
-    toggle_field_with,
+    HoverStripKind, PageAction, RowSpec, SettingsPage as _, card_inset, hover_actions_field,
+    hover_buttons_are_default, normalize_hover_buttons, reset_key, select_field, settings_note_row,
+    settings_section, tag_list_field, toggle_field_with,
 };
 use super::super::super::page::PageBlock;
-use super::super::super::store::SettingsStore;
 use super::{GeneralCx, GeneralTab, save};
 use gpui::{AnyElement, Context, Window};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, json};
 use std::rc::Rc;
-
-/// `SIDEBAR_SETTINGS_PRESETS` as `(id, label, settings)`.
-fn presets() -> Vec<(String, String, Map<String, Value>)> {
-    settings_catalog()
-        .module_value(module::SETTINGS, "SIDEBAR_SETTINGS_PRESETS")
-        .and_then(Value::as_array)
-        .map(|presets| {
-            presets
-                .iter()
-                .filter_map(|preset| {
-                    Some((
-                        preset.get("id")?.as_str()?.to_string(),
-                        preset.get("label")?.as_str()?.to_string(),
-                        preset.get("settings")?.as_object()?.clone(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// `getSidebarSettingsPresetId`: the preset whose every controlled key matches, if any.
-fn active_preset(g: &GeneralCx) -> Option<String> {
-    let keys =
-        settings_catalog().string_list(module::SETTINGS, "SIDEBAR_SETTINGS_PRESET_KEYS", None);
-    presets().into_iter().find_map(|(id, _, settings)| {
-        keys.iter()
-            .all(|key| {
-                settings
-                    .get(key)
-                    .is_some_and(|value| *value == g.values.value(key))
-            })
-            .then_some(id)
-    })
-}
-
-/// `updateSidebarSettingsPreset(presetId)`: the whole draft with the preset's keys applied.
-fn apply_preset(page: &mut GeneralTab, preset_id: &str, cx: &mut Context<GeneralTab>) {
-    let Some((_, _, preset)) = presets().into_iter().find(|(id, _, _)| id == preset_id) else {
-        return;
-    };
-    let store = page.store.clone();
-    store.update(cx, |store: &mut SettingsStore, cx| {
-        let mut settings = store.settings().clone();
-        for (key, value) in preset {
-            settings.insert(key, value);
-        }
-        store.apply_settings(settings, "settings:bulk", cx);
-    });
-}
 
 fn sidebar_section(
     page: &mut GeneralTab,
@@ -74,32 +24,6 @@ fn sidebar_section(
     }
     let s = "sidebar";
     let mut rows: Vec<AnyElement> = Vec::new();
-    // CDXC:Settings 2026-06-12-07:10: Preset leads the Sidebar section.
-    if g.visible(s, "sidebarSettingsPreset") {
-        let active = active_preset(g);
-        let options: Vec<SettingOption> = presets()
-            .into_iter()
-            .map(|(id, label, _)| SettingOption { label, value: id })
-            .collect();
-        let spec = RowSpec::new("Preset")
-            .description("Apply a sidebar UI preset.")
-            .modified(active.as_deref() != Some("recommended"));
-        rows.push(segmented_field(
-            &g.p,
-            "sidebarSettingsPreset",
-            spec,
-            Some(Rc::new(
-                |page: &mut GeneralTab, _window, cx: &mut Context<GeneralTab>| {
-                    apply_preset(page, "recommended", cx)
-                },
-            )),
-            &options,
-            active.as_deref(),
-            active.is_none().then(|| custom_note(&g.p)),
-            |page: &mut GeneralTab, next, _window, cx| apply_preset(page, &next, cx),
-            cx,
-        ));
-    }
     // The Project / Unified switch lives here only (CDXC:Sidebar 2026-10-30 on SIDEBAR_VIEW_OPTIONS).
     if g.visible(s, "sidebarView") {
         let spec = RowSpec::new("Sidebar")
@@ -112,21 +36,6 @@ fn sidebar_section(
             spec,
             Some(reset_key::<GeneralTab>("sidebarView")),
             g.options("SIDEBAR_VIEW_OPTIONS"),
-            cx,
-        ));
-    }
-    // Rail or Classic (CDXC:Sidebar 2026-11-20 on SIDEBAR_LAYOUT_OPTIONS).
-    if g.visible(s, "sidebarLayout") {
-        let spec = RowSpec::new("Sidebar layout")
-            .description("Rail adds a narrow column of icons at the window's left edge for Search, Ghostex AI, Agents Hub, All Automations, Hermes, Claude and Grok Bot, with everything else under its ⋯ menu, where you pin, unpin and drag icons into your own order, Toggle sidebar at its top and the account usage switch at its foot. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.")
-            .modified(g.values.is_modified("sidebarLayout"));
-        rows.extend(page.segmented(
-            g,
-            s,
-            "sidebarLayout",
-            spec,
-            Some(reset_key::<GeneralTab>("sidebarLayout")),
-            g.options("SIDEBAR_LAYOUT_OPTIONS"),
             cx,
         ));
     }
@@ -255,78 +164,6 @@ fn sidebar_section(
             cx,
         ));
     }
-    // CDXC:Settings 2026-10-29 DECISION (cleanup Q13): the six card-detail switches are one Card
-    // details row of chips; each chip still writes its own key, so presets keep working. Q18: the
-    // Show Menu Bar Session Indicators row is gone with its setting.
-    // Wording Q28: Show untracked lines without tracked changes moved here from Files & Links > Editor.
-    const CARD_DETAILS: [(&str, &str, bool); 7] = [
-        ("showProjectIcons", "Project icons", false),
-        ("hideSessionAgentIconUntilHover", "Agent icon", true),
-        ("hideBrowserFaviconUntilHover", "Browser favicon", true),
-        ("hideLastActiveTimeOnSessionCards", "Last active time", true),
-        ("hideProjectHeaderDiffStats", "Project git stats", true),
-        (
-            "showProjectEditorDiffFileCount",
-            "Changed-file count",
-            false,
-        ),
-        (
-            "showUntrackedProjectDiffWhenNoTrackedChanges",
-            "Untracked lines",
-            false,
-        ),
-    ];
-    // CDXC:Settings 2026-11-27: Untracked lines is a Power User Flag, so its chip shows in the
-    // page's Power User Flags and the other six stay here (`GeneralCx::chip_visible`).
-    if CARD_DETAILS.iter().any(|(key, _, _)| g.visible(s, key)) {
-        let chips: Vec<Chip> = CARD_DETAILS
-            .iter()
-            .filter(|(key, _, _)| g.chip_visible(s, key))
-            .map(|(key, label, inverted)| Chip {
-                id: key,
-                label,
-                on: g.values.bool(key) != *inverted,
-            })
-            .collect();
-        let spec = g
-            .spec(
-                "showProjectIcons",
-                "Card details",
-                "What session and project cards show: project icons, the agent icon and the browser favicon (shown on hover when off), the last active time, the project's git stats, its changed-file count, and untracked lines in the git stats when the tracked diff is +0 -0.",
-            )
-            .modified(CARD_DETAILS.iter().any(|(key, _, _)| g.values.is_modified(key)));
-        let reset: PageAction<GeneralTab> = Rc::new(|page: &mut GeneralTab, _window, cx| {
-            let store = page.store.clone();
-            store.update(cx, |store, cx| {
-                for (key, _, _) in CARD_DETAILS {
-                    store.reset_setting(key, cx);
-                }
-            });
-        });
-        rows.push(chips_field(
-            &g.p,
-            g.pass_id("sidebarCardDetails", "sidebarCardDetailsFlags"),
-            spec,
-            Some(reset),
-            chips,
-            |page: &mut GeneralTab, key, on, _window, cx| {
-                let inverted = CARD_DETAILS
-                    .iter()
-                    .any(|(candidate, _, inverted)| *candidate == key && *inverted);
-                save(page, key, json!(on != inverted), cx)
-            },
-            cx,
-        ));
-    }
-    rows.extend(page.toggle(
-        g,
-        s,
-        "highlightPendingQuestions",
-        "Highlight unanswered questions",
-        "Give sessions with a detected unanswered question a soft pink background, including while the agent keeps working. Currently supports Codex asynchronous questions.",
-        false,
-        cx,
-    ));
     // Sidebar width on double-click, Animations and Close side panel with its last tab are on Size &
     // Zoom and Window & Layout since CDXC:Settings 2026-11-19 (the settings catalog's general/theme.rs).
     // CDXC:Settings 2026-10-29 DECISION (cleanup Q14): the old tab strip's Hide New Terminal and
@@ -393,29 +230,6 @@ fn sidebar_section(
             ));
         }
     }
-    // CDXC:RemoteMachines 2026-11-22 DECISION in native_sidebar/computer_mark.rs: on by default,
-    // beside Mark the computer you're on; applies to project headers, session rows, coordinators
-    // and Unified cards.
-    rows.extend(page.toggle(
-        g,
-        s,
-        "hideComputerIconUntilHover",
-        "Show computer icons only on hover",
-        "Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.",
-        false,
-        cx,
-    ));
-    // CDXC:RemoteMachines 2026-11-20 DECISION in native_sidebar/computer_mark.rs: on by default,
-    // with the other computer rows; both sidebars draw the dot.
-    rows.extend(page.toggle(
-        g,
-        s,
-        "markComputerYouAreOn",
-        "Mark the computer you're on",
-        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Remote), while another computer is connected. Turn off to show none.",
-        false,
-        cx,
-    ));
     // CDXC:Sidebar 2026-11-07 DECISION in gx-core sidebar_view/inputs.rs (an advanced row, Manual by
     // default); both sidebars and the phone follow it.
     rows.extend(page.select(
@@ -647,18 +461,6 @@ fn session_cards_section(
             cx,
         ));
     }
-    rows.extend(page.select(
-        g,
-        s,
-        "sidebarSessionLinks",
-        "Session links in the sidebar",
-        "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: a small count on the card, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing.",
-        g.options("SIDEBAR_SESSION_LINKS_OPTIONS"),
-        None,
-        false,
-        window,
-        cx,
-    ));
     rows.extend(page.toggle(
         g,
         s,
@@ -692,18 +494,6 @@ fn session_cards_section(
         "showSessionCardHoverButtonsInContextMenu",
         "Hover buttons also in context menu",
         "Also list the enabled hover buttons in the session right-click menu, in their usual place in the menu. Close is never listed while it is on the card. Turn off to leave every button out of the menu once it is on the card.",
-        false,
-        cx,
-    ));
-    // CDXC:Coordinators 2026-11-15 DECISION (issue #618, Q3275): coordinators stand apart without
-    // bold; bold is opt-in. The phone has it under Settings > Advanced > Sessions list; the computer
-    // has no Sessions list section, so it sits with the other session-card looks here.
-    rows.extend(page.toggle(
-        g,
-        s,
-        "sessionsBoldCoordinatorTitle",
-        "Bold coordinator title",
-        "Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.",
         false,
         cx,
     ));
