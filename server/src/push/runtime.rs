@@ -726,7 +726,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
             &job.event,
             effective_kind.relay_kind(),
             event_secs(job.expires_at, ALERT_TTL_MS),
-            sound.is_some(),
+            sound.as_deref(),
             envelope,
         );
         drop(token);

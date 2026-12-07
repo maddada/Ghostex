@@ -332,7 +332,7 @@ pub(crate) fn alert_message(
         );
         message.insert("body".into(), json!(kind.words()));
     }
-    message.insert("data".into(), alert_data(machine_id, event, true));
+    message.insert("data".into(), alert_data(machine_id, event));
     message.insert(CONTENT_AVAILABLE_FIELD.into(), json!(true));
     // A Silent kind, or a notice right after another one sounded, shows without the sound; the
     // sound is the file the phone chose for the kind (push/sounds.rs), else `default`.
@@ -371,22 +371,20 @@ pub(crate) fn alert_title_for(
     alert_title(leading_name, project)
 }
 
-/// What a tap on the alert opens: identifiers only. `with_links` adds the session a tap opens
-/// instead (`openSessionId`) and a deep link (`url`), which only the Expo push carries.
-pub(crate) fn alert_data(machine_id: &str, event: &AlertEvent, with_links: bool) -> Value {
+/// What a tap on the alert opens: identifiers only, with the session a tap opens instead
+/// (`openSessionId`) and a deep link into the app (`url`), alike for Expo and the push relay.
+pub(crate) fn alert_data(machine_id: &str, event: &AlertEvent) -> Value {
     let mut data = json!({
         "kind": event.kind.wire(),
         "machineId": machine_id,
         "sessionId": event.session_id,
         "notificationId": event.notification_id,
     });
-    if with_links {
-        if let Some(open) = event.open_session_id.as_deref().filter(|id| !id.is_empty()) {
-            data["openSessionId"] = json!(open);
-        }
-        if let Some(url) = event.url.as_deref().filter(|value| !value.is_empty()) {
-            data["url"] = json!(url);
-        }
+    if let Some(open) = event.open_session_id.as_deref().filter(|id| !id.is_empty()) {
+        data["openSessionId"] = json!(open);
+    }
+    if let Some(url) = event.url.as_deref().filter(|value| !value.is_empty()) {
+        data["url"] = json!(url);
     }
     // A worker's news, which the phone shows by its Workers choice as it came.
     if event.worker {

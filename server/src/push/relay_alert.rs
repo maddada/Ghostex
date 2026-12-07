@@ -66,7 +66,7 @@ pub(crate) fn seal_alert(key: &[u8; PAIRING_KEY_BYTES], title: &str, body: &str)
 ///
 /// CDXC:Notifications 2026-11-11 DECISION: User: push goes through Apple's push service by the push relay, as native as possible. A phone that registered an APNs device token gets its alerts through the relay; a phone that registered an Expo token keeps the Expo path unchanged, as phones from 11.2.1 on must keep working.
 /// CDXC:Notifications 2026-11-14 DECISION: User accepted that an alert's text travels end to end encrypted with the pairing key, so the relay and Apple see only a generic text. The title and body go only into `envelope`: UTF-8 JSON `{"title","body"}` sealed with ChaCha20-Poly1305 under the phone's pairing key, no associated data, as the version byte 1, the 12-byte nonce, then the ciphertext with its 16-byte tag, in standard base64 (the phone app's notification service extension opens exactly this, GhostexAlertEnvelope.swift). `kind` picks the relay's fixed words for the event, `data` and `threadId` carry identifiers only. A phone without a key gets the fixed words alone, never the text in the clear.
-/// CDXC:Notifications 2026-12-01 WHY: the relay refuses `openSessionId` and `url` in `data` (server/push-relay/src/native.rs, `AlertData`), so they are left out: a tap on a worker's approval opens the worker, not its coordinator, and an accounts alert carries no deep link.
+/// CDXC:Notifications 2026-12-04 WHY: the relay takes `openSessionId` and the `ghostex://` link `url` in `data` and the sound file the phone chose for the kind (server/push-relay/src/native.rs, `AlertData` and `valid_sound`), so a tap on a worker's approval opens its coordinator, a tap on an accounts alert opens the accounts screen, and the alert plays the chosen sound, as through Expo. This replaces the 2026-12-01 entry, written when the relay refused `openSessionId` and `url` and took only the standard sound.
 /// SEE-ALSO: server/push-relay/src/native.rs (`AlertRequest`, `ALERT_WORDS`), server/push-relay/README.md.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn alert_request(
@@ -76,7 +76,7 @@ pub(crate) fn alert_request(
     event: &AlertEvent,
     relay_kind: &str,
     timestamp_secs: i64,
-    sound: bool,
+    sound: Option<&str>,
     envelope: Option<String>,
 ) -> Value {
     let mut request = json!({
@@ -85,14 +85,15 @@ pub(crate) fn alert_request(
         "kind": relay_kind,
         "timestamp": timestamp_secs,
         "threadId": thread_id(machine_id, &event.session_id),
-        "data": alert_data(machine_id, event, false),
+        "data": alert_data(machine_id, event),
     });
     if let Some(envelope) = envelope {
         request["envelope"] = json!(envelope);
     }
-    // A Silent kind, or a notice right after another one sounded, shows without the sound.
-    if sound {
-        request["sound"] = json!(true);
+    // A Silent kind, or a notice right after another one sounded, shows without the sound; the
+    // sound is the file the phone chose for the kind (push/sounds.rs), else `default`.
+    if let Some(sound) = sound {
+        request["sound"] = json!(sound);
     }
     request
 }
