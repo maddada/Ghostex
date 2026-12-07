@@ -28,7 +28,8 @@ pub const LINE: &str = "Browser tools for this chat";
 /// The row's icon (the desktop's and the browser build's).
 const ICON: &str = "titlebar/world.svg";
 
-/// The rows the Mode menu ends with when the chat has the switch: a separator and the switch.
+/// The rows the Mode menu ends with when the chat has the switch: a separator, the switch, and
+/// Restart now while background tasks hold its restart (menus/mode_restart.rs).
 pub fn rows(switch: &ClaudeChromeSwitch) -> Vec<NativeChatMenuItem> {
     if !switch.offered {
         return Vec::new();
@@ -49,25 +50,40 @@ pub fn rows(switch: &ClaudeChromeSwitch) -> Vec<NativeChatMenuItem> {
         command: Some(command),
         ..NativeChatMenuItem::default()
     };
-    vec![separator, row]
+    let mut rows = vec![separator, row];
+    if switch.pending && switch.background_tasks.is_some() {
+        rows.push(crate::menus::mode_restart::restart_now_row(
+            "mode:chrome",
+            "chrome",
+        ));
+    }
+    rows
 }
 
 fn line(switch: &ClaudeChromeSwitch) -> String {
     match (&switch.failed, switch.pending) {
-        (_, true) => "Waiting for Claude to be idle. Turn back to cancel.".to_string(),
+        (_, true) => crate::menus::mode_restart::waiting_line(
+            switch.background_tasks,
+            "Turn back to cancel.",
+        ),
         (Some(why), false) => format!("Didn't restart: {}.", why.trim_end_matches('.')),
         (None, false) => LINE.to_string(),
     }
 }
 
 /// What the mode pill adds while a Chrome restart waits, as the Full permissions switch's does
-/// (menus/mode_restart.rs `PILL_SUFFIX`).
-pub fn pill_suffix(state: &ChatState) -> Option<&'static str> {
+/// (menus/mode_restart.rs `pill_note`): "Chrome on when idle", and what holds it.
+pub fn pill_suffix(state: &ChatState) -> Option<String> {
     let switch = &state.session.claude_chrome;
-    (switch.offered && switch.pending).then_some(if switch.on {
-        "Chrome on when idle"
-    } else {
-        "Chrome off when idle"
+    (switch.offered && switch.pending).then(|| {
+        crate::menus::mode_restart::pill_note(
+            if switch.on {
+                "Chrome on when idle"
+            } else {
+                "Chrome off when idle"
+            },
+            switch.background_tasks,
+        )
     })
 }
 
@@ -83,6 +99,7 @@ pub fn toggle(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     switch.pending = !switch.pending;
     switch.on = on;
     switch.failed = None;
+    switch.background_tasks = None;
     state.core.request_publish();
     let request_id = state.core.allocate_request_id();
     vec![Effect::SendRpc {
