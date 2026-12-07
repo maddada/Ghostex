@@ -947,7 +947,7 @@ impl NativeChatView {
             }
             let rows_above = rows_above || statuses.is_object();
             if being_built.is_object() {
-                list = list.child(self.work_dock_being_built(&being_built, rows_above, p, cx));
+                list = list.children(self.work_dock_being_built(&being_built, rows_above, p, cx));
             }
             let shown_above = rows_above || being_built.is_object();
             if !snoozed.is_empty() {
@@ -963,10 +963,6 @@ impl NativeChatView {
                 0.0,
                 list.into_any_element(),
             ));
-        }
-        // Its Being built list, open over the chat above the card (being_built.rs).
-        if open && being_built.is_object() {
-            surface = surface.children(self.being_built_panel(&being_built, window_height, p, cx));
         }
         // Catch up's card or its ask strip, over the chat above the card, open or folded
         // (inbox_catch_up.rs).
