@@ -323,6 +323,9 @@ fn item_json(item: &store::NeedsYouItem) -> Value {
             value["snoozedUntil"] = json!(until);
         }
     }
+    if store::is_reminder(item) {
+        value["reminder"] = json!(true);
+    }
     value
 }
 
@@ -683,6 +686,46 @@ pub(crate) fn add_ghostex_item(
     title: &str,
     detail: &str,
 ) -> Result<String, DomainStateError> {
+    add_ghostex_item_of_kind(
+        state, db, repository, project_id, session_id, title, detail, "",
+    )
+}
+
+/// [`add_ghostex_item`] for a to-do that only brings back something the user was already asked
+/// (an older coordinator's open ask moved to its successor): marked a reminder
+/// (`store::REMINDER_KIND`), so every Inbox draws it with a clock.
+pub(crate) fn add_ghostex_reminder(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+) -> Result<String, DomainStateError> {
+    add_ghostex_item_of_kind(
+        state,
+        db,
+        repository,
+        project_id,
+        session_id,
+        title,
+        detail,
+        store::REMINDER_KIND,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_ghostex_item_of_kind(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+    kind: &str,
+) -> Result<String, DomainStateError> {
     crate::session_chat_open_questions::read_up_to_date(
         state, db, repository, project_id, session_id,
     );
@@ -704,6 +747,11 @@ pub(crate) fn add_ghostex_item(
         floor,
         &crate::coordinators::now_iso(),
     )?;
+    if !kind.is_empty() {
+        if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
+            open.kind = kind.to_string();
+        }
+    }
     store::write(db, project_id, session_id, &record)?;
     changed(state, db, repository, project_id, session_id, &record);
     Ok(item.tag)

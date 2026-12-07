@@ -689,7 +689,8 @@ pub(crate) fn apply_import_answers(
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .unwrap_or_default();
-                if crate::session_needs_you::add_ghostex_item(
+                // The older coordinator's open ask, filed again here: only a reminder of it.
+                if crate::session_needs_you::add_ghostex_reminder(
                     state,
                     &db,
                     &repository,

@@ -1535,6 +1535,8 @@ pub struct BoardInputs {
     removed_question_ids: Stamped<Vec<String>>,
     /// The opened pages that wait only to be seen: they leave the Needs you count.
     opened_page_ids: Vec<String>,
+    /// The forms and pages back from a snooze: their rows are reminders.
+    reminded_question_ids: Vec<String>,
     /// Where the rows' Show in chat point (`work_cards::turns_mark`).
     turns: (usize, String, String, Option<String>),
 }
@@ -1554,6 +1556,7 @@ impl BoardInputs {
             later_question_until: state.session.later_question_until.clone(),
             removed_question_ids: state.session.removed_question_ids.clone(),
             opened_page_ids: state.session.opened_page_ids.clone(),
+            reminded_question_ids: state.session.reminded_question_ids.clone(),
         }
     }
 
@@ -1574,6 +1577,7 @@ impl BoardInputs {
             later_question_until,
             removed_question_ids,
             opened_page_ids,
+            reminded_question_ids,
             turns: mark,
         } = self;
         *mark == crate::extras::work_cards::turns_mark(turns)
@@ -1588,6 +1592,7 @@ impl BoardInputs {
             && *later_question_until == state.session.later_question_until
             && removed_question_ids.same_as(&state.session.removed_question_ids)
             && *opened_page_ids == state.session.opened_page_ids
+            && *reminded_question_ids == state.session.reminded_question_ids
     }
 }
 

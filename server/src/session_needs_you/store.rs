@@ -55,6 +55,39 @@ pub(crate) struct NeedsYouItem {
     /// RFC3339 timestamp until which this to-do is snoozed (Q4686 A). Additive: older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) snoozed_until: Option<String>,
+    /// [`REMINDER_KIND`] for a to-do Ghostex itself filed to bring back an ask the user already
+    /// had (an old coordinator's open asks moved to its successor), "" for everything else.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) kind: String,
+}
+
+/// The stored `kind` of a to-do Ghostex filed only to remind the user of something they were
+/// already asked. On the wire, a to-do, work ask or work item that is only a reminder (this kind,
+/// a snooze the user set that has ended, a question wait escalated after 24 hours) carries
+/// `reminder: true`, and every Inbox draws it with a clock in place of its page or question mark
+/// (gx-chat-core `work_cards::reminder_of`). Optional and additive: an older client ignores it and
+/// keeps its usual mark.
+///
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User: "please in the inbox if a ping comes in that's just a reminder give it a clock icon not a
+/// page/question icon please". gxserver marks a reminder where it makes the ping; no client
+/// guesses from the words. A real page or question keeps its mark.
+/// SEE-ALSO: server/src/coordinators/work.rs (`ask_value`), packages/gx-chat-core/src/extras/work_cards.rs
+/// (`reminder_of`), apps/desktop/src/app/native_chat/work_cards.rs (`row_mark`),
+/// apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the row's mark).
+pub(crate) const REMINDER_KIND: &str = "reminder";
+
+/// Whether a snooze the user set has run out: the ask is back in the dock by the clock, as a
+/// reminder ([`REMINDER_KIND`]). An Unsnooze clears the snooze, so a row the user brought back
+/// themselves is not one.
+pub(crate) fn snooze_ended(until: Option<&str>) -> bool {
+    until.is_some_and(|until| !until.is_empty()) && !is_snooze_active(until)
+}
+
+/// Whether an open to-do is only a reminder ([`REMINDER_KIND`]): one Ghostex re-filed, or one
+/// whose snooze has ended. Its wire value carries `reminder: true`.
+pub(crate) fn is_reminder(item: &NeedsYouItem) -> bool {
+    item.kind == REMINDER_KIND || snooze_ended(item.snoozed_until.as_deref())
 }
 
 /// A to-do that left the dock, and how.
@@ -340,6 +373,7 @@ impl NeedsYouRecord {
             },
             notified: true,
             snoozed_until: None,
+            kind: String::new(),
         });
         true
     }
@@ -520,6 +554,7 @@ pub(crate) fn add(
         asked_at: at.to_string(),
         notified: false,
         snoozed_until: None,
+        kind: String::new(),
     };
     record.open.push(item.clone());
     Ok(item)
@@ -627,6 +662,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 if let Some(until) = &item.snoozed_until {
                     value["snoozedUntil"] = json!(until);
                 }
+            }
+            if is_reminder(item) {
+                value["reminder"] = json!(true);
             }
             value
         }).collect::<Vec<_>>(),

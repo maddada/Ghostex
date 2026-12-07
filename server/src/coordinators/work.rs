@@ -1918,6 +1918,11 @@ fn ask_value(ask: &WorkAsk) -> Value {
     if ask.withdrawn {
         out["withdrawn"] = json!(true);
     }
+    // An open ask whose snooze has run out is back in the dock as a reminder: every Inbox draws it
+    // with a clock (CDXC:Coordinators 2026-12-07 at `session_needs_you::REMINDER_KIND`).
+    if ask.is_open() && crate::session_needs_you::snooze_ended(ask.snoozed_until.as_deref()) {
+        out["reminder"] = json!(true);
+    }
     // A snooze still running; one that has ended reads as if there was none.
     if let Some((until, at)) = ask.snoozed_until.as_deref().and_then(|until| {
         let at = DateTime::parse_from_rfc3339(until)
@@ -2034,6 +2039,9 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         let evaluated = out["waits"].as_array().cloned().unwrap_or_default();
         if let Some(tag) = escalated_question_wait(item, &evaluated, context.now) {
             out["escalatedAsk"] = json!(tag);
+            // Only a reminder of a question the user already has: every Inbox draws its row with a
+            // clock (CDXC:Coordinators 2026-12-07 at `session_needs_you::REMINDER_KIND`).
+            out["reminder"] = json!(true);
         }
     }
     // Every wait it had is over and one was an event that has happened: delivered, for the

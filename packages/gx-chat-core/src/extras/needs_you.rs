@@ -166,6 +166,11 @@ pub fn rows_split(
             "needs": true,
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
+        // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock
+        // (`work_cards::reminder_of`).
+        if super::work_cards::reminder_of(item, &key, state, now_ms) {
+            row["reminder"] = json!(true);
+        }
         if is_snoozed {
             let back = super::work_cards::snooze_end(item, &key, state);
             row["snooze"] = Value::Null;
