@@ -65,7 +65,10 @@ pub use close::{
     apply_close_answer, close_as_claude_cloud_sleep, close_optimistic_follow_ups, close_source,
     owns_close_message, plan_close_request, CloseAnswer, CloseFollowUp, CloseRequest,
 };
-pub use close_confirm::{close_confirmation, sidebar_close_targets, CloseConfirmation};
+pub use close_confirm::{
+    close_confirmation, close_confirmation_for, menu_row_asks_first, sidebar_close_targets,
+    CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
+};
 pub use delayed_send::{delayed_send_seed, owns_delayed_send_command, plan_delayed_send_action};
 pub use flags::{
     apply_flags_answer, owns_flags_message, plan_flags_request, FlagsFollowUp, FlagsRequest,
@@ -82,12 +85,11 @@ pub use group_working::{
     group_sessions_by_tags_list, owns_group_working_sessions_command, plan_group_working_sessions,
     GROUP_SESSIONS_BY_TAGS_ACTION, GROUP_WORKING_SESSIONS_ACTION,
     GROUP_WORKING_SESSIONS_SETTINGS_SOURCE, HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION,
-    PINNED_ORDER_MANUAL_ACTION, PINNED_ORDER_RECENT_ACTION, SESSION_ORDER_ALPHABETICAL_ACTION,
+    PINNED_ORDER_MANUAL_ACTION, PINNED_ORDER_RECENT_ACTION,
     PROJECT_SESSION_ORDER_ALPHABETICAL_ACTION, PROJECT_SESSION_ORDER_CREATED_ACTION,
     PROJECT_SESSION_ORDER_MANUAL_ACTION, PROJECT_SESSION_ORDER_RECENT_ACTION,
-    SESSION_ORDER_CREATED_ACTION,
-    SESSION_ORDER_RECENT_ACTION, SWITCH_SIDEBAR_VIEW_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION,
-    UNIFIED_WORKING_SECTION_ACTION,
+    SESSION_ORDER_ALPHABETICAL_ACTION, SESSION_ORDER_CREATED_ACTION, SESSION_ORDER_RECENT_ACTION,
+    SWITCH_SIDEBAR_VIEW_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
 };
 pub use lifecycle::{
     apply_lifecycle_answer, owns_lifecycle_message, plan_lifecycle_request, FocusOptions,

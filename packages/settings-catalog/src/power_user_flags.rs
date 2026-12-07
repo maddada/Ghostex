@@ -118,6 +118,7 @@ pub const PAGES: &[PageFlags] = &[
             "pinnedSessionOrder",
             "createSessionOnSidebarDoubleClick",
             "closeEmptySessionsOnNew",
+            "confirmSessionClose",
             "renameSessionOnDoubleClick",
             "sidebarSpaceFollowActiveSession",
             "sessionCardHoverButtons",

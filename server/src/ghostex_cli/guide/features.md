@@ -369,7 +369,10 @@ view from the strip.
   your answer to a question or approval, or still running background work) or
   a coordinator asks first, naming what closes; an idle session closes at once.
   The sidebar row's x, a tab's x, Cmd+W, the tab menu's Close Others, Left and
-  Right, and Running Sessions all ask that way. A closed session's conversation
+  Right, and Running Sessions all ask that way. Settings > Sidebar & Sessions >
+  Power User Flags > Confirm before closing a session changes that: Smart (the
+  default, as above), Always (every session asks, idle ones too) or Never (no
+  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). A closed session's conversation
   stays in Previous Sessions, where you can restore it. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
@@ -5658,7 +5661,8 @@ version of the Projects features in Cursor and Claude Code.
   dismissed, clears them. On the computer the list
   has a header: the counts as marks and numbers (need you, blocked, in
   progress; point at one to see what it counts), a button that opens the Work
-  panel, and a chevron. While the agent works, its status ("Running 1 shell
+  panel, and a chevron. Clicking the blocked count opens the list itself and,
+  when one thing is blocked, that item; the other counts open the Work panel. While the agent works, its status ("Running 1 shell
   command…", then "Worked for 28s" and what changed, for a minute after the turn)
   sits at the header's left, on the same bar whether the list is open or not; the
   counts drop their names first when the bar is short. Click anywhere on the header to collapse the list to
