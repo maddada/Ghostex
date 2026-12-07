@@ -195,14 +195,22 @@ static double GhostexGpuiRevealEaseOut(double t) {
   [self syncWindowLights];
 }
 
-/// The lights show only while the panel is all the way in: they belong to the main window and stay
-/// where they are, so during a slide they would sit over the header instead of the panel. Shown,
-/// the window draws them before the holes open; hidden, the holes close before they go, so neither
-/// order shows what the window draws under them.
+/// Lights the window hides with its sidebar show only while the panel is all the way in: they
+/// belong to the main window and stay where they are, so during a slide they would sit over the
+/// header instead of the panel. Shown, the window draws them before the holes open; hidden, the
+/// holes close before they go, so neither order shows what the window draws under them.
+///
+/// CDXC:Titlebar 2026-12-07 WHY:
+/// With the rail on, the window keeps its lights in its corner while the sidebar is hidden and the
+/// panel starts at the rail's edge, over the green light, from the first frame of its slide. So the
+/// holes stay open the whole time the window shows its own lights (Rust asked for none hidden),
+/// and the lights stay visible and clickable while the panel slides in, sits open and slides out.
 - (void)syncWindowLights {
   NSWindow *owner = self.windowLightsOwner ?: self.panel.parentWindow;
-  BOOL open = self.attached && owner && self.windowLightsWanted && self.revealTarget == 1 &&
-              self.revealProgress >= 1;
+  BOOL ownerShowsLights =
+      owner && ![objc_getAssociatedObject(owner, GhostexGpuiWindowLightsHiddenKey) boolValue];
+  BOOL settled = self.revealTarget == 1 && self.revealProgress >= 1;
+  BOOL open = self.attached && owner && self.windowLightsWanted && (settled || ownerShowsLights);
   if (open == self.windowLightsOpen) return;
   self.windowLightsOpen = open;
   if (open) {

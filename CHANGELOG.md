@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Window buttons back in the corner with the rail (Mac):** with the rail on, the red, yellow and green buttons sit in the window's top-left corner again, on the rail's top row, with Toggle sidebar and the rail's icons one row lower; they stay there with the sidebar hidden, on a small tab of the rail's colour that the work area steps around, and stay visible and clickable over the sidebar or chat that slides out when you hover the rail. Full screen, Classic, Windows and Linux are unchanged.
 - **Design a theme names every way to draw the artwork:** the line beside the button on Settings > Themes now says the artwork is drawn with what you already have (a Codex account, Gemini through Antigravity, or code) instead of naming only Codex.
 
 ## 12.12.0 - 2026-12-07

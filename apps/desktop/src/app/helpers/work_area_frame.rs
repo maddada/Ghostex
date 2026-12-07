@@ -8,11 +8,26 @@ use gpui::{BoxShadow, Hsla, Pixels, Point, point, px};
 
 use crate::app::helpers::*;
 
-/// `showWindowButtonsWhenSidebarCollapsed` (on when unset), a row of Settings > Window & Layout.
+/// `showWindowButtonsWhenSidebarCollapsed` (off when unset), a row of Settings > Window & Layout.
 ///
 /// CDXC:Titlebar 2026-11-08 DECISION:
-/// User: "please add setting under this [Frame the work area] to show traffic lights on macos when sidebar is collapsed (default to yes). only show this sub setting on macos". On, the window's traffic lights stay in its top left with the sidebar collapsed, and the header's toggle keeps the docked sidebar's room for them (`window_controls_state` in floating_reveal/model.rs); the floating sidebar then carries no lights of its own. Off is what the 2026-11-06 and 2026-11-07 decisions made of it: the lights hide with the sidebar and show in the floating sidebar's top row. Full screen is unchanged either way. Supersedes, as a default, those decisions' always-hidden lights.
+/// User: "please add setting under this [Frame the work area] to show traffic lights on macos when sidebar is collapsed (default to yes). only show this sub setting on macos". On, the window's traffic lights stay in its top left with the sidebar collapsed, and the header's toggle keeps the docked sidebar's room for them (`window_controls_state` in floating_reveal/model.rs); the floating sidebar then carries no lights of its own. Off is what the 2026-11-06 and 2026-11-07 decisions made of it: the lights hide with the sidebar and show in the floating sidebar's top row. Full screen is unchanged either way. Supersedes, as a default, those decisions' always-hidden lights. Since 2026-12-07 it applies to Classic only (below).
+///
+/// CDXC:Titlebar 2026-12-07 DECISION:
+/// User (window buttons page, Q774 "always in corner"), macOS only, Linux and Windows unchanged: "With the rail on, the window buttons always show in the corner. "Show window buttons when sidebar is closed" only matters in Classic." With the rail on, the lights stay in the window's corner with the sidebar docked, hidden or floating (`window_controls_kept_when_collapsed` in floating_reveal/model.rs), on the rail's top row (CDXC:Sidebar 2026-12-07 in app/sidebar_rail/render.rs); with the sidebar hidden the work area card steps around them and the rail's glass reaches under them as a tab (CDXC:Titlebar 2026-12-07 in app/element/work_area_frame.rs), and the floating sidebar and chat run from the window's top past them, showing them through (`floating_panel_joins_rail`). Settings hides this row while the rail is on (`hidden_while` in packages/settings-catalog/src/availability.rs). Full screen is as before.
 static SHOW_WINDOW_BUTTONS_WHEN_SIDEBAR_COLLAPSED: AtomicBool = AtomicBool::new(false);
+
+/// The rail's colour in the work area card's tab under the macOS lights
+/// (`work_area_card_notch_overlay` in app/element/work_area_frame.rs): under glass the rail's extra
+/// cover, which over the gutter ring's sidebar tint makes the rail's own tint; on an opaque theme its
+/// gradient's top colour, which the rail's gradient barely leaves over the tab's height.
+pub(crate) fn work_area_card_notch_tab_color() -> Hsla {
+    if window_glass_active() {
+        crate::app::sidebar_rail::rail_glass_gutter_tint(sidebar_glass_tint())
+    } else {
+        sidebar_chrome_gradient_top_color()
+    }
+}
 
 /// The gutter between the card and the window's edges (and the sidebar), in points.
 ///

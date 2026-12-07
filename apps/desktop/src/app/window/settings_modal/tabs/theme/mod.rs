@@ -643,7 +643,16 @@ impl ThemeTab {
                 cx,
             ));
         }
-        if cfg!(target_os = "macos") && t.visible("showWindowButtonsWhenSidebarCollapsed") {
+        // CDXC:Titlebar 2026-12-07 DECISION in helpers/work_area_frame.rs: with the rail on the
+        // window buttons always stay in the corner, so the row shows in Classic only.
+        if cfg!(target_os = "macos")
+            && t.visible("showWindowButtonsWhenSidebarCollapsed")
+            && !ghostex_settings_catalog::availability::row_hidden(
+                ghostex_settings_catalog::Platform::current(),
+                "showWindowButtonsWhenSidebarCollapsed",
+                |key| Some(values.string(key)),
+            )
+        {
             rows.push(toggle_field(
                 self,
                 &p,
@@ -651,7 +660,7 @@ impl ThemeTab {
                 t.spec_plain(
                     "showWindowButtonsWhenSidebarCollapsed",
                     "Show the window buttons when the sidebar is collapsed",
-                    "Keep the red, yellow and green window buttons in the window's top left while the sidebar is collapsed. Off hides them until you open the floating sidebar, which carries them in its top row. Full screen keeps its own title bar either way.",
+                    "Classic sidebar: keep the red, yellow and green window buttons in the window's top left while the sidebar is collapsed. Off hides them until you open the floating sidebar, which carries them in its top row. With the rail they always stay in the corner. Full screen keeps its own title bar either way.",
                 ),
                 values.bool("showWindowButtonsWhenSidebarCollapsed"),
                 cx,

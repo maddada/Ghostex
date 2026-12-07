@@ -104,18 +104,22 @@ impl GhostexGpuiApp {
             // the window x `sidebar_toggle_leading_x` gives.
             // The rail stays left of the card when the sidebar hides (app/sidebar_rail/), and the
             // card starts at its edge with no gutter (`work_area_frame_left_gutter`).
-            // With the rail on, the macOS lights sit the rail's width further right, over this
-            // header while they show (`window_lights_rail_shift`), so it starts past them.
-            (sidebar_toggle_leading_x(self.window_controls_reserved())
-                + if self.window_controls_reserved() {
-                    self.window_lights_rail_shift()
-                } else {
-                    0.0
-                }
-                - self.sidebar_rail_width()
-                - self.work_area_frame_left_gutter(false)
-                - WORK_AREA_FRAME_BORDER)
-                .max(WORKAREA_HEADER_EDGE_PADDING)
+            // With the rail on, the macOS lights sit in the rail's top slot and the card's corner
+            // steps around them (`work_area_card_notch`): the band starts at the step's edge
+            // (render/workarea_header/band.rs), so the row keeps the bell at its window x, a few
+            // points past the tab.
+            match self.work_area_card_notch() {
+                Some(notch) => (sidebar_toggle_leading_x(true)
+                    - self.sidebar_rail_width()
+                    - self.work_area_frame_left_gutter(false)
+                    - notch.width)
+                    .max(0.0),
+                None => (sidebar_toggle_leading_x(self.window_controls_reserved())
+                    - self.sidebar_rail_width()
+                    - self.work_area_frame_left_gutter(false)
+                    - WORK_AREA_FRAME_BORDER)
+                    .max(WORKAREA_HEADER_EDGE_PADDING),
+            }
         } else {
             WORKAREA_HEADER_EDGE_PADDING
         };

@@ -313,7 +313,7 @@ impl GhostexGpuiApp {
         window_controls_state(
             self.sidebar_collapsed,
             self.main_window_fullscreen,
-            crate::app::helpers::show_window_buttons_when_sidebar_collapsed(),
+            self.window_controls_kept_when_collapsed(),
         )
         .0
     }
@@ -323,9 +323,27 @@ impl GhostexGpuiApp {
         window_controls_state(
             self.sidebar_collapsed,
             self.main_window_fullscreen,
-            crate::app::helpers::show_window_buttons_when_sidebar_collapsed(),
+            self.window_controls_kept_when_collapsed(),
         )
         .1
+    }
+
+    /// The window keeps its traffic lights in its corner with the sidebar collapsed: always with the
+    /// rail on, where they sit in the rail's top slot (CDXC:Titlebar 2026-12-07 DECISION in
+    /// helpers/work_area_frame.rs), and in Classic as `showWindowButtonsWhenSidebarCollapsed` says.
+    fn window_controls_kept_when_collapsed(&self) -> bool {
+        self.sidebar_rail_shown()
+            || crate::app::helpers::show_window_buttons_when_sidebar_collapsed()
+    }
+
+    /// macOS: the window's traffic lights sit in the rail's top slot, so the rail's icons start one
+    /// slot lower, its line beside the docked sidebar starts under the top row, and with the sidebar
+    /// collapsed the rail's glass reaches under them as a tab the work area's corner steps around
+    /// (`work_area_card_notch`). Never in full screen, where the window shows no lights.
+    pub(crate) fn window_lights_in_rail(&self) -> bool {
+        cfg!(all(target_os = "macos", not(ghostex_web)))
+            && self.sidebar_rail_shown()
+            && self.window_controls_reserved()
     }
 
     /// The floating panel carrying `content` runs the window's full height and shows the main
@@ -336,11 +354,22 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:Sidebar 2026-11-06 DECISION:
     /// GitHub #432 (maintainer: "seems very minor but sure do it why not"): with the sidebar hidden the floating sidebar carries the traffic lights in its top row, as in Arc and Dia, and its content stays as it is (the maintainer designs that row himself). The row only keeps the lights clear: it starts past them by the docked row's reserve, so its right-aligned buttons narrow before they reach the green light, and it holds the lights' centre line as the docked row does (native_sidebar/navigation.rs).
+    ///
+    /// With the rail on the window keeps its lights in the rail's top slot, and the panel, which
+    /// starts at the rail's edge from the window's top, runs over the green light; it shows them
+    /// through its holes all the way through its slide (`wantWindowLights:`), so they stay visible
+    /// and clickable (CDXC:Titlebar 2026-12-07 DECISION in helpers/work_area_frame.rs).
     pub(crate) fn floating_reveal_carries_window_controls(
         &self,
         content: FloatingRevealContent,
     ) -> bool {
-        cfg!(target_os = "macos") && content.sidebar && !self.window_controls_shown()
+        if !cfg!(target_os = "macos") || self.main_window_fullscreen {
+            return false;
+        }
+        if self.sidebar_rail_shown() {
+            return self.floating_reveal_full_height(content);
+        }
+        content.sidebar && !self.window_controls_shown()
     }
 
     /// The floating sidebar's top row while the panel shows the window's lights at its start: where
@@ -348,9 +377,31 @@ impl GhostexGpuiApp {
     /// the lights sit in the panel (native_sidebar/navigation.rs). None while it shows no lights.
     /// The lights sit in and down by the work area frame's gutter and so does the panel
     /// (`floating_reveal_card_inset`), so in the panel they sit at AppKit's own place.
+    ///
+    /// A panel that joins the rail (`floating_panel_joins_rail`) starts at the window's top, a
+    /// frame gutter above the lights' row, so its row starts that much lower.
     pub(crate) fn floating_sidebar_lights_row(&self) -> Option<(f32, f32)> {
-        self.floating_reveal_carries_window_controls(self.floating_reveal_content())
-            .then(|| (crate::app::helpers::sidebar_toggle_edge_x(true), 0.0))
+        let content = self.floating_reveal_content();
+        self.floating_reveal_carries_window_controls(content)
+            .then(|| {
+                let gutter = if self.floating_panel_joins_rail(content) {
+                    crate::app::helpers::WORK_AREA_FRAME_MARGIN
+                } else {
+                    0.0
+                };
+                (crate::app::helpers::sidebar_toggle_edge_x(true), gutter)
+            })
+    }
+
+    /// macOS, the rail on, outside full screen: the full-height panel joins the rail as the docked
+    /// sidebar does, square, from the window's top to its bottom, with no frame gutter around it, so
+    /// rail and panel read as one piece of glass that takes the tab's place
+    /// (`work_area_card_notch`); its top row lines up with the docked sidebar's.
+    ///
+    /// CDXC:Titlebar 2026-12-07 DECISION:
+    /// User (window buttons page, Q776 "from top", whose mockup drew the panel from the window's top, square against the rail, its glass running on from the rail's): "Floating sidebar AND floating chat (sidebar collapsed, rail hovered): they start from the window's top and take the tab's place." Full screen keeps today's card inside the frame (`floating_reveal_card_inset`).
+    pub(crate) fn floating_panel_joins_rail(&self, content: FloatingRevealContent) -> bool {
+        self.window_lights_in_rail() && self.floating_reveal_full_height(content)
     }
 
     /// macOS: the panel carrying `content` floats the hidden sidebar, so it runs the window's full
@@ -360,8 +411,14 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:Sidebar 2026-11-07 WHY:
     /// A contributor change from the GitHub #432 follow-up PR, not a maintainer decision (promote it to a DECISION if you agree with it). In full screen the floating sidebar runs the full height too, from the top of the screen as it does windowed, instead of sitting under the header; full screen shows no lights, so there are no holes and its top row starts at the top. It sits inside the work area frame like a card, as in Dia: inset from the window's top, left and bottom edges by the frame's gutter, its corners concentric with the window's, the lights inside it where the window shows them with the frame (`floating_reveal_card_inset`, `floating_panel_corner_radii` in host_macos.rs). The floating sidebar thus keeps one shape in every mode where it runs the full height (see `floating_sidebar_full_height` for when it does not) and never runs outside the frame.
+    ///
+    /// With the rail on outside full screen, the floating chat (the sessions column alone, while the
+    /// sidebar is collapsed) is at the window's left too, beside the rail, so it runs from the top as
+    /// well (`floating_panel_joins_rail`); in full screen it keeps its place under the header.
     pub(crate) fn floating_reveal_full_height(&self, content: FloatingRevealContent) -> bool {
-        content.sidebar && self.floating_sidebar_full_height()
+        let at_window_corner = content.sidebar
+            || (content.agents_column && self.sidebar_collapsed && self.window_lights_in_rail());
+        at_window_corner && self.floating_sidebar_full_height()
     }
 
     /// macOS: the floating sidebar runs the window's full height, except while the window keeps its
@@ -370,14 +427,18 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:Sidebar 2026-11-08 WHY:
     /// The full-height panel above came in the same week as `showWindowButtonsWhenSidebarCollapsed` (CDXC:Titlebar 2026-11-08 DECISION in helpers/work_area_frame.rs), and the user asked that the two not conflict ("keep in mind i added the setting to show/hide traffic lights when sidebar collapsed i think might conflict?"). With that setting on (its default) the window shows its own lights with the sidebar collapsed and the floating sidebar carries none, so a panel from the window's top would cover them and the header's toggles beside them for as long as it is open. One rule decides both: the panel runs full height (and is a card inside the frame) exactly when the window keeps no room for its lights, which is with the setting off (the panel carries the lights) and in full screen (no lights in the window).
+    ///
+    /// With the rail on, the window keeps its lights in its corner and the panel still runs from the
+    /// top, joined to the rail (`floating_panel_joins_rail`, where the decision is), showing the
+    /// lights through it (`floating_reveal_carries_window_controls`). Classic keeps the rule above.
     pub(crate) fn floating_sidebar_full_height(&self) -> bool {
-        cfg!(target_os = "macos") && !self.window_controls_reserved()
+        cfg!(target_os = "macos") && (!self.window_controls_reserved() || self.sidebar_rail_shown())
     }
 
     /// The gutter the full-height panel keeps from the window's top, left and bottom edges: the work
     /// area frame's, so it sits inside the frame as a card; 0 for a panel under the header.
     pub(crate) fn floating_reveal_card_inset(&self, content: FloatingRevealContent) -> f32 {
-        if self.floating_reveal_full_height(content) {
+        if self.floating_reveal_full_height(content) && !self.floating_panel_joins_rail(content) {
             crate::app::helpers::WORK_AREA_FRAME_MARGIN
         } else {
             0.0
@@ -392,6 +453,28 @@ impl GhostexGpuiApp {
             self.floating_reveal_card_inset(content)
         } else {
             crate::app::render::workarea_header::workarea_header_bottom_y()
+        }
+    }
+
+    /// How far down the floating chat's sessions start while the panel floats them alone from the
+    /// window's top beside the rail (`floating_reveal_full_height`): to the header's bottom, so the
+    /// window's lights, which show through the panel there, sit on an empty band level with the work
+    /// area's header and never over a message or a pane. 0 otherwise.
+    pub(crate) fn floating_chat_lights_band(&self) -> f32 {
+        let Some(content) = self
+            .floating_reveal
+            .panel
+            .as_ref()
+            .map(|panel| panel.content)
+        else {
+            return 0.0;
+        };
+        if !content.sidebar && self.floating_reveal_carries_window_controls(content) {
+            (crate::app::render::workarea_header::workarea_header_bottom_y()
+                - self.floating_reveal_top(content))
+            .max(0.0)
+        } else {
+            0.0
         }
     }
 

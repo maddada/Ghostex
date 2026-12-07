@@ -50,10 +50,11 @@ const ROWS: &[RowAvailability] = &[
         hidden_while: None,
     },
     // CDXC:Settings 2026-11-08 WHY: Windows and Linux have no window buttons on the left to keep or hide, so the row exists on macOS only.
+    // CDXC:Titlebar 2026-12-07 DECISION in apps/desktop/src/app/helpers/work_area_frame.rs: with the rail on the window buttons always show in the corner, so the row only matters in Classic and is hidden while the rail is on.
     RowAvailability {
         key: "showWindowButtonsWhenSidebarCollapsed",
         only_on: &[Platform::MacOs],
-        hidden_while: None,
+        hidden_while: Some((Platform::MacOs, "sidebarLayout", "rail")),
     },
     // CDXC:AppModal 2026-11-10 DECISION in apps/desktop/src/app/window/round_close_button.rs: User: "show this setting only on mac". Windows and Linux keep their close buttons on the right, so there is nothing to switch there.
     RowAvailability {
@@ -242,13 +243,24 @@ pub fn availability_note(key: &str) -> Option<String> {
         }
     }
     let row = ROWS.iter().find(|row| row.key == key)?;
+    let hidden = row.hidden_while.map(|(platform, other_key, _)| {
+        let state = match other_key {
+            "sidebarLayout" => "the sidebar uses the rail",
+            _ => "the window is Fully transparent",
+        };
+        (platform, state)
+    });
     if !row.only_on.is_empty() {
         let names: Vec<&str> = row.only_on.iter().map(|p| platform_name(*p)).collect();
-        return Some(format!("Only on {}.", names.join(" and ")));
+        let only = format!("Only on {}", names.join(" and "));
+        return Some(match hidden {
+            Some((_, state)) => format!("{only}, and not shown while {state}."),
+            None => format!("{only}."),
+        });
     }
-    let (platform, _, _) = row.hidden_while?;
+    let (platform, state) = hidden?;
     Some(format!(
-        "Not shown on {} while the window is Fully transparent.",
+        "Not shown on {} while {state}.",
         platform_name(platform)
     ))
 }
