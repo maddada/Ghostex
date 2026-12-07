@@ -4,9 +4,9 @@
 //! (sidebar_look/).
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    HoverStripKind, PageAction, RowSpec, SettingsPage as _, card_inset, hover_actions_field,
-    hover_buttons_are_default, normalize_hover_buttons, reset_key, select_field, settings_note_row,
-    settings_section, tag_list_field, toggle_field_with,
+    HoverStripKind, PageAction, card_inset, hover_actions_field, hover_buttons_are_default,
+    normalize_hover_buttons, reset_key, select_field, settings_note_row, settings_section,
+    tag_list_field, toggle_field_with,
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};

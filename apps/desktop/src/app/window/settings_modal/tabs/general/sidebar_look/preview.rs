@@ -264,22 +264,19 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
         ))
         .child(div().h(z(8.0)))
         .child(
-            marked(state.look(Part::SessionList), ink, v_flex().children(session_list(ink, state)))
-                .w_full(),
+            marked(
+                state.look(Part::SessionList),
+                ink,
+                v_flex().children(session_list(ink, state)),
+            )
+            .w_full(),
         );
     // The tint's own outline goes round the whole column; it has no size to grow.
-    marked(
-        Look {
-            size: 1.0,
-            ..tint
-        },
-        ink,
-        column,
-    )
-    .flex_1()
-    .min_w_0()
-    .h_full()
-    .rounded(z(0.0))
+    marked(Look { size: 1.0, ..tint }, ink, column)
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .rounded(z(0.0))
 }
 
 /// The Spaces bar: the Active projects star first, then a tile for each Space.
@@ -458,11 +455,10 @@ fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
     // A tab each shows this computer only; the Unified sidebar leaves a computer that isn't
     // connected out.
     let shown = |session: &Session| {
-        !(layout.separate && session.computer.is_some())
-            && !(layout.unified && session.offline)
+        !(layout.separate && session.computer.is_some()) && !(layout.unified && session.offline)
     };
     let mut items: Vec<AnyElement> = Vec::new();
-    let mut rows = |items: &mut Vec<AnyElement>, list: &[usize], indent: f32| {
+    let rows = |items: &mut Vec<AnyElement>, list: &[usize], indent: f32| {
         for index in list {
             let session = &SESSIONS[*index];
             let row = session_row(*index, session, indent, ink, state);
@@ -513,7 +509,10 @@ fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
         }
     } else if !layout.unified || layout.by_project {
         let headers = state.look(Part::ProjectHeaders);
-        for (index, project) in [Project::Atlas, Project::Experiments].into_iter().enumerate() {
+        for (index, project) in [Project::Atlas, Project::Experiments]
+            .into_iter()
+            .enumerate()
+        {
             items.push(block_part(
                 headers,
                 36.0,
@@ -521,7 +520,9 @@ fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
                 project_header(index, project.header(), ink, state),
             ));
             let in_project = |session: &Session| shown(session) && session.project == project;
-            let working = ordered(&layout.order, |session| in_project(session) && session.working);
+            let working = ordered(&layout.order, |session| {
+                in_project(session) && session.working
+            });
             if layout.unified {
                 let resting = ordered(&layout.order, |session| {
                     in_project(session) && !(moving.size > 0.0 && session.working)
@@ -569,11 +570,11 @@ fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
                 inverse(empty),
                 26.0,
                 ink,
-                h_flex()
-                    .h_full()
-                    .pl(z(6.0))
-                    .items_center()
-                    .child(label("Show all projects", 12.5, ink.dim)),
+                h_flex().h_full().pl(z(6.0)).items_center().child(label(
+                    "Show all projects",
+                    12.5,
+                    ink.dim,
+                )),
             ));
         }
     } else {
