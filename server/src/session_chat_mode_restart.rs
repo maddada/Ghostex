@@ -130,11 +130,22 @@ fn is_users_own_client(caller: &Principal) -> bool {
 }
 
 fn read_session(state: &AppState, project_id: &str, session_id: &str) -> Option<Value> {
-    let db = open_gxserver_database(&state.paths).ok()?;
-    DomainRepository::new(&db, state.metadata.server_id.as_str())
-        .get_session(project_id, session_id)
+    try_read_session(state, project_id, session_id)
         .ok()
         .flatten()
+}
+
+/// The session, `Ok(None)` when it is gone, `Err` when the database did not answer (busy, or out
+/// of file handles), which the waiting loop treats as "look again" rather than "gone".
+fn try_read_session(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<Option<Value>, ()> {
+    let db = open_gxserver_database(&state.paths).map_err(|_| ())?;
+    DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(project_id, session_id)
+        .map_err(|_| ())
 }
 
 /// `/api/restartSessionInMode`: `{projectId, sessionId, mode: "bypass", enabled}` turns the
@@ -301,8 +312,15 @@ async fn restart_when_idle(
     params.insert("projectId".to_string(), json!(project_id));
     params.insert("sessionId".to_string(), json!(session_id));
     loop {
-        let Some(session) = read_session(state, project_id, session_id) else {
-            return Ok(());
+        // A database that did not answer this time is asked again on the next look; before, the
+        // wait ended there and left the switch waiting with nothing behind it.
+        let session = match try_read_session(state, project_id, session_id) {
+            Ok(Some(session)) => session,
+            Ok(None) => return Ok(()),
+            Err(()) => {
+                tokio::time::sleep(POLL).await;
+                continue;
+            }
         };
         let stored = read_stored(&session);
         if !stored.pending {
@@ -320,12 +338,18 @@ async fn restart_when_idle(
             write_restart(state, project_id, session_id, &Restart::default(), false);
             return Ok(());
         }
-        let target = crate::session_chat_send::resolve_session_chat_send_target(
+        let target = match crate::session_chat_send::resolve_session_chat_send_target(
             state,
             &params,
             "bypassRestart",
-        )
-        .map_err(|_| "the chat was closed".to_string())?;
+        ) {
+            Ok(target) => target,
+            Err(error) if error.code == "internalError" => {
+                tokio::time::sleep(POLL).await;
+                continue;
+            }
+            Err(_) => return Err("the chat was closed".to_string()),
+        };
         if !crate::session_chat_queue_runtime::has_conversation_to_resume(&target.session).await {
             return Err(
                 "Claude has nothing to come back to yet. Send it a message first".to_string(),
