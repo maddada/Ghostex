@@ -2318,7 +2318,9 @@ your own message, tool output or code) and a small bar of buttons shows by
 where you let go: Copy, Add to Chat (puts the text in the chat box as a quote
 pill) and Reply (opens a small box for your answer, which goes in after the
 pill). The bar goes away when you click elsewhere, scroll or press Escape. The
-same three are in the right-click menu.
+same three are in the right-click menu. With Type to reply on (`chatTypeToReply`,
+on by default, Settings > Chat), you can skip the Reply button: select the text
+and start typing, and the Reply box opens with what you type in it.
 **Quote pills**: a quote sits in the chat box as one small pill showing its
 first words; point at it to read the whole quote. Drag a pill to move it
 anywhere in the chat box. Double-click it (or right-click it and pick Expand

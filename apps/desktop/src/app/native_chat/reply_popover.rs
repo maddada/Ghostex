@@ -104,6 +104,9 @@ pub(in crate::app::native_chat) struct ReplyPopoverState {
     /// was just sent (`pump_kept_replies`).
     queue: std::collections::VecDeque<serde_json::Value>,
     sending: bool,
+    /// A card was asked for and its window is not up yet: keys typed meanwhile go to the draft it
+    /// opens with (Type to reply, selection_bar.rs).
+    pub(super) opening: bool,
 }
 
 /// How long after the last edit a draft is saved: one write per pause, not per keystroke.
@@ -359,6 +362,15 @@ impl NativeChatView {
             Some((self.kept_reply_key(&row), row, false))
         };
         let mut typed = command["text"].as_str().unwrap_or_default().to_owned();
+        // Type to reply (selection_bar.rs): the key that opened the card goes after what was
+        // typed before and not sent.
+        let typed_first = command["typedFirst"].as_str();
+        if let Some(first) = typed_first {
+            typed = format!("{}{first}", self.kept_session_reply());
+        }
+        // Keys typed while the card's window is on its way are kept as the draft, so the card reads
+        // it again once it is built.
+        let reread = typed_first.map(|_| self.kept_reply_key(SESSION_REPLY_ROW));
         if let Some((key, row, seen)) = &kept {
             if typed.is_empty() {
                 typed = kept_replies()
@@ -427,6 +439,7 @@ impl NativeChatView {
         };
         #[cfg(target_os = "linux")]
         let owner = window.window_handle();
+        self.reply_popover.opening = true;
         cx.defer(move |cx| {
             let result = cx.open_window(
                 WindowOptions {
@@ -467,6 +480,9 @@ impl NativeChatView {
                         crate::app::window::attach_gpui_app_modal_window_to_main_window(
                             window, parent,
                         );
+                        let typed = reread
+                            .and_then(|key| kept_replies().get(&key).map(|d| d.text.clone()))
+                            .unwrap_or(typed);
                         let popover = cx.new(|cx| {
                             ReplyPopover::new(
                                 chat,
@@ -490,13 +506,16 @@ impl NativeChatView {
                     }
                 },
             );
-            let _ = chat.update(cx, |chat, cx| match result {
-                Ok(handle) => chat.reply_popover.handle = Some(handle),
-                Err(error) => {
-                    chat.error = Some(crate::app::native_chat::child_window::window_open_failed(
-                        error,
-                    ));
-                    cx.notify();
+            let _ = chat.update(cx, |chat, cx| {
+                chat.reply_popover.opening = false;
+                match result {
+                    Ok(handle) => chat.reply_popover.handle = Some(handle),
+                    Err(error) => {
+                        chat.error = Some(
+                            crate::app::native_chat::child_window::window_open_failed(error),
+                        );
+                        cx.notify();
+                    }
                 }
             });
         });

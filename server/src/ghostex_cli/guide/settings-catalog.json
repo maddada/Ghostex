@@ -544,6 +544,18 @@
       "agentWritable": true
     },
     {
+      "key": "chatTypeToReply",
+      "title": "Type to reply",
+      "subtitle": "With text selected in a chat message, start typing to open the Reply box with what you type in it, without clicking Reply first.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "chatBranchChangedCard",
       "title": "Branch changed card",
       "subtitle": "When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.",
