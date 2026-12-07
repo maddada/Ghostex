@@ -342,7 +342,7 @@ impl GhostexGpuiApp {
         // Autopilot row that already starts with its computer's icon (`icon_machine`) draws no
         // computer icon at its end, so the computer shows once, as on the phone.
         // CDXC:Coordinators 2026-12-07 DECISION:
-        // User, of a coordinator's worker rows: "also please show the worker threads OS always here". A coordinator's thread row always draws its computer's icon (the same icon, in the same first place among the badges), at rest and while its hover buttons show, whatever Show computer icons only on hover (`hideComputerIconUntilHover`) says. As on every row, the icon shows while the sidebar has more than one computer (this computer's threads included), and a thread from a computer the sidebar does not list keeps the plain computer icon.
+        // User, of a coordinator's worker rows: "also please show the worker threads OS always here", then "not OS I meant machine icon". A coordinator's thread row always draws its computer's icon (the machine icon, no OS logo or label: the same icon, in the same first place among the badges), at rest and while its hover buttons show, whatever Show computer icons only on hover (`hideComputerIconUntilHover`) says. As on every row, the icon shows while the sidebar has more than one computer (this computer's threads included), and a thread from a computer the sidebar does not list keeps the plain computer icon.
         let always_computer_icon = session.is_coordinator_thread;
         let computer_badge = (machine_fold_child.is_none()
             && machine_fold_lead.is_none()
