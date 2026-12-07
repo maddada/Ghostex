@@ -989,7 +989,9 @@ fn coordinator_refusal(
         "/api/updateCoordinator"
         | "/api/setCoordinatorPlaybook"
         | "/api/promoteCoordinator"
-        | "/api/tellCoordinatorReread" => ("projectId", "sessionId"),
+        | "/api/tellCoordinatorReread"
+        | "/api/coordinatorWork"
+        | "/api/coordinatorBoard" => ("projectId", "sessionId"),
         _ => return None,
     };
     let own = text(params, project_key) == Some(project_id.as_str())

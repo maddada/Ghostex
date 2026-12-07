@@ -321,7 +321,7 @@ pub(crate) fn has_chrome() -> bool {
 /// returning blocking defects separately from non-blocking warnings. Used by `ghostex show`
 /// (both local and `--computer` remote pages) and `forward_thread_pages`.
 pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport> {
-    let checks = DEFAULT_CHECKS
+    let mut checks: Vec<PageCheck> = DEFAULT_CHECKS
         .iter()
         .map(|&(width, text_scale)| PageCheck {
             width,
@@ -329,7 +329,15 @@ pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport
             light: false,
             screenshot: None,
         })
-        .collect::<Vec<_>>();
+        .collect();
+    // Coordinators v2: also validate a light-mode desktop render so dark-only contrast bugs fail
+    // before a page reaches the user's Inbox.
+    checks.push(PageCheck {
+        width: 900,
+        text_scale: 1.0,
+        light: true,
+        screenshot: None,
+    });
     let results = check_prepared_html(prepared_html, &checks)?;
     let mut blocking = Vec::new();
     let mut phone = Vec::new();

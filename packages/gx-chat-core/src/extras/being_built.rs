@@ -41,8 +41,16 @@ fn pages(state: &ChatState) -> Vec<&Value> {
         .collect()
 }
 
-fn count_words(count: usize) -> String {
-    if count == 1 {
+fn count_words(pages: &[&Value]) -> String {
+    let count = pages.len();
+    let has_work = pages.iter().any(|p| text(p, "kind") == "work");
+    if has_work {
+        if count == 1 {
+            "1 item".to_string()
+        } else {
+            format!("{count} items")
+        }
+    } else if count == 1 {
         "1 page".to_string()
     } else {
         format!("{count} pages")
@@ -99,11 +107,20 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
     } else {
         json!([])
     };
+    let is_work = text(page, "kind") == "work";
     json!({
         "id": id,
+        "kind": if is_work { "work" } else { "page" },
+        "itemRef": text(page, "itemRef"),
         "title": text(page, "title"),
-        // The user's own words, in curly quotes, or "" when the ask did not quote them.
-        "ask": if ask.is_empty() { String::new() } else { format!("\u{201c}{ask}\u{201d}") },
+        // The user's own words in curly quotes for pages, or the live `now` line for work items.
+        "ask": if ask.is_empty() {
+            String::new()
+        } else if is_work {
+            ask.to_string()
+        } else {
+            format!("\u{201c}{ask}\u{201d}")
+        },
         "state": if restarted && page_state == "stopped" { "building" } else { page_state },
         "stateLabel": label,
         "stateIcon": icon,
@@ -126,6 +143,8 @@ pub fn dock_value(state: &ChatState, context: &ChatContext) -> Value {
     }
     let now_ms = context.now_millis();
     let count = pages.len();
+    let words = count_words(&pages);
+    let has_work = pages.iter().any(|p| text(p, "kind") == "work");
     let entries: Vec<Value> = pages
         .into_iter()
         .map(|page| entry(state, page, now_ms))
@@ -135,13 +154,17 @@ pub fn dock_value(state: &ChatState, context: &ChatContext) -> Value {
         "label": "Being built",
         "count": count,
         // What a screen reader says for the row.
-        "countLabel": format!("{} being built", count_words(count)),
+        "countLabel": format!("{words} being built"),
         "open": open,
         "toggle": { "type": "beingBuilt", "op": if open { "close" } else { "open" } },
         "panel": {
             "title": "Being built",
-            "subtitle": count_words(count),
-            "note": "A page here can't be opened yet; it shows in your Inbox once it is ready.",
+            "subtitle": words,
+            "note": if has_work {
+                "Active tasks and Live pages appear here while running, then move to Statuses when done."
+            } else {
+                "A page here can't be opened yet; it shows in your Inbox once it is ready."
+            },
             "close": { "type": "beingBuilt", "op": "close" },
             "entries": entries,
         },

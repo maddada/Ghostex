@@ -52,7 +52,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             }
             println!("\nFull reference: ghostex coordinator --help --all.");
         } else {
-            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | make-main | options | list | status | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup\n  <verb> --help shows its usage; --help --all shows the full reference.");
+            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup\n  <verb> --help shows its usage; --help --all shows the full reference.");
         }
         return Ok(());
     }
@@ -66,9 +66,11 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "options" => options(&parsed),
         "list" => list(&parsed),
         "status" => status(&parsed),
+        "inbox" => inbox(&parsed),
+        "suggest" => suggest(&parsed),
         "thread" => status_parts::thread_brief(&parsed, parsed.rest.first().map(String::as_str)),
         "next-tag" => next_tag(&parsed),
-        "start-thread" => threads::start_thread(&parsed),
+        "start-thread" => threads::start_thread(&args[1..], &parsed),
         "link" => threads::link(&parsed),
         "unlink" => threads::unlink(&parsed),
         "rename" => threads::rename(&parsed),
@@ -1093,6 +1095,208 @@ fn update(command: &str, parsed: &ParsedArgs) -> CliResult<()> {
         "forget" => println!("Note removed."),
         "set-goal" => println!("Goal updated."),
         _ => println!("Standing instructions updated. They reach new threads in their brief, and running threads with your next message to each."),
+    }
+    Ok(())
+}
+
+/// `ghostex coordinator suggest "<title>" [--detail "<why>"] [--json]`: posts a silent
+/// `Suggestion: <title>` row under Statuses in the coordinator's Inbox (never pings).
+fn suggest(parsed: &ParsedArgs) -> CliResult<()> {
+    let raw_title = parsed.rest.join(" ").trim().to_string();
+    let title = if raw_title.is_empty() {
+        flag_text(&parsed.flags, "title").ok_or_else(|| {
+            CliError::Other(
+                "Usage: ghostex coordinator suggest \"<short idea>\" [--detail \"<why>\"] [--json]"
+                    .into(),
+            )
+        })?
+    } else {
+        raw_title
+    };
+    let (coordinator, flags) = target_coordinator(parsed)?;
+    let mut params = serde_json::Map::new();
+    params.insert("projectId".into(), coordinator["projectId"].clone());
+    params.insert("sessionId".into(), coordinator["sessionId"].clone());
+    params.insert("op".into(), json!("status"));
+    params.insert("kind".into(), json!("suggestion"));
+    params.insert("title".into(), json!(title));
+    if let Some(detail) = flag_text(&parsed.flags, "detail") {
+        params.insert("detail".into(), json!(detail));
+    }
+    let answer = call_gxserver_rpc(
+        crate::session_needs_you::SESSION_NEEDS_YOU_ENDPOINT,
+        &Value::Object(params),
+        &flags,
+    )?;
+    if parsed.flags.truthy("json") {
+        print_json(&answer);
+    } else {
+        println!(
+            "{} added under Statuses: \"{}\". Silent; the user marks it Seen.",
+            agents::text(&answer, "id"),
+            agents::text(&answer, "title"),
+        );
+    }
+    Ok(())
+}
+
+/// `ghostex coordinator inbox [--json]`: shows the four zero-chat Inbox buckets for a coordinator:
+/// Being built, Statuses (including `Suggestion:` notes and status Live pages), Blocked, and Pings.
+fn inbox(parsed: &ParsedArgs) -> CliResult<()> {
+    let (coordinator, flags) = target_coordinator(parsed)?;
+    let chat_state = call_gxserver_rpc(
+        "/api/readSessionChat",
+        &json!({
+            "projectId": coordinator["projectId"],
+            "sessionId": coordinator["sessionId"],
+        }),
+        &flags,
+    )?;
+    let panel = &chat_state["coordinatorThreads"];
+    let needs_you = call_gxserver_rpc(
+        crate::session_needs_you::SESSION_NEEDS_YOU_ENDPOINT,
+        &json!({
+            "projectId": coordinator["projectId"],
+            "sessionId": coordinator["sessionId"],
+            "op": "list",
+        }),
+        &flags,
+    )?;
+    let being_built = panel["work"]["beingBuilt"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let status_notes = needs_you["statuses"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let pages = needs_you["pages"].as_array().cloned().unwrap_or_default();
+    let status_pages: Vec<Value> = pages
+        .iter()
+        .filter(|p| p["awaitsSeen"] == true || p["questions"].as_u64() == Some(0))
+        .cloned()
+        .collect();
+    let ping_pages: Vec<Value> = pages
+        .iter()
+        .filter(|p| p["awaitsSeen"] != true && p["questions"].as_u64().unwrap_or(0) > 0)
+        .cloned()
+        .collect();
+    let asks = needs_you["asks"].as_array().cloned().unwrap_or_default();
+    let blocked: Vec<Value> = asks
+        .iter()
+        .filter(|a| a["holds"] == true)
+        .cloned()
+        .collect();
+    let open_asks: Vec<Value> = asks
+        .iter()
+        .filter(|a| a["holds"] != true)
+        .cloned()
+        .collect();
+    let todos = needs_you["items"].as_array().cloned().unwrap_or_default();
+    let forms = needs_you["forms"].as_array().cloned().unwrap_or_default();
+    let approvals = panel["approvals"].as_array().cloned().unwrap_or_default();
+    let relayed_waits = panel["relayedWaits"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut statuses_combined = Vec::new();
+    for s in &status_notes {
+        statuses_combined.push(s.clone());
+    }
+    for p in &status_pages {
+        statuses_combined.push(json!({
+            "id": p["id"],
+            "title": p["title"],
+            "page": true,
+            "kind": "page",
+        }));
+    }
+    let mut pings_combined = Vec::new();
+    pings_combined.extend(open_asks.iter().cloned());
+    pings_combined.extend(todos.iter().cloned());
+    pings_combined.extend(ping_pages.iter().cloned());
+    pings_combined.extend(forms.iter().cloned());
+    pings_combined.extend(approvals.iter().cloned());
+    pings_combined.extend(relayed_waits.iter().cloned());
+
+    let summary = json!({
+        "coordinator": coordinator["globalRef"],
+        "counts": {
+            "beingBuilt": being_built.len(),
+            "statuses": statuses_combined.len(),
+            "blocked": blocked.len(),
+            "pings": pings_combined.len(),
+        },
+        "beingBuilt": being_built,
+        "statuses": statuses_combined,
+        "blocked": blocked,
+        "pings": pings_combined,
+    });
+    if parsed.flags.truthy("json") {
+        print_json(&summary);
+        return Ok(());
+    }
+    println!(
+        "Inbox: {} being built · {} statuses · {} blocked · {} pings",
+        being_built.len(),
+        statuses_combined.len(),
+        blocked.len(),
+        pings_combined.len(),
+    );
+    if !being_built.is_empty() {
+        println!("\nBeing built ({}):", being_built.len());
+        for entry in &being_built {
+            let kind = entry["kind"].as_str().unwrap_or("page");
+            let state = entry["state"].as_str().unwrap_or("building");
+            let now_text = entry["ask"].as_str().unwrap_or_default();
+            let suffix = if now_text.is_empty() {
+                String::new()
+            } else {
+                format!(" - {now_text}")
+            };
+            println!(
+                "  [{kind}/{state}] {}{suffix}",
+                agents::text(entry, "title")
+            );
+        }
+    }
+    if !statuses_combined.is_empty() {
+        println!("\nStatuses ({}):", statuses_combined.len());
+        for s in &statuses_combined {
+            let id = agents::text(s, "id");
+            let short: String = id.chars().take(8).collect();
+            let thread = agents::text(s, "thread");
+            let who = if thread.is_empty() {
+                String::new()
+            } else {
+                format!(" ({thread})")
+            };
+            println!("  {short} {}{who}", agents::text(s, "title"));
+        }
+    }
+    if !blocked.is_empty() {
+        println!("\nBlocked ({}):", blocked.len());
+        for b in &blocked {
+            println!(
+                "  {} {} {}",
+                agents::text(b, "tag"),
+                agents::text(b, "item"),
+                agents::text(b, "title")
+            );
+        }
+    }
+    if !pings_combined.is_empty() {
+        println!("\nPings ({}):", pings_combined.len());
+        for p in &pings_combined {
+            let tag = agents::text(p, "tag");
+            let id = agents::text(p, "id");
+            let label = if !tag.is_empty() {
+                tag.to_string()
+            } else {
+                id.chars().take(8).collect()
+            };
+            println!("  {label} {}", agents::text(p, "title"));
+        }
     }
     Ok(())
 }

@@ -448,6 +448,25 @@ pub(super) fn note_awaits_seen(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
+/// Records additive worker-thread origin metadata on a page published directly into its parent
+/// coordinator's Inbox (Coordinators v2). Older clients ignore both keys.
+pub(super) fn note_thread_origin(
+    gxserver_state_dir: &Path,
+    id: &str,
+    from_thread: serde_json::Value,
+    reply_to_session_ref: Option<&str>,
+) -> Result<(), StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
+    record["fromThread"] = from_thread;
+    if let Some(reply_ref) = reply_to_session_ref.filter(|r| !r.trim().is_empty()) {
+        record["replyToSessionRef"] = json!(reply_ref);
+    }
+    write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
 /// Replaces the record whole (written beside it, then renamed), so a reader never sees half.
 fn write_record(
     gxserver_state_dir: &Path,

@@ -509,3 +509,205 @@ fn is_tiny_dimension(attrs: &[super::autofix::ParsedAttr<'_>]) -> bool {
         (None, None) => false,
     }
 }
+
+/// Refuses page titles containing raw internal Ghostex identifiers (`W12`, `Q4816`, global refs
+/// like `S1u:P2alb:G5a3u`), so Inbox rows read in plain language.
+pub(crate) fn internal_id_title_refusal(title: &str) -> Option<String> {
+    for raw in title.split_whitespace() {
+        let tok = raw.trim_matches(|c: char| {
+            matches!(
+                c,
+                '(' | ')' | '[' | ']' | '{' | '}' | ':' | ';' | ',' | '.' | '"' | '\'' | '`'
+            )
+        });
+        if tok.is_empty() {
+            continue;
+        }
+        // Global session ref: S<id>:P<id>:G<id>
+        let parts: Vec<&str> = tok.split(':').collect();
+        if parts.len() == 3
+            && parts[0].starts_with('S')
+            && parts[1].starts_with('P')
+            && parts[2].starts_with('G')
+            && parts
+                .iter()
+                .all(|p| p.len() >= 2 && p.chars().all(|c| c.is_ascii_alphanumeric()))
+        {
+            return Some(format!(
+                "Refused: page title \"{title}\" contains internal session ref \"{tok}\". Use plain product words instead."
+            ));
+        }
+        // Bare W<digits> or Q<digits> handle
+        if let Some(rest) = tok.strip_prefix(['W', 'Q']) {
+            if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                return Some(format!(
+                    "Refused: page title \"{title}\" contains internal ID \"{tok}\". Name the subject in plain words instead."
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Refuses common visual defects on Live pages before they reach the user's Inbox (Coordinators v2):
+/// 1. Worker threads must use the Ghostex v2 page kit (`<meta name="ghostex-page" content="v2">`
+///    or `<gx-page>`), never hand-rolled legacy HTML.
+/// 2. Author `<style>` blocks must not hard-code opaque black fills (`#000` / `#000000` /
+///    `rgb(0,0,0)`) or pure `#fff` overrides directly on `body` / `.gx-btn` / `button` instead of
+///    Ghostex `--gx-*` tokens (which breaks dark/light theme adaptation and glass surfaces).
+/// 3. Empty `<img src="">` elements fail before publishing.
+pub(crate) fn page_look_refusal(html: &str, require_v2: bool) -> Option<String> {
+    if require_v2 && !super::version::is_modern_page(html) {
+        return Some(
+            "Refused: worker Live pages must use the Ghostex v2 page kit (`<meta name=\"ghostex-page\" content=\"v2\">` and `<gx-page>`). Build from a JSON spec with `ghostex visual build` (`--example` or `--example status`)."
+                .to_string(),
+        );
+    }
+    // Check empty img src in rendered markup.
+    let rendered = rendered_markup(html);
+    for token in tokens(&rendered) {
+        if let Token::Start(tag) = token {
+            if tag.name == "img" {
+                let attrs = parse_attributes(tag.head);
+                let src = attrs
+                    .iter()
+                    .find(|a| a.name == "src")
+                    .map(|a| a.value.trim())
+                    .unwrap_or("");
+                if src.is_empty() {
+                    return Some(
+                        "Refused: page contains an <img> with an empty src attribute. Embed a real image or remove the empty <img>."
+                            .to_string(),
+                    );
+                }
+            }
+        }
+    }
+    // Inspect author <style> blocks (skip injected Ghostex kit/theme styles).
+    let lower = html.to_ascii_lowercase();
+    let mut cursor = 0;
+    while let Some(open_off) = lower[cursor..].find("<style") {
+        let open = cursor + open_off;
+        let Some(head_end_off) = lower[open..].find('>') else {
+            break;
+        };
+        let head = &lower[open..open + head_end_off];
+        let body_start = open + head_end_off + 1;
+        let Some(close_off) = lower[body_start..].find("</style>") else {
+            break;
+        };
+        let css = &lower[body_start..body_start + close_off];
+        cursor = body_start + close_off + "</style>".len();
+        if head.contains("data-ghostex")
+            || head.contains("id=\"gx-")
+            || head.contains("id=\"ghostex-theme\"")
+            || head.contains("id=\"ghostex-kit\"")
+        {
+            continue;
+        }
+        let stripped = strip_css_comments(css);
+        for rule in stripped.split('}') {
+            let Some((selector, decls)) = rule.split_once('{') else {
+                continue;
+            };
+            let sel = selector.trim();
+            let targets_body = sel
+                .split(',')
+                .any(|s| matches!(s.trim(), "body" | "html" | "html, body" | "gx-page"));
+            if targets_body && has_hardcoded_body_bg(decls) {
+                return Some(
+                    "Refused: author CSS overrides body/html background with a hard-coded colour. Let Ghostex's `--gx-bg` theme token style the canvas so light and dark modes stay legible."
+                        .to_string(),
+                );
+            }
+            let targets_glass_surface = sel.split(',').any(|s| {
+                let s = s.trim();
+                s.contains("button")
+                    || s.contains(".gx-btn")
+                    || s.contains(".gx-card")
+                    || s.contains(".gx-pill")
+                    || s.contains(".gx-chip")
+            });
+            if targets_glass_surface && has_solid_black_bg(decls) {
+                return Some(
+                    "Refused: author CSS uses a solid black fill (`#000` / `rgb(0,0,0)`) on a button, card, or pill. Use Ghostex's neutral `--gx-*` tokens instead."
+                        .to_string(),
+                );
+            }
+        }
+    }
+    None
+}
+
+fn strip_css_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        if let Some(end) = rest[start + 2..].find("*/") {
+            rest = &rest[start + 2 + end + 2..];
+        } else {
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn has_hardcoded_body_bg(decls: &str) -> bool {
+    for decl in decls.split(';') {
+        let Some((prop, val)) = decl.split_once(':') else {
+            continue;
+        };
+        let prop = prop.trim();
+        if !matches!(prop, "background" | "background-color") {
+            continue;
+        }
+        let val = val.trim().replace(' ', "");
+        if val.contains("var(--gx-") || val == "transparent" || val == "inherit" || val == "none" {
+            continue;
+        }
+        if matches!(
+            val.as_str(),
+            "#000"
+                | "#000000"
+                | "#111"
+                | "#111111"
+                | "#fff"
+                | "#ffffff"
+                | "black"
+                | "white"
+                | "rgb(0,0,0)"
+                | "rgb(255,255,255)"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_solid_black_bg(decls: &str) -> bool {
+    for decl in decls.split(';') {
+        let Some((prop, val)) = decl.split_once(':') else {
+            continue;
+        };
+        let prop = prop.trim();
+        if !matches!(prop, "background" | "background-color") {
+            continue;
+        }
+        let val = val.trim().replace(' ', "");
+        if matches!(
+            val.as_str(),
+            "#000"
+                | "#000000"
+                | "black"
+                | "rgb(0,0,0)"
+                | "rgba(0,0,0,1)"
+                | "rgba(0,0,0,0.9)"
+                | "rgba(0,0,0,0.95)"
+        ) {
+            return true;
+        }
+    }
+    false
+}

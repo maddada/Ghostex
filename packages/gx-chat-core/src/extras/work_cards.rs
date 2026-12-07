@@ -1856,8 +1856,17 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             },
         })
     };
+    let blocked_rows: Vec<Value> = rows
+        .iter()
+        .filter(|row| text(row, "status") == "blocked" || text(row, "kind") == "blocked")
+        .cloned()
+        .collect();
     json!({
         "rows": rows,
+        "blocked": {
+            "count": blocked_rows.len(),
+            "rows": blocked_rows,
+        },
         "hidden": hidden,
         "limit": 4,
         "phoneLimit": 3,

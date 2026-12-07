@@ -2299,8 +2299,9 @@ pub fn settle_answer(
         .board_answer_requests
         .remove(&request_id)?;
     Some(match answer {
-        // A Dismiss has no message.
-        Ok(_) if text.is_empty() => Vec::new(),
+        // A Dismiss has no message; an answer already routed directly to an open worker thread
+        // does not wake the coordinator either (Coordinators v2).
+        Ok(value) if text.is_empty() || value["forwardedToThread"] == true => Vec::new(),
         Ok(_) => vec![answer_message(
             state,
             next_request_id,

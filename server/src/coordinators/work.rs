@@ -1479,10 +1479,20 @@ fn has_thread_activity_after_finish(item: &WorkItem, context: &WorkContext<'_>) 
         })
 }
 
-/// Attached threads that block marking an item done (still working, waiting, or unfinished).
-fn active_threads_blocking_done(item: &WorkItem, context: &WorkContext<'_>) -> Vec<String> {
+/// Attached threads that block marking an item done (still working, waiting, or unfinished),
+/// excluding `self_thread` when a worker thread itself is completing its own ticket.
+fn active_threads_blocking_done(
+    item: &WorkItem,
+    context: &WorkContext<'_>,
+    self_thread: Option<(&str, &str)>,
+) -> Vec<String> {
     let mut active = Vec::new();
     for thread in &item.threads {
+        if let Some((pid, sid)) = self_thread {
+            if thread.server_id.is_empty() && thread.project_id == pid && thread.session_id == sid {
+                continue;
+            }
+        }
         let Some(row) = context.thread(thread) else {
             continue;
         };
@@ -4044,6 +4054,12 @@ pub fn handle_work_request(
             // pass internal `byUser: true` (stripped on `/api/coordinatorWork`) so desktop, web and
             // 11.2.1+ phone users are never blocked.
             let by_user = params.get("byUser").and_then(Value::as_bool) == Some(true);
+            let by_thread: Option<(String, String)> = params.get("byThread").and_then(|v| {
+                Some((
+                    v.get("projectId")?.as_str()?.to_string(),
+                    v.get("sessionId")?.as_str()?.to_string(),
+                ))
+            });
             let force = params.get("force").and_then(Value::as_bool) == Some(true);
             let final_done = params.get("final").and_then(Value::as_bool) == Some(true);
             let explicit_landed = match param_text(params, "landed") {
@@ -4084,7 +4100,10 @@ pub fn handle_work_request(
                     ))
                 })?;
                 if !force {
-                    let active = active_threads_blocking_done(&item, &context);
+                    let self_ref = by_thread
+                        .as_ref()
+                        .map(|(p, s)| (p.as_str(), s.as_str()));
+                    let active = active_threads_blocking_done(&item, &context, self_ref);
                     if !active.is_empty() {
                         return Err(bad(format!(
                             "Cannot mark {name} done while its thread is still active: {}. Wait for it to finish, detach it, or pass --force.",
@@ -4099,6 +4118,17 @@ pub fn handle_work_request(
                         )));
                     }
                     if repeating.is_none() {
+                        // Coordinators v2: auto-tick a single linked user request (or any request
+                        // when a worker completes its own ticket) so agents stop spending hundreds
+                        // of bookkeeping `item step --request --done` calls.
+                        if by_thread.is_some() || item.requests.len() == 1 {
+                            for req in &mut item.requests {
+                                if !req.done {
+                                    req.done = true;
+                                    req.done_at = Some(now.clone());
+                                }
+                            }
+                        }
                         let unticked: Vec<String> = item
                             .requests
                             .iter()

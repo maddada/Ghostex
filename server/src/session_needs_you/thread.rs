@@ -87,6 +87,9 @@ pub(crate) fn add_for_thread(
     if !new.command.is_empty() {
         params.insert("command".into(), json!(new.command));
     }
+    if new.holds {
+        params.insert("holds".into(), json!(true));
+    }
     if !new.answers.is_empty() {
         params.insert(
             "answers".into(),
@@ -112,9 +115,28 @@ pub(crate) fn add_for_thread(
         .max_by_key(|tag| tag.trim_start_matches('Q').parse::<u64>().unwrap_or(0))
         .unwrap_or_default()
         .to_string();
+    let item_ref = item["ref"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("W{number}"));
+    let ask_title = params["text"].as_str().unwrap_or_default();
+    crate::coordinators::note_thread_ask_opened(&thread_key, &item_ref, &tag, ask_title, new.holds);
+    let thread_title = repository
+        .get_session(&thread_key.0, &thread_key.1)
+        .ok()
+        .flatten()
+        .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| thread_key.1.clone());
+    let bucket = if new.holds { "Blocked" } else { "Pings" };
+    crate::coordinators::record_coordinator_digest(
+        db,
+        &coordinator,
+        &format!("Thread \"{thread_title}\" added {tag} on {item_ref} ({bucket}): \"{ask_title}\""),
+    );
     Ok(json!({
         "tag": tag,
         "title": params["text"],
+        "holds": new.holds,
         "coordinator": true,
         "coordinatorProjectId": coordinator.0,
         "coordinatorSessionId": coordinator.1,
@@ -193,8 +215,11 @@ pub(crate) fn settle_for_thread(
 /// An open ask of the coordinator `coordinator` that came from a thread, before the user's answer
 /// (`answer`, `reply` or `cancel` on `/api/coordinatorBoard` or `/api/coordinatorWork`) settles it.
 pub(crate) struct ThreadAsk {
+    coordinator: SessionKey,
+    item_ref: String,
     thread: SessionKey,
     tag: String,
+    title: String,
 }
 
 /// The thread ask an answer request names, if it is one and still open.
@@ -223,31 +248,49 @@ pub(crate) fn thread_ask_of(
         .find(|ask| ask.is_open() && ask.tag.eq_ignore_ascii_case(text("ask")))?;
     let from = ask.from_thread.as_ref()?;
     Some(ThreadAsk {
+        coordinator,
+        item_ref: item.reference(),
         thread: (from.project_id.clone(), from.session_id.clone()),
         tag: ask.tag.clone(),
+        title: ask.text.clone(),
     })
 }
 
-/// After the answer request went through: tells the thread what the user said, as a message
-/// queued after its current turn ("Q61: Done"), the way the coordinator hears it.
+/// After the answer request went through: routes the user's answer directly to an open,
+/// unresolved worker thread ("Q61: Done") without waking its coordinator, recording a passive
+/// digest note and echo-suppression token on the coordinator. A dismiss (`cancel`) stays silent
+/// for both coordinator and worker thread (`session_chat_dismissed::record`).
+/// Returns `Some(thread_key)` only when the answer was actively forwarded to an open worker thread.
 pub(crate) fn forward_answer(
     db: &Connection,
     ask: &ThreadAsk,
     params: &Map<String, Value>,
 ) -> Option<SessionKey> {
+    // Only route directly while the worker thread is still open and unresolved; once resolved,
+    // the coordinator handles the answer as usual.
+    let active = crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
+        .ok()
+        .flatten()
+        .is_some_and(|record| !record.is_resolved());
+    if !active {
+        return None;
+    }
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
-    let message = if text("op") == "cancel" {
-        format!(
-            "{}: The user dismissed this to-do; it is no longer needed.",
-            ask.tag
-        )
-    } else {
-        let answer = text("answer").trim();
-        if answer.is_empty() {
-            return None;
-        }
-        format!("{}: {answer}", ask.tag)
-    };
+    if text("op") == "cancel" {
+        // Silent dismiss for the worker thread too: delivered on its next message instead of waking it.
+        crate::session_chat_dismissed::record(
+            db,
+            &ask.thread.0,
+            &ask.thread.1,
+            &format!("{} \"{}\"", ask.tag, ask.title),
+        );
+        return None;
+    }
+    let answer = text("answer").trim();
+    if answer.is_empty() {
+        return None;
+    }
+    let message = format!("{}: {answer}", ask.tag);
     crate::session_chat_queue::enqueue_session_chat_prompt(
         db,
         &ask.thread.0,
@@ -256,5 +299,19 @@ pub(crate) fn forward_answer(
         false,
     )
     .ok()?;
+    crate::coordinators::record_forwarded_ask_echo(
+        &ask.coordinator,
+        &ask.item_ref,
+        &ask.tag,
+        answer,
+    );
+    crate::coordinators::record_coordinator_digest(
+        db,
+        &ask.coordinator,
+        &format!(
+            "User answered {} {} (\"{answer}\"), routed directly to thread {}",
+            ask.item_ref, ask.tag, ask.thread.1
+        ),
+    );
     Some(ask.thread.clone())
 }

@@ -120,7 +120,8 @@ pub fn users_words(brief: &str) -> String {
                 break;
             };
             let quoted = after[..end].trim();
-            if quoted.chars().count() >= 15 && !quoted.contains('\n') {
+            let looks_like_placeholder = quoted.contains('<') && quoted.contains('>');
+            if quoted.chars().count() >= 15 && !quoted.contains('\n') && !looks_like_placeholder {
                 let position = offset + start;
                 if best.as_ref().is_none_or(|(at, _)| position < *at) {
                     best = Some((position, quoted.to_string()));
@@ -175,6 +176,18 @@ fn open_pages_of(db: &Connection, coordinator: &SessionKey) -> Vec<ComingPage> {
     list_open_coming_pages(db)
         .remove(coordinator)
         .unwrap_or_default()
+}
+
+/// First unshown `Being built` Live page title owned by local `thread`, when one is still pending.
+pub fn unshown_page_title_for_thread(
+    db: &Connection,
+    coordinator: &SessionKey,
+    thread: &SessionKey,
+) -> Option<String> {
+    open_pages_of(db, coordinator)
+        .into_iter()
+        .find(|p| p.builder_server_id.is_none() && p.builder == *thread)
+        .map(|p| p.title)
 }
 
 /// Adds a page to a coordinator's list and gives its id. A page of the same title still on the

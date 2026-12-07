@@ -59,7 +59,9 @@ pub(crate) use forward::{
     page_blocks, page_question_tags, read_forwarded_thread_pages, stored_page, ForwardPage,
     READ_VISUAL_PAGE_ENDPOINT,
 };
-pub(crate) use guards::{generic_title_refusal, question_placement_refusal};
+pub(crate) use guards::{
+    generic_title_refusal, internal_id_title_refusal, page_look_refusal, question_placement_refusal,
+};
 pub(crate) use guest::{
     guest_file_page, guest_page, guest_page_answers_message, save_guest_answers,
 };
