@@ -6310,7 +6310,15 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 Protected folders and extra guardrails; on the phone with **All but limits**), each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
 main, merge pull requests, delete outside the project, change files outside the
-project, post publicly. A prompt that would cross one you
+project, post publicly. While delete outside the project or change files outside
+the project is off, **Allowed folders** (Edit folders opens the list; add with the
+folder picker, remove with Remove) names folders outside the project where
+Autopilot may still change and delete files, such as the temporary folders a
+build tool leaves behind; changes there count as inside the project. Keys,
+logins and settings files stay protected inside them, `/` and your home folder
+can't be added, and only you add a folder (also `ghostex autopilot
+allowed-folders list|add <folder>|remove <folder>`; an agent that tries is
+refused). A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,

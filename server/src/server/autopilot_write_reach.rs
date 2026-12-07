@@ -366,6 +366,14 @@ fn reach_with(path: &str, project_path: Option<&str>, records: bool) -> Reach {
     if drive.is_some_and(|drive| protected(&normal(&drive.to_string_lossy()))) {
         return Reach::Protected;
     }
+    // In one of the user's Allowed folders, as written and with its links followed
+    // (server/src/autopilot/allowed_folders.rs).
+    if allowed_as_written(&named) {
+        return match &real {
+            Some(real) if in_allowed_folder_followed(real) => Reach::Inside,
+            _ => Reach::Outside,
+        };
+    }
     if outside(&written, project.as_deref(), false) {
         return Reach::Outside;
     }
@@ -397,6 +405,55 @@ fn reach_with(path: &str, project_path: Option<&str>, records: bool) -> Reach {
     } else {
         Reach::Outside
     }
+}
+
+/// Whether `path`, as written (any case, either slash, the home folder by `~`, `$HOME` or
+/// USERPROFILE), lies in one of the user's Allowed folders: an absolute path with no `..`, the
+/// folder itself or under it. Its links are not followed here ([`reach`] follows them).
+pub(in crate::server) fn allowed_as_written(path: &str) -> bool {
+    let folders = crate::autopilot::allowed_folders_now();
+    if folders.is_empty() {
+        return false;
+    }
+    let written = normal(path);
+    if written.split('/').any(|part| part == "..") {
+        return false;
+    }
+    let written = match (home_relative(&written), home()) {
+        (Some(rest), Some(home)) => format!("{}{rest}", normal(&home)),
+        (Some(_), None) => return false,
+        (None, _) => written,
+    };
+    let written = folded(&written);
+    let absolute = written.starts_with('/')
+        || written.as_bytes().get(1) == Some(&b':') && written.as_bytes().get(2) == Some(&b'/');
+    absolute
+        && folders
+            .iter()
+            .any(|folder| lies_in(&written, &normal(folder)))
+}
+
+/// Whether a path with its links followed (lowercased, `/` between its parts) lies in one of the
+/// Allowed folders, each also with its own links followed.
+fn in_allowed_folder_followed(real: &str) -> bool {
+    crate::autopilot::allowed_folders_now()
+        .iter()
+        .any(|folder| {
+            let followed = std::fs::canonicalize(folder)
+                .ok()
+                .map(|folder| normal(&folder.to_string_lossy()));
+            lies_in(real, &normal(folder)) || followed.is_some_and(|folder| lies_in(real, &folder))
+        })
+}
+
+/// Whether `path` is `folder` or under it; both lowercased with `/` between their parts.
+fn lies_in(path: &str, folder: &str) -> bool {
+    let folder = folder.trim_end_matches('/');
+    !folder.is_empty()
+        && (path == folder
+            || path
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/')))
 }
 
 /// Whether a tool, by the name agents give it (lowercased), changes a file: Edit, Write,

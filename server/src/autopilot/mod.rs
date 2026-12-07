@@ -2,6 +2,7 @@
 //! its decision log (log.rs); the watcher that acts on stuck sessions is
 //! server/src/server/autopilot_runtime.rs and its calls are server/src/server/autopilot_http.rs.
 
+mod allowed_folders;
 pub mod card;
 mod config;
 mod log;
@@ -13,9 +14,10 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde_json::{json, Map, Value};
 
+pub use allowed_folders::{allowed_folder, MAX_ALLOWED_FOLDERS};
 pub use config::{
-    apply_patch, read_config, update_config, AutopilotConfig, FlaggedRemovals, GhCommands,
-    HardLimits, Membership, Scope, SupervisorPick, Tier, ANSWER_WAITS, CHECKUP_MINUTES,
+    allowed_folders_now, apply_patch, read_config, update_config, AutopilotConfig, FlaggedRemovals,
+    GhCommands, HardLimits, Membership, Scope, SupervisorPick, Tier, ANSWER_WAITS, CHECKUP_MINUTES,
 };
 pub use log::{append as append_log, read_recent as read_log, summary, LogEntry, Outcome};
 pub use notes::{ensure_notes, next_wake_number, notes_dir, write_wake};
