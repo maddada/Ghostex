@@ -261,6 +261,8 @@ action_kinds! {
     RestartInMode => "restartInMode",
     // The Mode menu's "Claude in Chrome" switch (`menus/chrome_switch.rs`).
     SetClaudeChrome => "setClaudeChrome",
+    // Restart now, under a restart-when-idle switch held by background tasks.
+    RestartWaitingNow => "restartWaitingNow",
     ModelMenuView => "modelMenuView",
     ModelMenuFavorite => "modelMenuFavorite",
     ModelMenuPick => "modelMenuPick",
