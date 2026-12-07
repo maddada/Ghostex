@@ -12,7 +12,7 @@ use serde_json::Value;
 /// Removes Notifications from `sidebarRailPins` in an existing settings file, once.
 ///
 /// CDXC:Sidebar 2026-11-20 WHY:
-/// The same shape as `migrate_sidebar_rail_default_once`, with its own marker: the marker file records that this has run, so a bell pinned again from ⋯ is never taken off. The marker and the settings file are this computer's (the state folder is in no sync category, and neither is `sidebarRailPins`), so each computer runs it once over its own pins. A file that cannot be read or saved is left as it is and no marker is written, so the next start tries again. This runs before anything reads the settings file.
+/// The same shape as `keep_old_dark_look_once` (dark_look_default.rs), with its own marker: the marker file records that this has run, so a bell pinned again from ⋯ is never taken off. The marker and the settings file are this computer's (the state folder is in no sync category, and neither is `sidebarRailPins`), so each computer runs it once over its own pins. A file that cannot be read or saved is left as it is and no marker is written, so the next start tries again. This runs before anything reads the settings file.
 /// SEE-ALSO: `unpin_bell_from_saved_rail_pins` in packages/settings-catalog/src/lib.rs.
 pub fn migrate_sidebar_rail_bell_once() {
     edit_rail_pins_once(

@@ -18,11 +18,11 @@ use super::collections::CollectionsState;
 use super::groups::{
     build_group, FocusKey, GroupBuild, GroupKind, GroupPlan, ProjectContextInput, RowRef,
 };
-use super::inputs::{BrowserTabInput, SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
+use super::inputs::{SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
 use super::machines::machine_tab_summary;
 use super::membership::{project_members, ProjectMembers};
 use super::projects::ProjectMeta;
-use super::rows::{browser_row, session_row, RowContext};
+use super::rows::{session_row, RowContext};
 use super::spaces::SpacesState;
 use super::tags::{tag_label, TagCatalog};
 use super::threads::{coordinator_titles, tally_threads};
@@ -100,8 +100,6 @@ pub struct SidebarUpdateWork {
     pub meta_dirty: bool,
     /// Rows derived from a session this time; the rest were kept.
     pub rows_built: usize,
-    /// Rows derived from a browser tab this time.
-    pub browser_rows_built: usize,
     /// Groups ordered, sectioned and summarised this time.
     pub groups_built: usize,
     /// Machines whose badge was counted off the store this time.
@@ -125,7 +123,6 @@ struct CacheState {
     /// The rows of Cloud Box sessions merged into this computer's projects, by their key on the
     /// box machine (`cloud_boxes.rs`). Kept like `rows`; dropped whole when the registry moves.
     box_rows: BTreeMap<SessionKey, RowRef>,
-    browser_rows: BTreeMap<String, (Vec<BrowserTabInput>, Vec<RowRef>)>,
     /// The next row number to mint; monotonic while the cache lives.
     next_row_id: u64,
     groups: BTreeMap<String, CachedGroup>,
@@ -549,7 +546,6 @@ impl SidebarViewModel {
             project_contexts: BTreeMap::new(),
             rows,
             box_rows,
-            browser_rows: BTreeMap::new(),
             next_row_id,
             groups: BTreeMap::new(),
             view: SidebarView::default(),
@@ -630,19 +626,7 @@ impl SidebarViewModel {
                 .get(project_id)
                 .cloned()
                 .unwrap_or_default();
-            // The app's browser tabs carry the MACHINE-SCOPED project id for a remote project and
-            // the raw id for a local one, which is the same string. The desktop host stopped
-            // feeding them on 2026-09-20, when browser tabs left the sidebar for the view panel's
-            // tab strip; this path is still here for a caller that supplies its own tabs.
-            let tab_project_id = project_key.to_workspace_project_id();
-            let mut rows: Vec<RowRef> = browser_rows_for_project(
-                &mut state,
-                previous.as_ref().filter(|_| !rows_all_dirty),
-                project_id,
-                &tab_project_id,
-                effective,
-                &row_context,
-            );
+            let mut rows: Vec<RowRef> = Vec::new();
             for session_id in &members.session_ids {
                 if let Some(row) = resolve_row(
                     &mut state,
@@ -1002,56 +986,6 @@ impl SidebarViewModel {
         self.state = Some(state);
         changed
     }
-}
-
-/// Every row of a project's browser tabs, kept until the tabs themselves change.
-///
-/// CDXC:Sidebar 2026-09-20 WHY:
-/// `previous` is withheld when every row is dirty, and that is the whole point of the argument
-/// rather than a detail. A browser row is built from the same [`RowContext`] as a session row, so
-/// its tooltip carries the tag catalog and Debugging Mode, and reusing it on the strength of an
-/// unchanged tab list alone kept a pre-catalog tooltip on a row whose id never moved, which kept
-/// its group's cache key unchanged, which kept the whole group. It survived every replay because
-/// no recording carries browser tabs; it took a live sidebar with a browser row open and one tag
-/// catalog change to show, as one row differing from a build with no cache at all.
-fn browser_rows_for_project(
-    state: &mut CacheState,
-    previous: Option<&CacheState>,
-    project_id: &str,
-    tab_project_id: &str,
-    inputs: &SidebarInputs,
-    context: &RowContext<'_>,
-) -> Vec<RowRef> {
-    let tabs: Vec<BrowserTabInput> = inputs
-        .host
-        .browser_tabs
-        .iter()
-        .filter(|tab| tab.project_id == tab_project_id)
-        .cloned()
-        .collect();
-    if tabs.is_empty() {
-        return Vec::new();
-    }
-    let reuse = previous
-        .and_then(|previous| previous.browser_rows.get(project_id))
-        .filter(|(cached_tabs, _)| *cached_tabs == tabs)
-        .map(|(_, rows)| rows.clone());
-    let rows = reuse.unwrap_or_else(|| {
-        tabs.iter()
-            .map(|tab| {
-                state.work.browser_rows_built += 1;
-                state.next_row_id += 1;
-                RowRef {
-                    id: state.next_row_id,
-                    row: Arc::new(browser_row(tab, context)),
-                }
-            })
-            .collect()
-    });
-    state
-        .browser_rows
-        .insert(project_id.to_string(), (tabs, rows.clone()));
-    rows
 }
 
 /// One session's row: the one already held when nothing touched it, a fresh one otherwise. The

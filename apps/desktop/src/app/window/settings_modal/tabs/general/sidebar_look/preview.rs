@@ -186,13 +186,7 @@ pub(super) fn preview(p: &SettingsPalette, state: &PreviewState) -> AnyElement {
         .border_color(hsla(ink.line))
         .bg(hsla(ink.window))
         .overflow_hidden()
-        .child(inline_part(
-            state.look(Part::Rail),
-            44.0,
-            0.0,
-            &ink,
-            rail(&ink),
-        ))
+        .child(div().flex_shrink_0().w(z(44.0)).child(rail(&ink)))
         .child(sidebar(&ink, state))
         .into_any_element()
 }
@@ -221,16 +215,6 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
         .h(z(30.0))
         .px(z(4.0))
         .items_center()
-        .child(inline_part(
-            state.look(Part::ClassicTop),
-            44.0,
-            0.0,
-            ink,
-            h_flex()
-                .gap(z(10.0))
-                .child(icon("titlebar/layout-sidebar.svg", 15.0, ink.muted))
-                .child(icon("titlebar/search.svg", 15.0, ink.muted)),
-        ))
         .child(div().flex_1())
         .child(
             h_flex()
@@ -332,8 +316,8 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
         .child(session_row(
             3,
             &Row {
-                agent: Agent::Browser,
-                title: "Pricing page",
+                agent: Agent::Claude,
+                title: "Pricing page copy",
                 computer: None,
                 time: Some("1h"),
                 selected: false,
@@ -574,7 +558,6 @@ enum Agent {
     Coordinator,
     Claude,
     Codex,
-    Browser,
 }
 
 struct Row {
@@ -603,7 +586,6 @@ fn session_row(index: usize, row: &Row, ink: &Ink, state: &PreviewState) -> AnyE
             Part::AgentIconsOnHover,
         ),
         Agent::Codex => ("agent-icons/codex.svg", ink.codex, Part::AgentIconsOnHover),
-        Agent::Browser => ("titlebar/world.svg", ink.muted, Part::FaviconsOnHover),
     };
     let hover_look = state.look(hover_part);
     let agent = hover_only(

@@ -271,13 +271,11 @@ impl GhostexGpuiApp {
                     row["suffix"] = Value::from(label);
                 }
             }
-            // A row the rail reaches (pinned or under its ⋯) is the rail's while the rail is on
+            // A row the rail reaches (pinned or under its ⋯) is the rail's
             // (CDXC:Sidebar 2026-11-27 DECISION on gx-core `more_menu_row_rail_key`).
-            let rail_on = self.sidebar_rail_shown();
             let not_on_rail = |row: &Value| {
-                !rail_on
-                    || ghostex_gx_core::more_menu_row_rail_key(row)
-                        .is_none_or(|key| !self.sidebar_rail_item_state(key, cx).available)
+                ghostex_gx_core::more_menu_row_rail_key(row)
+                    .is_none_or(|key| !self.sidebar_rail_item_state(key, cx).available)
             };
             rows.retain(not_on_rail);
             let offered = |row: &Value| {

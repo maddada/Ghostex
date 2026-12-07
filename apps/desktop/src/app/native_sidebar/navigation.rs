@@ -114,14 +114,9 @@ struct TopRowFit {
 ///
 /// CDXC:Sidebar 2026-11-11 WHY:
 /// The user skipped the sidebar page's question on the narrowest width (Q2460), so its recommended answer stands: at 190 four buttons cannot fit beside Toggle sidebar, so Add project folds into the menu (its first row) and comes back as soon as all four fit at their narrowest, about 210 wide.
-fn top_row_fit(room: f32, buttons: usize, toggle: bool, trailing: f32, scale: f32) -> TopRowFit {
+fn top_row_fit(room: f32, buttons: usize, trailing: f32, scale: f32) -> TopRowFit {
     let need = |count: usize, width: f32, gap: f32| {
-        let gaps = if toggle {
-            count
-        } else {
-            count.saturating_sub(1)
-        };
-        (count as f32 * width + gaps as f32 * gap) * scale
+        (count as f32 * width + count.saturating_sub(1) as f32 * gap) * scale
     };
     if need(buttons, SIDEBAR_TOP_ROW_BUTTON_WIDTH, TOP_ROW_GAP) + trailing <= room {
         return TopRowFit {
@@ -230,13 +225,11 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
-        let label = "Search";
         let snapshot = self
             .native_sidebar
             .snapshot
             .as_ref()
             .expect("navigation follows a snapshot");
-        let shortcut = &snapshot.search_shortcut;
         /*
         CDXC:Sidebar 2026-09-20 DECISION:
         User: with the titlebar row deleted, the sidebar's Search row is what sits in the window's
@@ -297,31 +290,21 @@ impl GhostexGpuiApp {
         draws the button at the edge strip's x and it moves left when the sidebar closes; both rows
         still read one value, `sidebar_toggle_leading_x`.
         */
-        // With Spaces on, the Hermes button is the Space row's last slot instead.
-        // With the rail on, Hermes, Search and Toggle sidebar are the rail's (app/sidebar_rail/);
-        // the bell stays here, as in Classic.
-        let rail_on = self.sidebar_rail_shown();
-        let bots_toggle = (snapshot.bots_enabled && !snapshot.spaces_enabled && !rail_on)
-            .then_some(snapshot.bots_mode);
-        // Each sidebar extension with a mode has its button here, after Bots (extension_panel/).
+        // Hermes, Search and Toggle sidebar are the rail's (app/sidebar_rail/); the bell stays here.
+        // Each sidebar extension with a mode has its button here (extension_panel/).
         let extension_modes = self.native_extension_sidebar_view().modes;
         let bell_visible = self.titlebar_notification_bell_visible();
-        let tooltip_label: gpui::SharedString = match shortcut.as_deref() {
-            Some(shortcut) if !shortcut.is_empty() => format!("{label} ({shortcut})").into(),
-            _ => label.into(),
-        };
         let tooltip_delay = appearance.tooltip_delay;
         // The toggle's window x while this row owns the corner: past the traffic lights where the
         // window draws them, at the edge strip's width otherwise (sidebar hidden, full screen).
-        // With the rail on, the sidebar starts the rail's width in from the window's edge (the rail
-        // sits left of it, app/sidebar_rail/), so the same window x is that much less in this row.
-        let rail = self.sidebar_rail_shown();
+        // The sidebar starts the rail's width in from the window's edge (the rail sits left of it,
+        // app/sidebar_rail/), so the same window x is that much less in this row.
         // CDXC:Sidebar 2026-11-20 DECISION:
         // User (rail, after trying the bell in the corner): "The sidebar collapse button moves from
         // the rail's foot to the top of the sidebar, in the spot the bell has now (top-left of the
         // top bar, after the macOS traffic lights), and the bell moves to the right side of the top
         // bar. Same when the sidebar is hidden (the header's copy)." So with the rail on too, Toggle
-        // sidebar holds the corner and the bell sits before the menu, as in Classic. This supersedes
+        // sidebar holds the corner and the bell sits before the menu. This supersedes
         // the same day's Q4318 B (the bell in the corner, Toggle sidebar at the rail's foot). The
         // bell keeps that place; Toggle sidebar went to the rail's top on 2026-11-21 (below).
         //
@@ -329,9 +312,9 @@ impl GhostexGpuiApp {
         // User (rail): "please shift the traffic lights to the right so they're top left of the
         // actual sidebar not the rail. also please move the toggle sidebar button to the top of the
         // rail". With the rail on, the macOS lights sit the rail's width further right
-        // (`window_lights_rail_shift`), at the sidebar's top left as in Classic, and Toggle sidebar
+        // (`window_lights_rail_shift`), at the sidebar's top left, and Toggle sidebar
         // is the rail's (app/sidebar_rail/render.rs). So this row, docked or floating, draws no
-        // toggle: it starts where Classic's toggle starts, past the lights, and right-aligns its
+        // toggle: it starts past the lights, and right-aligns its
         // buttons after the spacer; with no lights to clear (full screen, Windows, Linux) it starts
         // at the row's own padding.
         let reserved = self.window_controls_reserved();
@@ -379,10 +362,8 @@ impl GhostexGpuiApp {
                 - self.floating_reveal_left_inset())
             .max(5.0 * scale)
         });
-        // The row starts at the left with a spacer before its right-aligned buttons; Toggle sidebar
-        // leads it unless the rail has it.
+        // The row starts at the left with a spacer before its right-aligned buttons.
         let toggle_here = owns_window_corner || floating_toggle_x.is_some();
-        let toggle_button = toggle_here && !rail;
         let (row_height, top_padding, bottom_padding) =
             if owns_window_corner || lights_row.is_some() || floating_row {
                 let top_padding = match lights_row {
@@ -402,37 +383,20 @@ impl GhostexGpuiApp {
             } else {
                 (35.0 * scale, 5.0 * scale, 3.0 * scale)
             };
-        // The top row's buttons right of Toggle sidebar: Search, Add project, the bell, the menu
-        // (and Bots, with Spaces off).
+        // The top row's buttons: Add project, the bell, the menu and the sidebar extensions' modes.
         let fit = {
             let width = match f32::from(self.native_sidebar.bounds.size.width) {
                 0.0 => self.sidebar_width,
                 width => width,
             };
             let leading = corner_toggle_x.or(floating_toggle_x).unwrap_or(5.0 * scale);
-            let toggle = if toggle_button {
-                (TITLEBAR_SIDEBAR_COLLAPSE_ICON_SIZE + 2.0 * TITLEBAR_BUTTON_HORIZONTAL_PADDING)
-                    * scale
-            } else {
-                0.0
-            };
             let trailing = if floating_row {
                 floating_row_trailing_padding(scale)
             } else {
                 self.native_sidebar_side_insets(scale).right
             };
-            let buttons = 2
-                + usize::from(!rail)
-                + usize::from(bell_visible)
-                + usize::from(bots_toggle.is_some())
-                + extension_modes.len();
-            top_row_fit(
-                width - leading - toggle,
-                buttons,
-                toggle_button,
-                trailing,
-                scale,
-            )
+            let buttons = 2 + usize::from(bell_visible) + extension_modes.len();
+            top_row_fit(width - leading, buttons, trailing, scale)
         };
         let gap = fit.gap * scale;
         let add_project = fit.add_project;
@@ -483,29 +447,9 @@ impl GhostexGpuiApp {
             notification bell there, so this row draws its icon in the sidebar's icon grey rather
             than the header's bright one (since 2026-10-29 that grey is the header's own icon colour, see `SidebarAppearance::chrome_icon`).
             */
-            .when(toggle_here, |row| {
-                // The header's copy of this row (Claude's) sits under the traffic lights the
-                // floating sidebar shows, so its toggles draw nothing there meanwhile
-                // (`window_lights_over_header`). The floating sidebar's own row is beside them.
-                let under_lights = owns_window_corner
-                    && self.sidebar_collapsed
-                    && self.window_lights_over_header();
-                // The row's unscaled leading padding puts the button on the header's x, whatever
-                // the zoom; from there it scales like the rest of the row (GitHub #375). The spacer
-                // keeps it left of the row's other buttons, which align right. With the rail on the
-                // rail has the button, and the spacer alone holds the row's start.
-                row.when(toggle_button, |row| {
-                    row.child(
-                        div()
-                            .flex_shrink_0()
-                            .when(under_lights, |button| button.invisible())
-                            .child(self.render_sidebar_collapse_button(Some(appearance), cx)),
-                    )
-                })
-                // The negative margin cancels the row gap this zero-width spacer adds, so the
-                // buttons right of it keep their even slots.
-                .child(div().flex_1().mr(px(-gap)))
-            })
+            // The negative margin cancels the row gap this zero-width spacer adds, so the buttons
+            // right of it keep their even slots.
+            .when(toggle_here, |row| row.child(div().flex_1().mr(px(-gap))))
             // The slow computer warning, left of the buttons (app/computer_load_warning.rs).
             .when_some(
                 crate::app::computer_load_warning::current(),
@@ -513,66 +457,10 @@ impl GhostexGpuiApp {
                     row.child(self.render_computer_load_chip(warning, appearance, scale, cx))
                 },
             )
-            .when_some(bots_toggle, |row, bots_mode| {
-                row.child(self.render_native_sidebar_bots_toggle(bots_mode, appearance, cx))
-            })
             .children(extension_modes.iter().map(|button| {
                 self.render_native_sidebar_extension_mode_button(button, appearance, cx)
             }))
-            // The Claude and Grok Bot buttons are not in this row or the bottom bar: they are in the workarea header, left of the Voice button (CDXC:Extensions 2026-11-10 in app/claude_web/header_buttons.rs).
-            // With the rail on, Search is the rail's (app/sidebar_rail/).
-            .when(!rail, |row| {
-                row.child(
-                    div()
-                        .id(format!("native-sidebar-{label}"))
-                        .role(gpui::Role::Button)
-                        .aria_label(tooltip_label.clone())
-                        .when(cfg!(target_os = "windows"), |button| button.occlude())
-                        .h(px(SIDEBAR_TOP_ROW_BUTTON_HEIGHT * scale))
-                        .w(px(SIDEBAR_TOP_ROW_BUTTON_WIDTH * scale))
-                        .rounded(px(SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-                        .flex()
-                        .flex_shrink(1.0)
-                        .min_w(px(SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH * scale))
-                        .items_center()
-                        .justify_center()
-                        .cursor_default()
-                        .hover(|row| row.bg(appearance.hover))
-                        .child(titlebar_svg_icon(
-                            BROWSER_ICON_SEARCH,
-                            15.0 * scale,
-                            appearance.chrome_icon,
-                        ))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            cx.stop_propagation();
-                            app.dispatch_native_sidebar_ui(
-                                json!({"type": "sidebarAction", "action": "sessions"}),
-                                cx,
-                            );
-                        }))
-                        .map(|button| {
-                            self.sidebar_focus_stop(
-                                button,
-                                format!("navigation:{label}"),
-                                super::focus_order::SidebarStopPlace::Fixed,
-                                appearance,
-                                cx,
-                            )
-                        })
-                        .managed_discrete_tooltip_with_placement(
-                            ManagedTooltipPlacement::Right,
-                            tooltip_delay,
-                            move |window, cx| {
-                                super::tooltips::sidebar_style_tooltip(
-                                    tooltip_label.to_string(),
-                                    window,
-                                    cx,
-                                )
-                            },
-                        ),
-                )
-            })
-            // Add project, right of Search (CDXC:Sidebar 2026-11-11 DECISION at the top of this
+            // Add project (CDXC:Sidebar 2026-11-11 DECISION at the top of this
             // file); it folds into the menu while the row is too narrow for it (`top_row_fit`).
             .when(add_project, |row| {
                 row.child(

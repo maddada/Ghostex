@@ -22,10 +22,6 @@ const NAMED: Duration = Duration::from_millis(4000);
 /// A part of the preview one of the page's settings shows or hides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Part {
-    /// The rail of icons left of the sidebar (`sidebarLayout` Rail).
-    Rail,
-    /// Toggle sidebar and Search in the sidebar's top row (`sidebarLayout` Classic).
-    ClassicTop,
     /// The wide New session button (`sidebarShowNewSessionButton`).
     NewSessionButton,
     /// The headers' new-session buttons at rest (`sidebarHeaderNewSessionAlwaysShown`).
@@ -36,8 +32,6 @@ pub(super) enum Part {
     LastActive,
     /// Agent icons only while a row is pointed at.
     AgentIconsOnHover,
-    /// Browser favicons only while a row is pointed at.
-    FaviconsOnHover,
     QuestionHighlight,
     BoldCoordinator,
     /// Computer icons only while a row is pointed at.
@@ -55,8 +49,6 @@ impl Part {
     /// What the line under the preview calls the part.
     pub(super) fn label(self) -> &'static str {
         match self {
-            Part::Rail => "Rail",
-            Part::ClassicTop => "Toggle sidebar and Search in the top row",
             Part::NewSessionButton => "New session button",
             Part::HeaderNewSession => "New session on headers",
             Part::ProjectIcons => "Project icons",
@@ -64,7 +56,6 @@ impl Part {
             Part::FileCount => "Changed-file count",
             Part::LastActive => "Last active time",
             Part::AgentIconsOnHover => "Agent icons only on hover",
-            Part::FaviconsOnHover => "Browser favicons only on hover",
             Part::QuestionHighlight => "Unanswered question highlight",
             Part::BoldCoordinator => "Bold coordinator title",
             Part::ComputerIconsOnHover => "Computer icons only on hover",
@@ -82,18 +73,15 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "sidebarSettingsPreset" => &[
             Part::ProjectIcons,
             Part::AgentIconsOnHover,
-            Part::FaviconsOnHover,
             Part::LastActive,
             Part::DiffStats,
             Part::FileCount,
         ],
-        "sidebarLayout" => &[Part::Rail, Part::ClassicTop],
         "sidebarShowNewSessionButton" => &[Part::NewSessionButton],
         "sidebarHeaderNewSessionAlwaysShown" => &[Part::HeaderNewSession],
         "sidebarCardDetails" => &[
             Part::ProjectIcons,
             Part::AgentIconsOnHover,
-            Part::FaviconsOnHover,
             Part::LastActive,
             Part::DiffStats,
             Part::FileCount,
@@ -112,11 +100,6 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
     let on = |key: &str| values.bool(key);
     let links = values.string("sidebarSessionLinks");
     vec![
-        (Part::Rail, values.string("sidebarLayout") != "classic"),
-        (
-            Part::ClassicTop,
-            values.string("sidebarLayout") == "classic",
-        ),
         (Part::NewSessionButton, on("sidebarShowNewSessionButton")),
         (
             Part::HeaderNewSession,
@@ -130,7 +113,6 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
             Part::AgentIconsOnHover,
             on("hideSessionAgentIconUntilHover"),
         ),
-        (Part::FaviconsOnHover, on("hideBrowserFaviconUntilHover")),
         (Part::QuestionHighlight, on("highlightPendingQuestions")),
         (Part::BoldCoordinator, on("sessionsBoldCoordinatorTitle")),
         (Part::ComputerIconsOnHover, on("hideComputerIconUntilHover")),

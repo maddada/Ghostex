@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Sidebar settings tidy-up: the rail is the only sidebar layout (Classic and the Sidebar layout setting are gone; a saved Classic choice opens on the rail), the unused Browser favicon setting is gone, and the Sidebar pages moved to Settings' Interface group.
+
 ## 12.12.0 - 2026-12-07
 
 **Ghostex 12.12.0 is out.** Spaces get their own logo and tint the app in their colour, Live pages close the moment you press Send, share links are ready in a blink, one Permissions page decides how agents ask before acting, a Ghostex icon sits in the menu bar or tray even with the app closed, and the Inbox gathers reports under Statuses.

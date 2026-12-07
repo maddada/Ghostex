@@ -3,8 +3,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-#[cfg(not(ghostex_web))]
-use std::sync::atomic::{AtomicU8, Ordering};
 
 use gpui::{Bounds, Hsla, Pixels};
 
@@ -60,32 +58,6 @@ pub(crate) fn sidebar_rail_fill(glass: bool) -> gpui::Background {
     }
 }
 
-/// Whether this computer's settings choose the rail.
-pub(crate) fn sidebar_rail_on() -> bool {
-    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-    ghostex_gx_core::sidebar_rail::rail_layout_on(settings.object())
-}
-
-/// The layout the settings chose when last read: 0 not read yet, 1 rail, 2 classic.
-#[cfg(not(ghostex_web))]
-static SIDEBAR_LAYOUT_SEEN: AtomicU8 = AtomicU8::new(0);
-
-/// Called whenever the settings are read: a change of layout after the first read is a switch from
-/// Settings or `ghostex settings`, counted once.
-#[cfg(not(ghostex_web))]
-pub(crate) fn note_sidebar_layout(settings: &serde_json::Map<String, serde_json::Value>) {
-    let rail = ghostex_gx_core::sidebar_rail::rail_layout_on(settings);
-    let now = if rail { 1 } else { 2 };
-    let before = SIDEBAR_LAYOUT_SEEN.swap(now, Ordering::Relaxed);
-    if before == 0 || before == now {
-        return;
-    }
-    crate::app::helpers::telemetry::record_gpui_sidebar_layout_changed_telemetry(
-        if rail { "rail" } else { "classic" },
-        "settings",
-    );
-}
-
 /// The pinned items split into top and bottom sections.
 pub(crate) fn sidebar_rail_layout() -> ghostex_gx_core::sidebar_rail::RailLayout {
     let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
@@ -127,8 +99,8 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
 /// User: "let's please show hotkeys when hovering over the buttons in the rail on the left". A rail
 /// button's tooltip ends with the hotkey of the action its click runs, read from the current
 /// bindings (`titlebar_tooltip_label`), so a rebinding in Settings > Hotkeys shows there and an
-/// unbound one leaves the plain name. Search and Commands use the hotkeys the Classic sidebar's
-/// buttons show (gx_store/sidebar_list.rs); Toggle sidebar already had its own.
+/// unbound one leaves the plain name. Search and Commands use the sidebar's Search and Commands
+/// hotkeys (gx_store/sidebar_list.rs); Toggle sidebar already had its own.
 pub(crate) fn rail_item_hotkey(key: &str) -> Option<&'static str> {
     match key {
         "search" => Some("openSessionSearchPalette"),

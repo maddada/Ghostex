@@ -234,23 +234,6 @@ impl GhostexGpuiApp {
                     }
                 }
             }
-            HeaderSlot::Claude | HeaderSlot::GrokBot => {
-                let place = if slot == HeaderSlot::Claude {
-                    WebPlace::Claude
-                } else {
-                    WebPlace::Grok
-                };
-                // With the rail on, Claude and Grok Bot are the rail's (app/sidebar_rail/).
-                state.available = !self.sidebar_rail_shown()
-                    && shown(HeaderControl::WebBots)
-                    && place.enabled()
-                    && self.titlebar_mode_available(place.mode());
-                if self.web_place_on() == Some(place) {
-                    state.in_use = true;
-                    state.live = true;
-                    state.status = Some("On".into());
-                }
-            }
             HeaderSlot::Voice => {
                 state.available =
                     crate::app::voice_agent::voice_agent_on() && shown(HeaderControl::Voice);
@@ -524,8 +507,6 @@ impl GhostexGpuiApp {
                 cx,
             ),
             HeaderSlot::Commit => self.show_gpui_titlebar_git_menu(anchor, window, cx),
-            HeaderSlot::Claude => self.toggle_web_place(WebPlace::Claude, window, cx),
-            HeaderSlot::GrokBot => self.toggle_web_place(WebPlace::Grok, window, cx),
             HeaderSlot::Voice => {
                 if !self.header_slot_drawn(slot, cx) {
                     self.voice_agent.menu_anchor.set(anchor);
@@ -639,7 +620,6 @@ mod tests {
         let settings = Map::new();
         assert!(header_slot_pinned_in(&settings, HeaderSlot::Start));
         assert!(header_slot_pinned_in(&settings, HeaderSlot::SidePanel));
-        assert!(!header_slot_pinned_in(&settings, HeaderSlot::Claude));
         assert!(!header_slot_pinned_in(&settings, HeaderSlot::Voice));
         assert!(!header_slot_pinned_in(&settings, HeaderSlot::Share));
     }
@@ -652,7 +632,7 @@ mod tests {
         let settings = with_header_slot_pinned(settings, HeaderSlot::Commit, false);
         assert!(header_slot_pinned_in(&settings, HeaderSlot::Voice));
         assert!(!header_slot_pinned_in(&settings, HeaderSlot::Commit));
-        assert!(!header_slot_pinned_in(&settings, HeaderSlot::Claude));
+        assert!(!header_slot_pinned_in(&settings, HeaderSlot::Share));
         assert_eq!(settings["theme"], "dark");
     }
 
@@ -660,9 +640,9 @@ mod tests {
     fn a_broken_pins_value_is_replaced_not_trusted() {
         let mut settings = Map::new();
         settings.insert(WORKAREA_HEADER_PINS_SETTINGS_KEY.into(), Value::Bool(true));
-        assert!(!header_slot_pinned_in(&settings, HeaderSlot::GrokBot));
-        let settings = with_header_slot_pinned(settings, HeaderSlot::GrokBot, true);
-        assert!(header_slot_pinned_in(&settings, HeaderSlot::GrokBot));
+        assert!(!header_slot_pinned_in(&settings, HeaderSlot::Popout));
+        let settings = with_header_slot_pinned(settings, HeaderSlot::Popout, true);
+        assert!(header_slot_pinned_in(&settings, HeaderSlot::Popout));
     }
 
     #[test]

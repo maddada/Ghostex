@@ -844,18 +844,18 @@ the rail's foot is the account usage switch (once
 an account is starred): one click pins or unpins the usage tiles at the bottom
 of the sidebar, and pointing at it shows them there while they are not pinned
 (they stay while you move onto them, and hide again when the pointer leaves).
-With the rail on, the pinned tiles have no hide chevron above them; use the
+The pinned tiles have no hide chevron above them; use the
 rail's switch or right-click them for Hide account usage. The very last button
 on the rail, under the usage switch, is the Settings gear, which opens Settings
 like the ☰ menu's Settings row. It is on by default and always stays at the
 bottom; right-click it for Unpin from rail, and pin it again from Settings in
-⋯, where it shows only while unpinned. With the rail on,
+⋯, where it shows only while unpinned.
 Toggle sidebar is the rail's top button, above Search, whether the sidebar is
 shown, hidden or sliding out (on macOS, Windows and Linux), and the sidebar's
 top bar and the work area header have none. On macOS the window buttons sit at
 the top left of the sidebar itself, not above the rail. The bell sits on the
-right of the sidebar's top bar, as in Classic, and in the work area header while
-the sidebar is hidden. The Spaces row sits a little lower than in Classic. A
+right of the sidebar's top bar, and in the work area header while
+the sidebar is hidden. A
 thin line parts the rail from the docked sidebar, from under the top row down;
 with the sidebar hidden the work area starts right at the rail's edge. While the sidebar is hidden, resting
 the pointer on the rail for a moment slides out what hovering the window's left
@@ -863,13 +863,11 @@ edge does: the sidebar from the rail's top half, and the Agents Panel (your
 chats) from its bottom half while an expanded view has folded it away; with the
 Agents Panel on screen the whole rail slides out the sidebar. Move onto it to
 use it, and it slides away when the pointer leaves both. A quick click on an icon opens only
-that icon. Search leaves the sidebar's top row, Hermes leaves the Spaces
-row and
-Claude and Grok Bot leave the work area header (the workspace tile stays at the
-start of the Spaces row). Pick Rail or Classic (the
-sidebar without the rail) in Settings > Sidebar > Sidebar layout
-(`sidebarLayout`: `rail` or `classic`). New installs start on Rail. If you had
-Ghostex before the rail, the first start of 11.12.0 switched you to it. The pinned icons are saved per computer
+that icon. Search, Hermes, Claude and Grok Bot are on the rail, not in the
+sidebar's top row, the Spaces row or the work area header (the workspace tile
+stays at the start of the Spaces row). The rail is the only sidebar layout:
+the Classic layout without it is gone, and a Sidebar layout saved by an older
+version is ignored. The pinned icons are saved per computer
 (`sidebarRailPins`). The web app shows the rail with the items a browser can
 open (no Settings gear and no Theme row, since a browser page has neither
 window); pinning, dragging and moving icons are on the computer only.
@@ -961,7 +959,7 @@ made-up sidebar (projects, a group and sessions) shows every setting on the page
 turn one on and its part grows in with a short highlight, turn one off and it is
 outlined before it folds away, and the line under the preview names what just
 changed. Point at a setting to outline the part it changes. The page holds the
-Preset, Sidebar layout (Rail or Classic), Card details, Session links, bold
+Preset, Card details, Session links, bold
 coordinator titles and, under Power User Flags, the unanswered question highlight
 and the computer icon rows. **New session button** (on by default) shows the wide
 New session button; turn it off to start sessions from each project's header
@@ -969,7 +967,7 @@ instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
 new session on headers** (off by default) keeps the new-session button on every
 project and group header instead of only while you point at it. Settings:
 `sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
-`sidebarSettingsPreset`, `sidebarLayout`, `sidebarSessionLinks`,
+`sidebarSettingsPreset`, `sidebarSessionLinks`,
 `sessionsBoldCoordinatorTitle`.
 
 The Unified sidebar has its own hover strip (`unifiedSessionCardHoverButtons`):
@@ -1240,13 +1238,11 @@ switched on); then, between lines, Join Discord and Send Bug / Feedback; then tw
 submenus: Tools (Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
 for Updates, Restart Ghostex and the Quit rows); and Settings as the last row
 (there is no Settings gear at the bottom of the sidebar). Add Project is
-the folder button right of Search; it is the menu's first row only while the
+the folder button in the sidebar's top row; it is the menu's first row only while the
 sidebar is too narrow for that button. On another computer's tab the menu also
-has Edit Machine. With the rail on, the menu leaves out what the rail already
+has Edit Machine. The menu leaves out what the rail already
 opens, pinned or under its ⋯: Commands, Agents Hub, All Automations and Ask Ghostex
-AI (use their rail icons, or the rail's ⋯). With the Classic
-sidebar there is no rail, so the menu lists them too: Commands, Agents Hub and
-All Automations above Connect a Phone, and Ask Ghostex AI above Join Discord.
+AI (use their rail icons, or the rail's ⋯).
 **Links in the rail menu** (desktop app). Add link… under the Links heading in
 the rail's ⋯ menu (not in the sidebar's ☰ menu) saves any web page there, such
 as a local dashboard. The address can be a full address or just a host and port:
@@ -1618,7 +1614,7 @@ where they are while you open, change and close views.
   Your home folder always shows a house and a drive (C:\, /, a mounted disk)
   always shows a drive, never an icon from an app inside it; an icon you set
   yourself still wins. Toggle them in Settings > Sidebar (`showProjectIcons`).
-- Session cards: agent icon, favicon, last-active time, git stats, colored
+- Session cards: agent icon, last-active time, git stats, colored
   icons, and rename-on-double-click are all toggles.
 - Session hover buttons (click to toggle, drag to reorder), under Sidebar & Sessions >
   Power User Flags (at the bottom of the page), is a strip
@@ -2066,10 +2062,10 @@ first, and repeats send only turns added since the last Bring back:
   everything else the row can do (star, tag, copy, edit, delete, remove, New
   Prompt) with each action's hotkey. Cmd+Shift+P opens Commands directly to
   search app commands, pane actions, and project actions. Commands on the
-  rail (its ⋯ menu, or the sidebar's menu with the Classic sidebar) opens the
+  rail (its ⋯ menu) opens the
   same thing, and Settings is the sidebar menu's last row
   (Cmd+, opens it too).
-  The Search button at the top of the sidebar opens Quick Access > Sessions,
+  The Search button on the rail opens Quick Access > Sessions,
   which lists past conversations from every agent CLI with resume and fork,
   with the ones from outside Ghostex on its External tab. History in a project's menu (its ⋯ button or a
   right-click on the project) opens Quick Access > Sessions with that project
@@ -10076,9 +10072,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   them again in Executor; their data is deleted after 30 days or with Remove.
   Rules set for the old built-in Executor's tools were dropped when Ghostex
   moved to the CLI, so they don't carry over to an app of the same name.
-- Extensions, Dev servers and Resources are under Tools in the sidebar's menu,
-  and with the Classic sidebar Ask Ghostex AI is a row of it too (below Keep
-  Awake; with the rail on, use the rail's Ask Ghostex AI). Each opens a panel under the menu
+- Extensions, Dev servers and Resources are under Tools in the sidebar's menu
+  (Ask Ghostex AI is the rail's). Each opens a panel under the menu
   button that closes when you click away. Ask Ghostex AI and Resources are
   available in every project. Resources lists what Ghostex is running with
   per-session CPU and RAM, and can put a session or the editor to sleep; Ask
@@ -10911,8 +10906,6 @@ for the full table):
   on or off, and Lean Codex workers. Numbers such as tints, zoom, and sidebar
   width are sent as ranges, and a background picture or video only as "set or
   not".
-- The sidebar layout: Rail or Classic (also in the daily snapshot), when you
-  switch it; never your pinned icons or their order.
 - Accounts: bucketed counts of Claude, Codex, Cursor, and Copilot
   accounts, and the plan tier Claude and Codex report for them (such as Pro,
   Max, Team, or Plus); never emails, account names, org names, or account ids.

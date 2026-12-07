@@ -285,7 +285,7 @@ pub use crate::sidebar_view::{
     machine_tabs_out_of_view, plan_space_sleep, plan_space_switch_restore, project_machine_key,
     project_slot_plan, rename_shake_key, rendered_session_ids, reveal_plan, session_is_snoozed,
     session_slot_plan, space_for_focused_row, space_landing_project_ids, ArmedAction,
-    BrowserTabInput, CleanupKept, CloseAfterDoneInput, Collection, CollectionView,
+    CleanupKept, CloseAfterDoneInput, Collection, CollectionView,
     CollectionsState, CoordinatorBadge, CoordinatorBadgeTone, CoordinatorMergedWorktree,
     CoordinatorMergedWorktrees, DelayedSendInput, DelayedSendView, DropLanding, DropWrites,
     EmptyState, FocusedRowSpace, FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore,

@@ -140,23 +140,6 @@ fn rows(
             ),
         ));
     }
-    // Rail or Classic (CDXC:Sidebar 2026-11-20 on SIDEBAR_LAYOUT_OPTIONS).
-    if g.visible(s, "sidebarLayout") {
-        let spec = RowSpec::new("Sidebar layout")
-            .description("Rail adds a narrow column of icons at the window's left edge for Search, Ghostex AI, Agents Hub and more, with everything else under its ⋯ menu. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.")
-            .modified(g.values.is_modified("sidebarLayout"));
-        if let Some(row) = page.segmented(
-            g,
-            s,
-            "sidebarLayout",
-            spec,
-            Some(reset_key::<GeneralTab>("sidebarLayout")),
-            g.options("SIDEBAR_LAYOUT_OPTIONS"),
-            cx,
-        ) {
-            rows.push(("sidebarLayout", row));
-        }
-    }
     // CDXC:Sidebar 2026-12-07 DECISION in native_sidebar/new_session_row.rs (#1353).
     if let Some(row) = page.toggle(
         g,
@@ -185,10 +168,9 @@ fn rows(
     // details row of chips; each chip still writes its own key, so presets keep working. Wording
     // Q28: Untracked lines moved here from Files & Links > Editor. CDXC:Settings 2026-11-27: it is a
     // Power User Flag, so its chip shows in the page's Power User Flags (`GeneralCx::chip_visible`).
-    const CARD_DETAILS: [(&str, &str, bool); 7] = [
+    const CARD_DETAILS: [(&str, &str, bool); 6] = [
         ("showProjectIcons", "Project icons", false),
         ("hideSessionAgentIconUntilHover", "Agent icon", true),
-        ("hideBrowserFaviconUntilHover", "Browser favicon", true),
         ("hideLastActiveTimeOnSessionCards", "Last active time", true),
         ("hideProjectHeaderDiffStats", "Project git stats", true),
         (
@@ -216,7 +198,7 @@ fn rows(
             .spec(
                 "showProjectIcons",
                 "Card details",
-                "What session and project cards show: project icons, the agent icon and the browser favicon (shown on hover when off), the last active time, the project's git stats, its changed-file count, and untracked lines in the git stats when the tracked diff is +0 -0.",
+                "What session and project cards show: project icons, the agent icon (shown on hover when off), the last active time, the project's git stats, its changed-file count, and untracked lines in the git stats when the tracked diff is +0 -0.",
             )
             .modified(CARD_DETAILS.iter().any(|(key, _, _)| g.values.is_modified(key)));
         let reset: PageAction<GeneralTab> = Rc::new(|page: &mut GeneralTab, _window, cx| {

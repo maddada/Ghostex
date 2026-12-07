@@ -209,9 +209,7 @@ impl HeaderMoreDemo {
                 row(HeaderSlot::Popout, None, false),
             ],
             vec![
-                row(HeaderSlot::Claude, Some("On"), true),
-                row(HeaderSlot::GrokBot, None, false),
-                row(HeaderSlot::Voice, None, false),
+                row(HeaderSlot::Voice, Some("In a call"), true),
             ],
         ];
         let menu = build_menu(sections.clone(), window, cx);
@@ -269,13 +267,6 @@ impl Render for HeaderMoreDemo {
                     .child("Ghostex  \u{203a}  Calmer chat header"),
             )
             .children(pinned)
-            // Claude's page is on, so its button shows though it is not pinned (after Grok Bot,
-            // as the app orders them).
-            .child(
-                header_icon_button("demo-claude", true)
-                    .mr(px(6.0))
-                    .child(header_icon(HEADER_CLAUDE_ICON, text)),
-            )
             // Start and Commit in one outline.
             .child(
                 h_flex()

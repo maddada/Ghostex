@@ -766,18 +766,6 @@ impl SidebarSettings {
     }
 }
 
-/// One browser tab the host shows as a sidebar row.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BrowserTabInput {
-    pub project_id: String,
-    pub tab_id: String,
-    pub title: String,
-    pub favicon_url: Option<String>,
-    pub is_active: bool,
-    pub is_sleeping: bool,
-    pub is_visible: bool,
-}
-
 /// The git numbers a project header draws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProjectDiffStats {
@@ -820,10 +808,6 @@ pub struct UnavailableState {
 /// Facts the host owns and the store does not hold.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SidebarHostInputs {
-    /// The app tabs this list DRAWS as rows, in the order the host publishes them. Nothing acts on
-    /// this list: since app tabs moved to the view panel's tab strip the desktop host supplies none
-    /// at all, and the project actions are sessions only (`sidebar_actions/bulk.rs`).
-    pub browser_tabs: Vec<BrowserTabInput>,
     /// The sidebar's own copy of the project collections, as client storage holds it. Read only
     /// while the daemon has published none: the sidebar shows this copy until its first adoption.
     pub stored_project_collections: Option<Value>,

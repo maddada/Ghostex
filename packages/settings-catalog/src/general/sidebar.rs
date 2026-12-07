@@ -48,7 +48,6 @@ pub(crate) fn sidebar_look() -> Section {
         "Sidebar look",
         vec![
             row("sidebarSettingsPreset", "Preset", "Apply a sidebar UI preset or show Custom when controlled settings diverge.").options_of(SIDEBAR_SETTINGS_PRESETS, "label", "id").options(&[opt("Custom", "custom")]),
-            row("sidebarLayout", "Sidebar layout", "Rail adds a narrow column of icons at the window's left edge for Search, Ghostex AI, Agents Hub, All Automations, Hermes, Claude and Grok Bot, with everything else under its ⋯ menu, where you pin, unpin and drag icons into your own order, Toggle sidebar at its top and the account usage switch at its foot. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.").options(SIDEBAR_LAYOUT_OPTIONS),
             // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/new_session_row.rs (#1353): on by default.
             row("sidebarShowNewSessionButton", "New session button", "Show the wide New session button at the top of the sidebar. It starts a chat in the project you have open. Turn off to start sessions from each project's header instead; Cmd+N (Ctrl+N on Windows and Linux) still starts one."),
             // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/project_header.rs (#1353): off by default.
@@ -63,7 +62,6 @@ pub(crate) fn sidebar_look() -> Section {
             // sit immediately after Preset, before independent sidebar sizing and
             // placement controls.
             row("hideSessionAgentIconUntilHover", "Card details: agent icon", "Hide session agent icons until a session row is hovered."),
-            row("hideBrowserFaviconUntilHover", "Card details: browser favicon", "Hide browser page favicons until a session row is hovered."),
             row("hideLastActiveTimeOnSessionCards", "Card details: last active time", "Hide Last Active timestamps from session-card title rows."),
             row("hideProjectHeaderDiffStats", "Card details: project git stats", "Hide +added/-removed line counts in sidebar project rows."),
             row("showProjectEditorDiffFileCount", "Card details: changed-file count", "Show changed-file counts in sidebar project row git stats."),

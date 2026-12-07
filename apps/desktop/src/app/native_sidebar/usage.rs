@@ -161,19 +161,8 @@ impl GhostexGpuiApp {
             return None;
         }
         let scale = appearance.scale;
-        // The painted box sits on top of the handle's line, so the handle stays under the pointer
-        // for the click that pins the strip. Its hover box alone reaches down through the line's
-        // top padding to the handle's own hitbox, so a pointer sliding from the handle up into a
-        // card never crosses a strip of nothing that would have closed the peek halfway.
-        // With the rail on there is no handle line (the rail's chart button is the switch), so the
-        // peek sits on the sidebar's bottom edge, exactly where the pinned strip sits.
-        let (line_height, bridge) = if self.sidebar_rail_shown() {
-            (0.0, 0.0)
-        } else {
-            self.native_sidebar_usage_handle_line()
-        };
-        let bridge = bridge * scale;
-        let bottom = line_height * scale - bridge;
+        // The rail's chart button is the switch, so the peek sits on the sidebar's bottom edge,
+        // exactly where the pinned strip sits.
         let body = if frosted {
             self.render_native_sidebar_usage_frosted_placeholder(appearance, meters.len(), cx)?
         } else {
@@ -211,8 +200,7 @@ impl GhostexGpuiApp {
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom(px(bottom))
-                    .pb(px(bridge))
+                    .bottom_0()
                     .on_hover(cx.listener(|app, hovered: &bool, _, cx| {
                         if app.native_sidebar.usage_peek_hovered != *hovered {
                             app.native_sidebar.usage_peek_hovered = *hovered;
@@ -448,13 +436,8 @@ impl GhostexGpuiApp {
         // The pinned strip's right-click menu, hung from the strip (above it: it is the sidebar's
         // last thing). The peek has none: it is not pinned, and leaves with the pointer.
         let owner = super::menus::MenuOwner::default();
-        // The pinned strip, in the sidebar's own window, shows its Hide button while the pointer is
-        // on it (`render_native_sidebar_usage_hide_button`).
-        let pinned = route.is_none() && self.sidebar_usage_visible;
         // CDXC:Sidebar 2026-11-20 DECISION:
         // User (rail): "Remove the collapse chevron above the account cards when Rail is on". The rail's chart button pins and unpins the strip, and the right-click row "Hide account usage" stays.
-        let hide_button = (pinned && !self.sidebar_rail_shown())
-            .then(|| self.render_native_sidebar_usage_hide_button(appearance, window, cx));
         Some(
             div()
                 .id("native-sidebar-usage-strip")
@@ -508,7 +491,6 @@ impl GhostexGpuiApp {
                         .cursor_default()
                         .children(rows),
                 )
-                .children(hide_button)
                 .into_any_element(),
         )
     }
@@ -534,15 +516,8 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// The height of the line the handle sits in, and how far down from the line's top the
-    /// handle's hitbox starts (both before the zoom). The workspace button left this bottom for the
-    /// Spaces row (CDXC:Workspaces 2026-11-20 in workspace_tile.rs), so it is the handle's own line.
-    fn native_sidebar_usage_handle_line(&self) -> (f32, f32) {
-        (SIDEBAR_USAGE_HANDLE_LINE_HEIGHT, 0.0)
-    }
-
-    /// The bottom of the sidebar: the usage strip, which is the last thing in the sidebar; or, while
-    /// the strip is hidden, the handle that brings it back, at the right end of a short line.
+    /// The bottom of the sidebar: the usage strip, which is the last thing in the sidebar. While it
+    /// is hidden, the rail's chart button brings it back (app/sidebar_rail/).
     ///
     /// CDXC:Sidebar 2026-11-11 DECISION:
     /// User (sidebar bottom page, Q2530 A): "want usage to be bottom fully, not have buttons there below them when they are shown". The row of three buttons under the usage meters is gone, on every sidebar (docked and floating). Commands is a row of the sidebar's menu (Q2531) and keeps its hotkey; Settings is that menu's last row and keeps its hotkey, so there is no gear at the bottom; the chart button is a small handle at the bottom right that shows only while the meters are hidden and works as the button did (point at it to peek at the meters, click it to pin them), and a right-click on the pinned meters offers Hide account usage. The workspace button that sat on a line of its own above the meters moved to the Spaces row on 2026-11-20 (workspace_tile.rs). This supersedes the 2026-09-21 rules that put Commands and the Settings gear in a bottom bar, the 2026-09-22 rule that the peek sits exactly where the pinned strip does (it sits on the handle's line, so the handle stays clickable under it), and the place of the 2026-10-11 workspace button (bottom left still, on its own line now).
@@ -550,48 +525,9 @@ impl GhostexGpuiApp {
         &self,
         appearance: &SidebarAppearance,
         pinned_meters: Vec<GpuiAccountUsageMeter>,
-        meter_count: usize,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let scale = appearance.scale;
-        // The handle exists only once an account is starred, and only while its meters are hidden.
-        // With the rail on, the rail's chart button is the switch instead (app/sidebar_rail/).
-        let hidden = meter_count > 0 && !self.sidebar_usage_visible && !self.sidebar_rail_shown();
-        let handle =
-            hidden.then(|| self.render_native_sidebar_usage_handle(appearance, window, cx));
-        // While the meters are hidden, the bottom of the sidebar as tall as the meters were is
-        // where the pointer brings the handle out. It draws nothing and takes no press, so the
-        // sessions under it work as ever; the handle's own line is under it, so the handle never
-        // sits on a session.
-        let zone = hidden.then(|| {
-            div()
-                .id("native-sidebar-usage-zone")
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(
-                    self.native_sidebar_usage_strip_height(meter_count, scale)
-                ))
-                .on_hover(cx.listener(|app, hovered: &bool, _, cx| {
-                    if app.native_sidebar.usage_zone_hovered != *hovered {
-                        app.native_sidebar.usage_zone_hovered = *hovered;
-                        cx.notify();
-                    }
-                }))
-        });
-        let line = handle.map(|handle| {
-            h_flex()
-                .w_full()
-                .flex_shrink_0()
-                .h(px(SIDEBAR_USAGE_HANDLE_LINE_HEIGHT * scale))
-                .pl(px(SIDEBAR_USAGE_INSET * scale))
-                .pr(px(self.native_sidebar_usage_inset_right(scale) * scale))
-                .justify_end()
-                .child(handle)
-                .into_any_element()
-        });
         v_flex()
             .relative()
             .w_full()
@@ -603,110 +539,9 @@ impl GhostexGpuiApp {
                     .or_else(|| self.render_native_sidebar_star_request(appearance, cx))
                     .or_else(|| self.render_native_sidebar_connect_phone_entry(appearance, cx)),
             )
-            // Under the line, so the handle in it is above the zone and takes its own hover.
-            .children(zone)
-            .children(line)
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))
             // Where the account tiles were, while screenshot mode hides them.
             .children(self.render_native_sidebar_screenshot_chip(appearance, cx))
-            .into_any_element()
-    }
-
-    /// The handle that brings hidden meters back: a small chip with the bar chart, and a pin while
-    /// the pointer is on it. Pointing at it peeks the strip, clicking it pins the strip. Its hover
-    /// box is as tall as the line it sits in, so the peek above it starts where it ends.
-    ///
-    /// CDXC:Sidebar 2026-11-11 DECISION:
-    /// User, using the new bottom: "when minimized if i hover there bottom of sidebar show the usage icon bottom right of the sidebar so i can click it to pin them (hover on it just to see them)". The handle is not drawn at rest: it shows while the pointer is in the bottom of the sidebar (as tall as the meters were, `usage_zone_hovered`), on the handle or on the peek it opens, and while it has the keyboard (it stays a Tab stop). Its line stays reserved, so it never covers a session. This supersedes the always-visible handle of the same day.
-    fn render_native_sidebar_usage_handle(
-        &self,
-        appearance: &SidebarAppearance,
-        window: &Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let scale = appearance.scale;
-        let hovered = self.native_sidebar.usage_pin_hovered;
-        let shown = hovered
-            || self.native_sidebar.usage_zone_hovered
-            || self.native_sidebar.usage_peek_hovered
-            || self.native_sidebar.usage_frosted_hovered
-            || self.native_sidebar_usage_stop_focused(USAGE_HANDLE_STOP, window, cx);
-        let tooltip_delay = appearance.tooltip_delay;
-        let (height, _) = self.native_sidebar_usage_handle_line();
-        // CDXC:Sidebar 2026-09-22 WHY:
-        // A GPUI element holds one hover listener, and the managed tooltip installs its own, so an
-        // `on_hover` on the chip itself is silently replaced in release builds (debug asserts).
-        // The peek's hover therefore lives on this wrapper, the tooltip on the chip inside it.
-        div()
-            .id("native-sidebar-usage-handle-hover")
-            .flex()
-            .flex_shrink_0()
-            .h(px(height * scale))
-            .items_end()
-            .pb(px(SIDEBAR_USAGE_HANDLE_BOTTOM_PADDING * scale))
-            .on_hover(cx.listener(|app, hovered: &bool, _, cx| {
-                if app.native_sidebar.usage_pin_hovered != *hovered {
-                    app.native_sidebar.usage_pin_hovered = *hovered;
-                    cx.notify();
-                }
-            }))
-            .child(
-                div()
-                    .id("native-sidebar-usage-handle")
-                    .role(gpui::Role::Button)
-                    .aria_label("Pin account usage")
-                    .h(px(SIDEBAR_USAGE_HANDLE_HEIGHT * scale))
-                    .w(px(SIDEBAR_USAGE_HANDLE_WIDTH * scale))
-                    .rounded(px(5.0 * scale))
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .cursor_default()
-                    .bg(appearance.hover)
-                    .when(!shown, |chip| chip.opacity(0.0))
-                    .child(titlebar_svg_icon(
-                        if hovered {
-                            "titlebar/pin-outline.svg"
-                        } else {
-                            "titlebar/chart-bar.svg"
-                        },
-                        11.0 * scale,
-                        if hovered {
-                            titlebar_active_text_color()
-                        } else {
-                            appearance.chrome_icon
-                        },
-                    ))
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        cx.stop_propagation();
-                        app.toggle_native_sidebar_usage_visible(cx);
-                    }))
-                    // CDXC:FocusRouting 2026-11-11 WHY: the handle is the chart button PR #564 gave a
-                    // Tab stop at the bottom of the sidebar; it keeps that stop now that it shows
-                    // only while the meters are hidden.
-                    .map(|button| {
-                        self.sidebar_focus_stop(
-                            button,
-                            USAGE_HANDLE_STOP,
-                            super::focus_order::SidebarStopPlace::Fixed,
-                            appearance,
-                            cx,
-                        )
-                    })
-                    .managed_discrete_tooltip_with_placement(
-                        // Left of the handle, so it does not cover the meters peeking above it.
-                        ManagedTooltipPlacement::Left,
-                        tooltip_delay,
-                        |window, cx| {
-                            super::tooltips::sidebar_style_tooltip(
-                                "Pin account usage".to_string(),
-                                window,
-                                cx,
-                            )
-                        },
-                    ),
-            )
             .into_any_element()
     }
 
@@ -720,92 +555,6 @@ impl GhostexGpuiApp {
     ) -> bool {
         let stops = &self.native_sidebar.focus_stops;
         stops.recording() && stops.handle(&key.into(), cx).is_focused(window)
-    }
-
-    /// The pinned strip's Hide button: a small chip just above the cards, at their right end,
-    /// drawn only while the pointer is on the strip or on it, or while it has the keyboard.
-    ///
-    /// CDXC:Sidebar 2026-11-11 DECISION:
-    /// User, using the new bottom: "i can t minimize the accounts at the bottom of the sidebar anymore please make it possible to minimize them with a new button that appears above them when i hover over them". The button takes no room and moves nothing: it is placed over the strip's own top edge, half on the strip (so the pointer reaches it without leaving the strip) and half above it. A click hides the meters; the right-click row "Hide account usage" stays. It is a Tab stop, and shows while it has the keyboard.
-    fn render_native_sidebar_usage_hide_button(
-        &self,
-        appearance: &SidebarAppearance,
-        window: &Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let scale = appearance.scale;
-        let tooltip_delay = appearance.tooltip_delay;
-        let shown = self.native_sidebar.usage_strip_hovered
-            || self.native_sidebar.usage_hide_hovered
-            || self.native_sidebar_usage_stop_focused(USAGE_HIDE_STOP, window, cx);
-        // The hover lives on this wrapper and the tooltip on the chip inside it, as for the handle
-        // (one hover listener per element).
-        div()
-            .id("native-sidebar-usage-hide-hover")
-            .absolute()
-            .right(px(self.native_sidebar_usage_inset_right(scale) * scale))
-            // Its bottom edge sits 2px above the cards.
-            .top(px((SIDEBAR_USAGE_TOP_PADDING
-                - 2.0
-                - SIDEBAR_USAGE_HANDLE_HEIGHT)
-                * scale))
-            .on_hover(cx.listener(|app, hovered: &bool, _, cx| {
-                if app.native_sidebar.usage_hide_hovered != *hovered {
-                    app.native_sidebar.usage_hide_hovered = *hovered;
-                    cx.notify();
-                }
-            }))
-            .child(
-                div()
-                    .id("native-sidebar-usage-hide")
-                    .role(gpui::Role::Button)
-                    .aria_label("Hide account usage")
-                    .h(px(SIDEBAR_USAGE_HANDLE_HEIGHT * scale))
-                    .w(px(SIDEBAR_USAGE_HANDLE_WIDTH * scale))
-                    .rounded(px(5.0 * scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_default()
-                    .bg(appearance.hover)
-                    .when(!shown, |chip| chip.opacity(0.0))
-                    .child(titlebar_svg_icon(
-                        "titlebar/chevron-down.svg",
-                        11.0 * scale,
-                        if self.native_sidebar.usage_hide_hovered {
-                            titlebar_active_text_color()
-                        } else {
-                            appearance.chrome_icon
-                        },
-                    ))
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        cx.stop_propagation();
-                        if app.sidebar_usage_visible {
-                            app.toggle_native_sidebar_usage_visible(cx);
-                        }
-                    }))
-                    .map(|button| {
-                        self.sidebar_focus_stop(
-                            button,
-                            USAGE_HIDE_STOP,
-                            super::focus_order::SidebarStopPlace::Fixed,
-                            appearance,
-                            cx,
-                        )
-                    })
-                    .managed_discrete_tooltip_with_placement(
-                        ManagedTooltipPlacement::Left,
-                        tooltip_delay,
-                        |window, cx| {
-                            super::tooltips::sidebar_style_tooltip(
-                                "Hide account usage".to_string(),
-                                window,
-                                cx,
-                            )
-                        },
-                    ),
-            )
-            .into_any_element()
     }
 
     pub(crate) fn toggle_native_sidebar_usage_visible(&mut self, cx: &mut gpui::Context<Self>) {

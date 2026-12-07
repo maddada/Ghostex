@@ -49,17 +49,13 @@ pub(crate) const SHARED_ROW_TILE_MIN: f32 = 24.0;
 /// How much lower the Spaces row sits with the rail on, before the zoom.
 ///
 /// CDXC:Sidebar 2026-11-21 DECISION:
-/// User (rail): "pls shift the spaces by 4px down". With the rail on, the room above the Spaces row (the computers and the Spaces) is `SIDEBAR_TOP_ROW_GAP` and 4 more, in the Project sidebar and the Unified header alike, and what is under the row moves down with it, so its room to the list stays even. Classic keeps the even 8.
+/// User (rail): "pls shift the spaces by 4px down". With the rail on, the room above the Spaces row (the computers and the Spaces) is `SIDEBAR_TOP_ROW_GAP` and 4 more, in the Project sidebar and the Unified header alike, and what is under the row moves down with it, so its room to the list stays even.
 const RAIL_SPACE_ROW_DROP: f32 = 4.0;
 
 impl GhostexGpuiApp {
     /// The room above the Spaces row, before the zoom (`RAIL_SPACE_ROW_DROP`).
     pub(crate) fn native_sidebar_space_row_gap(&self) -> f32 {
-        if self.sidebar_rail_shown() {
-            SIDEBAR_TOP_ROW_GAP + RAIL_SPACE_ROW_DROP
-        } else {
-            SIDEBAR_TOP_ROW_GAP
-        }
+        SIDEBAR_TOP_ROW_GAP + RAIL_SPACE_ROW_DROP
     }
 
     pub(crate) fn render_native_sidebar_selectors(
@@ -73,7 +69,7 @@ impl GhostexGpuiApp {
         // The New session row sits right under the top row (new_session_row.rs); the computers and
         // the Spaces share the row that follows, `SIDEBAR_TOP_ROW_GAP` below it, and the list
         // starts `SIDEBAR_TOP_LIST_GAP` below the last.
-        let switch_row = self.render_native_sidebar_space_row(snapshot, appearance, true, true, cx);
+        let switch_row = self.render_native_sidebar_space_row(snapshot, appearance, true, cx);
         let gap = |height: f32| div().h(px(height * scale)).flex_shrink_0();
         let row_gap = self.native_sidebar_space_row_gap();
         v_flex()
@@ -97,18 +93,14 @@ impl GhostexGpuiApp {
 
     /// The row of the computers (with more than this one, `with_machines`) and the selected
     /// machine's Spaces, or `None` when it has neither. The Unified header draws it too, without the
-    /// Bots slot (`with_bots`), since that list has no Bots mode, and without the computers, which
-    /// its filter lists (machines.rs).
+    /// computers, which its filter lists (machines.rs).
     pub(crate) fn render_native_sidebar_space_row(
         &self,
         snapshot: &NativeSidebarSnapshot,
         appearance: &SidebarAppearance,
-        with_bots: bool,
         with_machines: bool,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        // With the rail on, Hermes is the rail's (app/sidebar_rail/).
-        let with_bots = with_bots && !self.sidebar_rail_shown();
         let scale = appearance.scale;
         let insets = self.native_sidebar_side_insets(scale);
         let row_room = (self.sidebar_width - insets.left - insets.right) / scale;
@@ -160,12 +152,6 @@ impl GhostexGpuiApp {
             );
         }
         // A Space tile is at least 28 wide with a 4 gap; the tiles then share the row's whole width.
-        // The Hermes slot and its hairline take one Space's room plus the hairline's at the end.
-        let bots_room = if with_bots && snapshot.bots_enabled {
-            32.0 + super::bots::BOTS_SPACE_SLOT_DIVIDER_WIDTH
-        } else {
-            0.0
-        };
         let user_spaces: Vec<_> = snapshot
             .spaces
             .iter()
@@ -212,10 +198,9 @@ impl GhostexGpuiApp {
             (user_spaces.len() + 1) as f32 * pitch_min - 4.0 + plus_room
         } + if star.is_some() { pitch_min } else { 0.0 };
         let folded = machines > 0
-            && row_room - bots_room - computers_room(machines) - workspace_room < spaces_need;
+            && row_room - computers_room(machines) - workspace_room < spaces_need;
         let leading = computers_room(if folded { 1 } else { machines }) + workspace_room;
         let capacity = ((row_room + 4.0
-            - bots_room
             - leading
             - plus_room
             - if star.is_some() { pitch_min } else { 0.0 })
@@ -253,7 +238,7 @@ impl GhostexGpuiApp {
         // tiles that stretch (the shown Spaces, Other and the More tile) share what the Create
         // button and the Bots slot leave of the row.
         let stretched = visible.len() + 1 + usize::from(overflow) + usize::from(star.is_some());
-        let shared = row_room - bots_room - leading - plus_room + 4.0;
+        let shared = row_room - leading - plus_room + 4.0;
         let pitch = (shared / stretched as f32).max(pitch_min);
         let spaces_leading = leading + if star.is_some() { pitch } else { 0.0 } + plus_room;
         let computers = if machines > 0 {
@@ -293,7 +278,6 @@ impl GhostexGpuiApp {
                         Self::show_native_sidebar_menu_hung(&json!(items), more_owner.get(), None, Some(("more-spaces".to_owned(), super::menus::press_position(event))), event.position(), scale, window, cx);
                     }))
                     .map(|button| self.sidebar_focus_stop(button, "space:more", super::focus_order::SidebarStopPlace::Fixed, appearance, cx))))
-                .when(with_bots && snapshot.bots_enabled, |row| row.child(self.render_native_sidebar_bots_space_slot(snapshot.bots_mode, appearance, cx)))
             .into_any_element(),
         )
     }

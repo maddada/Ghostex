@@ -363,24 +363,6 @@ pub fn keep_old_heavy_views_for_existing_settings(
     changed
 }
 
-/// Switches someone who already had a settings file to the rail when it became the default.
-/// Returns whether it changed anything; a layout they chose themselves is left alone.
-///
-/// CDXC:Sidebar 2026-11-20 DECISION: User, for 11.12.0: "On first start of this version, existing users are switched to the Rail automatically (not left on Classic)". The desktop runs this once, behind a marker file, at start-up when the settings file already exists (`migrate_sidebar_rail_default_once`); a new install has no file then, so it starts on Rail.
-/// CDXC:Sidebar 2026-11-28 DECISION: User: "pls dont show this to new usesr ... actually take it out no need anymore". The one-time "Meet the rail" pop-up that explained the switch is gone, and with it the `sidebarRailIntro` setting this used to set to "pending"; a value an older build saved is left in the file and read by nothing.
-pub fn switch_existing_settings_to_rail(
-    settings: &mut serde_json::Map<String, serde_json::Value>,
-) -> bool {
-    if settings.contains_key("sidebarLayout") {
-        return false;
-    }
-    settings.insert(
-        "sidebarLayout".to_string(),
-        serde_json::Value::String("rail".to_string()),
-    );
-    true
-}
-
 /// Agent families that currently support Native mode (`agentSessionMode = "non-cli"`).
 pub const NATIVE_MODE_FAMILIES: [&str; 11] = [
     "antigravity",
@@ -1218,34 +1200,5 @@ mod dark_look_tests {
             super::DARK_LOOK_2026_11_21_OLD_DEFAULTS,
         );
         assert_eq!(untouched.get("darkThemePreset"), Some(&json!("black")));
-    }
-}
-
-#[cfg(test)]
-mod sidebar_layout_tests {
-    use super::switch_existing_settings_to_rail;
-    use serde_json::{json, Map, Value};
-
-    fn settings(value: Value) -> Map<String, Value> {
-        serde_json::from_value(value).unwrap()
-    }
-
-    /// A file that never chose a layout goes to Rail, once.
-    #[test]
-    fn a_file_without_a_layout_goes_to_the_rail() {
-        let mut object = settings(json!({"sidebarWidth": 320}));
-        assert!(switch_existing_settings_to_rail(&mut object));
-        assert_eq!(object.get("sidebarLayout"), Some(&json!("rail")));
-        assert!(!switch_existing_settings_to_rail(&mut object));
-    }
-
-    /// A layout chosen in Settings is kept.
-    #[test]
-    fn a_chosen_layout_is_kept() {
-        for layout in ["rail", "classic"] {
-            let mut object = settings(json!({"sidebarLayout": layout}));
-            assert!(!switch_existing_settings_to_rail(&mut object));
-            assert_eq!(object.get("sidebarLayout"), Some(&json!(layout)));
-        }
     }
 }

@@ -297,10 +297,7 @@ fn preview_card(
             .find(|control| control.key == *key)?;
         let shown = control.shown(value);
         let on_hover = !shown
-            && matches!(
-                control.key,
-                "hideSessionAgentIconUntilHover" | "hideBrowserFaviconUntilHover"
-            );
+            && control.key == "hideSessionAgentIconUntilHover";
         let text = format!(
             "{} {}{}",
             if shown { "+" } else { "−" },

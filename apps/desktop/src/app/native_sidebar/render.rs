@@ -34,11 +34,10 @@ impl GhostexGpuiApp {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        // The Floating sidebar layout's card (with the rail its left half while it shows) holds
+        // The Floating sidebar layout's card (the rail its left half) holds
         // the docked sidebar only, never the floating reveal's.
         let in_card = crate::app::helpers::floating_sidebar_layout()
             && !IN_FLOATING_REVEAL.with(std::cell::Cell::get);
-        let rail_joined = self.sidebar_rail_shown();
         if !cx.has_active_drag() {
             self.native_sidebar.drop_command = None;
             self.native_sidebar.drop_memo = None;
@@ -100,7 +99,7 @@ impl GhostexGpuiApp {
         let new_session_button = super::new_session_row::new_session_button_shown(&snapshot.hud);
         let unified_header = unified.as_ref().map(|unified| {
             let space_row =
-                self.render_native_sidebar_space_row(&snapshot, &appearance, false, false, cx);
+                self.render_native_sidebar_space_row(&snapshot, &appearance, false, cx);
             let row_gap = self.native_sidebar_space_row_gap();
             v_flex()
                 .w_full()
@@ -178,7 +177,6 @@ impl GhostexGpuiApp {
         // Built once per frame for the Commands row's button and whichever strip can draw: the
         // pinned one and the peek are exclusive (`sidebar_usage_visible`).
         let usage_meters = self.account_usage_meters();
-        let usage_meter_count = usage_meters.len();
         let (pinned_usage_meters, peek_usage_meters) = if self.sidebar_usage_visible {
             (usage_meters, Vec::new())
         } else {
@@ -284,15 +282,11 @@ impl GhostexGpuiApp {
                     crate::app::helpers::sidebar_chrome_fill(appearance.glass, 180.0)
                 },
             )
-            // The Floating sidebar layout's card rounds the fill on its outer corners: all four, or
-            // the right two while the rail is the card's left half (`render_sidebar_card`).
+            // The Floating sidebar layout's card rounds the fill on its outer corners: the right two,
+            // the rail being the card's left half (`render_sidebar_card`).
             .when(in_card, |this| {
                 let radius = px(crate::app::helpers::WORK_AREA_FRAME_INNER_RADIUS);
-                if rail_joined {
-                    this.rounded_tr(radius).rounded_br(radius)
-                } else {
-                    this.rounded(radius)
-                }
+                this.rounded_tr(radius).rounded_br(radius)
             })
             .text_color(appearance.foreground)
             .text_size(px(super::appearance::SIDEBAR_TEXT_SIZE * appearance.scale))
@@ -586,14 +580,13 @@ impl GhostexGpuiApp {
                     .children(self.render_native_sidebar_pending_actions(&appearance, cx)),
             )
             /*
-            The bottom (the workspace button's line, the usage strip or its handle) is one footer
+            The bottom (the usage strip) is one footer
             child on purpose, and always there: `on_children_prepainted` above measures the
             sidebar from its fourth child, so parts that come and go must not shift that index.
             */
             .child(self.render_native_sidebar_bottom(
                 &appearance,
                 pinned_usage_meters,
-                usage_meter_count,
                 window,
                 cx,
             ))

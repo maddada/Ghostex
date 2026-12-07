@@ -129,23 +129,16 @@ impl GhostexGpuiApp {
             // While docked, the sidebar's Search row draws the toggle (native_sidebar/navigation.rs).
             // The docked Search row puts the button's top at 5pt, while this 36pt row centres the
             // 27pt button at 4.5pt; the half point keeps it from jumping when the sidebar collapses.
-            // With the rail on, the bell is here, so it stays in reach while the sidebar is hidden
+            // The bell is here, so it stays in reach while the sidebar is hidden
             // (the rail has no bell by default; CDXC:Sidebar 2026-11-20 in
             // native_sidebar/navigation.rs), and Toggle sidebar is the rail's top button instead
             // (CDXC:Sidebar 2026-11-21 in app/sidebar_rail/render.rs).
             .when(self.sidebar_collapsed, |this| {
-                let rail = self.sidebar_rail_shown();
-                let toggle = (!rail).then(|| {
-                    self.render_sidebar_collapse_button(None, cx)
-                        .into_any_element()
-                });
-                let bell = rail
-                    .then(|| self.workarea_header_rail_bell(window, cx))
-                    .flatten();
+                let bell = self.workarea_header_rail_bell(window, cx);
                 // The window's traffic lights show here through the floating sidebar, so the
                 // toggles under them draw nothing meanwhile (`window_lights_over_header`).
                 let under_lights = self.window_lights_over_header();
-                this.children(toggle.into_iter().chain(bell).map(|button| {
+                this.children(bell.into_iter().map(|button| {
                     div()
                         .relative()
                         .top(px(0.5))
