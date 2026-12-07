@@ -817,6 +817,11 @@ pub struct ReadSessionChatResult {
     /// The "Compact chats above" token threshold (`claudeIdleCompactAbove`), the same way; absent on older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_chats_above: Option<u64>,
+    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact"`
+    /// or `"send"`), app-wide on this computer, which the card's countdown runs; absent on older
+    /// daemons and before the first pick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_before_sending_choice: Option<String>,
     /// True when this computer's gxserver supports Terminal -> Native switching with mid-reply queueing (`Q4772`).
     /// Absent on older daemons, which hides the offer quietly on remote computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]

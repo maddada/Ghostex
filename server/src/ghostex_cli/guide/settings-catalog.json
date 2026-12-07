@@ -10907,6 +10907,18 @@
       "agentWritable": false
     },
     {
+      "key": "compactBeforeSendingChoice",
+      "title": "compactBeforeSendingChoice",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "string",
+      "default": "compact",
+      "agentWritable": false
+    },
+    {
       "key": "chatPageKeepOpen",
       "title": "chatPageKeepOpen",
       "subtitle": "App-managed state saved with the settings; not a user preference.",

@@ -399,6 +399,10 @@ pub struct ChatSettings {
     /// The "Compact chats above" threshold in tokens (`claudeIdleCompactAbove`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_chats_above: Option<u64>,
+    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact"`
+    /// or `"send"`), which its countdown runs when nothing is picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_before_sending_choice: Option<String>,
     /// Global default view (`preferredAgentInterface`: `"chat"` | `"terminal"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_agent_interface: Option<String>,
