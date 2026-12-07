@@ -124,7 +124,7 @@ gx-page>*,gx-questions>*{grid-column:2;min-width:0}
 gx-page gx-questions[data-gx-seen]{grid-template-columns:0 minmax(0,1fr) 0;padding:36px 0 0}
 gx-page>gx-wide,gx-questions>gx-wide{grid-column:1/-1;justify-self:center;box-sizing:border-box;width:min(100% - 2*var(--gx-gutter),var(--gx-wide-width));display:flex;flex-direction:column;align-items:center;gap:20px}
 gx-page>gx-wide[size=full],gx-questions>gx-wide[size=full]{width:100%}
-/* Live pages without <gx-page> or <gx-questions> get the same 720px column on <body> automatically (Q633). */
+/* Live pages without gx-page or gx-questions get the same 720px column on body automatically (Q633). */
 html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){display:grid;grid-template-columns:minmax(var(--gx-gutter),1fr) minmax(0,var(--gx-text-width)) minmax(var(--gx-gutter),1fr);row-gap:20px;align-content:start;margin:0;max-width:none;padding:56px 0 88px;font-size:15px;line-height:1.65;color:var(--gx-text);overflow-wrap:break-word}
 html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>*{grid-column:2;min-width:0}
 :where(html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>*){max-width:100%;box-sizing:border-box}

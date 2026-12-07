@@ -159,16 +159,8 @@ mod tests {
     };
 
     fn db() -> Connection {
-        let db = Connection::open_in_memory().unwrap();
-        for migration in [
-            include_str!("../storage/migrations/0041_coordinators.sql"),
-            include_str!("../storage/migrations/0042_coordinator_pending_messages.sql"),
-            include_str!("../storage/migrations/0050_coordinator_close_threads.sql"),
-            include_str!("../storage/migrations/0075_coordinator_thread_watch_stamps.sql"),
-            include_str!("../storage/migrations/0088_coordinator_thread_notes.sql"),
-        ] {
-            db.execute_batch(migration).unwrap();
-        }
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::storage::run_gxserver_migrations(&mut db).unwrap();
         insert_coordinator(&db, "P1", "C1", "", "").unwrap();
         db
     }
