@@ -40,6 +40,11 @@ pub const V1_RELEASES: &[CoordinatorRelease] = &[
         instructions: "056a01efda32165a",
         changes: "- Pictures go on a Live page: never paste an image path (.png, .jpg, .gif, .webp) as text in a reply, ask, needs-you detail, question or status, because the user can't see a picture from a path. Embed it in a Live page (`ghostex show`); a short reply may use a Markdown image link to a copy in `~/.local/share/ghostex/i/` only when the file is on this computer.\n- A thread on another computer builds the page with its pictures embedded and gives you its path: publish it with `ghostex show --computer <name> <path>`. Briefs that ask for screenshots say the same.",
     },
+    CoordinatorRelease {
+        version: "1.2",
+        instructions: "f5e8a0e412495e89",
+        changes: "- Answer the user's own question in a plain section of your reply, never under `💡`: a `💡` section is only for ideas the user didn't ask for, and Ghostex now turns each `💡` section into a single Suggestion card (its bullets listed inside) instead of one card per bullet.",
+    },
 ];
 
 /// Coordinators v2 (`playbook.md`, `playbook_chapters.md`), oldest first.
@@ -58,6 +63,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         version: "2.2",
         instructions: "1cca29a6878bf41e",
         changes: "- Pictures go on a Live page: never paste an image path (.png, .jpg, .gif, .webp) as text in a reply, ask, needs-you detail, question or status, because the user can't see a picture from a path. Embed it in a Live page (`ghostex show`); a short reply may use a Markdown image link to a copy in `~/.local/share/ghostex/i/` only when the file is on this computer.\n- A thread on another computer builds the page with its pictures embedded and gives you its path: publish it with `ghostex show --computer <name> <path>`. Briefs that ask for screenshots say the same.",
+    },
+    CoordinatorRelease {
+        version: "2.3",
+        instructions: "93ebf3b48bead106",
+        changes: "- Answer the user's own question in a plain section of your reply, never under `💡`: a `💡` section is only for ideas the user didn't ask for, and Ghostex now turns each `💡` section into a single Suggestion card (its bullets listed inside) instead of one card per bullet.",
     },
 ];
 
