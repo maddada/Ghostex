@@ -1088,37 +1088,8 @@ mod tests {
     use super::*;
 
     fn db() -> Connection {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0055_coordinator_board.sql"
-        ))
-        .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0056_coordinator_board_removed.sql"
-        ))
-        .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0057_coordinator_board_answers.sql"
-        ))
-        .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0058_coordinator_board_answered.sql"
-        ))
-        .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0060_coordinator_board_tag.sql"
-        ))
-        .unwrap();
-        // What the move into work items reads titles from.
-        db.execute_batch(
-            "CREATE TABLE sessions (projectId TEXT, sessionId TEXT, title TEXT);
-             CREATE TABLE coordinator_remote_threads (serverId TEXT, projectId TEXT, sessionId TEXT, title TEXT);",
-        )
-        .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0074_coordinator_work_items.sql"
-        ))
-        .unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::storage::run_gxserver_migrations(&mut db).unwrap();
         db
     }
 

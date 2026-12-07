@@ -605,8 +605,10 @@ mod tests {
         assert!(brief.contains("You work in your own git worktree."));
         assert!(brief.contains("ghostex coordinator rename-self"));
         assert!(brief.contains("ghostex coordinator note"));
-        assert!(brief.contains("Rules:"));
-        assert!(brief.contains("Mark your final report as a handover"));
+        assert!(brief.contains("Rules (v2 self-service):"));
+        assert!(brief.contains(
+            "using marked sections (✅ Done, 🧪 Untested, ⚠️ Read this, 🛑 Blocked, 💡 Suggestions)"
+        ));
         assert!(!brief.contains("Notes to keep in mind"));
     }
 
@@ -623,6 +625,6 @@ mod tests {
         assert!(!brief.contains("The overall goal"));
         assert!(!brief.contains("Standing instructions"));
         assert!(!brief.contains("git worktree"));
-        assert!(brief.contains("Rules:"));
+        assert!(brief.contains("Rules (v2 self-service):"));
     }
 }
