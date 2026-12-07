@@ -266,9 +266,9 @@ pub fn note_rows(
             "needs": false,
             "seen": seen_command,
             "seenLabel": "Seen",
-            // Its card's one button, where a to-do's Done stands; a suggestion's card has its
-            // own three instead (`suggestion`).
-            "buttons": if answerable { json!([]) } else { json!([{ "label": "Seen", "command": seen_command }]) },
+            // Its card's one button, where a to-do's Done stands. A suggestion's card draws its own
+            // three (`suggestion`) in place of it; an older renderer keeps this Seen.
+            "buttons": [{ "label": "Seen", "command": seen_command }],
             "suggestion": if answerable { suggestion_actions(id, &seen_command) } else { Value::Null },
             "showInChat": Value::Null,
             "mention": "",
