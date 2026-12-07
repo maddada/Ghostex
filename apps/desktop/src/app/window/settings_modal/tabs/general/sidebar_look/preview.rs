@@ -10,7 +10,7 @@
 //! The highlights are the page's foreground, never a colour, so nothing reads as an accent.
 use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::palette::SettingsPalette;
-use super::motion::{Look, Part, SidebarLookMotion};
+use super::motion::{Layout, Look, Part, SidebarLookMotion};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rgba,
@@ -49,6 +49,8 @@ struct Ink {
     pink: Rgba,
     added: Rgba,
     removed: Rgba,
+    /// The selected Space's colour, for its tint.
+    space: Rgba,
 }
 
 impl Ink {
@@ -69,6 +71,7 @@ impl Ink {
             pink: tone(0xe0679b, 0xc2407a),
             added: tone(0x7fbf7f, 0x2f7d32),
             removed: tone(0xc98585, 0xb44444),
+            space: tone(0x5b8def, 0x2f62c4),
         }
     }
 }
@@ -77,6 +80,7 @@ impl Ink {
 pub(super) struct PreviewState<'a> {
     pub(super) shown: HashMap<Part, bool>,
     pub(super) motion: &'a SidebarLookMotion,
+    pub(super) layout: Layout,
 }
 
 impl PreviewState<'_> {
@@ -186,13 +190,7 @@ pub(super) fn preview(p: &SettingsPalette, state: &PreviewState) -> AnyElement {
         .border_color(hsla(ink.line))
         .bg(hsla(ink.window))
         .overflow_hidden()
-        .child(inline_part(
-            state.look(Part::Rail),
-            44.0,
-            0.0,
-            &ink,
-            rail(&ink),
-        ))
+        .child(div().flex_shrink_0().w(z(44.0)).child(rail(&ink)))
         .child(sidebar(&ink, state))
         .into_any_element()
 }
@@ -221,16 +219,6 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
         .h(z(30.0))
         .px(z(4.0))
         .items_center()
-        .child(inline_part(
-            state.look(Part::ClassicTop),
-            44.0,
-            0.0,
-            ink,
-            h_flex()
-                .gap(z(10.0))
-                .child(icon("titlebar/layout-sidebar.svg", 15.0, ink.muted))
-                .child(icon("titlebar/search.svg", 15.0, ink.muted)),
-        ))
         .child(div().flex_1())
         .child(
             h_flex()
@@ -248,13 +236,26 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
         .bg(hsla(ink.card))
         .child(icon("titlebar/plus.svg", 14.0, ink.muted))
         .child(label("New session", 13.5, ink.fg));
-    v_flex()
-        .flex_1()
-        .min_w_0()
+    let tint = state.look(Part::SpaceTint);
+    let side = css_mix(ink.space, 0.09 * tint.size, ink.side);
+    let column = v_flex()
+        .size_full()
         .px(z(8.0))
         .py(z(10.0))
-        .bg(hsla(ink.side))
+        .bg(hsla(side))
         .child(top)
+        .child(block_part(
+            state.look(Part::SpacesBar),
+            32.0,
+            ink,
+            spaces_bar(ink, state),
+        ))
+        .child(block_part(
+            state.look(Part::ComputerTabs),
+            32.0,
+            ink,
+            computer_tabs(ink),
+        ))
         .child(block_part(
             state.look(Part::NewSessionButton),
             40.0,
@@ -262,9 +263,463 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
             div().pt(z(8.0)).child(new_session),
         ))
         .child(div().h(z(8.0)))
-        .child(project_header(
-            0,
-            Header {
+        .child(
+            marked(
+                state.look(Part::SessionList),
+                ink,
+                v_flex().children(session_list(ink, state)),
+            )
+            .w_full(),
+        );
+    // The tint's own outline goes round the whole column; it has no size to grow.
+    marked(Look { size: 1.0, ..tint }, ink, column)
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .rounded(z(0.0))
+}
+
+/// The Spaces bar: the Active projects star first, then a tile for each Space.
+fn spaces_bar(ink: &Ink, state: &PreviewState) -> gpui::Div {
+    let tile = |path: &'static str, selected: bool| {
+        div()
+            .size(z(24.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(z(6.0))
+            .when(selected, |this| this.bg(hsla(ink.selected)))
+            .child(icon(path, 14.0, if selected { ink.fg } else { ink.muted }))
+    };
+    h_flex()
+        .h_full()
+        .px(z(2.0))
+        .items_center()
+        .child(inline_part(
+            state.look(Part::ActiveStar),
+            24.0,
+            0.0,
+            ink,
+            tile("titlebar/star.svg", false),
+        ))
+        .child(
+            h_flex()
+                .pl(z(4.0))
+                .gap(z(4.0))
+                .child(tile("titlebar/briefcase.svg", true))
+                .child(tile("titlebar/home.svg", false))
+                .child(tile("titlebar/rocket.svg", false)),
+        )
+}
+
+/// One tab per computer, this computer's selected.
+fn computer_tabs(ink: &Ink) -> gpui::Div {
+    let tab = |path: &'static str, name: &'static str, selected: bool| {
+        h_flex()
+            .h(z(24.0))
+            .px(z(8.0))
+            .gap(z(5.0))
+            .items_center()
+            .rounded(z(6.0))
+            .when(selected, |this| this.bg(hsla(ink.selected)))
+            .child(icon(path, 12.0, if selected { ink.fg } else { ink.muted }))
+            .child(label(name, 12.5, if selected { ink.fg } else { ink.muted }))
+    };
+    h_flex()
+        .h_full()
+        .px(z(2.0))
+        .gap(z(4.0))
+        .items_center()
+        .child(tab(APPLE, "Studio", true))
+        .child(tab(WINDOWS, "Office PC", false))
+}
+
+/// The made-up sessions, in the order they were last dragged into (Manual).
+const SESSIONS: [Session; 7] = [
+    Session {
+        project: Project::Atlas,
+        agent: Agent::Coordinator,
+        title: "Release plan",
+        computer: None,
+        time: "4m",
+        minutes: 4,
+        created: 1,
+        selected: false,
+        question: false,
+        working: false,
+        offline: false,
+        copy: false,
+        links: 0,
+    },
+    Session {
+        project: Project::Atlas,
+        agent: Agent::Claude,
+        title: "Login redirect fix",
+        computer: None,
+        time: "2m",
+        minutes: 2,
+        created: 4,
+        selected: true,
+        question: false,
+        working: false,
+        offline: false,
+        copy: false,
+        links: 2,
+    },
+    Session {
+        project: Project::Atlas,
+        agent: Agent::Codex,
+        title: "Flaky test hunt",
+        computer: Some(WINDOWS),
+        time: "18m",
+        minutes: 18,
+        created: 3,
+        selected: false,
+        question: true,
+        working: false,
+        offline: false,
+        copy: false,
+        links: 0,
+    },
+    Session {
+        project: Project::Atlas,
+        agent: Agent::Claude,
+        title: "Pricing page copy",
+        computer: None,
+        time: "1m",
+        minutes: 1,
+        created: 5,
+        selected: false,
+        question: false,
+        working: true,
+        offline: false,
+        copy: false,
+        links: 0,
+    },
+    Session {
+        project: Project::Atlas,
+        agent: Agent::Codex,
+        title: "Nightly build",
+        computer: Some(LINUX),
+        time: "2d",
+        minutes: 2880,
+        created: 0,
+        selected: false,
+        question: false,
+        working: false,
+        offline: true,
+        copy: false,
+        links: 0,
+    },
+    Session {
+        project: Project::Experiments,
+        agent: Agent::Claude,
+        title: "Docs cleanup",
+        computer: None,
+        time: "3h",
+        minutes: 180,
+        created: 2,
+        selected: false,
+        question: false,
+        working: false,
+        offline: false,
+        copy: false,
+        links: 1,
+    },
+    Session {
+        project: Project::Atlas,
+        agent: Agent::Claude,
+        title: "Checkout flow",
+        computer: None,
+        time: "6m",
+        minutes: 6,
+        created: 6,
+        selected: false,
+        question: false,
+        working: false,
+        offline: false,
+        copy: true,
+        links: 0,
+    },
+];
+
+/// The session in Atlas's Launch group, drawn only while session groups are allowed.
+const GROUPED_SESSION: Session = Session {
+    project: Project::Atlas,
+    agent: Agent::Claude,
+    title: "Launch checklist",
+    computer: None,
+    time: "9m",
+    minutes: 9,
+    created: 0,
+    selected: false,
+    question: false,
+    working: false,
+    offline: false,
+    copy: false,
+    links: 0,
+};
+
+/// The sessions that pass `keep`, in the saved order.
+fn ordered(order: &str, keep: impl Fn(&Session) -> bool) -> Vec<usize> {
+    let mut list: Vec<usize> = (0..SESSIONS.len())
+        .filter(|index| keep(&SESSIONS[*index]))
+        .collect();
+    match order {
+        "alphabetical" => list.sort_by_key(|index| SESSIONS[*index].title),
+        "created" => list.sort_by_key(|index| std::cmp::Reverse(SESSIONS[*index].created)),
+        "manual" => {}
+        _ => list.sort_by_key(|index| SESSIONS[*index].minutes),
+    }
+    list
+}
+
+/// A part's look turned around: what shows while `look`'s part does not (the row a collapsed
+/// section takes in, the Show all projects line).
+fn inverse(look: Look) -> Look {
+    Look {
+        size: 1.0 - look.size,
+        glow: 0.0,
+        leaving: false,
+        lit: false,
+    }
+}
+
+/// The list under the New session button, arranged as the saved settings arrange it. Rows move
+/// at once when the arrangement changes; the headers and sections it brings in grow in.
+fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
+    let layout = &state.layout;
+    // A tab each shows this computer only; the Unified sidebar leaves a computer that isn't
+    // connected out.
+    let shown = |session: &Session| {
+        !(layout.separate && session.computer.is_some()) && !(layout.unified && session.offline)
+    };
+    let mut items: Vec<AnyElement> = Vec::new();
+    let rows = |items: &mut Vec<AnyElement>, list: &[usize], indent: f32| {
+        for index in list {
+            let session = &SESSIONS[*index];
+            let row = session_row(*index, session, indent, ink, state);
+            items.push(if session.offline {
+                block_part(state.look(Part::OfflineRow), 28.0, ink, row)
+            } else {
+                row
+            });
+            if session.selected {
+                items.push(block_part(
+                    state.look(Part::LinksSelected),
+                    24.0,
+                    ink,
+                    links_line(
+                        &[
+                            ("titlebar/git-pull-request.svg", "#482"),
+                            ("titlebar/circle-dot.svg", "#477"),
+                        ],
+                        ink,
+                    ),
+                ));
+            } else if session.links > 0 {
+                items.push(block_part(
+                    state.look(Part::LinksOther),
+                    24.0,
+                    ink,
+                    links_line(&[("titlebar/git-merge.svg", "#471")], ink),
+                ));
+            }
+        }
+    };
+    let moving = state.look(Part::MovingSection);
+    if layout.tags {
+        let groups: [(&'static str, fn(&Session) -> bool); 3] = [
+            ("Question", |session| session.question),
+            ("Working", |session| session.working),
+            ("Idle", |session| !session.question && !session.working),
+        ];
+        for (name, belongs) in groups {
+            let list = ordered(&layout.order, |session| shown(session) && belongs(session));
+            items.push(block_part(
+                state.look(Part::TagGroups),
+                26.0,
+                ink,
+                section_heading(name, list.len(), true, ink),
+            ));
+            rows(&mut items, &list, 20.0);
+        }
+    } else if !layout.unified || layout.by_project {
+        let headers = state.look(Part::ProjectHeaders);
+        for (index, project) in [Project::Atlas, Project::Experiments]
+            .into_iter()
+            .enumerate()
+        {
+            items.push(block_part(
+                headers,
+                36.0,
+                ink,
+                project_header(index, project.header(), ink, state),
+            ));
+            let in_project = |session: &Session| shown(session) && session.project == project;
+            let working = ordered(&layout.order, |session| {
+                in_project(session) && session.working
+            });
+            if layout.unified {
+                let resting = ordered(&layout.order, |session| {
+                    in_project(session) && !(moving.size > 0.0 && session.working)
+                });
+                rows(&mut items, &resting, 20.0);
+                if moving.size > 0.0 && !working.is_empty() {
+                    items.push(block_part(
+                        moving,
+                        26.0,
+                        ink,
+                        section_heading("Moving", working.len(), true, ink),
+                    ));
+                    rows(&mut items, &working, 20.0);
+                }
+            } else {
+                // Group working sessions folds them into a collapsed Working section first.
+                let fold = state.look(Part::WorkingSection);
+                if !working.is_empty() {
+                    items.push(block_part(
+                        fold,
+                        26.0,
+                        ink,
+                        section_heading("Working", working.len(), false, ink),
+                    ));
+                }
+                for index in ordered(&layout.order, in_project) {
+                    if SESSIONS[index].copy {
+                        // Under its repository's project while copies merge; its own project below
+                        // while they don't.
+                        let row = session_row(index, &SESSIONS[index], 20.0, ink, state);
+                        items.push(block_part(
+                            inverse(state.look(Part::RepoCopy)),
+                            28.0,
+                            ink,
+                            row,
+                        ));
+                    } else if SESSIONS[index].working {
+                        let row = session_row(index, &SESSIONS[index], 20.0, ink, state);
+                        items.push(block_part(inverse(fold), 28.0, ink, row));
+                    } else {
+                        rows(&mut items, &[index], 20.0);
+                    }
+                }
+                if project == Project::Atlas {
+                    // A group of sessions inside the project, made with Move to New Group.
+                    let group = state.look(Part::SessionGroup);
+                    items.push(block_part(
+                        group,
+                        26.0,
+                        ink,
+                        h_flex()
+                            .h_full()
+                            .pl(z(20.0))
+                            .gap(z(6.0))
+                            .items_center()
+                            .child(icon("titlebar/chevron-down.svg", 11.0, ink.dim))
+                            .child(icon("titlebar/folder.svg", 13.0, ink.muted))
+                            .child(
+                                label("Launch", 12.5, ink.muted).font_weight(FontWeight::MEDIUM),
+                            ),
+                    ));
+                    items.push(block_part(
+                        group,
+                        28.0,
+                        ink,
+                        session_row(99, &GROUPED_SESSION, 34.0, ink, state),
+                    ));
+                }
+            }
+        }
+        if !layout.unified {
+            let copy = state.look(Part::RepoCopy);
+            items.push(block_part(
+                copy,
+                36.0,
+                ink,
+                project_header(3, Project::AtlasCopy.header(), ink, state),
+            ));
+            for index in ordered(&layout.order, |session| shown(session) && session.copy) {
+                let row = session_row(index, &SESSIONS[index], 20.0, ink, state);
+                items.push(block_part(copy, 28.0, ink, row));
+            }
+            let empty = state.look(Part::EmptyProject);
+            items.push(block_part(
+                empty,
+                36.0,
+                ink,
+                project_header(2, Project::Website.header(), ink, state),
+            ));
+            items.push(block_part(
+                inverse(empty),
+                26.0,
+                ink,
+                h_flex().h_full().pl(z(6.0)).items_center().child(label(
+                    "Show all projects",
+                    12.5,
+                    ink.dim,
+                )),
+            ));
+        }
+    } else {
+        // One list, the sessions that need you on top; working ones gather in Moving at the
+        // bottom while it is on.
+        let to_moving = moving.size > 0.0;
+        let mut list = ordered(&layout.order, |session| {
+            shown(session) && !(to_moving && session.working)
+        });
+        list.sort_by_key(|index| !SESSIONS[*index].question);
+        rows(&mut items, &list, 8.0);
+        let working = ordered(&layout.order, |session| shown(session) && session.working);
+        if to_moving && !working.is_empty() {
+            items.push(block_part(
+                moving,
+                26.0,
+                ink,
+                section_heading("Moving", working.len(), true, ink),
+            ));
+            rows(&mut items, &working, 8.0);
+        }
+    }
+    items
+}
+
+/// A section's heading in the list: its name and how many sessions it has, open or folded.
+fn section_heading(name: &'static str, count: usize, open: bool, ink: &Ink) -> gpui::Div {
+    h_flex()
+        .h_full()
+        .pl(z(6.0))
+        .gap(z(6.0))
+        .items_center()
+        .child(icon(
+            if open {
+                "titlebar/chevron-down.svg"
+            } else {
+                "titlebar/chevron-right.svg"
+            },
+            11.0,
+            ink.dim,
+        ))
+        .child(label(name, 12.5, ink.muted).font_weight(FontWeight::MEDIUM))
+        .child(label(COUNTS[count.min(COUNTS.len() - 1)], 12.0, ink.dim))
+}
+
+const COUNTS: [&str; 7] = ["0", "1", "2", "3", "4", "5", "6"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Project {
+    Atlas,
+    Experiments,
+    /// A second folder with a copy of Atlas's repository, while copies don't merge.
+    AtlasCopy,
+    /// A project with no sessions.
+    Website,
+}
+
+impl Project {
+    fn header(self) -> Header {
+        match self {
+            Project::Atlas => Header {
                 name: "Atlas",
                 tile: Tile::Letter("A", 0x3b6fd6),
                 open: true,
@@ -272,80 +727,7 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
                 computers: true,
                 folder: false,
             },
-            ink,
-            state,
-        ))
-        .child(session_row(
-            0,
-            &Row {
-                agent: Agent::Coordinator,
-                title: "Release plan",
-                computer: None,
-                time: Some("4m"),
-                selected: false,
-                question: false,
-                links: 0,
-            },
-            ink,
-            state,
-        ))
-        .child(session_row(
-            1,
-            &Row {
-                agent: Agent::Claude,
-                title: "Login redirect fix",
-                computer: None,
-                time: Some("2m"),
-                selected: true,
-                question: false,
-                links: 2,
-            },
-            ink,
-            state,
-        ))
-        .child(block_part(
-            state.look(Part::LinksSelected),
-            24.0,
-            ink,
-            links_line(
-                &[
-                    ("titlebar/git-pull-request.svg", "#482"),
-                    ("titlebar/circle-dot.svg", "#477"),
-                ],
-                ink,
-            ),
-        ))
-        .child(session_row(
-            2,
-            &Row {
-                agent: Agent::Codex,
-                title: "Flaky test hunt",
-                computer: Some(WINDOWS),
-                time: Some("18m"),
-                selected: false,
-                question: true,
-                links: 0,
-            },
-            ink,
-            state,
-        ))
-        .child(session_row(
-            3,
-            &Row {
-                agent: Agent::Browser,
-                title: "Pricing page",
-                computer: None,
-                time: Some("1h"),
-                selected: false,
-                question: false,
-                links: 0,
-            },
-            ink,
-            state,
-        ))
-        .child(project_header(
-            1,
-            Header {
+            Project::Experiments => Header {
                 name: "Experiments",
                 tile: Tile::Folder,
                 open: true,
@@ -353,32 +735,15 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
                 computers: false,
                 folder: true,
             },
-            ink,
-            state,
-        ))
-        .child(session_row(
-            4,
-            &Row {
-                agent: Agent::Claude,
-                title: "Docs cleanup",
-                computer: None,
-                time: Some("3h"),
-                selected: false,
-                question: false,
-                links: 1,
+            Project::AtlasCopy => Header {
+                name: "atlas-copy",
+                tile: Tile::Letter("A", 0x3b6fd6),
+                open: true,
+                stats: false,
+                computers: false,
+                folder: false,
             },
-            ink,
-            state,
-        ))
-        .child(block_part(
-            state.look(Part::LinksOther),
-            24.0,
-            ink,
-            links_line(&[("titlebar/git-merge.svg", "#471")], ink),
-        ))
-        .child(project_header(
-            2,
-            Header {
+            Project::Website => Header {
                 name: "Website",
                 tile: Tile::Letter("W", 0x2f8f6a),
                 open: false,
@@ -386,13 +751,13 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
                 computers: false,
                 folder: false,
             },
-            ink,
-            state,
-        ))
+        }
+    }
 }
 
 const APPLE: &str = "titlebar/brand-apple.svg";
 const WINDOWS: &str = "titlebar/brand-windows.svg";
+const LINUX: &str = "titlebar/brand-linux.svg";
 
 #[derive(Clone, Copy)]
 enum Tile {
@@ -574,22 +939,38 @@ enum Agent {
     Coordinator,
     Claude,
     Codex,
-    Browser,
 }
 
-struct Row {
+struct Session {
+    project: Project,
     agent: Agent,
     title: &'static str,
     computer: Option<&'static str>,
-    time: Option<&'static str>,
+    time: &'static str,
+    /// Minutes since it last moved, for Recent activity.
+    minutes: u32,
+    /// Larger is newer, for Created.
+    created: u32,
     selected: bool,
     /// Has an unanswered question (Highlight unanswered questions tints it).
     question: bool,
+    /// Its agent is working: a spinner in place of its time.
+    working: bool,
+    /// On a computer that isn't connected: faded.
+    offline: bool,
+    /// In a second folder that is a copy of its project's repository.
+    copy: bool,
     /// How many pull requests and issues it is linked to.
     links: usize,
 }
 
-fn session_row(index: usize, row: &Row, ink: &Ink, state: &PreviewState) -> AnyElement {
+fn session_row(
+    index: usize,
+    row: &Session,
+    indent: f32,
+    ink: &Ink,
+    state: &PreviewState,
+) -> AnyElement {
     let group: SharedString = format!("sidebar-look-preview-row-{index}").into();
     let (path, color, hover_part) = match row.agent {
         Agent::Coordinator => (
@@ -603,7 +984,6 @@ fn session_row(index: usize, row: &Row, ink: &Ink, state: &PreviewState) -> AnyE
             Part::AgentIconsOnHover,
         ),
         Agent::Codex => ("agent-icons/codex.svg", ink.codex, Part::AgentIconsOnHover),
-        Agent::Browser => ("titlebar/world.svg", ink.muted, Part::FaviconsOnHover),
     };
     let hover_look = state.look(hover_part);
     let agent = hover_only(
@@ -642,7 +1022,8 @@ fn session_row(index: usize, row: &Row, ink: &Ink, state: &PreviewState) -> AnyE
         .id(group.clone())
         .group(group.clone())
         .h(z(28.0))
-        .pl(z(20.0))
+        .pl(z(indent))
+        .when(row.offline, |this| this.opacity(0.5))
         .pr(z(6.0))
         .gap(z(7.0))
         .items_center()
@@ -679,15 +1060,21 @@ fn session_row(index: usize, row: &Row, ink: &Ink, state: &PreviewState) -> AnyE
                     )),
             ))
         })
-        .children(row.time.map(|time| {
+        .child(if row.working {
+            div()
+                .flex_shrink_0()
+                .pl(z(2.0))
+                .child(icon("titlebar/loader2.svg", 12.0, ink.muted))
+                .into_any_element()
+        } else {
             inline_part(
                 state.look(Part::LastActive),
                 24.0,
                 2.0,
                 ink,
-                label(time, 12.0, ink.dim),
+                label(row.time, 12.0, ink.dim),
             )
-        }));
+        });
     if row.question && (question.glow > 0.0 || question.leaving || question.lit) {
         marked(question, ink, body).into_any_element()
     } else {

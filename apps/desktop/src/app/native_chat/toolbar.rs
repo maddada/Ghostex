@@ -1,5 +1,8 @@
-use super::{appearance::ChatAppearance, state::NativeChatView};
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
+};
 use serde_json::{Value, json};
 
 /// CDXC:SessionChat 2026-10-20 DECISION:
@@ -32,6 +35,19 @@ pub(super) const COMPOSER_CONTROLS: [(&str, &str, &str, &str); 4] = [
 
 /// The Copy Report pill's width at scale 1 (icon, gap, label and padding), reserved while it shows.
 const COPY_REPORT_PILL_WIDTH: f32 = 108.0;
+/// Reserved width at scale 1 for the coordinator toolbar's v2 upgrade / backup button.
+const UPGRADE_V2_PILL_WIDTH: f32 = 114.0;
+const OPEN_V2_PILL_WIDTH: f32 = 76.0;
+
+fn busy_wait_phrase(busy_coordinator: bool, busy_threads: usize) -> String {
+    match (busy_coordinator, busy_threads) {
+        (true, 0) => "this coordinator".to_string(),
+        (false, 1) => "1 active helper".to_string(),
+        (false, n) => format!("{n} active helpers"),
+        (true, 1) => "this coordinator and 1 active helper".to_string(),
+        (true, n) => format!("this coordinator and {n} active helpers"),
+    }
+}
 
 /// Where the composer buttons that open a menu were last painted: each menu lines up with its
 /// button's right edge (`MenuSide::Right`).
@@ -198,6 +214,157 @@ impl NativeChatView {
             .into_any_element()
     }
 
+    fn coordinator_v2_toolbar_width(&self) -> f32 {
+        let v2 = &self.snapshot["coordinatorV2"];
+        if v2["eligible"] == true {
+            UPGRADE_V2_PILL_WIDTH + 6.0
+        } else if v2["convertedTo"].is_object() {
+            OPEN_V2_PILL_WIDTH + 6.0
+        } else {
+            0.0
+        }
+    }
+
+    fn render_coordinator_v2_toolbar_button(
+        &self,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let v2 = &self.snapshot["coordinatorV2"];
+        if !v2.is_object() {
+            return None;
+        }
+        let s = p.scale;
+        if v2["eligible"] == true {
+            let queued = v2["queued"] == true;
+            let idle = v2["idle"] == true;
+            let busy_coordinator = v2["busyCoordinator"] == true;
+            let busy_threads = v2["busyThreadCount"].as_u64().unwrap_or(0) as usize;
+            let (icon, label, tooltip_text) = if queued {
+                let waiting_on = if busy_coordinator || busy_threads > 0 {
+                    busy_wait_phrase(busy_coordinator, busy_threads)
+                } else {
+                    "active work".to_string()
+                };
+                (
+                    "titlebar/clock.svg",
+                    "Queued for v2",
+                    format!(
+                        "Waiting for {waiting_on} to finish, then upgrading to a blank v2 coordinator automatically. Click to cancel."
+                    ),
+                )
+            } else if !idle {
+                let waiting_on = busy_wait_phrase(busy_coordinator, busy_threads);
+                (
+                    "titlebar/coordinator-crown-points.svg",
+                    "Upgrade to v2",
+                    format!(
+                        "Busy ({waiting_on}). Click to queue Upgrade to v2 so it runs automatically when everything goes idle."
+                    ),
+                )
+            } else {
+                (
+                    "titlebar/coordinator-crown-points.svg",
+                    "Upgrade to v2",
+                    "Start a fresh blank v2 coordinator with no chat handover. Your standing instructions stay, and this v1 stays open as a silenced backup.".to_string(),
+                )
+            };
+            return Some(
+                div()
+                    .id("chat-coordinator-upgrade-v2")
+                    .role(gpui::Role::Button)
+                    .aria_label(label)
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .h(px(28.0 * s))
+                    .gap(px(5.0 * s))
+                    .px(px(9.0 * s))
+                    .rounded_full()
+                    .border(px(s))
+                    .border_color(p.foreground.opacity(if queued { 0.24 } else { 0.14 }))
+                    .bg(p.foreground.opacity(if queued { 0.08 } else { 0.03 }))
+                    .text_size(px(12.0 * s))
+                    .line_height(px(16.0 * s))
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_nowrap()
+                    .text_color(p.foreground)
+                    .chat_cursor_pointer()
+                    .hover(|style| style.bg(p.foreground.opacity(0.1)))
+                    .tooltip(move |window, cx| {
+                        crate::app::native_sidebar::tooltips::compact_card_tooltip(
+                            tooltip_text.clone(),
+                            280.0,
+                            window,
+                            cx,
+                        )
+                    })
+                    .child(
+                        svg()
+                            .path(icon)
+                            .size(px(12.5 * s))
+                            .flex_shrink_0()
+                            .text_color(p.foreground.opacity(0.88)),
+                    )
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.host("convertCoordinatorToV2", json!({ "cancel": queued }), cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let target = v2["convertedTo"].as_object()?;
+        let target_pid = target.get("projectId")?.as_str()?.trim().to_string();
+        let target_sid = target.get("sessionId")?.as_str()?.trim().to_string();
+        if target_pid.is_empty() || target_sid.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .id("chat-coordinator-open-v2")
+                .role(gpui::Role::Button)
+                .aria_label("Open v2 coordinator")
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .h(px(28.0 * s))
+                .px(px(9.0 * s))
+                .rounded_full()
+                .border(px(s))
+                .border_color(p.foreground.opacity(0.14))
+                .bg(p.foreground.opacity(0.03))
+                .text_size(px(12.0 * s))
+                .line_height(px(16.0 * s))
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .text_color(p.foreground)
+                .chat_cursor_pointer()
+                .hover(|style| style.bg(p.foreground.opacity(0.1)))
+                .tooltip(|window, cx| {
+                    crate::app::native_sidebar::tooltips::compact_card_tooltip(
+                        "Open your new v2 coordinator. Open items left on this v1 backup stay silenced.".to_string(),
+                        260.0,
+                        window,
+                        cx,
+                    )
+                })
+                .child("Open v2")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.host(
+                        "openAgentSession",
+                        json!({
+                            "projectId": target_pid,
+                            "sessionId": target_sid,
+                        }),
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn render_toolbar(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
         // A Ghostex Collab guest's chat box: how their message is handled, and Send. Nothing the
         // owner's chat box does to the agent, its model or this computer.
@@ -224,8 +391,13 @@ impl NativeChatView {
             .flex()
             .flex_shrink_0()
             .items_center()
-            .gap(px(6.0 * p.scale))
-            .child(self.host_button("moreActions", "titlebar/dots.svg", p, cx));
+            .gap(px(6.0 * p.scale));
+        if !self.composer_animation.shown_collapsed()
+            && let Some(v2_button) = self.render_coordinator_v2_toolbar_button(p, cx)
+        {
+            toolbar = toolbar.child(v2_button);
+        }
+        toolbar = toolbar.child(self.host_button("moreActions", "titlebar/dots.svg", p, cx));
         for (id, action, _, icon) in COMPOSER_CONTROLS {
             if self.composer_animation.shown_collapsed()
                 || self.composer_control_overflowed(id)
@@ -290,7 +462,8 @@ impl NativeChatView {
             } else {
                 0.0
             };
-        let actions_width = (buttons as f32 * (28.0 + 6.0) + 24.0 + report_pill) * scale;
+        let v2_pill = self.coordinator_v2_toolbar_width();
+        let actions_width = (buttons as f32 * (28.0 + 6.0) + 24.0 + report_pill + v2_pill) * scale;
         let chat = cx.weak_entity();
         gpui::canvas(
             move |bounds, window, cx| {

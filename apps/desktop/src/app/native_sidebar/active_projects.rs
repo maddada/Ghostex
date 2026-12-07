@@ -3,7 +3,7 @@
 //! CDXC:Spaces 2026-11-12 DECISION in packages/gx-core/src/sidebar_view/active_projects.rs: the
 //! star leads the Spaces row (selectors.rs draws it as a Space tile that never folds into More,
 //! takes no drag and no project drop), and its right-click menu offers Remove Active projects,
-//! which turns `sidebarActiveProjects` off; Settings > Sidebar & Sessions > Spaces turns it back on.
+//! which turns `sidebarActiveProjects` off; Settings > Sidebar turns it back on.
 
 use serde_json::{Value, json};
 
@@ -20,7 +20,7 @@ pub(crate) fn active_projects_menu() -> Value {
         {
             "label": "Remove Active projects",
             "icon": "eyeOff",
-            "info": "Turn it back on in Settings > Sidebar & Sessions > Spaces",
+            "info": "Turn it back on in Settings > Sidebar",
             "command": {"type": "removeActiveProjects"},
         },
     ])

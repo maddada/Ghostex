@@ -157,7 +157,7 @@ fn remote_project_like(
 
 /// CDXC:Coordinators 2026-09-30 WHY:
 /// The task reaches the thread as a message from the coordinator (so its chat shows who sent it and `Reply to` names the coordinator), wrapped with the goal, standing instructions and reporting rules (memory notes are the coordinator's own since 2026-11-07, brief.rs `thread_brief`). The thread is linked before its agent starts, so the supervisor sees its first turn from the beginning.
-pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
+pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     let title = flag_text(&parsed.flags, "title")
         .ok_or_else(|| CliError::Other("start-thread needs --title \"<3 to 6 words>\".".into()))?;
     let task = text_or_file(parsed, "task", "no thread was started")?
@@ -445,6 +445,29 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
             "The create response has no session id. Run ghostex coordinator status before retrying.".into(),
         ));
     }
+    let explicit_links: Vec<String> = {
+        let mut values = Vec::new();
+        let mut i = 0;
+        while i < raw_args.len() {
+            if let Some(v) = raw_args[i].strip_prefix("--link=") {
+                if !v.trim().is_empty() {
+                    values.push(v.trim().to_string());
+                }
+            } else if raw_args[i] == "--link" {
+                if let Some(v) = raw_args.get(i + 1) {
+                    if !v.trim().is_empty() {
+                        values.push(v.trim().to_string());
+                    }
+                    i += 1;
+                }
+            }
+            i += 1;
+        }
+        values
+    };
+    let explicit_item = flag_text(&parsed.flags, "item");
+    let explicit_from = flag_text(&parsed.flags, "from");
+    let no_item = parsed.flags.truthy("noItem");
     let linked = match &remote_server_id {
         Some(server_id) => call_gxserver_rpc(
             "/api/linkRemoteCoordinatorThread",
@@ -462,9 +485,8 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
             }),
             &local_flags,
         )?,
-        None => call_gxserver_rpc(
-            "/api/linkCoordinatorThread",
-            &json!({
+        None => {
+            let mut body = json!({
                 "coordinatorProjectId": coordinator["projectId"],
                 "coordinatorSessionId": coordinator["sessionId"],
                 "projectId": project_id,
@@ -478,9 +500,44 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
                 "title": title,
                 "page": flag_text(&parsed.flags, "page"),
                 "pageAsk": flag_text(&parsed.flags, "pageAsk"),
-            }),
-            &flags,
-        )?,
+            });
+            if let Some(ref item_ref) = explicit_item {
+                body["item"] = json!(item_ref);
+            }
+            if let Some(ref from_ref) = explicit_from {
+                body["from"] = json!(from_ref);
+            }
+            if !explicit_links.is_empty() {
+                body["links"] = json!(explicit_links);
+            }
+            if no_item {
+                body["noItem"] = json!(true);
+            }
+            call_gxserver_rpc("/api/linkCoordinatorThread", &body, &flags)?
+        }
+    };
+    let auto_item_ref = linked
+        .get("itemRef")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    // Re-wrap the brief with the assigned work item ref (`W<n>`) so the worker thread can move its
+    // own ticket directly (`ghostex coordinator item now/done`).
+    let message = match auto_item_ref.as_deref() {
+        Some(item_ref) => {
+            let tagged_task = format!("{}\n\nYour work item: {item_ref}.", task.trim_end());
+            let updated_brief = thread_brief(
+                &BriefContext {
+                    goal: agents::text(coordinator, "goal"),
+                    instructions: agents::text(coordinator, "instructions"),
+                    worktree: parsed.flags.truthy("worktree"),
+                },
+                &tagged_task,
+            );
+            agent_message(&sender(&sender_row), &updated_brief)
+        }
+        None => message,
     };
     // The new thread may read where its brief came from (a thread on this computer only: the
     // file is here).
@@ -577,6 +634,9 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
     if let Some(account) = &account_receipt {
         result["account"] = account.clone();
     }
+    if let Some(ref item_ref) = auto_item_ref {
+        result["itemRef"] = json!(item_ref);
+    }
     if let Some(work) = &work_note {
         result["work"] = json!(work);
     }
@@ -609,7 +669,7 @@ pub(super) fn start_thread(parsed: &ParsedArgs) -> CliResult<()> {
         if status == "pending" {
             compact["note"] = json!(note);
         }
-        for key in ["account", "work"] {
+        for key in ["account", "work", "itemRef"] {
             if let Some(value) = result.get(key) {
                 compact[key] = value.clone();
             }
@@ -1065,17 +1125,23 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
     let caller = agents::caller()?;
     let global_ref = agents::text(&caller, "globalRef").to_string();
     let flags = agents::inventory_flags(&server_flags(&parsed.flags), &global_ref)?;
-    let result = call_gxserver_rpc(
-        "/api/sendCoordinatorThreadNote",
-        &json!({
-            "projectId": caller["projectId"],
-            "sessionId": caller["sessionId"],
-            "note": note,
-        }),
-        &flags,
-    )?;
+    let wake = parsed.flags.truthy("wake");
+    let mut body = json!({
+        "projectId": caller["projectId"],
+        "sessionId": caller["sessionId"],
+        "note": note,
+    });
+    if wake {
+        body["wake"] = json!(true);
+    }
+    let result = call_gxserver_rpc("/api/sendCoordinatorThreadNote", &body, &flags)?;
     if parsed.flags.truthy("json") {
         print_json(&result);
+    } else if result.get("silent").and_then(Value::as_bool) == Some(true) {
+        println!(
+            "Recorded note silently (updated Being built; coordinator will see it in digest): {}",
+            agents::text(&result, "note")
+        );
     } else if result.get("queued").and_then(Value::as_bool) == Some(true) {
         println!(
             "Queued for the coordinator (it is compacting): {}",

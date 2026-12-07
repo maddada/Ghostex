@@ -10,7 +10,7 @@ use serde_json::Value;
 /// state marker. New installs (no settings file yet, or setup in progress) get no modal.
 ///
 /// CDXC:AgentProviders 2026-11-24 WHY:
-/// Same one-time marker shape as `migrate_sidebar_rail_default_once` (sidebar_rail_default.rs):
+/// Same one-time marker shape as `keep_old_dark_look_once` (dark_look_default.rs):
 /// runs before anything reads the settings file so the app opens the announcement once after
 /// updating, and never again after. Unreadable or unwriteable files skip writing the marker so
 /// the next start retries cleanly.

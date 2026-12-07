@@ -354,8 +354,10 @@ pub struct Document {
     /// an array, empty when none. Family f.
     pub secret_requests: Tri<Value>,
     /// The cards above the composer the core makes itself (`extras::composer_cards::project`):
-    /// Agent not responding and Branch changed, an array, empty when none. Family f.
+    /// Agent not responding, Branch changed, and Coordinators v2 rollout cards. Family f.
     pub composer_cards: Tri<Value>,
+    /// Coordinators v2 rollout summary (`coordinatorThreads.v2Upgrade`), `null` on non-coordinators.
+    pub coordinator_v2: Tri<Value>,
     /// Ghostex Collab (`extras::collab::project`): who watches and types, the owner's "Message
     /// from" cards, a guest's waiting rows and chat box note; `null` while not shared. Family f.
     pub collab: Tri<Value>,

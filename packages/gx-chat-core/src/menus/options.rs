@@ -317,17 +317,17 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
                     .is_some_and(|catalog| options_may_resolve(catalog, can_send_key))),
         mode_note: None,
     };
-    if crate::menus::mode_restart::restart_pending(state) {
+    let waiting_note = if crate::menus::mode_restart::restart_pending(state) {
+        Some(crate::menus::mode_restart::restart_pill_note(state))
+    } else {
+        crate::menus::chrome_switch::pill_suffix(state)
+    };
+    if let Some(note) = waiting_note {
         option_labels.mode = Some(crate::menus::mode_restart::pill_label(
             option_labels.mode.as_deref(),
+            &note,
         ));
-        option_labels.mode_note = Some(crate::menus::mode_restart::PILL_SUFFIX.to_string());
-    } else if let Some(suffix) = crate::menus::chrome_switch::pill_suffix(state) {
-        option_labels.mode = Some(match option_labels.mode.as_deref() {
-            Some(label) if !label.is_empty() => format!("{label} · {suffix}"),
-            _ => suffix.to_string(),
-        });
-        option_labels.mode_note = Some(suffix.to_string());
+        option_labels.mode_note = Some(note);
     }
     // Never show "Default", "Default (recommended)", "Auto", "Model", or blank when the agent has
     // a concrete model list: resolve to the agent's concrete default model from the catalog.

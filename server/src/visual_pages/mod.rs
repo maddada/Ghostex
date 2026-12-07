@@ -59,7 +59,9 @@ pub(crate) use forward::{
     page_blocks, page_question_tags, read_forwarded_thread_pages, stored_page, ForwardPage,
     READ_VISUAL_PAGE_ENDPOINT,
 };
-pub(crate) use guards::{generic_title_refusal, question_placement_refusal};
+pub(crate) use guards::{
+    generic_title_refusal, internal_id_title_refusal, page_look_refusal, question_placement_refusal,
+};
 pub(crate) use guest::{
     guest_file_page, guest_page, guest_page_answers_message, save_guest_answers,
 };
@@ -75,7 +77,7 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub(crate) use prepare::{page_too_large, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, publish_page, published_page_summary,
+    handle_publish_visual_page_http, publish_page, publish_system_page, published_page_summary,
     visual_block_for_published_page, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
     PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
@@ -95,7 +97,10 @@ pub(crate) use source::{
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
-pub(crate) use store::{page_source_path, prune_old_pages, VISUAL_PAGE_MAX_BYTES};
+pub(crate) use store::{
+    page_exists as page_is_stored, page_from_thread, page_source_path, prune_old_pages,
+    VISUAL_PAGE_MAX_BYTES,
+};
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
     handle_store_http as handle_store_visual_page_thumbnail_http,

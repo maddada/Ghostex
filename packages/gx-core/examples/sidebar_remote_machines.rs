@@ -108,56 +108,6 @@ fn ids(check: &dyn Fn(&str, bool, String)) {
             row.and_then(|row| row.menu_facts.session_routing_id.clone())
         ),
     );
-    // The app's browser tabs name a remote project by its machine-scoped id.
-    let mut with_tab = remote_inputs();
-    with_tab.host.browser_tabs = vec![ghostex_gx_core::BrowserTabInput {
-        project_id: format!("remote:{MACHINE}:project:R1"),
-        tab_id: "tab-1".to_string(),
-        title: "Docs".to_string(),
-        ..ghostex_gx_core::BrowserTabInput::default()
-    }];
-    let view = remote_view(&core, with_tab);
-    let rows = view
-        .groups
-        .iter()
-        .find(|group| group.core.group_id == format!("remote:{MACHINE}:group:R1"))
-        .map(|group| {
-            group
-                .core
-                .sessions
-                .iter()
-                .map(|session| session.row.sidebar_session_id.clone())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    check(
-        "a browser tab of a remote project splices in by its scoped id",
-        rows.iter().any(|id| {
-            *id == format!(
-                "gpui-browser:{}:tab-1",
-                ghostex_gx_core::encode_uri_component(&format!("remote:{MACHINE}:project:R1"))
-            )
-        }),
-        format!("{rows:?}"),
-    );
-    // And a tab named by the RAW project id belongs to no machine's list.
-    let mut wrong_tab = remote_inputs();
-    wrong_tab.host.browser_tabs = vec![ghostex_gx_core::BrowserTabInput {
-        project_id: "R1".to_string(),
-        tab_id: "tab-2".to_string(),
-        title: "Docs".to_string(),
-        ..ghostex_gx_core::BrowserTabInput::default()
-    }];
-    let view = remote_view(&core, wrong_tab);
-    check(
-        "a tab named by the raw project id is not spliced in",
-        !view
-            .groups
-            .iter()
-            .flat_map(|group| group.core.sessions.iter())
-            .any(|session| session.row.sidebar_session_id.contains("tab-2")),
-        "a raw-id tab reached a remote group".to_string(),
-    );
 }
 
 /// The tabs and their badges, one of which is counted for a machine the list is not built for.

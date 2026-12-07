@@ -36,6 +36,7 @@ fn opens_in_browser(kind: GpuiAppModalKind) -> bool {
             | GpuiAppModalKind::WorkLinkPicker
             | GpuiAppModalKind::AddSessionLink
             | GpuiAppModalKind::NativeModeIntro
+            | GpuiAppModalKind::CoordinatorsV2Intro
     )
 }
 
@@ -163,6 +164,7 @@ impl GhostexGpuiApp {
             }
             GpuiAppModalKind::WorkLinkPicker => self.open_gpui_work_link_picker_modal(message, cx),
             GpuiAppModalKind::NativeModeIntro => self.open_gpui_native_mode_intro_modal(cx),
+            GpuiAppModalKind::CoordinatorsV2Intro => self.open_gpui_coordinators_v2_intro_modal(cx),
             _ => {}
         }
     }
@@ -179,14 +181,20 @@ impl GhostexGpuiApp {
         let search = web_sys::window()
             .and_then(|w| w.location().search().ok())
             .unwrap_or_default();
-        if !search.contains("previewModal=nativeModeIntro") {
+        let open_native = search.contains("previewModal=nativeModeIntro");
+        let open_cv2 = search.contains("previewModal=coordinatorsV2Intro");
+        if !open_native && !open_cv2 {
             return;
         }
         OPENED.store(true, Ordering::Relaxed);
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.open_gpui_native_mode_intro_modal(cx);
+                if open_cv2 {
+                    app.open_gpui_coordinators_v2_intro_modal(cx);
+                } else {
+                    app.open_gpui_native_mode_intro_modal(cx);
+                }
             });
         });
     }
@@ -216,6 +224,66 @@ impl GhostexGpuiApp {
             NATIVE_MODE_INTRO_MODAL_INITIAL_HEIGHT,
             move |window, cx| {
                 cx.new(|cx| GpuiNativeModeIntroModalWindow::new(config, host, window, cx))
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn open_gpui_coordinators_v2_intro_modal(&mut self, cx: &mut Context<Self>) {
+        use crate::app::window::{
+            COORDINATORS_V2_INTRO_MODAL_INITIAL_HEIGHT, COORDINATORS_V2_INTRO_MODAL_WIDTH,
+            CoordinatorsV2IntroCommand, CoordinatorsV2IntroHost, CoordinatorsV2IntroModalConfig,
+            GpuiCoordinatorsV2IntroModalWindow,
+        };
+        let config = CoordinatorsV2IntroModalConfig {
+            palette: self.gpui_native_dialog_palette(),
+        };
+        let host: CoordinatorsV2IntroHost =
+            self.native_app_modal_host(cx, |app, command, cx| match command {
+                CoordinatorsV2IntroCommand::LookAtNumbers => {
+                    app.release_native_app_modal_window(GpuiAppModalKind::CoordinatorsV2Intro, cx);
+                    cx.spawn(async move |this, cx| {
+                        let result = crate::app::gx_store::gx_rpc(
+                            None,
+                            "/api/openCoordinatorsV2NumbersPage",
+                            serde_json::json!({}),
+                        )
+                        .await;
+                        let _ = this.update(cx, |app, cx| match result {
+                            Ok(value) => {
+                                if let Some(url) = value
+                                    .get("url")
+                                    .and_then(serde_json::Value::as_str)
+                                    .filter(|u| !u.is_empty())
+                                {
+                                    if let Some(win) = web_sys::window() {
+                                        let _ = win.open_with_url_and_target(url, "_blank");
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                app.dispatch_gpui_app_modal_toast(
+                                    "error",
+                                    "Could not open numbers page",
+                                    &err.message,
+                                    cx,
+                                );
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                CoordinatorsV2IntroCommand::Dismiss => {
+                    app.release_native_app_modal_window(GpuiAppModalKind::CoordinatorsV2Intro, cx);
+                    cx.notify();
+                }
+            });
+        self.open_native_app_modal(
+            GpuiAppModalKind::CoordinatorsV2Intro,
+            COORDINATORS_V2_INTRO_MODAL_WIDTH,
+            COORDINATORS_V2_INTRO_MODAL_INITIAL_HEIGHT,
+            move |window, cx| {
+                cx.new(|cx| GpuiCoordinatorsV2IntroModalWindow::new(config, host, window, cx))
             },
             cx,
         );

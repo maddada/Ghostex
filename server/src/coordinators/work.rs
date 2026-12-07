@@ -763,6 +763,9 @@ pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkI
 /// How many open, unsnoozed asks a coordinator's active work items currently hold.
 /// Snoozed asks are excluded until `snoozed_until` has passed.
 pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
+    if super::v2_rollout::is_v1_silenced(db, key) {
+        return 0;
+    }
     let now = Utc::now();
     let Ok(mut statement) = db.prepare_cached(
         "SELECT asksJson FROM coordinator_work_items \
@@ -806,6 +809,9 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
         return counts;
     };
     for (key, asks_json) in rows.flatten() {
+        if super::v2_rollout::is_v1_silenced(db, &key) {
+            continue;
+        }
         let open = serde_json::from_str::<Vec<WorkAsk>>(&asks_json)
             .unwrap_or_default()
             .into_iter()
@@ -1479,10 +1485,20 @@ fn has_thread_activity_after_finish(item: &WorkItem, context: &WorkContext<'_>) 
         })
 }
 
-/// Attached threads that block marking an item done (still working, waiting, or unfinished).
-fn active_threads_blocking_done(item: &WorkItem, context: &WorkContext<'_>) -> Vec<String> {
+/// Attached threads that block marking an item done (still working, waiting, or unfinished),
+/// excluding `self_thread` when a worker thread itself is completing its own ticket.
+fn active_threads_blocking_done(
+    item: &WorkItem,
+    context: &WorkContext<'_>,
+    self_thread: Option<(&str, &str)>,
+) -> Vec<String> {
     let mut active = Vec::new();
     for thread in &item.threads {
+        if let Some((pid, sid)) = self_thread {
+            if thread.server_id.is_empty() && thread.project_id == pid && thread.session_id == sid {
+                continue;
+            }
+        }
         let Some(row) = context.thread(thread) else {
             continue;
         };
@@ -1902,6 +1918,11 @@ fn ask_value(ask: &WorkAsk) -> Value {
     if ask.withdrawn {
         out["withdrawn"] = json!(true);
     }
+    // An open ask whose snooze has run out is back in the dock as a reminder: every Inbox draws it
+    // with a clock (CDXC:Coordinators 2026-12-07 at `session_needs_you::REMINDER_KIND`).
+    if ask.is_open() && crate::session_needs_you::snooze_ended(ask.snoozed_until.as_deref()) {
+        out["reminder"] = json!(true);
+    }
     // A snooze still running; one that has ended reads as if there was none.
     if let Some((until, at)) = ask.snoozed_until.as_deref().and_then(|until| {
         let at = DateTime::parse_from_rfc3339(until)
@@ -2018,6 +2039,9 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         let evaluated = out["waits"].as_array().cloned().unwrap_or_default();
         if let Some(tag) = escalated_question_wait(item, &evaluated, context.now) {
             out["escalatedAsk"] = json!(tag);
+            // Only a reminder of a question the user already has: every Inbox draws its row with a
+            // clock (CDXC:Coordinators 2026-12-07 at `session_needs_you::REMINDER_KIND`).
+            out["reminder"] = json!(true);
         }
     }
     // Every wait it had is over and one was an event that has happened: delivered, for the
@@ -2982,6 +3006,27 @@ pub fn work_problems_note(
         problems.len()
     );
     Some((digest, note))
+}
+
+/// Marks one finished work item as already surfaced to the user (`user_seen_at`), e.g. when a
+/// worker's `quiet-self-done` completion auto-posted a `Done:` `StatusNote` directly into Inbox
+/// Statuses, so `unseen_finished_note` does not prompt the coordinator to build a duplicate
+/// "Finished since you looked" page. The `StatusNote` itself remains unread until marked Seen.
+pub fn mark_item_user_seen(db: &Connection, key: &SessionKey, item_ref: &str) -> bool {
+    let Some(number) = item_number_of(item_ref) else {
+        return false;
+    };
+    let Ok(items) = list_work_items(db, key) else {
+        return false;
+    };
+    let Some(mut item) = items.into_iter().find(|entry| entry.number == number) else {
+        return false;
+    };
+    if item.finished_at.is_none() || item.user_seen_at.is_some() {
+        return false;
+    }
+    item.user_seen_at = Some(now_iso());
+    write_work_item(db, key, &item).is_ok()
 }
 
 /// A compact `<ghostex-system>` reminder for the "Finished since you looked" pile (work-items
@@ -4044,6 +4089,12 @@ pub fn handle_work_request(
             // pass internal `byUser: true` (stripped on `/api/coordinatorWork`) so desktop, web and
             // 11.2.1+ phone users are never blocked.
             let by_user = params.get("byUser").and_then(Value::as_bool) == Some(true);
+            let by_thread: Option<(String, String)> = params.get("byThread").and_then(|v| {
+                Some((
+                    v.get("projectId")?.as_str()?.to_string(),
+                    v.get("sessionId")?.as_str()?.to_string(),
+                ))
+            });
             let force = params.get("force").and_then(Value::as_bool) == Some(true);
             let final_done = params.get("final").and_then(Value::as_bool) == Some(true);
             let explicit_landed = match param_text(params, "landed") {
@@ -4084,7 +4135,10 @@ pub fn handle_work_request(
                     ))
                 })?;
                 if !force {
-                    let active = active_threads_blocking_done(&item, &context);
+                    let self_ref = by_thread
+                        .as_ref()
+                        .map(|(p, s)| (p.as_str(), s.as_str()));
+                    let active = active_threads_blocking_done(&item, &context, self_ref);
                     if !active.is_empty() {
                         return Err(bad(format!(
                             "Cannot mark {name} done while its thread is still active: {}. Wait for it to finish, detach it, or pass --force.",
@@ -4099,6 +4153,17 @@ pub fn handle_work_request(
                         )));
                     }
                     if repeating.is_none() {
+                        // Coordinators v2: auto-tick a single linked user request (or any request
+                        // when a worker completes its own ticket) so agents stop spending hundreds
+                        // of bookkeeping `item step --request --done` calls.
+                        if by_thread.is_some() || item.requests.len() == 1 {
+                            for req in &mut item.requests {
+                                if !req.done {
+                                    req.done = true;
+                                    req.done_at = Some(now.clone());
+                                }
+                            }
+                        }
                         let unticked: Vec<String> = item
                             .requests
                             .iter()

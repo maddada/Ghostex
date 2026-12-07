@@ -4,6 +4,9 @@
 //!
 //! CDXC:Secrets 2026-11-19 DECISION:
 //! User: "keep the chat box usable while a secret card is open. Typed text goes to the chat as normal; the secret is only ever taken from the card's own field. If the worry is someone pasting a secret into the chat box by mistake, a warning when the text looks like a key (e.g. lin_api_…, sk-…) would cover it without blocking." The chat box no longer locks while a private secret card is open; instead text that looks like a key (a known key prefix, a private key block, or a long random-looking token) shows a quiet warning above the chat box at the first Send, and only a second Send of the same text posts it. Ordinary text is never held, and word-shaped tokens (branch names, identifiers, ARNs, paths) are ordinary text.
+//!
+//! CDXC:Secrets 2026-12-07 DECISION:
+//! User: "also in this case it wasn't a secret it was a link so we should detect if it's a link and not hold it" (after a claude.ai artifact share link with `?sk=…` was held as a key). URLs, including their paths, userinfo, query parameters (`?sk=…`, `?token=…`) and fragments, are skipped whole before splitting on `:` and `=`, so a link never holds Send or keeps a draft off gxserver. Supersedes the 2026-11-20 link-splitting rule; keys pasted on their own (or in a local path, outside a link) are still caught.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/secret_send_warning.rs (desktop and web), apps/mobile/app/src/chat/rust/secretLike.ts (the phone's copy of this rule, which must decide at Send without waiting on the core), tests/fixtures/secret_like.json (the strings both copies are checked against), `draft_sync.rs` (no draft save while this matches).
 
 /// One known key or token prefix and what follows it in a real key.
@@ -123,49 +126,190 @@ fn file_name(token: &str) -> bool {
     })
 }
 
-/// The words of `text`, split at whitespace (U+FEFF and U+0085 included, as the phone's copy
-/// splits), quotes, brackets and the `=`/`:` of `KEY=value`.
+/// Separators that end a word outside a URL: whitespace (U+FEFF and U+0085 included, as the
+/// phone's copy splits), quotes, brackets and the `=`/`:` of `KEY=value`.
+fn is_sep(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '\u{feff}'
+                | '\u{85}'
+                | '"'
+                | '\''
+                | '`'
+                | '='
+                | ':'
+                | ','
+                | ';'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '<'
+                | '>'
+        )
+}
+
+/// The words of `text` outside URLs, split at [`is_sep`].
+///
+/// URLs are skipped whole before splitting on `:` and `=`, so a link and its query parameters
+/// (`?sk=…`, `?token=…`) never count as a key (CDXC:Secrets 2026-12-07). Every slice points into
+/// `text`, so `mask_key_fragments` and `judged_tokens` keep exact byte offsets.
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| {
-        c.is_whitespace()
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let Some(first) = rest.chars().next() else {
+            break;
+        };
+        if is_sep(first) {
+            i += first.len_utf8();
+            continue;
+        }
+        if let Some(len) = url_prefix_len(rest) {
+            i += len;
+            continue;
+        }
+        let end = rest.find(is_sep).unwrap_or(rest.len());
+        out.push(&rest[..end]);
+        i += end;
+    }
+    out.into_iter()
+}
+
+/// If `rest` starts with a URL, its byte length; otherwise `None`.
+fn url_prefix_len(rest: &str) -> Option<usize> {
+    let end = url_end(rest);
+    (end > 0 && is_url(&rest[..end])).then_some(end)
+}
+
+/// Byte length of the URL-shaped run `rest` starts with: stops at whitespace, quotes, `<`/`>`,
+/// `{`/`}`, and an unmatched `)` or `]` (so `[label](https://…)` and `[https://…]` end before
+/// their closing bracket while balanced parens or an IPv6 `[::1]` stay inside the URL).
+fn url_end(rest: &str) -> usize {
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    for (idx, c) in rest.char_indices() {
+        if c.is_whitespace()
             || matches!(
                 c,
-                '\u{feff}'
-                    | '\u{85}'
-                    | '"'
-                    | '\''
-                    | '`'
-                    | '='
-                    | ':'
-                    | ','
-                    | ';'
-                    | '('
-                    | ')'
-                    | '['
-                    | ']'
-                    | '{'
-                    | '}'
-                    | '<'
-                    | '>'
+                '\u{feff}' | '\u{85}' | '"' | '\'' | '`' | '<' | '>' | '{' | '}'
             )
+        {
+            return idx;
+        }
+        match c {
+            '(' => paren_depth += 1,
+            ')' => {
+                if paren_depth == 0 {
+                    return idx;
+                }
+                paren_depth -= 1;
+            }
+            '[' => bracket_depth += 1,
+            ']' => {
+                if bracket_depth == 0 {
+                    return idx;
+                }
+                bracket_depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    rest.len()
+}
+
+/// Whether `candidate` is a URL: a `scheme://…` link, a `www.<domain>` link, or a bare lowercase
+/// `domain[:port]/…`, `domain[:port]?…`, `localhost[:port]/…` or `localhost[:port]?…` link.
+fn is_url(candidate: &str) -> bool {
+    if let Some((scheme, after)) = candidate.split_once("://") {
+        if is_url_scheme(scheme) && !after.is_empty() {
+            return true;
+        }
+    }
+    is_bare_url(candidate)
+}
+
+/// An RFC 3986 scheme (`https`, `http`, `ws`, `vscode-insiders`, …): 2 to 20 ASCII characters
+/// starting with a letter, holding only letters, digits, `+`, `-` and `.`.
+fn is_url_scheme(scheme: &str) -> bool {
+    let mut chars = scheme.chars();
+    (2..=20).contains(&scheme.len())
+        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// A scheme-less link: `www.<domain>` (even bare, or with `/`, `?`, `#`, `:port`), or a lowercase
+/// `<domain>` / `localhost` followed by an optional `:port` and `/` or `?`.
+fn is_bare_url(candidate: &str) -> bool {
+    let host_end = candidate
+        .find(['/', '?', '#', ':'])
+        .unwrap_or(candidate.len());
+    let host = &candidate[..host_end];
+    let mut tail = &candidate[host_end..];
+    let www = host.len() >= 4 && host[..4].eq_ignore_ascii_case("www.");
+    let valid_host = if www {
+        is_domain(&host.to_ascii_lowercase())
+    } else {
+        host == "localhost" || is_domain(host)
+    };
+    if !valid_host {
+        return false;
+    }
+    if let Some(after_colon) = tail.strip_prefix(':') {
+        let digits = after_colon.bytes().take_while(u8::is_ascii_digit).count();
+        if !(1..=5).contains(&digits) {
+            return false;
+        }
+        tail = &after_colon[digits..];
+    }
+    tail.starts_with('/')
+        || tail.starts_with('?')
+        || (www && (tail.is_empty() || tail.starts_with('#')))
+}
+
+/// A lowercase dotted domain name whose TLD is 2 to 24 ASCII letters (`claude.ai`,
+/// `www.example.com`).
+fn is_domain(host: &str) -> bool {
+    let mut labels = host.split('.');
+    let Some(first) = labels.next() else {
+        return false;
+    };
+    let valid_label = |label: &str| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    if !valid_label(first) {
+        return false;
+    }
+    let mut last = None;
+    for label in labels {
+        if !valid_label(label) {
+            return false;
+        }
+        last = Some(label);
+    }
+    last.is_some_and(|tld| {
+        (2..=24).contains(&tld.len()) && tld.bytes().all(|b| b.is_ascii_lowercase())
     })
-    .filter(|token| !token.is_empty())
 }
 
-/// A known prefix's key or an AWS key id at the start of `token` or of one of its pieces of a link
-/// or path (`url_pieces`).
+/// A known prefix's key or an AWS key id at the start of `token` or of one of its pieces of a
+/// local path (`path_pieces`). URLs are already skipped by [`tokens`].
 fn known_key(token: &str) -> bool {
-    url_pieces(token).any(|piece| known_prefix(piece) || aws_key_id(piece))
+    path_pieces(token).any(|piece| known_prefix(piece) || aws_key_id(piece))
 }
 
-/// `token` split at `/`, `?`, `&` and `@`, where a key sits in a link or path
-/// (`https://host/hook/<key>`, `?<key>&x=1`, `https://<key>@host`) without starting the word.
-///
-/// CDXC:Secrets 2026-11-20 WHY:
-/// A security review of the ClipBook fix found a prefixed key inside a link or a path missed every
-/// time, as a prefix was only looked for at the start of a word. Only the prefix and AWS checks
-/// split here; a word with `//` or a leading `/` is still never judged random as a whole.
-fn url_pieces(token: &str) -> impl Iterator<Item = &str> {
+/// `token` split at `/`, `?`, `&` and `@`, where a key sits inside a local path (`~/notes/<key>`)
+/// or after `@` without starting the word. URLs never reach here (CDXC:Secrets 2026-12-07).
+fn path_pieces(token: &str) -> impl Iterator<Item = &str> {
     token.split(['/', '?', '&', '@'])
 }
 
@@ -265,7 +409,7 @@ fn key_fragment(token: &str, path: bool) -> bool {
     if known_key(token) || random_token(token) {
         return true;
     }
-    let prefixed = url_pieces(token).any(|piece| {
+    let prefixed = path_pieces(token).any(|piece| {
         PREFIXES.iter().any(|known| {
             piece.strip_prefix(known.prefix).is_some_and(|rest| {
                 let run = body_run(rest, known.separators);
@@ -273,7 +417,7 @@ fn key_fragment(token: &str, path: bool) -> bool {
             })
         })
     });
-    let aws = url_pieces(token).any(|piece| {
+    let aws = path_pieces(token).any(|piece| {
         ["AKIA", "ASIA"].iter().any(|prefix| {
             piece.strip_prefix(prefix).is_some_and(|rest| {
                 rest.chars()

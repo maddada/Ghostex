@@ -129,6 +129,16 @@ pub fn document_with_board(
     into.side_chats_panel = Tri::Value(side_chats_panel);
     into.secret_requests = Tri::Value(secret_requests::project(state));
     into.composer_cards = Tri::Value(crate::extras::composer_cards::project(state, context));
+    into.coordinator_v2 = Tri::Value(
+        state
+            .session
+            .coordinator_threads
+            .as_deref()
+            .and_then(|threads| threads.get("v2Upgrade"))
+            .filter(|value| value.is_object())
+            .cloned()
+            .unwrap_or(Value::Null),
+    );
     into.collab = Tri::Value(crate::extras::collab::project(state));
     // The approval waiting on the agent is a dock row, so its card steps aside; answered ones
     // settle in the dock too (`dock_approvals`).

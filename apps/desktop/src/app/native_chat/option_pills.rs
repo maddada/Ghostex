@@ -387,10 +387,10 @@ impl NativeChatView {
             .as_array()
             .is_some_and(|rows| !rows.is_empty())
         {
-            width += 30.0 * scale;
-            if let Some(note) = values["modeNote"].as_str() {
-                width += text_width(note) + 4.0 * scale;
-            }
+            let note = values["modeNote"]
+                .as_str()
+                .map_or(0.0, |note| text_width(note) + 4.0 * scale);
+            width += (30.0 * scale + note).min(pill_max_width("mode") * scale);
         }
         width - self.option_pills_lead_in(values) * scale
     }
@@ -495,9 +495,15 @@ impl NativeChatView {
 }
 
 /// The widest a pill grows before its text is cut: the model name gets the room, since it is the
-/// longest label (provider/model), the options pill stays compact.
+/// longest label (provider/model), the options pill stays compact. The mode pill is a glyph alone
+/// except while a restart waits, when its note says what it waits on ("Chrome on when idle · 2
+/// background tasks running", gx-chat-core menus/mode_restart.rs), so it may grow for that note.
 fn pill_max_width(kind: &str) -> f32 {
-    if kind == "model" { 320.0 } else { 160.0 }
+    match kind {
+        "model" => 320.0,
+        "mode" => 360.0,
+        _ => 160.0,
+    }
 }
 
 /// The agent's accent, with the white and near-white ones turned to ink on a light theme.

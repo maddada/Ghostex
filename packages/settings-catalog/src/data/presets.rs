@@ -282,7 +282,6 @@ pub const SIDEBAR_SETTINGS_PRESETS: J = J::Arr(&[
             J::Obj(&[
                 ("showProjectIcons", J::Bool(true)),
                 ("hideSessionAgentIconUntilHover", J::Bool(false)),
-                ("hideBrowserFaviconUntilHover", J::Bool(false)),
                 ("hideLastActiveTimeOnSessionCards", J::Bool(true)),
                 ("hideProjectHeaderDiffStats", J::Bool(false)),
                 ("showProjectEditorDiffFileCount", J::Bool(false)),
@@ -297,7 +296,6 @@ pub const SIDEBAR_SETTINGS_PRESETS: J = J::Arr(&[
             J::Obj(&[
                 ("showProjectIcons", J::Bool(true)),
                 ("hideSessionAgentIconUntilHover", J::Bool(true)),
-                ("hideBrowserFaviconUntilHover", J::Bool(false)),
                 ("hideLastActiveTimeOnSessionCards", J::Bool(false)),
                 ("hideProjectHeaderDiffStats", J::Bool(true)),
                 ("showProjectEditorDiffFileCount", J::Bool(false)),
@@ -312,7 +310,6 @@ pub const SIDEBAR_SETTINGS_PRESETS: J = J::Arr(&[
             J::Obj(&[
                 ("showProjectIcons", J::Bool(false)),
                 ("hideSessionAgentIconUntilHover", J::Bool(true)),
-                ("hideBrowserFaviconUntilHover", J::Bool(true)),
                 ("hideLastActiveTimeOnSessionCards", J::Bool(true)),
                 ("hideProjectHeaderDiffStats", J::Bool(true)),
                 ("showProjectEditorDiffFileCount", J::Bool(false)),
@@ -327,7 +324,6 @@ pub const SIDEBAR_SETTINGS_PRESETS: J = J::Arr(&[
             J::Obj(&[
                 ("showProjectIcons", J::Bool(true)),
                 ("hideSessionAgentIconUntilHover", J::Bool(false)),
-                ("hideBrowserFaviconUntilHover", J::Bool(false)),
                 ("hideLastActiveTimeOnSessionCards", J::Bool(false)),
                 ("hideProjectHeaderDiffStats", J::Bool(false)),
                 ("showProjectEditorDiffFileCount", J::Bool(false)),
@@ -339,7 +335,6 @@ pub const SIDEBAR_SETTINGS_PRESETS: J = J::Arr(&[
 pub const SIDEBAR_SETTINGS_PRESET_KEYS: &[&str] = &[
     "showProjectIcons",
     "hideSessionAgentIconUntilHover",
-    "hideBrowserFaviconUntilHover",
     "hideLastActiveTimeOnSessionCards",
     "hideProjectHeaderDiffStats",
     "showProjectEditorDiffFileCount",

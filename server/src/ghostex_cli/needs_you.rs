@@ -49,6 +49,9 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             if free_text {
                 params.insert("freeText".into(), json!(true));
             }
+            if parsed.flags.truthy("holds") {
+                params.insert("holds".into(), json!(true));
+            }
             for key in ["detail", "command", "recommended"] {
                 if let Some(value) = flag(&parsed, key) {
                     params.insert(key.into(), json!(value));
@@ -60,15 +63,18 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 params.insert("answers".into(), json!(answers));
             }
         }
-        "status" => {
+        "status" | "suggest" => {
             let title = parsed
                 .rest
                 .first()
                 .cloned()
                 .or_else(|| flag(&parsed, "title"))
-                .ok_or_else(|| usage_error("status needs what it reports, as a short title."))?;
+                .ok_or_else(|| usage_error(&format!("{subcommand} needs a short title.")))?;
             params.insert("op".into(), json!("status"));
             params.insert("title".into(), json!(title));
+            if subcommand == "suggest" {
+                params.insert("kind".into(), json!("suggestion"));
+            }
             if let Some(detail) = flag(&parsed, "detail") {
                 params.insert("detail".into(), json!(detail));
             }
@@ -109,24 +115,33 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
 fn print_answer(subcommand: &str, answer: &Value) {
     let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or_default();
     match subcommand {
-        "add" if answer["coordinator"] == true => println!(
-            "{} added to your coordinator's Needs you ({}). The user's answer arrives as a message: \"{}: Done\".",
-            text("tag"),
-            text("item"),
-            text("tag"),
-        ),
+        "add" if answer["coordinator"] == true => {
+            let bucket = if answer["holds"] == true {
+                "Blocked"
+            } else {
+                "Pings"
+            };
+            println!(
+                "{} added to your coordinator's {bucket} ({}). The user's answer routes directly back to you as \"{}: <answer>\".",
+                text("tag"),
+                text("item"),
+                text("tag"),
+            );
+        }
         "add" => println!(
             "{} added above the chat box. The user's answer arrives as a message: \"{}: Done\".",
             text("tag"),
             text("tag"),
         ),
-        "status" if answer["coordinator"] == true => println!(
-            "{} added under Statuses in your coordinator's Inbox. It never pings; the user marks it Seen.",
+        "status" | "suggest" if answer["coordinator"] == true => println!(
+            "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user marks it Seen.",
             text("id"),
+            text("title"),
         ),
-        "status" => println!(
-            "{} added under Statuses in the Inbox above the chat box. It never pings; the user marks it Seen.",
+        "status" | "suggest" => println!(
+            "{} added under Statuses in the Inbox (\"{}\"). Silent; the user marks it Seen.",
             text("id"),
+            text("title"),
         ),
         "list" => {
             let items = answer["items"].as_array().cloned().unwrap_or_default();

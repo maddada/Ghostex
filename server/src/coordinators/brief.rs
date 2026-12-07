@@ -8,8 +8,10 @@ pub struct BriefContext<'a> {
     pub worktree: bool,
 }
 
-/// A report longer than this is cut, with a pointer to the full reply.
-pub const COORDINATOR_REPORT_MAX_CHARS: usize = 12_000;
+/// A report longer than this is cut, with a pointer to the full reply (`read-session-chat`).
+/// Coordinators v2 trims this from 12,000 to 2,800 chars so thread reports stop bloating
+/// coordinator context while full text stays one CLI read away.
+pub const COORDINATOR_REPORT_MAX_CHARS: usize = 2_800;
 
 /// Who a message is from, in the fields of the agent-message header.
 #[derive(Clone, Debug, Default)]
@@ -241,25 +243,14 @@ pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
         "\n\nMatch your title to your latest task: before starting a different one, run `ghostex coordinator rename-self \"<3 to 6 words>\"` (keep it if the user renamed you).",
     );
     brief.push_str(
-        "\n\nRules:\n\
-- End your turn with your report (what you did, files/branch/PR, verification, left/blocked). Ghostex forwards it; never message the coordinator (`ghostex agents send`, `send-session-chat-message`, `send-text`).\n\
-- After every push, run `ghostex coordinator note \"<commit> <one line>\"`, then keep going.\n\
-- Multiple tasks: finish all for one report, unless told to report after each (report the first and wait).\n\
-- Never ask the user directly or run `ghostex show`; put questions, mockups and full page file paths in your report and stop.\n\
-- Each question needs a subject title (never \"it\"/\"this\"), a short what/why line, a Markdown link (full URL or file path), and any full text to paste, post or run.\n\
-- Do not merge, push or delete anything unless asked.",
-    );
-    // CDXC:AgentSkills 2026-11-17 WHY: `ghostex-secrets` no longer loads on its own (agents/ghostex_note.rs `SECRETS_NOTE`) and a thread takes no launch note, so the brief names the verb.
-    brief.push_str(
-        "\n- For a secret (password, API key, token), run `ghostex secret request --label <what> --reason <why>`; never ask in your report.\n- Run Ghostex commands yourself; ask only for hands-on steps (Touch ID, Approve, browser sign-in, secret card). Never approve permission, Keychain, consent, pairing or sign-in prompts or type passwords/2FA.",
-    );
-    // CDXC:Coordinators 2026-11-18 WHY: a thread (S90:P3lv0:G76dp) reported, then a background
-    // "Wait for the PR diff reader to finish" it no longer needed ended; its task notification
-    // opened a new turn whose "the report above still stands, nothing else is needed" reached the
-    // coordinator as a second report and woke it. Part of the user's "A + C" (Q3887): a message
-    // that needs nothing should not wake an agent, so the thread stops leftover waits first.
-    brief.push_str(
-        "\n- Don't end mid-task waiting on background jobs; if one still runs, say so on your last line. Stop unneeded background commands and waits before reporting so they don't wake a stray report.\n- Mark your final report as a handover (non-empty sections; capitalize bullets and sub-bullets): ✅ Done, 🚀 Shipped, 📣 Comms, 🛫 Kicked off, 🔄 In progress, 📦 Held for release, 🧪 Untested; then ⚠️ Read this, 🛑 Blocked, 💡 Suggestions, ❓ Needs you (last).",
+        "\n\nRules (v2 self-service):\n\
+- Own your ticket: run `ghostex coordinator item now \"<step>\"` on major shifts, and `ghostex coordinator item done \"<summary>\" --landed main|app|release|phone|none` when finished (omit W<n>; no need to read `--help`; posts one `Done:` note silently to Statuses and auto-resolves unless `--wake` is needed for a merge/blocker).\n\
+- Live pages: unless your brief says draft-only, build v2 pages with `ghostex visual build` (use `tag=\"auto\"` for `<gx-question>`), publish directly via `ghostex show <file.html>` BEFORE calling `item done` (auto-checked in dark+light modes and delivered straight to the user's Inbox; `item done` refuses while a requested page is still unshown unless `--no-page`). Fix any gate refusal before ending your turn.\n\
+- Asking the user: when blocked on or needing a user decision, run `ghostex needs-you add \"<title>\" --detail \"<context>\" --answer A --answer B --recommended A` (add `--holds` if blocked waiting on them). Answers route directly back to you without waking the coordinator.\n\
+- Push notes: after a git push, run `ghostex coordinator note \"<commit> <one line>\"` (updates Being built silently; pass `--wake` only if urgent).\n\
+- Secrets: run `ghostex secret request --label <what> --reason <why>`. Never approve permission/sign-in prompts or type passwords/2FA.\n\
+- Never message the coordinator directly (`agents send`). Keep your final message short (headline, files/commit/PR, proof, caveats/untested) using marked sections (✅ Done, 🧪 Untested, ⚠️ Read this, 🛑 Blocked, 💡 Suggestions). Stop unneeded background waits before ending.\n\
+- Do not merge, push, or delete branches unless asked. Finish all tasks in one turn unless told to report after each.",
     );
     // CDXC:Coordinators 2026-11-20 WHY: user: "people really love screenshots ... when a coordinator has a worker use cua-driver (or test a website, any GUI work), it should tell the worker to take screenshots". The coordinator playbook asks for them in its brief; this line makes the thread do it even when the brief forgot, but only when it already drives a GUI, where they cost nothing.
     brief.push_str(

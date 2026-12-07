@@ -10,7 +10,10 @@
 //! packages/gx-chat-core/src/extras/inbox_statuses.rs; the phone draws the same section
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
-use super::work_cards::{DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label, dock_group_line};
+use super::work_cards::{
+    DOCK_CHEVRON, DOCK_GAP, DOCK_ROW_PAD_X, DOCK_TRAIL_BUTTON, DOCK_TRAIL_BUTTON_RIGHT,
+    dock_group_label, dock_group_line,
+};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -26,8 +29,8 @@ const STATUSES_MOTION: &str = "work-dock:statuses";
 pub(super) const STATUS_ICON: &str = "titlebar/file.svg";
 /// A to-do style status's mark: the to-do's checkbox, gray.
 pub(super) const NOTE_ICON: &str = "titlebar/checkbox.svg";
-/// The Seen check's slot at a row's end, where its time shows until the pointer is over the row.
-const SEEN_SLOT: f32 = 26.0;
+/// A coordinator suggestion status's mark, gray.
+const SUGGESTION_ICON: &str = "titlebar/bulb.svg";
 
 impl NativeChatView {
     /// The Statuses header and, unfolded, its rows and "N more". With rows `above` it, the groups'
@@ -106,7 +109,7 @@ impl NativeChatView {
             .child(
                 super::disclosure_motion::turned_chevron(turn, false)
                     .flex_shrink_0()
-                    .size(px(12.0 * s))
+                    .size(px(DOCK_CHEVRON * s))
                     .text_color(p.card_muted),
             )
             .when(above && (open || motion.is_some()), |header| {
@@ -191,7 +194,7 @@ impl NativeChatView {
         let end = div()
             .relative()
             .flex_shrink_0()
-            .min_w(px(SEEN_SLOT * s))
+            .min_w(px(DOCK_TRAIL_BUTTON * s))
             .flex()
             .items_center()
             .justify_end()
@@ -222,10 +225,10 @@ impl NativeChatView {
                         .role(gpui::Role::Button)
                         .aria_label(seen_label.clone())
                         .absolute()
-                        .right(px(-2.0 * s))
+                        .right(px(DOCK_TRAIL_BUTTON_RIGHT * s))
                         .top_0()
                         .bottom_0()
-                        .w(px(SEEN_SLOT * s))
+                        .w(px(DOCK_TRAIL_BUTTON * s))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -270,7 +273,15 @@ impl NativeChatView {
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
             .child(
                 svg()
-                    .path(if note { NOTE_ICON } else { STATUS_ICON })
+                    .path(if note {
+                        if text(row, "noteKind") == "suggestion" {
+                            SUGGESTION_ICON
+                        } else {
+                            NOTE_ICON
+                        }
+                    } else {
+                        STATUS_ICON
+                    })
                     .flex_shrink_0()
                     .size(px(13.0 * s))
                     .text_color(p.card_muted),

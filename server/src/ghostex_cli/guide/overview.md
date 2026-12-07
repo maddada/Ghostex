@@ -49,25 +49,21 @@ hotkeys Every shortcut and its default binding
   computers as one entry, unless Computers is set to A tab each), and the More Options menu under the three-lines button (☰) at
   the top right (Sort & Filter, Collapse All, then under a New heading Terminal, Coordinator and Browser, then
   Connect a Phone, Connect a Computer, Keep Awake, then Join Discord and Send Bug / Feedback, then the Tools and Ghostex submenus and
-  Settings; with the rail on, Commands, Agents Hub, All Automations and Ask Ghostex AI are the
-  rail's (pinned or under its ⋯), and with the Classic sidebar the menu lists them too; Ghostex holds New Window, Check for Updates, Restart Ghostex, Quit
+  Settings; Commands, Agents Hub, All Automations and Ask Ghostex AI are the
+  rail's (pinned or under its ⋯); Ghostex holds New Window, Check for Updates, Restart Ghostex, Quit
   Ghostex, and Quit Ghostex & BG Service, which also stops the background
   service and every session; Tools holds Import
   Sessions, Extensions, Dev servers and Resources). The
-  sidebar's top row holds Search, Add project, the Notifications bell (off by
+  sidebar's top row holds Add project, the Notifications bell (off by
   default, Settings > Extensions) and that menu button. Under it, the New session button (Cmd+N) starts a one-click chat
   draft with a setup bar above the message box to pick the project, folder,
   branch, or the No project and Coordinator toggle pills; the agent and model
   are picked from the model pill at the bottom left (Option+P, or Option+A). The bottom of the sidebar holds your
-  account usage meters, which are the last thing in it; point at them for the
-  small button that hides them. While they are hidden, the usage icon shows at
-  the bottom right when the pointer is at the bottom of the sidebar (point at
-  it to peek, click it to pin them). The workspace button (when Workspaces is on) sits on a
-  line of its own above the meters, at the left. There are no other buttons
-  down there: Settings is a row of the More Options menu and Commands is on the
-  rail's ⋯ menu (a row of More Options with the Classic sidebar), with
-  Cmd+, and Cmd+Shift+P as their hotkeys. Search is an icon button that keeps
-  its name and shortcut in its tooltip.
+  account usage meters, which are the last thing in it; the usage switch at the
+  rail's foot pins and unpins them (point at it to peek), and a right-click on
+  them offers Hide account usage. There are no other buttons down there:
+  Settings is a row of the More Options menu and Commands is on the rail's ⋯
+  menu, with Cmd+, and Cmd+Shift+P as their hotkeys.
 - **Work area**: your sessions, and the views open beside them. The sessions are
   a grid of terminal panes and tabs; each pane can show the raw terminal or the
   Session Chat rendering of the same agent conversation. Opening Code, Browser,
@@ -88,8 +84,8 @@ hotkeys Every shortcut and its default binding
 - **Settings** (Cmd+,): a narrow icon rail on the left with a page list beside it for the
   selected group. **Updates** (with how many updates count) and **Experience** sit on the rail by
   themselves at the top, and **About** by itself at the bottom; each opens its page with no list
-  beside it. The groups are **Interface** (Themes, Text & Fonts, Size & Zoom, Window & Layout),
-  **Working** (Chat, Boosts, Sidebar, Sidebar & Sessions, Terminal, Files & Links, Browser, Projects),
+  beside it. The groups are **Interface** (Themes, Text & Fonts, Size & Zoom, Window & Layout,
+  Sidebar, Sidebar & Sessions), **Working** (Chat, Boosts, Terminal, Files & Links, Browser, Projects),
   **Input** (Hotkeys, Dictation, Voice Agent), **Agents** / **Agents & accounts** (Agents, Accounts,
   Coordinators, Permissions, Autopilot, Secrets, Integrations, Grok Bot), **Connect** / **Connections** (Remote, Sync,
   Collab, Sharing), **System** (Notifications, Power & Sleep, Security) and **Extensions** (the

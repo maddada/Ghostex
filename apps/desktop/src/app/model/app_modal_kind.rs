@@ -59,6 +59,8 @@ pub(crate) enum GpuiAppModalKind {
     NewBot,
     /// The one-time Native mode announcement modal (app/native_mode_intro.rs).
     NativeModeIntro,
+    /// The one-time Coordinators v2 announcement modal (app/coordinators_v2_intro.rs).
+    CoordinatorsV2Intro,
     /// A GBot's Profile, Instructions and Memory, from its row (gbot_settings_modal_lifecycle.rs).
     GbotSettings,
     /// Import Team… and Export Team… from Main Hub's GBots heading (gbot_team_modal_lifecycle.rs).
@@ -146,6 +148,7 @@ impl GpuiAppModalKind {
             "newGbot" => Some(Self::NewGbot),
             "newBot" => Some(Self::NewBot),
             "nativeModeIntro" => Some(Self::NativeModeIntro),
+            "coordinatorsV2Intro" => Some(Self::CoordinatorsV2Intro),
             "gbotSettings" => Some(Self::GbotSettings),
             "gbotTeam" => Some(Self::GbotTeam),
             "makeCoordinator" => Some(Self::MakeCoordinator),
@@ -207,6 +210,7 @@ impl GpuiAppModalKind {
             Self::NewGbot => "newGbot",
             Self::NewBot => "newBot",
             Self::NativeModeIntro => "nativeModeIntro",
+            Self::CoordinatorsV2Intro => "coordinatorsV2Intro",
             Self::GbotSettings => "gbotSettings",
             Self::GbotTeam => "gbotTeam",
             Self::MakeCoordinator => "makeCoordinator",
@@ -265,6 +269,7 @@ impl GpuiAppModalKind {
             Self::NewGbot => "Ghostex New GBot",
             Self::NewBot => "Ghostex New Bot",
             Self::NativeModeIntro => "Ghostex Native Mode",
+            Self::CoordinatorsV2Intro => "Meet Coordinators v2",
             Self::GbotSettings => "Ghostex GBot Settings",
             Self::GbotTeam => "Ghostex GBots Team",
             Self::MakeCoordinator => "Ghostex Make Coordinator",
@@ -464,6 +469,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_WIDTH),
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_INITIAL_HEIGHT),
             ),
+            Self::CoordinatorsV2Intro => size(
+                px(crate::app::window::COORDINATORS_V2_INTRO_MODAL_WIDTH),
+                px(crate::app::window::COORDINATORS_V2_INTRO_MODAL_INITIAL_HEIGHT),
+            ),
             Self::GbotSettings => size(
                 px(crate::app::window::GBOT_SETTINGS_MODAL_WIDTH),
                 px(crate::app::window::GBOT_SETTINGS_MODAL_INITIAL_HEIGHT),
@@ -629,6 +638,7 @@ impl GpuiAppModalKind {
             | Self::NewGbot
             | Self::NewBot
             | Self::NativeModeIntro
+            | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
             | Self::ChiefNewChat
