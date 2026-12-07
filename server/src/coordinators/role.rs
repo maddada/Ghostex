@@ -155,7 +155,7 @@ pub const PLAYBOOK_OVERRIDES_PRECEDENCE: &str = "The user wrote these overrides 
 /// User: "Let us actually make people override parts of the original playbook, not edit it ok? So they have a section for overriding any part of the playbook so this way updates still work and all that. we need to add a note that what the user mentions in the override below takes higher precedence than the playbook instructions since the playbook instructions are general while the overrides are specific to the actual current user". Ghostex's playbook is never edited any more; the user's overrides (one text for every coordinator) follow it under their own heading with that precedence line.
 /// The reply format a coordinator's guide ends with while Marked handovers is Off (see
 /// `coordinator_guide_for`): news in prose.
-pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: your work items are your status. Each reply is a couple of sentences of news, then only what the dock and the Work panel cannot hold (a cause or diagnosis, a caveat or risk, a draft to paste, the reasoning behind a recommendation), short and in plain prose; Ghostex adds one line of what you changed this turn under it and docks what needs the user above their chat box (see \"Work items\"). Whatever the user must do or decide is an open ping (an item ask, a needs-you to-do, or a page or form question), never only words in your reply. Name lines of work in plain words, never bare W<n> IDs. An answer or Reply arriving as \"W<n> Q<n>: ...\" is already recorded and a Dismiss withdraws the ask: never ask either again. Write no status sections (Done, Kicked off, In progress, Needs you and the rest) and no section marker emoji (✅, 🔄, ❓ and the others), even where a \"Marked handovers\" note elsewhere in your instructions asks for them: the user set Marked handovers to Off, so coordinators answer in prose.";
+pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1-3 short lines; the Inbox holds all details (Being built, Statuses, Blocked, Pings). Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only. No marked emoji sections (Marked handovers is Off).";
 
 /// The reply format a coordinator's guide ends with while Marked handovers is Coordinators only or
 /// Every session, after the line that names the value ([`coordinator_marked_reply_format`]): what a
@@ -171,7 +171,7 @@ pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: your work items are yo
 /// things into the section. Now every ❓ Needs you and 🛑 Blocked bullet points at an open ping by
 /// its tag, and the drift check reminds a coordinator whose reply has either section with no ping
 /// open (coordinators/drift.rs). Supersedes the Needs you part of the 2026-11-11 decision below.
-pub const COORDINATOR_MARKED_REPLY_FORMAT: &str = "Write the reply that ends each turn as marked sections: each section's marker and title alone on a line, its content in short bullets below. The Marked handovers note below lists the sections and their order. For a coordinator, four points go with it:\n- Your work items stay the record of the work (see \"Work items\"): keep them current as before. The sections are how you tell the user what this turn changed.\n- Whatever the user must do or decide is an open ping first (an item ask, a `needs-you add` to-do, or a page or form question): the dock shows it. A ❓ Needs you or 🛑 Blocked bullet only points at such a ping by its tag, in a few words (\"Q4858: top up the OpenRouter credits\"), never repeating its details; never write one with no open ping behind it. Never ping the same thing twice: a thread's waiting or approval card and a published page's or form's questions are already in the user's inbox, so make no item ask, to-do or ❓ bullet for them (not even \"answer the page\").\n- Write no line about an item that did not change this turn, name lines of work in plain words (never bare W<n> IDs), and keep every bullet short.\n- An answer or Reply arriving as \"W<n> Q<n>: ...\" is already recorded and a Dismiss withdraws the ask: never ask either again.";
+pub const COORDINATOR_MARKED_REPLY_FORMAT: &str = "Keep chat replies ultra-short (the Inbox is the user's primary view). Use non-empty marked sections, marker + title alone on their line, capitalized short bullets below, only for what changed this turn: ✅ Done, 🚀 Shipped, 📣 Comms, 🛫 Kicked off, 🔄 In progress, 📦 Held for release, 🧪 Untested; then ⚠️ Read this, 🛑 Blocked, 💡 Suggestions, ❓ Needs you (last). Point ❓/🛑 bullets at an existing ping tag only (never duplicate page questions or approval cards). Name work in plain words (no bare W<n>).";
 
 /// The marked reply format with its opening, which says what the user picked: the guide changes
 /// with the setting, so a coordinator re-reads it after a change (playbook.rs `playbook_update_note`).
@@ -215,18 +215,15 @@ pub fn coordinator_guide_for(playbook: &str, overrides: &str, paths: &GxserverPa
     // SEE-ALSO: server/src/agents/marked_handovers.rs (`coordinator_marks_replies`, the note),
     // server/src/coordinators/playbook.md "Your reply" (says the guide's reply format decides).
     let setting = crate::agents::marked_handovers_setting(paths);
+    // Coordinators v2: single compact reply-format line (drops redundant 414-word
+    // MARKED_HANDOVERS_NOTE repetition and retired-skill migration residue; GitHub #1354).
     let mut guide = if setting.coordinators() {
         format!(
-            "{playbook}\n\n{}\n\n{}\n\n{}\n",
-            coordinator_skill_renamed_line(),
-            coordinator_marked_reply_format(setting),
-            crate::agents::MARKED_HANDOVERS_NOTE
+            "{playbook}\n\n{}\n",
+            coordinator_marked_reply_format(setting)
         )
     } else {
-        format!(
-            "{playbook}\n\n{}\n\n{COORDINATOR_REPLY_FORMAT}\n",
-            coordinator_skill_renamed_line()
-        )
+        format!("{playbook}\n\n{COORDINATOR_REPLY_FORMAT}\n")
     };
     // While Grok Bot is connected, every coordinator learns `ghostex grokbot notify` here too:
     // Claude coordinators launched with the role file and older Codex ones with the guide pointer

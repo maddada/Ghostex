@@ -2283,7 +2283,139 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     .clone()
             })
             .unwrap_or_else(|_| Uuid::new_v4().to_string());
-        match send_to_coordinator(&state, &coordinator, &message, &send_request_id).await {
+        // Coordinators v2: evaluate whether this report was already handled directly via the
+        // Inbox (self-completed `item done`, direct worker question page / `fromThread` ask, or
+        // round-1 silent stall/idle nudge) so the coordinator is not woken needlessly.
+        let (suppress_wake, auto_resolve_thread, suppress_digest): (bool, bool, Option<String>) =
+            match &report.kind {
+                ReportKind::Stalled { due }
+                    if due.round == 1 && matches!(stall_nudge, Some(Ok(()))) =>
+                {
+                    (
+                        true,
+                        false,
+                        Some(format!(
+                            "Nudged quiet thread \"{}\" ({}); will alert if still quiet next round",
+                            report.sender.title, thread_ref
+                        )),
+                    )
+                }
+                ReportKind::IdleWaiting { due }
+                    if due.round == 1 && matches!(stall_nudge, Some(Ok(()))) =>
+                {
+                    (
+                        true,
+                        false,
+                        Some(format!(
+                            "Nudged idle thread \"{}\" ({}); will alert if still idle next round",
+                            report.sender.title, thread_ref
+                        )),
+                    )
+                }
+                ReportKind::Finished { cut_off: false } => {
+                    let self_action = coordinators::take_thread_self_actions(&report.thread.key());
+                    let had_page_failure = body.contains("could not publish a page");
+                    let reply_str = finished_text.as_deref().unwrap_or_default();
+                    let needs_coord = reply_needs_coordinator_attention(
+                        reply_str,
+                        self_action
+                            .as_ref()
+                            .is_some_and(|a| a.asks.iter().any(|(_, _, _, holds)| *holds)),
+                    );
+                    if let Some(action) = self_action {
+                        if action.waiting_on_direct_user_input()
+                            && !action.wake_requested
+                            && !had_page_failure
+                        {
+                            let mut parts = Vec::new();
+                            for (_, title, tags) in &action.question_pages {
+                                parts.push(format!("page \"{title}\" ({})", tags.join(",")));
+                            }
+                            for (item_ref, tag, _, holds) in &action.asks {
+                                let kind = if *holds { "blocked" } else { "ping" };
+                                parts.push(format!("{item_ref} {tag} [{kind}]"));
+                            }
+                            (
+                                true,
+                                false,
+                                Some(format!(
+                                    "Thread \"{}\" asked the user directly ({}) and waits for their answer",
+                                    report.sender.title,
+                                    parts.join(", ")
+                                )),
+                            )
+                        } else if let Some(ref done_ref) = action.item_done_ref {
+                            let (has_waiter, has_unshown_page) = {
+                                let wait_state = state.clone();
+                                let coord_key = coordinator.clone();
+                                let th_key = report.thread.key();
+                                let target_ref = done_ref.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    let Ok(db) = open_gxserver_database(&wait_state.paths) else {
+                                        return (false, false);
+                                    };
+                                    let waiter = coordinators::list_work_items(&db, &coord_key)
+                                        .ok()
+                                        .is_some_and(|items| {
+                                            items.iter().any(|it| {
+                                                it.dropped_at.is_none()
+                                                    && it.finished_at.is_none()
+                                                    && it.waits.iter().any(|w| {
+                                                        w.on.trim()
+                                                            .eq_ignore_ascii_case(&target_ref)
+                                                    })
+                                            })
+                                        });
+                                    let unshown = coordinators::unshown_page_title_for_thread(
+                                        &db, &coord_key, &th_key,
+                                    )
+                                    .is_some();
+                                    (waiter, unshown)
+                                })
+                                .await
+                                .unwrap_or((false, false))
+                            };
+                            let quiet_done = !action.wake_requested
+                                && !has_waiter
+                                && !has_unshown_page
+                                && !needs_coord
+                                && !had_page_failure;
+                            let summary = action.item_done_summary.as_deref().unwrap_or_default();
+                            (
+                                quiet_done,
+                                true,
+                                quiet_done.then(|| {
+                                    format!(
+                                        "Thread \"{}\" completed {done_ref} (status posted, auto-resolved): {summary}",
+                                        report.sender.title
+                                    )
+                                }),
+                            )
+                        } else {
+                            (false, false, None)
+                        }
+                    } else {
+                        (false, false, None)
+                    }
+                }
+                _ => (false, false, None),
+            };
+        let send_outcome = if suppress_wake {
+            if let Some(line) = suppress_digest {
+                let d_state = state.clone();
+                let d_coord = coordinator.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Ok(db) = open_gxserver_database(&d_state.paths) {
+                        coordinators::record_coordinator_digest(&db, &d_coord, &line);
+                    }
+                })
+                .await;
+            }
+            Ok(())
+        } else {
+            send_to_coordinator(&state, &coordinator, &message, &send_request_id).await
+        };
+        match send_outcome {
             Ok(()) => {
                 delivered_any = true;
                 failed_in_a_row = 0;
@@ -2401,6 +2533,23 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                             kind_key.as_deref(),
                             closed,
                         ),
+                    }
+                    if auto_resolve_thread {
+                        if let Ok(db) = open_gxserver_database(&settle_state.paths) {
+                            let _ = set_thread_resolved(
+                                &db,
+                                &thread.project_id,
+                                &thread.session_id,
+                                true,
+                            );
+                            let repo = DomainRepository::new(
+                                &db,
+                                settle_state.metadata.server_id.as_str(),
+                            );
+                            for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
+                                republish_session_chat(&settle_state, &pid, &sid);
+                            }
+                        }
                     }
                     if let Some(finished) = gbots_finished {
                         crate::gbots::settle_assignment_report(
@@ -3230,12 +3379,109 @@ pub(crate) fn handle_coordinator_http(
             text("sessionId"),
         );
     }
-    let output = coordinators::handle_coordinator_endpoint(endpoint_path, db, repository, params)?;
+    let mut output =
+        coordinators::handle_coordinator_endpoint(endpoint_path, db, repository, params)?;
     if let Some(ask) = thread_ask {
         if let Some((project_id, session_id)) =
             crate::session_needs_you::forward_answer(db, &ask, params)
         {
             republish_session_chat(state, &project_id, &session_id);
+            if let Some(obj) = output.result.as_object_mut() {
+                obj.insert("forwardedToThread".to_string(), json!(true));
+            }
+        }
+    }
+    // Coordinators v2: whenever a work item moves to `done` (by a worker thread or the
+    // coordinator), post a silent status note (`S<n>`) into the coordinator's Statuses Inbox
+    // automatically unless already done, explicitly suppressed (`noStatus: true`), or the worker
+    // already published a status Live page this turn.
+    if endpoint_path == "/api/coordinatorWork"
+        && params.get("op").and_then(Value::as_str) == Some("done")
+        && output.result.get("alreadyDone") != Some(&Value::Bool(true))
+        && params.get("noStatus").and_then(Value::as_bool) != Some(true)
+        && params.get("byUser").and_then(Value::as_bool) != Some(true)
+    {
+        let worker_scoped = output.result.get("workerScoped") == Some(&Value::Bool(true));
+        let caller_key = (
+            params
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        );
+        let skip_dup_page =
+            worker_scoped && coordinators::peek_thread_published_status_page(&caller_key);
+        if !skip_dup_page {
+            let (coord_pid, coord_sid) = if worker_scoped {
+                (
+                    output.result["coordinatorProjectId"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    output.result["coordinatorSessionId"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                )
+            } else {
+                caller_key
+            };
+            let title = output.result["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Completed task");
+            let summary = output.result["now"]
+                .as_str()
+                .or_else(|| params.get("text").and_then(Value::as_str))
+                .map(str::trim)
+                .unwrap_or_default();
+            let landed = output.result["landed"].as_str().unwrap_or_default();
+            let mut detail_parts = Vec::new();
+            if !summary.is_empty() {
+                detail_parts.push(summary.to_string());
+            }
+            if !landed.is_empty() && landed != "none" {
+                detail_parts.push(format!("Landed: {landed}"));
+            }
+            if let Some(links) = output.result.get("links").and_then(Value::as_array) {
+                for link in links.iter().filter_map(Value::as_str) {
+                    if !link.trim().is_empty() {
+                        detail_parts.push(format!("[{link}]({link})"));
+                    }
+                }
+            }
+            let thread_label = output.result["threadTitle"].as_str().unwrap_or_default();
+            if !coord_pid.is_empty() && !coord_sid.is_empty() {
+                if let Some(status_id) = crate::session_needs_you::add_auto_status_note(
+                    state,
+                    db,
+                    repository,
+                    &coord_pid,
+                    &coord_sid,
+                    &format!("Done: {title}"),
+                    &detail_parts.join("\n\n"),
+                    thread_label,
+                    "done",
+                ) {
+                    if let Some(item_ref) = output.result["ref"].as_str().filter(|r| !r.is_empty())
+                    {
+                        crate::coordinators::mark_item_user_seen(
+                            db,
+                            &(coord_pid.clone(), coord_sid.clone()),
+                            item_ref,
+                        );
+                    }
+                    if let Some(obj) = output.result.as_object_mut() {
+                        obj.insert("statusId".to_string(), json!(status_id));
+                    }
+                }
+            }
         }
     }
     for (project_id, session_id) in &output.changed_sessions {
@@ -3266,7 +3512,11 @@ pub(crate) fn handle_coordinator_http(
         .get("op")
         .and_then(Value::as_str)
         .is_some_and(|op| !matches!(op, "read" | "list"));
-    if endpoint_path == "/api/unlinkCoordinatorThread" || board_changed {
+    if matches!(
+        endpoint_path,
+        "/api/unlinkCoordinatorThread" | "/api/linkCoordinatorThread"
+    ) || board_changed
+    {
         for (project_id, session_id) in
             crate::coordinators::refresh_coordinator_panels(db, repository)
         {
@@ -3454,6 +3704,73 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         }
     };
 
+    // Coordinators v2: push/progress notes are SILENT by default (recorded on the thread, synced
+    // to its attached work item's `now` line so Being built reflects it live, and queued into the
+    // coordinator's passive `<ghostex-system>` digest). Pass `wake: true` (`--wake`) only when an
+    // urgent wake-up is genuinely needed.
+    let wake = params.get("wake").and_then(Value::as_bool) == Some(true);
+    if !wake {
+        let sync_state = state.clone();
+        let sync_coord = coordinator_key.clone();
+        let sync_thread = (project_id.clone(), session_id.clone());
+        let sync_title = sender.title.clone();
+        let sync_note = note.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(db) = open_gxserver_database(&sync_state.paths) {
+                if let Ok(items) = coordinators::list_work_items(&db, &sync_coord) {
+                    if let Some(item) = items
+                        .iter()
+                        .filter(|it| {
+                            it.dropped_at.is_none()
+                                && it.finished_at.is_none()
+                                && it.has_thread(&sync_thread.0, &sync_thread.1)
+                        })
+                        .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
+                    {
+                        let rows = coordinators::cached_thread_rows(&sync_coord);
+                        let mut p = serde_json::Map::new();
+                        p.insert("op".into(), json!("now"));
+                        p.insert("item".into(), json!(item.reference()));
+                        p.insert("text".into(), json!(sync_note));
+                        let _ = coordinators::handle_work_request(
+                            &db,
+                            &sync_coord,
+                            &rows,
+                            &p,
+                            0,
+                            &Default::default(),
+                        );
+                    }
+                }
+                coordinators::record_coordinator_digest(
+                    &db,
+                    &sync_coord,
+                    &format!("Note from \"{sync_title}\": {sync_note}"),
+                );
+                let repo = DomainRepository::new(&db, sync_state.metadata.server_id.as_str());
+                for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
+                    republish_session_chat(&sync_state, &pid, &sid);
+                }
+            }
+        })
+        .await;
+        return routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(
+                request_id,
+                json!({
+                    "ok": true,
+                    "note": note,
+                    "recordedAt": recorded_at,
+                    "coordinatorRef": coordinator_ref,
+                    "queued": false,
+                    "silent": true,
+                }),
+            ),
+        );
+    }
+
     let body_text = coordinators::note_report_body(&note);
     let message = agent_message(&sender, &body_text);
     let send_request_id = Uuid::new_v4().to_string();
@@ -3493,6 +3810,24 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             }),
         ),
     )
+}
+
+/// Returns true when a worker thread's final reply signals an unhandled blocker or failure
+/// that should still wake the coordinator even if the thread marked its item done.
+fn reply_needs_coordinator_attention(reply: &str, already_opened_holding_ask: bool) -> bool {
+    let lower = reply.to_ascii_lowercase();
+    for line in lower.lines() {
+        let trimmed = line.trim();
+        if !already_opened_holding_ask
+            && (trimmed.starts_with("🛑") || trimmed.contains("**blocked"))
+        {
+            return true;
+        }
+        if trimmed.contains("wake coordinator") || trimmed.contains("needs coordinator") {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

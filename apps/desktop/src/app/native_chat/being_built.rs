@@ -199,7 +199,11 @@ impl NativeChatView {
             .gap(px(DOCK_GAP * s))
             .child(
                 svg()
-                    .path("titlebar/file.svg")
+                    .path(if text(entry, "kind") == "work" {
+                        "titlebar/tool.svg"
+                    } else {
+                        "titlebar/file.svg"
+                    })
                     .flex_shrink_0()
                     .size(px(ICON * s))
                     .text_color(p.card_muted),

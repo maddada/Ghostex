@@ -992,10 +992,25 @@ fn unpasted_published_pages(
         if pasted.contains(id.as_str()) {
             continue;
         }
-        if !summary.answered && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
+        let direct_from_thread = summary.from_thread.is_some();
+        if !summary.answered
+            && !direct_from_thread
+            && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
         {
             continue;
         }
+        let thread_ref = summary.from_thread.as_ref().and_then(|from| {
+            let title = from.get("title")?.as_str()?.trim();
+            let pid = from.get("projectId")?.as_str()?.trim();
+            let sid = from.get("sessionId")?.as_str()?.trim();
+            (!title.is_empty() && !pid.is_empty() && !sid.is_empty()).then(|| {
+                ghostex_gx_chat_core::questions::resource_index::ThreadRef {
+                    title: title.to_string(),
+                    project_id: pid.to_string(),
+                    session_id: sid.to_string(),
+                }
+            })
+        });
         let url = format!("{base_url}/visual/{id}");
         if !summary.answered {
             let waiting = crate::visual_pages::page_question_counts(&state.paths.root_dir, &id)
@@ -1028,6 +1043,7 @@ fn unpasted_published_pages(
             url: Some(url),
             linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
             awaits_seen: summary.awaits_seen,
+            thread: thread_ref,
             ..ResourceEntry::default()
         });
     }
@@ -1473,17 +1489,50 @@ fn read_open(
 ) -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
     let project_id = session.get("projectId").and_then(Value::as_str)?;
     let session_id = session.get("sessionId").and_then(Value::as_str)?;
-    let agent =
-        resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())?;
-    let path = resolve_session_chat_transcript_path(
+    let published_only = |notify: bool| -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
+        let (unpasted_open, unpasted_entries) =
+            unpasted_published_pages(state, db, session, &[], notify);
+        if unpasted_open.is_empty() && unpasted_entries.is_empty() {
+            return None;
+        }
+        let mut stored = None;
+        crate::session_chat_resources::store(
+            state,
+            db,
+            project_id,
+            session_id,
+            &mut stored,
+            unpasted_entries,
+        );
+        let newly = if notify {
+            unpasted_open
+                .iter()
+                .filter(|asker| !asker.seen_only && asker.latest_turn)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some((unpasted_open, newly))
+    };
+    let Some(agent) =
+        resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())
+    else {
+        return published_only(notify_turn);
+    };
+    let Some(path) = resolve_session_chat_transcript_path(
         agent,
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
-    )?;
+    ) else {
+        return published_only(notify_turn);
+    };
     if agent == SessionChatTranscriptAgent::OpenCode {
         crate::session_chat_opencode::refresh_for_path(&path);
     }
-    let version = read_transcript_file_version(&path).ok()?;
+    let Ok(version) = read_transcript_file_version(&path) else {
+        return published_only(notify_turn);
+    };
     let key = crate::server::session_observer_key(project_id, session_id);
     let entry = ledgers().lock().ok()?.entry(key).or_default().clone();
     let mut ledger = entry.lock().ok()?;

@@ -59,7 +59,9 @@ pub(crate) use forward::{
     page_blocks, page_question_tags, read_forwarded_thread_pages, stored_page, ForwardPage,
     READ_VISUAL_PAGE_ENDPOINT,
 };
-pub(crate) use guards::{generic_title_refusal, question_placement_refusal};
+pub(crate) use guards::{
+    generic_title_refusal, internal_id_title_refusal, page_look_refusal, question_placement_refusal,
+};
 pub(crate) use guest::{
     guest_file_page, guest_page, guest_page_answers_message, save_guest_answers,
 };
@@ -95,7 +97,9 @@ pub(crate) use source::{
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
-pub(crate) use store::{page_source_path, prune_old_pages, VISUAL_PAGE_MAX_BYTES};
+pub(crate) use store::{
+    page_from_thread, page_source_path, prune_old_pages, VISUAL_PAGE_MAX_BYTES,
+};
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
     handle_store_http as handle_store_visual_page_thumbnail_http,

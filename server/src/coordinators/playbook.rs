@@ -25,8 +25,15 @@ use super::role::{coordinator_guide_for, coordinator_playbook};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::paths::GxserverPaths;
 
-/// `{ all?: Copy, projects: { <projectId>: Copy }, overrides?: { text, updatedAt } }`; a copy is
-/// `{ text, enabled, base, updatedAt }` (saved before 2026-11-07, see the module note).
+/// `{ all?: Copy, projects: { <projectId>: Copy }, overrides?: { text, updatedAt }, sectionOverrides?: { <slug>: SectionOverride }, projectSectionOverrides?: { <projectId>: { <slug>: SectionOverride } } }`;
+/// a copy is `{ text, enabled, base, updatedAt }` (saved before 2026-11-07, see the module note).
+///
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User picked `section-overrides` on the Coordinators v2 options page (also addresses GitHub #1354):
+/// per-section replace overrides for named `## ` playbook sections, global or scoped to one project
+/// (and its worktrees). Replacing a section in place avoids conflicting rules and extra context
+/// while untouched sections continue to receive upstream Ghostex updates. Existing appended
+/// `overrides.text` remains supported and additive for 11.2.1+ phones and older settings sync.
 const PLAYBOOKS_METADATA_KEY: &str = "coordinatorPlaybooks";
 /// `{ "<projectId>:<sessionId>": "<guide version>" }`: the guide each orchestrator read last.
 const GUIDE_READS_METADATA_KEY: &str = "coordinatorGuideReads";
@@ -178,17 +185,320 @@ fn write_metadata(db: &Connection, key: &str, value: &Value) -> Result<(), Domai
     Ok(())
 }
 
-/// The stored copies: the all-projects one and each project's.
+/// One per-section replacement override stored under `sectionOverrides` or
+/// `projectSectionOverrides[<ownerProjectId>]`.
+#[derive(Clone, Debug, Default)]
+struct SectionOverride {
+    heading: String,
+    text: String,
+    /// Digest of the section body this override replaced when saved, to flag upstream updates.
+    base: String,
+    updated_at: String,
+}
+
+impl SectionOverride {
+    fn from_value(value: &Value) -> Option<Self> {
+        let text = value.get("text")?.as_str()?.trim().to_string();
+        if text.is_empty() {
+            return None;
+        }
+        Some(Self {
+            heading: value
+                .get("heading")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string(),
+            text,
+            base: value
+                .get("base")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            updated_at: value
+                .get("updatedAt")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        })
+    }
+
+    fn to_value(&self) -> Value {
+        json!({
+            "heading": self.heading,
+            "text": self.text,
+            "base": self.base,
+            "updatedAt": self.updated_at,
+        })
+    }
+}
+
+/// One `## ` section parsed out of a playbook Markdown document.
+#[derive(Clone, Debug)]
+struct PlaybookSection {
+    id: String,
+    heading: String,
+    body: String,
+}
+
+/// Deterministic lowercase ASCII slug for a `## ` playbook heading (trailing parenthetical dropped).
+fn section_slug(heading: &str) -> String {
+    let base = heading.split('(').next().unwrap_or(heading).trim();
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in base.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !out.is_empty() && !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "section".to_string()
+    } else {
+        out
+    }
+}
+
+/// Splits Markdown into `(preamble, sections)` on top-level `## ` headings (skipping fenced code).
+fn parse_playbook_sections(markdown: &str) -> (String, Vec<PlaybookSection>) {
+    let mut preamble = Vec::<&str>::new();
+    let mut sections = Vec::<PlaybookSection>::new();
+    let mut current_heading: Option<String> = None;
+    let mut current_lines = Vec::<&str>::new();
+    let mut used_ids = std::collections::HashSet::<String>::new();
+    let mut fenced = false;
+
+    let flush = |heading: String,
+                 lines: &mut Vec<&str>,
+                 used: &mut std::collections::HashSet<String>,
+                 out: &mut Vec<PlaybookSection>| {
+        let base_id = section_slug(&heading);
+        let mut id = base_id.clone();
+        let mut suffix = 2usize;
+        while !used.insert(id.clone()) {
+            id = format!("{base_id}-{suffix}");
+            suffix += 1;
+        }
+        let body = lines.join("\n").trim().to_string();
+        lines.clear();
+        out.push(PlaybookSection { id, heading, body });
+    };
+
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+        } else if !fenced && trimmed.starts_with("## ") && !trimmed.starts_with("###") {
+            let heading = trimmed[3..].trim().to_string();
+            if !heading.is_empty() {
+                if let Some(prev) = current_heading.take() {
+                    flush(prev, &mut current_lines, &mut used_ids, &mut sections);
+                }
+                current_heading = Some(heading);
+                continue;
+            }
+        }
+        if current_heading.is_some() {
+            current_lines.push(line);
+        } else {
+            preamble.push(line);
+        }
+    }
+    if let Some(prev) = current_heading.take() {
+        flush(prev, &mut current_lines, &mut used_ids, &mut sections);
+    }
+    (preamble.join("\n").trim().to_string(), sections)
+}
+
+/// Replaces matching `## ` section bodies in place (`project` takes precedence over `global`).
+/// Overrides whose section id no longer exists in `markdown` are appended under
+/// `## Custom section overrides` so user rules are never silently dropped on an upstream rename.
+fn apply_section_overrides(
+    markdown: &str,
+    global: &Map<String, Value>,
+    project: Option<&Map<String, Value>>,
+) -> (String, bool) {
+    let has_global = global
+        .values()
+        .any(|v| SectionOverride::from_value(v).is_some());
+    let has_project = project.is_some_and(|map| {
+        map.values()
+            .any(|v| SectionOverride::from_value(v).is_some())
+    });
+    if !has_global && !has_project {
+        return (markdown.trim().to_string(), false);
+    }
+    let (preamble, sections) = parse_playbook_sections(markdown);
+    let mut matched = std::collections::HashSet::<String>::new();
+    let mut parts = Vec::<String>::new();
+    let mut applied = false;
+    if !preamble.is_empty() {
+        parts.push(preamble);
+    }
+    for section in &sections {
+        let proj = project
+            .and_then(|map| map.get(&section.id))
+            .and_then(SectionOverride::from_value);
+        let glob = global
+            .get(&section.id)
+            .and_then(SectionOverride::from_value);
+        if proj.is_some() || glob.is_some() {
+            matched.insert(section.id.clone());
+            applied = true;
+        }
+        let body = proj
+            .or(glob)
+            .map(|entry| entry.text)
+            .unwrap_or_else(|| section.body.clone());
+        if body.is_empty() {
+            parts.push(format!("## {}", section.heading));
+        } else {
+            parts.push(format!("## {}\n\n{body}", section.heading));
+        }
+    }
+    let mut orphan_keys = std::collections::BTreeSet::<String>::new();
+    for (key, value) in global {
+        if !matched.contains(key) && SectionOverride::from_value(value).is_some() {
+            orphan_keys.insert(key.clone());
+        }
+    }
+    if let Some(map) = project {
+        for (key, value) in map {
+            if !matched.contains(key) && SectionOverride::from_value(value).is_some() {
+                orphan_keys.insert(key.clone());
+            }
+        }
+    }
+    if !orphan_keys.is_empty() {
+        applied = true;
+        let mut custom = vec!["## Custom section overrides".to_string()];
+        for key in orphan_keys {
+            let entry = project
+                .and_then(|map| map.get(&key))
+                .and_then(SectionOverride::from_value)
+                .or_else(|| global.get(&key).and_then(SectionOverride::from_value));
+            if let Some(entry) = entry {
+                let heading = if entry.heading.is_empty() {
+                    key.as_str()
+                } else {
+                    entry.heading.as_str()
+                };
+                custom.push(format!("### {heading}\n\n{}", entry.text));
+            }
+        }
+        parts.push(custom.join("\n\n"));
+    }
+    (parts.join("\n\n"), applied)
+}
+
+/// Resolves a user-supplied section id or heading title against parsed `sections` (also allowing
+/// existing stored keys so orphaned overrides can be cleared).
+fn match_section_id(
+    input: &str,
+    sections: &[PlaybookSection],
+    existing: &Map<String, Value>,
+) -> Option<(String, String, String)> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let slug = section_slug(trimmed);
+    let slug_no_and = slug.replace("-and-", "-");
+    if let Some(section) = sections.iter().find(|s| {
+        s.id.eq_ignore_ascii_case(trimmed)
+            || s.heading.eq_ignore_ascii_case(trimmed)
+            || s.id == slug
+            || s.id == slug_no_and
+    }) {
+        return Some((
+            section.id.clone(),
+            section.heading.clone(),
+            section.body.clone(),
+        ));
+    }
+    if let Some((key, value)) = existing
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(&lower) || k.as_str() == slug)
+    {
+        let heading = SectionOverride::from_value(value)
+            .map(|entry| entry.heading)
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| key.clone());
+        return Some((key.clone(), heading, String::new()));
+    }
+    None
+}
+
+/// Clean `{ id: { heading, text, updatedAt } }` summary map for RPC responses.
+fn section_overrides_summary(map: &Map<String, Value>) -> Value {
+    let mut out = Map::new();
+    for (key, value) in map {
+        if let Some(entry) = SectionOverride::from_value(value) {
+            out.insert(
+                key.clone(),
+                json!({
+                    "heading": entry.heading,
+                    "text": entry.text,
+                    "updatedAt": entry.updated_at,
+                }),
+            );
+        }
+    }
+    Value::Object(out)
+}
+
+/// The stored copies: the all-projects one and each project's, plus global/project section
+/// overrides and legacy appended overrides.
 struct Playbooks {
     all: Option<EditedPlaybook>,
     projects: Map<String, Value>,
-    /// The user's overrides, `{ text, updatedAt }`.
+    /// The user's appended overrides, `{ text, updatedAt }`.
     overrides: Option<Value>,
+    /// All-projects per-section replace overrides, `{ <slug>: SectionOverride }`.
+    section_overrides: Map<String, Value>,
+    /// Per-project (owner checkout) per-section replace overrides,
+    /// `{ <projectId>: { <slug>: SectionOverride } }`.
+    project_section_overrides: Map<String, Value>,
 }
 
 impl Playbooks {
     fn read(db: &Connection) -> Result<Self, DomainStateError> {
         let stored = read_metadata(db, PLAYBOOKS_METADATA_KEY)?;
+        let section_overrides = stored
+            .get("sectionOverrides")
+            .and_then(Value::as_object)
+            .map(|map| {
+                map.iter()
+                    .filter(|(_, v)| SectionOverride::from_value(v).is_some())
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let project_section_overrides = stored
+            .get("projectSectionOverrides")
+            .and_then(Value::as_object)
+            .map(|projects| {
+                projects
+                    .iter()
+                    .filter_map(|(pid, inner)| {
+                        let cleaned: Map<String, Value> = inner
+                            .as_object()?
+                            .iter()
+                            .filter(|(_, v)| SectionOverride::from_value(v).is_some())
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect();
+                        (!cleaned.is_empty()).then(|| (pid.clone(), Value::Object(cleaned)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(Self {
             all: stored.get("all").and_then(EditedPlaybook::from_value),
             projects: stored
@@ -200,6 +510,8 @@ impl Playbooks {
                 .get("overrides")
                 .filter(|value| !text_of(value, "text").trim().is_empty())
                 .cloned(),
+            section_overrides,
+            project_section_overrides,
         })
     }
 
@@ -211,7 +523,39 @@ impl Playbooks {
         if let Some(overrides) = &self.overrides {
             value["overrides"] = overrides.clone();
         }
+        if !self.section_overrides.is_empty() {
+            value["sectionOverrides"] = Value::Object(self.section_overrides.clone());
+        }
+        if !self.project_section_overrides.is_empty() {
+            value["projectSectionOverrides"] =
+                Value::Object(self.project_section_overrides.clone());
+        }
         write_metadata(db, PLAYBOOKS_METADATA_KEY, &value)
+    }
+
+    fn project_sections(&self, owner_id: &str) -> Option<&Map<String, Value>> {
+        self.project_section_overrides
+            .get(owner_id)
+            .and_then(Value::as_object)
+    }
+
+    fn total_override_chars(&self, owner_id: Option<&str>) -> usize {
+        let mut total = self.overrides_text().chars().count();
+        for value in self.section_overrides.values() {
+            if let Some(entry) = SectionOverride::from_value(value) {
+                total += entry.text.chars().count();
+            }
+        }
+        if let Some(owner_id) = owner_id {
+            if let Some(map) = self.project_sections(owner_id) {
+                for value in map.values() {
+                    if let Some(entry) = SectionOverride::from_value(value) {
+                        total += entry.text.chars().count();
+                    }
+                }
+            }
+        }
+        total
     }
 
     fn overrides_text(&self) -> String {
@@ -296,25 +640,104 @@ pub fn write_synced_playbooks(
     playbooks.write(db)
 }
 
-/// The user's overrides as settings sync carries them, `{text}`, when there are any.
+/// The user's overrides as settings sync carries them, `{text, sectionOverrides?}`, when there are
+/// any. `sectionOverrides` is omitted when empty so older computers see the exact `{text}` shape.
 pub fn synced_playbook_overrides(db: &Connection) -> Result<Option<Value>, DomainStateError> {
-    let text = Playbooks::read(db)?.overrides_text();
-    Ok((!text.is_empty()).then(|| json!({ "text": text })))
+    let playbooks = Playbooks::read(db)?;
+    let text = playbooks.overrides_text();
+    let mut synced_sections = Map::new();
+    for (key, value) in &playbooks.section_overrides {
+        if let Some(entry) = SectionOverride::from_value(value) {
+            synced_sections.insert(
+                key.clone(),
+                json!({ "heading": entry.heading, "text": entry.text }),
+            );
+        }
+    }
+    if text.is_empty() && synced_sections.is_empty() {
+        return Ok(None);
+    }
+    let mut out = json!({ "text": text });
+    if !synced_sections.is_empty() {
+        out["sectionOverrides"] = Value::Object(synced_sections);
+    }
+    Ok(Some(out))
 }
 
-/// Writes overrides settings sync brought from another computer (`None` removes them).
+/// Writes overrides settings sync brought from another computer (`None` removes both appended and
+/// global section overrides; a payload without `sectionOverrides` from an older computer updates
+/// only `text` so newer section overrides are preserved).
 pub fn write_synced_playbook_overrides(
     db: &Connection,
     value: Option<&Value>,
 ) -> Result<(), DomainStateError> {
     let mut playbooks = Playbooks::read(db)?;
-    let text = value
-        .map(|value| text_of(value, "text"))
-        .unwrap_or_default();
-    if playbooks.overrides_text() == text.trim() {
+    let mut changed = false;
+    match value {
+        None => {
+            if !playbooks.overrides_text().is_empty() || !playbooks.section_overrides.is_empty() {
+                playbooks.set_overrides("");
+                playbooks.section_overrides.clear();
+                changed = true;
+            }
+        }
+        Some(value) => {
+            let text = text_of(value, "text");
+            if playbooks.overrides_text() != text.trim() {
+                playbooks.set_overrides(text);
+                changed = true;
+            }
+            if let Some(incoming) = value.get("sectionOverrides").and_then(Value::as_object) {
+                let (_, shipped_sections) = parse_playbook_sections(&shipped_playbook());
+                let mut next = Map::new();
+                for (key, item) in incoming {
+                    let body = item
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    if body.is_empty() {
+                        continue;
+                    }
+                    let shipped_match = shipped_sections.iter().find(|s| s.id == *key);
+                    let heading = item
+                        .get("heading")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|h| !h.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| shipped_match.map(|s| s.heading.clone()))
+                        .unwrap_or_else(|| key.clone());
+                    let base = shipped_match.map(|s| digest(&s.body)).unwrap_or_default();
+                    next.insert(
+                        key.clone(),
+                        SectionOverride {
+                            heading,
+                            text: body.to_string(),
+                            base,
+                            updated_at: now_iso(),
+                        }
+                        .to_value(),
+                    );
+                }
+                let same_keys = next.len() == playbooks.section_overrides.len()
+                    && next.iter().all(|(k, v)| {
+                        playbooks
+                            .section_overrides
+                            .get(k)
+                            .and_then(|old| old.get("text"))
+                            == v.get("text")
+                    });
+                if !same_keys {
+                    playbooks.section_overrides = next;
+                    changed = true;
+                }
+            }
+        }
+    }
+    if !changed {
         return Ok(());
     }
-    playbooks.set_overrides(text);
     playbooks.write(db)
 }
 
@@ -407,9 +830,11 @@ fn playbook_view(
     let mut view = json!({
         "allProjects": scope_view(playbooks.all.as_ref(), &shipped),
     });
+    let mut owner_id_opt: Option<String> = None;
     if let Some(project_id) = project_id {
         let owner = playbook_owner(repository, project_id)?;
         let owner_id = text_of(&owner, "projectId");
+        owner_id_opt = Some(owner_id.to_string());
         let mut project = scope_view(playbooks.project(owner_id).as_ref(), &all_in_effect);
         project["projectId"] = json!(owner_id);
         project["name"] = json!(text_of(&owner, "name"));
@@ -417,12 +842,125 @@ fn playbook_view(
         project["isWorktree"] = json!(owner_id != project_id);
         view["project"] = project;
     }
-    let (_, source) = resolve_playbook(db, repository, project_id)?;
+    let (base_playbook, source) = resolve_playbook(db, repository, project_id)?;
+    let project_map = owner_id_opt
+        .as_deref()
+        .and_then(|id| playbooks.project_sections(id));
+    let (effective_text, _) =
+        apply_section_overrides(&base_playbook, &playbooks.section_overrides, project_map);
+    let (_, parsed_sections) = parse_playbook_sections(&base_playbook);
+    let mut seen_ids = std::collections::HashSet::<String>::new();
+    let mut sections_view = Vec::<Value>::new();
+    for section in &parsed_sections {
+        seen_ids.insert(section.id.clone());
+        let global_entry = playbooks
+            .section_overrides
+            .get(&section.id)
+            .and_then(SectionOverride::from_value);
+        let project_entry = project_map
+            .and_then(|map| map.get(&section.id))
+            .and_then(SectionOverride::from_value);
+        let global_default_changed = global_entry
+            .as_ref()
+            .is_some_and(|e| !e.base.is_empty() && e.base != digest(&section.body));
+        let project_default_body = global_entry
+            .as_ref()
+            .map(|e| e.text.as_str())
+            .unwrap_or(section.body.as_str());
+        let (scope_name, active_text, updated_at, default_changed, overridden) =
+            if let Some(ref proj) = project_entry {
+                let changed = !proj.base.is_empty() && proj.base != digest(project_default_body);
+                (
+                    "project",
+                    proj.text.as_str(),
+                    proj.updated_at.as_str(),
+                    changed || global_default_changed,
+                    true,
+                )
+            } else if let Some(ref glob) = global_entry {
+                (
+                    "allProjects",
+                    glob.text.as_str(),
+                    glob.updated_at.as_str(),
+                    global_default_changed,
+                    true,
+                )
+            } else {
+                ("shipped", section.body.as_str(), "", false, false)
+            };
+        sections_view.push(json!({
+            "id": section.id,
+            "heading": section.heading,
+            "defaultText": section.body,
+            "text": active_text,
+            "overridden": overridden,
+            "scope": scope_name,
+            "defaultChanged": default_changed,
+            "updatedAt": updated_at,
+            "globalOverridden": global_entry.is_some(),
+            "globalText": global_entry.as_ref().map(|e| e.text.as_str()).unwrap_or_default(),
+            "projectOverridden": project_entry.is_some(),
+            "projectText": project_entry.as_ref().map(|e| e.text.as_str()).unwrap_or_default(),
+            "orphaned": false,
+        }));
+    }
+    let mut orphan_keys = std::collections::BTreeSet::<String>::new();
+    for key in playbooks.section_overrides.keys() {
+        if !seen_ids.contains(key) {
+            orphan_keys.insert(key.clone());
+        }
+    }
+    if let Some(map) = project_map {
+        for key in map.keys() {
+            if !seen_ids.contains(key) {
+                orphan_keys.insert(key.clone());
+            }
+        }
+    }
+    for key in orphan_keys {
+        let global_entry = playbooks
+            .section_overrides
+            .get(&key)
+            .and_then(SectionOverride::from_value);
+        let project_entry = project_map
+            .and_then(|map| map.get(&key))
+            .and_then(SectionOverride::from_value);
+        let active = project_entry.as_ref().or(global_entry.as_ref());
+        let Some(active) = active else { continue };
+        let heading = if active.heading.is_empty() {
+            key.as_str()
+        } else {
+            active.heading.as_str()
+        };
+        sections_view.push(json!({
+            "id": key,
+            "heading": heading,
+            "defaultText": "",
+            "text": active.text,
+            "overridden": true,
+            "scope": if project_entry.is_some() { "project" } else { "allProjects" },
+            "defaultChanged": true,
+            "updatedAt": active.updated_at,
+            "globalOverridden": global_entry.is_some(),
+            "globalText": global_entry.as_ref().map(|e| e.text.as_str()).unwrap_or_default(),
+            "projectOverridden": project_entry.is_some(),
+            "projectText": project_entry.as_ref().map(|e| e.text.as_str()).unwrap_or_default(),
+            "orphaned": true,
+        }));
+    }
     view["source"] = json!(source.as_str());
     view["overrides"] = playbooks
         .overrides
         .clone()
         .unwrap_or_else(|| json!({ "text": "" }));
+    view["sections"] = Value::Array(sections_view);
+    view["sectionOverrides"] = section_overrides_summary(&playbooks.section_overrides);
+    if let Some(map) = project_map {
+        view["projectSectionOverrides"] = section_overrides_summary(map);
+    } else if owner_id_opt.is_some() {
+        view["projectSectionOverrides"] = json!({});
+    }
+    view["effectiveText"] = json!(effective_text);
     view["oldCopies"] = Value::Array(old_copies(&playbooks, repository));
     Ok(view)
 }
@@ -541,14 +1079,174 @@ fn param_text<'a>(params: &'a Map<String, Value>, key: &str) -> Option<&'a str> 
         .filter(|value| !value.is_empty())
 }
 
-/// Applies `/api/setCoordinatorPlaybook`: `text` saves a copy (text equal to the scope's default
-/// stores none), `reset: true` removes the copy, `enabled` turns an existing copy on or off.
+/// Resolves which scope a section-override write targets (`None` = all projects, `Some(ownerId)` =
+/// one project and its worktrees). Keeps `params["projectId"]` usable as caller identity when a
+/// coordinator calls `/api/setCoordinatorPlaybook` with `sessionId` to edit a global section.
+fn section_target_owner(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+    explicit: Option<&Map<String, Value>>,
+) -> Result<Option<String>, DomainStateError> {
+    let scope = explicit
+        .and_then(|map| param_text(map, "scope"))
+        .or_else(|| param_text(params, "scope"));
+    if scope == Some("allProjects") {
+        return Ok(None);
+    }
+    let target_project = explicit
+        .and_then(|map| param_text(map, "projectId"))
+        .or_else(|| param_text(params, "targetProjectId"))
+        .or_else(|| {
+            if scope == Some("project") || param_text(params, "sessionId").is_none() {
+                param_text(params, "projectId")
+            } else {
+                None
+            }
+        });
+    match target_project {
+        Some(project_id) => Ok(Some(
+            text_of(&playbook_owner(repository, project_id)?, "projectId").to_string(),
+        )),
+        None => Ok(None),
+    }
+}
+
+/// Applies `/api/setCoordinatorPlaybook`: `sectionOverride` replaces or resets one `## ` section
+/// (global or scoped to one project + its worktrees), `clearSectionOverrides: true` clears all
+/// section overrides in that scope, `overrides` saves appended overrides, `reset: true` removes an
+/// old full copy, `enabled` turns an existing old copy on or off.
 fn set_playbook(
     db: &Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> Result<(), DomainStateError> {
+    if let (Some(pid), Some(sid)) = (
+        param_text(params, "projectId"),
+        param_text(params, "sessionId"),
+    ) {
+        if super::records::read_thread(db, pid, sid)?.is_some() {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: "Worker threads cannot change the coordinator playbook.".to_string(),
+            });
+        }
+    }
     let mut playbooks = Playbooks::read(db)?;
+    if params.get("clearSectionOverrides").and_then(Value::as_bool) == Some(true) {
+        let owner_id = section_target_owner(repository, params, None)?;
+        match owner_id {
+            Some(owner_id) => {
+                playbooks.project_section_overrides.remove(&owner_id);
+            }
+            None => playbooks.section_overrides.clear(),
+        }
+        return playbooks.write(db);
+    }
+    if let Some(section_val) = params.get("sectionOverride") {
+        let Some(entry) = section_val.as_object() else {
+            return Err(DomainStateError::bad_request(
+                "Pass sectionOverride as { section, text?, reset?, scope?, projectId? }.",
+            ));
+        };
+        let Some(raw_section) = param_text(entry, "section") else {
+            return Err(DomainStateError::bad_request(
+                "Name the playbook section to override (run `ghostex coordinator playbook --sections` to list them).",
+            ));
+        };
+        let owner_id = section_target_owner(repository, params, Some(entry))?;
+        let (base_playbook, _) = resolve_playbook(db, repository, owner_id.as_deref())?;
+        let (_, sections) = parse_playbook_sections(&base_playbook);
+        let scope_existing = match owner_id.as_deref() {
+            Some(id) => playbooks.project_sections(id).cloned().unwrap_or_default(),
+            None => playbooks.section_overrides.clone(),
+        };
+        let Some((section_id, heading, shipped_body)) =
+            match_section_id(raw_section, &sections, &scope_existing)
+        else {
+            let valid: Vec<&str> = sections.iter().map(|s| s.id.as_str()).collect();
+            return Err(DomainStateError::bad_request(format!(
+                "No playbook section matched \"{raw_section}\". Sections: {}.",
+                valid.join(", ")
+            )));
+        };
+        let reset = entry.get("reset").and_then(Value::as_bool) == Some(true);
+        let next_text = if reset {
+            ""
+        } else {
+            match entry.get("text") {
+                Some(Value::String(text)) => text.trim(),
+                Some(Value::Null) | None => "",
+                Some(_) => {
+                    return Err(DomainStateError::bad_request(
+                        "Pass sectionOverride.text as text.",
+                    ));
+                }
+            }
+        };
+        let default_body = match owner_id.as_deref() {
+            Some(_) => playbooks
+                .section_overrides
+                .get(&section_id)
+                .and_then(SectionOverride::from_value)
+                .map(|g| g.text)
+                .unwrap_or_else(|| shipped_body.clone()),
+            None => shipped_body.clone(),
+        };
+        let remove = reset
+            || next_text.is_empty()
+            || (!default_body.is_empty() && next_text == default_body.trim());
+        match owner_id.as_deref() {
+            Some(id) => {
+                let mut map = playbooks.project_sections(id).cloned().unwrap_or_default();
+                if remove {
+                    map.remove(&section_id);
+                } else {
+                    map.insert(
+                        section_id,
+                        SectionOverride {
+                            heading,
+                            text: next_text.to_string(),
+                            base: digest(&default_body),
+                            updated_at: Utc::now().to_rfc3339(),
+                        }
+                        .to_value(),
+                    );
+                }
+                if map.is_empty() {
+                    playbooks.project_section_overrides.remove(id);
+                } else {
+                    playbooks
+                        .project_section_overrides
+                        .insert(id.to_string(), Value::Object(map));
+                }
+            }
+            None => {
+                if remove {
+                    playbooks.section_overrides.remove(&section_id);
+                } else {
+                    playbooks.section_overrides.insert(
+                        section_id,
+                        SectionOverride {
+                            heading,
+                            text: next_text.to_string(),
+                            base: digest(&default_body),
+                            updated_at: Utc::now().to_rfc3339(),
+                        }
+                        .to_value(),
+                    );
+                }
+            }
+        }
+        let total = playbooks.total_override_chars(owner_id.as_deref());
+        if total > COORDINATOR_PLAYBOOK_OVERRIDES_MAX_CHARS {
+            return Err(DomainStateError::bad_request(format!(
+                "The playbook overrides are limited to {} characters in total (this would be {}).",
+                group_thousands(COORDINATOR_PLAYBOOK_OVERRIDES_MAX_CHARS),
+                group_thousands(total),
+            )));
+        }
+        return playbooks.write(db);
+    }
     if let Some(overrides) = params.get("overrides") {
         let Some(text) = overrides.as_str() else {
             return Err(DomainStateError::bad_request("Pass the overrides as text."));
@@ -581,12 +1279,12 @@ fn set_playbook(
     let enabled = params.get("enabled").and_then(Value::as_bool);
     if !reset && text.is_none() && enabled.is_none() {
         return Err(DomainStateError::bad_request(
-            "Pass overrides, retireOldCopies: true, reset: true, or enabled: true or false.",
+            "Pass sectionOverride, clearSectionOverrides: true, overrides, retireOldCopies: true, reset: true, or enabled: true or false.",
         ));
     }
     if !reset && text.is_some() {
         return Err(DomainStateError::bad_request(
-            "Ghostex's playbook is no longer edited, so its updates keep arriving: write playbook overrides instead (`ghostex coordinator playbook --set-overrides`), which take precedence over the playbook.",
+            "Ghostex's playbook is no longer edited as a full copy, so updates keep arriving: override a section (`ghostex coordinator playbook --set-section <id>`) or add rules (`--set-overrides`) instead.",
         ));
     }
     if reset {
@@ -635,6 +1333,32 @@ fn set_playbook(
     playbooks.write(db)
 }
 
+/// The guide (playbook in effect with per-section overrides applied, plus the reply format and any
+/// legacy appended overrides) for an orchestrator, its version digest, its base source, and whether
+/// any section override was applied.
+fn guide_for_detailed(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    paths: &GxserverPaths,
+    project_id: Option<&str>,
+) -> Result<(String, String, PlaybookSource, bool), DomainStateError> {
+    let playbooks = Playbooks::read(db)?;
+    let (base_playbook, source) = resolve_playbook(db, repository, project_id)?;
+    let owner_id = project_id
+        .filter(|id| !id.trim().is_empty())
+        .and_then(|id| playbook_owner(repository, id).ok())
+        .map(|owner| text_of(&owner, "projectId").to_string());
+    let project_map = owner_id
+        .as_deref()
+        .and_then(|id| playbooks.project_sections(id));
+    let (effective_playbook, has_section_override) =
+        apply_section_overrides(&base_playbook, &playbooks.section_overrides, project_map);
+    let overrides = playbooks.overrides_text();
+    let guide = coordinator_guide_for(&effective_playbook, &overrides, paths);
+    let version = digest(&guide);
+    Ok((guide, version, source, has_section_override))
+}
+
 /// The guide (playbook in effect plus the reply format) for an orchestrator, and its version.
 fn guide_for(
     db: &Connection,
@@ -642,10 +1366,7 @@ fn guide_for(
     paths: &GxserverPaths,
     project_id: Option<&str>,
 ) -> Result<(String, String, PlaybookSource), DomainStateError> {
-    let (playbook, source) = resolve_playbook(db, repository, project_id)?;
-    let overrides = playbook_overrides(db)?;
-    let guide = coordinator_guide_for(&playbook, &overrides, paths);
-    let version = digest(&guide);
+    let (guide, version, source, _) = guide_for_detailed(db, repository, paths, project_id)?;
     Ok((guide, version, source))
 }
 
@@ -754,7 +1475,8 @@ pub fn playbook_update_note(
         return Ok(None);
     }
     let paths = crate::paths::get_gxserver_paths(None);
-    let (_, version, source) = guide_for(db, repository, &paths, Some(&key.0))?;
+    let (_, version, source, has_section_override) =
+        guide_for_detailed(db, repository, &paths, Some(&key.0))?;
     let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
     let notes = read_metadata(db, GUIDE_NOTES_METADATA_KEY)?;
     if !guide_note_due(recorded(&reads, key), recorded(&notes, key), &version) {
@@ -767,7 +1489,7 @@ pub fn playbook_update_note(
     };
     // Ghostex's own playbook with no overrides can only have changed with an update.
     let note = match source {
-        PlaybookSource::Shipped if playbook_overrides(db)?.is_empty() => {
+        PlaybookSource::Shipped if !has_section_override && playbook_overrides(db)?.is_empty() => {
             PLAYBOOK_CHANGED_BY_UPDATE_NOTE
         }
         _ => PLAYBOOK_CHANGED_NOTE,
@@ -986,7 +1708,15 @@ pub fn handle_coordinator_playbook_endpoint(
                 return Ok(view);
             }
             set_playbook(db, repository, params)?;
-            playbook_view(db, repository, project_id)
+            let view_project = param_text(params, "targetProjectId")
+                .or_else(|| {
+                    params
+                        .get("sectionOverride")
+                        .and_then(Value::as_object)
+                        .and_then(|o| param_text(o, "projectId"))
+                })
+                .or(project_id);
+            playbook_view(db, repository, view_project)
         }
         _ => playbook_view(db, repository, project_id),
     }
@@ -1173,7 +1903,7 @@ mod tests {
         assert!(text.contains(crate::coordinators::PLAYBOOK_OVERRIDES_HEADING));
         assert!(text.contains(crate::coordinators::PLAYBOOK_OVERRIDES_PRECEDENCE));
         assert!(text.contains("Never push without asking."));
-        assert!(!text.contains("## Briefing a thread"));
+        assert!(!text.contains("## Starting threads"));
         assert!(text.len() < full.len() / 5);
 
         // A second override: only that rule.
@@ -1197,10 +1927,10 @@ mod tests {
         // A coordinator that never read one, and an ordinary session, get the whole guide.
         let (text, changes_only) = guide_changes_for(&db, &repository, &unread);
         assert!(!changes_only);
-        assert!(text.contains("## Briefing a thread"));
+        assert!(text.contains("## Starting threads"));
         let (text, changes_only) = guide_changes_for(&db, &repository, &stranger);
         assert!(!changes_only);
-        assert!(text.contains("## Briefing a thread"));
+        assert!(text.contains("## Starting threads"));
 
         // Only the texts some coordinator last read are kept.
         let reads = read_metadata(&db, GUIDE_READS_METADATA_KEY).expect("reads");

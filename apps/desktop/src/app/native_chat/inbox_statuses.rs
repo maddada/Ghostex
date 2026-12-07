@@ -26,6 +26,8 @@ const STATUSES_MOTION: &str = "work-dock:statuses";
 pub(super) const STATUS_ICON: &str = "titlebar/file.svg";
 /// A to-do style status's mark: the to-do's checkbox, gray.
 pub(super) const NOTE_ICON: &str = "titlebar/checkbox.svg";
+/// A coordinator suggestion status's mark, gray.
+const SUGGESTION_ICON: &str = "titlebar/bulb.svg";
 /// The Seen check's slot at a row's end, where its time shows until the pointer is over the row.
 const SEEN_SLOT: f32 = 26.0;
 
@@ -270,7 +272,15 @@ impl NativeChatView {
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
             .child(
                 svg()
-                    .path(if note { NOTE_ICON } else { STATUS_ICON })
+                    .path(if note {
+                        if text(row, "noteKind") == "suggestion" {
+                            SUGGESTION_ICON
+                        } else {
+                            NOTE_ICON
+                        }
+                    } else {
+                        STATUS_ICON
+                    })
                     .flex_shrink_0()
                     .size(px(13.0 * s))
                     .text_color(p.card_muted),

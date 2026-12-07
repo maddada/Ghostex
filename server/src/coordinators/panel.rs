@@ -1384,11 +1384,113 @@ pub fn refresh_coordinator_panels(
         super::work::add_work_tag_looks(&mut work, &custom_tags);
         // The line at the top of its Work panel (session_work.rs).
         work["topic"] = topic.clone();
-        // The Live pages being built for the user, for the Inbox's Being built row; left out when
-        // there are none, so a frame carries nothing new for a coordinator without any.
-        if !coming.0.is_empty() {
-            work["beingBuilt"] =
-                super::coming_pages::coming_pages_value(&coming.0, &panel_rows, &coming.1);
+        // Coordinators v2: Being built holds pending Live pages PLUS every active in-progress
+        // work item (and any running unattached thread) so the user sees all live work in one
+        // Inbox drawer without opening the chat. Additive keys keep 11.2.1+ clients working.
+        let mut being_built_entries = if coming.0.is_empty() {
+            Vec::new()
+        } else {
+            super::coming_pages::coming_pages_value(&coming.0, &panel_rows, &coming.1)
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut covered_threads: std::collections::HashSet<(String, String)> = coming
+            .0
+            .iter()
+            .filter(|p| p.builder_server_id.is_none())
+            .map(|p| p.builder.clone())
+            .collect();
+        for item in work["items"].as_array().into_iter().flatten() {
+            if item["status"].as_str() != Some("moving") {
+                continue;
+            }
+            let item_ref = item["ref"].as_str().unwrap_or_default();
+            let first_thread = item["threads"].as_array().and_then(|arr| arr.first());
+            let mut builder = json!({ "kind": "coordinator" });
+            let mut already_listed = false;
+            if let Some(th) = first_thread {
+                let pid = th["projectId"].as_str().unwrap_or_default();
+                let sid = th["sessionId"].as_str().unwrap_or_default();
+                if !pid.is_empty() && !sid.is_empty() {
+                    if !covered_threads.insert((pid.to_string(), sid.to_string())) {
+                        already_listed = true;
+                    }
+                    builder = json!({
+                        "kind": "thread",
+                        "projectId": pid,
+                        "sessionId": sid,
+                    });
+                    if let Some(row) = panel_rows
+                        .iter()
+                        .find(|r| r["projectId"] == pid && r["sessionId"] == sid)
+                    {
+                        for field in ["title", "agent", "globalRef", "serverId", "computer"] {
+                            if let Some(val) = row.get(field).filter(|v| !v.is_null()) {
+                                builder[field] = val.clone();
+                            }
+                        }
+                    }
+                }
+            }
+            if already_listed {
+                continue;
+            }
+            let now_line = item["now"].as_str().unwrap_or_default().trim();
+            being_built_entries.push(json!({
+                "id": format!("work:{item_ref}"),
+                "kind": "work",
+                "itemRef": item_ref,
+                "title": item["title"].as_str().unwrap_or("In progress"),
+                "ask": now_line,
+                "now": now_line,
+                "askedAt": item["createdAt"].as_str().unwrap_or_default(),
+                "state": "building",
+                "why": "",
+                "builder": builder,
+            }));
+        }
+        for row in &panel_rows {
+            if row["state"].as_str() != Some("working") {
+                continue;
+            }
+            let pid = row["projectId"].as_str().unwrap_or_default();
+            let sid = row["sessionId"].as_str().unwrap_or_default();
+            if pid.is_empty()
+                || sid.is_empty()
+                || !covered_threads.insert((pid.to_string(), sid.to_string()))
+            {
+                continue;
+            }
+            let mut builder = json!({
+                "kind": "thread",
+                "projectId": pid,
+                "sessionId": sid,
+            });
+            for field in ["title", "agent", "globalRef", "serverId", "computer"] {
+                if let Some(val) = row.get(field).filter(|v| !v.is_null()) {
+                    builder[field] = val.clone();
+                }
+            }
+            let activity = row["activity"]
+                .as_str()
+                .or_else(|| row["lastNote"].as_str())
+                .unwrap_or_default()
+                .trim();
+            being_built_entries.push(json!({
+                "id": format!("thread:{pid}:{sid}"),
+                "kind": "work",
+                "title": row["title"].as_str().unwrap_or("Working thread"),
+                "ask": activity,
+                "now": activity,
+                "askedAt": row["createdAt"].as_str().unwrap_or_default(),
+                "state": "building",
+                "why": "",
+                "builder": builder,
+            }));
+        }
+        if !being_built_entries.is_empty() {
+            work["beingBuilt"] = Value::Array(being_built_entries);
         }
         let panel = cached_panel(panel_rows, board, work, approvals, false, panels.get(&key));
         next.insert(key.clone(), panel);

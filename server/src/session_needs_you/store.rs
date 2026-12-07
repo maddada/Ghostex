@@ -113,6 +113,9 @@ pub(crate) struct StatusNote {
     /// When the user marked it seen; it stays a day in Recent after that.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) seen_at: String,
+    /// Optional status category (`"done"`, `"suggestion"`, or empty). Additive for older clients.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) kind: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,12 +152,24 @@ pub(crate) fn is_status_reference(reference: &str) -> bool {
 
 impl NeedsYouRecord {
     /// Adds a status, checked: a short title, a Markdown detail with no pictures.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn add_status(
         &mut self,
         title: &str,
         detail: &str,
         thread: &str,
         at: &str,
+    ) -> Result<StatusNote, DomainStateError> {
+        self.add_status_with_kind(title, detail, thread, at, "")
+    }
+
+    pub(crate) fn add_status_with_kind(
+        &mut self,
+        title: &str,
+        detail: &str,
+        thread: &str,
+        at: &str,
+        kind: &str,
     ) -> Result<StatusNote, DomainStateError> {
         let title = title.trim();
         if title.is_empty() {
@@ -196,6 +211,7 @@ impl NeedsYouRecord {
             sent_at: at.to_string(),
             thread: thread.trim().to_string(),
             seen_at: String::new(),
+            kind: kind.trim().to_string(),
         };
         self.statuses.push(note.clone());
         Ok(note)
@@ -402,6 +418,8 @@ pub(crate) struct NewItem {
     pub(crate) recommended: String,
     /// `--free-text`: the user answers in their own words, so a question with no answers stands.
     pub(crate) free_text: bool,
+    /// `--holds`: for a coordinator's thread, marks the work item as Blocked until answered.
+    pub(crate) holds: bool,
 }
 
 impl NewItem {
@@ -473,6 +491,7 @@ impl NewItem {
             answers,
             recommended,
             free_text: self.free_text,
+            holds: self.holds,
         })
     }
 }
@@ -641,7 +660,12 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 "title": note.title,
                 "sentAt": note.sent_at,
             });
-            for (key, words) in [("detail", &note.detail), ("thread", &note.thread), ("seenAt", &note.seen_at)] {
+            for (key, words) in [
+                ("detail", &note.detail),
+                ("thread", &note.thread),
+                ("seenAt", &note.seen_at),
+                ("kind", &note.kind),
+            ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
                 }
