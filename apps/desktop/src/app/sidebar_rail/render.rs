@@ -148,27 +148,48 @@ impl GhostexGpuiApp {
         RAIL_WIDTH
     }
 
-    /// macOS and the sidebar hidden, outside full screen: the step the work area card's top-left
-    /// corner takes around the traffic lights in the rail's top slot, the rail's glass reaching into
-    /// it as a tab (CDXC:Titlebar 2026-12-07 DECISION in app/element/work_area_frame.rs). It runs
-    /// from the rail's edge to just short of the header's first button (`sidebar_toggle_leading_x`)
-    /// and down the header's height, so the lights sit in its middle. None in the Floating sidebar
-    /// layout, where the work area is flat and the rail takes its colour, so nothing sets the lights
-    /// apart.
+    /// macOS, the sidebar hidden, outside full screen: the step the work area card's top-left corner
+    /// takes around the traffic lights in the rail's top slot, the rail's glass reaching into it as a
+    /// tab (CDXC:Titlebar 2026-12-07 DECISION in app/element/work_area_frame.rs). It runs from the
+    /// rail's edge to just short of the header's first button (`sidebar_toggle_leading_x`) and down
+    /// the header's height, so the lights sit in its middle. None in the Floating sidebar layout,
+    /// where the work area is flat and the rail takes its colour, so nothing sets the lights apart.
+    ///
+    /// While the sidebar slides open the card moves right from the rail's edge, and the step stays,
+    /// narrowed by as much, so its edge keeps its window x and the green light never sits on the
+    /// card; it is gone once the card's edge passes it. Closing, the card draws no step until the
+    /// sidebar is fully hidden (root.rs), as before.
     #[cfg(not(ghostex_web))]
     pub(crate) fn work_area_card_notch(&self) -> Option<crate::app::element::WorkAreaCardNotch> {
-        if !self.sidebar_collapsed
-            || !self.window_lights_in_rail()
-            || crate::app::helpers::floating_sidebar_layout()
-        {
+        if !self.window_lights_in_rail() || crate::app::helpers::floating_sidebar_layout() {
             return None;
         }
-        Some(crate::app::element::WorkAreaCardNotch {
-            width: crate::app::helpers::sidebar_toggle_leading_x(true)
-                - WORK_AREA_CARD_NOTCH_BUTTON_GAP
-                - self.sidebar_rail_width(),
+        let full = self.work_area_card_notch_full_width();
+        let width = if self.sidebar_collapsed {
+            full
+        } else {
+            let frame = self.panel_motion.sidebar.frame();
+            if !(frame.animating && frame.opening) {
+                return None;
+            }
+            // The card's edge this frame: past the sliding sidebar and its divider, and the
+            // frame's gutter beside it (`work_area_frame_left_gutter`).
+            full - frame.extent - self.work_area_frame_left_gutter(true)
+        };
+        // Narrower than the card's border it has nothing to step around (the header's band
+        // spacer takes the border off it, render/workarea_header/band.rs).
+        (width > WORK_AREA_FRAME_BORDER).then(|| crate::app::element::WorkAreaCardNotch {
+            width,
             height: crate::app::consts::WORKAREA_HEADER_HEIGHT,
         })
+    }
+
+    /// The step's width with the sidebar hidden, from the rail's edge.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn work_area_card_notch_full_width(&self) -> f32 {
+        crate::app::helpers::sidebar_toggle_leading_x(true)
+            - WORK_AREA_CARD_NOTCH_BUTTON_GAP
+            - self.sidebar_rail_width()
     }
 
     /// The work area frame's gutter left of the card: none beside the rail while the sidebar is

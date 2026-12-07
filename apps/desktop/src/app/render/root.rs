@@ -293,9 +293,10 @@ impl Render for GhostexGpuiApp {
         };
         let card_left_gutter =
             self.work_area_frame_left_gutter(sidebar_frame.animating || sidebar_chrome_visible);
-        // The card steps around the macOS lights only while it starts at the rail's edge, not while
-        // the sidebar slides in or out beside it.
-        let card_notch = if card_left_gutter == 0.0 {
+        // The card steps around the macOS lights while it starts at the rail's edge, and while the
+        // sidebar slides open, narrowing as the card moves right (`work_area_card_notch`); not while
+        // the sidebar slides closed.
+        let card_notch = if card_left_gutter == 0.0 || !self.sidebar_collapsed {
             self.work_area_card_notch()
         } else {
             None

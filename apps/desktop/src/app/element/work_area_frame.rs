@@ -237,6 +237,14 @@ pub(crate) struct WorkAreaCardNotch {
 /// The tab's rounded bottom-right corner, which the card's edge follows on the inside.
 const WORK_AREA_CARD_NOTCH_RADIUS: f32 = 10.0;
 
+impl WorkAreaCardNotch {
+    /// The tab's corner radius: `WORK_AREA_CARD_NOTCH_RADIUS`, or the tab's width while it is
+    /// narrower, as it gets while the sidebar slides open (`work_area_card_notch`).
+    fn radius(self) -> f32 {
+        WORK_AREA_CARD_NOTCH_RADIUS.min(self.width.max(0.0))
+    }
+}
+
 /// Adds the card's outline with `notch` cut from its top-left corner as one closed subpath, `inset`
 /// in from the card's outer edge (half the border for its centre line): the card's radius on its
 /// other corners and on the step's top corner, the tab's rounded corner followed on the inside, and
@@ -257,7 +265,7 @@ fn add_notched_card(
     let step_x = card.left() + px(notch.width) + d;
     let step_y = card.top() + px(notch.height) + d;
     let outer = px(WORK_AREA_FRAME_RADIUS - inset);
-    let inner = px(WORK_AREA_CARD_NOTCH_RADIUS + inset);
+    let inner = px(notch.radius() + inset);
     let convex = |path: &mut PathBuilder, radius: Pixels, to: gpui::Point<Pixels>| {
         path.arc_to(point(radius, radius), px(0.0), false, true, to);
     };
@@ -287,7 +295,7 @@ fn add_card_notch_tab(path: &mut PathBuilder, card: Bounds<Pixels>, notch: WorkA
     let (left, top) = (card.left(), card.top());
     let right = left + px(notch.width);
     let bottom = top + px(notch.height);
-    let radius = px(WORK_AREA_CARD_NOTCH_RADIUS);
+    let radius = px(notch.radius());
     path.move_to(point(left, top));
     path.line_to(point(right, top));
     path.line_to(point(right, bottom - radius));
@@ -333,7 +341,7 @@ pub(crate) fn work_area_card_notch_tint_holes(notch: WorkAreaCardNotch) -> impl 
             let Some(card) = work_area_frame_card_bounds(window) else {
                 return;
             };
-            let radius = px(WORK_AREA_CARD_NOTCH_RADIUS);
+            let radius = px(notch.radius());
             let corner = |width: Pixels, height: Pixels| {
                 Bounds::from_corners(card.origin, point(card.left() + width, card.top() + height))
             };
