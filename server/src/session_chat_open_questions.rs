@@ -992,7 +992,7 @@ fn unpasted_published_pages(
         if pasted.contains(id.as_str()) {
             continue;
         }
-        let direct_from_thread = summary.from_thread.is_some();
+        let direct_from_thread = summary.immediate_surface || summary.from_thread.is_some();
         if !summary.answered
             && !direct_from_thread
             && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
@@ -2545,6 +2545,9 @@ pub(crate) fn notify_waiting(
     body: &str,
     raise_attention: bool,
 ) {
+    if crate::coordinators::is_v1_silenced(db, &(project_id.to_string(), session_id.to_string())) {
+        return;
+    }
     let body = crate::notification_feed::store::bounded_notification_body(body);
     if raise_attention {
         // The turn ended without attention, so nothing sounded yet: raise it once, the way any

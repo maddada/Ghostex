@@ -63,6 +63,9 @@ mod turn_work;
 mod turns;
 mod user_handoff;
 mod user_lists;
+mod v2_import_page;
+mod v2_numbers_page;
+mod v2_rollout;
 mod work;
 mod work_requests;
 
@@ -125,5 +128,8 @@ pub use thread_shelves::*;
 pub use title::*;
 pub(crate) use turns::read_turn_starts;
 pub use user_lists::*;
+pub use v2_import_page::*;
+pub use v2_numbers_page::*;
+pub use v2_rollout::*;
 pub use work::*;
 pub use work_requests::*;

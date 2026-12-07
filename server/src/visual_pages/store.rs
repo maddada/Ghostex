@@ -178,7 +178,7 @@ fn record_path(gxserver_state_dir: &Path, id: &str) -> PathBuf {
 /// The page's `<id>.json` record: its title, the session that published it, and its answers once
 /// the reader sends them.
 /// Whether a page with this id is stored here, checked before a route that takes a body reads it.
-pub(super) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
+pub(crate) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
     is_page_id(id) && record_path(gxserver_state_dir, id).is_file()
 }
 

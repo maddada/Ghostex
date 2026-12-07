@@ -438,6 +438,101 @@ impl GhostexGpuiApp {
                     .detach();
                 }
             }
+            // Coordinators v2 chat toolbar button ("Upgrade to v2" / "Queued for v2").
+            Some("convertCoordinatorToV2") => {
+                let cancel = message["cancel"] == true || message["params"]["cancel"] == true;
+                let target = match &session.machine {
+                    ghostex_gx_core::MachineId::Local => None,
+                    ghostex_gx_core::MachineId::Remote(machine_id) => {
+                        match self.gpui_remote_gxserver_request_target(machine_id) {
+                            Some(target) => Some(target),
+                            None => {
+                                self.dispatch_gpui_app_modal_toast(
+                                    "warning",
+                                    "Could not upgrade to v2",
+                                    "That coordinator runs on a computer this browser cannot reach.",
+                                    cx,
+                                );
+                                return;
+                            }
+                        }
+                    }
+                };
+                let session = session.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = crate::app::gx_store::gx_rpc(
+                        target,
+                        "/api/convertCoordinatorToV2",
+                        json!({
+                            "projectId": session.project_id,
+                            "sessionId": session.session_id,
+                            "cancel": cancel,
+                        }),
+                    )
+                    .await;
+                    let _ = this.update(cx, |app, cx| match result {
+                        Ok(value) => match value["status"].as_str() {
+                            Some("converted") | Some("alreadyConverted") => {
+                                app.dispatch_gpui_app_modal_toast(
+                                    "info",
+                                    "Coordinators v2 ready",
+                                    "Your old v1 coordinator stays open as a silenced backup. Send all new work to v2 once open v1 items are done.",
+                                    cx,
+                                );
+                                if let (Some(pid), Some(sid)) = (
+                                    value["newProjectId"].as_str().filter(|s| !s.is_empty()),
+                                    value["newSessionId"].as_str().filter(|s| !s.is_empty()),
+                                ) {
+                                    app.web_open_session_in_work_area(
+                                        SessionKey {
+                                            machine: session.machine.clone(),
+                                            project_id: pid.to_string(),
+                                            session_id: sid.to_string(),
+                                        },
+                                        false,
+                                        cx,
+                                    );
+                                }
+                            }
+                            Some("queued") => {
+                                let busy_threads = value["busyThreadCount"].as_u64().unwrap_or(0);
+                                let busy_coord = value["busyCoordinator"] == true;
+                                let detail = match (busy_coord, busy_threads) {
+                                    (true, 0) => "Will upgrade to v2 as soon as this coordinator goes idle. Click Queued for v2 to cancel.".to_string(),
+                                    (false, 1) => "Waiting for 1 active helper to go idle before upgrading to v2. Click Queued for v2 to cancel.".to_string(),
+                                    (false, n) => format!("Waiting for {n} active helpers to go idle before upgrading to v2. Click Queued for v2 to cancel."),
+                                    (true, 1) => "Waiting for this coordinator and 1 active helper to go idle. Click Queued for v2 to cancel.".to_string(),
+                                    (true, n) => format!("Waiting for this coordinator and {n} active helpers to go idle. Click Queued for v2 to cancel."),
+                                };
+                                app.dispatch_gpui_app_modal_toast(
+                                    "info",
+                                    "Upgrade to v2 queued",
+                                    &detail,
+                                    cx,
+                                );
+                            }
+                            Some("cancelled") => {
+                                app.dispatch_gpui_app_modal_toast(
+                                    "info",
+                                    "Upgrade to v2 cancelled",
+                                    "This coordinator stays on v1.",
+                                    cx,
+                                );
+                            }
+                            _ => {}
+                        },
+                        Err(err) => {
+                            app.dispatch_gpui_app_modal_toast(
+                                "error",
+                                "Could not upgrade to v2",
+                                &err.message,
+                                cx,
+                            );
+                        }
+                    });
+                })
+                .detach();
+            }
             // "Switch to Native" strip chip & `•••` menu actions (`Q4768`–`Q4772`).
             Some("switchToNative") => {
                 let family = message["family"]

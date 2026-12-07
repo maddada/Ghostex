@@ -1336,14 +1336,38 @@ fn set_playbook(
 /// The guide (playbook in effect with per-section overrides applied, plus the reply format and any
 /// legacy appended overrides) for an orchestrator, its version digest, its base source, and whether
 /// any section override was applied.
+#[cfg(test)]
 fn guide_for_detailed(
     db: &Connection,
     repository: &DomainRepository<'_>,
     paths: &GxserverPaths,
     project_id: Option<&str>,
 ) -> Result<(String, String, PlaybookSource, bool), DomainStateError> {
+    guide_for_detailed_version(
+        db,
+        repository,
+        paths,
+        project_id,
+        super::v2_rollout::CoordinatorVersion::V2,
+    )
+}
+
+fn guide_for_detailed_version(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    paths: &GxserverPaths,
+    project_id: Option<&str>,
+    coord_version: super::v2_rollout::CoordinatorVersion,
+) -> Result<(String, String, PlaybookSource, bool), DomainStateError> {
     let playbooks = Playbooks::read(db)?;
-    let (base_playbook, source) = resolve_playbook(db, repository, project_id)?;
+    let (resolved_playbook, source) = resolve_playbook(db, repository, project_id)?;
+    let base_playbook = if source == PlaybookSource::Shipped
+        && coord_version == super::v2_rollout::CoordinatorVersion::V1
+    {
+        super::role::coordinator_playbook_v1().to_string()
+    } else {
+        resolved_playbook
+    };
     let owner_id = project_id
         .filter(|id| !id.trim().is_empty())
         .and_then(|id| playbook_owner(repository, id).ok())
@@ -1360,6 +1384,7 @@ fn guide_for_detailed(
 }
 
 /// The guide (playbook in effect plus the reply format) for an orchestrator, and its version.
+#[cfg(test)]
 fn guide_for(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -1391,7 +1416,9 @@ pub fn playbook_status_notice(
     key: &SessionKey,
 ) -> Result<Option<String>, DomainStateError> {
     let paths = crate::paths::get_gxserver_paths(None);
-    let (_, version, _) = guide_for(db, repository, &paths, Some(&key.0))?;
+    let coord_version = super::v2_rollout::coordinator_version(db, key);
+    let (_, version, _, _) =
+        guide_for_detailed_version(db, repository, &paths, Some(&key.0), coord_version)?;
     let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
     Ok(match recorded(&reads, key) {
         Some(read) if read == version => None,
@@ -1416,7 +1443,9 @@ pub fn guide_read_state(
     key: &SessionKey,
 ) -> Result<Value, DomainStateError> {
     let paths = crate::paths::get_gxserver_paths(None);
-    let (_, version, _) = guide_for(db, repository, &paths, Some(&key.0))?;
+    let coord_version = super::v2_rollout::coordinator_version(db, key);
+    let (_, version, _, _) =
+        guide_for_detailed_version(db, repository, &paths, Some(&key.0), coord_version)?;
     let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
     let state = match recorded(&reads, key) {
         Some(read) if read == version => return Ok(json!({ "state": "current" })),
@@ -1475,8 +1504,9 @@ pub fn playbook_update_note(
         return Ok(None);
     }
     let paths = crate::paths::get_gxserver_paths(None);
+    let coord_version = super::v2_rollout::coordinator_version(db, key);
     let (_, version, source, has_section_override) =
-        guide_for_detailed(db, repository, &paths, Some(&key.0))?;
+        guide_for_detailed_version(db, repository, &paths, Some(&key.0), coord_version)?;
     let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
     let notes = read_metadata(db, GUIDE_NOTES_METADATA_KEY)?;
     if !guide_note_due(recorded(&reads, key), recorded(&notes, key), &version) {
@@ -1666,7 +1696,6 @@ pub fn handle_coordinator_playbook_endpoint(
     match endpoint_path {
         "/api/readCoordinatorGuide" => {
             let paths = crate::paths::get_gxserver_paths(None);
-            let (guide, version, source) = guide_for(db, repository, &paths, project_id)?;
             let reader = match (project_id, param_text(params, "sessionId")) {
                 (Some(project_id), Some(session_id))
                     if super::records::read_coordinator(db, project_id, session_id)?.is_some() =>
@@ -1675,6 +1704,14 @@ pub fn handle_coordinator_playbook_endpoint(
                 }
                 _ => None,
             };
+            let explicit_version = param_text(params, "version")
+                .and_then(super::v2_rollout::CoordinatorVersion::parse);
+            let coord_version = explicit_version.unwrap_or_else(|| match &reader {
+                Some(key) => super::v2_rollout::coordinator_version(db, key),
+                None => super::v2_rollout::CoordinatorVersion::V2,
+            });
+            let (guide, version, source, _) =
+                guide_for_detailed_version(db, repository, &paths, project_id, coord_version)?;
             let wants_changes = params.get("changes").and_then(Value::as_bool) == Some(true);
             let changes = match &reader {
                 Some(key) => in_write_transaction(db, |db| {
@@ -1694,6 +1731,7 @@ pub fn handle_coordinator_playbook_endpoint(
             Ok(json!({
                 "guide": guide,
                 "version": version,
+                "coordinatorVersion": coord_version.as_str(),
                 "source": source.as_str(),
                 "changesOnly": changes_only,
             }))
@@ -1885,6 +1923,8 @@ mod tests {
         let stranger = (project_id.clone(), "NOTCOORD".to_string());
         insert_coordinator(&db, &coordinator.0, &coordinator.1, "", "").expect("coordinator");
         insert_coordinator(&db, &unread.0, &unread.1, "", "").expect("unread coordinator");
+        crate::coordinators::mark_coordinator_v2(&db, &coordinator).expect("mark v2");
+        crate::coordinators::mark_coordinator_v2(&db, &unread).expect("mark v2");
         let full = shipped_playbook();
 
         // Never read: the whole guide, and the read is recorded with its text.

@@ -146,6 +146,11 @@ pub fn handle_coordinator_endpoint(
             let key = required_ids(params, "projectId", "sessionId")?;
             if read_coordinator(db, &key.0, &key.1)?.is_none() {
                 if let Some(thread) = read_thread(db, &key.0, &key.1)? {
+                    if !super::v2_rollout::is_coordinator_v2(db, &thread.coordinator_key()) {
+                        return Err(DomainStateError::bad_request(
+                            super::session_work::THREAD_KEEPS_NONE,
+                        ));
+                    }
                     if thread.is_resolved() {
                         return Err(DomainStateError::bad_request(
                             "This thread is already resolved and cannot edit work items.",
@@ -481,7 +486,8 @@ pub fn handle_coordinator_endpoint(
             // (unless `noItem: true`), link any `--link` / GitHub issue & PR URLs, and link the
             // `--from` or newest unlinked user request so coordinators skip manual `item add`.
             let no_item = params.get("noItem").and_then(Value::as_bool) == Some(true);
-            let auto_item_ref = if started && !no_item {
+            let is_v2 = super::v2_rollout::is_coordinator_v2(db, &coordinator_key);
+            let auto_item_ref = if started && !no_item && is_v2 {
                 auto_attach_thread_work_item(
                     db,
                     &coordinator_key,

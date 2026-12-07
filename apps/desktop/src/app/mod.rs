@@ -60,6 +60,7 @@ pub(crate) mod computer_load_warning;
 pub(crate) mod connect_computer_lifecycle;
 pub(crate) mod connect_device_modal_lifecycle;
 pub(crate) mod coordinator_details_modal_lifecycle;
+mod coordinators_v2_intro;
 pub(crate) mod crash_report_modal_lifecycle;
 pub(crate) mod create_linear_ticket_modal_lifecycle;
 pub(crate) mod create_worktree_modal_lifecycle;

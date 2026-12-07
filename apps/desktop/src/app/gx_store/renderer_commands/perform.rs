@@ -450,6 +450,7 @@ impl GhostexGpuiApp {
             RendererVerb::ShowDebugModal { name } => {
                 match name.as_str() {
                     "native-mode-intro" => self.open_native_mode_intro_preview(cx),
+                    "coordinators-v2-intro" => self.open_coordinators_v2_intro_preview(cx),
                     _ => return Err(RendererCommandError::UnknownDebugModal),
                 }
                 Ok(json!({ "ok": true, "modal": name }))

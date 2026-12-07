@@ -105,7 +105,9 @@ pub fn promote_session_to_coordinator(
     }
     repository.update_session(&update)?;
     insert_coordinator(&transaction, &project_id, &session_id, &goal, "")?;
-    super::playbook::mark_new_coordinator(&transaction, &(project_id.clone(), session_id.clone()))?;
+    let promoted_key = (project_id.clone(), session_id.clone());
+    super::playbook::mark_new_coordinator(&transaction, &promoted_key)?;
+    super::v2_rollout::mark_coordinator_v2(&transaction, &promoted_key)?;
     transaction.commit().map_err(sql_error)?;
 
     let playbook_message = if for_draft {

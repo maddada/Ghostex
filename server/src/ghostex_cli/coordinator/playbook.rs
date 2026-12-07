@@ -51,15 +51,26 @@ fn target_project(
 /// when gxserver still has that text (coordinators/guide_changes.rs), and the full guide otherwise.
 pub(super) fn guide(parsed: &ParsedArgs) -> CliResult<()> {
     // `guide <chapter>`: one chapter the core names, built into this CLI (Q399 "Lean core").
+    let explicit_version = parsed
+        .flags
+        .string_value("version")
+        .and_then(crate::coordinators::CoordinatorVersion::parse);
     if let Some(name) = parsed.rest.first() {
-        return match crate::coordinators::coordinator_playbook_chapter(name) {
+        let chapter = match explicit_version {
+            Some(version) => crate::coordinators::coordinator_playbook_chapter_for(name, version),
+            None => crate::coordinators::coordinator_playbook_chapter(name),
+        };
+        return match chapter {
             Some(text) => {
                 println!("{text}");
                 Ok(())
             }
             None => Err(CliError::Other(format!(
                 "No playbook chapter \"{name}\". Chapters: {}.",
-                crate::coordinators::coordinator_playbook_chapter_names().join(", ")
+                crate::coordinators::coordinator_playbook_chapter_names_for(
+                    explicit_version.unwrap_or(crate::coordinators::CoordinatorVersion::V2)
+                )
+                .join(", ")
             ))),
         };
     }
@@ -70,6 +81,9 @@ pub(super) fn guide(parsed: &ParsedArgs) -> CliResult<()> {
         }
     }
     let mut params = json!({ "changes": parsed.flags.truthy("changes") });
+    if let Some(version) = explicit_version {
+        params["version"] = json!(version.as_str());
+    }
     if let Some(project_id) = &project_id {
         params["projectId"] = json!(project_id);
     }
