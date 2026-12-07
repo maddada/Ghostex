@@ -70,10 +70,12 @@ pub(crate) fn insert_needs_you(frame: &mut Map<String, Value>, project_id: &str,
             .map(|session| NeedsYouRecord::of(&session))
             .unwrap_or_default();
         let value = store::frame_value(&record);
-        if let Ok(mut frames) = frames().lock() {
-            frames.insert(key, value.clone());
+        // A write that landed while this read the database has already put the newer rows here;
+        // replacing them would keep an answered ping open in every frame until the next write.
+        match frames().lock() {
+            Ok(mut frames) => frames.entry(key).or_insert(value).clone(),
+            Err(_) => value,
         }
-        value
     });
     let command_runs = super::runner::runs_for_session(project_id, session_id);
     if !command_runs.is_empty() {

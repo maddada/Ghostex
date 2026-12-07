@@ -78,9 +78,14 @@ pub fn rows_split(
         }
         let title = text(item, "title");
         let key = format!("needs-you:{tag}");
-        let picked = answers.get(&key).map(String::as_str);
-        // Optimistically hide a to-do dismissed by Mark all read until gxserver confirms.
-        if picked == Some("Dismissed") {
+        // CDXC:SessionChat 2026-12-07 DECISION:
+        // User, of a ping still in the Inbox after they picked its answer on a slow gxserver: "i
+        // already answered this but still showing in pings area ... please fix!". A to-do this
+        // client answered (a pick, Done, a Reply, Not needed) leaves the dock at once, before
+        // gxserver confirms; other clients drop it with the server's frame. A refused answer
+        // takes its pick back (`coordinator_board::settle_answer`), so the row returns with a
+        // toast saying why.
+        if answers.contains_key(&key) {
             continue;
         }
         let at = at_ms(text(item, "askedAt")).unwrap_or(now_ms);
@@ -90,7 +95,6 @@ pub fn rows_split(
             json!({
                 "label": label,
                 "recommended": !recommended.is_empty() && label.eq_ignore_ascii_case(recommended),
-                "picked": picked == Some(label),
                 "command": {
                     "type": "coordinatorBoardAnswer",
                     "key": key,
@@ -111,11 +115,6 @@ pub fn rows_split(
         } else {
             offered.iter().map(|label| button(label)).collect()
         };
-        // The words of a Reply sent from here, which its Reply button shows until gxserver
-        // takes the row away (a pick is marked on its button instead).
-        let replied = picked
-            .filter(|picked| *picked != "Done" && !offered.contains(picked))
-            .unwrap_or_default();
         let is_snoozed = super::work_cards::snoozed(item, &key, state, now_ms);
         let snooze = super::work_cards::snooze_choices(
             |hours| json!({ "type": "snoozeWorkAsk", "key": key, "item": tag, "ask": "", "hours": hours }),
@@ -151,8 +150,6 @@ pub fn rows_split(
             "age": crate::transcript::message_time::age_label(now_ms, at),
             "detail": [],
             "buttons": buttons,
-            "busy": picked.is_some(),
-            "replied": replied,
             "reply": { "item": tag, "key": key, "tag": "", "name": reply_name(title) },
             // Its question by its words (`transcript/item_references.rs`).
             "mention": super::work_cards::question_links(state, title, &[tag.to_string()]).0,
