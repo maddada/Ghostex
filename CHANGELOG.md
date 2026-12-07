@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Snooze all and Mark all read for Inbox pings:** the pings now sit under a Pings header that folds away, and while it is open it offers Snooze all (1 hour, 6 hours, 24 hours or 1 week, each ping coming back with its own Unsnooze) and Mark all read, which dims the pings you have looked at without answering or dismissing anything. On the computer, the web and the phone.
 - **Usage counts five more agents:** Cost and Tokens now also read local usage records from Amp (`ledger.jsonl`), Cursor (`state.vscdb`), GitHub Copilot in VS Code (chat session snapshots and operation logs), Goose (`sessions.db`), and Mux / Xum (`session-usage.json`), on both desktop and phone.
 - **More accurate Antigravity usage:** Antigravity's live quota now respects disabled buckets from `agy usage --json`, keeps exhausted (100% used) buckets whose `remaining_fraction` is omitted, reads `-7d` windows and fresh plan/email fields when reported, and refreshes once a window's reset time passes; Cost and Tokens also read Antigravity IDE and migrated conversation stores (`~/.gemini/antigravity` and `~/.gemini/antigravity-ide` `conversations/*.db`) without double-counting.
 - **Design a theme names every way to draw the artwork:** the line beside the button on Settings > Themes now says the artwork is drawn with what you already have (a Codex account, Gemini through Antigravity, or code) instead of naming only Codex.

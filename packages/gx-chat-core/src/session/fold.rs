@@ -228,6 +228,10 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .opened_page_ids
         .clone()
         .or_else(|| previous_side.and_then(|state| state.opened_page_ids.clone()));
+    folded.result.state.read_ping_keys = side
+        .read_ping_keys
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.read_ping_keys.clone()));
     folded.result.state.reminded_question_ids = side
         .reminded_question_ids
         .clone()

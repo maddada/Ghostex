@@ -75,6 +75,9 @@ pub struct SessionState {
     /// (`questions::later::opened_page_ids` adds this client's opens): they keep their dock row
     /// but leave the unseen counts.
     pub opened_page_ids: Vec<String>,
+    /// The Inbox's pings the reader marked read (dock row keys, gxserver's `readPingKeys`):
+    /// they keep their row and lose only their unread look (`extras::inbox_pings`).
+    pub read_ping_keys: Vec<String>,
     /// The forms and pages back from a snooze that ended (ids, gxserver's `remindedQuestionIds`):
     /// their Inbox rows are reminders, drawn with a clock (`extras::work_cards::reminder_of`).
     pub reminded_question_ids: Vec<String>,
@@ -248,6 +251,7 @@ impl Default for SessionState {
             retired_page_ids: Vec::new(),
             starred_page_ids: Vec::new(),
             opened_page_ids: Vec::new(),
+            read_ping_keys: Vec::new(),
             reminded_question_ids: Vec::new(),
             later_question_until: Default::default(),
             resource_index: Default::default(),

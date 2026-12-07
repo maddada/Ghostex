@@ -118,6 +118,12 @@ const STARRED_LIMIT: usize = 500;
 const OPENED_KEY: &str = "sessionChatPagesOpened";
 /// How many opened pages a session keeps at most; the oldest are dropped first.
 const OPENED_LIMIT: usize = 500;
+/// Where the Inbox's pings the reader marked read are kept (dock row keys, `work-ask:W7:Q12`,
+/// `needs-you:T3`, `dock-questions:<id>`): they keep their row, answers and count and lose only
+/// their unread look (gx-chat-core extras/inbox_pings.rs, where the decision lives).
+const READ_PINGS_KEY: &str = "sessionChatPingsRead";
+/// How many read pings a session keeps at most; the oldest are dropped first.
+const READ_PINGS_LIMIT: usize = 500;
 /// Where the pages opened through a link on this session's published cover page are kept (page
 /// ids): they answer to this session and wait like the cover's own card until answered or marked
 /// as read, though no reply holds them (`note_linked_page`).
@@ -748,6 +754,41 @@ pub(crate) fn read_opened_page_ids(
     session_id: &str,
 ) -> Vec<String> {
     read_id_list(db, project_id, session_id, OPENED_KEY)
+}
+
+/// The Inbox's pings marked read (`READ_PINGS_KEY`), for the chat's frames (`readPingKeys`).
+pub(crate) fn read_read_ping_keys(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<String> {
+    read_id_list(db, project_id, session_id, READ_PINGS_KEY)
+}
+
+/// `answerSessionChatPrompt` with `kind: "pingsRead"`: the Inbox's Mark all read on its Pings.
+/// The pings stay listed and counted; nothing reaches the agent. Blocking.
+pub(crate) fn set_pings_read(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    keys: &[String],
+) -> anyhow::Result<()> {
+    let db = open_gxserver_database(&state.paths)?;
+    let mut read = read_read_ping_keys(&db, project_id, session_id);
+    let before = read.len();
+    for key in keys {
+        if !read.iter().any(|known| known == key) {
+            read.push(key.clone());
+        }
+    }
+    if read.len() == before {
+        return Ok(());
+    }
+    if read.len() > READ_PINGS_LIMIT {
+        read.drain(..read.len() - READ_PINGS_LIMIT);
+    }
+    // The counts do not move, so no recount: the write's own frame carries the list.
+    write_id_list(state, &db, project_id, session_id, READ_PINGS_KEY, &read)
 }
 
 /// The opened pages as last recorded on the session.

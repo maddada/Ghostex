@@ -1,0 +1,270 @@
+//! The Inbox's Pings header: the asks at the top of the open Inbox get a header of their own, as
+//! Statuses has, that folds them and, while they show, carries Snooze all and Mark all read.
+//!
+//! Snooze all runs every ping's own Snooze for the length picked (the dock's `snooze_choices`: 1
+//! hour, 6 hours, 24 hours, 1 week), so each one moves to Snoozed exactly as a single Snooze moves
+//! it and comes back with its own Unsnooze. A ping with no Snooze of its own (an approval the agent
+//! waits on, a sign-in or other wait of a thread, a line of work's Done, a blocked line of work)
+//! stays where it is.
+//!
+//! Mark all read marks every ping read: it stays in Pings with its answers, its count and its
+//! reminders, and only loses its unread look (the bright title), so a ping that arrives later
+//! stands out. Nothing is answered, dismissed or snoozed and the agent hears nothing, so no
+//! question can be lost to it. gxserver keeps the read pings per session (`pingsRead`,
+//! server/src/session_chat_open_questions.rs `set_pings_read`) and sends them in the chat's frames
+//! (`readPingKeys`), so the computer, the web build and the phone agree; against an older gxserver
+//! the mark holds on this client for as long as the app runs.
+//!
+//! CDXC:Coordinators 2026-12-07 DECISION:
+//! User, on the Inbox: Snooze all options page: Snooze all goes "beside" Mark all read in the Pings
+//! section header (Q "Where should Snooze all go?", A), and afterwards the pings "just move to
+//! Snoozed" with no "Snoozed N · Undo" line, each coming back with its own Unsnooze (B, "quiet").
+//! Their note: "there's no mark all read for pings but lets add it, show it when it's expanded only
+//! same with snooze all". Both buttons show only while Pings is unfolded. The header has no count
+//! of its own: the Inbox bar already says how many pings there are (show each thing once).
+//! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_pings.rs (desktop and web),
+//! apps/mobile/app/src/chat/native/cards/InboxPings.tsx (the phone).
+
+use std::collections::BTreeSet;
+
+use serde_json::{json, Map, Value};
+
+use crate::effect::Effect;
+use crate::state::{ChatContext, ChatState};
+
+/// What this chat did to the Pings header: folded, and the pings marked read here before
+/// gxserver's frame says so (`read`, with the calls in flight in `read_requests`). Kept per chat
+/// for as long as the app runs, as the Statuses fold is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PingsState {
+    pub folded: bool,
+    pub read: BTreeSet<String>,
+    pub read_requests: BTreeSet<u64>,
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The pings marked read: gxserver's list with this client's marks on top.
+fn read_keys(state: &ChatState) -> BTreeSet<String> {
+    state
+        .session
+        .read_ping_keys
+        .iter()
+        .chain(state.extras.panels.inbox_pings.read.iter())
+        .cloned()
+        .collect()
+}
+
+/// A row and the copies grouped under it (`work_cards::group_duplicate_rows`).
+fn with_duplicates(rows: &[Value]) -> impl Iterator<Item = &Value> {
+    rows.iter().flat_map(|row| {
+        std::iter::once(row).chain(row["duplicates"].as_array().into_iter().flatten())
+    })
+}
+
+/// Marks the rows read before the dock goes out: `unread` false on every ping marked read, so
+/// every renderer draws its title as an opened row's.
+pub fn mark_read(state: &ChatState, rows: &mut [Value]) {
+    let read = read_keys(state);
+    if read.is_empty() {
+        return;
+    }
+    for row in rows.iter_mut() {
+        if read.contains(text(row, "key")) {
+            row["unread"] = json!(false);
+        }
+    }
+}
+
+/// The Pings header: `{label, folded, toggle, snoozeAll, markAllRead}`, `null` with no ping.
+/// `snoozeAll` is `{label, heading, choices: [{label, command}]}`, `null` when no ping can be
+/// snoozed; `markAllRead` is `{label, command}`, `null` when every ping is already read.
+pub fn section(state: &ChatState, rows: &[Value]) -> Value {
+    if rows.is_empty() {
+        return Value::Null;
+    }
+    let folded = state.extras.panels.inbox_pings.folded;
+    let snoozable = with_duplicates(rows)
+        .filter(|row| {
+            row["snooze"]
+                .as_array()
+                .is_some_and(|choices| !choices.is_empty())
+        })
+        .count();
+    let snooze_all = if snoozable == 0 {
+        Value::Null
+    } else {
+        json!({
+            "label": "Snooze all",
+            // The menu's first line: what the times apply to.
+            "heading": format!(
+                "Snooze {} for",
+                if snoozable == 1 { "1 ping".to_string() } else { format!("all {snoozable}") }
+            ),
+            "choices": super::work_cards::snooze_choices(
+                |hours| json!({ "type": "inboxPings", "op": "snooze", "hours": hours }),
+            ),
+        })
+    };
+    // The unread pings (`mark_read` already applied) and the copies grouped under them.
+    let unread_rows: Vec<Value> = rows
+        .iter()
+        .filter(|row| row["unread"] == true)
+        .cloned()
+        .collect();
+    let unread: Vec<&str> = with_duplicates(&unread_rows)
+        .map(|row| text(row, "key"))
+        .filter(|key| !key.is_empty())
+        .collect();
+    let mark_all_read = if unread.is_empty() {
+        Value::Null
+    } else {
+        json!({
+            "label": "Mark all read",
+            "command": { "type": "inboxPings", "op": "read", "keys": unread },
+        })
+    };
+    json!({
+        "label": crate::extras::work_panel::ASKS_GROUP_NAME,
+        "folded": folded,
+        "toggle": { "type": "inboxPings", "op": if folded { "unfold" } else { "fold" } },
+        "snoozeAll": snooze_all,
+        "markAllRead": mark_all_read,
+    })
+}
+
+/// `inboxPings {op}`: `fold` / `unfold` the header, `read` the pings named in `keys`, or `snooze`
+/// every ping that has a Snooze for `hours`.
+pub fn handle(
+    state: &mut ChatState,
+    context: &ChatContext,
+    params: &Map<String, Value>,
+    next_request_id: &mut impl FnMut() -> u64,
+) -> Vec<Effect> {
+    match params.get("op").and_then(Value::as_str).unwrap_or_default() {
+        "fold" => {
+            state.extras.panels.inbox_pings.folded = true;
+            state.core.request_publish();
+            Vec::new()
+        }
+        "unfold" => {
+            state.extras.panels.inbox_pings.folded = false;
+            state.core.request_publish();
+            Vec::new()
+        }
+        "read" => {
+            let keys: Vec<String> = params
+                .get("keys")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .map(str::to_string)
+                .collect();
+            mark_keys_read(state, keys, next_request_id())
+        }
+        "snooze" => {
+            let hours = params.get("hours").and_then(Value::as_u64).unwrap_or(1);
+            snooze_all(state, context, hours, next_request_id)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Marks `keys` read here at once and tells gxserver, which keeps them for every client.
+fn mark_keys_read(state: &mut ChatState, keys: Vec<String>, request_id: u64) -> Vec<Effect> {
+    let known: BTreeSet<String> = state.session.read_ping_keys.iter().cloned().collect();
+    let fresh: Vec<String> = keys
+        .into_iter()
+        .filter(|key| !known.contains(key))
+        .collect();
+    if fresh.is_empty() {
+        return Vec::new();
+    }
+    let panel = &mut state.extras.panels.inbox_pings;
+    panel.read.extend(fresh.iter().cloned());
+    panel.read_requests.insert(request_id);
+    state.core.request_publish();
+    vec![Effect::SendRpc {
+        request_id,
+        method: crate::wire::ChatRpcMethod::AnswerSessionChatPrompt,
+        params: Box::new(json!({
+            "kind": "pingsRead",
+            "keys": fresh,
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+        })),
+    }]
+}
+
+/// Runs every ping's own Snooze for `hours`: the same call a single Snooze sends (a work ask or
+/// to-do's `snoozeWorkAsk`, a form or page's `snoozeQuestion`), so each moves to Snoozed on its
+/// own and comes back with its own Unsnooze.
+fn snooze_all(
+    state: &mut ChatState,
+    context: &ChatContext,
+    hours: u64,
+    next_request_id: &mut impl FnMut() -> u64,
+) -> Vec<Effect> {
+    let dock = super::work_cards::dock(state, context);
+    let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
+    let commands: Vec<Value> = with_duplicates(&rows)
+        .filter_map(|row| {
+            row["snooze"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|choice| choice["command"]["hours"].as_u64() == Some(hours))
+                .map(|choice| choice["command"].clone())
+        })
+        .collect();
+    let mut effects = Vec::new();
+    for command in commands {
+        match text(&command, "type") {
+            "snoozeWorkAsk" => effects.push(super::actions::snooze_work_ask(
+                state,
+                context,
+                text(&command, "key"),
+                text(&command, "item"),
+                text(&command, "ask"),
+                hours,
+                next_request_id(),
+            )),
+            "snoozeQuestion" => effects.extend(crate::questions::later::snooze(
+                state,
+                text(&command, "id"),
+                hours,
+            )),
+            _ => {}
+        }
+    }
+    effects
+}
+
+/// The answer to a `pingsRead` call. Silent either way: a refusal (an older gxserver does not know
+/// the kind) keeps the mark on this client for as long as the app runs. `None` when `request_id`
+/// is not one of these.
+pub fn settle(
+    state: &mut ChatState,
+    request_id: u64,
+    answer: Result<&Value, String>,
+) -> Option<Vec<Effect>> {
+    if !state
+        .extras
+        .panels
+        .inbox_pings
+        .read_requests
+        .remove(&request_id)
+    {
+        return None;
+    }
+    if answer.is_err() {
+        // Claimed, so the chat box shows no error card for it either.
+        state.core.refusal_claimed = true;
+    }
+    Some(Vec::new())
+}
