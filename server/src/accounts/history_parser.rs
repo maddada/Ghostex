@@ -26,11 +26,12 @@ pub(super) enum Source {
     Empryo,
     Amp,
     Cursor,
+    Copilot,
 }
 
 impl Source {
     /// Every agent the Usage window reads, in its order (usage_summary.rs).
-    pub const ALL: [Source; 17] = [
+    pub const ALL: [Source; 18] = [
         Source::Claude,
         Source::Codex,
         Source::Antigravity,
@@ -48,6 +49,7 @@ impl Source {
         Source::Empryo,
         Source::Amp,
         Source::Cursor,
+        Source::Copilot,
     ];
 
     /// The provider id clients see; for the newer agents, the agent id Ghostex launches them by.
@@ -70,6 +72,7 @@ impl Source {
             Self::Empryo => "empryo",
             Self::Amp => "amp",
             Self::Cursor => "cursor",
+            Self::Copilot => "copilot",
         }
     }
 
@@ -93,6 +96,7 @@ impl Source {
             Self::Empryo => "Empryo",
             Self::Amp => "Amp",
             Self::Cursor => "Cursor",
+            Self::Copilot => "Copilot",
         }
     }
 
@@ -119,6 +123,7 @@ impl Source {
                 | Self::Hermes
                 | Self::Amp
                 | Self::Cursor
+                | Self::Copilot
         )
     }
 
@@ -166,6 +171,7 @@ impl Source {
             Self::Empryo => ("#d4a373", "#8a5a2b"),
             Self::Amp => ("#f26d5b", "#c0392b"),
             Self::Cursor => ("#4a90e2", "#2563eb"),
+            Self::Copilot => ("#8957e5", "#6e40c9"),
         }
     }
 
@@ -189,6 +195,7 @@ impl Source {
             Self::Empryo => "empryo",
             Self::Amp => "amp-cli",
             Self::Cursor => "cursor-cli",
+            Self::Copilot => "copilot",
         }
     }
 }
@@ -302,7 +309,8 @@ impl Parser {
             | Source::ZCode
             | Source::Hermes
             | Source::Amp
-            | Source::Cursor => false,
+            | Source::Cursor
+            | Source::Copilot => false,
             Source::Codex => [
                 b"session_meta".as_slice(),
                 b"turn_context",
