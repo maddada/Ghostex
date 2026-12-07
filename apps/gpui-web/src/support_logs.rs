@@ -7,6 +7,7 @@ pub(crate) enum GpuiSupportLog {
     TerminalFocus,
     SessionChat,
     ProjectBoard,
+    ExtensionPanels,
 }
 
 pub(crate) fn append(log: GpuiSupportLog, event: &str, details: Value) {
@@ -33,6 +34,7 @@ pub(crate) enum GpuiDiagnosticScenario {
     SidebarRefresh,
     SessionChat,
     TerminalFocus,
+    ExtensionPanels,
 }
 
 /// Scenario-gated disk logging has no disk to write to here, so no scenario is ever on.

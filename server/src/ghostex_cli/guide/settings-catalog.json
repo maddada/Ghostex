@@ -10618,6 +10618,10 @@
         {
           "label": "Hook-free activity comparison",
           "value": "gxserver.hooklessActivity"
+        },
+        {
+          "label": "Extension panels",
+          "value": "native.extension.panels"
         }
       ],
       "powerUserFlag": true,

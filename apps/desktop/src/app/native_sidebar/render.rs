@@ -139,6 +139,27 @@ impl GhostexGpuiApp {
         let extension_mode = extension_view.active.clone().filter(|_| classic);
         // The classic list's own rows, which an extension's mode replaces.
         let list_classic = classic && extension_mode.is_none();
+        if let Some(view) = &extension_mode {
+            self.note_extension_panel_rendered(
+                &view.extension_id,
+                "sidebar",
+                view.revision,
+                window,
+            );
+        } else if list_classic && !content.bots_mode && !content.autopilot_mode {
+            for section in extension_view
+                .sections_top
+                .iter()
+                .chain(&extension_view.sections_bottom)
+            {
+                self.note_extension_panel_rendered(
+                    &section.extension_id,
+                    "sidebar",
+                    section.revision,
+                    window,
+                );
+            }
+        }
         // An extension's mode draws no project rows, so no project header is pinned over it; nor
         // does Autopilot's list, whose rows have no header (rows.rs).
         let headers_drawn = list_classic && !content.autopilot_mode;

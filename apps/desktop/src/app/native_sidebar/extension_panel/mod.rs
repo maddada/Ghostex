@@ -21,6 +21,8 @@ mod refs;
 mod rows;
 mod surface;
 mod text;
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) mod timing;
 mod web;
 
 use std::sync::Arc;

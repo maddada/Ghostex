@@ -59,6 +59,8 @@ pub(super) struct PumpOutcome {
     pub(super) project_collections_changed: bool,
     /// The daemon's copy of the Spaces document landed.
     pub(super) spaces_changed: bool,
+    /// One or more sidebar / side-panel extension documents changed (`extensionPanelsChanged`).
+    pub(super) extension_panels_changed: bool,
     /// A full snapshot replaced this computer's machine.
     ///
     /// CDXC:Sessions 2026-09-21 WHY:
@@ -274,7 +276,15 @@ impl GxStoreHost {
         self.counters.largest_burst = self.counters.largest_burst.max(events.len());
         let output = self.core.handle_batch(events, now_ms());
         // The sidebar list derives from these; it applies them when it next updates.
-        self.sidebar_list.note_changes(&output.changes);
+        // CDXC:Extensions 2026-12-07 WHY:
+        // `SidebarViewModel` and `SidebarHud` do not read `extension_panels`: native extension
+        // panels read `side_state().extension_panels` directly in `render()`. Stripping
+        // `extension_panels` here avoids rebuilding `SidebarInputs`, `SidebarViewModel`, and the
+        // HUD JSON on every panel PUT while `gx_store_pump` still notifies the window directly
+        // via `outcome.extension_panels_changed` (GitHub #1344).
+        let mut sidebar_changes = output.changes.clone();
+        sidebar_changes.side_state.extension_panels = false;
+        self.sidebar_list.note_changes(&sidebar_changes);
         // Never the revision of rows seeded from the last run's copy (local_last_seen.rs): the
         // daemon never told this client that revision, so it must not be quoted on a subscribe.
         if let Some(loaded) = self.core.presentation().loaded_live(&MachineId::Local) {
@@ -301,6 +311,7 @@ impl GxStoreHost {
             workspace_groups_changed: output.changes.side_state.workspace_groups,
             project_collections_changed: output.changes.side_state.project_collections,
             spaces_changed: output.changes.side_state.spaces,
+            extension_panels_changed: output.changes.side_state.extension_panels,
             local_reloaded: output
                 .changes
                 .machines_reloaded
@@ -572,7 +583,19 @@ impl GhostexGpuiApp {
         self.gx_store_prune_workspace_groups(cx);
         // A project the daemon stopped listing takes its parked pages with it.
         self.close_parked_pages_of_removed_projects(cx);
-        if self.gx_store_after_pump(outcome.tab_lists_changed, cx) {
+        let mut notify = self.gx_store_after_pump(outcome.tab_lists_changed, cx);
+        // CDXC:Extensions 2026-12-07 WHY:
+        // Native extension panels (sidebar mode, Projects sections, and side panel views) read
+        // `side_state().extension_panels` directly during render, and the docked sidebar is a
+        // cached GPUI view (`NativeSidebarHost`) that only redraws when `GhostexGpuiApp` notifies.
+        // Without this notify, `extensionPanelsChanged` landed in the store with neither
+        // `gx_store_after_pump` nor `gx_store_update_sidebar_list` requesting a frame, so panel
+        // taps sat unpainted until an unrelated event repainted the window (GitHub #1344).
+        if outcome.extension_panels_changed {
+            self.note_extension_panels_update_received();
+            notify = true;
+        }
+        if notify {
             cx.notify();
         }
         // A project the Add Project dialog reported is held until the daemon lists it; this is the
