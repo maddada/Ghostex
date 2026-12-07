@@ -33,6 +33,7 @@ mod history_goose;
 mod history_grok;
 mod history_hermes;
 mod history_kimi;
+mod history_mux;
 mod history_opencode;
 mod history_parser;
 mod history_pi;

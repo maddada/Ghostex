@@ -28,11 +28,12 @@ pub(super) enum Source {
     Cursor,
     Copilot,
     Goose,
+    Mux,
 }
 
 impl Source {
     /// Every agent the Usage window reads, in its order (usage_summary.rs).
-    pub const ALL: [Source; 19] = [
+    pub const ALL: [Source; 20] = [
         Source::Claude,
         Source::Codex,
         Source::Antigravity,
@@ -52,6 +53,7 @@ impl Source {
         Source::Cursor,
         Source::Copilot,
         Source::Goose,
+        Source::Mux,
     ];
 
     /// The provider id clients see; for the newer agents, the agent id Ghostex launches them by.
@@ -76,6 +78,7 @@ impl Source {
             Self::Cursor => "cursor",
             Self::Copilot => "copilot",
             Self::Goose => "goose",
+            Self::Mux => "mux",
         }
     }
 
@@ -101,6 +104,7 @@ impl Source {
             Self::Cursor => "Cursor",
             Self::Copilot => "Copilot",
             Self::Goose => "Goose",
+            Self::Mux => "Mux",
         }
     }
 
@@ -129,6 +133,7 @@ impl Source {
                 | Self::Cursor
                 | Self::Copilot
                 | Self::Goose
+                | Self::Mux
         )
     }
 
@@ -178,6 +183,7 @@ impl Source {
             Self::Cursor => ("#4a90e2", "#2563eb"),
             Self::Copilot => ("#8957e5", "#6e40c9"),
             Self::Goose => ("#38bdf8", "#0284c7"),
+            Self::Mux => ("#f59e0b", "#b45309"),
         }
     }
 
@@ -203,6 +209,7 @@ impl Source {
             Self::Cursor => "cursor-cli",
             Self::Copilot => "copilot",
             Self::Goose => "goose",
+            Self::Mux => "mux",
         }
     }
 }
@@ -318,7 +325,8 @@ impl Parser {
             | Source::Amp
             | Source::Cursor
             | Source::Copilot
-            | Source::Goose => false,
+            | Source::Goose
+            | Source::Mux => false,
             Source::Codex => [
                 b"session_meta".as_slice(),
                 b"turn_context",

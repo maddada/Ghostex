@@ -1,6 +1,7 @@
 //! The Usage window's numbers for this computer: every usage record of the last 90 days of each
 //! agent it reads (Claude, Codex, Antigravity, OpenCode, Grok Build, OpenClaude, Pi, OMP, Kimi
-//! Code, Command Code, CodeBuddy, DeepSeek Harness, ZCode, Hermes and Empryo; `agent_files`), added up per hour or day, agent and model, with tokens by type and the cost at API prices
+//! Code, Command Code, CodeBuddy, DeepSeek Harness, ZCode, Hermes, Empryo, Amp, Cursor, Copilot,
+//! Goose and Mux; `agent_files`), added up per hour or day, agent and model, with tokens by type and the cost at API prices
 //! (usage_prices.rs). The desktop asks each connected computer and adds their answers together.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
@@ -45,7 +46,7 @@ use super::{
     history::{jsonl_files, merge, transcript_files, update_file, CachedFile},
     history_amp, history_antigravity, history_codebuddy, history_commandcode, history_copilot,
     history_cursor, history_dsh, history_empryo, history_goose, history_grok, history_hermes,
-    history_kimi, history_opencode,
+    history_kimi, history_mux, history_opencode,
     history_parser::{Entry, Source},
     history_pi, history_zcode,
     model::Provider,
@@ -100,6 +101,7 @@ fn agent_files(
         Source::Cursor => history_cursor::database_files(),
         Source::Copilot => history_copilot::session_files(scope, first),
         Source::Goose => history_goose::database_files(),
+        Source::Mux => history_mux::usage_files(scope, first),
     }
 }
 
@@ -126,6 +128,7 @@ fn read_whole(
         Source::Cursor => plain(history_cursor::read(path, oldest)),
         Source::Copilot => plain(history_copilot::read(path, oldest)),
         Source::Goose => plain(history_goose::read(path, oldest)),
+        Source::Mux => plain(history_mux::read(path, oldest)),
         _ => Ok((Vec::new(), None)),
     }
 }
