@@ -272,17 +272,12 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
         // `GHOSTEX_NATIVE_MODAL_DEMO_ARTIST` = codex (the default), gemini or code.
         "/api/chief" if params["op"] == "themeArtist" => {
             let artist = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_ARTIST");
-            let (artist, note) = match artist.as_str() {
-                "gemini" => (
-                    "gemini",
-                    "Gemini draws the artwork with your Antigravity sign-in.",
-                ),
-                "code" => (
-                    "code",
-                    "Ghostex AI draws the artwork in code. Add a Codex account or sign in to Antigravity for painted artwork.",
-                ),
-                _ => ("codex", "Codex draws the artwork with your Codex account."),
+            let artist = match artist.as_str() {
+                "gemini" => "gemini",
+                "code" => "code",
+                _ => "codex",
             };
+            let note = "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.";
             Answer::Reply(Ok(json!({ "artist": artist, "note": note })))
         }
         _ => Answer::NotMine,

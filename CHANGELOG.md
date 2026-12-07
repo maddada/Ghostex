@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Design a theme names every way to draw the artwork:** the line beside the button on Settings > Themes now says the artwork is drawn with what you already have (a Codex account, Gemini through Antigravity, or code) instead of naming only Codex.
 - Sidebar settings tidy-up: the rail is the only sidebar layout (Classic and the Sidebar layout setting are gone; a saved Classic choice opens on the rail), the unused Browser favicon setting is gone, and the Sidebar pages moved to Settings' Interface group.
 
 ## 12.12.0 - 2026-12-07
@@ -78,6 +79,7 @@
 - **The compact card picks for you after 10 seconds:** when Ghostex offers to compact a long chat before sending, the card now counts down on one of its buttons ("Compacting in 7s") and then does what you picked last time, or Compact, then send if you never picked. Your pick is remembered for every project and chat; typing, pressing the card or switching chats stops the countdown. On the computer, the web and the phone.
 - **The model pill keeps its model when you open a chat again:** going back to a chat, most often one on another computer, no longer shows just "Model" in the chat box until the chat finishes loading, and asks again until it knows the model. On the computer, the web and the phone. A chat on another computer also notices within about 45 seconds when the link to it has gone silent and reconnects, instead of showing "Idle" while the agent works.
 - **A message for an agent that won't start stops retrying:** a message held for a sleeping chat whose agent keeps failing to start is marked Not sent with the error and Retry after 5 failed tries, instead of trying again every minute for a day.
+- **Type to reply:** select text in a chat message and just start typing: the Reply box opens holding what you type, without clicking Reply first. On by default; turn it off with Type to reply in Settings > Chat. On the computer and the web.
 
 ### 📱 On the phone
 
