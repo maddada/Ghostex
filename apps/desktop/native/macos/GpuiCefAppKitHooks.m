@@ -1223,6 +1223,29 @@ void *GhostexGpuiCEFRetainNativeView(void *nativeView) {
   return (void *)CFBridgingRetain(object);
 }
 
+void GhostexGpuiCEFDetachNativeViewWithoutRelease(void *retainedView) {
+  if (!retainedView) {
+    return;
+  }
+
+  /*
+   CDXC:CefRuntime 2026-12-07 WHY:
+   GitHub #1357: CEF 158's AlloyWebContentsDialogHelper has no destructor and
+   never notifies ModalDialogHostObserver::OnHostDestroying() when destroyed.
+   Releasing CefBrowserHostView immediately triggers -[CefBrowserHostView dealloc]
+   -> WindowDestroyed() -> DestroyBrowser(), which queues an async
+   -[NativeWidgetMacNSWindow close] for any open ConstrainedWindowWidget and then
+   frees AlloyWebContentsDialogHelper synchronously before that task runs,
+   crashing on RemoveObserver(). Hiding and detaching the view while keeping our
+   CFBridgingRetain reference alive removes it from screen immediately without
+   running dealloc, giving the about:blank navigation and widget close time to
+   finish before GhostexGpuiCEFReleaseNativeView releases the final reference.
+  */
+  NSView *view = (__bridge NSView *)retainedView;
+  [view setHidden:YES];
+  [view removeFromSuperview];
+}
+
 void GhostexGpuiCEFReleaseNativeView(void *retainedView) {
   if (!retainedView) {
     return;

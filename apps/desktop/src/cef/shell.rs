@@ -22,27 +22,30 @@ use cef::{
     ImplBrowserHost as _, ImplBrowserProcessHandler, ImplClient, ImplCommandLine as _,
     ImplContextMenuHandler, ImplContextMenuParams as _, ImplDictionaryValue as _,
     ImplDisplayHandler, ImplDownloadHandler, ImplDownloadImageCallback, ImplFindHandler,
-    ImplFocusHandler, ImplFrame as _, ImplImage as _, ImplLifeSpanHandler, ImplListValue as _,
-    ImplLoadHandler, ImplMediaAccessCallback as _, ImplMenuModel as _, ImplPermissionHandler,
+    ImplFocusHandler, ImplFrame as _, ImplImage as _, ImplJsdialogCallback as _,
+    ImplJsdialogHandler, ImplLifeSpanHandler, ImplListValue as _, ImplLoadHandler,
+    ImplMediaAccessCallback as _, ImplMenuModel as _, ImplPermissionHandler,
     ImplPermissionPromptCallback as _, ImplProcessMessage as _, ImplRenderProcessHandler,
     ImplRequest as _, ImplRequestContext as _, ImplRequestHandler, ImplResourceHandler,
     ImplResourceRequestHandler, ImplResponse as _, ImplStreamReader as _, ImplTask,
-    ImplV8Context as _, ImplV8Handler, ImplV8Value as _, KeyboardHandler, LifeSpanHandler,
-    LoadHandler, MediaAccessCallback, MediaAccessPermissionTypes, MenuModel, PermissionHandler,
-    PermissionPromptCallback, PermissionRequestResult, PermissionRequestTypes, PopupFeatures,
-    ProcessId, ProcessMessage, RenderProcessHandler, Request, RequestHandler, ResourceHandler,
-    ResourceReadCallback, ResourceRequestHandler, Response, ReturnValue, State, StreamReader, Task,
-    ThreadId, V8Handler, V8Propertyattribute, V8Value, ValueType, WindowInfo,
-    WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler, WrapClient, WrapContextMenuHandler,
-    WrapDisplayHandler, WrapDownloadHandler, WrapDownloadImageCallback, WrapFindHandler,
-    WrapFocusHandler, WrapLifeSpanHandler, WrapLoadHandler, WrapPermissionHandler,
+    ImplV8Context as _, ImplV8Handler, ImplV8Value as _, JsdialogCallback, JsdialogHandler,
+    JsdialogType, KeyboardHandler, LifeSpanHandler, LoadHandler, MediaAccessCallback,
+    MediaAccessPermissionTypes, MenuModel, PermissionHandler, PermissionPromptCallback,
+    PermissionRequestResult, PermissionRequestTypes, PopupFeatures, ProcessId, ProcessMessage,
+    RenderProcessHandler, Request, RequestHandler, ResourceHandler, ResourceReadCallback,
+    ResourceRequestHandler, Response, ReturnValue, State, StreamReader, Task, ThreadId, V8Handler,
+    V8Propertyattribute, V8Value, ValueType, WindowInfo, WindowOpenDisposition, WrapApp,
+    WrapBrowserProcessHandler, WrapClient, WrapContextMenuHandler, WrapDisplayHandler,
+    WrapDownloadHandler, WrapDownloadImageCallback, WrapFindHandler, WrapFocusHandler,
+    WrapJsdialogHandler, WrapLifeSpanHandler, WrapLoadHandler, WrapPermissionHandler,
     WrapRenderProcessHandler, WrapRequestHandler, WrapResourceHandler, WrapResourceRequestHandler,
     WrapTask, WrapV8Handler, ZoomCommand, post_task, stream_reader_create_for_file,
     string_multimap_alloc, string_multimap_append, wrap_app, wrap_browser_process_handler,
     wrap_client, wrap_context_menu_handler, wrap_display_handler, wrap_download_handler,
-    wrap_download_image_callback, wrap_find_handler, wrap_focus_handler, wrap_life_span_handler,
-    wrap_load_handler, wrap_permission_handler, wrap_render_process_handler, wrap_request_handler,
-    wrap_resource_handler, wrap_resource_request_handler, wrap_task, wrap_v8_handler,
+    wrap_download_image_callback, wrap_find_handler, wrap_focus_handler, wrap_jsdialog_handler,
+    wrap_life_span_handler, wrap_load_handler, wrap_permission_handler,
+    wrap_render_process_handler, wrap_request_handler, wrap_resource_handler,
+    wrap_resource_request_handler, wrap_task, wrap_v8_handler,
 };
 use cef::{
     ImplKeyboardHandler, KeyEvent, KeyEventType, WrapKeyboardHandler, wrap_keyboard_handler,
@@ -156,6 +159,7 @@ mod client;
 mod devtools_relay;
 mod hidden_page_dialogs;
 mod lifecycle;
+mod macos_deferred_close;
 mod message_routing;
 mod native_view;
 mod page_bridge;
@@ -182,6 +186,7 @@ pub(crate) use client::*;
 pub(crate) use devtools_relay::*;
 pub(crate) use hidden_page_dialogs::*;
 pub(crate) use lifecycle::*;
+pub(crate) use macos_deferred_close::*;
 pub(crate) use message_routing::*;
 pub(crate) use native_view::*;
 pub(crate) use page_bridge::*;

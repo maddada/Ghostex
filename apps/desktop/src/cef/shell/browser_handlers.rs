@@ -36,6 +36,8 @@ pub(crate) fn show_browser_dev_tools(
         Some(GhostexGpuiCefFocusHandler::new()),
         None,
         None,
+        None,
+        StdRc::new(Cell::new(false)),
     ));
     host.show_dev_tools(
         Some(&window_info),
@@ -765,6 +767,11 @@ wrap_life_span_handler! {
             CDXC:CodeEditor 2026-10-25 WHY:
             A Code page's window route used to be passed as its popup handler, and having one is what lets the sign-in exception below open a native window: an external page opened with popup features, or a `display=popup` URL, escaped the rule that only the Code view's own origin becomes a window tab. A Code page carries no popup handler now, only `code_window_popup_handler`, so the exception never applies to it, and every request, `_blank` or NEW_POPUP, is decided by the Code route. Middle-click and Cmd/Ctrl-click on a link come through the request handler's `on_open_urlfrom_tab` instead, which `CefBrowser::new` gives the same Code route: without it CEF navigated the editor page itself to the link, own origin or not.
             */
+            // A closing browser being navigated to `about:blank` during deferred close must never
+            // open a popup or tab from `unload`/`pagehide` handlers (GitHub #1357).
+            if self.app_initiated_close.get() {
+                return 1;
+            }
             // A sign-in popup (OAuth, Google sign-in) opens as its own native window with its
             // opener intact (sign_in_popup.rs); only a Browser pane hands out popups.
             // A page that is not on screen gets no window of its own and nothing in front: its
@@ -809,6 +816,7 @@ wrap_display_handler! {
     pub(crate) struct GhostexGpuiDisplayHandler {
         page_metadata_handler: BrowserPageMetadataHandler,
         suppress_initial_about_blank: Cell<bool>,
+        app_initiated_close: StdRc<Cell<bool>>,
     }
 
     impl DisplayHandler {
@@ -818,6 +826,9 @@ wrap_display_handler! {
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
+            if self.app_initiated_close.get() {
+                return;
+            }
             /*
             CDXC:Browser 2026-06-22-07:23:
             Browser-tab URL state must be driven by CEF's DisplayHandler rather than synthetic shell guesses. Forward only main-frame address changes to the GPUI tab model, where raw runtime URLs can update the active address field while persistence remains guarded by the existing sanitizer.
@@ -839,6 +850,9 @@ wrap_display_handler! {
         }
 
         fn on_title_change(&self, _browser: Option<&mut cef::Browser>, title: Option<&CefString>) {
+            if self.app_initiated_close.get() {
+                return;
+            }
             /*
             CDXC:Browser 2026-06-22-07:23:
             Page titles may contain user-owned content, so CEF title callbacks may update only runtime tab-strip presentation. The GPUI shell-state writer must continue deriving restored titles from sanitized URLs instead of storing raw page titles.
@@ -852,6 +866,9 @@ wrap_display_handler! {
             _browser: Option<&mut cef::Browser>,
             icon_urls: Option<&mut cef::CefStringList>,
         ) {
+            if self.app_initiated_close.get() {
+                return;
+            }
             /*
             CDXC:Browser 2026-06-22-09:11:
             CEF favicon URL callbacks are runtime browser metadata only. Forward a single representative non-empty URL so GPUI browser chrome and sidebar sessions can show favicon presence, but keep bitmap download/cache and shell-state persistence of favicon URLs out of this slice.
@@ -882,6 +899,53 @@ wrap_display_handler! {
             (self.page_metadata_handler)(BrowserPageMetadataEvent::FaviconUrlChanged(
                 representative_url,
             ));
+        }
+    }
+}
+
+// Suppresses JavaScript dialogs (`beforeunload`, `alert`, `confirm`, `prompt`) only while
+// a browser is undergoing an app-initiated deferred close (GitHub #1357), so navigating a
+// closing page to `about:blank` cannot raise a ghost "Leave site?" alert. Normal pages leave
+// every callback unhandled (`0`) and keep CEF's default dialog runner unchanged.
+wrap_jsdialog_handler! {
+    pub(crate) struct GhostexGpuiClosingJSDialogHandler {
+        app_initiated_close: StdRc<Cell<bool>>,
+    }
+
+    impl JsdialogHandler {
+        fn on_jsdialog(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _origin_url: Option<&CefString>,
+            _dialog_type: JsdialogType,
+            _message_text: Option<&CefString>,
+            _default_prompt_text: Option<&CefString>,
+            callback: Option<&mut JsdialogCallback>,
+            _suppress_message: Option<&mut c_int>,
+        ) -> c_int {
+            if !self.app_initiated_close.get() {
+                return 0;
+            }
+            if let Some(callback) = callback {
+                callback.cont(0, None);
+            }
+            1
+        }
+
+        fn on_before_unload_dialog(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _message_text: Option<&CefString>,
+            _is_reload: c_int,
+            callback: Option<&mut JsdialogCallback>,
+        ) -> c_int {
+            if !self.app_initiated_close.get() {
+                return 0;
+            }
+            if let Some(callback) = callback {
+                callback.cont(1, None);
+            }
+            1
         }
     }
 }
