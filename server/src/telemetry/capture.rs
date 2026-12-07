@@ -686,12 +686,15 @@ pub fn session_mode_state_throttled(
 }
 
 /// One Terminal <-> Native switch (live session switch or Settings mode toggle). Also accumulates
-/// into the daily rollup counter when analytics are enabled.
+/// into the daily rollup counter when analytics are enabled. `chat_state` (one of
+/// `taxonomy::SESSION_MODE_CHAT_STATES`) is what the Native chat was doing when it was switched
+/// away from; `None` leaves the property out.
 pub fn session_mode_switched(
     agent: &'static str,
     direction: &'static str,
     source: &'static str,
     client: &'static str,
+    chat_state: Option<&'static str>,
 ) {
     let Some(telemetry) = super::queue::handle() else {
         return;
@@ -701,15 +704,16 @@ pub fn session_mode_switched(
     }
     note_active_usage();
     super::state::record_pending_switch(direction, source);
-    capture(
-        taxonomy::EVENT_SESSION_MODE_SWITCHED,
-        &[
-            ("agent", PropertyValue::Enum(agent)),
-            ("direction", PropertyValue::Enum(direction)),
-            ("source", PropertyValue::Enum(source)),
-            ("client", PropertyValue::Enum(client)),
-        ],
-    );
+    let mut properties = vec![
+        ("agent", PropertyValue::Enum(agent)),
+        ("direction", PropertyValue::Enum(direction)),
+        ("source", PropertyValue::Enum(source)),
+        ("client", PropertyValue::Enum(client)),
+    ];
+    if let Some(chat_state) = chat_state {
+        properties.push(("chat_state", PropertyValue::Enum(chat_state)));
+    }
+    capture(taxonomy::EVENT_SESSION_MODE_SWITCHED, &properties);
 }
 
 /// Live (running) sessions across Native-capable families, split by Native vs Terminal mode.

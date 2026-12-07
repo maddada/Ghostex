@@ -11560,7 +11560,9 @@ for the full table):
   messages, paths, or stack traces).
 - Session modes: whether Antigravity, Claude Code, and Codex are set to Native
   or Terminal mode (`session_mode.state`), switches between them
-  (`session_mode.switched`), and a daily active rollup
+  (`session_mode.switched`, with whether the chat was starting, failed to
+  start, ready, or working when it was switched to Terminal), and a daily
+  active rollup
   (`session_mode.daily_rollup`).
 - Boosts: when a message goes out with Boosts, which of Ghostex's built-in
   Boosts it had and a bucketed count of your own; never your own Boosts' names
