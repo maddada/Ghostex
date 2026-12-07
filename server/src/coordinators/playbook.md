@@ -127,7 +127,9 @@ left, in a few lines) needs no page: send it with `ghostex needs-you status "<ou
 page is for long reports, mockups, pictures and anything that asks. Short status news stays in your reply. On
 agents with a blocking Stop hook (Claude, Codex), Ghostex pauses a long reply with no Live page
 before the turn finishes so you can put it on a page first; on agents without one, Ghostex wraps the
-long reply into a status page in the Inbox itself as a fallback.
+long reply into a status page in the Inbox itself as a fallback, only when the reply (or a thread's
+task) has a heading that says the outcome and the page passes the checks `ghostex show` runs;
+otherwise the reply stays as it is, so start a long reply with a heading that says what happened.
 
 Never reply to a report just to acknowledge it: that wakes the thread. When a thread waits for an
 answer, read its chat first: the user may have answered there. Answer a question that is already
