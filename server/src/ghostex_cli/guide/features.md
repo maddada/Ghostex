@@ -1420,7 +1420,7 @@ Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
 To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
-still works there too) or Ctrl+Alt+Shift+1 to 9 on Windows and Linux, for the
+still works there too) or Ctrl+Alt+1 to 9 on Windows and Linux, for the
 first to ninth Space in the order the Space row shows them; rebind them under
 Go to Space 1-9 in Settings > Hotkeys.
 **Active projects** is the star at the start of the Space row, before your
