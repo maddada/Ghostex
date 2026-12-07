@@ -1,6 +1,7 @@
 //! The Usage window's numbers for this computer: every usage record of the last 90 days of each
 //! agent it reads (Claude, Codex, Antigravity, OpenCode, Grok Build, OpenClaude, Pi, OMP, Kimi
-//! Code, Command Code, CodeBuddy, DeepSeek Harness, ZCode, Hermes and Empryo; `agent_files`), added up per hour or day, agent and model, with tokens by type and the cost at API prices
+//! Code, Command Code, CodeBuddy, DeepSeek Harness, ZCode, Hermes, Empryo, Amp, Cursor, Copilot,
+//! Goose and Mux; `agent_files`), added up per hour or day, agent and model, with tokens by type and the cost at API prices
 //! (usage_prices.rs). The desktop asks each connected computer and adds their answers together.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
@@ -43,8 +44,9 @@ use ghostex_find::scan::SessionScope;
 
 use super::{
     history::{jsonl_files, merge, transcript_files, update_file, CachedFile},
-    history_antigravity, history_codebuddy, history_commandcode, history_dsh, history_empryo,
-    history_grok, history_hermes, history_kimi, history_opencode,
+    history_amp, history_antigravity, history_codebuddy, history_commandcode, history_copilot,
+    history_cursor, history_dsh, history_empryo, history_goose, history_grok, history_hermes,
+    history_kimi, history_mux, history_opencode,
     history_parser::{Entry, Source},
     history_pi, history_zcode,
     model::Provider,
@@ -95,6 +97,11 @@ fn agent_files(
         Source::ZCode => history_zcode::database_files(),
         Source::Hermes => history_hermes::database_files(),
         Source::Empryo => history_empryo::ledger_files(scope, first),
+        Source::Amp => history_amp::ledger_files(scope, first),
+        Source::Cursor => history_cursor::database_files(),
+        Source::Copilot => history_copilot::session_files(scope, first),
+        Source::Goose => history_goose::database_files(),
+        Source::Mux => history_mux::usage_files(scope, first),
     }
 }
 
@@ -108,6 +115,7 @@ fn read_whole(
 ) -> std::io::Result<(Vec<Entry>, Option<HashSet<String>>)> {
     let plain = |read: std::io::Result<Vec<Entry>>| read.map(|entries| (entries, None));
     match source {
+        Source::Antigravity => plain(history_antigravity::read_db(path, oldest)),
         Source::OpenCode => plain(history_opencode::read(path, oldest)),
         Source::Grok => plain(history_grok::read(path)),
         Source::CommandCode => plain(history_commandcode::read(path)),
@@ -116,6 +124,11 @@ fn read_whole(
         Source::Hermes => {
             history_hermes::read(path, oldest).map(|(entries, held)| (entries, Some(held)))
         }
+        Source::Amp => plain(history_amp::read(path, oldest)),
+        Source::Cursor => plain(history_cursor::read(path, oldest)),
+        Source::Copilot => plain(history_copilot::read(path, oldest)),
+        Source::Goose => plain(history_goose::read(path, oldest)),
+        Source::Mux => plain(history_mux::read(path, oldest)),
         _ => Ok((Vec::new(), None)),
     }
 }
@@ -183,15 +196,24 @@ impl UsageSummaryRuntime {
                 partial |= walk_partial;
                 files.retain(|(s, path), _| *s != source || found.contains_key(path));
                 let mut unique: HashMap<String, Entry> = HashMap::new();
-                for (path, metadata) in found {
+                // For Antigravity, read JSONL step logs before `.db` stores so any conversation
+                // already covered by its step log is not double-counted from `conversations/*.db`.
+                let mut ordered: Vec<(PathBuf, std::fs::Metadata)> = found.into_iter().collect();
+                if source == Source::Antigravity {
+                    ordered.sort_by_key(|(path, _)| history_antigravity::is_db_file(path));
+                }
+                let mut antigravity_log_sessions: HashSet<String> = HashSet::new();
+                for (path, metadata) in ordered {
                     let cached = files.entry((source, path.clone())).or_default();
-                    let (size, modified) = if source.shared_store() {
+                    let is_antigravity_db =
+                        source == Source::Antigravity && history_antigravity::is_db_file(&path);
+                    let (size, modified) = if source.shared_store() || is_antigravity_db {
                         history_opencode::stamp(&path, &metadata)
                     } else {
                         (metadata.len(), metadata.modified().ok())
                     };
                     if cached.size != size || cached.modified != modified {
-                        let read = if source.read_whole() {
+                        let read = if source.read_whole() || is_antigravity_db {
                             // Rewritten or a database: read whole, in place of what was read
                             // (added to it where the agent deletes old usage).
                             read_whole(source, &path, oldest).map(|(read, replaces)| {
@@ -229,6 +251,12 @@ impl UsageSummaryRuntime {
                         if source.shared_store() && !scope.is_all() && !scope.allows(&entry.session)
                         {
                             continue;
+                        }
+                        if is_antigravity_db && antigravity_log_sessions.contains(&entry.session) {
+                            continue;
+                        }
+                        if source == Source::Antigravity && !is_antigravity_db {
+                            antigravity_log_sessions.insert(entry.session.clone());
                         }
                         merge(&mut unique, entry.clone());
                     }
