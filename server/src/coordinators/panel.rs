@@ -376,7 +376,7 @@ struct PanelInputs {
         Vec<super::coming_pages::ComingPage>,
         Vec<(i64, Option<String>)>,
     ),
-    /// Coordinators v2 rollout summary (version, queued, idle, silenced, importBanner).
+    /// Coordinators v2 rollout summary (version, queued, idle, silenced, conversion links).
     v2_upgrade: Value,
 }
 
