@@ -294,6 +294,19 @@ fn rows(
     ) {
         rows.push(("markComputerYouAreOn", row));
     }
+    // CDXC:Sidebar 2026-12-07 DECISION in gx-core sidebar_view/inputs.rs: a Power User Flag, off by
+    // default; while it is off the session menu has no Move to New Group.
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "allowSubprojectSessionGroups",
+        "Allow subproject session groups",
+        "Let a session's menu put it in a group of sessions inside its project (Move to New Group, Move to Group). Off: those rows are gone; sessions already in a group stay there, and their menu offers Remove from Group.",
+        false,
+        cx,
+    ) {
+        rows.push(("allowSubprojectSessionGroups", row));
+    }
     rows.into_iter()
         .map(|(key, row)| lit_row(key, row, cx))
         .collect()

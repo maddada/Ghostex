@@ -444,6 +444,23 @@ const SESSIONS: [Session; 7] = [
     },
 ];
 
+/// The session in Atlas's Launch group, drawn only while session groups are allowed.
+const GROUPED_SESSION: Session = Session {
+    project: Project::Atlas,
+    agent: Agent::Claude,
+    title: "Launch checklist",
+    computer: None,
+    time: "9m",
+    minutes: 9,
+    created: 0,
+    selected: false,
+    question: false,
+    working: false,
+    offline: false,
+    copy: false,
+    links: 0,
+};
+
 /// The sessions that pass `keep`, in the saved order.
 fn ordered(order: &str, keep: impl Fn(&Session) -> bool) -> Vec<usize> {
     let mut list: Vec<usize> = (0..SESSIONS.len())
@@ -586,6 +603,31 @@ fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
                     } else {
                         rows(&mut items, &[index], 20.0);
                     }
+                }
+                if project == Project::Atlas {
+                    // A group of sessions inside the project, made with Move to New Group.
+                    let group = state.look(Part::SessionGroup);
+                    items.push(block_part(
+                        group,
+                        26.0,
+                        ink,
+                        h_flex()
+                            .h_full()
+                            .pl(z(20.0))
+                            .gap(z(6.0))
+                            .items_center()
+                            .child(icon("titlebar/chevron-down.svg", 11.0, ink.dim))
+                            .child(icon("titlebar/folder.svg", 13.0, ink.muted))
+                            .child(
+                                label("Launch", 12.5, ink.muted).font_weight(FontWeight::MEDIUM),
+                            ),
+                    ));
+                    items.push(block_part(
+                        group,
+                        28.0,
+                        ink,
+                        session_row(99, &GROUPED_SESSION, 34.0, ink, state),
+                    ));
                 }
             }
         }

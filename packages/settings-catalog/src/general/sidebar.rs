@@ -89,6 +89,8 @@ pub(crate) fn sidebar_look() -> Section {
             row("hideComputerIconUntilHover", "Show computer icons only on hover", "Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected."),
             // CDXC:RemoteMachines 2026-11-20 DECISION in apps/desktop native_sidebar/computer_mark.rs: on by default.
             row("markComputerYouAreOn", "Mark the computer you're on", "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Remote), while another computer is connected. Turn off to show none."),
+            // CDXC:Sidebar 2026-12-07 DECISION in gx-core sidebar_view/inputs.rs: a Power User Flag, off by default.
+            row("allowSubprojectSessionGroups", "Allow subproject session groups", "Let a session's menu put it in a group of sessions inside its project (Move to New Group, Move to Group). Off: those rows are gone; sessions already in a group stay there, and their menu offers Remove from Group."),
         ],
     )
 }

@@ -37,6 +37,8 @@ pub(super) enum Part {
     OfflineRow,
     /// A tab for each computer (`sidebarSeparateByMachine`).
     ComputerTabs,
+    /// A group of sessions inside a project (`allowSubprojectSessionGroups`).
+    SessionGroup,
     /// A second copy of a repository as its own project: while `sidebarMergeRepositoryCopies` is
     /// off, and always with a tab per computer.
     RepoCopy,
@@ -83,6 +85,7 @@ impl Part {
             Part::EmptyProject => "Projects without sessions",
             Part::OfflineRow => "Offline computer's sessions",
             Part::ComputerTabs => "A tab per computer",
+            Part::SessionGroup => "Session group in a project",
             Part::RepoCopy => "Repository copy as its own project",
             Part::SpacesBar => "Spaces bar",
             Part::ActiveStar => "Active projects star",
@@ -119,6 +122,7 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "sidebarView" | "unifiedSessionOrder" | "projectSessionOrder" => &[Part::SessionList],
         "sidebarSeparateByMachine" => &[Part::ComputerTabs],
         "sidebarMergeRepositoryCopies" => &[Part::RepoCopy],
+        "allowSubprojectSessionGroups" => &[Part::SessionGroup],
         "sidebarSpacesEnabled" => &[Part::SpacesBar],
         "sidebarActiveProjects" => &[Part::ActiveStar],
         "sidebarSpaceTint" => &[Part::SpaceTint],
@@ -175,6 +179,10 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
             !layout.unified && !layout.separate && !on("sidebarHideDisconnectedMachines"),
         ),
         (Part::ComputerTabs, layout.separate),
+        (
+            Part::SessionGroup,
+            !layout.unified && on("allowSubprojectSessionGroups"),
+        ),
         (
             Part::RepoCopy,
             !layout.unified && (layout.separate || !on("sidebarMergeRepositoryCopies")),
