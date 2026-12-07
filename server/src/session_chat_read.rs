@@ -834,6 +834,15 @@ pub(crate) async fn handle_read_session_chat_http(
         crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(Some(&settings))
             .min_tokens;
     result.insert("compactChatsAbove".to_string(), json!(compact_above));
+    // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-07 in
+    // packages/gx-chat-core/src/composer/compact_prompt.rs); absent before the first pick.
+    if let Some(choice) = settings
+        .get("compactBeforeSendingChoice")
+        .and_then(Value::as_str)
+        .filter(|choice| matches!(*choice, "compact" | "send"))
+    {
+        result.insert("compactBeforeSendingChoice".to_string(), json!(choice));
+    }
     // Terminal -> Native switch capability and per-agent state (`Q4768`–`Q4772`): additive fields
     // ignored by older clients (11.2.1+ phones), and absent on older remote servers so clients
     // hide the offer quietly there.

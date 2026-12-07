@@ -119,9 +119,10 @@ paste the block it prints in your reply, which only says the page is there. End 
 question, usually "What next?" with concrete choices. A page with no question is a status: build it
 with `ghostex visual build` from a status spec (`--example status`): a title that says the outcome, a
 one-line summary, a few chips (Merged, 4 PRs, Nothing needs you), two to four short bullets with PRs
-and issues as links, what is left only when something is, and the full report under Details, with no
-commit hashes, file paths or internal ids outside Details (`ghostex visual guide pages`, "A status
-page is short"); ask a thread for the same. A short status without pictures (what shipped, what is
+and issues as links, what is left only when something is, and no Details section, with no commit
+hashes, file paths or internal ids (`ghostex visual guide pages`, "A status page is short"); ask a
+thread for the same. The full report stays in the thread's chat: print it only when the user asks
+for it. A short status without pictures (what shipped, what is
 left, in a few lines) needs no page: send it with `ghostex needs-you status "<outcome>" --detail
 "<markdown>"`, which shows like a to-do under Statuses with a Seen button and never pings; a Live
 page is for long reports, mockups, pictures and anything that asks. Short status news stays in your reply. On

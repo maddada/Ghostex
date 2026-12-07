@@ -651,6 +651,12 @@ fn settings_moved(
             .compact_chats_above
             .is_some_and(|above| Some(above) != state.core.compact_chats_above)
         || settings
+            .compact_before_sending_choice
+            .as_ref()
+            .is_some_and(|choice| {
+                state.core.compact_before_sending_choice.as_ref() != Some(choice)
+            })
+        || settings
             .preferred_agent_interface
             .as_ref()
             .is_some_and(|pref| state.core.preferred_agent_interface.as_ref() != Some(pref))
