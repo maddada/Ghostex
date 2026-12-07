@@ -223,6 +223,10 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
                 state.core.compact_chats_above_from_host = true;
                 state.core.compact_chats_above = Some(above);
             }
+            if let Some(choice) = &settings.compact_before_sending_choice {
+                state.core.compact_before_sending_choice_from_host = true;
+                state.core.compact_before_sending_choice = Some(choice.clone());
+            }
             if let Some(pref) = settings.preferred_agent_interface.as_ref() {
                 state.core.preferred_agent_interface = Some(pref.clone());
             }
@@ -379,6 +383,10 @@ pub fn boot_read(
         if let Some(above) = settings.compact_chats_above {
             state.core.compact_chats_above_from_host = true;
             state.core.compact_chats_above = Some(above);
+        }
+        if let Some(choice) = &settings.compact_before_sending_choice {
+            state.core.compact_before_sending_choice_from_host = true;
+            state.core.compact_before_sending_choice = Some(choice.clone());
         }
         if let Some(pref) = settings.preferred_agent_interface {
             state.core.preferred_agent_interface = Some(pref);

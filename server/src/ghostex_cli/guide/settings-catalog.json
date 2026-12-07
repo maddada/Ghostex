@@ -1275,6 +1275,33 @@
       "agentWritable": true
     },
     {
+      "key": "confirmSessionClose",
+      "title": "Confirm before closing a session",
+      "subtitle": "Smart asks only when a session is busy (working, waiting for your answer, running background work) or is a coordinator. Always asks for every session, idle ones too, so a stray click on Close never closes one. Never closes at once, and a menu's Close then skips its \"Are you sure?\" too. Covers a row's Close button, a menu's Close rows, Close Inactive, a tab's close button and the close shortcut.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "enum",
+      "default": "smart",
+      "options": [
+        {
+          "label": "Smart (only when busy)",
+          "value": "smart"
+        },
+        {
+          "label": "Always",
+          "value": "always"
+        },
+        {
+          "label": "Never",
+          "value": "never"
+        }
+      ],
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "enableSessionParking",
       "title": "Enable session parking",
       "subtitle": "Move deferred sessions into a collapsible Parked section at the bottom of the sidebar.",
@@ -10919,6 +10946,18 @@
       "agentWritable": false
     },
     {
+      "key": "compactBeforeSendingChoice",
+      "title": "compactBeforeSendingChoice",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "string",
+      "default": "compact",
+      "agentWritable": false
+    },
+    {
       "key": "chatPageKeepOpen",
       "title": "chatPageKeepOpen",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -11680,6 +11719,17 @@
       "key": "autopilotHardLimits",
       "title": "Hard limits",
       "subtitle": "Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.",
+      "tab": "permissions",
+      "tabTitle": "Permissions",
+      "section": "guardrails",
+      "sectionTitle": "Protected folders and extra guardrails",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "autopilotAllowedFolders",
+      "title": "Allowed folders",
+      "subtitle": "Folders outside the project where Autopilot may still change and delete files, such as the temporary folders a build tool leaves behind. Shown while Delete outside the project or Change files outside the project is off; Edit folders opens the list to add or remove them. Keys, logins and settings files stay protected inside them, and / or your home folder can't be added. Also ghostex autopilot allowed-folders list|add|remove.",
       "tab": "permissions",
       "tabTitle": "Permissions",
       "section": "guardrails",

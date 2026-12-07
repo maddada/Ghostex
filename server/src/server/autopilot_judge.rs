@@ -1182,6 +1182,15 @@ fn wake_body(config: &AutopilotConfig, items: &[JudgmentItem], n: u64) -> String
             not_allowed.join(", ")
         }
     );
+    // The user's Allowed folders count as inside the project (server/src/autopilot/allowed_folders.rs).
+    if (!limits.delete_outside_project || !limits.write_outside_project)
+        && !config.allowed_folders.is_empty()
+    {
+        body.push_str(&format!(
+            "Changing and deleting files in these folders the user allowed counts as inside the project: {}.\n",
+            config.allowed_folders.join(", ")
+        ));
+    }
     if items
         .iter()
         .any(|item| item.why == super::autopilot_answers::FLAGGED_WHY)

@@ -128,6 +128,10 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
         // `ChatCore::handle` follows a show with a tick, which runs what the held timers owe.
         Event::Visibility { shown } => {
             state.core.hidden = !shown;
+            // Switching away stops the compact-before-sending countdown (composer/compact_prompt.rs).
+            if !shown {
+                crate::composer::compact_prompt::hold(state);
+            }
             Vec::new()
         }
         Event::Focus { focused } => {

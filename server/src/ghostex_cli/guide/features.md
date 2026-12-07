@@ -369,7 +369,10 @@ view from the strip.
   your answer to a question or approval, or still running background work) or
   a coordinator asks first, naming what closes; an idle session closes at once.
   The sidebar row's x, a tab's x, Cmd+W, the tab menu's Close Others, Left and
-  Right, and Running Sessions all ask that way. A closed session's conversation
+  Right, and Running Sessions all ask that way. Settings > Sidebar & Sessions >
+  Power User Flags > Confirm before closing a session changes that: Smart (the
+  default, as above), Always (every session asks, idle ones too) or Never (no
+  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). A closed session's conversation
   stays in Previous Sessions, where you can restore it. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
@@ -3306,8 +3309,8 @@ numbers and which one is recommended), with the Pick buttons, the Recommended
 mark and each question under its options already right; `ghostex visual build
 --example` prints a spec to start from. A status spec (`--example status`)
 writes a status page: a title that says the outcome, a one-line summary, a row
-of chips, a few short points, what is left, and the full report folded under
-Details. When a coordinator or its thread ends a long reply with no page,
+of chips, a few short points and what is left, without the full report (it
+stays in the chat, for when you ask). When a coordinator or its thread ends a long reply with no page,
 Ghostex builds the same kind of page from the reply itself, and shows it only
 when it passes the same checks as `ghostex show` (its text shows, nothing
 overflows, and its title says what happened rather than the session's name).
@@ -3913,7 +3916,10 @@ prompt cache (off by default). When Offer to compact long chats before sending i
 Enter on a chat at or above Compact chats above whose prompt cache has expired (for any agent with a
 compact command), Ghostex shows a card above the chat box explaining that compacting first saves
 usage, with Compact, then send (Option + Enter), Send now (Enter again) and Don't ask again for This
-chat or Always. Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
+chat or Always. If you pick nothing for 10 seconds, the card does what you picked on it last time
+(Compact, then send until you have picked once), counting down on that button ("Compacting in 7s");
+typing, pressing anywhere on the card or switching chats stops the countdown. Your last pick is
+kept for every project and chat on that computer (`compactBeforeSendingChoice`). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
 API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
@@ -5661,7 +5667,8 @@ version of the Projects features in Cursor and Claude Code.
   dismissed, clears them. On the computer the list
   has a header: the counts as marks and numbers (need you, blocked, in
   progress; point at one to see what it counts), a button that opens the Work
-  panel, and a chevron. While the agent works, its status ("Running 1 shell
+  panel, and a chevron. Clicking the blocked count opens the list itself and,
+  when one thing is blocked, that item; the other counts open the Work panel. While the agent works, its status ("Running 1 shell
   command…", then "Worked for 28s" and what changed, for a minute after the turn)
   sits at the header's left, on the same bar whether the list is open or not; the
   counts drop their names first when the bar is short. Click anywhere on the header to collapse the list to
@@ -6306,7 +6313,15 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 Protected folders and extra guardrails; on the phone with **All but limits**), each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
 main, merge pull requests, delete outside the project, change files outside the
-project, post publicly. A prompt that would cross one you
+project, post publicly. While delete outside the project or change files outside
+the project is off, **Allowed folders** (Edit folders opens the list; add with the
+folder picker, remove with Remove) names folders outside the project where
+Autopilot may still change and delete files, such as the temporary folders a
+build tool leaves behind; changes there count as inside the project. Keys,
+logins and settings files stay protected inside them, `/` and your home folder
+can't be added, and only you add a folder (also `ghostex autopilot
+allowed-folders list|add <folder>|remove <folder>`; an agent that tries is
+refused). A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,

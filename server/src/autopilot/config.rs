@@ -272,6 +272,10 @@ pub struct AutopilotConfig {
     /// CDXC:Autopilot 2026-11-18 DECISION:
     /// User: "I wanna wake it up programmatically only when it needs to actually review something, not just all the time. also maybe we can actually run it every 10 mins or something based on a setting so it can nudge threads that need nudging that code doesn't catch or heal them but not every 2 mins for that for sure because that's way too much." Settings > Autopilot "Supervisor check-up": Off, every 10 (the default), 20 or 30 minutes, or every hour. A check-up never wakes the agent blindly: Ghostex's own code first collects the sessions that look stuck or off track (server/src/server/autopilot_checkup.rs), and with none the supervisor isn't woken and no tokens are spent.
     pub checkup_minutes: u64,
+    /// "Allowed folders": folders outside the project where changing and deleting files counts as
+    /// inside it, while the hard limits on changes and deletes outside the project hold
+    /// (allowed_folders.rs). Absent from a file or a client from before it: empty.
+    pub allowed_folders: Vec<String>,
     /// By project id; a worktree follows its main project.
     pub projects: BTreeMap<String, Membership>,
     /// By `<projectId>:<sessionId>`.
@@ -300,6 +304,7 @@ impl Default for AutopilotConfig {
             supervisor_fallbacks: Vec::new(),
             sweep_seconds: SWEEP_DEFAULT_SECS,
             checkup_minutes: CHECKUP_DEFAULT_MINUTES,
+            allowed_folders: Vec::new(),
             projects: BTreeMap::new(),
             sessions: BTreeMap::new(),
         }
@@ -340,6 +345,7 @@ impl AutopilotConfig {
             }
         }
         self.supervisor_fallbacks = fallbacks;
+        self.allowed_folders = super::allowed_folders::allowed_folders(&self.allowed_folders);
         let flagged = self.flagged_removals();
         self.flagged_removals = Some(flagged);
         self.leave_flagged_removals = flagged == FlaggedRemovals::LeaveForMe;
@@ -496,6 +502,17 @@ pub fn read_config(paths: &GxserverPaths) -> AutopilotConfig {
         .normalized();
     *cache = Some(config.clone());
     config
+}
+
+/// The Allowed folders of the choices as last read or written, without reading the disk: empty
+/// until Autopilot's choices were read once (the hard limits read them before they judge).
+pub fn allowed_folders_now() -> Vec<String> {
+    cached()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|config| config.allowed_folders.clone())
+        .unwrap_or_default()
 }
 
 /// Changes the saved choices under one lock and writes them; returns the new choices.
