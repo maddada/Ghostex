@@ -5926,7 +5926,8 @@ version of the Projects features in Cursor and Claude Code.
   --use-ghostex` moves off an old copy.
 - **Settings > Coordinators**: one setup every coordinator shares. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
-  for large and complex, hard and focused, and simple work. **When usage runs
+  for large and complex, hard and focused, and simple work; each effort list
+  holds every level that model has (Max included). **When usage runs
   low** picks what new threads do once every account of their agent has little
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or

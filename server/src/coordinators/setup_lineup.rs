@@ -137,7 +137,8 @@ pub(crate) fn model_rows(value: &Value) -> Vec<Model> {
             let value = model["value"].as_str()?.to_string();
             Some(Model {
                 label: model["label"].as_str().unwrap_or(&value).to_string(),
-                efforts: model["efforts"]
+                // A thread may run at every level the model has (`threadEfforts`, setup_options.rs).
+                efforts: model["threadEfforts"]
                     .as_array()
                     .into_iter()
                     .flatten()
@@ -371,10 +372,36 @@ impl Pick {
     }
 }
 
+/// Where an effort level sits, lowest first (Ultra and Ultracode share the top); `None` for a level
+/// Ghostex does not know.
+fn effort_rank(effort: &str) -> Option<i64> {
+    let rank = match effort {
+        "none" | "off" => 0,
+        "minimal" => 1,
+        "low" => 2,
+        "medium" => 3,
+        "high" => 4,
+        "xhigh" => 5,
+        "max" => 6,
+        "ultra" | "ultracode" | "ultrathink" => 7,
+        _ => return None,
+    };
+    Some(rank)
+}
+
+/// A model's levels lowest first, for its effort dropdown (OpenCode lists a model's variants in
+/// its own order, issue #1165); a list with a level of unknown rank keeps its order.
+pub(crate) fn lowest_first<'a>(levels: &[&'a str]) -> Vec<&'a str> {
+    let mut sorted = levels.to_vec();
+    if sorted.iter().all(|level| effort_rank(level).is_some()) {
+        sorted.sort_by_key(|level| effort_rank(level));
+    }
+    sorted
+}
+
 /// `wanted` when the model has it, else the closest level it has (Low is closest to Medium, XHigh
-/// to High), else none.
+/// to High, Max to XHigh), else none.
 pub(crate) fn nearest_effort(model: &Model, wanted: &str) -> Option<(String, String)> {
-    const ORDER: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
     let wanted = wanted.trim().to_ascii_lowercase();
     if let Some(found) = model
         .efforts
@@ -383,12 +410,12 @@ pub(crate) fn nearest_effort(model: &Model, wanted: &str) -> Option<(String, Str
     {
         return Some(found.clone());
     }
-    let at = ORDER.iter().position(|level| *level == wanted)? as i64;
+    let at = effort_rank(&wanted)?;
     model
         .efforts
         .iter()
         .filter_map(|effort| {
-            let rank = ORDER.iter().position(|level| *level == effort.0)? as i64;
+            let rank = effort_rank(&effort.0)?;
             Some(((rank - at).abs(), -rank, effort))
         })
         .min_by_key(|(distance, rank, _)| (*distance, *rank))

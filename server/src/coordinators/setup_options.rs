@@ -57,7 +57,7 @@ pub fn coordinator_options_from_hud(hud: &Value, paths: &GxserverPaths) -> Value
             // A "keep the agent's own model" row for an agent `coordinator_default_model_label`
             // names (none today; OpenCode's lineup marks its own default row, issue #1165).
             let keep_default = lineup.and(coordinator_default_model_label(family)).map(|label| {
-                json!({ "value": "", "label": label, "default": true, "efforts": [], "defaultEffort": null })
+                json!({ "value": "", "label": label, "default": true, "efforts": [], "threadEfforts": [], "defaultEffort": null })
             });
             let models: Vec<Value> = keep_default
                 .into_iter()
@@ -83,6 +83,10 @@ pub fn coordinator_options_from_hud(hud: &Value, paths: &GxserverPaths) -> Value
                         .iter()
                         .map(|effort| json!({ "value": effort, "label": effort_label(effort) }))
                         .collect();
+                    let thread_efforts: Vec<Value> = super::setup_lineup::lowest_first(&levels)
+                        .iter()
+                        .map(|effort| json!({ "value": effort, "label": effort_label(effort) }))
+                        .collect();
                     json!({
                         "value": model["value"],
                         "label": coordinator_model_label(
@@ -94,6 +98,9 @@ pub fn coordinator_options_from_hud(hud: &Value, paths: &GxserverPaths) -> Value
                         // Under the picker's Legacy models: the setup page never offers it.
                         "legacy": model.get("group").and_then(Value::as_str) == Some("legacy"),
                         "efforts": efforts,
+                        // CDXC:Coordinators 2026-12-07 DECISION:
+                        // User, on Settings > Coordinators > Thread models: "please make them dropdowns so i can pick any effort i want". A thread may run at every level its model has (Max and the like too), whatever Every effort level in coordinator pickers says; that switch keeps covering the coordinator's own effort pickers (`efforts`).
+                        "threadEfforts": thread_efforts,
                         "defaultEffort": default_orchestrator_effort(&levels),
                     })
                 }))
