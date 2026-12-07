@@ -369,7 +369,10 @@ view from the strip.
   your answer to a question or approval, or still running background work) or
   a coordinator asks first, naming what closes; an idle session closes at once.
   The sidebar row's x, a tab's x, Cmd+W, the tab menu's Close Others, Left and
-  Right, and Running Sessions all ask that way. A closed session's conversation
+  Right, and Running Sessions all ask that way. Settings > Sidebar & Sessions >
+  Power User Flags > Confirm before closing a session changes that: Smart (the
+  default, as above), Always (every session asks, idle ones too) or Never (no
+  dialog); a menu's Close still asks in its row (`confirmSessionClose`). A closed session's conversation
   stays in Previous Sessions, where you can restore it. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close

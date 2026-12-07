@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Choose when closing a session asks first:** Settings > Sidebar & Sessions > Power User Flags has Confirm before closing a session: Smart (asks only for a busy session or a coordinator, as before), Always (every session asks, idle ones too, so a stray click on a row's Close never closes one) or Never. It covers a row's Close button, Close Inactive, a tab's close button and the close shortcut. On the computer.
 - **Stay quiet while you're looking at a chat:** with Settings > Notifications > Alert me for set to All, a finished reply in a chat you already have open and visible in a focused Ghostex window (desktop or web) no longer plays the completion sound, shows a system notification or lights up the bell's unread badge; replies in other chats, replies while Ghostex is unfocused, and waits that need you (approvals, questions, red dots) still alert ([#1312](https://github.com/maddada/Ghostex/issues/1312)).
 - **Touchscreen taps and drags work on Linux:** tapping acts as a click and a one-finger drag scrolls across Ghostex on Linux (both X11/XWayland and Wayland), leaving trackpad and mouse input unchanged ([#1301](https://github.com/maddada/Ghostex/issues/1301)).
 - **Help names the right default for the computer dot:** asking Ghostex about the small dot under the computer you're on now says it is off until you turn on Mark the computer you're on in Settings > Sidebar, instead of saying it is on.
