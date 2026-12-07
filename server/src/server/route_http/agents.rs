@@ -105,6 +105,49 @@ pub(super) async fn route_agents_http(
             )
             .await
         }
+        crate::acp::claude_session_start_hook::READ_SESSION_START_CONTEXT_ENDPOINT => {
+            if let Some(error) = refuse_other_sessions_hook_event(&caller, &body_json) {
+                return Ok(domain_error_response(endpoint.path, request_id, error));
+            }
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, _, params, _| {
+                    let project_id = crate::domain::read_project_id(params)?;
+                    let session_id = crate::domain::read_session_id(params)?;
+                    let agent_name = params
+                        .get("agentName")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("claude");
+                    let hook_source = params
+                        .get("hookSource")
+                        .or_else(|| params.get("source"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("startup");
+                    let Some(session) = repository.get_session(&project_id, &session_id)? else {
+                        return Ok(json!({}));
+                    };
+                    let context = crate::agents::activity::read_session_start_context(
+                        repository,
+                        &project_id,
+                        &session_id,
+                        agent_name,
+                        hook_source,
+                        &session,
+                    )?;
+                    let mut result = Map::new();
+                    if let Some(context) = context {
+                        result.insert("additionalContext".to_string(), Value::String(context));
+                    }
+                    Ok(Value::Object(result))
+                },
+            )
+        }
         "/api/readAgentSettings"
         | "/api/updateAgentSettings"
         | "/api/readAgentResumePlan"

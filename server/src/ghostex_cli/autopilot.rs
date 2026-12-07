@@ -7,7 +7,7 @@ use super::args::Flags;
 use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 
 const HELP: &str =
-    "Usage: ghostex autopilot [status|on|off|log|project|session|read-only-plan|flagged-removals|gh-commands|limit-resets|checkup] [--json]
+    "Usage: ghostex autopilot [status|on|off|log|project|session|read-only-plan|flagged-removals|gh-commands|limit-resets|checkup|allowed-folders] [--json]
 
 Autopilot keeps sessions going while you are away: it carries on a session that stopped while its
 background job finished or mid-task, interrupts and carries on one stuck on a hung command, reloads
@@ -53,6 +53,14 @@ terminal ended. Every decision is logged. Settings > Autopilot has every choice.
                                            looks for sessions that seem stuck in ways its rules
                                            don't settle, and wakes the supervisor only when it
                                            finds one (every 10 minutes by default)
+  ghostex autopilot allowed-folders [list | add <folder> | remove <folder>]
+                                           Folders outside the project where Autopilot may
+                                           change and delete files while the hard limits on
+                                           changes and deletes outside the project hold (for
+                                           build tools' temporary folders). Never / or your
+                                           home folder; keys, logins and settings stay
+                                           protected inside them. Only you add one: an
+                                           agent's call is refused. Removing is open
   ghostex autopilot decide <project-id> <session-id> --answer <pick> [--answer ...]
                          | --message <text> | --reload | --leave <note>
                          | --check <id> (--approve | --decline <what to do instead>)
@@ -150,6 +158,7 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
             | (Some("flagged-removals"), Some("supervisor"))
             // (Each may let more through than the choice before it.)
             | (Some("gh-commands"), Some("allow-all" | "supervisor" | "hold-risky"))
+            | (Some("allowed-folders"), Some("add"))
     ) || (word(0) == Some("project") && word(2) == Some("on"))
         || (word(0) == Some("session") && word(3) == Some("on"));
     let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
@@ -198,6 +207,77 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
             "patch": { "useLimitResets": on_off(words.get(1).copied())? },
             "limit": 5,
         }))?,
+        Some("allowed-folders") => {
+            let current = call(json!({ "op": "read", "limit": 0 }))?;
+            let mut folders: Vec<String> = current["config"]["allowedFolders"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|folder| folder.as_str().map(str::to_string))
+                .collect();
+            let folder = || {
+                let raw = words.get(2).map(|word| word.as_str()).unwrap_or_default();
+                crate::autopilot::allowed_folder(raw).ok_or_else(|| {
+                    CliError::Other(format!(
+                        "\"{raw}\" can't be an allowed folder: give a full path (or one starting with ~) that is not / or your home folder."
+                    ))
+                })
+            };
+            let next = match words.get(1).map(|word| word.as_str()) {
+                None | Some("list") => None,
+                Some("add") => {
+                    let folder = folder()?;
+                    if folders.len() >= crate::autopilot::MAX_ALLOWED_FOLDERS {
+                        return Err(CliError::Other(format!(
+                            "The list holds {} folders at most.",
+                            crate::autopilot::MAX_ALLOWED_FOLDERS
+                        )));
+                    }
+                    (!folders.contains(&folder)).then(|| {
+                        folders.push(folder);
+                        folders.clone()
+                    })
+                }
+                Some("remove") => {
+                    let folder = folder()?;
+                    let before = folders.len();
+                    folders.retain(|kept| kept != &folder);
+                    (folders.len() != before).then(|| folders.clone())
+                }
+                Some(_) => {
+                    return Err(CliError::Other(
+                        "Say list, add <folder> or remove <folder>.".to_string(),
+                    ))
+                }
+            };
+            let answer = match next {
+                Some(next) => call(json!({
+                    "op": "set",
+                    "patch": { "allowedFolders": next },
+                    "limit": 0,
+                }))?,
+                None => current,
+            };
+            if json_out {
+                super::output::print_json(&answer);
+            } else {
+                let kept = answer["config"]["allowedFolders"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if kept.is_empty() {
+                    println!("No allowed folders: Autopilot's limits on changes and deletes outside the project cover every folder.");
+                } else {
+                    println!(
+                        "Allowed folders (changes and deletes there count as inside the project):"
+                    );
+                    for folder in kept {
+                        println!("  {}", folder.as_str().unwrap_or_default());
+                    }
+                }
+            }
+            return Ok(());
+        }
         Some("project") => {
             let project_id = words
                 .get(1)

@@ -807,7 +807,8 @@ pub(super) fn method_label(method: &str) -> &str {
     }
 }
 
-/// A failed agent update's reason: the job's error, then the last line the CLI printed, which
+/// A failed agent update's reason: the job's error, then mise's real error line (skipping its
+/// trailing `Version:` and `Run with --verbose` footer) or the last line the CLI printed, which
 /// says why ("Error: Could not detect the Codex installation method…").
 ///
 /// CDXC:Updates 2026-12-03 FIX:
@@ -818,14 +819,16 @@ fn agent_job_error(job: &Value) -> String {
     if job["plainError"] == true {
         return error.to_string();
     }
-    let last_line = job["output"]
-        .as_str()
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty());
-    match last_line {
-        Some(line) if line != error => format!("{error}\n{line}"),
+    let output = job["output"].as_str().unwrap_or_default();
+    let detail = crate::agent_cli::mise::error_summary(output).or_else(|| {
+        output
+            .lines()
+            .map(|line| line.rsplit('\r').next().unwrap_or(line).trim())
+            .rfind(|line| !line.is_empty())
+            .map(str::to_string)
+    });
+    match detail {
+        Some(detail) if detail != error => format!("{error}\n{detail}"),
         _ => error.to_string(),
     }
 }

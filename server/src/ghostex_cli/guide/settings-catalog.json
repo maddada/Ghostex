@@ -751,10 +751,10 @@
       "key": "sidebarSettingsPreset",
       "title": "Preset",
       "subtitle": "Apply a sidebar UI preset or show Custom when controlled settings diverge.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
       "type": "ui",
       "options": [
         {
@@ -781,6 +781,223 @@
       "agentWritable": false
     },
     {
+      "key": "sidebarLayout",
+      "title": "Sidebar layout",
+      "subtitle": "Rail adds a narrow column of icons at the window's left edge for Search, Ghostex AI, Agents Hub, All Automations, Hermes, Claude and Grok Bot, with everything else under its ⋯ menu, where you pin, unpin and drag icons into your own order, Toggle sidebar at its top and the account usage switch at its foot. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "enum",
+      "default": "rail",
+      "options": [
+        {
+          "label": "Rail",
+          "value": "rail"
+        },
+        {
+          "label": "Classic",
+          "value": "classic"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarShowNewSessionButton",
+      "title": "New session button",
+      "subtitle": "Show the wide New session button at the top of the sidebar. It starts a chat in the project you have open. Turn off to start sessions from each project's header instead; Cmd+N (Ctrl+N on Windows and Linux) still starts one.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarHeaderNewSessionAlwaysShown",
+      "title": "Always show new session on headers",
+      "subtitle": "Keep the new chat button and its menu on every project and group header, not only while you point at the header, so a new session starts where you click.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "showProjectIcons",
+      "title": "Card details: project icons",
+      "subtitle": "Show project artwork or a square with the project’s first letter beside project names.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "hideSessionAgentIconUntilHover",
+      "title": "Card details: agent icon",
+      "subtitle": "Hide session agent icons until a session row is hovered.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "hideBrowserFaviconUntilHover",
+      "title": "Card details: browser favicon",
+      "subtitle": "Hide browser page favicons until a session row is hovered.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "hideLastActiveTimeOnSessionCards",
+      "title": "Card details: last active time",
+      "subtitle": "Hide Last Active timestamps from session-card title rows.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "hideProjectHeaderDiffStats",
+      "title": "Card details: project git stats",
+      "subtitle": "Hide +added/-removed line counts in sidebar project rows.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "showProjectEditorDiffFileCount",
+      "title": "Card details: changed-file count",
+      "subtitle": "Show changed-file counts in sidebar project row git stats.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "showUntrackedProjectDiffWhenNoTrackedChanges",
+      "title": "Card details: untracked lines",
+      "subtitle": "Count untracked lines in a project's git stats when the tracked diff is +0 -0 (prompts like Starship ignore untracked lines).",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "highlightPendingQuestions",
+      "title": "Highlight unanswered questions",
+      "subtitle": "Give sessions with a detected unanswered question a soft pink background, including while the agent keeps working. Currently supports Codex asynchronous questions.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sessionsBoldCoordinatorTitle",
+      "title": "Bold coordinator title",
+      "subtitle": "Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "advanced": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarSessionLinks",
+      "title": "Session links in the sidebar",
+      "subtitle": "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: a small count on the card, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "enum",
+      "default": "badge",
+      "options": [
+        {
+          "label": "Always",
+          "value": "always"
+        },
+        {
+          "label": "Selected session",
+          "value": "selected"
+        },
+        {
+          "label": "Badge",
+          "value": "badge"
+        },
+        {
+          "label": "Open work only",
+          "value": "open"
+        },
+        {
+          "label": "Off",
+          "value": "off"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "hideComputerIconUntilHover",
+      "title": "Show computer icons only on hover",
+      "subtitle": "Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "markComputerYouAreOn",
+      "title": "Mark the computer you're on",
+      "subtitle": "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Remote), while another computer is connected. Turn off to show none.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "sidebarView",
       "title": "Sidebar",
       "subtitle": "Project sidebar lists each project with its sessions under it. Unified sidebar shows every session in one list, with the ones that need you on top. Both show every connected computer together unless Computers is set to A tab each.",
@@ -798,28 +1015,6 @@
         {
           "label": "Unified sidebar",
           "value": "unified"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "sidebarLayout",
-      "title": "Sidebar layout",
-      "subtitle": "Rail adds a narrow column of icons at the window's left edge for Search, Ghostex AI, Agents Hub, All Automations, Hermes, Claude and Grok Bot, with everything else under its ⋯ menu, where you pin, unpin and drag icons into your own order, Toggle sidebar at its top and the account usage switch at its foot. It stays when the sidebar is hidden. Classic is the sidebar without the rail, with Toggle sidebar, Search and the bell in its top row.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "enum",
-      "default": "rail",
-      "options": [
-        {
-          "label": "Rail",
-          "value": "rail"
-        },
-        {
-          "label": "Classic",
-          "value": "classic"
         }
       ],
       "agentWritable": true
@@ -965,104 +1160,6 @@
       "agentWritable": true
     },
     {
-      "key": "showProjectIcons",
-      "title": "Card details: project icons",
-      "subtitle": "Show project artwork or a square with the project’s first letter beside project names.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
-    },
-    {
-      "key": "hideSessionAgentIconUntilHover",
-      "title": "Card details: agent icon",
-      "subtitle": "Hide session agent icons until a session row is hovered.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "hideBrowserFaviconUntilHover",
-      "title": "Card details: browser favicon",
-      "subtitle": "Hide browser page favicons until a session row is hovered.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "hideLastActiveTimeOnSessionCards",
-      "title": "Card details: last active time",
-      "subtitle": "Hide Last Active timestamps from session-card title rows.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "highlightPendingQuestions",
-      "title": "Highlight unanswered questions",
-      "subtitle": "Give sessions with a detected unanswered question a soft pink background, including while the agent keeps working. Currently supports Codex asynchronous questions.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "hideProjectHeaderDiffStats",
-      "title": "Card details: project git stats",
-      "subtitle": "Hide +added/-removed line counts in sidebar project rows.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "showProjectEditorDiffFileCount",
-      "title": "Card details: changed-file count",
-      "subtitle": "Show changed-file counts in sidebar project row git stats.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "showUntrackedProjectDiffWhenNoTrackedChanges",
-      "title": "Card details: untracked lines",
-      "subtitle": "Count untracked lines in a project's git stats when the tracked diff is +0 -0 (prompts like Starship ignore untracked lines).",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
       "key": "sidebarTooltipDelayMs",
       "title": "Session tooltips delay (set with Session tooltips)",
       "subtitle": "Set how long sidebar hover labels wait before appearing. Set to 0 to show them immediately.",
@@ -1107,32 +1204,6 @@
       "key": "sidebarHideDisconnectedMachines",
       "title": "Hide sessions and projects from computers that aren't connected",
       "subtitle": "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this. Shown while Computers is set to One list.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "hideComputerIconUntilHover",
-      "title": "Show computer icons only on hover",
-      "subtitle": "Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sidebar",
-      "sectionTitle": "Sidebar",
-      "type": "boolean",
-      "default": true,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "markComputerYouAreOn",
-      "title": "Mark the computer you're on",
-      "subtitle": "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Remote), while another computer is connected. Turn off to show none.",
       "tab": "sidebar",
       "tabTitle": "Sidebar & Sessions",
       "section": "sidebar",
@@ -1200,6 +1271,33 @@
       "sectionTitle": "Sidebar",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "confirmSessionClose",
+      "title": "Confirm before closing a session",
+      "subtitle": "Smart asks only when a session is busy (working, waiting for your answer, running background work) or is a coordinator. Always asks for every session, idle ones too, so a stray click on Close never closes one. Never closes at once, and a menu's Close then skips its \"Are you sure?\" too. Covers a row's Close button, a menu's Close rows, Close Inactive, a tab's close button and the close shortcut.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "enum",
+      "default": "smart",
+      "options": [
+        {
+          "label": "Smart (only when busy)",
+          "value": "smart"
+        },
+        {
+          "label": "Always",
+          "value": "always"
+        },
+        {
+          "label": "Never",
+          "value": "never"
+        }
+      ],
       "powerUserFlag": true,
       "agentWritable": true
     },
@@ -1326,6 +1424,18 @@
       "key": "sidebarActiveProjects",
       "title": "Show the Active projects star in the Spaces bar",
       "subtitle": "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "spaces",
+      "sectionTitle": "Spaces",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarSpaceTint",
+      "title": "Tint the app with the Space's colour",
+      "subtitle": "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.",
       "tab": "sidebar",
       "tabTitle": "Sidebar & Sessions",
       "section": "spaces",
@@ -1478,40 +1588,6 @@
       "agentWritable": false
     },
     {
-      "key": "sidebarSessionLinks",
-      "title": "Session links in the sidebar",
-      "subtitle": "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: a small count on the card, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sessionCards",
-      "sectionTitle": "Session Cards",
-      "type": "enum",
-      "default": "badge",
-      "options": [
-        {
-          "label": "Always",
-          "value": "always"
-        },
-        {
-          "label": "Selected session",
-          "value": "selected"
-        },
-        {
-          "label": "Badge",
-          "value": "badge"
-        },
-        {
-          "label": "Open work only",
-          "value": "open"
-        },
-        {
-          "label": "Off",
-          "value": "off"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
       "key": "titleSessionsByBranch",
       "title": "Title sessions by their branch",
       "subtitle": "Name a session after the branch it works on, without your name and the ticket number (yahia/spx-1245-copy-link shows as copy-link), until you rename it yourself. Sessions on main keep their own title.",
@@ -1572,19 +1648,6 @@
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionsBoldCoordinatorTitle",
-      "title": "Bold coordinator title",
-      "subtitle": "Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.",
-      "tab": "sidebar",
-      "tabTitle": "Sidebar & Sessions",
-      "section": "sessionCards",
-      "sectionTitle": "Session Cards",
-      "type": "boolean",
-      "default": false,
-      "advanced": true,
       "agentWritable": true
     },
     {
@@ -10594,6 +10657,10 @@
         {
           "label": "Hook-free activity comparison",
           "value": "gxserver.hooklessActivity"
+        },
+        {
+          "label": "Extension panels",
+          "value": "native.extension.panels"
         }
       ],
       "powerUserFlag": true,
@@ -10876,6 +10943,18 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "string",
       "default": "",
+      "agentWritable": false
+    },
+    {
+      "key": "compactBeforeSendingChoice",
+      "title": "compactBeforeSendingChoice",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "string",
+      "default": "compact",
       "agentWritable": false
     },
     {
@@ -11444,7 +11523,7 @@
     {
       "key": "orchestratorAllEfforts",
       "title": "Every effort level in coordinator pickers",
-      "subtitle": "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers and in Thread models, where the agent has them. Coordinators work best on High or XHigh.",
+      "subtitle": "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "playbook",
@@ -11640,6 +11719,17 @@
       "key": "autopilotHardLimits",
       "title": "Hard limits",
       "subtitle": "Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.",
+      "tab": "permissions",
+      "tabTitle": "Permissions",
+      "section": "guardrails",
+      "sectionTitle": "Protected folders and extra guardrails",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "autopilotAllowedFolders",
+      "title": "Allowed folders",
+      "subtitle": "Folders outside the project where Autopilot may still change and delete files, such as the temporary folders a build tool leaves behind. Shown while Delete outside the project or Change files outside the project is off; Edit folders opens the list to add or remove them. Keys, logins and settings files stay protected inside them, and / or your home folder can't be added. Also ghostex autopilot allowed-folders list|add|remove.",
       "tab": "permissions",
       "tabTitle": "Permissions",
       "section": "guardrails",
@@ -17810,64 +17900,109 @@
       "id": "goToSpace1",
       "title": "Go to Space 1",
       "description": "Switch to Space 1 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+1",
-      "terminalDefaultKey": "cmd+alt+shift+1"
+      "defaultKey": "ctrl+1",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+1",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+1"
+      ],
+      "terminalDefaultKey": "ctrl+1",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+1"
     },
     {
       "id": "goToSpace2",
       "title": "Go to Space 2",
       "description": "Switch to Space 2 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+2",
-      "terminalDefaultKey": "cmd+alt+shift+2"
+      "defaultKey": "ctrl+2",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+2",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+2"
+      ],
+      "terminalDefaultKey": "ctrl+2",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+2"
     },
     {
       "id": "goToSpace3",
       "title": "Go to Space 3",
       "description": "Switch to Space 3 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+3",
-      "terminalDefaultKey": "cmd+alt+shift+3"
+      "defaultKey": "ctrl+3",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+3",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+3"
+      ],
+      "terminalDefaultKey": "ctrl+3",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+3"
     },
     {
       "id": "goToSpace4",
       "title": "Go to Space 4",
       "description": "Switch to Space 4 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+4",
-      "terminalDefaultKey": "cmd+alt+shift+4"
+      "defaultKey": "ctrl+4",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+4",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+4"
+      ],
+      "terminalDefaultKey": "ctrl+4",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+4"
     },
     {
       "id": "goToSpace5",
       "title": "Go to Space 5",
       "description": "Switch to Space 5 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+5",
-      "terminalDefaultKey": "cmd+alt+shift+5"
+      "defaultKey": "ctrl+5",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+5",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+5"
+      ],
+      "terminalDefaultKey": "ctrl+5",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+5"
     },
     {
       "id": "goToSpace6",
       "title": "Go to Space 6",
       "description": "Switch to Space 6 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+6",
-      "terminalDefaultKey": "cmd+alt+shift+6"
+      "defaultKey": "ctrl+6",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+6",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+6"
+      ],
+      "terminalDefaultKey": "ctrl+6",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+6"
     },
     {
       "id": "goToSpace7",
       "title": "Go to Space 7",
       "description": "Switch to Space 7 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+7",
-      "terminalDefaultKey": "cmd+alt+shift+7"
+      "defaultKey": "ctrl+7",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+7",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+7"
+      ],
+      "terminalDefaultKey": "ctrl+7",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+7"
     },
     {
       "id": "goToSpace8",
       "title": "Go to Space 8",
       "description": "Switch to Space 8 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+8",
-      "terminalDefaultKey": "cmd+alt+shift+8"
+      "defaultKey": "ctrl+8",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+8",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+8"
+      ],
+      "terminalDefaultKey": "ctrl+8",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+8"
     },
     {
       "id": "goToSpace9",
       "title": "Go to Space 9",
       "description": "Switch to Space 9 as shown in the sidebar.",
-      "defaultKey": "cmd+alt+shift+9",
-      "terminalDefaultKey": "cmd+alt+shift+9"
+      "defaultKey": "ctrl+9",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+9",
+      "retiredDefaultKeys": [
+        "cmd+alt+shift+9"
+      ],
+      "terminalDefaultKey": "ctrl+9",
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+9"
     },
     {
       "id": "goToWorkspace1",

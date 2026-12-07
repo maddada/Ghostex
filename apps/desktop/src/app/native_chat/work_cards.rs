@@ -564,7 +564,7 @@ const DOCK_SNOOZED_MOTION: &str = "work-dock:snoozed";
 const DOCK_RECENT_MOTION: &str = "work-dock:recent";
 
 /// The fold key that shows every dock row in place instead of the first `limit`.
-const DOCK_ALL_ROWS: &str = "dock-rows:all";
+pub(super) const DOCK_ALL_ROWS: &str = "dock-rows:all";
 /// `NativeChatView::expanded`'s key for the dock's Snoozed row opened (`work_dock_snoozed`).
 const DOCK_SNOOZED_ROWS: &str = "dock-rows:snoozed";
 /// `NativeChatView::expanded`'s key for the dock's Recent drawer opened (`work_dock_recent`).
@@ -947,7 +947,7 @@ impl NativeChatView {
             }
             let rows_above = rows_above || statuses.is_object();
             if being_built.is_object() {
-                list = list.child(self.work_dock_being_built(&being_built, rows_above, p, cx));
+                list = list.children(self.work_dock_being_built(&being_built, rows_above, p, cx));
             }
             let shown_above = rows_above || being_built.is_object();
             if !snoozed.is_empty() {
@@ -963,10 +963,6 @@ impl NativeChatView {
                 0.0,
                 list.into_any_element(),
             ));
-        }
-        // Its Being built list, open over the chat above the card (being_built.rs).
-        if open && being_built.is_object() {
-            surface = surface.children(self.being_built_panel(&being_built, window_height, p, cx));
         }
         // Catch up's card or its ask strip, over the chat above the card, open or folded
         // (inbox_catch_up.rs).
@@ -1424,8 +1420,15 @@ impl NativeChatView {
                     "blocked" => "Blocked",
                     _ => "In progress",
                 };
-                let tip = format!("Open {group_title} in Work");
-                let opens = board.is_object();
+                // Blocked shows its rows in the Inbox itself (inbox_blocked.rs); the other counts
+                // open the Work panel at their group.
+                let tip = if group == "blocked" {
+                    format!("Show {group_title} in {INBOX_NAME}")
+                } else {
+                    format!("Open {group_title} in Work")
+                };
+                let aria = tip.clone();
+                let opens = board.is_object() || group == "blocked";
                 let is_hovered = self.board.dock_count_hovered == Some(group);
                 let count_label = if named {
                     format!("{count} {}", name_of(group, count))
@@ -1453,7 +1456,7 @@ impl NativeChatView {
                     })
                     .when(opens, |mark| {
                         mark.role(gpui::Role::Button)
-                            .aria_label(format!("Open {group_title} in Work"))
+                            .aria_label(aria)
                             .chat_cursor_pointer()
                             .active(move |style| {
                                 style.bg(chip_active_bg).border_color(chip_hover_border)
@@ -1466,8 +1469,12 @@ impl NativeChatView {
                                 }
                                 cx.notify();
                             }))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
+                                if group == "blocked" {
+                                    this.open_inbox_at_blocked(window, cx);
+                                    return;
+                                }
                                 this.invoke(
                                     json!({"type": "showCoordinatorBoardGroup", "group": group}),
                                     cx,
@@ -1905,12 +1912,10 @@ impl NativeChatView {
         // User: "for pages that need me, lets show 3 dots on hover (appears in place of the time
         // basically) where i can click to see show in chat/dismiss/snooze. don't make it expand
         // on click since it's useless when it expands".
-        let page_row = row["page"] == true && row["open"].is_object();
         // A form's or thread-wait row opens its target at once, as a page's opens the page: no
-        // empty intermediate modal (gx-chat-core `details_fields`, Q4477).
-        let opens_directly = page_row
-            || (matches!(text(row, "kind").as_str(), "form" | "thread" | "threadWait")
-                && row["open"].is_object());
+        // empty intermediate modal (gx-chat-core `details_fields`, Q4477). The Inbox bar's
+        // blocked chip opens a row the same way (inbox_blocked.rs).
+        let opens_directly = super::inbox_blocked::dock_row_opens_directly(row);
         let (icon, color) = row_mark(row, p);
         // A thread (only a Work panel card, `BoardRow::dock`) is marked by its agent's logo, as
         // the panel's agent button and the Moving list's Who are.

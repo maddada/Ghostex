@@ -484,6 +484,18 @@ pub(crate) fn ingest_terminal_title_event_with_home(
     params: &Map<String, Value>,
     home_dir: &Path,
 ) -> Result<TerminalTitleIngestOutput, DomainStateError> {
+    ingest_terminal_title_event_with_home_and_presence(
+        repository, lifecycle, params, home_dir, None,
+    )
+}
+
+pub(crate) fn ingest_terminal_title_event_with_home_and_presence(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    params: &Map<String, Value>,
+    home_dir: &Path,
+    client_presence: Option<&crate::client_presence::ClientPresence>,
+) -> Result<TerminalTitleIngestOutput, DomainStateError> {
     let current = require_session(repository, lifecycle)?;
     /*
     CDXC:AgentBox 2026-10-01 WHY:
@@ -689,6 +701,9 @@ pub(crate) fn ingest_terminal_title_event_with_home(
         super::idle_compaction::quiet_compaction_turn_end(&session, &mut activity_update);
     let quiet_turn_end = !compaction_turn_end
         && crate::coordinators::quiet_turn_end(repository, &session, &mut activity_update);
+    if !compaction_turn_end && !quiet_turn_end {
+        quiet_viewed_turn_end(&session, &mut activity_update, client_presence);
+    }
     let should_update_activity = should_persist_activity_update(&session, &activity_update);
     if should_update_activity {
         let mut runtime_settings = object_field(&session, "runtimeSettings");

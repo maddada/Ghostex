@@ -53,6 +53,16 @@ pub fn fetch_live_gxserver_session_list_for(
     flags: &Flags,
     only: Option<&[(String, String)]>,
 ) -> CliResult<Value> {
+    fetch_live_gxserver_session_list_with_caller(flags, only).map(|(list, _)| list)
+}
+
+/// Like [`fetch_live_gxserver_session_list_for`], also returning the token-proven
+/// `(projectId, sessionId)` gxserver reported in `callerSession` when the request used a
+/// session's `gxs_` token.
+pub fn fetch_live_gxserver_session_list_with_caller(
+    flags: &Flags,
+    only: Option<&[(String, String)]>,
+) -> CliResult<(Value, Option<(String, String)>)> {
     let projects_response = call_gxserver_rpc("/api/listProjects", &json!({}), flags)?;
     let recent_projects_response = call_gxserver_rpc("/api/listRecentProjects", &json!({}), flags)?;
     /*
@@ -71,13 +81,20 @@ pub fn fetch_live_gxserver_session_list_for(
         &json!({ "includeStopped": include_stopped }),
         flags,
     )?;
-    cli_session_list_from(
+    let caller_session = sessions_response.get("callerSession").and_then(|caller| {
+        let project_id = caller.get("projectId")?.as_str()?.trim();
+        let session_id = caller.get("sessionId")?.as_str()?.trim();
+        (!project_id.is_empty() && !session_id.is_empty())
+            .then(|| (project_id.to_string(), session_id.to_string()))
+    });
+    let list = cli_session_list_from(
         flags,
         &projects_response,
         Some(&recent_projects_response),
         &sessions_response,
         only,
-    )
+    )?;
+    Ok((list, caller_session))
 }
 
 /// The CLI rows of only the sessions `selector` can name by an id (`/api/findSessions`), built and

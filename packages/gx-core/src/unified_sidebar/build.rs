@@ -172,9 +172,11 @@ impl UnifiedStatus {
 }
 
 /// The status a Unified row shows and a folded header counts: [`unified_status`], but a worker's
-/// only while it waits on the user alone, as its red dot (CDXC:Coordinators 2026-12-04 in
+/// only while it waits on the user alone, as its red dot (CDXC:Coordinators 2026-12-07 in
 /// sidebar_view/view.rs `SessionRow::is_worker`). It holds for a worker drawn as its own card too
-/// (its coordinator in another Space or filtered out), as the Project sidebar's worker rows.
+/// (its coordinator in another Space or filtered out). Unlike a Project sidebar worker row it draws
+/// no yellow working dot: a card's status is also what its folded header's dot shows, and headers
+/// don't count workers.
 fn unified_row_status(row: &SessionRow) -> Option<UnifiedStatus> {
     if !row.is_worker() {
         return unified_status(row);

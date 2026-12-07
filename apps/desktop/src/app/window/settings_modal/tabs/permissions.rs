@@ -97,6 +97,11 @@ pub(crate) struct PermissionsTab {
     overrides_open: bool,
     guardrails_open: bool,
     confirm_focus: FocusHandle,
+    /// The Allowed folders dialog is open.
+    allowed_folders_open: bool,
+    /// Why the last folder picked was not added.
+    allowed_folders_note: Option<String>,
+    allowed_folders_focus: FocusHandle,
 }
 
 impl SettingsPage for PermissionsTab {
@@ -163,6 +168,7 @@ impl PermissionsTab {
             }
             if !active {
                 page.notice = Notice::Closed;
+                page.allowed_folders_open = false;
             }
             page.was_active = active;
             cx.notify();
@@ -179,6 +185,9 @@ impl PermissionsTab {
             overrides_open: false,
             guardrails_open: false,
             confirm_focus: cx.focus_handle(),
+            allowed_folders_open: false,
+            allowed_folders_note: None,
+            allowed_folders_focus: cx.focus_handle(),
         };
         page.reload(cx);
         page
@@ -766,6 +775,11 @@ impl PermissionsTab {
                     },
                     cx,
                 ));
+                if *key == "writeOutsideProject"
+                    && let Some(row) = self.allowed_folders_row(p, &config, cx)
+                {
+                    rows.push(row);
+                }
             }
         }
         // An older gxserver sends no `ghCommands`, so the row stays hidden there.
@@ -802,6 +816,243 @@ impl PermissionsTab {
             None,
             rows,
         )
+    }
+
+    /// The Allowed folders row, under the two limits on changes and deletes outside the project
+    /// while one of them holds; `None` with both allowed, or from a gxserver without the list.
+    ///
+    /// CDXC:Autopilot 2026-12-07 DECISION in server/src/autopilot/allowed_folders.rs (#1345): one
+    /// row whose button opens the list in a dialog, so the page stays short.
+    fn allowed_folders_row(
+        &mut self,
+        p: &SettingsPalette,
+        config: &Value,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let folders = config["allowedFolders"].as_array()?;
+        let limits = &config["limits"];
+        let holds = limits["deleteOutsideProject"].as_bool() != Some(true)
+            || limits["writeOutsideProject"].as_bool() != Some(true);
+        if !holds {
+            return None;
+        }
+        let description = match folders.len() {
+            0 => "Folders outside the project where Autopilot may still change and delete files, such as a build tool's temporary folders.".to_string(),
+            1 => "1 folder outside the project where Autopilot may change and delete files.".to_string(),
+            count => format!("{count} folders outside the project where Autopilot may change and delete files."),
+        };
+        let button = settings_button(
+            p,
+            "permissions-allowed-folders-edit",
+            if folders.is_empty() {
+                "Add folders"
+            } else {
+                "Edit folders"
+            },
+            Some("modals/settings/folder.svg"),
+            ButtonVariant::Outline,
+            false,
+            None,
+            |page: &mut Self, window, cx| {
+                page.allowed_folders_open = true;
+                page.allowed_folders_note = None;
+                page.allowed_folders_focus.focus(window, cx);
+                cx.notify();
+            },
+            cx,
+        );
+        Some(setting_row(
+            p,
+            "autopilotAllowedFolders",
+            RowSpec::new("Allowed folders")
+                .description(description)
+                .dependent(),
+            None,
+            button,
+            cx,
+        ))
+    }
+
+    fn allowed_folders(&self) -> Vec<String> {
+        self.autopilot_config()["allowedFolders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|folder| folder.as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// Opens the system folder picker and adds the folders picked; the root folder and the home
+    /// folder itself are refused here as gxserver refuses them.
+    fn pick_allowed_folders(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("Allow".into()),
+        });
+        cx.spawn(async move |page, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let _ = page.update(cx, |page, cx| {
+                let home = std::env::var("HOME")
+                    .or_else(|_| std::env::var("USERPROFILE"))
+                    .ok()
+                    .map(|home| home.trim_end_matches(['/', '\\']).to_string());
+                let mut folders = page.allowed_folders();
+                let mut refused = false;
+                for path in paths {
+                    let path = path.to_string_lossy().into_owned();
+                    let trimmed = path.trim_end_matches(['/', '\\']).to_string();
+                    let is_root = trimmed.is_empty()
+                        || (trimmed.len() == 2 && trimmed.as_bytes()[1] == b':');
+                    if is_root || home.as_deref() == Some(trimmed.as_str()) {
+                        refused = true;
+                        continue;
+                    }
+                    if !folders.contains(&trimmed) {
+                        folders.push(trimmed);
+                    }
+                }
+                page.allowed_folders_note = refused.then(|| {
+                    "Your home folder and the top folder of the disk can't be allowed. Pick a folder inside them.".to_string()
+                });
+                page.set_autopilot(json!({ "allowedFolders": folders }), cx);
+            });
+        })
+        .detach();
+    }
+
+    fn remove_allowed_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let mut folders = self.allowed_folders();
+        folders.retain(|kept| kept != folder);
+        self.allowed_folders_note = None;
+        self.set_autopilot(json!({ "allowedFolders": folders }), cx);
+    }
+
+    /// The Allowed folders dialog: the list, each with Remove, then Add folder and Done.
+    fn render_allowed_folders(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.allowed_folders_open {
+            return None;
+        }
+        let p = &p.nested_dialog();
+        let folders = self.allowed_folders();
+        let mut list = v_flex()
+            .w_full()
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(hsla(p.hairline));
+        if folders.is_empty() {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py(px(14.0))
+                    .text_color(hsla(p.muted))
+                    .child("No folders yet. Add one, and Autopilot may clean it up."),
+            );
+        }
+        for (index, folder) in folders.iter().enumerate() {
+            let remove_folder = folder.clone();
+            let remove = settings_button(
+                p,
+                row_id(format!("permissions-allowed-folder-remove-{index}")),
+                "Remove",
+                None,
+                ButtonVariant::Outline,
+                false,
+                None,
+                move |page: &mut Self, _window, cx| page.remove_allowed_folder(&remove_folder, cx),
+                cx,
+            );
+            list = list.child(
+                h_flex()
+                    .id(row_id(format!("permissions-allowed-folder-{index}")))
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .when(index > 0, |row| {
+                        row.border_t_1().border_color(hsla(p.hairline))
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_ellipsis_middle()
+                            .whitespace_nowrap()
+                            .child(folder.clone()),
+                    )
+                    .child(remove),
+            );
+        }
+        let add = settings_button(
+            p,
+            "permissions-allowed-folders-add",
+            "Add folder…",
+            Some("modals/settings/plus.svg"),
+            ButtonVariant::Outline,
+            false,
+            None,
+            |page: &mut Self, _window, cx| page.pick_allowed_folders(cx),
+            cx,
+        );
+        let done = settings_button(
+            p,
+            "permissions-allowed-folders-done",
+            "Done",
+            None,
+            ButtonVariant::Primary,
+            false,
+            None,
+            |page: &mut Self, _window, cx| {
+                page.allowed_folders_open = false;
+                cx.notify();
+            },
+            cx,
+        );
+        let mut body = vec![list.into_any_element()];
+        if let Some(note) = self.allowed_folders_note.clone() {
+            body.push(
+                div()
+                    .text_color(hsla(p.muted))
+                    .child(note)
+                    .into_any_element(),
+            );
+        }
+        body.push(
+            div()
+                .text_size(px(13.0))
+                .text_color(hsla(p.muted))
+                .child("Keys, logins and settings files stay protected inside these folders. Only you can add a folder; agents can't.")
+                .into_any_element(),
+        );
+        let focus = self.allowed_folders_focus.clone();
+        Some(settings_dialog(
+            p,
+            SettingsDialogSpec::new("permissions-allowed-folders", "Allowed folders")
+                .width(520.0)
+                .description(
+                    "Autopilot may change and delete files in these folders outside the project, as if they were inside it.",
+                ),
+            body,
+            Some(dialog_footer(vec![add, done])),
+            Some(&focus),
+            |page: &mut Self, _window, cx| {
+                page.allowed_folders_open = false;
+                cx.notify();
+            },
+            window,
+            cx,
+        ))
     }
 
     /// The Skip permissions notice, from the design page's words.
@@ -1045,9 +1296,11 @@ impl Render for PermissionsTab {
             }
         }
         let dialog = self.render_notice(&p, window, cx);
+        let folders_dialog = self.render_allowed_folders(&p, window, cx);
         div()
             .size_full()
             .child(settings_page(&self.store, tab, &p, blocks, cx))
             .children(dialog)
+            .children(folders_dialog)
     }
 }

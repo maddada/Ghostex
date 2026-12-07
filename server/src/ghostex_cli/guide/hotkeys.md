@@ -134,15 +134,15 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Jump to Project 7 | `cmd+ctrl+7` | `cmd+alt+7` | `cmd+ctrl+7` | `cmd+alt+7` | Jump to project 7 as shown in the sidebar. | `jumpToProject7` |
 | Jump to Project 8 | `cmd+ctrl+8` | `cmd+alt+8` | `cmd+ctrl+8` | `cmd+alt+8` | Jump to project 8 as shown in the sidebar. | `jumpToProject8` |
 | Jump to Project 9 | `cmd+ctrl+9` | `cmd+alt+9` | `cmd+ctrl+9` | `cmd+alt+9` | Jump to project 9 as shown in the sidebar. | `jumpToProject9` |
-| Go to Space 1 | `cmd+alt+shift+1` |  | `cmd+alt+shift+1` |  | Switch to Space 1 as shown in the sidebar. | `goToSpace1` |
-| Go to Space 2 | `cmd+alt+shift+2` |  | `cmd+alt+shift+2` |  | Switch to Space 2 as shown in the sidebar. | `goToSpace2` |
-| Go to Space 3 | `cmd+alt+shift+3` |  | `cmd+alt+shift+3` |  | Switch to Space 3 as shown in the sidebar. | `goToSpace3` |
-| Go to Space 4 | `cmd+alt+shift+4` |  | `cmd+alt+shift+4` |  | Switch to Space 4 as shown in the sidebar. | `goToSpace4` |
-| Go to Space 5 | `cmd+alt+shift+5` |  | `cmd+alt+shift+5` |  | Switch to Space 5 as shown in the sidebar. | `goToSpace5` |
-| Go to Space 6 | `cmd+alt+shift+6` |  | `cmd+alt+shift+6` |  | Switch to Space 6 as shown in the sidebar. | `goToSpace6` |
-| Go to Space 7 | `cmd+alt+shift+7` |  | `cmd+alt+shift+7` |  | Switch to Space 7 as shown in the sidebar. | `goToSpace7` |
-| Go to Space 8 | `cmd+alt+shift+8` |  | `cmd+alt+shift+8` |  | Switch to Space 8 as shown in the sidebar. | `goToSpace8` |
-| Go to Space 9 | `cmd+alt+shift+9` |  | `cmd+alt+shift+9` |  | Switch to Space 9 as shown in the sidebar. | `goToSpace9` |
+| Go to Space 1 | `ctrl+1` | `cmd+alt+shift+1` | `ctrl+1` | `cmd+alt+shift+1` | Switch to Space 1 as shown in the sidebar. | `goToSpace1` |
+| Go to Space 2 | `ctrl+2` | `cmd+alt+shift+2` | `ctrl+2` | `cmd+alt+shift+2` | Switch to Space 2 as shown in the sidebar. | `goToSpace2` |
+| Go to Space 3 | `ctrl+3` | `cmd+alt+shift+3` | `ctrl+3` | `cmd+alt+shift+3` | Switch to Space 3 as shown in the sidebar. | `goToSpace3` |
+| Go to Space 4 | `ctrl+4` | `cmd+alt+shift+4` | `ctrl+4` | `cmd+alt+shift+4` | Switch to Space 4 as shown in the sidebar. | `goToSpace4` |
+| Go to Space 5 | `ctrl+5` | `cmd+alt+shift+5` | `ctrl+5` | `cmd+alt+shift+5` | Switch to Space 5 as shown in the sidebar. | `goToSpace5` |
+| Go to Space 6 | `ctrl+6` | `cmd+alt+shift+6` | `ctrl+6` | `cmd+alt+shift+6` | Switch to Space 6 as shown in the sidebar. | `goToSpace6` |
+| Go to Space 7 | `ctrl+7` | `cmd+alt+shift+7` | `ctrl+7` | `cmd+alt+shift+7` | Switch to Space 7 as shown in the sidebar. | `goToSpace7` |
+| Go to Space 8 | `ctrl+8` | `cmd+alt+shift+8` | `ctrl+8` | `cmd+alt+shift+8` | Switch to Space 8 as shown in the sidebar. | `goToSpace8` |
+| Go to Space 9 | `ctrl+9` | `cmd+alt+shift+9` | `ctrl+9` | `cmd+alt+shift+9` | Switch to Space 9 as shown in the sidebar. | `goToSpace9` |
 | Go to Workspace 1 | `ctrl+alt+1` | `alt+shift+1` | `ctrl+alt+1` | `alt+shift+1` | Show workspace 1, in the order of the workspace menu. | `goToWorkspace1` |
 | Go to Workspace 2 | `ctrl+alt+2` | `alt+shift+2` | `ctrl+alt+2` | `alt+shift+2` | Show workspace 2, in the order of the workspace menu. | `goToWorkspace2` |
 | Go to Workspace 3 | `ctrl+alt+3` | `alt+shift+3` | `ctrl+alt+3` | `alt+shift+3` | Show workspace 3, in the order of the workspace menu. | `goToWorkspace3` |

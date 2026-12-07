@@ -32,7 +32,7 @@ use crate::app::native_sidebar::threads::{
 /// dot's spot: a coordinator's red dot while a worker waits on the user alone, a lead's linked
 /// sessions with its own; its own working timer stays to the left so the dots never move.
 ///
-/// CDXC:Coordinators 2026-12-04 SEE-ALSO: the user's decision on gx-core `SessionRow::is_worker` ("the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar").
+/// CDXC:Coordinators 2026-12-07 SEE-ALSO: the user's decision on gx-core `SessionRow::is_worker` ("pls show yellow (working) dot for the workers that are running here in the sidebar"): a working worker's row draws its own yellow dot, its coordinator only the red dot.
 pub(super) fn folded_slot(
     card: &UnifiedCard,
     appearance: &SidebarAppearance,

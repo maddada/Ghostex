@@ -324,7 +324,7 @@ async fn sign_in(state: &AppState, params: &Map<String, Value>) -> Result<(), Do
             invalid("This terminal is no longer waiting for a sign-in, so nothing was typed.")
         })?;
     let home = crate::resume_lookup::home_dir();
-    let ghostex = crate::accounts::helpers::executable(&home, "ghostex")
+    let ghostex = crate::accounts::helpers::ghostex_cli(&home)
         .ok_or_else(|| invalid("The ghostex command was not found on this computer."))?;
     // PowerShell runs a quoted path only through the call operator (accounts/launch.rs).
     let invoke = if cfg!(windows) { "& " } else { "" };
