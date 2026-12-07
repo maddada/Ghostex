@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Coordinators show pictures on a Live page:** coordinators and their threads no longer paste screenshot file paths into replies or pings, which you could not open; pictures go on a Live page you can see, including screenshots taken on another computer.
 - **Answer a coordinator's suggestion from its card:** a suggestion in the Inbox now opens with **Not now**, **Reply** and **Do it** instead of only Seen. Do it tells the coordinator to go ahead, Reply opens a box in the card to send your own words, and Not now just clears it; the card goes at once and the message is retried in the background, with a ping only if it can't be delivered. On the computer, the web and the phone.
 - **Old Live pages show the old-layout notice again:** layout detection now ignores Ghostex's injected page kit, so pages written before the current guide stop being treated as modern pages and show their old-layout notice until dismissed.
 - **Upgrade to v2 starts blank, without an import list:** a coordinator moved to v2 no longer asks what to import or copies your standing instructions; its first message says you can ask it to bring back anything from the old coordinator, which stays open as a backup. The Meet Coordinators v2 window also reads more simply.

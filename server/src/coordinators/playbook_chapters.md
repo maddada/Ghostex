@@ -54,7 +54,7 @@ Worker threads update their own attached item (`item now/step/ask/wait/done`, om
 
 - Pass `--body-file <path>` (saved in `agent-work/<project>/<job>/` or the repo) so Claude threads read that folder without permission prompts.
 - Include only the memory notes relevant to this task; Ghostex already attaches goal, standing instructions, and worker rules.
-- Default proof is light (build touched code, run touched tests, one screenshot for visible UI). Dangerous work (security, approvals, releases, migrations, deletions, phone builds) gets careful proof (repro, isolated `cargo xtask test-server`).
+- Default proof is light (build touched code, run touched tests, one screenshot for visible UI). A brief that asks for screenshots says to show them on a Live page with the pictures embedded, never as image paths in text; a thread on another computer builds that page and reports its path for `ghostex show --computer`. Dangerous work (security, approvals, releases, migrations, deletions, phone builds) gets careful proof (repro, isolated `cargo xtask test-server`).
 - Use `--worktree` when parallel threads edit the same files; `--computer <name>` for another computer (`ghostex computers`).
 - Receipts: `started` means delivered. On `pending`/`accepted`/`queued`/`starting`, wait and inspect `ghostex coordinator thread <ref>` before resending; never start a duplicate thread.
 
