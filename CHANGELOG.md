@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Touchscreen taps and drags work on Linux:** tapping acts as a click and a one-finger drag scrolls across Ghostex on Linux (both X11/XWayland and Wayland), leaving trackpad and mouse input unchanged ([#1301](https://github.com/maddada/Ghostex/issues/1301)).
 - **Help names the right default for the computer dot:** asking Ghostex about the small dot under the computer you're on now says it is off until you turn on Mark the computer you're on in Settings > Sidebar, instead of saying it is on.
 - **A Sidebar page in Settings with a live preview:** Settings > Sidebar gathers every setting that changes how the sidebar looks (Preset, layout, card details, session links and more) beside a made-up sidebar that shows each change as you make it, growing a part in or outlining it before it folds away. Two new switches: hide the wide New session button (Cmd+N still starts one), and always show the new-session button on project and group headers instead of only on hover.
 - **Codex sign-in and CLI-saved accounts work on Windows:** Settings > Accounts > Sign in with browser now runs Ghostex's own bundled CLI instead of a Scoop or PATH shim to the desktop app, so signing in saves and registers the account instead of failing silently, and accounts saved from the command line (`ghostex account-login`, `xswap`, `cswap`) are registered automatically and appear in Settings ([#1311](https://github.com/maddada/Ghostex/issues/1311)).
