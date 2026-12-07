@@ -10,13 +10,14 @@
 use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::super::fields::{
-    Chip, PageAction, RowSpec, chips_field, segmented_field, settings_section,
+    Chip, PageAction, RowSpec, SettingsPage as _, chips_field, reset_key, segmented_field,
+    settings_note_row, settings_section, toggle_field_with,
 };
 use super::super::super::super::page::PageBlock;
 use super::super::super::super::palette::SettingsPalette;
 use super::super::super::super::store::SettingsStore;
 use super::super::{GeneralCx, GeneralTab, save};
-use super::motion::Part;
+use super::motion::{Layout, Part};
 use super::preview::{PreviewState, WIDTH, preview};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -140,6 +141,7 @@ fn rows(
             ),
         ));
     }
+    layout_rows(page, g, window, cx, &mut rows);
     // CDXC:Sidebar 2026-12-07 DECISION in native_sidebar/new_session_row.rs (#1353).
     if let Some(row) = page.toggle(
         g,
@@ -297,6 +299,197 @@ fn rows(
         .collect()
 }
 
+/// Which sidebar, how it groups and orders its sessions, and the computers: the rows that arrange
+/// the sidebar, each moving the preview's list.
+///
+/// CDXC:Settings 2026-12-07 DECISION:
+/// User: "also please move more settings from "Sidebar & Sessions" to "Sidebar" and have previews for them (example unified or project based sidebar) and many others". The layout rows (Sidebar, Computers, the Unified sidebar's grouping, Moving section and order, Group working sessions, Hide projects without sessions, the Project sidebar's order, Hide disconnected computers) moved here from Sidebar & Sessions with their preview parts; rows about what sessions do (closing, parking, pinned order, what counts as one project) stay there, and so does the Spaces section (CDXC:Spaces 2026-11-10), though the preview draws the Spaces bar, its star and its tint.
+fn layout_rows(
+    page: &mut GeneralTab,
+    g: &GeneralCx,
+    window: &mut Window,
+    cx: &mut Context<GeneralTab>,
+    rows: &mut Vec<(&'static str, AnyElement)>,
+) {
+    let s = SECTION;
+    let unified = g.values.string("sidebarView") == "unified";
+    // The Project / Unified switch (CDXC:Sidebar 2026-10-30 on SIDEBAR_VIEW_OPTIONS).
+    if g.visible(s, "sidebarView") {
+        let spec = RowSpec::new("Sidebar")
+            .description("Project sidebar lists each project with its sessions under it. Unified sidebar shows every session in one list, with the ones that need you on top. Both show every connected computer together unless Computers is set to A tab each.")
+            .modified(g.values.is_modified("sidebarView"));
+        if let Some(row) = page.segmented(
+            g,
+            s,
+            "sidebarView",
+            spec,
+            Some(reset_key::<GeneralTab>("sidebarView")),
+            g.options("SIDEBAR_VIEW_OPTIONS"),
+            cx,
+        ) {
+            rows.push(("sidebarView", row));
+        }
+    }
+    // One list for every computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
+    // sidebar_view/merged.rs).
+    if let Some(row) = page.bool_choice(
+        g,
+        s,
+        "sidebarSeparateByMachine",
+        "Computers",
+        "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
+        [("One list", false), ("A tab each", true)],
+        false,
+        cx,
+    ) {
+        rows.push(("sidebarSeparateByMachine", row));
+    }
+    // The Unified sidebar's own rows, under the switch that selects it (CDXC:Sidebar 2026-10-30 in
+    // gx-core unified_sidebar/build.rs `unified_shelf`).
+    if unified {
+        let grouping = g.values.bool("groupSessionsByTags");
+        // Turning grouping on also stores the Session Tags list with its status entries, ahead of
+        // the switch in one patch, as the Sort & Filter row does (gx-core
+        // `group_sessions_by_tags_list`, which leaves a list never changed here to sync).
+        if g.visible(s, "groupSessionsByTags") {
+            rows.push((
+                "groupSessionsByTags",
+                toggle_field_with(
+                    &g.p,
+                    "groupSessionsByTags",
+                    g.spec(
+                        "groupSessionsByTags",
+                        "Group sessions by tags",
+                        "Group Unified by the Session Tags order. Change the order in Session Tags.",
+                    )
+                    .dependent(),
+                    grouping,
+                    Some(reset_key::<GeneralTab>("groupSessionsByTags")),
+                    |page: &mut GeneralTab, checked, _window, cx| {
+                        let store = page.settings_store().clone();
+                        let saved = store.read(cx).settings().clone();
+                        let mut patch = Map::new();
+                        patch.extend(ghostex_gx_core::group_sessions_by_tags_list(
+                            checked, &saved,
+                        ));
+                        patch.insert("groupSessionsByTags".to_string(), json!(checked));
+                        store.update(cx, |store, cx| {
+                            store.apply_patch(patch, "settings:control", cx)
+                        });
+                    },
+                    cx,
+                ),
+            ));
+        }
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            "unifiedGroupByProject",
+            "Group by project",
+            "Put every machine's sessions of one repository under one header, with its Moving, Snoozed and Parked sections inside it. Drag the headers to arrange them. Drafts stay above the groups. While Group sessions by tags is on, each group lists its sessions under their projects' headings instead, and Pinned, Snoozed and Parked stay above and below the groups. Also in the sidebar's Sort & Filter menu. Shown while the Unified sidebar is selected.",
+            false,
+            cx,
+        ) {
+            rows.push(("unifiedGroupByProject", row));
+        }
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            "unifiedWorkingSection",
+            "Group busy sessions in a Moving section",
+            "In the Unified sidebar, move sessions whose agent is currently working (or running background tasks) into a collapsible Moving section at the bottom, so the top stays focused on sessions that need you. They jump back up when done or waiting for you. Shown while the Unified sidebar is selected.",
+            true,
+            cx,
+        ) {
+            rows.push(("unifiedWorkingSection", row));
+        }
+        // CDXC:Sidebar 2026-11-14 DECISION: User (the approved Settings screen): while grouping is on, a visible line under the Working section says that section is not shown and its setting is kept. It is a note row, not a row subtitle (CDXC:Settings 2026-09-09 in fields/row.rs keeps rows without subtitles).
+        if grouping && g.visible(s, "unifiedWorkingSection") {
+            rows.push((
+                "unifiedWorkingSectionNote",
+                settings_note_row(
+                    &g.p,
+                    "The Moving section is not shown while grouping is on. Its setting is kept.",
+                ),
+            ));
+        }
+        // CDXC:Sidebar 2026-11-17 DECISION in gx-core unified_sidebar/build.rs
+        // `unified_session_cmp` (Recent activity by default; the phone follows it).
+        if let Some(row) = page.select(
+            g,
+            s,
+            "unifiedSessionOrder",
+            "Session order",
+            "Order sessions by recent activity (a session moves to the top when you send it a message and when it finishes or needs you), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works or finishes; turn off the Moving section too for a list that never moves. Pinned sessions follow Pinned order. Also in the sidebar's Sort & Filter menu.",
+            g.options("UNIFIED_SESSION_ORDER_OPTIONS"),
+            Some(256.0),
+            false,
+            window,
+            cx,
+        ) {
+            rows.push(("unifiedSessionOrder", row));
+        }
+    }
+    // The sidebar's Sort & Filter menu writes the same setting (CDXC:Sidebar 2026-10-05 in gx-core
+    // sidebar_view/ordering.rs `is_grouped_working`).
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "groupWorkingSessions",
+        "Group working sessions",
+        "Move sessions into a collapsed Working section under their project while their agent works; they return to Sessions when it stops or needs you. Also in the sidebar's Sort & Filter menu.",
+        false,
+        cx,
+    ) {
+        rows.push(("groupWorkingSessions", row));
+    }
+    // The Project sidebar's own; the Unified sidebar lists sessions, so it has no empty projects.
+    if !unified {
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            "sidebarHideProjectsWithoutSessions",
+            "Hide projects without sessions",
+            "Leave projects with no sessions out of the Project sidebar, whatever state a session is in; the open project always stays, and a Show all projects row at the end of the list brings them back. Also in the sidebar's Sort & Filter menu.",
+            false,
+            cx,
+        ) {
+            rows.push(("sidebarHideProjectsWithoutSessions", row));
+        }
+        // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs (Recent activity by
+        // default); the Unified sidebar's own row is `unifiedSessionOrder`.
+        if let Some(row) = page.select(
+            g,
+            s,
+            "projectSessionOrder",
+            "Session order",
+            "Order the Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu.",
+            g.options("PROJECT_SESSION_ORDER_OPTIONS"),
+            Some(256.0),
+            false,
+            window,
+            cx,
+        ) {
+            rows.push(("projectSessionOrder", row));
+        }
+        // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs (an advanced
+        // row, off by default); Separate by machine gives each computer its own tab instead.
+        if !g.values.bool("sidebarSeparateByMachine") {
+            if let Some(row) = page.toggle(
+                g,
+                s,
+                "sidebarHideDisconnectedMachines",
+                "Hide sessions and projects from computers that aren't connected",
+                "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this.",
+                false,
+                cx,
+            ) {
+                rows.push(("sidebarHideDisconnectedMachines", row));
+            }
+        }
+    }
+}
+
 /// A small label naming a change the preview just showed: `+` for a part that now shows, `−` for
 /// one that went away.
 fn change_chip(p: &SettingsPalette, part: Part, shown: bool) -> AnyElement {
@@ -338,7 +531,11 @@ fn preview_column(
     shown: std::collections::HashMap<Part, bool>,
 ) -> AnyElement {
     let motion = &page.sidebar_look;
-    let state = PreviewState { shown, motion };
+    let state = PreviewState {
+        shown,
+        motion,
+        layout: Layout::of(&g.values),
+    };
     let recent = motion.recent();
     let caption: AnyElement = if recent.is_empty() {
         div()

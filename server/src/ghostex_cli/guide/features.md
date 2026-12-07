@@ -874,7 +874,7 @@ window); pinning, dragging and moving icons are on the computer only.
 
 ### Project and Unified sidebars
 
-There are two sidebars, picked in Settings > Sidebar & Sessions > Sidebar
+There are two sidebars, picked in Settings > Sidebar > Sidebar
 (`sidebarView`: `project`, the default, or `unified`) or with Switch to Unified
 View / Switch to Project View in the sidebar menu's Sort & Filter. The Project sidebar,
 described below, shows one Space at a time, project by project, with every
@@ -954,14 +954,19 @@ a message is sent the setup bar is gone and the chat stays in its project. To
 open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
 (☰) or a project header's chat menu.
 
-**Settings > Sidebar** is where you choose how the sidebar looks. On the left a
-made-up sidebar (projects, a group and sessions) shows every setting on the page:
-turn one on and its part grows in with a short highlight, turn one off and it is
-outlined before it folds away, and the line under the preview names what just
-changed. Point at a setting to outline the part it changes. The page holds the
-Preset, Card details, Session links, bold
+**Settings > Sidebar** is where you choose how the sidebar looks and is laid out.
+On the left a made-up sidebar (projects, a group and sessions) shows every setting
+on the page: turn one on and its part grows in with a short highlight, turn one
+off and it is outlined before it folds away, and the line under the preview names
+what just changed; switching Project and Unified, grouping or the session order
+rearranges its list. Point at a setting to outline the part it changes. The page
+holds the Preset, the Sidebar choice (Project or Unified), Computers, the Unified
+sidebar's Group sessions by tags, Group by project, Moving section and Session
+order, Group working sessions, Hide projects without sessions and the Project
+sidebar's Session order, Card details, Session links, bold
 coordinator titles and, under Power User Flags, the unanswered question highlight
-and the computer icon rows. **New session button** (on by default) shows the wide
+and the computer icon rows (with Hide sessions and projects from computers that
+aren't connected). **New session button** (on by default) shows the wide
 New session button; turn it off to start sessions from each project's header
 instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
 new session on headers** (off by default) keeps the new-session button on every
@@ -993,7 +998,7 @@ Section here (Moving Section only while grouping is off), and Collapse All folds
 the project groups while Group by Project is on and Group sessions by tags is off.
 
 Group sessions by tags (`groupSessionsByTags`, off by default, in Settings >
-Sidebar & Sessions and in Sort & Filter while the Unified sidebar is selected)
+Sidebar and in Sort & Filter while the Unified sidebar is selected)
 puts the Unified sidebar's sessions into groups across all your projects, in the
 order of the Session Tags list: by default Needs you (an approval, a wait for
 your input, or a finished turn whose handover ends with a Blocked or Needs you
@@ -1057,7 +1062,7 @@ switches to that Space so you see it. Turn Spaces off and the Unified list shows
 every Space again.
 
 **One list for every computer.** Unless Computers is set to A tab each (Settings >
-Sidebar & Sessions > Computers: One list / A tab each, `sidebarSeparateByMachine`,
+Sidebar > Computers: One list / A tab each, `sidebarSeparateByMachine`,
 One list by default), the Project sidebar has no machine tabs: every connected computer's
 projects are in one list. A project on several computers (the same git remote,
 else the same folder name), or cloned twice on one computer, is one entry with
@@ -1079,7 +1084,7 @@ No project is one group for every computer too, with no computer icons on its
 header: its chats from every computer are listed together (one Pinned section),
 each showing its computer's icon, and its New Chat starts on this computer.
 To leave out computers that aren't connected, turn on Hide sessions and
-projects from computers that aren't connected (Settings > Sidebar & Sessions >
+projects from computers that aren't connected (Settings > Sidebar >
 Power User Flags, `sidebarHideDisconnectedMachines`, off by default): such a computer's
 sessions leave every project, and a project only it has is hidden, until it
 reconnects. Off, its last sessions stay, faded. The Unified sidebar always
@@ -7442,7 +7447,7 @@ agents, a connection from either side is enough.
   with the reason on hover; click it to open Resources. It goes by itself once
   there is room again.
 - **One sidebar, shared projects (yes, the default)**: with Separate by
-  machine off (Settings > Sidebar & Sessions, `sidebarSeparateByMachine`, off
+  machine off (Settings > Sidebar, `sidebarSeparateByMachine`, off
   by default) every connected computer's projects and sessions are in one
   Project sidebar, with no tab per computer. A project on several computers
   (the same git remote, else the same folder name) is one entry with the
