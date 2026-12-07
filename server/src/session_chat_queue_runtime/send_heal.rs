@@ -907,6 +907,34 @@ pub(crate) async fn background_work_a_restart_would_end(
     None
 }
 
+/// [`background_work_a_restart_would_end`] as a count for the Mode menu's restart-when-idle
+/// switches, which show it on the pill while they wait: `None` when nothing runs in the
+/// background, `Some(0)` when the screen shows background work without a count.
+pub(crate) async fn background_tasks_a_restart_would_end(
+    target: &crate::session_chat_send::SessionChatSendTarget,
+) -> Option<u32> {
+    use crate::session_chat_terminal_activity as activity;
+    let screen = crate::session_chat_send::capture_session_terminal_text(&target.zmx_name).await;
+    let on_screen = screen.as_deref().and_then(|screen| {
+        if let Some(footer) = activity::claude_footer_background_activity(screen) {
+            return Some(footer.background.map_or(0, |work| work.count));
+        }
+        let detected = activity::detect_session_chat_terminal_activity(Some("claude"), screen);
+        activity::is_session_chat_background_work_activity(detected.as_ref()).then(|| {
+            detected
+                .and_then(|detected| detected.background)
+                .map_or(0, |work| work.count)
+        })
+    });
+    let in_transcript = transcript_background_jobs(&target.session).await.len() as u64;
+    match (on_screen, in_transcript) {
+        (None, 0) => None,
+        (on_screen, in_transcript) => {
+            Some(u32::try_from(on_screen.unwrap_or(0).max(in_transcript)).unwrap_or(u32::MAX))
+        }
+    }
+}
+
 /// CDXC:SessionChat 2026-11-08 WHY:
 /// Coordinator, after the input-box reload landed: "before reloading any session, also read its
 /// transcript for background jobs still running (Claude's background tasks / bash_id entries that

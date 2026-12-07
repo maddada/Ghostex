@@ -339,6 +339,7 @@ pub(crate) mod tests {
                 on: !flag,
                 pending: flag,
                 failed: Some(tag.into()),
+                background_tasks: flag.then_some(2),
             }),
             non_cli_mode: Some(flag),
             quote_pills: Some(!flag),

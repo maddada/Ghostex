@@ -317,6 +317,10 @@ pub struct ClaudeChromeSwitch {
     /// Why the last restart did not happen, in the user's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// While the waiting restart is held by background shells or monitors a restart would end:
+    /// how many (0 when the count isn't known). A gxserver before 2026-12-07 never writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_tasks: Option<u32>,
 }
 
 /// The "restart in this mode when idle" switch beside an [`UnavailableMode`].
@@ -329,6 +333,9 @@ pub struct ModeRestart {
     /// Why the last restart did not happen, in the user's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// As [`ClaudeChromeSwitch::background_tasks`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_tasks: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

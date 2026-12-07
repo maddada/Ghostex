@@ -52,6 +52,12 @@ struct Restart {
     on: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failed: Option<String>,
+    /// While Claude is idle but background shells or monitors hold the restart: how many.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    background_tasks: Option<u32>,
+    /// The user pressed Restart now: the restart ends those background tasks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    now: bool,
 }
 
 fn read_restart(session: &Value) -> Restart {
@@ -91,6 +97,7 @@ pub(crate) fn switch_state(session: &Value) -> ClaudeChromeSwitch {
         },
         pending: restart.pending,
         failed: restart.failed,
+        background_tasks: restart.background_tasks.filter(|_| restart.pending),
     }
 }
 
@@ -128,16 +135,25 @@ fn running_restarts() -> &'static Mutex<HashSet<String>> {
     RUNNING.get_or_init(Mutex::default)
 }
 
-fn write_restart(state: &AppState, project_id: &str, session_id: &str, restart: &Restart) {
-    let raw = (restart != &Restart::default())
-        .then(|| serde_json::to_string(restart).ok())
-        .flatten();
-    SessionChatCompactingPublisher::new(state).publish_marker(
-        project_id,
-        session_id,
-        RESTART_KEY,
-        raw.as_deref(),
-    );
+/// Writes the switch's state over the stored one (`Restart::default()` removes it). The waiting
+/// loop writes with `only_if_present`, so a restart the user cancelled meanwhile stays cancelled.
+fn write_restart(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    restart: &Restart,
+    only_if_present: bool,
+) {
+    let publisher = SessionChatCompactingPublisher::new(state);
+    match serde_json::to_string(restart)
+        .ok()
+        .filter(|_| restart != &Restart::default())
+    {
+        Some(raw) => {
+            publisher.replace_marker(project_id, session_id, RESTART_KEY, &raw, only_if_present)
+        }
+        None => publisher.publish_marker(project_id, session_id, RESTART_KEY, None),
+    };
     crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
         state, project_id, session_id,
     );
@@ -170,7 +186,8 @@ fn read_session(state: &AppState, project_id: &str, session_id: &str) -> Option<
 }
 
 /// `/api/setSessionClaudeChrome`: `{projectId, sessionId, on}` moves the switch. Back to what the
-/// chat already runs with cancels a waiting restart.
+/// chat already runs with cancels a waiting restart. `{projectId, sessionId, now: true}` is the
+/// Mode menu's Restart now: a restart waiting on background tasks happens at once, ending them.
 pub(crate) async fn handle_set_session_claude_chrome_http(
     state: &AppState,
     caller: &Principal,
@@ -194,28 +211,51 @@ pub(crate) async fn handle_set_session_claude_chrome_http(
                 "setSessionClaudeChrome requires projectId and sessionId.",
             ));
         }
-        let Some(on) = params.get("on").and_then(Value::as_bool) else {
+        let restart_now_asked = params.get("now").and_then(Value::as_bool) == Some(true);
+        let on = params.get("on").and_then(Value::as_bool);
+        if on.is_none() && !restart_now_asked {
             return Err(DomainStateError::bad_request(
                 "setSessionClaudeChrome requires on: true or false.",
             ));
-        };
+        }
         let session = read_session(state, &project_id, &session_id)
             .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
+        if restart_now_asked {
+            if !is_users_own_client(caller) {
+                return Err(DomainStateError::bad_request(
+                    "Only you can restart Claude now, from its Mode menu.",
+                ));
+            }
+            let restart = read_restart(&session);
+            if !restart.pending {
+                return Err(DomainStateError::bad_request(
+                    "No restart is waiting for this chat.",
+                ));
+            }
+            write_restart(
+                state,
+                &project_id,
+                &session_id,
+                &Restart {
+                    now: true,
+                    ..restart
+                },
+                true,
+            );
+            spawn_restart(state, &project_id, &session_id);
+            return Ok(json!({ "pending": true, "now": true }));
+        }
+        let on = on.unwrap_or_default();
         if !offered(&session) {
             return Err(DomainStateError::bad_request(
                 "Claude in Chrome is only for Claude Code chats that run on this computer.",
             ));
         }
         if on == chat_starts_with_chrome(runtime(&session)) {
-            write_restart(state, &project_id, &session_id, &Restart::default());
+            write_restart(state, &project_id, &session_id, &Restart::default(), false);
             return Ok(json!({ "pending": false, "on": on }));
         }
-        if on
-            && !matches!(
-                caller,
-                Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent
-            )
-        {
+        if on && !is_users_own_client(caller) {
             return Err(DomainStateError::bad_request(
                 "Only you can connect Chrome to a chat, from its Mode menu.",
             ));
@@ -227,8 +267,9 @@ pub(crate) async fn handle_set_session_claude_chrome_http(
             &Restart {
                 pending: true,
                 on,
-                failed: None,
+                ..Restart::default()
             },
+            false,
         );
         spawn_restart(state, &project_id, &session_id);
         Ok(json!({ "pending": true, "on": on }))
@@ -242,6 +283,14 @@ pub(crate) async fn handle_set_session_claude_chrome_http(
         ),
         Err(error) => domain_error_response(endpoint_path, request_id, error),
     }
+}
+
+/// The user's own clients: the desktop app, a paired phone, the CLI in their terminal.
+fn is_users_own_client(caller: &Principal) -> bool {
+    matches!(
+        caller,
+        Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent
+    )
 }
 
 /// gxserver start: the restarts that were waiting when it stopped wait again.
@@ -286,10 +335,10 @@ fn spawn_restart(state: &AppState, project_id: &str, session_id: &str) {
                 &project_id,
                 &session_id,
                 &Restart {
-                    pending: false,
-                    on: false,
                     failed: Some(why),
+                    ..Restart::default()
                 },
+                true,
             );
         }
         if let Ok(mut running) = running_restarts().lock() {
@@ -300,6 +349,14 @@ fn spawn_restart(state: &AppState, project_id: &str, session_id: &str) {
 
 /// Waits until Claude is idle and restarts it with the switch's choice. `Ok` also when the user
 /// moved the switch back meanwhile. `Err` says why it did not happen, in the user's words.
+///
+/// CDXC:SessionChat 2026-12-07 DECISION:
+/// User, of a coordinator whose pill said "Chrome on when idle" for hours: "this never finished
+/// even tho im on a coordinator and it already went idle many times / pls fix". A coordinator is
+/// not held for coordinating threads: they run in their own sessions, so a restart between turns
+/// does not touch them (the Native switch's rule, `background_work_a_restart_would_end`). Only
+/// background shells or monitors of Claude's own hold it, and then the pill says how many and the
+/// menu offers Restart now, which ends them; it never waits without saying why.
 async fn restart_when_idle(
     state: &AppState,
     project_id: &str,
@@ -319,7 +376,7 @@ async fn restart_when_idle(
         // A chat that isn't running starts with the choice the next time it wakes.
         if session["lifecycleState"].as_str() != Some("running") {
             write_choice(state, project_id, session_id, restart.on);
-            write_restart(state, project_id, session_id, &Restart::default());
+            write_restart(state, project_id, session_id, &Restart::default(), false);
             return Ok(());
         }
         let target = crate::session_chat_send::resolve_session_chat_send_target(
@@ -341,18 +398,25 @@ async fn restart_when_idle(
                     &db, project_id, session_id,
                 )
             });
-        if !busy {
-            match crate::session_chat_queue_runtime::work_a_restart_would_end(state, &target).await
-            {
-                Some(reason) if reason.contains("coordinates threads") => {
-                    return Err(
-                        "Claude coordinates threads, and a restart would end their work"
-                            .to_string(),
-                    );
-                }
-                Some(_) => {}
-                None => return restart_now(state, project_id, session_id, restart.on).await,
-            }
+        let background_tasks = if busy || restart.now {
+            None
+        } else {
+            crate::session_chat_queue_runtime::background_tasks_a_restart_would_end(&target).await
+        };
+        if !busy && background_tasks.is_none() {
+            return restart_now(state, project_id, session_id, restart.on).await;
+        }
+        if background_tasks != restart.background_tasks {
+            write_restart(
+                state,
+                project_id,
+                session_id,
+                &Restart {
+                    background_tasks,
+                    ..restart
+                },
+                true,
+            );
         }
         tokio::time::sleep(POLL).await;
     }
@@ -394,7 +458,7 @@ async fn restart_now(
         },
         &[],
     );
-    write_restart(state, project_id, session_id, &Restart::default());
+    write_restart(state, project_id, session_id, &Restart::default(), false);
     Ok(())
 }
 

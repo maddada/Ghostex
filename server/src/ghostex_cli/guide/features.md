@@ -2834,6 +2834,12 @@ idle" and the Mode button "Chrome on when idle" or "Chrome off when idle"; move
 the switch back to cancel). The choice stays with that chat across reloads,
 forks and Native/Terminal switches (`--chrome` or `--no-chrome`). Only you can
 turn Chrome on; a chat in a box has no switch.
+Both switches also work on a coordinator: its threads run on their own, so it
+restarts between turns. When Claude is idle but its own background tasks
+(shells or monitors) hold the restart, the Mode button says how many ("Chrome on
+when idle · 2 background tasks running") and a Restart now row under the switch
+restarts at once, ending those tasks. A restart that can't happen says why in the
+switch's line ("Didn't restart: …").
 Codex chats have a Mode button too, for what Codex is allowed to do: Ask for
 approval (it asks before editing outside the project or using the
 internet), Approve for me (an automatic reviewer approves safe actions and only

@@ -166,19 +166,74 @@ impl SessionChatCompactingPublisher {
         if !matches!(changed, Ok(1)) {
             return changed.is_ok();
         }
+        self.broadcast_session_delta(&db, &repository, project_id, session_id);
+        true
+    }
+
+    /// Writes `value` over whatever the member holds, unlike [`Self::publish_marker`], which keeps
+    /// a detection marker's first `detectedAt`. With `only_if_present`, a member that is gone (the
+    /// user cancelled meanwhile) stays gone. Same return as `publish_marker`.
+    ///
+    /// CDXC:SessionChat 2026-12-07 WHY:
+    /// The Mode menu's restart-when-idle switches (session_chat_chrome_switch.rs,
+    /// session_chat_mode_restart.rs) kept their state through `publish_marker`, which writes a
+    /// non-compacting key only while it is absent. Their failure write over `{"pending":true}` was
+    /// dropped, so a coordinator's refused Chrome restart left "Chrome on when idle" on the pill for
+    /// good (S90:P5umy:G21ms). A state that changes in place is written here.
+    pub(crate) fn replace_marker(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        key: &str,
+        value: &str,
+        only_if_present: bool,
+    ) -> bool {
+        let Ok(db) = open_gxserver_database(&self.paths) else {
+            return false;
+        };
+        let repository = DomainRepository::new(&db, self.server_id.as_str());
+        let changed = db.execute(
+            r#"
+            UPDATE sessions
+            SET runtimeSettingsJson = json_set(runtimeSettingsJson, ?3, ?4),
+                updatedAt = ?5
+            WHERE projectId = ?1 AND sessionId = ?2
+              AND json_extract(runtimeSettingsJson, ?3) IS NOT ?4
+              AND (?6 = 0 OR json_type(runtimeSettingsJson, ?3) IS NOT NULL)
+            "#,
+            rusqlite::params![
+                project_id,
+                session_id,
+                format!("$.{key}"),
+                value,
+                crate::domain::now_iso(),
+                only_if_present,
+            ],
+        );
+        if !matches!(changed, Ok(1)) {
+            return changed.is_ok();
+        }
+        self.broadcast_session_delta(&db, &repository, project_id, session_id);
+        true
+    }
+
+    fn broadcast_session_delta(
+        &self,
+        db: &rusqlite::Connection,
+        repository: &DomainRepository<'_>,
+        project_id: &str,
+        session_id: &str,
+    ) {
         let Ok(_event_sequence) = self.presentation_event_sequence.lock() else {
-            return true;
+            return;
         };
         let Ok(delta) = crate::presentation::build_presentation_session_delta(
-            &db,
-            &repository,
-            project_id,
-            session_id,
+            db, repository, project_id, session_id,
         ) else {
-            return true;
+            return;
         };
-        let Ok(revision) = crate::presentation::increment_presentation_revision(&db) else {
-            return true;
+        let Ok(revision) = crate::presentation::increment_presentation_revision(db) else {
+            return;
         };
         self.event_hub.broadcast(json!({
             "delta": delta,
@@ -187,7 +242,6 @@ impl SessionChatCompactingPublisher {
             "serverId": self.server_id,
             "type": "presentationDelta",
         }));
-        true
     }
 }
 
