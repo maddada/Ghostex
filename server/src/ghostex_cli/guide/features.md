@@ -5599,9 +5599,11 @@ version of the Projects features in Cursor and Claude Code.
   **Being built** with its count lists the Live pages you asked for that are not
   ready yet: click it (tap it on the phone) for each page's title, what you asked
   in your own words, which thread (or the coordinator itself) is making it, when
-  you asked and how far along it is (Being built, Almost ready once its thread
-  handed it in, or Stopped when its thread ended first, with **Restart**, which
-  asks the coordinator to start it again on the same brief, and **Drop**). A page
+  you asked and how far along it is (Almost ready once its thread handed it in,
+  or Stopped when its thread ended first, with **Restart**, which asks the
+  coordinator to start it again on the same brief, and **Drop**). On the computer
+  and the web, **Read message** shows the whole message you asked for the page in,
+  with the pictures you sent, as the chat shows it. A page
   leaves the list when it is shown and then waits in the Inbox like any Live page
   (under Statuses when it asks nothing).
   A coordinator adds a thread's page with `ghostex coordinator start-thread
