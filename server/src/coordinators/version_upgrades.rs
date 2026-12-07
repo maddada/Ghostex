@@ -38,7 +38,8 @@ fn in_flight() -> &'static Mutex<HashSet<SessionKey>> {
 }
 
 /// The notes due now: every open regular coordinator (not the Chief of Staff, a GBot's chat or a
-/// converted v1 backup) on an older minor of its generation that is running and idle. One that
+/// converted v1 backup) on an older minor of its generation that is running, idle and started
+/// (its First message sent). One that
 /// already read the newest guide is marked current here instead. BLOCKING (SQLite reads).
 pub fn due_version_notes(db: &Connection, repository: &DomainRepository<'_>) -> Vec<VersionNote> {
     let Ok(records) = list_coordinators(db) else {
@@ -68,8 +69,10 @@ pub fn due_version_notes(db: &Connection, repository: &DomainRepository<'_>) -> 
         let Ok(Some(session)) = repository.get_session(&key.0, &key.1) else {
             continue;
         };
+        // One whose First message still waits for Start has not begun: a message would start it.
         if effective_lifecycle_state(&session) != "running"
             || coordinator_session_is_working(&session, &now)
+            || crate::session_chat_first_message::read(db, &key.0, &key.1).is_some()
         {
             continue;
         }

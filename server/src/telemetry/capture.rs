@@ -365,23 +365,30 @@ pub struct CoordinatorDaily {
 pub fn coordinator_daily(coordinator: &CoordinatorDaily) {
     capture(
         taxonomy::EVENT_COORDINATOR_DAILY,
-        &[
-            (
-                "version",
-                PropertyValue::Version(coordinator.version.clone()),
-            ),
-            ("agent", PropertyValue::Enum(coordinator.agent)),
-            ("model", PropertyValue::Enum(coordinator.model)),
-            (
-                "thread_count",
-                PropertyValue::Number(coordinator.thread_count as f64),
-            ),
-            (
-                "open_thread_count",
-                PropertyValue::Number(coordinator.open_thread_count as f64),
-            ),
-        ],
+        &coordinator_daily_properties(coordinator),
     );
+}
+
+/// The properties of one `coordinator.daily` (also shown by `/api/telemetryPreview`).
+pub fn coordinator_daily_properties(
+    coordinator: &CoordinatorDaily,
+) -> Vec<(&'static str, PropertyValue)> {
+    vec![
+        (
+            "version",
+            PropertyValue::Version(coordinator.version.clone()),
+        ),
+        ("agent", PropertyValue::Enum(coordinator.agent)),
+        ("model", PropertyValue::Enum(coordinator.model)),
+        (
+            "thread_count",
+            PropertyValue::Number(coordinator.thread_count as f64),
+        ),
+        (
+            "open_thread_count",
+            PropertyValue::Number(coordinator.open_thread_count as f64),
+        ),
+    ]
 }
 
 /// The `feature.used` client a request came from: the desktop (owner), a paired
