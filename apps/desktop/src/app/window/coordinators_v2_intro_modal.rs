@@ -32,7 +32,7 @@ const BENEFITS: [(&str, &str, &str); 4] = [
     ),
     (
         "titlebar/checkbox.svg",
-        "100% of active tasks tracked",
+        "100% of work tracked",
         "Everything being worked on shows up in Being built by itself, and finished work lands quietly.",
     ),
     (
