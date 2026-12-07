@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- **Design a theme names every way to draw the artwork:** the line beside the button on Settings > Themes now says the artwork is drawn with what you already have (a Codex account, Gemini through Antigravity, or code) instead of naming only Codex.
-
 ## 12.12.0 - 2026-12-07
 
 **Ghostex 12.12.0 is out.** Spaces get their own logo and tint the app in their colour, Live pages close the moment you press Send, share links are ready in a blink, one Permissions page decides how agents ask before acting, a Ghostex icon sits in the menu bar or tray even with the app closed, and the Inbox gathers reports under Statuses.
@@ -65,6 +63,7 @@
 - **More removes ask "Are you sure?" in place:** a routine's Remove in GBot Settings > Routines and Remove project in a missing folder's popover now read "Are you sure?" on the first click and act on the second, like the menus. Two quick clicks in a row don't count, and the button goes back after a few seconds instead of waiting forever.
 - **Remove and Delete buttons lose their red fill:** buttons that remove or delete something in Settings and the computer's dialogs now use the same fill as the buttons beside them, with only their label in red, like the phone's.
 - **The Ghostex AI card no longer gets stuck on screen:** the card that opens when you rest on the Ghostex AI header is now drawn inside the Ghostex window, and it closes when the pointer leaves the sidebar, when you switch to another app, or when the list scrolls, so it can no longer float over other apps. Sidebar tooltips also close when you switch away.
+- **Design a theme names every way to draw the artwork:** the line beside the button on Settings > Themes now says the artwork is drawn with what you already have (a Codex account, Gemini through Antigravity, or code) instead of naming only Codex.
 
 ### 🌐 Share links and remote screen
 
