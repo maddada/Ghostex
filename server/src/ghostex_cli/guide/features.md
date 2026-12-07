@@ -8783,14 +8783,16 @@ A phone app without the three choices has one **Needs you** choice for
 approvals, questions and waits. The security notice and a phone or computer
 waiting for your approval to pair or link are never Off: they take the sound of
 Approvals (of Needs you on a phone app without the three choices), and come
-silent when it is Silent or Off. A computer whose Ghostex predates the three
-choices but has Sound, Silent and Off (11.4.0 or later) uses one choice for all
-three, the most alerting of them, and the never-Off notices take its sound;
-while the three differ, the phone's Settings name that computer until it is
-updated. A computer older than 11.4.0 knows only on and off: it pushes
-approvals, questions and waits while any of the three is Sound or Silent, and
-every alert it pushes plays the standard sound, so a kind set to Silent or Off
-can still sound. Settings do not name such a computer.
+silent when it is Silent or Off; a computer older than 12.11.0 sends no notice
+while a phone or computer waits to pair or link with it. A computer whose
+Ghostex predates the three choices but has Sound, Silent and Off (11.4.0 or
+later) pushes approvals, questions and waits with one choice, the most alerting
+of the three, and the never-Off notices take its sound; while the three differ,
+the phone's Settings name that computer until it is updated. A computer older
+than 11.4.0 knows only on and off: it pushes approvals, questions and waits
+while any of the three is Sound or Silent, and every alert it pushes plays the
+standard sound, so a kind set to Silent or Off can still sound. Settings do not
+name such a computer.
 
 An agent starting or working never notifies, and the session you are looking at
 makes no alert or attention sound in the running app; it still shows in the bell
@@ -8818,9 +8820,11 @@ while Ghostex is closed or paused, through the Expo Push Service. iOS decides
 when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
 computer the same choices apply to pushes: a kind that is Off is not sent, a
 Silent one comes without a sound, and Thread reports come only if you chose
-them; an older computer sends Finished, Waiting for you and Ended with an error
-as before. An unreachable computer keeps your previous choices until it accepts
-them on a later connection, for example when you open Ghostex again. Tap an
+them, but a computer without the three choices pushes approvals, questions and
+waits with one choice, as described above; a computer older than 11.4.0 sends
+Finished, Waiting for you and Ended with an error as before. An unreachable
+computer keeps your previous choices until it accepts them on a later
+connection, for example when you open Ghostex again. Tap an
 alert to open its session; a question goes to its question card when Chat is
 available. Notifications on Android are not available yet.
 
