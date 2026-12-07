@@ -31,6 +31,77 @@ pub(crate) fn executable(home: &Path, name: &str) -> Option<PathBuf> {
     crate::platform::live_path::find(name, &install_dirs(home))
 }
 
+/// The `ghostex` CLI binary belonging to this running `gxserver`/`ghostex` process, before
+/// searching `PATH`.
+///
+/// CDXC:AgentProviders 2026-12-07 WHY:
+/// GitHub #1311: on Windows installs managed by Scoop (or any machine PATH layout where
+/// `Ghostex.exe` or a shim to it precedes `resources\native`), `live_path::find("ghostex", ...)`
+/// resolves Machine `Path` first and launches the GUI desktop app instead of
+/// `resources\native\ghostex.exe`. The GUI app immediately hands off to the running instance
+/// (`windows_single_instance`) and exits 0 with empty output and no `--result-file`, so Settings >
+/// Accounts > Sign in with browser always fails with "The sign-in finished, but the account wasn't
+/// saved", even after prepending `resources\native` to User `Path`. Resolve this process's own CLI
+/// binary first (Windows `current_exe` or sibling `ghostex.exe` without `canonicalize` so no `\\?\`
+/// prefix leaks; Unix `argv[0]` or `launchers::merged_cli_entry`), then `GHOSTEX_CLI_EXECUTABLE`,
+/// and fall back to `PATH` only if none exist.
+pub(crate) fn ghostex_cli(home: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        let is_cli = exe
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| {
+                stem.eq_ignore_ascii_case("ghostex") || stem.eq_ignore_ascii_case("gx")
+            });
+        if is_cli && exe.is_file() {
+            return Some(exe);
+        }
+        let sibling = exe.with_file_name("ghostex.exe");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(arg0) = std::env::args_os()
+            .next()
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && path.is_file())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name == "ghostex" || name == "gx")
+            })
+        {
+            return Some(arg0);
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let resolved = std::fs::canonicalize(&exe).unwrap_or_else(|_| exe.clone());
+            if let Some(cli) =
+                crate::ghostex_cli::launchers::merged_cli_entry(&resolved).filter(|p| p.is_file())
+            {
+                return Some(cli);
+            }
+            let is_cli = exe
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name == "ghostex" || name == "gx");
+            if is_cli && exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("GHOSTEX_CLI_EXECUTABLE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_file())
+    {
+        return Some(path);
+    }
+    executable(home, "ghostex")
+}
+
 /// `executable` for a probe Ghostex runs on its own: `None` while `name` is only an install-on-demand
 /// wrapper, which the probe would make install the CLI (`agent_hooks/on_demand.rs`).
 pub(crate) fn probe_executable(home: &Path, name: &str) -> Option<PathBuf> {

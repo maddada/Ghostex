@@ -30,6 +30,16 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        // CDXC:Sidebar 2026-12-07 (#1353): what people call the two new-session buttons.
+        "sidebarShowNewSessionButton" => &["new chat", "new thread", "hide new session", "plus"],
+        "sidebarHeaderNewSessionAlwaysShown" => &[
+            "new chat",
+            "new thread",
+            "project header",
+            "group header",
+            "hover",
+            "plus",
+        ],
         "updatesReleaseNotes" => RELEASE_NOTES,
         // Each language by its English name too, and the words people type for the row.
         "language" => &[

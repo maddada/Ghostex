@@ -131,6 +131,12 @@ impl GhostexGpuiApp {
             PanelAction::OpenUrl(url) => cx.open_url(url),
             PanelAction::OpenView(view) => self.open_native_panel_view(view, window, cx),
             PanelAction::Extension(target) => {
+                self.native_sidebar.extension_panel_timing.note_action_sent(
+                    &place.extension_id,
+                    place.surface,
+                    place.revision,
+                    "action",
+                );
                 let mut params = place.wire();
                 params["blockId"] = json!(block_id);
                 params["action"] = json!(target.name());
@@ -158,6 +164,12 @@ impl GhostexGpuiApp {
         edit: ExtensionPanelEdit,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.native_sidebar.extension_panel_timing.note_action_sent(
+            &place.extension_id,
+            place.surface,
+            place.revision,
+            "edit",
+        );
         let mut params = place.wire();
         params["blockId"] = json!(block_id);
         params["edit"] = edit.wire();
