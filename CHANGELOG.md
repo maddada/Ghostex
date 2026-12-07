@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Design a theme names every way to draw the artwork:** the line beside the button on Settings > Themes now says the artwork is drawn with what you already have (a Codex account, Gemini through Antigravity, or code) instead of naming only Codex.
-- Sidebar settings tidy-up: the rail is the only sidebar layout (Classic and the Sidebar layout setting are gone; a saved Classic choice opens on the rail), the unused Browser favicon setting is gone, and the Sidebar pages moved to Settings' Interface group.
+- **Sidebar settings tidy-up:** the rail is the only sidebar layout (Classic and the Sidebar layout setting are gone; a saved Classic choice opens on the rail), the unused Browser favicon setting is gone, and the Sidebar pages moved to Settings' Interface group.
 
 ## 12.12.0 - 2026-12-07
 
