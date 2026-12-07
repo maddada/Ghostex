@@ -1,4 +1,4 @@
-mod account_login;
+pub(crate) mod account_login;
 mod account_login_codex;
 mod accounts;
 mod accounts_hub;
@@ -135,6 +135,12 @@ pub fn run() -> i32 {
         return code;
     }
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str)
+        == Some(crate::acp::claude_session_start_hook::NATIVE_CLAUDE_SESSION_START_COMMAND)
+    {
+        let _ = crate::acp::claude_session_start_hook::run();
+        return 0;
+    }
     adopt_caller_session_from_process_tree();
     if let Some(warning) = crate::paths::migrate_legacy_storage() {
         eprintln!("{warning}");

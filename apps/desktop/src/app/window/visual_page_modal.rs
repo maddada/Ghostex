@@ -27,6 +27,7 @@ mod more_menu;
 mod more_menu_panel;
 pub(crate) mod open_timing;
 mod page;
+mod page_submit;
 mod question_steps;
 mod source;
 
@@ -86,6 +87,17 @@ pub(crate) const VISUAL_PAGE_CEF_PROFILE_ID: &str = "visual-pages";
 const FLUSH_DRAFT: &str = "window.ghostex&&ghostex.__flush&&ghostex.__flush();";
 /// How long the app's quit waits for the page's flush, inside GPUI's 200 ms `SHUTDOWN_TIMEOUT`.
 pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
+
+/// Whether the page's view stays off screen until the page has loaded, with the window's opening
+/// message showing in its place.
+///
+/// CDXC:SessionChat 2026-12-07 WHY:
+/// User, on the Linux desktop while gxserver was overloaded: "wtf is this status page? it's completely blank". Linux cannot hold the page's view see-through until the page paints (cef/shell/page_first_paint.rs), so the view went on screen at once, filled with the top colour of the page's own dusk or dawn, and stayed that way for as long as gxserver took to send the page: a window that looked exactly like a page with nothing on it, with only a small spinner in its band. There the view now stays off screen until the page has loaded (an unmapped X host window keeps loading, `set_native_view_visible` in cef/linux_x11.rs), and the window says "Opening the page…", then why it waits (`SLOW_OPEN_AFTER`). On macOS and Windows the view is see-through until the page paints, so the same message shows through it.
+const VIEW_WAITS_FOR_LOAD: bool = cfg!(target_os = "linux");
+/// How long a page may take to load before the window says that Ghostex is busy.
+const SLOW_OPEN_AFTER: Duration = Duration::from_secs(4);
+/// The second line of the opening message once `SLOW_OPEN_AFTER` passed.
+const SLOW_OPEN_LINE: &str = "Ghostex is busy, so this page is taking longer than usual.";
 
 pub(crate) enum VisualPageModalCommand {
     /// Escape, the close button, or the page closing itself once its answers were sent.
@@ -177,8 +189,13 @@ pub(crate) struct GpuiVisualPageModalWindow {
     surface: Option<Entity<CefSurface>>,
     /// The microphone the page's text boxes dictate with (app/page_dictation.rs).
     dictation: Option<crate::app::page_dictation::PageDictation>,
-    /// The page has loaded once; until then the header shows a spinner.
+    /// Reads the page's bridge, for Dictate and for Send and Archive (`page_submit.rs`).
+    _page_bridge: Option<Task<()>>,
+    /// The page has loaded once; until then the header shows a spinner and the page's area says
+    /// it is opening (`opening_message`).
     loaded: bool,
+    /// The page has taken `SLOW_OPEN_AFTER` without loading, so the window says why it waits.
+    slow_open: bool,
     error: Option<String>,
     focus_handle: FocusHandle,
     /// The page's id on the gxserver that serves it, for Refresh.
@@ -223,6 +240,52 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// What the page typed that its computer does not have yet, kept on disk (`kept_draft.rs`).
     kept: kept_draft::KeptDraft,
     _open: crate::app::visual_page_quit::OpenPageWindow,
+}
+
+/// Fades the page window out and closes it: the page's own close request, and its Send or Archive
+/// handed to the app (`page_submit.rs`).
+pub(super) async fn fade_out_and_close(
+    modal: gpui::WeakEntity<GpuiVisualPageModalWindow>,
+    own_window: gpui::AnyWindowHandle,
+    cx: &mut gpui::AsyncApp,
+) {
+    let wait = own_window
+        .update(cx, |_, window, cx| {
+            crate::app::window::popup_frame::fade_out_popup_window(window, cx.reduce_motion())
+        })
+        .ok()
+        .flatten();
+    if let Some(wait) = wait {
+        cx.background_executor().timer(wait).await;
+    }
+    let _ = modal.update(cx, |this, cx| {
+        (this.host)(VisualPageModalCommand::Close, cx)
+    });
+    // A window the close left standing (it was put aside meanwhile) shows again when it comes
+    // back.
+    if wait.is_some() {
+        let _ = own_window.update(cx, |_, window, _| {
+            crate::app::window::popup_frame::fade_in_popup_window(window, true)
+        });
+    }
+}
+
+/// "Opening the page…", and once `slow` why it is taking a while.
+fn opening_message(slow: bool) -> impl IntoElement {
+    v_flex()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(28.0))
+        .text_center()
+        .child(ghostex_i18n::tr("Opening the page…"))
+        .when(slow, |this| {
+            this.child(
+                div()
+                    .text_size(px(12.5))
+                    .max_w(px(260.0))
+                    .child(ghostex_i18n::tr(SLOW_OPEN_LINE)),
+            )
+        })
 }
 
 /// Which side of the floating window's top band holds its controls, as the page's
@@ -291,7 +354,12 @@ impl GpuiVisualPageModalWindow {
                     wait.await;
                 }
             }),
-            cx.on_release(|this, cx| this.flush_draft(cx)),
+            cx.on_release(|this, cx| {
+                this.flush_draft(cx);
+                if !this.loaded {
+                    open_timing::finish_page(&this.url, "closedBeforeLoad");
+                }
+            }),
         ];
         let mut modal = Self {
             host,
@@ -310,7 +378,9 @@ impl GpuiVisualPageModalWindow {
             page_url,
             surface: None,
             dictation: None,
+            _page_bridge: None,
             loaded: false,
+            slow_open: false,
             error: None,
             focus_handle,
             page_id,
@@ -412,12 +482,7 @@ impl GpuiVisualPageModalWindow {
                     .detach();
             })
         };
-        // CDXC:SessionChat 2026-10-11 DECISION: User: when the reader clicks Send on a page in this window, the window closes once the answers are sent, and stays open showing the error when sending fails. The page knows it floats (`gx-floating=1`, server/src/visual_pages/theme.rs) and closes itself only after gxserver accepted its answers; CEF reports that as a close request, which closes this window.
-        // CDXC:SessionChat 2026-11-12 DECISION:
-        // User: as soon as the reply is sent, close the question form popup and the Ghostex page
-        // popup with a short fade; keep it open with the answers if the send fails. The page's
-        // own close request (sent only after gxserver took its answers) fades this window out
-        // first (`popup_frame::fade_out_popup_window`), then closes it.
+        // CDXC:PendingActions 2026-12-07 DECISION: Send and Archive close this window on the click and hand the answers to the app's pending actions (`page_submit.rs`), which supersedes the 2026-10-11 and 2026-11-12 decisions that closed it only after gxserver took the answers and kept it open when the send failed. A page whose host offers no hand-off (a page from an older gxserver) still closes itself once gxserver took its answers, which CEF reports as a close request: this window then fades out (`fade_out_and_close`) and closes.
         let own_window = gpui::Window::window_handle(window);
         let page_closed: cef::BrowserPageMetadataHandler = {
             let modal = cx.weak_entity();
@@ -512,30 +577,7 @@ impl GpuiVisualPageModalWindow {
                 foreground
                     .spawn(async move {
                         let Some(title) = page_title else {
-                            let wait = own_window
-                                .update(&mut async_cx, |_, window, cx| {
-                                    crate::app::window::popup_frame::fade_out_popup_window(
-                                        window,
-                                        cx.reduce_motion(),
-                                    )
-                                })
-                                .ok()
-                                .flatten();
-                            if let Some(wait) = wait {
-                                async_cx.background_executor().timer(wait).await;
-                            }
-                            let _ = modal.update(&mut async_cx, |this, cx| {
-                                (this.host)(VisualPageModalCommand::Close, cx)
-                            });
-                            // A window the close left standing (it was put aside meanwhile)
-                            // shows again when it comes back.
-                            if wait.is_some() {
-                                let _ = own_window.update(&mut async_cx, |_, window, _| {
-                                    crate::app::window::popup_frame::fade_in_popup_window(
-                                        window, true,
-                                    )
-                                });
-                            }
+                            fade_out_and_close(modal, own_window, &mut async_cx).await;
                             return;
                         };
                         let _ =
@@ -564,6 +606,9 @@ impl GpuiVisualPageModalWindow {
                                 open_timing::mark("pageLoaded");
                                 open_timing::finish("loaded");
                                 this.loaded = true;
+                                if VIEW_WAITS_FOR_LOAD && let Some(surface) = &this.surface {
+                                    surface.update(cx, |surface, _| surface.set_visible(true));
+                                }
                                 cx.notify();
                             }
                             this.send_question_step_keys(cx);
@@ -650,13 +695,26 @@ impl GpuiVisualPageModalWindow {
                                 .unwrap_or(false)
                     })
                 };
-                self.dictation =
-                    crate::app::page_dictation::PageDictation::attach(&surface, shown, cx);
+                self.install_page_bridge(&surface, shown, window, cx);
                 surface.update(cx, |surface, _| {
                     surface.show_when_placed();
-                    surface.set_visible(true);
+                    if !VIEW_WAITS_FOR_LOAD {
+                        surface.set_visible(true);
+                    }
                 });
                 self.surface = Some(surface);
+                let slow = cx.background_executor().timer(SLOW_OPEN_AFTER);
+                cx.spawn(async move |this, cx| {
+                    slow.await;
+                    let _ = this.update(cx, |this, cx| {
+                        if !this.loaded && this.error.is_none() {
+                            open_timing::mark("slowOpenShown");
+                            this.slow_open = true;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
                 self.follow_page_glass(window, cx);
             }
             Err(error) => {
@@ -1000,9 +1058,27 @@ impl Render for GpuiVisualPageModalWindow {
                             ),
                     ),
                     None if web_runtime_loading() => this.child(web_runtime_loading_message()),
-                    None => this.child(ghostex_i18n::tr("Opening the page…")),
+                    None => this.child(opening_message(self.slow_open)),
                 }
             })
+            // Under the page's view until the page has loaded: the view is see-through until it
+            // paints, or off screen (`VIEW_WAITS_FOR_LOAD`). Drawn only, never pressed.
+            .when(
+                self.surface.is_some() && !self.loaded && self.error.is_none(),
+                |this| {
+                    this.relative().child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.0))
+                            .text_color(hsla(p.muted))
+                            .child(opening_message(self.slow_open)),
+                    )
+                },
+            )
             .when_some(self.error.clone(), |this, error| {
                 this.flex()
                     .items_center()

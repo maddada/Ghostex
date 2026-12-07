@@ -369,7 +369,10 @@ view from the strip.
   your answer to a question or approval, or still running background work) or
   a coordinator asks first, naming what closes; an idle session closes at once.
   The sidebar row's x, a tab's x, Cmd+W, the tab menu's Close Others, Left and
-  Right, and Running Sessions all ask that way. A closed session's conversation
+  Right, and Running Sessions all ask that way. Settings > Sidebar & Sessions >
+  Power User Flags > Confirm before closing a session changes that: Smart (the
+  default, as above), Always (every session asks, idle ones too) or Never (no
+  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). A closed session's conversation
   stays in Previous Sessions, where you can restore it. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
@@ -953,6 +956,22 @@ a message is sent the setup bar is gone and the chat stays in its project. To
 open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
 (☰) or a project header's chat menu.
 
+**Settings > Sidebar** is where you choose how the sidebar looks. On the left a
+made-up sidebar (projects, a group and sessions) shows every setting on the page:
+turn one on and its part grows in with a short highlight, turn one off and it is
+outlined before it folds away, and the line under the preview names what just
+changed. Point at a setting to outline the part it changes. The page holds the
+Preset, Sidebar layout (Rail or Classic), Card details, Session links, bold
+coordinator titles and, under Power User Flags, the unanswered question highlight
+and the computer icon rows. **New session button** (on by default) shows the wide
+New session button; turn it off to start sessions from each project's header
+instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
+new session on headers** (off by default) keeps the new-session button on every
+project and group header instead of only while you point at it. Settings:
+`sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
+`sidebarSettingsPreset`, `sidebarLayout`, `sidebarSessionLinks`,
+`sessionsBoldCoordinatorTitle`.
+
 The Unified sidebar has its own hover strip (`unifiedSessionCardHoverButtons`):
 by default Snooze, Park and Close always show on a hovered card and the chevron
 brings out Tag and Sleep, and opening the chevron opens it on every card. Settings
@@ -1031,8 +1050,8 @@ included, and a Space with no sessions says so. Spaces are shared by all your
 connected computers, so every computer's sessions follow the active Space; with
 Computers set to A tab each, sessions on your other computers stay in the list in
 every Space under their computer's name. Switch Space by clicking it, swiping sideways over
-the list, dragging sideways on an empty part of the list, or with
-Cmd+Option+Shift+1 to 9, with the same slide as the Project sidebar. The filter
+the list, dragging sideways on an empty part of the list, or with the Go to
+Space hotkeys (Ctrl+1 to 9 on a Mac), with the same slide as the Project sidebar. The filter
 narrows inside the active Space: its Projects list holds that Space's projects,
 and, with Separate by machine on, its Spaces list offers only other computers'
 Spaces. A session you start, or a draft you move, in a project of another Space
@@ -1201,7 +1220,7 @@ Settings > Projects or, from the command line, `ghostex remove-project` with
 them. Removing a project deletes its session records, so close its sessions first
 (`ghostex close-session`) if they are still running.
 Session rows show the agent icon, title, status, tags, and last-active time.
-In Settings > Sidebar & Sessions, open Power User Flags at the bottom of the page to find **Highlight unanswered
+In Settings > Sidebar, open Power User Flags at the bottom of the page to find **Highlight unanswered
 questions**. It adds a soft pink background to sessions with a detected unanswered
 question, even while the agent keeps working. It is off by default and currently
 supports Codex asynchronous questions (`highlightPendingQuestions`).
@@ -1394,9 +1413,10 @@ button or a Space icon and choosing New Space, or from the More menu when
 Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
-To jump straight to a Space, press Cmd+Option+Shift+1 to 9 (Ctrl+Alt+Shift+1 to 9
-on Windows and Linux) for the first to ninth Space in the order the Space row
-shows them; rebind them under Go to Space 1-9 in Settings > Hotkeys.
+To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
+still works there too) or Ctrl+Alt+Shift+1 to 9 on Windows and Linux, for the
+first to ninth Space in the order the Space row shows them; rebind them under
+Go to Space 1-9 in Settings > Hotkeys.
 **Active projects** is the star at the start of the Space row, before your
 Spaces. Click it to see, in one list, the projects you are working on from
 every Space and every connected computer: any project with a session working,
@@ -1569,7 +1589,7 @@ where they are while you open, change and close views.
 - Pane width: agent panes have a minimum resize width of 388px, and so does the
   Agents Panel when a view is open beside it. In the desktop app, an open Code,
   Browser, Beads, Automate, or Files view has a minimum width of 455px.
-- Presets: Settings > Sidebar & Sessions > Sidebar > Preset switches groups of card
+- Presets: Settings > Sidebar > Preset switches groups of card
   details at once; the Card details row below it shows the individual parts.
 - Delayed Send and Close After Done are Staff pick extensions, both off by
   default for everyone (Settings > Extensions > Staff picks,
@@ -1597,7 +1617,7 @@ where they are while you open, change and close views.
   Projects without artwork show a square with the first letter of their name.
   Your home folder always shows a house and a drive (C:\, /, a mounted disk)
   always shows a drive, never an icon from an app inside it; an icon you set
-  yourself still wins. Toggle them in Settings > Sidebar & Sessions > Sidebar (`showProjectIcons`).
+  yourself still wins. Toggle them in Settings > Sidebar (`showProjectIcons`).
 - Session cards: agent icon, favicon, last-active time, git stats, colored
   icons, and rename-on-double-click are all toggles.
 - Session hover buttons (click to toggle, drag to reorder), under Sidebar & Sessions >
@@ -1795,15 +1815,14 @@ where they are while you open, change and close views.
 - Every computer goes by its icon and its own name, the one you're on too:
   Ghostex never calls it "This computer" (the where pill's card, Session
   details, Run on, menus, usage cards and Settings all name it).
-- While another computer in the sidebar is connected, the computer you're on
-  has a small faint dot under its icon, like the macOS Dock's, wherever that
-  icon shows: its computer tile (and the folded computers button), its session
-  rows and Unified cards, a project's header, the chat's where pill and its
+- Turn on Mark the computer you're on (Settings > Sidebar > Power User Flags,
+  `markComputerYouAreOn`, off by default) to give the computer you're on a small
+  faint dot under its icon, like the macOS Dock's, while another computer in the
+  sidebar is connected. The dot shows wherever that icon shows: its computer
+  tile (and the folded computers button), its session rows and Unified cards, a project's header, the chat's where pill and its
   card, Session details and its row in Settings > Remote. A computer that is
   offline or can't be reached doesn't count, and with one computer nothing is
-  marked; the phone marks nothing. Turn the dot off with Mark the computer
-  you're on in Settings > Sidebar & Sessions > Power User Flags (`markComputerYouAreOn`, on by
-  default).
+  marked; the phone marks nothing.
 - Every computer has an icon. While more than one computer is in the
   sidebar, every session row ends with its computer's icon, this computer's
   sessions included (a Unified card shows it after the branch), and a
@@ -1818,7 +1837,7 @@ where they are while you open, change and close views.
   computers a desktop (a computer whose kind Ghostex can't tell shows its
   Windows, Apple or Ubuntu mark).
 
-Related settings: everything under Sidebar & Sessions > Sidebar, `interfaceScalePercent`
+Related settings: everything under Settings > Sidebar and Sidebar & Sessions > Sidebar, `interfaceScalePercent`
 and `agentManagerZoomPercent` (the sidebar's size, Settings > Size & Zoom), `sidebarSpacesEnabled`,
 `sidebarSpaceSwitchBehavior`, `sidebarSpaceFollowActiveSession`.
 
@@ -3141,6 +3160,10 @@ buttons: clicks in Ghostex then leave it where it is, and Hide, the x and Escape
 still put it away. Ghostex remembers the pin for every page you open after, in
 any project and on your other computers. Your answers reach the agent the same way
 from all three, and the picture viewer and the remembered scroll position below work in all three.
+In the popup, Send and Archive close the page at once: Ghostex sends your answers in the
+background and shows a small row at the bottom of the sidebar until they arrive, even after a
+restart. If they can't be sent, the row says so (point at it for the reason) with Retry and
+Dismiss. On the phone the page closes at once too and sends in the background.
 A page that links to other pages the agent wrote beside it (a cover page and its decks) opens
 each one in place when you click it, also for an agent on another computer. A page opened
 that way answers to the agent that sent the cover: your answers and replies reach it,
@@ -3290,9 +3313,12 @@ numbers and which one is recommended), with the Pick buttons, the Recommended
 mark and each question under its options already right; `ghostex visual build
 --example` prints a spec to start from. A status spec (`--example status`)
 writes a status page: a title that says the outcome, a one-line summary, a row
-of chips, a few short points, what is left, and the full report folded under
-Details. When a coordinator or its thread ends a long reply with no page,
-Ghostex builds the same kind of page from the reply itself. The reader switches a page between Dark
+of chips, a few short points and what is left, without the full report (it
+stays in the chat, for when you ask). When a coordinator or its thread ends a long reply with no page,
+Ghostex builds the same kind of page from the reply itself, and shows it only
+when it passes the same checks as `ghostex show` (its text shows, nothing
+overflows, and its title says what happened rather than the session's name).
+The reader switches a page between Dark
 and Light in the ⋯ menu of the floating page window, of the Files view's page
 header, and of the phone's page sheet (in a browser, the switch stays beside
 the page's title).
@@ -3894,7 +3920,10 @@ prompt cache (off by default). When Offer to compact long chats before sending i
 Enter on a chat at or above Compact chats above whose prompt cache has expired (for any agent with a
 compact command), Ghostex shows a card above the chat box explaining that compacting first saves
 usage, with Compact, then send (Option + Enter), Send now (Enter again) and Don't ask again for This
-chat or Always. Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
+chat or Always. If you pick nothing for 10 seconds, the card does what you picked on it last time
+(Compact, then send until you have picked once), counting down on that button ("Compacting in 7s");
+typing, pressing anywhere on the card or switching chats stops the countdown. Your last pick is
+kept for every project and chat on that computer (`compactBeforeSendingChoice`). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
 API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
@@ -5176,12 +5205,14 @@ session with `--chrome` so its Claude in Chrome browser tools are connected; `--
 short standing role line, up to 600 characters, handed back after `/clear` or
 compaction). `agents role set "<line>" [--session <ref>]`, `agents role show
 [--session <ref>]`, and `agents role clear [--session <ref>]` (also `--role` on
-`agents link`) manage a session's standing role line directly: Claude Code and
-Codex receive it via their `SessionStart` hook on `clear`, `compact`, and
-`startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder receive it on
-`SessionStart` (`agentSpawn` on Kiro, skipped on resume and fork), and agents
-emitting `Context compacted` in their transcripts (OpenCode, Copilot, Hermes)
-receive it once with the next delivered message after compaction. An agent turned off in
+`agents link`) manage a session's standing role line directly: Claude Code
+(both Terminal and Native mode, where Ghostex wires its `SessionStart` hook
+automatically) and Codex receive it via their `SessionStart` hook on `clear`,
+`compact`, and `startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder
+receive it on `SessionStart` (`agentSpawn` on Kiro, skipped on resume and
+fork), and agents emitting `Context compacted` in their transcripts (OpenCode,
+Copilot, Hermes) receive it once with the next delivered message after
+compaction. An agent turned off in
 Settings > Agents is not listed, and `agents create`, `create-agent`,
 `run-agent`, `coordinator create`/`start-thread --agent` and `board start-work
 --agent` refuse it, naming the agents to use instead, unless `--allow-hidden` is
@@ -5382,7 +5413,10 @@ version of the Projects features in Cursor and Claude Code.
   threads are working. When neither, the crew icon is hidden. Point at the
   crown or the crew icon for a tooltip that says what they mean. The crown shows
   even with **Card details: agent icon** (`hideSessionAgentIconUntilHover`) on. Its
-  threads sit indented right under it, without status dots of their own: the ones
+  threads sit indented right under it, each showing only the yellow working dot
+  while it works (no other status dots of their own) and, while the sidebar has
+  more than one computer, always the icon of the computer it runs on, even with
+  computer icons set to show only on hover: the ones
   working, waiting, or active in the last 2 hours. Older threads wait behind an
   "N older threads" row at the end, which lists them all (and "Hide older
   threads" tucks them away again; both remembered across restarts). A thread
@@ -5581,9 +5615,11 @@ version of the Projects features in Cursor and Claude Code.
   **Being built** with its count lists the Live pages you asked for that are not
   ready yet: click it (tap it on the phone) for each page's title, what you asked
   in your own words, which thread (or the coordinator itself) is making it, when
-  you asked and how far along it is (Being built, Almost ready once its thread
-  handed it in, or Stopped when its thread ended first, with **Restart**, which
-  asks the coordinator to start it again on the same brief, and **Drop**). A page
+  you asked and how far along it is (Almost ready once its thread handed it in,
+  or Stopped when its thread ended first, with **Restart**, which asks the
+  coordinator to start it again on the same brief, and **Drop**). On the computer
+  and the web, **Read message** shows the whole message you asked for the page in,
+  with the pictures you sent, as the chat shows it. A page
   leaves the list when it is shown and then waits in the Inbox like any Live page
   (under Statuses when it asks nothing).
   A coordinator adds a thread's page with `ghostex coordinator start-thread
@@ -5635,7 +5671,8 @@ version of the Projects features in Cursor and Claude Code.
   dismissed, clears them. On the computer the list
   has a header: the counts as marks and numbers (need you, blocked, in
   progress; point at one to see what it counts), a button that opens the Work
-  panel, and a chevron. While the agent works, its status ("Running 1 shell
+  panel, and a chevron. Clicking the blocked count opens the list itself and,
+  when one thing is blocked, that item; the other counts open the Work panel. While the agent works, its status ("Running 1 shell
   command…", then "Worked for 28s" and what changed, for a minute after the turn)
   sits at the header's left, on the same bar whether the list is open or not; the
   counts drop their names first when the bar is short. Click anywhere on the header to collapse the list to
@@ -5909,7 +5946,8 @@ version of the Projects features in Cursor and Claude Code.
   --use-ghostex` moves off an old copy.
 - **Settings > Coordinators**: one setup every coordinator shares. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
-  for large and complex, hard and focused, and simple work. **When usage runs
+  for large and complex, hard and focused, and simple work; each effort list
+  holds every level that model has (Max included). **When usage runs
   low** picks what new threads do once every account of their agent has little
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or
@@ -6279,7 +6317,15 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 Protected folders and extra guardrails; on the phone with **All but limits**), each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
 main, merge pull requests, delete outside the project, change files outside the
-project, post publicly. A prompt that would cross one you
+project, post publicly. While delete outside the project or change files outside
+the project is off, **Allowed folders** (Edit folders opens the list; add with the
+folder picker, remove with Remove) names folders outside the project where
+Autopilot may still change and delete files, such as the temporary folders a
+build tool leaves behind; changes there count as inside the project. Keys,
+logins and settings files stay protected inside them, `/` and your home folder
+can't be added, and only you add a folder (also `ghostex autopilot
+allowed-folders list|add <folder>|remove <folder>`; an agent that tries is
+refused). A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,
@@ -8489,7 +8535,7 @@ The link's traffic goes through Ghostex's share relay, locked end to end with th
 
 Ghostex lets you share a Live page or a local development port through a public HTTPS link straight from your computer, using a built-in OpenTunnel tunnel (blind end-to-end TLS: the relay only routes by TLS hostname and never sees HTTP plaintext or cookies). Open **Settings > Sharing** (under Connections, beside Remote, Sync and Collab) to turn Sharing on or off, set a custom self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), choose the default link expiry (1 hour, 24 hours, 7 days, or Until stopped; default 24 hours) and whether new links ask for a 6-digit passcode (off by default), and manage active share links with Copy, Stop, and Stop all. Turning Sharing off stops every active share link immediately.
 
-To share a Live page, open its **⋯** menu in the floating page window (or on the phone, the page card's or page sheet's **⋯** menu) and choose **Share link…**, or press **Share** on the Live page card in chat. Pick an expiry and optional passcode, then press **Create share link**. Export page stays right alongside it whenever you want a downloadable standalone HTML file instead. Anyone with a shared Live page link can view the page and answer its open questions directly in their browser: they enter their name once (required) and send their answers, which arrive back in the posting session labeled with their name and clearly marked to the agent as outside input. The page also pings in your Inbox with **Answered by <name>**, and you can still answer or override the questions yourself at any time. Multiple visitors can each submit their own labeled answers.
+To share a Live page, open its **⋯** menu in the floating page window (or on the phone, the page card's or page sheet's **⋯** menu) and choose **Share link…**, or press **Share** on the Live page card in chat. Pick an expiry and optional passcode, then press **Create share link**. On the desktop the popover closes right away and a **Creating share link** row shows at the bottom of the sidebar while the link is made; when it is ready a **Share link ready** notice offers **Copy link** (and shows the passcode, if any), and if it could not be made the row says why on hover, with **Retry** and **Dismiss**. Opening the popover again shows the active link with Copy and Stop sharing. Export page stays right alongside it whenever you want a downloadable standalone HTML file instead. Anyone with a shared Live page link can view the page and answer its open questions directly in their browser: they enter their name once (required) and send their answers, which arrive back in the posting session labeled with their name and clearly marked to the agent as outside input. The page also pings in your Inbox with **Answered by <name>**, and you can still answer or override the questions yourself at any time. Multiple visitors can each submit their own labeled answers.
 
 To share a local server port, open **Dev servers** on desktop (or **Pages & ports** on your phone) and press **Share** on a detected local port. Each share runs behind its own isolated local proxy bound only to that one page or that one port: every other path (including `/api/*` and other pages) returns 404, and Ghostex blocks sharing its own server port, SSH, databases, and sensitive local services. Passcode-protected links set an HttpOnly cookie after unlocking and lock out repeated wrong guesses; expired links return 410 Gone, and **Stop sharing** tears down the tunnel route immediately. Creating a share link always requires an explicit click from you (agents cannot create public share links on their own).
 

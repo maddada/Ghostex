@@ -6,7 +6,14 @@
 //! supporting custom `OPENTUNNEL_API` URLs now while leaving a clean seam for `cloudflared` and
 //! Tailscale Funnel later.
 
-use std::{future::Future, net::SocketAddr, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    net::SocketAddr,
+    path::PathBuf,
+    pin::Pin,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -37,19 +44,37 @@ impl ProviderStatus {
     }
 }
 
+/// A route a provider put on its tunnel: the name it is served under (the spare's, when a spare
+/// was ready) and its public address, with how long each step took.
+pub(crate) struct AddedRoute {
+    pub(crate) route_name: String,
+    pub(crate) url: String,
+    /// The identity check (none while the tunnel runs or was checked lately).
+    pub(crate) checked_ms: u128,
+    /// Putting the route on the tunnel until the relay served it.
+    pub(crate) served_ms: u128,
+    /// It took the spare route: no reconnect.
+    pub(crate) took_spare: bool,
+}
+
 /// Pluggable seam for public tunnel providers (OpenTunnel today; cloudflared / Tailscale Funnel
 /// can implement this same trait later).
 pub(crate) trait TunnelProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn display_name(&self) -> &'static str;
-    /// Exposes `route_name` pointing ONLY at `target_addr` (an isolated ephemeral loopback
-    /// share-proxy, never gxserver). Returns the public HTTPS URL.
+    /// Gets the next `add_route` ready ahead of the click: the identity checked (issued the first
+    /// time) and the tunnel connected with a spare route.
+    fn prepare(&self) -> BoxFuture<'_, Result<(), String>>;
+    /// Exposes a route pointing ONLY at `target_addr` (an isolated ephemeral loopback share-proxy,
+    /// never gxserver), named `route_name` unless a spare route was ready. Returns the public HTTPS
+    /// URL.
     fn add_route(
         &self,
         route_name: String,
         target_addr: SocketAddr,
-    ) -> BoxFuture<'_, Result<String, String>>;
-    /// Removes `route_name` immediately; shuts down the underlying tunnel when no routes remain.
+    ) -> BoxFuture<'_, Result<AddedRoute, String>>;
+    /// Removes `route_name` immediately; the tunnel stays up a while for the next link
+    /// (`IDLE_LINGER`) and then shuts down.
     fn remove_route(&self, route_name: String) -> BoxFuture<'_, Result<(), String>>;
     /// Tears down all routes and disconnects immediately.
     fn stop_all(&self) -> BoxFuture<'_, Result<(), String>>;
@@ -59,6 +84,27 @@ pub(crate) trait TunnelProvider: Send + Sync {
 /// How long `add_route` waits for the OpenTunnel bridge to report `Connected`.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long the tunnel stays up once no link is shared, so the next link needs no new connection.
+const IDLE_LINGER: Duration = Duration::from_secs(10 * 60);
+
+/// How long an identity check counts while no tunnel runs (a running tunnel checks its own
+/// certificate).
+const CHECK_FRESH: Duration = Duration::from_secs(10 * 60);
+
+/// A route name connected before anyone asked for a link, pointing at a listener that closes every
+/// connection, so a new link only points it at its proxy.
+struct SpareRoute {
+    name: String,
+    addr: SocketAddr,
+    listener: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for SpareRoute {
+    fn drop(&mut self) {
+        self.listener.abort();
+    }
+}
+
 struct OpenTunnelRuntime {
     relay_url: String,
     profile: String,
@@ -66,13 +112,38 @@ struct OpenTunnelRuntime {
     routes: opentunnel::Routes,
     tunnel: Option<opentunnel::Tunnel>,
     last_error: Option<String>,
+    spare: Option<SpareRoute>,
+    /// When the identity was last checked with the relay's API.
+    checked_at: Option<Instant>,
+    /// Bumped by every change that cancels a scheduled idle shutdown.
+    idle_generation: u64,
+}
+
+impl OpenTunnelRuntime {
+    /// Whether a link (not the spare) is on the tunnel.
+    fn has_links(&self) -> bool {
+        let spare = self.spare.as_ref().map(|spare| spare.name.as_str());
+        self.routes.keys().any(|name| Some(name.as_str()) != spare)
+    }
 }
 
 /// Embedded OpenTunnel provider using the `opentunnel` crate (blind end-to-end TLS: the relay only
 /// inspects TLS SNI and never sees HTTP plaintext, cookies, or private keys).
+///
+/// CDXC:Sharing 2026-12-07 WHY:
+/// A share link took the identity check with the relay's API (0.4 s), and, because OpenTunnel ends
+/// its session and connects again whenever the route names change, a new connection (about 1 s; a
+/// first identity's certificate took 36 s on a test server, and a slow or flaky relay connection
+/// takes up to the 20 s timeout). So the popover's opening prepares the tunnel (`prepare`): the
+/// identity is checked or issued and the tunnel connects with a spare route, and Create only points
+/// the spare at the link's proxy, which OpenTunnel applies without reconnecting. The tunnel stays
+/// up `IDLE_LINGER` after the last link stops. The runtime lock is never held across a network
+/// wait, so the popover's status read never waits on a connection.
 pub(crate) struct OpenTunnelProvider {
     storage_root: PathBuf,
     runtime: Arc<Mutex<OpenTunnelRuntime>>,
+    /// One identity check or route change at a time.
+    changing: Mutex<()>,
 }
 
 impl OpenTunnelProvider {
@@ -88,7 +159,11 @@ impl OpenTunnelProvider {
                 routes: opentunnel::Routes::new(),
                 tunnel: None,
                 last_error: None,
+                spare: None,
+                checked_at: None,
+                idle_generation: 0,
             })),
+            changing: Mutex::new(()),
         }
     }
 
@@ -104,6 +179,146 @@ impl OpenTunnelProvider {
             ca_cert,
         }))
     }
+
+    /// The tunnel's hostname, checking (or, the first time, issuing) the identity unless the tunnel
+    /// runs or it was checked lately. Called with `changing` held.
+    async fn hostname(&self) -> Result<String, String> {
+        let (relay_url, profile) = {
+            let rt = self.runtime.lock().await;
+            if let (Some(hostname), Some(checked_at)) = (&rt.hostname, rt.checked_at) {
+                if rt.tunnel.is_some() || checked_at.elapsed() < CHECK_FRESH {
+                    return Ok(hostname.clone());
+                }
+            }
+            (rt.relay_url.clone(), rt.profile.clone())
+        };
+        let client = self.client(&relay_url)?;
+        let result = client.ensure(&profile).await;
+        let mut rt = self.runtime.lock().await;
+        match result {
+            Ok(identity) => {
+                rt.hostname = Some(identity.hostname.clone());
+                rt.checked_at = Some(Instant::now());
+                Ok(identity.hostname)
+            }
+            Err(error) => {
+                let message = format!("Could not set up OpenTunnel: {error}");
+                rt.last_error = Some(message.clone());
+                Err(message)
+            }
+        }
+    }
+
+    /// Puts `routes` on the tunnel (connecting it when none runs) and waits until the relay
+    /// serves every one of them. Called with `changing` held.
+    async fn serve(&self, routes: opentunnel::Routes) -> Result<(), String> {
+        let existing = {
+            let rt = self.runtime.lock().await;
+            rt.tunnel.as_ref().map(|tunnel| {
+                tunnel
+                    .set_routes(routes.clone())
+                    .map(|()| tunnel.status_watch())
+                    .map_err(|error| format!("Could not update tunnel route: {error}"))
+            })
+        };
+        if let Some(watch) = existing {
+            return wait_until_served(watch?, &routes).await;
+        }
+        let (relay_url, profile) = {
+            let rt = self.runtime.lock().await;
+            (rt.relay_url.clone(), rt.profile.clone())
+        };
+        let tunnel = self
+            .client(&relay_url)?
+            .connect(&profile, routes.clone())
+            .map_err(|error| format!("Could not connect to OpenTunnel: {error}"))?;
+        match wait_until_served(tunnel.status_watch(), &routes).await {
+            Ok(()) => {
+                let mut rt = self.runtime.lock().await;
+                // Stopped meanwhile (sharing turned off): this tunnel goes too.
+                if rt.routes.is_empty() {
+                    drop(rt);
+                    let _ = tunnel.close().await;
+                    return Err("Sharing stopped.".to_string());
+                }
+                rt.tunnel = Some(tunnel);
+                Ok(())
+            }
+            Err(message) => {
+                let _ = tunnel.close().await;
+                Err(message)
+            }
+        }
+    }
+
+    /// Closes the tunnel `IDLE_LINGER` from now unless a link or another change came meanwhile.
+    fn close_when_idle(&self, rt: &mut OpenTunnelRuntime) {
+        rt.idle_generation += 1;
+        let generation = rt.idle_generation;
+        let runtime = self.runtime.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(IDLE_LINGER).await;
+            let mut rt = runtime.lock().await;
+            if rt.idle_generation != generation || rt.has_links() {
+                return;
+            }
+            rt.routes.clear();
+            rt.spare = None;
+            if let Some(tunnel) = rt.tunnel.take() {
+                drop(rt);
+                let _ = tunnel.close().await;
+            }
+        });
+    }
+}
+
+/// Waits until the tunnel is connected and serves every name in `routes`.
+async fn wait_until_served(
+    mut watch: tokio::sync::watch::Receiver<opentunnel::Status>,
+    routes: &opentunnel::Routes,
+) -> Result<(), String> {
+    let wait = tokio::time::timeout(CONNECT_TIMEOUT, async {
+        loop {
+            let status = watch.borrow_and_update().clone();
+            if status.state == opentunnel::State::Connected
+                && routes.keys().all(|name| status.routes.contains_key(name))
+            {
+                return Ok(());
+            }
+            if status.state == opentunnel::State::Stopped {
+                return Err(status
+                    .last_error
+                    .unwrap_or_else(|| "Tunnel stopped unexpectedly.".to_string()));
+            }
+            if watch.changed().await.is_err() {
+                return Err("Tunnel closed before connecting.".to_string());
+            }
+        }
+    })
+    .await;
+    wait.unwrap_or_else(|_| {
+        Err("Timed out connecting to OpenTunnel. Check your internet connection.".to_string())
+    })
+}
+
+/// A loopback listener that closes every connection it takes: where the spare route points.
+async fn spare_route() -> Result<SpareRoute, String> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|error| format!("Could not prepare a share link: {error}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|error| format!("Could not prepare a share link: {error}"))?;
+    let listener = tokio::spawn(async move {
+        while let Ok((connection, _)) = listener.accept().await {
+            drop(connection);
+        }
+    });
+    Ok(SpareRoute {
+        name: super::manager::random_hex(8),
+        addr,
+        listener,
+    })
 }
 
 fn reqwest_url(raw: &str) -> Result<url::Url, String> {
@@ -129,138 +344,87 @@ impl TunnelProvider for OpenTunnelProvider {
         "OpenTunnel"
     }
 
+    fn prepare(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            let _changing = self.changing.lock().await;
+            self.hostname().await?;
+            let spare = spare_route().await?;
+            let routes = {
+                let mut rt = self.runtime.lock().await;
+                let connected = rt
+                    .tunnel
+                    .as_ref()
+                    .is_some_and(|tunnel| tunnel.status().state == opentunnel::State::Connected);
+                if rt.spare.is_some() && connected {
+                    return Ok(());
+                }
+                if rt.spare.is_none() {
+                    rt.routes.insert(
+                        spare.name.clone(),
+                        opentunnel::Route::from(spare.addr.to_string()),
+                    );
+                    rt.spare = Some(spare);
+                }
+                rt.routes.clone()
+            };
+            let served = self.serve(routes).await;
+            let mut rt = self.runtime.lock().await;
+            if let Err(message) = &served {
+                if let Some(spare) = rt.spare.take() {
+                    rt.routes.remove(&spare.name);
+                }
+                rt.last_error = Some(message.clone());
+            } else if !rt.has_links() {
+                self.close_when_idle(&mut rt);
+            }
+            served
+        })
+    }
+
     fn add_route(
         &self,
         route_name: String,
         target_addr: SocketAddr,
-    ) -> BoxFuture<'_, Result<String, String>> {
+    ) -> BoxFuture<'_, Result<AddedRoute, String>> {
         Box::pin(async move {
-            let mut rt = self.runtime.lock().await;
-            let client = self.client(&rt.relay_url)?;
-            let identity = match client.ensure(&rt.profile).await {
-                Ok(identity) => identity,
-                Err(error) => {
-                    let message = format!("Could not set up OpenTunnel: {error}");
-                    rt.last_error = Some(message.clone());
-                    return Err(message);
-                }
+            let _changing = self.changing.lock().await;
+            let started = Instant::now();
+            let hostname = self.hostname().await?;
+            let checked_ms = started.elapsed().as_millis();
+            let (name, routes, took_spare) = {
+                let mut rt = self.runtime.lock().await;
+                let connected = rt
+                    .tunnel
+                    .as_ref()
+                    .is_some_and(|tunnel| tunnel.status().state == opentunnel::State::Connected);
+                let spare = connected.then(|| rt.spare.take()).flatten();
+                let took_spare = spare.is_some();
+                let name = spare.map_or(route_name, |spare| spare.name.clone());
+                rt.routes.insert(
+                    name.clone(),
+                    opentunnel::Route::from(target_addr.to_string()),
+                );
+                rt.idle_generation += 1;
+                (name, rt.routes.clone(), took_spare)
             };
-            let hostname = identity.hostname.clone();
-            rt.hostname = Some(hostname.clone());
-            rt.routes.insert(
-                route_name.clone(),
-                opentunnel::Route::from(target_addr.to_string()),
-            );
-
-            if rt.tunnel.is_some() {
-                let routes_snapshot = rt.routes.clone();
-                let mut watch = {
-                    let tunnel = rt.tunnel.as_ref().unwrap();
-                    if let Err(error) = tunnel.set_routes(routes_snapshot) {
-                        rt.routes.remove(&route_name);
-                        let message = format!("Could not update tunnel route: {error}");
-                        rt.last_error = Some(message.clone());
-                        return Err(message);
-                    }
-                    tunnel.status_watch()
-                };
-                let wait = tokio::time::timeout(CONNECT_TIMEOUT, async {
-                    loop {
-                        let status = watch.borrow().clone();
-                        if status.state == opentunnel::State::Connected
-                            && status.routes.contains_key(&route_name)
-                        {
-                            return Ok(());
-                        }
-                        if status.state == opentunnel::State::Stopped {
-                            return Err(status
-                                .last_error
-                                .unwrap_or_else(|| "Tunnel stopped unexpectedly.".to_string()));
-                        }
-                        if watch.changed().await.is_err() {
-                            return Err("Tunnel disconnected while adding route.".to_string());
-                        }
-                    }
-                })
-                .await;
-                match wait {
-                    Ok(Ok(())) => {
-                        rt.last_error = None;
-                    }
-                    Ok(Err(message)) => {
-                        rt.routes.remove(&route_name);
-                        let rollback = rt.routes.clone();
-                        if let Some(tunnel) = rt.tunnel.as_ref() {
-                            let _ = tunnel.set_routes(rollback);
-                        }
-                        rt.last_error = Some(message.clone());
-                        return Err(message);
-                    }
-                    Err(_) => {
-                        rt.routes.remove(&route_name);
-                        let rollback = rt.routes.clone();
-                        if let Some(tunnel) = rt.tunnel.as_ref() {
-                            let _ = tunnel.set_routes(rollback);
-                        }
-                        let message =
-                            "Timed out connecting to OpenTunnel. Check your internet connection."
-                                .to_string();
-                        rt.last_error = Some(message.clone());
-                        return Err(message);
-                    }
+            let served = self.serve(routes).await;
+            let mut rt = self.runtime.lock().await;
+            if let Err(message) = served {
+                rt.routes.remove(&name);
+                if let Some(tunnel) = rt.tunnel.as_ref() {
+                    let _ = tunnel.set_routes(rt.routes.clone());
                 }
-            } else {
-                let tunnel = match client.connect(&rt.profile, rt.routes.clone()) {
-                    Ok(tunnel) => tunnel,
-                    Err(error) => {
-                        rt.routes.remove(&route_name);
-                        let message = format!("Could not connect to OpenTunnel: {error}");
-                        rt.last_error = Some(message.clone());
-                        return Err(message);
-                    }
-                };
-                let mut watch = tunnel.status_watch();
-                let wait = tokio::time::timeout(CONNECT_TIMEOUT, async {
-                    loop {
-                        let status = watch.borrow().clone();
-                        if status.state == opentunnel::State::Connected {
-                            return Ok(());
-                        }
-                        if status.state == opentunnel::State::Stopped {
-                            return Err(status
-                                .last_error
-                                .unwrap_or_else(|| "Tunnel stopped unexpectedly.".to_string()));
-                        }
-                        if watch.changed().await.is_err() {
-                            return Err("Tunnel closed before connecting.".to_string());
-                        }
-                    }
-                })
-                .await;
-                match wait {
-                    Ok(Ok(())) => {
-                        rt.tunnel = Some(tunnel);
-                        rt.last_error = None;
-                    }
-                    Ok(Err(message)) => {
-                        let _ = tunnel.close().await;
-                        rt.routes.remove(&route_name);
-                        rt.last_error = Some(message.clone());
-                        return Err(message);
-                    }
-                    Err(_) => {
-                        let _ = tunnel.close().await;
-                        rt.routes.remove(&route_name);
-                        let message =
-                            "Timed out connecting to OpenTunnel. Check your internet connection."
-                                .to_string();
-                        rt.last_error = Some(message.clone());
-                        return Err(message);
-                    }
-                }
+                rt.last_error = Some(message.clone());
+                return Err(message);
             }
-
-            Ok(format!("https://{route_name}.{hostname}"))
+            rt.last_error = None;
+            Ok(AddedRoute {
+                url: format!("https://{name}.{hostname}"),
+                route_name: name,
+                checked_ms,
+                served_ms: started.elapsed().as_millis() - checked_ms,
+                took_spare,
+            })
         })
     }
 
@@ -268,12 +432,11 @@ impl TunnelProvider for OpenTunnelProvider {
         Box::pin(async move {
             let mut rt = self.runtime.lock().await;
             rt.routes.remove(&route_name);
-            if rt.routes.is_empty() {
-                if let Some(tunnel) = rt.tunnel.take() {
-                    let _ = tunnel.close().await;
-                }
-            } else if let Some(tunnel) = rt.tunnel.as_ref() {
+            if let Some(tunnel) = rt.tunnel.as_ref() {
                 let _ = tunnel.set_routes(rt.routes.clone());
+            }
+            if !rt.has_links() {
+                self.close_when_idle(&mut rt);
             }
             Ok(())
         })
@@ -283,7 +446,10 @@ impl TunnelProvider for OpenTunnelProvider {
         Box::pin(async move {
             let mut rt = self.runtime.lock().await;
             rt.routes.clear();
+            rt.spare = None;
+            rt.idle_generation += 1;
             if let Some(tunnel) = rt.tunnel.take() {
+                drop(rt);
                 let _ = tunnel.close().await;
             }
             Ok(())

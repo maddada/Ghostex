@@ -312,6 +312,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
                 color: space.color.clone(),
                 hidden: space.hidden,
                 joined_workspace: input.joined_spaces.get(&space.space_id).cloned(),
+                logo: space.logo.clone(),
                 ..SpaceView::default()
             })
             .collect();

@@ -97,6 +97,7 @@ impl GhostexGpuiApp {
         let extension_view = self.native_extension_sidebar_view();
         // The rows keep the Project sidebar's even spacing (selectors.rs): the filter has its own row.
         let gap = |height: f32| div().h(px(height * appearance.scale)).flex_shrink_0();
+        let new_session_button = super::new_session_row::new_session_button_shown(&snapshot.hud);
         let unified_header = unified.as_ref().map(|unified| {
             let space_row =
                 self.render_native_sidebar_space_row(&snapshot, &appearance, false, false, cx);
@@ -104,8 +105,11 @@ impl GhostexGpuiApp {
             v_flex()
                 .w_full()
                 .flex_shrink_0()
-                .child(self.render_native_sidebar_new_session_row(&appearance, window, cx))
-                .child(gap(super::selectors::SIDEBAR_TOP_ROW_GAP))
+                .when(new_session_button, |header| {
+                    header
+                        .child(self.render_native_sidebar_new_session_row(&appearance, window, cx))
+                        .child(gap(super::selectors::SIDEBAR_TOP_ROW_GAP))
+                })
                 .child(self.render_native_unified_header(unified, &appearance, window, cx))
                 .children(
                     space_row
@@ -135,6 +139,27 @@ impl GhostexGpuiApp {
         let extension_mode = extension_view.active.clone().filter(|_| classic);
         // The classic list's own rows, which an extension's mode replaces.
         let list_classic = classic && extension_mode.is_none();
+        if let Some(view) = &extension_mode {
+            self.note_extension_panel_rendered(
+                &view.extension_id,
+                "sidebar",
+                view.revision,
+                window,
+            );
+        } else if list_classic && !content.bots_mode && !content.autopilot_mode {
+            for section in extension_view
+                .sections_top
+                .iter()
+                .chain(&extension_view.sections_bottom)
+            {
+                self.note_extension_panel_rendered(
+                    &section.extension_id,
+                    "sidebar",
+                    section.revision,
+                    window,
+                );
+            }
+        }
         // An extension's mode draws no project rows, so no project header is pinned over it; nor
         // does Autopilot's list, whose rows have no header (rows.rs).
         let headers_drawn = list_classic && !content.autopilot_mode;
@@ -555,7 +580,10 @@ impl GhostexGpuiApp {
                                 cx,
                             ))
                         },
-                    ),
+                    )
+                    // Actions on their way to gxserver, over the bottom of the list
+                    // (pending_actions.rs).
+                    .children(self.render_native_sidebar_pending_actions(&appearance, cx)),
             )
             /*
             The bottom (the workspace button's line, the usage strip or its handle) is one footer

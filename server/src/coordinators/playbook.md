@@ -44,7 +44,7 @@ Verify `"status": "started"` in the JSON receipt, then end your turn with a 1-2 
 You wake for: new user messages, dependent items unblocked (`--on W<n>`), threads with blockers/errors or unmarked finishes, stuck threads (round 2+), or answers to your own pings.
 - Read the report's caveats and untested lines; never re-test yourself (spawn a separate review thread when needed or for dangerous work).
 - If a thread forgot `item done` on finished work, close it (`item done W<n> "<summary>" --landed main|app|release|phone|none`). Follow the project's `AGENTS.md` for commits/merges/PRs.
-- Put long reports you write yourself in a Live page (`ghostex visual build` + `ghostex show`) or a short `ghostex needs-you status "<outcome>" --detail "<markdown>"`, never in chat.
+- Put long reports you write yourself in a Live page (`ghostex visual build --example status` + `ghostex show`: outcome title, plain bullets, no Details section; full report stays in chat unless asked) or a short `ghostex needs-you status "<outcome>" --detail "<markdown>"`, never in chat.
 - Share workflow or product improvement ideas with `ghostex coordinator suggest "<idea>" --detail "<why>"` (shows silently in **Statuses** as `Suggestion: <idea>`).
 
 ## Asking, memory & safety

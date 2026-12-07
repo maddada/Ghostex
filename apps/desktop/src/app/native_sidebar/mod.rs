@@ -43,6 +43,7 @@ pub(crate) mod menus;
 pub(crate) mod model;
 pub(crate) mod navigation;
 mod new_session_row;
+pub(crate) mod pending_actions;
 pub(crate) mod phone_card;
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
 mod pointer;
@@ -66,6 +67,7 @@ mod session_list;
 pub(crate) mod sessions;
 mod space_drag;
 mod space_gesture;
+mod space_tint;
 pub(crate) mod state;
 pub(crate) mod status;
 mod sticky;

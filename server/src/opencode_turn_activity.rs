@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde_json::{json, Map};
 
-use crate::agents::dispatch_agent_endpoint;
+use crate::agents::dispatch_agent_endpoint_with_presence;
 use crate::domain::DomainRepository;
 use crate::server::{read_session_text, session_observer_key, AppState};
 use crate::storage::open_gxserver_database;
@@ -248,13 +248,14 @@ fn report(
     params.insert("agentName".to_string(), json!("opencode"));
     params.insert("agentSessionId".to_string(), json!(conversation));
     params.insert("eventName".to_string(), json!(event));
-    let Ok(output) = dispatch_agent_endpoint(
+    let Ok(output) = dispatch_agent_endpoint_with_presence(
         repository,
         db,
         &state.paths.home_dir,
         "/api/ingestAgentHookEvent",
         &params,
         None,
+        Some(&state.client_presence),
     ) else {
         return;
     };

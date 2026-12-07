@@ -414,6 +414,7 @@ pub(super) fn snapshot_from_view(
                     failed_count: space.failed_count,
                     hidden: space.hidden,
                     joined_workspace: space.joined_workspace.clone(),
+                    logo: space.logo.clone(),
                 },
             )
             .collect(),
@@ -1073,6 +1074,7 @@ fn build_session(
         named_by_computer: row.named_by_computer,
         is_coordinator_thread: row.coordinator_parent.is_some() && !row.lead_linked,
         hides_status: !row.shows_status_dot(),
+        worker_working_dot: row.shows_worker_working_dot(),
         display_title: Some(row.display_title.clone()),
         alias: row.alias.clone(),
         activity: row.activity.clone(),

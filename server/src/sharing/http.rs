@@ -50,6 +50,12 @@ pub(crate) async fn handle_sharing_http(
 
     match op {
         "read" | "state" => {
+            // The Share link popover asks for this as it opens, so the tunnel is ready by the
+            // time Create is pressed (CDXC:Sharing 2026-12-07 WHY in provider.rs); older clients
+            // never send it.
+            if params.get("prepare").and_then(Value::as_bool) == Some(true) {
+                state.share_manager.prepare().await;
+            }
             let status = state.share_manager.read_status().await;
             routed_json(
                 Some(endpoint_path),

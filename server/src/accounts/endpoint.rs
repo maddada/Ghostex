@@ -192,6 +192,17 @@ pub(crate) fn dispatch(
             let _ = store::read(&db);
         }
     }
+    // A CLI sign-in (`ghostex account-login`) registers through this operation too: clear any
+    // expired-login mark and drop the 15-second snapshot cache before refreshing so the freshly
+    // saved slot is read as ready right away (GitHub #1311).
+    if operation == "register" && params.get("signedIn").and_then(Value::as_bool) == Some(true) {
+        if let (Ok(provider), Ok(selector)) = (provider_param(params), required(params, "selector"))
+        {
+            let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+            super::login_expired::signed_in(state, &db, provider, selector)?;
+        }
+        state.accounts.invalidate();
+    }
     let mut snapshot = if matches!(
         operation,
         "select" | "setTitlebar" | "dismissSwitch" | "retryNow" | "continueWithModel"
@@ -220,7 +231,9 @@ pub(crate) fn dispatch(
     let mut registry = store::read(&db)?;
     let mut changed_sessions = Vec::new();
     match operation {
-        "list" | "roster" | "session" | "titlebar" => {}
+        "list" | "roster" | "session" | "titlebar" => {
+            register_discovered(state, &db, &mut registry, &snapshot)?;
+        }
         // CDXC:AgentProviders 2026-09-08 DECISION: Starring a saved account pins its own usage button before extensions in the titlebar; multiple Claude and Codex accounts can be pinned independently.
         "setTitlebar" => {
             let id = required(params, "id")?;
@@ -419,6 +432,7 @@ pub(crate) fn dispatch(
             {
                 return Err(DomainStateError::bad_request("This slot now contains a different login. Sign in to the original account or add the new login separately."));
             }
+            registry.removed_accounts.retain(|removed| removed != &id);
             let reconnecting = registry.accounts.iter().any(|a| a.id == id);
             if let Some(saved) = registry.accounts.iter_mut().find(|a| a.id == id) {
                 saved.selector = found.selector.clone();
@@ -545,6 +559,13 @@ pub(crate) fn dispatch(
         "remove" => {
             let id = required(params, "id")?;
             registry.accounts.retain(|a| a.id != id);
+            if !registry
+                .removed_accounts
+                .iter()
+                .any(|removed| removed == id)
+            {
+                registry.removed_accounts.push(id.to_string());
+            }
             registry.new_session_accounts.retain(
                 |_, c| !matches!(c, NewSessionAccount::Pinned { id: pinned } if pinned == id),
             );
@@ -875,6 +896,71 @@ pub(crate) fn dispatch(
     }
     Ok(value)
 }
+/// Registers ready `cswap`/`xswap` logins that are not yet in `registry.accounts` and were not
+/// explicitly removed by the user (`removed_accounts`), using the same `new_saved_account` path as
+/// Settings > Accounts.
+///
+/// CDXC:AgentProviders 2026-12-07 WHY:
+/// GitHub #1311: accounts saved from the command line (`xswap add --login`, `cswap add`, or
+/// `ghostex account-login` when gxserver was not running) stayed `registered: false`, "not added
+/// in Settings", so Settings > Accounts showed "No accounts added" and `ghostex create-agent
+/// --account` refused them. Recording explicit removals in `removed_accounts` lets discovery
+/// register CLI-saved logins automatically without bringing back an account the user removed.
+fn has_unregistered_ready(registry: &Registry, snapshot: &Snapshot) -> bool {
+    if registry.accounts.len() >= 50 {
+        return false;
+    }
+    snapshot.accounts.iter().any(|found| {
+        found.status == "ready" && !found.identity.is_empty() && {
+            let id = account_id(found);
+            !registry.accounts.iter().any(|a| a.id == id)
+                && !registry
+                    .removed_accounts
+                    .iter()
+                    .any(|removed| removed == &id)
+        }
+    })
+}
+
+fn register_discovered(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    registry: &mut Registry,
+    snapshot: &Snapshot,
+) -> Result<(), DomainStateError> {
+    if !crate::agent_data_access::sign_ins_allowed() || !has_unregistered_ready(registry, snapshot)
+    {
+        return Ok(());
+    }
+    let _gate = state.accounts.mutation_gate();
+    let mut current = store::read(db)?;
+    let mut changed = false;
+    for found in &snapshot.accounts {
+        if current.accounts.len() >= 50 {
+            break;
+        }
+        if found.status != "ready" || found.identity.is_empty() {
+            continue;
+        }
+        let id = account_id(found);
+        if current.accounts.iter().any(|a| a.id == id)
+            || current
+                .removed_accounts
+                .iter()
+                .any(|removed| removed == &id)
+        {
+            continue;
+        }
+        current.accounts.push(new_saved_account(found));
+        changed = true;
+    }
+    if changed {
+        store::write(db, &current)?;
+        *registry = current;
+    }
+    Ok(())
+}
+
 pub(crate) fn get_session(
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,

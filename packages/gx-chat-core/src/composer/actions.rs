@@ -305,80 +305,22 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::CompactPromptDismiss => {
             crate::composer::compact_prompt::dismiss(state, string_param(action, "scope"))
         }
+        ActionKind::CompactPromptHold => {
+            crate::composer::compact_prompt::hold(state);
+            Vec::new()
+        }
         ActionKind::ClearKeep => crate::composer::clear_arm::keep(state),
         ActionKind::Send | ActionKind::Queue | ActionKind::Compact => {
-            state.composer.compact_prompt_open = false;
-            // The chat box names its message at Enter and sends the action again while it cannot
-            // see it taken: the second arrival is the same message, not another one.
-            let named = action
-                .param("sendRequestId")
-                .and_then(Value::as_str)
-                .filter(|named| !named.is_empty())
-                .map(str::to_string);
-            if !crate::composer::delivery::take(state, named.as_deref()) {
-                return Vec::new();
-            }
-            state.composer.submissions_received += 1;
-            let image_paths: Vec<String> = action
-                .param("imagePaths")
-                .and_then(Value::as_array)
-                .map(|paths| {
-                    paths
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            // A typed `/clear` waits for the next message, which sets it off (clear_arm.rs).
-            if action.kind == ActionKind::Send {
-                if let Some(effects) = crate::composer::clear_arm::intercept(
-                    state,
-                    context,
-                    text_param(action),
-                    &image_paths,
-                    draft_version(action),
-                    action.param("interrupt").and_then(Value::as_bool) == Some(true),
-                    action.param("clearArm").and_then(Value::as_bool) == Some(true),
-                ) {
-                    return effects;
-                }
-            }
-            // A new chat whose worktree tray says a worktree: its first message moves it there.
-            if action.kind == ActionKind::Send {
-                if let Some(effects) = crate::menus::draft_worktree::intercept_send(
-                    state,
-                    text_param(action),
-                    &image_paths,
-                ) {
-                    return effects;
-                }
-            }
-            let effects = crate::composer::send::begin_named(
+            // A Send or Compact while the card is open is the user's pick, kept app-wide for the
+            // card's countdown next time (composer/compact_prompt.rs).
+            let mut effects = crate::composer::compact_prompt::remember_pick(
                 state,
-                context,
-                match action.kind {
-                    ActionKind::Queue => SubmissionMode::Queue,
-                    ActionKind::Compact => SubmissionMode::Compact,
-                    _ => SubmissionMode::Send,
-                },
+                &action.kind,
                 text_param(action),
-                draft_version(action),
-                image_paths,
-                action.param("interrupt").and_then(Value::as_bool) == Some(true),
-                action
-                    .param("caret")
-                    .and_then(Value::as_u64)
-                    .map(|caret| caret as usize),
-                named,
             );
-            // The first message has left the box: the worktree tray goes now, not when the agent
-            // gets it (CDXC:Worktrees 2026-11-02 in menus/draft_worktree.rs). A send refused on
-            // the spot comes straight back and left nothing.
-            let refused = effects.iter().any(|effect| {
-                matches!(effect, Effect::HostAction { action, .. } if action == "submissionFailed")
-            });
-            crate::menus::draft_worktree::note_first_message(state, !refused, &[]);
+            state.composer.compact_prompt_open = false;
+            crate::composer::compact_prompt::hold(state);
+            effects.extend(submit(state, action, context));
             effects
         }
         // Text holding a key is not handed to the terminal's input, where the agent's screen,
@@ -683,6 +625,80 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
     }
 }
 
+/// Send, Queue or Compact from the chat box.
+fn submit(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
+    // The chat box names its message at Enter and sends the action again while it cannot
+    // see it taken: the second arrival is the same message, not another one.
+    let named = action
+        .param("sendRequestId")
+        .and_then(Value::as_str)
+        .filter(|named| !named.is_empty())
+        .map(str::to_string);
+    if !crate::composer::delivery::take(state, named.as_deref()) {
+        return Vec::new();
+    }
+    state.composer.submissions_received += 1;
+    let image_paths: Vec<String> = action
+        .param("imagePaths")
+        .and_then(Value::as_array)
+        .map(|paths| {
+            paths
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    // A typed `/clear` waits for the next message, which sets it off (clear_arm.rs).
+    if action.kind == ActionKind::Send {
+        if let Some(effects) = crate::composer::clear_arm::intercept(
+            state,
+            context,
+            text_param(action),
+            &image_paths,
+            draft_version(action),
+            action.param("interrupt").and_then(Value::as_bool) == Some(true),
+            action.param("clearArm").and_then(Value::as_bool) == Some(true),
+        ) {
+            return effects;
+        }
+    }
+    // A new chat whose worktree tray says a worktree: its first message moves it there.
+    if action.kind == ActionKind::Send {
+        if let Some(effects) =
+            crate::menus::draft_worktree::intercept_send(state, text_param(action), &image_paths)
+        {
+            return effects;
+        }
+    }
+    let effects = crate::composer::send::begin_named(
+        state,
+        context,
+        match action.kind {
+            ActionKind::Queue => SubmissionMode::Queue,
+            ActionKind::Compact => SubmissionMode::Compact,
+            _ => SubmissionMode::Send,
+        },
+        text_param(action),
+        draft_version(action),
+        image_paths,
+        action.param("interrupt").and_then(Value::as_bool) == Some(true),
+        action
+            .param("caret")
+            .and_then(Value::as_u64)
+            .map(|caret| caret as usize),
+        named,
+    );
+    // The first message has left the box: the worktree tray goes now, not when the agent
+    // gets it (CDXC:Worktrees 2026-11-02 in menus/draft_worktree.rs). A send refused on
+    // the spot comes straight back and left nothing.
+    let refused = effects.iter().any(|effect| {
+            matches!(effect, Effect::HostAction { action, .. } if action == "submissionFailed")
+        });
+    crate::menus::draft_worktree::note_first_message(state, !refused, &[]);
+    effects
+}
+
 fn edit_draft(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
     let text = text_param(action);
     track_draft_attachments(state, text);
@@ -691,6 +707,10 @@ fn edit_draft(state: &mut ChatState, action: &UserAction, context: &ChatContext)
     let history_changed = !from_history && state.composer.history.index.is_some();
     if !from_history {
         state.composer.history.reset_index();
+    }
+    // Typing stops the compact-before-sending countdown, so it never sends mid-edit.
+    if state.composer.compact_prompt_open && text != state.composer.text {
+        crate::composer::compact_prompt::hold(state);
     }
     state.composer.text = text.to_string();
     let closed_compact_prompt = state.composer.compact_prompt_open

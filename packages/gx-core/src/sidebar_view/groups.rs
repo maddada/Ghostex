@@ -424,7 +424,7 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     let mut summary = GroupSummary::default();
     for session in sessions {
         let row = &session.row;
-        // A worker adds only its red dot (CDXC:Coordinators 2026-12-04 in view.rs `is_worker`).
+        // A worker adds only its red dot (CDXC:Coordinators 2026-12-07 in view.rs `is_worker`).
         if row.counted_working() {
             summary.working_count += 1;
         }

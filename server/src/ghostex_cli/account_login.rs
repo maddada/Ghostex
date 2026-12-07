@@ -5,6 +5,11 @@ use serde_json::Value;
 use std::process::Stdio;
 use std::{path::Path, process::Command};
 
+/// Set by `accounts/setup.rs` when gxserver itself spawned `ghostex account-login` and will run
+/// `register` once this process exits. Direct CLI runs do not set it, so `run` registers the saved
+/// account with the running gxserver itself (GitHub #1311).
+pub(crate) const MANAGED_ENV: &str = "GHOSTEX_ACCOUNT_LOGIN_MANAGED";
+
 const HELP: &str = "Usage: ghostex account-login claude [--account NUMBER] [--email EMAIL] [--json] [--result-file PATH]\n       ghostex account-login codex [--account NUMBER] [--email EMAIL] [--device-auth] [--json] [--result-file PATH]\n\nclaude: sign in with a separate Claude profile and save it with cswap.\nWithout --account, saves the account you choose in the browser; --email pre-fills it and requires that account.\nWith --account, reconnects only that saved account.\n--result-file writes the saved account, or the reason the login failed, to PATH as JSON.";
 
 /// CDXC:AgentProviders 2026-10-28 WHY:
@@ -22,11 +27,29 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         .filter(|(index, _)| result_index.is_none_or(|at| *index != at && *index != at + 1))
         .map(|(_, arg)| arg.clone())
         .collect();
-    let result = if rest.first().map(String::as_str) == Some("codex") {
+    let provider = if rest.first().map(String::as_str) == Some("codex") {
+        "codex"
+    } else {
+        "claude"
+    };
+    let result = if provider == "codex" {
         super::account_login_codex::login(&rest)
     } else {
         login(&rest).map_err(|error| LoginFailure::plain(error.to_string()))
     };
+    if let Ok(Some(saved)) = &result {
+        if std::env::var_os(MANAGED_ENV).is_none() {
+            if let Some(number) = saved
+                .pointer("/account/number")
+                .and_then(Value::as_u64)
+                .map(|number| number.to_string())
+            {
+                if let Err(error) = register_with_gxserver(provider, &number) {
+                    eprintln!("Login saved, but Ghostex could not register it right now: {error}");
+                }
+            }
+        }
+    }
     if let Some(path) = result_file {
         let report = match &result {
             Ok(Some(saved)) => saved.clone(),
@@ -286,10 +309,12 @@ fn login(args: &[String]) -> CliResult<Option<Value>> {
     let report = serde_json::json!({"schemaVersion":1,"account":{"number":saved["number"],"email":saved["email"]}});
     if json_output {
         println!("{report}");
-    } else {
+    } else if std::env::var_os(MANAGED_ENV).is_some() {
         println!(
             "Login saved. Ghostex will finish connecting this account automatically when login was started in Settings."
         );
+    } else {
+        println!("Login saved.");
     }
     Ok(Some(report))
 }
@@ -420,6 +445,23 @@ impl Drop for LoginProfile {
         }
     }
 }
+fn register_with_gxserver(provider: &str, selector: &str) -> CliResult<()> {
+    let mut flags = super::args::Flags::default();
+    flags.insert_text("timeout", "90000");
+    super::rpc::call_gxserver_rpc(
+        "/api/agentAccounts",
+        &serde_json::json!({
+            "operation": "register",
+            "provider": provider,
+            "selector": selector,
+            "shareHistory": true,
+            "signedIn": true,
+        }),
+        &flags,
+    )?;
+    Ok(())
+}
+
 fn failure(message: impl Into<String>) -> CliError {
     CliError::Other(message.into())
 }

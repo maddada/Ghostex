@@ -350,10 +350,41 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
             .map(|thread| thread.task),
         StopRole::Coordinator => None,
     };
-    let (title, raw_html) =
-        super::report_page::fallback_status_page(task.as_deref(), session_title, &reply);
-    let Ok(prepared) = crate::visual_pages::prepare_page(&raw_html, Path::new("/")) else {
-        return;
+    let built = super::report_page::fallback_status_page(task.as_deref(), session_title, &reply)
+        .ok_or_else(|| "no title that says what happened".to_string())
+        .and_then(|(title, raw_html)| {
+            crate::visual_pages::prepare_page(&raw_html, Path::new("/"))
+                .map(|prepared| (title, prepared.html))
+        })
+        .and_then(|(title, html)| match auto_page_refusal(&title, &html) {
+            Some(refusal) => Err(refusal),
+            None => Ok((title, html)),
+        });
+    let (title, html) = match built {
+        Ok(page) => page,
+        Err(refusal) => {
+            // The reply stays in the chat as it is; this reply is not tried again.
+            record_converted_identity(&db, project_id, session_id, &identity);
+            let _ = state.logger.log_routine(
+                crate::logging::DiagnosticLogScenario::AgentActivity,
+                GxserverLogInput {
+                    level: LogLevel::Info,
+                    event: "coordinatorStopGuardAutoReportPageSkipped".to_string(),
+                    server_id: Some(state.metadata.server_id.clone()),
+                    request_id: None,
+                    client: None,
+                    duration_ms: None,
+                    error: None,
+                    details: Some(serde_json::json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "reason": refusal,
+                        "role": format!("{role:?}"),
+                    })),
+                },
+            );
+            return;
+        }
     };
     let session_ref = crate::ids::create_global_session_ref(
         state.metadata.server_id.as_str(),
@@ -364,7 +395,7 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     match crate::visual_pages::publish_page(
         &shared_state,
         &title,
-        &prepared.html,
+        &html,
         Some(&session_ref),
         None,
         true,
@@ -392,6 +423,25 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
             );
         }
         Err(_) => {}
+    }
+}
+
+/// Why the page built from a long reply must not be published: the checks `ghostex show` runs
+/// before publishing (generic title, question placement, and the six-size Chrome check, which
+/// fails a page that shows none of its text), with no way to skip them.
+///
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User, of a status page Ghostex built from a coordinator's reply that showed up blank: "wtf is this status page? it's completely blank ... ???? please never again". A page Ghostex builds by itself is published only when it passes every check `ghostex show` runs; when a check fails or cannot run (no Chrome on this computer), no page is published and the reply stays in the chat. Narrows the 2026-12-06 Q642 fallback above.
+fn auto_page_refusal(title: &str, html: &str) -> Option<String> {
+    if let Some(refusal) = crate::visual_pages::generic_title_refusal(title) {
+        return Some(refusal);
+    }
+    if let Some(refusal) = crate::visual_pages::question_placement_refusal(html) {
+        return Some(refusal);
+    }
+    match crate::ghostex_cli::visual_page_check::check_for_show(html) {
+        Ok(report) => report.blocking.into_iter().next(),
+        Err(error) => Some(format!("the page check could not run: {error}")),
     }
 }
 

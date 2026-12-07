@@ -28,7 +28,7 @@ const PILL_HEIGHT: f32 = 26.0;
 /// CDXC:Theming 2026-11-20 (helpers/chrome_palette.rs): both float over the list, so under glass
 /// they are the sidebar's own chrome colour lifted toward white (`glass_lifted_from`) rather than
 /// an opaque near-black step. Glass off, unchanged.
-fn notice_fill(appearance: &SidebarAppearance) -> Hsla {
+pub(super) fn notice_fill(appearance: &SidebarAppearance) -> Hsla {
     if appearance.glass {
         glass_lifted_from(titlebar_background(), appearance.light)
     } else if appearance.light {
@@ -38,7 +38,7 @@ fn notice_fill(appearance: &SidebarAppearance) -> Hsla {
     }
 }
 
-fn spinning_loader(id: String, size: f32, color: Hsla) -> AnyElement {
+pub(super) fn spinning_loader(id: String, size: f32, color: Hsla) -> AnyElement {
     gpui::svg()
         .path("titlebar/loader2.svg")
         .size(px(size))
@@ -54,7 +54,7 @@ fn spinning_loader(id: String, size: f32, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-fn notice_button(
+pub(super) fn notice_button(
     id: &'static str,
     label: &'static str,
     icon: &'static str,

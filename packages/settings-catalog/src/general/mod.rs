@@ -26,6 +26,7 @@ pub fn sections(platform: Platform) -> Vec<Section> {
         system::memory_guard(),
         system::auto_sleep(),
         system::power(),
+        sidebar::sidebar_look(),
         sidebar::session_cards(),
         sidebar::sidebar(),
         sidebar::spaces(),

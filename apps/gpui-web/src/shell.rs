@@ -81,6 +81,11 @@ impl GhostexGpuiApp {
             .px(px(WORKAREA_HEADER_EDGE_PADDING))
             .gap(px(8.0))
             .items_center()
+            // The selected Space's colour over the page's fill, as the desktop header takes it
+            // (helpers/space_tint.rs).
+            .bg(crate::app::helpers::space_tint_wash(
+                crate::app::helpers::SpaceTintPart::Header,
+            ))
             .border_b_1()
             .border_color(titlebar_popup_menu_border_color())
             // With the rail on, Toggle sidebar is the rail's top button (app/sidebar_rail/render.rs).
@@ -448,16 +453,41 @@ impl GhostexGpuiApp {
     }
 }
 
+impl GhostexGpuiApp {
+    /// Reports whether this GPUI web window is focused and which sessions it currently shows so
+    /// gxserver stays quiet for finished replies in the open chat (GitHub #1312).
+    pub(crate) fn web_sync_client_viewed_sessions(&self, window: &Window, cx: &gpui::App) {
+        let window_id = gpui::Window::window_handle(window).window_id();
+        if !window.is_window_active() {
+            crate::app::gx_store::client_presence::clear_window_viewed_sessions(window_id, cx);
+            return;
+        }
+        let mut visible = std::collections::BTreeSet::new();
+        if let Some(session) = self.open_session.clone() {
+            visible.insert(session);
+        }
+        if let Some(session) = self.web_side_chat_shown() {
+            visible.insert(session.clone());
+        }
+        crate::app::gx_store::client_presence::update_window_viewed_sessions(
+            window_id, true, visible, cx,
+        );
+    }
+}
+
 impl Render for GhostexGpuiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if crate::app::collab_guest::guest().is_some() {
             return self.render_collab_guest_shell(window, cx);
         }
+        // The selected Space's colour, before anything paints (helpers/space_tint.rs).
+        self.sync_space_tint();
         // With nothing focused the key path misses the root that binds Tab; park it on the root's
         // handle, as the desktop's `hold_unfocused_keyboard_on_root` does.
         if window.focused(cx).is_none() {
             window.focus(&self.root_action_focus_handle, cx);
         }
+        self.web_sync_client_viewed_sessions(window, cx);
         self.web_sync_terminal_zmx_visibility(cx);
         self.web_report_chat_grid_claims(cx);
         // An entry waiting in a sidebar that was just hidden ends at once (native_sidebar/keyboard.rs).

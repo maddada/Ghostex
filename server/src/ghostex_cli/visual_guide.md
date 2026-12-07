@@ -409,11 +409,12 @@ Inbox, and they read it in a few seconds. Build it from a status spec
 - `bullets`: two to four short points, in the product's words. A PR or issue
   is a Markdown link (`[#1315](https://…)`); no inline code.
 - `left`: what is left, only when something is.
-- `details`: the full report in Markdown, folded under Details, when there is
-  one.
+- No `details`: leave the full report out. It stays in your chat, and the
+  reader asks for it when they want it. A bullet stands on its own: never a
+  lead-in that ends in a colon.
 
 Leave out commit hashes, file paths, function names, internal ids and the
-steps you took everywhere but `details`. When something is the reader's to
+steps you took. When something is the reader's to
 decide, ask it as a question, and the page waits among their asks instead.
 
 A short status without pictures needs no page at all: send it with

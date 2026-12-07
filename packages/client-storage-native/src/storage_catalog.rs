@@ -365,6 +365,7 @@ pub const CATALOG: &[CatalogStore] = &[
         true,
         Records,
     ),
+    store("pendingActions", "ghostex.pendingActions.", true, Records),
     store("commitAgent", "ghostex.promptAgent.gitCommit", false, Local),
     store(
         "renameAgent",

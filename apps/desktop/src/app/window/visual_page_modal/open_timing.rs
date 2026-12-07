@@ -29,15 +29,7 @@ thread_local! {
 /// stands between the click and the page. `url` gives the page's id; `title` only its length.
 pub(crate) fn start(web_runtime_running: bool, url: &str, title: &str) {
     finish("replaced");
-    let page = url
-        .split("/visual/")
-        .nth(1)
-        .map(|rest| {
-            rest.chars()
-                .take_while(char::is_ascii_hexdigit)
-                .collect::<String>()
-        })
-        .filter(|id| !id.is_empty());
+    let page = page_of(url);
     OPEN.with_borrow_mut(|open| {
         *open = Some(OpenTiming {
             started: Instant::now(),
@@ -47,6 +39,28 @@ pub(crate) fn start(web_runtime_running: bool, url: &str, title: &str) {
             steps: Vec::new(),
         });
     });
+}
+
+/// The page id in a `/visual/<id>` address.
+fn page_of(url: &str) -> Option<String> {
+    url.split("/visual/")
+        .nth(1)
+        .map(|rest| {
+            rest.chars()
+                .take_while(char::is_ascii_hexdigit)
+                .collect::<String>()
+        })
+        .filter(|id| !id.is_empty())
+}
+
+/// Writes the line of the open being timed when it is the open of the page at `url`, so a window
+/// closed before its page loaded still says how far it got.
+pub(crate) fn finish_page(url: &str, outcome: &'static str) {
+    let page = page_of(url);
+    let same = OPEN.with_borrow(|open| open.as_ref().is_some_and(|open| open.page == page));
+    if same {
+        finish(outcome);
+    }
 }
 
 /// Records `step` the first time it happens during the open being timed.

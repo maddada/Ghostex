@@ -37,11 +37,17 @@ pub(crate) type PageShown = Rc<dyn Fn(&mut App) -> bool>;
 /// A page's Dictate, for as long as its browser lives.
 pub(crate) struct PageDictation {
     dictate: Entity<Dictate>,
-    _bridge: Task<()>,
+    /// Whether the page is on screen in the window the reader is using.
+    shown: PageShown,
+    _bridge: Option<Task<()>>,
     _watch: Task<()>,
     _events: Subscription,
     _phase: Subscription,
 }
+
+/// What the page's script adds for Dictate, for a window that installs one page bridge for
+/// several readers (app/window/visual_page_modal/page_submit.rs).
+pub(crate) const PAGE_DICTATION_BRIDGE_SCRIPT: &str = PAGE_DICTATION_SCRIPT;
 
 impl PageDictation {
     /// Gives `surface`'s page the microphone; `None` where the app doesn't dictate or the page has
@@ -55,41 +61,39 @@ impl PageDictation {
             return None;
         }
         let mut bridge = CefSurface::install_page_bridge(surface, PAGE_DICTATION_SCRIPT, cx)?;
-        let dictate = cx.new(|_| Dictate::new());
-        let bridge_task = cx.spawn({
-            let dictate = dictate.downgrade();
-            let shown = shown.clone();
-            async move |cx| {
-                while let Some(message) = bridge.next().await {
-                    let Ok(message) = serde_json::from_str::<Value>(&message) else {
-                        continue;
-                    };
-                    if message["type"] != "dictate" {
-                        continue;
+        let mut dictation = Self::without_bridge(surface, shown, cx)?;
+        let dictate = dictation.dictate.downgrade();
+        let shown = dictation.shown.clone();
+        dictation._bridge = Some(cx.spawn(async move |cx| {
+            while let Some(message) = bridge.next().await {
+                let Ok(message) = serde_json::from_str::<Value>(&message) else {
+                    continue;
+                };
+                let _ = cx.update(|cx| {
+                    if let Some(dictate) = dictate.upgrade() {
+                        take_message(&dictate, &shown, &message, cx);
                     }
-                    let action = message["action"].as_str().unwrap_or_default().to_string();
-                    let _ = cx.update(|cx| {
-                        let Some(dictate) = dictate.upgrade() else {
-                            return;
-                        };
-                        match action.as_str() {
-                            "cancel" => dictate.update(cx, |dictate, cx| dictate.cancel(cx)),
-                            // Restore after a cancel, from a page on screen like a start.
-                            "restore" if shown(cx) => {
-                                dictate.update(cx, |dictate, cx| dictate.restore(cx))
-                            }
-                            // A start only from a page on screen (the DECISION at the top).
-                            "toggle" if shown(cx) => {
-                                dictate.update(cx, |dictate, cx| dictate.toggle(cx))
-                            }
-                            _ => {}
-                        }
-                    });
-                }
+                });
             }
-        });
+        }));
+        Some(dictation)
+    }
+
+    /// The microphone for a page whose bridge (with `PAGE_DICTATION_BRIDGE_SCRIPT` in it) its
+    /// window installed and reads itself, handing Dictate's messages to `take_message`; `None`
+    /// where the app doesn't dictate.
+    pub(crate) fn without_bridge(
+        surface: &Entity<CefSurface>,
+        shown: PageShown,
+        cx: &mut App,
+    ) -> Option<Self> {
+        if !PAGE_DICTATION {
+            return None;
+        }
+        let dictate = cx.new(|_| Dictate::new());
         let watch = cx.spawn({
             let dictate = dictate.downgrade();
+            let shown = shown.clone();
             async move |cx| {
                 loop {
                     cx.background_executor().timer(SHOWN_CHECK).await;
@@ -153,17 +157,37 @@ impl PageDictation {
         });
         Some(Self {
             dictate,
-            _bridge: bridge_task,
+            shown,
+            _bridge: None,
             _watch: watch,
             _events: events,
             _phase: phase,
         })
     }
 
+    /// One message from the page's bridge; only Dictate's (`{"type":"dictate"}`) are taken.
+    pub(crate) fn take_message(&self, message: &Value, cx: &mut App) {
+        take_message(&self.dictate, &self.shown, message, cx);
+    }
+
     /// Stops a recording without typing it (kept as dismissed); a transcription in flight types
     /// nothing either.
     pub(crate) fn cancel(&self, cx: &mut App) {
         self.dictate.update(cx, |dictate, cx| dictate.cancel(cx));
+    }
+}
+
+/// A start or a restore only from a page on screen (the DECISION at the top).
+fn take_message(dictate: &Entity<Dictate>, shown: &PageShown, message: &Value, cx: &mut App) {
+    if message["type"] != "dictate" {
+        return;
+    }
+    match message["action"].as_str().unwrap_or_default() {
+        "cancel" => dictate.update(cx, |dictate, cx| dictate.cancel(cx)),
+        // Restore after a cancel, from a page on screen like a start.
+        "restore" if shown(cx) => dictate.update(cx, |dictate, cx| dictate.restore(cx)),
+        "toggle" if shown(cx) => dictate.update(cx, |dictate, cx| dictate.toggle(cx)),
+        _ => {}
     }
 }
 

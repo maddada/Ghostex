@@ -16,10 +16,15 @@ use serde_json::{json, Value};
 use super::records::{now_iso, sql_error, SessionKey, ThreadRecord};
 use super::remote_threads::RemoteThreadRecord;
 use crate::domain::{DomainRepository, DomainStateError};
+use crate::session_chat::{SessionChatBlock, SessionChatRole};
 
 /// The longest a page's title and the user's words are kept.
 const TITLE_MAX_CHARS: usize = 120;
 const ASK_MAX_CHARS: usize = 280;
+/// How far back the coordinator's transcript is read for the message a page was asked in, and the
+/// longest text kept of it.
+const REQUEST_SCAN_MESSAGES: usize = 400;
+const REQUEST_MAX_CHARS: usize = 40_000;
 
 /// One page on a coordinator's Being built list.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +40,9 @@ pub struct ComingPage {
     /// `brief` (its thread's brief asked for a page), `flag` (`start-thread --page`), `own`.
     pub source: String,
     pub asked_at: String,
+    /// The user's whole message the page was asked in (`find_request`), as JSON; `None` before it
+    /// was looked for, `Some("")` when it was not found.
+    pub request: Option<String>,
 }
 
 impl ComingPage {
@@ -150,7 +158,96 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ComingPage> {
         ask: row.get("ask")?,
         source: row.get("source")?,
         asked_at: row.get("askedAt")?,
+        request: row.get("request")?,
     })
+}
+
+/// What the user's message must contain to be the one `ask` quotes: the longest stretch of the
+/// quote between ellipses, as compared (`normalized`), cut to its first 16 words. `None` when the
+/// quote is too short to tell one message from another.
+fn request_needle(ask: &str) -> Option<String> {
+    let longest = ask
+        .split(['\u{2026}'])
+        .flat_map(|part| part.split("..."))
+        .map(normalized)
+        .max_by_key(|part| part.len())?;
+    let needle = longest.split(' ').take(16).collect::<Vec<_>>().join(" ");
+    (needle.chars().count() >= 15).then_some(needle)
+}
+
+/// The user's whole message in the coordinator's chat that `ask` quotes, newest first, as
+/// `{id, timestamp, blocks}` with only its text and picture blocks (a picture sent as bytes keeps
+/// its name only). `None` when no message in the transcript's tail holds the quote.
+///
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User, on a Being built row: "let me click on a button to read the full text that i sent here if possible (show it with images i sent pls like we show it in the chat message". The row only had the coordinator's quote of the message (`ask`, often cut short), so the message itself is kept here when the page is added, found by that quote in the coordinator's own transcript, and every client draws it as the chat draws a sent message (gx-chat-core `extras::being_built`).
+fn find_request(db: &Connection, coordinator: &SessionKey, ask: &str) -> Option<Value> {
+    let needle = request_needle(ask)?;
+    let session = DomainRepository::new(db, "")
+        .get_session(&coordinator.0, &coordinator.1)
+        .ok()??;
+    let messages =
+        crate::notification_feed::body::tail_messages_within(&session, REQUEST_SCAN_MESSAGES)?;
+    messages
+        .iter()
+        .rev()
+        .filter(|message| message.role == SessionChatRole::User && !message.queued)
+        .find_map(|message| {
+            let mut left = REQUEST_MAX_CHARS;
+            let blocks: Vec<Value> = message
+                .blocks
+                .iter()
+                .filter_map(|block| match block {
+                    SessionChatBlock::Text { text } => {
+                        let kept: String = text.chars().take(left).collect();
+                        left = left.saturating_sub(kept.chars().count());
+                        Some(json!({ "type": "text", "text": kept }))
+                    }
+                    SessionChatBlock::ImageRef { path, url, alt } => {
+                        let url = url
+                            .as_deref()
+                            .filter(|url| !url.trim_start().to_lowercase().starts_with("data:"));
+                        Some(json!({ "type": "image-ref", "path": path, "url": url, "alt": alt }))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let words: String = blocks
+                .iter()
+                .filter_map(|block| block["text"].as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            normalized(&words).contains(&needle).then(|| {
+                json!({
+                    "id": message.id,
+                    "timestamp": message.timestamp,
+                    "blocks": blocks,
+                })
+            })
+        })
+}
+
+/// True the first time page `id` is asked about in this gxserver's life.
+fn request_looked_up_now(id: i64) -> bool {
+    static LOOKED: std::sync::Mutex<std::collections::BTreeSet<i64>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    LOOKED
+        .lock()
+        .map(|mut looked| looked.insert(id))
+        .unwrap_or(false)
+}
+
+/// Keeps page `id`'s request (`find_request`), or '' when there is none, so it is looked for once.
+fn store_request(db: &Connection, id: i64, coordinator: &SessionKey, ask: &str) -> Option<String> {
+    let request = find_request(db, coordinator, ask)
+        .map(|request| request.to_string())
+        .unwrap_or_default();
+    db.execute(
+        "UPDATE coordinator_coming_pages SET request = ?2 WHERE id = ?1",
+        params![id, request],
+    )
+    .ok()?;
+    Some(request)
 }
 
 const OPEN_PAGES: &str = "SELECT * FROM coordinator_coming_pages WHERE shownAt IS NULL AND droppedAt IS NULL ORDER BY id";
@@ -163,7 +260,12 @@ pub fn list_open_coming_pages(db: &Connection) -> HashMap<SessionKey, Vec<Coming
             .query_map([], read_row)?
             .collect::<rusqlite::Result<Vec<_>>>()
     });
-    for page in pages.unwrap_or_default() {
+    for mut page in pages.unwrap_or_default() {
+        // A page added before requests were kept is looked up once, even when the row cannot be
+        // written.
+        if page.request.is_none() && request_looked_up_now(page.id) {
+            page.request = store_request(db, page.id, &page.coordinator, &page.ask);
+        }
         by_coordinator
             .entry(page.coordinator.clone())
             .or_default()
@@ -217,6 +319,9 @@ pub fn add_coming_page(
             params![page.id, builder_server_id, builder.0, builder.1, ask],
         )
         .map_err(sql_error)?;
+        if !ask.is_empty() {
+            store_request(db, page.id, coordinator, &ask);
+        }
         return Ok(page.id);
     }
     db.execute(
@@ -234,7 +339,9 @@ pub fn add_coming_page(
         ],
     )
     .map_err(sql_error)?;
-    Ok(db.last_insert_rowid())
+    let id = db.last_insert_rowid();
+    store_request(db, id, coordinator, &ask);
+    Ok(id)
 }
 
 /// A thread just linked to its coordinator: its page goes on the list when `page` names it
@@ -1018,6 +1125,13 @@ pub fn coming_pages_value(
                     "title": page.title,
                     "ask": page.ask,
                     "askedAt": page.asked_at,
+                    // The user's whole message, for "Read message"; left out when not found.
+                    "request": page
+                        .request
+                        .as_deref()
+                        .filter(|request| !request.is_empty())
+                        .and_then(|request| serde_json::from_str::<Value>(request).ok())
+                        .unwrap_or(Value::Null),
                     "state": state,
                     "why": why,
                     "builder": builder,

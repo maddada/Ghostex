@@ -62,7 +62,7 @@ pub(crate) fn caller_with_no_session_hint(no_session_hint: &str) -> CliResult<Va
 fn agent_from(lookup: CallerLookup) -> CliResult<Value> {
     match lookup {
         CallerLookup::Agent(caller) => Ok(caller),
-        CallerLookup::NoSession => Err(CliError::Other("Cannot identify the caller. Run inside a Ghostex agent session with GHOSTEX_GLOBAL_SESSION_REF or GHOSTEX_SESSION_ID set.".into())),
+        CallerLookup::NoSession => Err(CliError::Other("Cannot identify the caller. Run inside a Ghostex agent session with GHOSTEX_SESSION_TOKEN set (an inherited variable like ZMX_SESSION alone is not proof of that session).".into())),
         CallerLookup::NotOneAgent { key, reference } | CallerLookup::PlainSession { key, reference } => Err(CliError::Other(format!("Cannot identify one agent session from {key}={reference}. Run ghostex sessions --json to inspect the session; identity was not guessed."))),
     }
 }
@@ -189,57 +189,112 @@ enum CallerLookup {
     Agent(Value),
 }
 
+/// Whether this process holds a `gxs_` session token in `GHOSTEX_SESSION_TOKEN` (directly, or
+/// adopted from its owning pane's agent/acp-host by `adopt_ancestor_session_for_cli`).
+pub(crate) fn has_session_token() -> bool {
+    std::env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
+        token
+            .trim()
+            .starts_with(crate::security::SESSION_TOKEN_PREFIX)
+    })
+}
+
 fn lookup_caller() -> CliResult<CallerLookup> {
+    // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
+    // A process started from an agent pane with `open` or `launchctl` keeps inherited session
+    // variables (such as `ZMX_SESSION` after `GHOSTEX_*` was removed) for its whole life, long
+    // after leaving the pane. Trusting those variables without proof let an unrelated app send
+    // messages signed as that agent session. Every real Ghostex session holds its `gxs_` token
+    // in `GHOSTEX_SESSION_TOKEN` (directly, or adopted from its owning pane's agent/acp-host by
+    // `adopt_ancestor_session_for_cli`). Without a session token, the CLI has no proof it is any
+    // session and returns `NoSession` (outbound.rs still refuses under a session pane so an agent
+    // that dropped its token cannot speak as the user).
+    if !has_session_token() {
+        return Ok(CallerLookup::NoSession);
+    }
     let from_environment = || {
-        [
-            "GHOSTEX_GLOBAL_SESSION_REF",
-            "GHOSTEX_NATIVE_SESSION_ID",
-            "GHOSTEX_SESSION_ID",
-            "ZMX_SESSION",
-        ]
-        .into_iter()
-        .find_map(|key| {
+        SESSION_VARIABLES.into_iter().find_map(|key| {
             std::env::var(key)
                 .ok()
                 .filter(|value| !value.trim().is_empty())
                 .map(|value| (key, value.trim().to_owned()))
         })
     };
-    // A session the environment lacks was already read from the process tree as the CLI started
-    // (ghostex_cli/mod.rs `adopt_caller_session_from_process_tree`).
-    let Some((key, reference)) = from_environment() else {
-        return Ok(CallerLookup::NoSession);
-    };
-    let flags = inventory_flags(&Flags::default(), &reference)?;
-    // A reference that names the session's project and id reads that one row
-    // (`fetch_live_gxserver_session_list_for`); the others match on fields only the full list has.
-    let ids = reference.split(':').collect::<Vec<_>>();
-    let only = match (key, ids.as_slice()) {
-        ("GHOSTEX_GLOBAL_SESSION_REF", [_, project_id, session_id])
-        | ("GHOSTEX_NATIVE_SESSION_ID", [project_id, session_id]) => {
-            Some(vec![(project_id.to_string(), session_id.to_string())])
-        }
-        _ => None,
-    };
-    let rows = live_session_rows(&flags, only.as_deref())?;
-    let matches: Vec<_> = rows
-        .iter()
-        .filter(|row| {
-            if key == "GHOSTEX_GLOBAL_SESSION_REF" {
-                text(row, "globalRef") == reference
-            } else if key == "GHOSTEX_NATIVE_SESSION_ID" {
-                format!("{}:{}", text(row, "projectId"), text(row, "sessionId")) == reference
-            } else {
-                ["sessionId", "globalRef", "providerSessionName"]
-                    .iter()
-                    .any(|field| text(row, field) == reference)
+    let env_hint = from_environment();
+    // `GHOSTEX_SESSION_TOKEN` is always issued and verified by this computer's local gxserver.
+    let mut flags = Flags::default();
+    flags.insert_text("server", "local");
+    // A reference that names the session's project and id reads that one row as a fast path
+    // (`fetch_live_gxserver_session_list_with_caller`); if gxserver proves the token belongs to a
+    // different session, we fetch that proven row instead.
+    let only = env_hint.as_ref().and_then(|(key, reference)| {
+        let ids = reference.split(':').collect::<Vec<_>>();
+        match (*key, ids.as_slice()) {
+            ("GHOSTEX_GLOBAL_SESSION_REF", [_, project_id, session_id])
+            | ("GHOSTEX_NATIVE_SESSION_ID", [project_id, session_id]) => {
+                Some(vec![(project_id.to_string(), session_id.to_string())])
             }
-        })
-        .collect();
-    if matches.len() == 1 && !is_agent(matches[0]) {
+            _ => None,
+        }
+    });
+    let (mut rows, proven_caller) = live_session_rows_with_caller(&flags, only.as_deref())?;
+    let (key, reference, matches): (&'static str, String, Vec<Value>) =
+        if let Some((proven_project_id, proven_session_id)) = proven_caller {
+            let mut matched: Vec<Value> = rows
+                .iter()
+                .filter(|row| {
+                    text(row, "projectId") == proven_project_id
+                        && text(row, "sessionId") == proven_session_id
+                })
+                .cloned()
+                .collect();
+            // If the env hint narrowed `only` to a different session than the token's own session,
+            // fetch the token-proven session row directly.
+            if matched.is_empty() && only.is_some() {
+                let proven_only = [(proven_project_id.clone(), proven_session_id.clone())];
+                let (refetched, _) = live_session_rows_with_caller(&flags, Some(&proven_only))?;
+                rows = refetched;
+                matched = rows
+                    .iter()
+                    .filter(|row| {
+                        text(row, "projectId") == proven_project_id
+                            && text(row, "sessionId") == proven_session_id
+                    })
+                    .cloned()
+                    .collect();
+            }
+            (
+                crate::security::SESSION_TOKEN_ENV,
+                format!("{proven_project_id}:{proven_session_id}"),
+                matched,
+            )
+        } else if let Some((key, reference)) = env_hint {
+            // Compatibility with an older gxserver that accepted the `gxs_` token with HTTP 200
+            // but did not report `callerSession` yet.
+            let matched: Vec<Value> = rows
+                .iter()
+                .filter(|row| {
+                    if key == "GHOSTEX_GLOBAL_SESSION_REF" {
+                        text(row, "globalRef") == reference
+                    } else if key == "GHOSTEX_NATIVE_SESSION_ID" {
+                        format!("{}:{}", text(row, "projectId"), text(row, "sessionId"))
+                            == reference
+                    } else {
+                        ["sessionId", "globalRef", "providerSessionName"]
+                            .iter()
+                            .any(|field| text(row, field) == reference)
+                    }
+                })
+                .cloned()
+                .collect();
+            (key, reference, matched)
+        } else {
+            return Ok(CallerLookup::NoSession);
+        };
+    if matches.len() == 1 && !is_agent(&matches[0]) {
         return Ok(CallerLookup::PlainSession { key, reference });
     }
-    if matches.len() != 1 || text(matches[0], "globalRef").is_empty() {
+    if matches.len() != 1 || text(&matches[0], "globalRef").is_empty() {
         return Ok(CallerLookup::NotOneAgent { key, reference });
     }
     let mut caller = matches[0].clone();
@@ -254,17 +309,24 @@ const CALLER_LIVE_POLL: Duration = Duration::from_millis(500);
 /// CDXC:Cli 2026-10-05 WHY:
 /// The session list falls back to gxserver's persisted state when gxserver does not answer, and those rows carry no agent session id and no launcher name. A coordinator that messaged its threads right after a gxserver restart sent `Agent: claude` and `Agent Session ID: unavailable` (observed 2026-10-05, coordinator G4snt), while its own record still had the id. The caller's identity is therefore read only from the running gxserver, waiting out a restart; a message cannot be sent without gxserver anyway, so a gxserver that stays down fails the command instead of sending a header with missing identity.
 /// SEE-ALSO: server/src/ghostex_cli/sessions/persisted.rs (the fallback rows), `caller` above.
-fn live_session_rows(flags: &Flags, only: Option<&[(String, String)]>) -> CliResult<Vec<Value>> {
+fn live_session_rows_with_caller(
+    flags: &Flags,
+    only: Option<&[(String, String)]>,
+) -> CliResult<(Vec<Value>, Option<(String, String)>)> {
     let deadline = Instant::now() + CALLER_LIVE_WAIT;
     loop {
-        match sessions::fetch_live_gxserver_session_list_for(flags, only) {
-            Ok(result) => {
-                return Ok(result
+        match sessions::fetch_live_gxserver_session_list_with_caller(flags, only) {
+            Ok((result, caller_session)) => {
+                let rows = result
                     .get("sessions")
                     .and_then(Value::as_array)
                     .cloned()
-                    .unwrap_or_default())
+                    .unwrap_or_default();
+                return Ok((rows, caller_session));
             }
+            // An explicit RPC refusal (e.g. HTTP 401 for a revoked or invalid session token) will
+            // not recover by retrying; only wait out connection/restart errors.
+            Err(error @ CliError::Rpc { .. }) => return Err(error),
             Err(error) if Instant::now() >= deadline => {
                 return Err(CliError::Other(format!(
                     "gxserver did not answer, so your own identity for the message header could not be read: {error} It may be restarting; try again in a few seconds."

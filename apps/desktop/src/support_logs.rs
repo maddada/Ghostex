@@ -41,6 +41,7 @@ pub enum GpuiSupportLog {
     SessionChat,
     ProjectBoard,
     AppModal,
+    ExtensionPanels,
     CrashReports,
     Performance,
     HelpChatTiming,
@@ -57,6 +58,7 @@ impl GpuiSupportLog {
             Self::SessionChat => "gpui-session-chat-debug.jsonl",
             Self::ProjectBoard => "gpui-project-board-debug.log",
             Self::AppModal => "gpui-app-modal-debug.jsonl",
+            Self::ExtensionPanels => "gpui-extension-panels-debug.jsonl",
             Self::CrashReports => "gpui-crash-reports.log",
             Self::Performance => "gpui-performance.jsonl",
             Self::HelpChatTiming => "gpui-help-chat-timing.log",
@@ -73,6 +75,7 @@ impl GpuiSupportLog {
             Self::SessionChat => Some(GpuiDiagnosticScenario::SessionChat),
             Self::ProjectBoard => Some(GpuiDiagnosticScenario::ProjectBoard),
             Self::AppModal => Some(GpuiDiagnosticScenario::AppModal),
+            Self::ExtensionPanels => Some(GpuiDiagnosticScenario::ExtensionPanels),
             // Crash reports are always-on failure diagnostics, and `--profile` is the performance
             // log's own opt-in (`append_profile_sample`).
             // The Help chat's step timings are always on (`append_help_chat_timing`), and so are
@@ -93,6 +96,7 @@ pub enum GpuiDiagnosticScenario {
     SessionChat,
     ProjectBoard,
     AppModal,
+    ExtensionPanels,
 }
 
 impl GpuiDiagnosticScenario {
@@ -107,6 +111,7 @@ impl GpuiDiagnosticScenario {
             Self::SessionChat => "gpui.sessionChat.viewState",
             Self::ProjectBoard => "native.project.board",
             Self::AppModal => "gpui.app.modal",
+            Self::ExtensionPanels => "native.extension.panels",
         }
     }
 }
@@ -714,6 +719,7 @@ pub fn prune_gpui_support_logs() {
         GpuiSupportLog::TerminalFocus,
         GpuiSupportLog::ProjectBoard,
         GpuiSupportLog::AppModal,
+        GpuiSupportLog::ExtensionPanels,
         GpuiSupportLog::CrashReports,
         GpuiSupportLog::HelpChatTiming,
         GpuiSupportLog::StartupTiming,
