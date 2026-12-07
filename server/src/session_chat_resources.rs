@@ -333,6 +333,33 @@ fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -
     pages
 }
 
+/// The pages the threads of coordinator `project_id`/`session_id` published without pasting their
+/// block and that still wait (lower case ids): the thread entries the coordinator's chat lifts into
+/// its Inbox (gx-chat-core `resource_index::add_linked_pages`), a page that asks nothing as a status.
+///
+/// CDXC:Coordinators 2026-12-07 WHY:
+/// User, of a status from a stopped thread that came back after every open ("WTF man please
+/// fix!!"): the open was saved on the coordinator (`pageOpened`), then forgotten by the very next
+/// refresh, which keeps only opens of pages the coordinator's own transcript or `ghostex show`
+/// list holds (session_chat_open_questions.rs `opened_still_open`). A thread's own page is in
+/// neither, so the refresh now also keeps opens of these.
+pub(crate) fn waiting_thread_page_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashSet<String> {
+    thread_pages(db, project_id, session_id)
+        .into_iter()
+        .filter_map(|value| serde_json::from_value::<ResourceEntry>(value).ok())
+        .filter(|entry| {
+            entry.kind == "page"
+                && entry.status == "waiting"
+                && entry.linked_from.as_deref() == Some("published")
+        })
+        .map(|entry| entry.id.to_ascii_lowercase())
+        .collect()
+}
+
 /// Whether a thread's index entry is a page it published with `ghostex show` without pasting its
 /// block (`linkedFrom: "published"`) that Ghostex already published again as its coordinator's own
 /// page (visual_pages/forward.rs).

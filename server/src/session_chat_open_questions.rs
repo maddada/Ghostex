@@ -2267,9 +2267,15 @@ pub(crate) fn refresh(
     removed.extend(retired);
     let (open, newly) = leave_out_removed(open, newly, &removed);
     // An opened page that waits only to be seen is still listed by every client, but not counted.
-    // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten.
+    // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten. A
+    // coordinator also keeps the opens of its threads' pages its Inbox still lists.
     let opened = opened_ids(&session);
-    let still_opened = opened_still_open(&opened, &open);
+    let thread_waiting = if is_coordinator {
+        crate::session_chat_resources::waiting_thread_page_ids(&db, project_id, session_id)
+    } else {
+        HashSet::new()
+    };
+    let still_opened = opened_still_open(&opened, &open, &thread_waiting);
     if !is_active_thread && still_opened.len() != opened.len() {
         let _ = write_id_list(
             state,
@@ -2422,11 +2428,20 @@ fn leave_out_removed(
     )
 }
 
-/// The opened pages whose page still waits (`refresh` forgets the others).
-fn opened_still_open(opened: &[String], open: &[OpenAsker]) -> Vec<String> {
+/// The opened pages whose page still waits (`refresh` forgets the others): one of the session's
+/// own (`open`) or, for a coordinator, one of its threads' pages its Inbox lists (`thread_waiting`,
+/// lower case; session_chat_resources.rs `waiting_thread_page_ids`).
+fn opened_still_open(
+    opened: &[String],
+    open: &[OpenAsker],
+    thread_waiting: &HashSet<String>,
+) -> Vec<String> {
     opened
         .iter()
-        .filter(|id| open.iter().any(|asker| asker.id.eq_ignore_ascii_case(id)))
+        .filter(|id| {
+            open.iter().any(|asker| asker.id.eq_ignore_ascii_case(id))
+                || thread_waiting.contains(&id.to_ascii_lowercase())
+        })
         .cloned()
         .collect()
 }
@@ -2819,7 +2834,7 @@ mod tests {
         // Answered or withdrawn, it is forgotten.
         let opened = vec!["p1".to_string(), "gone".to_string()];
         assert_eq!(
-            opened_still_open(&opened, &[asker("p1", 1)]),
+            opened_still_open(&opened, &[asker("p1", 1)], &HashSet::new()),
             vec!["p1".to_string()]
         );
     }
