@@ -295,11 +295,7 @@ pub(crate) fn command_pane_workspace_width(
         0.0
     };
     // The rail stays beside the sidebar, shown or hidden (app/sidebar_rail/).
-    let rail = if crate::app::sidebar_rail::sidebar_rail_on() {
-        crate::app::sidebar_rail::RAIL_WIDTH
-    } else {
-        0.0
-    };
+    let rail = crate::app::sidebar_rail::RAIL_WIDTH;
     (window.bounds().size.width.as_f32() - sidebar_chrome_width - rail).max(0.0)
 }
 

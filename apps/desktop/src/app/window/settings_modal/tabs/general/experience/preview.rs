@@ -217,7 +217,6 @@ fn rail(ink: &Ink) -> gpui::Div {
 enum Agent {
     Coordinator,
     Claude,
-    Browser,
 }
 
 struct Row {
@@ -244,7 +243,6 @@ fn session_row(index: usize, row: &Row, ink: &Ink, state: &PreviewState) -> AnyE
             ink.claude,
             Part::AgentIconsOnHover,
         ),
-        Agent::Browser => ("titlebar/world.svg", ink.accent, Part::FaviconsOnHover),
     };
     let on_hover = state.shown.get(&hover_part).copied().unwrap_or(false);
     let look = state.draft.look(hover_part, on_hover);
@@ -396,7 +394,7 @@ fn sessions_list(ink: &Ink, state: &PreviewState) -> gpui::Div {
             selected: false,
         },
         Row {
-            agent: Agent::Browser,
+            agent: Agent::Claude,
             title: "Easy Connect docs",
             machine: APPLE,
             time: Some("3h"),

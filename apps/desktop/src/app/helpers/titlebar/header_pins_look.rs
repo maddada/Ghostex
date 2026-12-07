@@ -24,8 +24,6 @@ pub(crate) enum HeaderSlot {
     Start,
     Open,
     Commit,
-    Claude,
-    GrokBot,
     Voice,
     BottomPanel,
     SidePanel,
@@ -42,12 +40,12 @@ pub(crate) const HEADER_MORE_GROUPS: [&[HeaderSlot]; 4] = [
         HeaderSlot::Popout,
     ],
     &[HeaderSlot::Start, HeaderSlot::Open, HeaderSlot::Commit],
-    &[HeaderSlot::Claude, HeaderSlot::GrokBot, HeaderSlot::Voice],
+    &[HeaderSlot::Voice],
     &[HeaderSlot::BottomPanel, HeaderSlot::SidePanel],
 ];
 
 impl HeaderSlot {
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Work,
         Self::SessionDetails,
         Self::Share,
@@ -55,8 +53,6 @@ impl HeaderSlot {
         Self::Start,
         Self::Open,
         Self::Commit,
-        Self::Claude,
-        Self::GrokBot,
         Self::Voice,
         Self::BottomPanel,
         Self::SidePanel,
@@ -71,8 +67,6 @@ impl HeaderSlot {
             Self::Start => "start",
             Self::Open => "open",
             Self::Commit => "commit",
-            Self::Claude => "claude",
-            Self::GrokBot => "grokBot",
             Self::Voice => "voice",
             Self::BottomPanel => "bottomPanel",
             Self::SidePanel => "sidePanel",
@@ -85,10 +79,7 @@ impl HeaderSlot {
 
     /// The chat's and project's own controls start in the header; the rest start in ⋯.
     pub(crate) fn pinned_by_default(self) -> bool {
-        !matches!(
-            self,
-            Self::Share | Self::Popout | Self::Claude | Self::GrokBot | Self::Voice
-        )
+        !matches!(self, Self::Share | Self::Popout | Self::Voice)
     }
 
     pub(crate) fn label(self) -> &'static str {
@@ -100,8 +91,6 @@ impl HeaderSlot {
             Self::Start => "Start",
             Self::Open => "Open",
             Self::Commit => "Commit",
-            Self::Claude => "Claude",
-            Self::GrokBot => "Grok Bot",
             Self::Voice => "Voice Call",
             Self::BottomPanel => "Bottom panel",
             Self::SidePanel => "Side panel",
@@ -118,8 +107,6 @@ impl HeaderSlot {
             Self::Start => TITLEBAR_ICON_PLAYER_PLAY,
             Self::Open => TITLEBAR_ICON_FOLDER_OPEN,
             Self::Commit => TITLEBAR_ICON_GIT_COMMIT,
-            Self::Claude => HEADER_CLAUDE_ICON,
-            Self::GrokBot => HEADER_GROK_ICON,
             Self::Voice => "titlebar/headset.svg",
             Self::BottomPanel => TITLEBAR_ICON_PANEL_BOTTOM,
             Self::SidePanel => TITLEBAR_ICON_PANEL_RIGHT,
