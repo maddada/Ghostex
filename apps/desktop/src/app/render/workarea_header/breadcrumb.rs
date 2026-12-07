@@ -101,15 +101,26 @@ impl GhostexGpuiApp {
         // With the card stepping around the macOS lights in the rail's top slot
         // (`work_area_card_notch`), the band starts at the step's edge
         // (render/workarea_header/band.rs), so the row keeps the bell at its window x, a few points
-        // past the tab. While the sidebar slides open the step narrows as the card moves right, and
-        // the row holds that x until the card's own edge padding passes it.
+        // past the tab (`mac_lights_tab_button_x`). While the sidebar slides open the step
+        // narrows as the card moves right, and the row holds that x until the card's own edge
+        // padding passes it.
         let leading_inset = match self.work_area_card_notch() {
-            Some(notch) => (sidebar_toggle_leading_x(true)
+            Some(notch) => (mac_lights_tab_button_x()
                 - self.sidebar_rail_width()
                 - self.work_area_frame_left_gutter(false)
                 - self.work_area_card_notch_full_width())
             .max(WORKAREA_HEADER_EDGE_PADDING + WORK_AREA_FRAME_BORDER - notch.width)
             .max(0.0),
+            // The Floating sidebar layout draws no step, but the floating panel steps around the
+            // lights there too (`floating_reveal_lights_tab`), so the bell keeps the same x past
+            // the tab, clear of the panel's step while it is open.
+            None if self.sidebar_collapsed && self.window_lights_in_rail() => {
+                (mac_lights_tab_button_x()
+                    - self.sidebar_rail_width()
+                    - self.work_area_frame_left_gutter(false)
+                    - WORK_AREA_FRAME_BORDER)
+                    .max(WORKAREA_HEADER_EDGE_PADDING)
+            }
             // Inside the work area frame's card the header starts one gutter plus the card's 1pt
             // border in from the window's edge, so the inset drops by both and the toggles land at
             // the window x `sidebar_toggle_leading_x` gives.

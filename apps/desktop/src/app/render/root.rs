@@ -282,6 +282,9 @@ impl Render for GhostexGpuiApp {
         }
         // Collapsing or expanding, the sidebar and its divider slide at their full width inside a
         // clip that tweens (panel_motion.rs).
+        // Where the lights are, before the rail, the card's step and the header lay out from it.
+        #[cfg(target_os = "macos")]
+        self.refresh_window_lights_span();
         let sidebar_frame = self.panel_motion.sidebar.frame();
         let rail = {
             let rail = self.render_sidebar_rail(window, cx);

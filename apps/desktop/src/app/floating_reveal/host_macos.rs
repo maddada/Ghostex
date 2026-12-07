@@ -32,19 +32,23 @@ unsafe extern "C" {
         slide_seconds: f64,
         window_controls: bool,
         radii: *const f64,
+        lights_tab: *const f64,
     ) -> bool;
     fn GhostexGpuiNativeSidebarRevealLeaving(popup: *mut c_void) -> bool;
     fn GhostexGpuiRevealEdgeSync(root: *mut c_void, visible: bool, x: f64, width: f64);
     fn GhostexGpuiRevealEdgeTake(root: *mut c_void, y_fraction: *mut f64) -> i32;
     fn GhostexGpuiSetWindowControlsHidden(root: *mut c_void, hidden: bool);
+    fn GhostexGpuiWindowLightsSpan(root: *mut c_void, left: *mut f64, right: *mut f64) -> bool;
 }
 
 /// What the native panel needs for its corners: whether it shows the main window's own traffic
-/// lights in its top-left (native/macos/GpuiSidebarReveal.m finds them on the window), and its
-/// corner radii (`floating_panel_corner_radii`).
+/// lights in its top-left (native/macos/GpuiSidebarReveal.m finds them on the window), its
+/// corner radii (`floating_panel_corner_radii`), and the step its top-left corner takes around the
+/// lights (`floating_reveal_lights_tab`) as width, height and inner radius, all 0 for none.
 struct NativeWindowControls {
     shown: bool,
     radii: [f64; 4],
+    lights_tab: [f64; 3],
 }
 
 /// The floating panel's corner radii: top-left, top-right, bottom-right, bottom-left. The
@@ -86,6 +90,16 @@ impl GhostexGpuiApp {
         };
     }
 
+    /// Reads where AppKit put this window's traffic lights, for the tab under them
+    /// (`mac_lights_tab_right`). Called at the start of every render of the main window, before
+    /// anything lays out from it.
+    pub(crate) fn refresh_window_lights_span(&self) {
+        let (mut left, mut right) = (0.0, 0.0);
+        if unsafe { GhostexGpuiWindowLightsSpan(self.parent_ns_view, &mut left, &mut right) } {
+            crate::app::helpers::set_mac_lights_span(left as f32, right as f32);
+        }
+    }
+
     fn native_window_controls(&self, content: FloatingRevealContent) -> NativeWindowControls {
         // Joined to the rail, the panel is square like the docked sidebar: it sits on no corner
         // of the window and on no card.
@@ -98,9 +112,15 @@ impl GhostexGpuiApp {
                 self.main_window_fullscreen,
             )
         };
+        let lights_tab = self
+            .floating_reveal_lights_tab(content)
+            .map_or([0.0; 3], |tab| {
+                [tab.width, tab.height, tab.radius()].map(f64::from)
+            });
         NativeWindowControls {
             shown: self.floating_reveal_carries_window_controls(content),
             radii: radii.map(f64::from),
+            lights_tab,
         }
     }
 
@@ -153,6 +173,7 @@ impl GhostexGpuiApp {
                     floating_reveal_slide_duration(cx.reduce_motion()).as_secs_f64(),
                     controls.shown,
                     controls.radii.as_ptr(),
+                    controls.lights_tab.as_ptr(),
                 )
             };
             if !visible {
@@ -221,6 +242,7 @@ impl GhostexGpuiApp {
                 floating_reveal_slide_duration(cx.reduce_motion()).as_secs_f64(),
                 controls.shown,
                 controls.radii.as_ptr(),
+                controls.lights_tab.as_ptr(),
             )
         };
         if !visible {
@@ -247,6 +269,7 @@ impl GhostexGpuiApp {
                 false,
                 0.0,
                 false,
+                std::ptr::null(),
                 std::ptr::null(),
             );
         }

@@ -14,3 +14,5 @@ mod model;
 mod render;
 
 pub(crate) use model::*;
+#[cfg(not(ghostex_web))]
+pub(crate) use render::window_lights_tab;
