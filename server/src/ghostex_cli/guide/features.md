@@ -5638,8 +5638,8 @@ version of the Projects features in Cursor and Claude Code.
   needs-you status "<outcome>" --detail "<markdown>"`. A coordinator's
   suggestion (bulb icon, `ghostex coordinator suggest`) opens with **Not now**,
   **Reply** and **Do it** instead of Seen: **Do it** tells the coordinator to go
-  ahead, **Reply** opens a box in the card to send it your own words (Enter
-  sends), and **Not now** only clears it. The card leaves at once and the message
+  ahead, **Reply** opens the usual reply box to send it your own words (or
+  put them in the chat box), and **Not now** only clears it. The card leaves at once and the message
   is retried on its own; you get a ping only if it can't be delivered. Statuses never count in the pink number, make a sound or
   send a notification: the Inbox header shows them as a small gray number of
   their own. **Catch up** in the Inbox header (there even while the Inbox is

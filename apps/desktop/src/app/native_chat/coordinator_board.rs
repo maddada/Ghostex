@@ -626,13 +626,6 @@ pub(crate) struct CoordinatorBoardView {
         gpui::Entity<gpui_component::input::InputState>,
         Vec<gpui::Subscription>,
     )>,
-    /// A suggestion card's open Reply box: its row key, the field (made in the panel's window) and
-    /// what hears its Enter (suggestion_card.rs). Dropped when the panel closes.
-    pub(super) suggestion_reply: Option<(
-        String,
-        gpui::Entity<gpui_component::input::InputState>,
-        Vec<gpui::Subscription>,
-    )>,
     /// The read-only answer in the panel was opened from the history window, so its band offers
     /// the way back (recent_panel.rs).
     pub(super) recent_back: bool,
