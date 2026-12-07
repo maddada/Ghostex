@@ -1109,8 +1109,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // The default dark look's pane outline since 2026-11-22 (see `darkThemePreset`); #d8664f before.
     ("workspaceActivePaneBorderColor", J::Str("#5581a9")),
     ("workspaceActivePaneBorderColorLight", J::Str("#5581a9")), // Light setup twin (setups.rs)
-    // CDXC:Settings 2026-11-08 DECISION: User: "to show traffic lights on macos when sidebar is collapsed (default to yes)". On: the window's buttons stay with the sidebar collapsed, as they did before the 2026-11-06 floating-sidebar change (GitHub #432), which off restores.
-    ("showWindowButtonsWhenSidebarCollapsed", J::Bool(false)),
     // CDXC:Workarea 2026-11-25 DECISION in apps/desktop/src/app/helpers/work_area_frame.rs: the work area stays the framed card by default; Floating sidebar is a choice.
     ("windowLayout", J::Str("framedWorkArea")),
     ("closeButtonsOnRight", J::Bool(false)),

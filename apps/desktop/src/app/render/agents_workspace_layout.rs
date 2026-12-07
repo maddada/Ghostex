@@ -87,7 +87,7 @@ impl GhostexGpuiApp {
         }
         self.sync_session_details_chats(cx);
         let top_inset = if floating {
-            0.0
+            self.floating_chat_lights_band()
         } else {
             self.workarea_header_column_top_inset(flows_under_header)
         };
