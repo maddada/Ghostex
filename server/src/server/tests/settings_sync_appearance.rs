@@ -67,7 +67,8 @@ async fn a_presets_custom_colour_depths_go_out_with_appearance() {
             "syncSpaces": false,
             "syncAppearance": true,
             "darkThemePreset": "custom",
-            "customSidebarTitlebarBackgroundTintColor": "#1c1c2c",
+            // Use a non-retired custom window tint so migrate_removed_theme_presets keeps it.
+            "customSidebarTitlebarBackgroundTintColor": "#234567",
             "themeSidebarContrast": -24,
             "themeWorkAreaContrast": -24,
             DARK_DEPTH: 85,

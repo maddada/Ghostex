@@ -589,21 +589,8 @@ mod tests {
     use super::*;
 
     fn db() -> Connection {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!("../storage/migrations/0041_coordinators.sql"))
-            .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0051_coordinator_remote_threads.sql"
-        ))
-        .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0052_coordinator_remote_thread_message.sql"
-        ))
-        .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0053_coordinator_remote_thread_activity.sql"
-        ))
-        .unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::storage::run_gxserver_migrations(&mut db).unwrap();
         db.execute(
             "INSERT INTO coordinators (projectId, sessionId, createdAt, updatedAt) VALUES ('P1', 'G1', 'x', 'x')",
             [],
