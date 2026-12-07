@@ -18,15 +18,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ghostex_gx_core::pending_actions::{
-    PENDING_ACTION_AUTO_ATTEMPTS, PENDING_ACTION_TRY_TIMEOUT_MS, PendingAction,
-    PendingActionOutcome, pending_action_outcome, pending_action_retry_delay_ms,
-    pending_action_row,
+    PENDING_ACTION_AUTO_ATTEMPTS, PENDING_ACTION_TRY_TIMEOUT_MS, PendingAction, PendingActionKind,
+    PendingActionOutcome, pending_action_call_outcome, pending_action_outcome,
+    pending_action_retry_delay_ms, pending_action_row,
 };
-use gpui::{App, AsyncApp, Global, Task, WeakEntity};
+use gpui::{App, AsyncApp, Entity, Global, Task, WeakEntity};
 use serde_json::Value;
 
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::{RecordStore, remove_record, scan_record_raw, write_record};
+use crate::app::gx_store::{RecordStore, gx_rpc, remove_record, scan_record_raw, write_record};
+use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::native_sidebar::pending_actions::{PendingActionCommand, SidebarPendingActions};
 
 const MIB: i64 = 1024 * 1024;
@@ -231,6 +232,7 @@ async fn try_until_settled(id: String, cx: &mut AsyncApp) {
         };
         let outcome = match address {
             Err(reason) => PendingActionOutcome::TryAgain(reason),
+            Ok(_) if action.kind.is_gxserver_call() => call(&action, cx).await,
             Ok(url) => {
                 let body = action.body.clone();
                 let (status, error) = cx
@@ -285,30 +287,81 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
     None
 }
 
-/// Where the action goes now: its address as queued, on the remote computer's current tunnel port
-/// for a remote one.
-fn address_now(action: &PendingAction, cx: &mut App) -> Result<String, String> {
-    let Some(machine_id) = action.machine_id.as_deref() else {
-        return Ok(action.url.clone());
-    };
+/// The remote computer's current tunnel to its gxserver, asked of any window that knows it.
+fn remote_target(machine_id: &str, cx: &mut App) -> Option<GpuiRemoteGxserverRequestTarget> {
     let apps = cx
         .try_global::<PendingActions>()
         .map(|queue| queue.apps.clone())
         .unwrap_or_default();
-    let target = apps
-        .iter()
+    apps.iter()
         .filter_map(WeakEntity::upgrade)
-        .find_map(|app| app.read(cx).gpui_remote_gxserver_request_target(machine_id));
-    let not_connected = || {
-        let name = crate::app::helpers::gpui_remote_machine_name_from_settings(machine_id)
-            .unwrap_or_else(|| "The other computer".to_string());
-        format!("{name} is not connected.")
+        .find_map(|app| app.read(cx).gpui_remote_gxserver_request_target(machine_id))
+}
+
+fn not_connected(machine_id: &str) -> String {
+    let name = crate::app::helpers::gpui_remote_machine_name_from_settings(machine_id)
+        .unwrap_or_else(|| "The other computer".to_string());
+    format!("{name} is not connected.")
+}
+
+/// Where the action goes now: its address as queued, on the remote computer's current tunnel port
+/// for a remote one. A gxserver call keeps its route; only its computer must be connected.
+fn address_now(action: &PendingAction, cx: &mut App) -> Result<String, String> {
+    let Some(machine_id) = action.machine_id.as_deref() else {
+        return Ok(action.url.clone());
     };
-    let target = target.ok_or_else(not_connected)?;
-    let mut url = url::Url::parse(&action.url).map_err(|_| not_connected())?;
+    let target = remote_target(machine_id, cx).ok_or_else(|| not_connected(machine_id))?;
+    if action.kind.is_gxserver_call() {
+        return Ok(action.url.clone());
+    }
+    let mut url = url::Url::parse(&action.url).map_err(|_| not_connected(machine_id))?;
     url.set_port(Some(target.local_port))
-        .map_err(|_| not_connected())?;
+        .map_err(|_| not_connected(machine_id))?;
     Ok(url.to_string())
+}
+
+/// Sends a gxserver call action (`url` is its route, `body` its params) to its computer's gxserver
+/// and, once it landed, does what its kind does with the answer.
+async fn call(action: &PendingAction, cx: &mut AsyncApp) -> PendingActionOutcome {
+    let remote = match action.machine_id.as_deref() {
+        None => None,
+        Some(machine_id) => match cx.update(|cx| remote_target(machine_id, cx)) {
+            Some(target) => Some(target),
+            None => return PendingActionOutcome::TryAgain(not_connected(machine_id)),
+        },
+    };
+    let params = serde_json::from_str::<Value>(&action.body).unwrap_or(Value::Null);
+    let result = gx_rpc(remote, &action.url, params).await;
+    let outcome = pending_action_call_outcome(
+        action.kind,
+        result
+            .as_ref()
+            .map(|_| ())
+            .map_err(|error| (error.unanswered, error.message.as_str())),
+    );
+    if let (PendingActionOutcome::Done, Ok(reply)) = (&outcome, result) {
+        let action = action.clone();
+        cx.update(|cx| landed(&action, &reply, cx));
+    }
+    outcome
+}
+
+/// What a landed gxserver call does with gxserver's answer.
+fn landed(action: &PendingAction, reply: &Value, cx: &mut App) {
+    match action.kind {
+        PendingActionKind::ShareLink => {
+            crate::app::window::share_link_popover::share_link_created(action, reply, cx);
+        }
+        PendingActionKind::PageSend | PendingActionKind::PageArchive => {}
+    }
+}
+
+/// The first workspace window's app still open, for a notice about an action.
+pub(crate) fn first_app(cx: &App) -> Option<Entity<GhostexGpuiApp>> {
+    cx.try_global::<PendingActions>()?
+        .apps
+        .iter()
+        .find_map(WeakEntity::upgrade)
 }
 
 /// Posts `body` to `url` as the page itself does (plain text); the status, `None` when gxserver

@@ -267,10 +267,18 @@ impl ShareLinkPopoverWindow {
         popover
     }
 
+    /// Reads the sharing state and has gxserver get the tunnel ready for Create meanwhile
+    /// (`prepare`, CDXC:Sharing 2026-12-07 WHY in server/src/sharing/provider.rs; an older gxserver
+    /// ignores it).
     fn reload(&mut self, cx: &mut Context<Self>) {
         let remote = self.remote.clone();
         cx.spawn(async move |this, cx| {
-            let result = gx_rpc(remote, "/api/sharing", json!({ "op": "read" })).await;
+            let result = gx_rpc(
+                remote,
+                "/api/sharing",
+                json!({ "op": "read", "prepare": true }),
+            )
+            .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
@@ -353,64 +361,62 @@ impl ShareLinkPopoverWindow {
         .detach();
     }
 
-    fn create_share(&mut self, cx: &mut Context<Self>) {
+    /// Create: the link is made on the way (a pending action, `app/pending_actions.rs`) and the
+    /// popover closes at once; a toast with Copy link says when it is ready, and a failed row in
+    /// the sidebar says why it was not (CDXC:Sharing 2026-12-07 on `share_link_created`).
+    fn create_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        self.busy = true;
-        self.error = None;
-        cx.notify();
         let expiry = EXPIRY_VALUES[self.expiry_index];
         let passcode = self.passcode_on;
-        let payload = match &self.target {
-            ShareLinkTarget::Page { page_id, .. } => json!({
-                "op": "createPage",
-                "pageId": page_id,
-                "expiry": expiry,
-                "requirePasscode": passcode,
-            }),
-            ShareLinkTarget::Port { port, title } => json!({
-                "op": "createPort",
-                "port": port,
-                "title": title,
-                "expiry": expiry,
-                "requirePasscode": passcode,
-            }),
+        let (payload, target_key, subject) = match &self.target {
+            ShareLinkTarget::Page { page_id, title } => (
+                json!({
+                    "op": "createPage",
+                    "pageId": page_id,
+                    "expiry": expiry,
+                    "requirePasscode": passcode,
+                }),
+                format!("page:{page_id}"),
+                title.clone(),
+            ),
+            ShareLinkTarget::Port { port, title } => (
+                json!({
+                    "op": "createPort",
+                    "port": port,
+                    "title": title,
+                    "expiry": expiry,
+                    "requirePasscode": passcode,
+                }),
+                format!("port:{port}"),
+                if title.trim().is_empty() {
+                    format!("Port {port}")
+                } else {
+                    title.clone()
+                },
+            ),
         };
-        let remote = self.remote.clone();
-        cx.spawn(async move |this, cx| {
-            let result = gx_rpc(remote, "/api/sharing", payload).await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                match result {
-                    Ok(reply) => {
-                        if let Some(state) = reply
-                            .get("status")
-                            .or_else(|| reply.get("state"))
-                            .filter(|v| v.is_object())
-                        {
-                            if this.remote.is_none() {
-                                update_active_shares_from_state(state);
-                            }
-                            this.state = Some(state.clone());
-                        } else {
-                            this.reload(cx);
-                        }
-                        if let Some(url) = reply["share"]["url"].as_str() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
-                            this.flash_copied("link", cx);
-                        }
-                        this.error = None;
-                        this.fit.refit();
-                    }
-                    Err(error) => {
-                        this.error = Some(error.message);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let machine_id = self.remote.as_ref().map(|remote| remote.machine_id.clone());
+        let id = format!(
+            "share\u{1f}{}\u{1f}{target_key}",
+            machine_id.as_deref().unwrap_or("local")
+        );
+        crate::app::pending_actions::enqueue(
+            ghostex_gx_core::pending_actions::PendingAction {
+                id,
+                kind: ghostex_gx_core::pending_actions::PendingActionKind::ShareLink,
+                subject,
+                machine_id,
+                url: "/api/sharing".to_string(),
+                body: payload.to_string(),
+                created_at_ms: chrono::Utc::now().timestamp_millis(),
+                attempts: 0,
+                failure: None,
+            },
+            cx,
+        );
+        window.remove_window();
     }
 
     fn stop_share(&mut self, share_id: String, cx: &mut Context<Self>) {
@@ -931,7 +937,7 @@ impl Render for ShareLinkPopoverWindow {
                     self.busy.then(|| modal_spinner(p.primary_button_text())),
                     ModalButtonTone::Primary,
                     self.busy,
-                    |this, _window, cx| this.create_share(cx),
+                    |this, window, cx| this.create_share(window, cx),
                     cx,
                 ));
         }
@@ -961,5 +967,91 @@ impl Render for ShareLinkPopoverWindow {
                 })
                 .child(card),
         )
+    }
+}
+
+/// A share link the Share link popover's Create queued has landed (`app/pending_actions.rs`): the
+/// sidebar's row is gone, and a toast says the link is ready with a Copy link button.
+///
+/// CDXC:Sharing 2026-12-07 DECISION:
+/// User: "creating a link to share it takes like 20 seconds after i click the button wish we can make it faster. OR we can move it to the "optimistic updates" dropdown in the top of the sidebar and have the user get a toast when one with a button to copy the link". Both: gxserver keeps the tunnel up and starts it when the popover opens (server/src/sharing/provider.rs), and Create closes the popover at once with a "Creating share link" row in the sidebar's pending list; when the link is ready a toast says so with Copy link (nothing is copied on its own); a failed link turns the row into a failed one with the reason and Retry.
+pub(crate) fn share_link_created(
+    action: &ghostex_gx_core::pending_actions::PendingAction,
+    reply: &Value,
+    cx: &mut App,
+) {
+    if action.machine_id.is_none()
+        && let Some(state) = reply
+            .get("status")
+            .or_else(|| reply.get("state"))
+            .filter(|state| state.is_object())
+    {
+        update_active_shares_from_state(state);
+    }
+    let Some(url) = reply["share"]["url"]
+        .as_str()
+        .filter(|url| !url.is_empty())
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let Some(app) = crate::app::pending_actions::first_app(cx) else {
+        return;
+    };
+    let passcode = reply["share"]["passcode"].as_str().map(str::to_string);
+    let toast_id = format!("share-link-ready:{}", action.id);
+    let description = match passcode {
+        Some(passcode) => format!("{}. Passcode {passcode}.", action.subject),
+        None => format!("{}.", action.subject),
+    };
+    // An id of its own: the toast's button removes the ready toast after `run`.
+    let copy_toast_id = format!("share-link-copied:{}", action.id);
+    let copy_app = app.downgrade();
+    let run: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(move |cx: &mut App| {
+        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+        let toast_id = copy_toast_id.clone();
+        let _ = copy_app.update(cx, |app, cx| {
+            app.upsert_gpui_app_toast(link_copied_toast(toast_id), cx);
+        });
+    });
+    app.update(cx, |app, cx| {
+        app.upsert_gpui_app_toast(
+            super::toast::GpuiAppToast {
+                copy_text: None,
+                id: toast_id,
+                level: super::toast::GpuiAppToastLevel::Success,
+                title: "Share link ready".to_string(),
+                description: Some(description),
+                loading: false,
+                persistent: true,
+                duration_ms: super::toast::GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                action: Some(super::toast::GpuiAppToastAction::ChatUndo(Box::new(
+                    super::toast::GpuiChatUndoToast {
+                        chat: gpui::WeakEntity::new_invalid(),
+                        command: json!({ "copyShareLink": action.id }),
+                        label: Some("Copy link".to_string()),
+                        run: Some(run),
+                    },
+                ))),
+                epoch: 0,
+            },
+            cx,
+        );
+    });
+}
+
+/// Shown in place of the ready toast once its Copy link was pressed.
+fn link_copied_toast(id: String) -> super::toast::GpuiAppToast {
+    super::toast::GpuiAppToast {
+        copy_text: None,
+        id,
+        level: super::toast::GpuiAppToastLevel::Success,
+        title: "Link copied".to_string(),
+        description: None,
+        loading: false,
+        persistent: false,
+        duration_ms: 2_500,
+        action: None,
+        epoch: 0,
     }
 }
