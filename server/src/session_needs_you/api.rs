@@ -1148,6 +1148,9 @@ pub(crate) fn turn_ended(state: &AppState, project_id: &str, session_id: &str, e
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
     };
+    if crate::coordinators::is_v1_silenced(&db, &(project_id.to_string(), session_id.to_string())) {
+        return;
+    }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let _lock = store::write_lock();
     let Ok(Some(session)) = repository.get_session(project_id, session_id) else {

@@ -762,6 +762,10 @@ impl GhostexGpuiApp {
         if self.has_open_app_modal() {
             return true;
         }
+        self.maybe_open_coordinators_v2_intro(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
         if CONNECT_DEVICE_HELD.load(std::sync::atomic::Ordering::Relaxed) {
             self.open_queued_connect_device_after_reply(1, cx);
             if self.has_open_app_modal() {

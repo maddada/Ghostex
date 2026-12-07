@@ -129,8 +129,27 @@ pub fn insert_coordinator_presentation_payload(
         );
         if is_coordinator {
             super::remote_threads::insert_coordinator_remote_threads(session, db, &key);
-            add_coordinator_unsnoozed_asks(session, unsnoozed_asks.get(&key).copied().unwrap_or(0));
-            set_session_coordinator_turn_needs_you(session, db, &key);
+            if super::v2_rollout::is_v1_silenced(db, &key) {
+                silence_presentation_coordinator(session);
+            } else {
+                add_coordinator_unsnoozed_asks(
+                    session,
+                    unsnoozed_asks.get(&key).copied().unwrap_or(0),
+                );
+                set_session_coordinator_turn_needs_you(session, db, &key);
+            }
+        }
+    }
+}
+
+/// Silences sidebar attention badges on a converted v1 coordinator backup while leaving all open
+/// asks and pages intact and readable when the user opens that chat.
+fn silence_presentation_coordinator(session: &mut Value) {
+    if let Some(object) = session.as_object_mut() {
+        object.insert("pendingQuestionCount".to_string(), Value::from(0));
+        object.insert("coordinatorV1Silenced".to_string(), Value::Bool(true));
+        if let Some(attention) = object.get_mut("attention").and_then(Value::as_object_mut) {
+            attention.remove("handoverNeedsYou");
         }
     }
 }
@@ -234,10 +253,14 @@ pub fn insert_coordinator_session_projection(
     if is_coordinator {
         let key = (project_id, session_id);
         super::remote_threads::insert_coordinator_remote_threads(presentation_session, db, &key);
-        add_coordinator_unsnoozed_asks(
-            presentation_session,
-            super::work::open_unsnoozed_ask_count(db, &key),
-        );
-        set_session_coordinator_turn_needs_you(presentation_session, db, &key);
+        if super::v2_rollout::is_v1_silenced(db, &key) {
+            silence_presentation_coordinator(presentation_session);
+        } else {
+            add_coordinator_unsnoozed_asks(
+                presentation_session,
+                super::work::open_unsnoozed_ask_count(db, &key),
+            );
+            set_session_coordinator_turn_needs_you(presentation_session, db, &key);
+        }
     }
 }

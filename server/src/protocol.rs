@@ -655,6 +655,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/readCoordinatorPlaybook"
         | "/api/setCoordinatorPlaybook"
         | "/api/readCoordinatorGuide"
+        // Coordinators v2 rollout: one-time startup notice, plain-language numbers page, and
+        // queued idle v1 -> v2 coordinator conversion (coordinators/v2_rollout.rs).
+        | "/api/readCoordinatorsV2Notice"
+        | "/api/dismissCoordinatorsV2Notice"
+        | "/api/openCoordinatorsV2NumbersPage"
+        | "/api/convertCoordinatorToV2"
         // The user's default coordinator setup (coordinators/setup.rs): a small JSON object.
         | "/api/readCoordinatorSetup"
         | "/api/setCoordinatorSetup"

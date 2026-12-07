@@ -101,6 +101,7 @@ fn cached_panel(
     work: Value,
     approvals: Value,
     lead: bool,
+    v2_upgrade: Value,
     previous: Option<&CachedPanel>,
 ) -> CachedPanel {
     let (approvals, relayed_waits) = split_relayed_waits(approvals);
@@ -122,6 +123,7 @@ fn cached_panel(
             && previous.summary["work"] == work
             && previous.summary["approvals"] == approvals
             && previous.summary["relayedWaits"] == relayed_waits
+            && previous.summary["v2Upgrade"] == v2_upgrade
             && (previous.summary.get("lead") == Some(&Value::Bool(true))) == lead
     }) {
         return CachedPanel {
@@ -164,6 +166,9 @@ fn cached_panel(
         // Marks an ordinary session that leads linked sessions (`lead_links`): gx-chat-core shows
         // the Workers pill and popover without coordinator-only chat chrome.
         summary["lead"] = Value::Bool(true);
+    }
+    if !v2_upgrade.is_null() {
+        summary["v2Upgrade"] = v2_upgrade;
     }
     let summary_digest = crate::server::chat_frame_dedupe::digest(&summary);
     CachedPanel {
@@ -371,6 +376,8 @@ struct PanelInputs {
         Vec<super::coming_pages::ComingPage>,
         Vec<(i64, Option<String>)>,
     ),
+    /// Coordinators v2 rollout summary (version, queued, idle, silenced, importBanner).
+    v2_upgrade: Value,
 }
 
 fn next_snooze_expiry(
@@ -1343,10 +1350,12 @@ pub fn refresh_coordinator_panels(
             threads_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
             remote_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
         );
+        let v2_upgrade = super::v2_rollout::v2_upgrade_panel_value(db, repository, &key);
         if let Some(last) = inputs.remove(&key).filter(|last| {
             panels.contains_key(&key)
                 && last.topic == topic
                 && last.coming == coming
+                && last.v2_upgrade == v2_upgrade
                 && last.built_at.elapsed() < PANEL_REBUILD_EVERY
                 && last.next_snooze_expiry.is_none_or(|expiry| now < expiry)
                 && last.custom_tags == custom_tags
@@ -1492,7 +1501,15 @@ pub fn refresh_coordinator_panels(
         if !being_built_entries.is_empty() {
             work["beingBuilt"] = Value::Array(being_built_entries);
         }
-        let panel = cached_panel(panel_rows, board, work, approvals, false, panels.get(&key));
+        let panel = cached_panel(
+            panel_rows,
+            board,
+            work,
+            approvals,
+            false,
+            v2_upgrade.clone(),
+            panels.get(&key),
+        );
         next.insert(key.clone(), panel);
         let next_snooze_expiry = next_snooze_expiry(&items, now);
         next_inputs.insert(
@@ -1507,6 +1524,7 @@ pub fn refresh_coordinator_panels(
                 next_snooze_expiry,
                 built_at: std::time::Instant::now(),
                 coming,
+                v2_upgrade,
             },
         );
     }
@@ -1548,6 +1566,7 @@ pub fn refresh_coordinator_panels(
             Value::Null,
             json!([]),
             true,
+            Value::Null,
             panels.get(&lead_key),
         );
         next.insert(lead_key, panel);
@@ -1574,6 +1593,7 @@ pub fn refresh_coordinator_panels(
                     Value::Null,
                     json!([]),
                     true,
+                    Value::Null,
                     Some(previous),
                 ),
             );
@@ -1675,7 +1695,15 @@ mod tests {
         assert_eq!(row["detail"], "Find the CPU churn");
         assert_eq!(row["recent"], true);
         assert_eq!(panel_rank(&row), 0);
-        let panel = cached_panel(vec![row], Value::Null, Value::Null, json!([]), false, None);
+        let panel = cached_panel(
+            vec![row],
+            Value::Null,
+            Value::Null,
+            json!([]),
+            false,
+            Value::Null,
+            None,
+        );
         assert_eq!(panel.summary["total"], 1);
         assert_eq!(panel.summary["threads"][0]["serverId"], "S4k");
 
