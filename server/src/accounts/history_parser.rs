@@ -25,11 +25,12 @@ pub(super) enum Source {
     Hermes,
     Empryo,
     Amp,
+    Cursor,
 }
 
 impl Source {
     /// Every agent the Usage window reads, in its order (usage_summary.rs).
-    pub const ALL: [Source; 16] = [
+    pub const ALL: [Source; 17] = [
         Source::Claude,
         Source::Codex,
         Source::Antigravity,
@@ -46,6 +47,7 @@ impl Source {
         Source::Hermes,
         Source::Empryo,
         Source::Amp,
+        Source::Cursor,
     ];
 
     /// The provider id clients see; for the newer agents, the agent id Ghostex launches them by.
@@ -67,6 +69,7 @@ impl Source {
             Self::Hermes => "hermes-agent",
             Self::Empryo => "empryo",
             Self::Amp => "amp",
+            Self::Cursor => "cursor",
         }
     }
 
@@ -89,6 +92,7 @@ impl Source {
             Self::Hermes => "Hermes",
             Self::Empryo => "Empryo",
             Self::Amp => "Amp",
+            Self::Cursor => "Cursor",
         }
     }
 
@@ -114,13 +118,17 @@ impl Source {
                 | Self::ZCode
                 | Self::Hermes
                 | Self::Amp
+                | Self::Cursor
         )
     }
 
     /// Whether its records sit in one store for every conversation, so a scoped answer keeps
     /// only the records of conversations it counts (usage_summary.rs).
     pub fn shared_store(self) -> bool {
-        matches!(self, Self::OpenCode | Self::ZCode | Self::Hermes)
+        matches!(
+            self,
+            Self::OpenCode | Self::ZCode | Self::Hermes | Self::Cursor
+        )
     }
 
     /// Whether what was read stays when the files no longer hold it: ZCode and Hermes delete old
@@ -157,6 +165,7 @@ impl Source {
             Self::Hermes => ("#e879f9", "#a21caf"),
             Self::Empryo => ("#d4a373", "#8a5a2b"),
             Self::Amp => ("#f26d5b", "#c0392b"),
+            Self::Cursor => ("#4a90e2", "#2563eb"),
         }
     }
 
@@ -179,6 +188,7 @@ impl Source {
             Self::Hermes => "hermes-agent",
             Self::Empryo => "empryo",
             Self::Amp => "amp-cli",
+            Self::Cursor => "cursor-cli",
         }
     }
 }
@@ -291,7 +301,8 @@ impl Parser {
             | Source::Dsh
             | Source::ZCode
             | Source::Hermes
-            | Source::Amp => false,
+            | Source::Amp
+            | Source::Cursor => false,
             Source::Codex => [
                 b"session_meta".as_slice(),
                 b"turn_context",

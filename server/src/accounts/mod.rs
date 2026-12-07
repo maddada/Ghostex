@@ -25,6 +25,7 @@ mod history_amp;
 mod history_antigravity;
 mod history_codebuddy;
 mod history_commandcode;
+mod history_cursor;
 mod history_dsh;
 mod history_empryo;
 mod history_grok;
