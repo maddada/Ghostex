@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::agents::dispatch_agent_endpoint;
+use crate::agents::dispatch_agent_endpoint_with_presence;
 use crate::domain::DomainRepository;
 use crate::server::{
     log_agent_activity_transition, schedule_presentation_session_delta,
@@ -139,13 +139,14 @@ fn hand_back_to_detection(
     params.insert("sessionId".to_string(), json!(session_id));
     params.insert("restoreDetectionActivity".to_string(), restored);
     let endpoint = "/api/updateAgentActivity";
-    let Ok(output) = dispatch_agent_endpoint(
+    let Ok(output) = dispatch_agent_endpoint_with_presence(
         &repository,
         &db,
         &state.paths.home_dir,
         endpoint,
         &params,
         None,
+        Some(&state.client_presence),
     ) else {
         return;
     };
@@ -334,13 +335,14 @@ pub(crate) fn apply_program_status(
         params.insert("reuseAttentionEventId".to_string(), json!(event_id));
     }
     let endpoint = "/api/updateAgentActivity";
-    let Ok(output) = dispatch_agent_endpoint(
+    let Ok(output) = dispatch_agent_endpoint_with_presence(
         &repository,
         &db,
         &state.paths.home_dir,
         endpoint,
         &params,
         None,
+        Some(&state.client_presence),
     ) else {
         return;
     };

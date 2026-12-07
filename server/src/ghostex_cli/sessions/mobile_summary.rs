@@ -707,6 +707,16 @@ fn to_mobile_sidebar_spaces(spaces_state: Option<&Value>) -> Option<Value> {
             if space.get("hidden").and_then(Value::as_bool) == Some(true) {
                 row["hidden"] = json!(true);
             }
+            // The Space's uploaded logo (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs
+            // `is_space_logo`); a phone older than it ignores the field and keeps the icon. With
+            // `--icon-refs` it travels as `logoRef` (icon_refs.rs).
+            if let Some(logo) = space
+                .get("logo")
+                .and_then(Value::as_str)
+                .filter(|logo| ghostex_gx_protocol::is_space_logo(logo))
+            {
+                row["logo"] = json!(logo);
+            }
             spaces.insert(space_id.clone(), row);
         }
     }

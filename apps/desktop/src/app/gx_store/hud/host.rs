@@ -299,7 +299,10 @@ impl GhostexGpuiApp {
             || !changes.projects_removed.is_empty()
             || !changes.project_order_changed.is_empty()
             || !changes.connection_changed.is_empty()
-            || changes.side_state.any()
+            || changes.side_state.workspace_groups
+            || changes.side_state.project_collections
+            || changes.side_state.spaces
+            || changes.side_state.custom_session_tags
             || changes.focus_changed
             // A parked remote project counts that machine's sessions.
             || changes

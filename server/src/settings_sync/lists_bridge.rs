@@ -131,6 +131,18 @@ impl Engine<'_> {
                     continue;
                 }
             }
+            if value.is_some() {
+                let before = registry.removed_accounts.len();
+                registry.removed_accounts.retain(|removed| removed != id);
+                changed |= registry.removed_accounts.len() != before;
+            } else if !registry
+                .removed_accounts
+                .iter()
+                .any(|removed| removed == id)
+            {
+                registry.removed_accounts.push(id.to_string());
+                changed = true;
+            }
             changed |= apply_synced_account(&mut accounts, id, value.as_ref(), from);
         }
         if !changed {

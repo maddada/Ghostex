@@ -62,6 +62,8 @@ fn guardrails() -> Section {
             row("permissionsHomeFolders", "Folders agents can't read in your home folder", "Set under Settings > Agents > Home folder."),
             row("permissionsConnectors", "Connectors rules", "What agents may do through your connected apps is set under Settings > Connectors."),
             row("autopilotHardLimits", "Hard limits", "Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done."),
+            // CDXC:Autopilot 2026-12-07 DECISION in server/src/autopilot/allowed_folders.rs (#1345).
+            row("autopilotAllowedFolders", "Allowed folders", "Folders outside the project where Autopilot may still change and delete files, such as the temporary folders a build tool leaves behind. Shown while Delete outside the project or Change files outside the project is off; Edit folders opens the list to add or remove them. Keys, logins and settings files stay protected inside them, and / or your home folder can't be added. Also ghostex autopilot allowed-folders list|add|remove."),
             row("autopilotGhCommands", "GitHub commands", "What Autopilot does with GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor, or Hold the risky ones. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky."),
         ],
     )

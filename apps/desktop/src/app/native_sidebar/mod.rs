@@ -67,6 +67,7 @@ mod session_list;
 pub(crate) mod sessions;
 mod space_drag;
 mod space_gesture;
+mod space_tint;
 pub(crate) mod state;
 pub(crate) mod status;
 mod sticky;

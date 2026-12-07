@@ -635,7 +635,7 @@ impl GhostexGpuiApp {
 /// coordinator's red dot while a worker under it waits on the user alone, a lead's linked
 /// sessions' stack with its own; `None` while there is none, so the row draws its own dot.
 ///
-/// CDXC:Coordinators 2026-12-04 SEE-ALSO: the user's decision on gx-core `SessionRow::is_worker` ("the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar"); the phone draws the same in apps/mobile/app/src/components/sessions/SessionRow.tsx.
+/// CDXC:Coordinators 2026-12-07 SEE-ALSO: the user's decision on gx-core `SessionRow::is_worker` ("pls show yellow (working) dot for the workers that are running here in the sidebar"): a worker's row draws only its own yellow working dot (sessions.rs `worker_working_dot`), its coordinator the dots above; the phone draws the coordinator's dots the same in apps/mobile/app/src/components/sessions/SessionRow.tsx but no worker dot yet.
 pub(crate) fn folded_status_indicator(
     session: &NativeSidebarSession,
     scale: f32,

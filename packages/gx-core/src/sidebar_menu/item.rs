@@ -96,6 +96,9 @@ pub struct MenuItem {
     /// Text behind an (i) icon at the row's end, shown as a tooltip while it is hovered (a tap
     /// shows it on the phone).
     pub info: Option<String>,
+    /// A project or group header's button that starts a session there (`startsSession`): with
+    /// Always show new session on headers on, the header draws these at rest, not only on hover.
+    pub starts_session: bool,
 }
 
 impl MenuItem {
@@ -170,6 +173,12 @@ impl MenuItem {
         self
     }
 
+    /// A header button that starts a session (`starts_session`).
+    pub(crate) fn starting_session(mut self) -> Self {
+        self.starts_session = true;
+        self
+    }
+
     pub(crate) fn with_tag(mut self, tag: &str) -> Self {
         self.tag = Some(tag.to_string());
         self
@@ -233,6 +242,7 @@ impl MenuItem {
         flag("separator", self.separator);
         flag("primary", self.primary);
         flag("badge", self.badge);
+        flag("startsSession", self.starts_session);
         // Always present: see the type's comment. A refresh of an open panel reads these two and
         // the label, and can only copy a key it finds.
         object.insert("checked".to_string(), Value::Bool(self.checked));

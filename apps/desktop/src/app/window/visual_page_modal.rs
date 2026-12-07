@@ -88,6 +88,17 @@ const FLUSH_DRAFT: &str = "window.ghostex&&ghostex.__flush&&ghostex.__flush();";
 /// How long the app's quit waits for the page's flush, inside GPUI's 200 ms `SHUTDOWN_TIMEOUT`.
 pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 
+/// Whether the page's view stays off screen until the page has loaded, with the window's opening
+/// message showing in its place.
+///
+/// CDXC:SessionChat 2026-12-07 WHY:
+/// User, on the Linux desktop while gxserver was overloaded: "wtf is this status page? it's completely blank". Linux cannot hold the page's view see-through until the page paints (cef/shell/page_first_paint.rs), so the view went on screen at once, filled with the top colour of the page's own dusk or dawn, and stayed that way for as long as gxserver took to send the page: a window that looked exactly like a page with nothing on it, with only a small spinner in its band. There the view now stays off screen until the page has loaded (an unmapped X host window keeps loading, `set_native_view_visible` in cef/linux_x11.rs), and the window says "Opening the page…", then why it waits (`SLOW_OPEN_AFTER`). On macOS and Windows the view is see-through until the page paints, so the same message shows through it.
+const VIEW_WAITS_FOR_LOAD: bool = cfg!(target_os = "linux");
+/// How long a page may take to load before the window says that Ghostex is busy.
+const SLOW_OPEN_AFTER: Duration = Duration::from_secs(4);
+/// The second line of the opening message once `SLOW_OPEN_AFTER` passed.
+const SLOW_OPEN_LINE: &str = "Ghostex is busy, so this page is taking longer than usual.";
+
 pub(crate) enum VisualPageModalCommand {
     /// Escape, the close button, or the page closing itself once its answers were sent.
     Close,
@@ -180,8 +191,11 @@ pub(crate) struct GpuiVisualPageModalWindow {
     dictation: Option<crate::app::page_dictation::PageDictation>,
     /// Reads the page's bridge, for Dictate and for Send and Archive (`page_submit.rs`).
     _page_bridge: Option<Task<()>>,
-    /// The page has loaded once; until then the header shows a spinner.
+    /// The page has loaded once; until then the header shows a spinner and the page's area says
+    /// it is opening (`opening_message`).
     loaded: bool,
+    /// The page has taken `SLOW_OPEN_AFTER` without loading, so the window says why it waits.
+    slow_open: bool,
     error: Option<String>,
     focus_handle: FocusHandle,
     /// The page's id on the gxserver that serves it, for Refresh.
@@ -256,6 +270,24 @@ pub(super) async fn fade_out_and_close(
     }
 }
 
+/// "Opening the page…", and once `slow` why it is taking a while.
+fn opening_message(slow: bool) -> impl IntoElement {
+    v_flex()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(28.0))
+        .text_center()
+        .child(ghostex_i18n::tr("Opening the page…"))
+        .when(slow, |this| {
+            this.child(
+                div()
+                    .text_size(px(12.5))
+                    .max_w(px(260.0))
+                    .child(ghostex_i18n::tr(SLOW_OPEN_LINE)),
+            )
+        })
+}
+
 /// Which side of the floating window's top band holds its controls, as the page's
 /// `data-gx-controls` attribute (`server/src/visual_pages/kit.rs`).
 pub(super) fn controls_side_attr(on_left: bool) -> &'static str {
@@ -322,7 +354,12 @@ impl GpuiVisualPageModalWindow {
                     wait.await;
                 }
             }),
-            cx.on_release(|this, cx| this.flush_draft(cx)),
+            cx.on_release(|this, cx| {
+                this.flush_draft(cx);
+                if !this.loaded {
+                    open_timing::finish_page(&this.url, "closedBeforeLoad");
+                }
+            }),
         ];
         let mut modal = Self {
             host,
@@ -343,6 +380,7 @@ impl GpuiVisualPageModalWindow {
             dictation: None,
             _page_bridge: None,
             loaded: false,
+            slow_open: false,
             error: None,
             focus_handle,
             page_id,
@@ -568,6 +606,9 @@ impl GpuiVisualPageModalWindow {
                                 open_timing::mark("pageLoaded");
                                 open_timing::finish("loaded");
                                 this.loaded = true;
+                                if VIEW_WAITS_FOR_LOAD && let Some(surface) = &this.surface {
+                                    surface.update(cx, |surface, _| surface.set_visible(true));
+                                }
                                 cx.notify();
                             }
                             this.send_question_step_keys(cx);
@@ -657,9 +698,23 @@ impl GpuiVisualPageModalWindow {
                 self.install_page_bridge(&surface, shown, window, cx);
                 surface.update(cx, |surface, _| {
                     surface.show_when_placed();
-                    surface.set_visible(true);
+                    if !VIEW_WAITS_FOR_LOAD {
+                        surface.set_visible(true);
+                    }
                 });
                 self.surface = Some(surface);
+                let slow = cx.background_executor().timer(SLOW_OPEN_AFTER);
+                cx.spawn(async move |this, cx| {
+                    slow.await;
+                    let _ = this.update(cx, |this, cx| {
+                        if !this.loaded && this.error.is_none() {
+                            open_timing::mark("slowOpenShown");
+                            this.slow_open = true;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
                 self.follow_page_glass(window, cx);
             }
             Err(error) => {
@@ -1003,9 +1058,27 @@ impl Render for GpuiVisualPageModalWindow {
                             ),
                     ),
                     None if web_runtime_loading() => this.child(web_runtime_loading_message()),
-                    None => this.child(ghostex_i18n::tr("Opening the page…")),
+                    None => this.child(opening_message(self.slow_open)),
                 }
             })
+            // Under the page's view until the page has loaded: the view is see-through until it
+            // paints, or off screen (`VIEW_WAITS_FOR_LOAD`). Drawn only, never pressed.
+            .when(
+                self.surface.is_some() && !self.loaded && self.error.is_none(),
+                |this| {
+                    this.relative().child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.0))
+                            .text_color(hsla(p.muted))
+                            .child(opening_message(self.slow_open)),
+                    )
+                },
+            )
             .when_some(self.error.clone(), |this, error| {
                 this.flex()
                     .items_center()

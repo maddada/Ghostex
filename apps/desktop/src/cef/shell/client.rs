@@ -21,6 +21,8 @@ wrap_client! {
         focus_handler: Option<FocusHandler>,
         keyboard_handler: Option<KeyboardHandler>,
         download_handler: Option<DownloadHandler>,
+        jsdialog_handler: Option<JsdialogHandler>,
+        app_initiated_close: StdRc<Cell<bool>>,
     }
 
     impl Client {
@@ -34,6 +36,10 @@ wrap_client! {
 
         fn download_handler(&self) -> Option<DownloadHandler> {
             self.download_handler.clone()
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            self.jsdialog_handler.clone()
         }
 
         // A page that is not on screen never raises the Open panel (hidden_page_dialogs.rs).
@@ -76,6 +82,9 @@ wrap_client! {
             source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> c_int {
+            if self.app_initiated_close.get() {
+                return 1;
+            }
             if source_process != ProcessId::RENDERER {
                 return 0;
             }
@@ -188,6 +197,7 @@ wrap_load_handler! {
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
         code_editor_origin: Option<String>,
         page_load_end_handler: Option<PageLoadEndHandler>,
+        app_initiated_close: StdRc<Cell<bool>>,
     }
 
     impl LoadHandler {
@@ -198,6 +208,9 @@ wrap_load_handler! {
             can_go_back: c_int,
             can_go_forward: c_int,
         ) {
+            if self.app_initiated_close.get() {
+                return;
+            }
             if let Some(handler) = &self.page_metadata_handler {
                 handler(BrowserPageMetadataEvent::LoadingStateChanged {
                     is_loading: is_loading != 0,
@@ -213,6 +226,9 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: cef::TransitionType,
         ) {
+            if self.app_initiated_close.get() {
+                return;
+            }
             // Chromium drops the colour under the page with the page (browser_page_colours.rs).
             if let (Some(browser), Some(frame)) = (browser, frame)
                 && frame.is_main() != 0
@@ -223,7 +239,7 @@ wrap_load_handler! {
 
         fn on_load_end(
             &self,
-            _browser: Option<&mut cef::Browser>,
+            browser: Option<&mut cef::Browser>,
             frame: Option<&mut Frame>,
             _http_status_code: c_int,
         ) {
@@ -231,6 +247,15 @@ wrap_load_handler! {
                 return;
             };
             if frame.is_main() == 0 {
+                return;
+            }
+            if self.app_initiated_close.get() {
+                if let Some(browser) = browser {
+                    note_macos_deferred_close_navigated(
+                        browser.identifier(),
+                        &CefString::from(&frame.url()).to_string(),
+                    );
+                }
                 return;
             }
             report_main_frame_load_end(&self.page_load_end_handler);
@@ -253,12 +278,13 @@ wrap_load_handler! {
     pub(crate) struct GhostexGpuiExtensionBridgeLoadHandler {
         surface: ExtensionBridgeSurfaceSpec,
         page_load_end_handler: Option<PageLoadEndHandler>,
+        app_initiated_close: StdRc<Cell<bool>>,
     }
 
     impl LoadHandler {
         fn on_load_end(
             &self,
-            _browser: Option<&mut cef::Browser>,
+            browser: Option<&mut cef::Browser>,
             frame: Option<&mut Frame>,
             _http_status_code: c_int,
         ) {
@@ -266,6 +292,15 @@ wrap_load_handler! {
                 return;
             };
             if frame.is_main() == 0 {
+                return;
+            }
+            if self.app_initiated_close.get() {
+                if let Some(browser) = browser {
+                    note_macos_deferred_close_navigated(
+                        browser.identifier(),
+                        &CefString::from(&frame.url()).to_string(),
+                    );
+                }
                 return;
             }
             report_main_frame_load_end(&self.page_load_end_handler);
@@ -287,12 +322,13 @@ wrap_load_handler! {
 wrap_load_handler! {
     pub(crate) struct GhostexGpuiPageLoadEndHandler {
         load_end_handler: PageLoadEndHandler,
+        app_initiated_close: StdRc<Cell<bool>>,
     }
 
     impl LoadHandler {
         fn on_load_end(
             &self,
-            _browser: Option<&mut cef::Browser>,
+            browser: Option<&mut cef::Browser>,
             frame: Option<&mut Frame>,
             _http_status_code: c_int,
         ) {
@@ -300,6 +336,15 @@ wrap_load_handler! {
                 return;
             };
             if frame.is_main() == 0 {
+                return;
+            }
+            if self.app_initiated_close.get() {
+                if let Some(browser) = browser {
+                    note_macos_deferred_close_navigated(
+                        browser.identifier(),
+                        &CefString::from(&frame.url()).to_string(),
+                    );
+                }
                 return;
             }
 
@@ -313,6 +358,37 @@ wrap_load_handler! {
     }
 }
 
+// Fallback load handler for embedded browsers that carry no other load handler, so deferred
+// macOS close still observes when its closing blank navigation commits (GitHub #1357).
+wrap_load_handler! {
+    pub(crate) struct GhostexGpuiClosingLoadHandler {
+        app_initiated_close: StdRc<Cell<bool>>,
+    }
+
+    impl LoadHandler {
+        fn on_load_end(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            _http_status_code: c_int,
+        ) {
+            if !self.app_initiated_close.get() {
+                return;
+            }
+            let (Some(browser), Some(frame)) = (browser, frame) else {
+                return;
+            };
+            if frame.is_main() == 0 {
+                return;
+            }
+            note_macos_deferred_close_navigated(
+                browser.identifier(),
+                &CefString::from(&frame.url()).to_string(),
+            );
+        }
+    }
+}
+
 wrap_load_handler! {
     pub(crate) struct GhostexGpuiProjectWorkareaBridgeLoadHandler {
         manage_docs_resource_base_url: Option<String>,
@@ -320,12 +396,13 @@ wrap_load_handler! {
         // it nowhere (the Code view).
         bridge_page: Option<String>,
         page_load_end_handler: Option<PageLoadEndHandler>,
+        app_initiated_close: StdRc<Cell<bool>>,
     }
 
     impl LoadHandler {
         fn on_load_end(
             &self,
-            _browser: Option<&mut cef::Browser>,
+            browser: Option<&mut cef::Browser>,
             frame: Option<&mut Frame>,
             _http_status_code: c_int,
         ) {
@@ -333,6 +410,15 @@ wrap_load_handler! {
                 return;
             };
             if frame.is_main() == 0 {
+                return;
+            }
+            if self.app_initiated_close.get() {
+                if let Some(browser) = browser {
+                    note_macos_deferred_close_navigated(
+                        browser.identifier(),
+                        &CefString::from(&frame.url()).to_string(),
+                    );
+                }
                 return;
             }
             report_main_frame_load_end(&self.page_load_end_handler);

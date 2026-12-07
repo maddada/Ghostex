@@ -21,9 +21,15 @@ pub const SWITCH_KEY: &str = "sidebarSpacesEnabled";
 /// User: "i wanna add a feature called 'active projects' and it should just show the projects that i'm actively working on from all spaces in 1 place so i can jump between them easily without switching spaces ... should be feature can be disabled but enabled by default (can right click on Active Space button in the sidebar to remove it). should be shown on the left of all spaces and have star icon". Its switch is the first row under the Spaces switch in Settings > Sidebar & Sessions > Spaces, shown only while Spaces is on, and the star's right-click menu turns it off.
 pub const ACTIVE_PROJECTS_KEY: &str = "sidebarActiveProjects";
 
+/// The tint switch (`true` means on, the default): the selected Space's colour washes the
+/// sidebar, the top of the window and the selected rows (CDXC:Spaces 2026-12-07 DECISION in
+/// apps/desktop/src/app/helpers/space_tint.rs).
+pub const TINT_KEY: &str = "sidebarSpaceTint";
+
 /// The rows shown only while Spaces is on, which a Settings search leaves out while it is off.
 pub const SETTING_KEYS: &[&str] = &[
     ACTIVE_PROJECTS_KEY,
+    TINT_KEY,
     "sidebarSpaceSwitchBehavior",
     "sidebarSpaceFollowActiveSession",
 ];
@@ -49,6 +55,14 @@ pub fn enabled_with(read: impl Fn(&str) -> Option<bool>) -> bool {
 /// [`enabled_with`] over a settings object (the settings file or the desktop's snapshot).
 pub fn enabled(settings: &Map<String, Value>) -> bool {
     enabled_with(|key| settings.get(key).and_then(Value::as_bool))
+}
+
+/// Whether the selected Space's colour tints the app, over a settings object.
+pub fn tint_enabled(settings: &Map<String, Value>) -> bool {
+    settings
+        .get(TINT_KEY)
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| crate::default_value(TINT_KEY) == Some(&J::Bool(true)))
 }
 
 /// [`enabled`] over any settings value; a missing or non-object value reads the default.
