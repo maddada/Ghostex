@@ -721,6 +721,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
+    ("chatTypeToReply", J::Bool(true)),
     // CDXC:SessionChat 2026-12-03 SEE-ALSO: the user's words on the Branch changed card, off by
     // default, are on `branch_changed_card` in packages/gx-chat-core/src/extras/composer_cards.rs.
     ("chatBranchChangedCard", J::Bool(false)),

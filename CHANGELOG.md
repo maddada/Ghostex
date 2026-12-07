@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Type to reply:** select text in a chat message and just start typing: the Reply box opens holding what you type, without clicking Reply first. On by default; turn it off with Type to reply in Settings > Chat. On the computer and the web.
+
 ## 12.12.0 - 2026-12-07
 
 **Ghostex 12.12.0 is out.** Spaces get their own logo and tint the app in their colour, Live pages close the moment you press Send, share links are ready in a blink, one Permissions page decides how agents ask before acting, a Ghostex icon sits in the menu bar or tray even with the app closed, and the Inbox gathers reports under Statuses.

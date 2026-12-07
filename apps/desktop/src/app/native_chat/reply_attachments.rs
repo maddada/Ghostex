@@ -155,7 +155,7 @@ impl NativeChatView {
 
     /// Writes `text` into the Reply card's field with the caret at `caret` (UTF-16), through the
     /// card's own window; nothing when the card is gone.
-    fn set_reply_text(
+    pub(super) fn set_reply_text(
         &mut self,
         input: &Entity<TextareaState>,
         text: String,
