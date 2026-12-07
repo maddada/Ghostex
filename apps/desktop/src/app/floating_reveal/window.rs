@@ -50,6 +50,7 @@ impl Render for FloatingRevealWindow {
             let offset = window.viewport_size().width.as_f32() - width;
             let card = app.floating_reveal_card_inset(content) > 0.0;
             let joins_rail = app.floating_panel_joins_rail(content);
+            let lights_tab = app.floating_reveal_lights_tab(content);
             let sidebar_width = app.sidebar_width;
             sync_overlay_window_glass(
                 window,
@@ -160,6 +161,23 @@ impl Render for FloatingRevealWindow {
                             .right_0()
                             .w(px(WORK_AREA_FRAME_BORDER))
                             .bg(work_area_frame_border_color()),
+                    )
+                })
+                // Its top-left corner steps around the window's lights, leaving out the tab the work
+                // area card steps around (`floating_reveal_lights_tab`), and the hairline follows the
+                // step there too, laid out with the panel's content.
+                .when_some(lights_tab, |this, tab| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(offset))
+                            .w(px(width))
+                            .child(crate::app::element::floating_panel_lights_tab_edge(
+                                tab,
+                                work_area_frame_border_color(),
+                            )),
                     )
                 })
                 .into_any_element()

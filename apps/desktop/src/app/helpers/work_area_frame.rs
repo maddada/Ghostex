@@ -2,7 +2,7 @@
 //! around it and a hairline border, on every desktop platform. The elements that
 //! draw it are in `app/element/work_area_frame.rs`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui::{BoxShadow, Hsla, Pixels, Point, point, px};
 
@@ -114,6 +114,56 @@ pub(crate) fn workspace_traffic_light_position() -> Point<Pixels> {
         px(11.0 + WORK_AREA_FRAME_MARGIN),
         px(11.5 + WORK_AREA_FRAME_MARGIN),
     )
+}
+
+/// macOS: where the traffic lights start and end in the window, in points from its left edge: the
+/// close button's left and the zoom button's right, as AppKit lays them out
+/// (`refresh_window_lights_span` in app/floating_reveal/host_macos.rs reads them on every render of
+/// a workspace window). Packed as two f32 bit patterns; 0 until a window has been read.
+static MAC_LIGHTS_SPAN: AtomicU64 = AtomicU64::new(0);
+
+/// The lights' span before a window has been read: the close button at
+/// `workspace_traffic_light_position`, and three 14pt lights 23pt apart, as macOS 27 draws them.
+const MAC_LIGHTS_SPAN_FALLBACK: (f32, f32) = (
+    11.0 + WORK_AREA_FRAME_MARGIN,
+    11.0 + WORK_AREA_FRAME_MARGIN + 2.0 * 23.0 + 14.0,
+);
+
+/// Records where AppKit put the lights (`MAC_LIGHTS_SPAN`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn set_mac_lights_span(left: f32, right: f32) {
+    let packed = (u64::from(left.to_bits()) << 32) | u64::from(right.to_bits());
+    MAC_LIGHTS_SPAN.store(packed, Ordering::Relaxed);
+}
+
+fn mac_lights_span() -> (f32, f32) {
+    match MAC_LIGHTS_SPAN.load(Ordering::Relaxed) {
+        0 => MAC_LIGHTS_SPAN_FALLBACK,
+        packed => (
+            f32::from_bits((packed >> 32) as u32),
+            f32::from_bits(packed as u32),
+        ),
+    }
+}
+
+/// macOS: the window x of the right edge of the rail-coloured tab under the lights, which the work
+/// area card's corner and the floating panels step around (`window_lights_tab` in
+/// app/sidebar_rail/render.rs): as far past the green light as the red light starts from the
+/// window's edge.
+///
+/// CDXC:Titlebar 2026-12-08 DECISION:
+/// User, on the tab the work area card's corner takes around the lights with the sidebar hidden (Q775 A): "noy enogh padding on right side of fullscren button". The tab ended at window x 80, 3pt past the green light on macOS 27 (whose lights are 14pt and 23pt apart) against the 17pt the red light keeps from the window's edge. It now leaves the same room right of the green light as left of the red one, read from where AppKit lays the lights out, since their size and spacing change between macOS releases; the header's first button keeps its 4pt from the tab's edge.
+pub(crate) fn mac_lights_tab_right() -> f32 {
+    let (left, right) = mac_lights_span();
+    right + left
+}
+
+/// macOS: the window x where a row's first button starts past the tab under the lights, a little air
+/// from the tab's edge: the header's bell with the sidebar hidden (render/workarea_header/breadcrumb.rs),
+/// in the Framed work area and the Floating sidebar layout alike, and the floating sidebar's top row
+/// (`floating_sidebar_lights_row`).
+pub(crate) fn mac_lights_tab_button_x() -> f32 {
+    mac_lights_tab_right() + 4.0
 }
 
 /// The sidebar toggle's window x, whichever row draws it (the docked sidebar's top row or the

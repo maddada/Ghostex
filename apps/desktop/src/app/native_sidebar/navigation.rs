@@ -354,11 +354,13 @@ impl GhostexGpuiApp {
         // the header's toggle in view and keeps none. Supersedes the 2026-11-06 row that only kept
         // the lights clear.
         // The row keeps no toggle (the decision above), and the panel, which
-        // starts at the rail's edge, shows the window's own lights through it at their place in
-        // the corner (`floating_reveal_carries_window_controls`).
+        // starts at the rail's edge, steps around the window's own lights at their place in the
+        // corner (`floating_reveal_lights_tab`), so its buttons start past that step.
         let floating_toggle_x = floating_row.then(|| {
-            (crate::app::helpers::sidebar_toggle_leading_x(lights_row.is_some())
-                - self.floating_reveal_left_inset())
+            (lights_row.map_or(
+                crate::app::helpers::sidebar_toggle_leading_x(false),
+                |(x, _)| x,
+            ) - self.floating_reveal_left_inset())
             .max(5.0 * scale)
         });
         // The row starts at the left with a spacer before its right-aligned buttons.
