@@ -1205,15 +1205,18 @@ pub(crate) fn turn_ended(state: &AppState, project_id: &str, session_id: &str, e
         return;
     };
     let mut record = NeedsYouRecord::of(&session);
+    if record.open.iter().all(|item| item.notified) {
+        return;
+    }
+    // A to-do the user snoozed before its first alert (a Ghostex-made one can be snoozed before
+    // its turn ends) has been seen: it never alerts, now or when its snooze ends, as a snoozed
+    // ask comes back without a sound.
     let newly: Vec<String> = record
         .open
         .iter()
-        .filter(|item| !item.notified)
+        .filter(|item| !item.notified && !store::is_snooze_active(item.snoozed_until.as_deref()))
         .map(|item| item.title.clone())
         .collect();
-    if newly.is_empty() {
-        return;
-    }
     for item in &mut record.open {
         item.notified = true;
     }
@@ -1221,6 +1224,9 @@ pub(crate) fn turn_ended(state: &AppState, project_id: &str, session_id: &str, e
         return;
     }
     remember(project_id, session_id, &record);
+    if newly.is_empty() {
+        return;
+    }
     let body = match newly.as_slice() {
         [one] => format!("{}: {one}", super::INBOX_FULL_NAME),
         [first, rest @ ..] => format!(
