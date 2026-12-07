@@ -126,11 +126,16 @@ impl GhostexGpuiApp {
     /// the same answer, so it always ramps one surface out instead of crossfading two.
     pub(crate) fn workarea_header_surface_color(&self) -> gpui::Hsla {
         // Claude's page in the sessions column's place is not the chat (app/claude_web/column.rs).
-        if !window_glass_active() && !self.claude_on() && self.agents_column_meets_gpui_chat() {
+        let surface = if !window_glass_active()
+            && !self.claude_on()
+            && self.agents_column_meets_gpui_chat()
+        {
             gpui_session_chat_background_color()
         } else {
             workspace_nested_background()
-        }
+        };
+        // The selected Space's colour (helpers/space_tint.rs); the fade below starts from it.
+        space_tinted(surface, SpaceTintPart::Header)
     }
 
     /// How far below the window's top edge a column starts: nothing when its content really does
@@ -173,9 +178,11 @@ impl GhostexGpuiApp {
         if window_glass_active() {
             return fade;
         }
+        // It starts from the header's tinted colour and fades to the chat beneath.
+        let top = space_tinted(background, SpaceTintPart::Header);
         fade.bg(gpui::linear_gradient(
             180.0,
-            gpui::linear_color_stop(background, 0.0),
+            gpui::linear_color_stop(top, 0.0),
             gpui::linear_color_stop(background.opacity(0.0), 1.0),
         ))
     }

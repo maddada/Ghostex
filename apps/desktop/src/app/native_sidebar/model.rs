@@ -268,6 +268,9 @@ pub(crate) struct NativeSidebarSpace {
     /// `SpaceView::joined_workspace`). Its hover card names that workspace.
     #[serde(default)]
     pub(crate) joined_workspace: Option<(String, String)>,
+    /// The uploaded logo the tile draws in place of `icon` (gx-core `SpaceView::logo`).
+    #[serde(default)]
+    pub(crate) logo: Option<String>,
 }
 
 impl NativeSidebarSpace {

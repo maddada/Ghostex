@@ -10,6 +10,7 @@ pub(crate) mod drag_ghost;
 pub(crate) mod floating_glass;
 pub(crate) mod indicator_animation;
 pub(crate) mod markdown_table_csv;
+pub(crate) mod space_tint;
 pub(crate) mod theme_roles;
 #[allow(dead_code, unused_imports)]
 pub(crate) mod titlebar {
@@ -58,6 +59,7 @@ pub(crate) use ids::*;
 pub(crate) use indicator_animation::*;
 pub(crate) use project::*;
 pub(crate) use sidebar::*;
+pub(crate) use space_tint::*;
 pub(crate) use theme_roles::*;
 pub(crate) use titlebar::*;
 pub(crate) use web::*;

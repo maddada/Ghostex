@@ -341,6 +341,17 @@ impl GhostexGpuiApp {
                 message.insert(field.to_string(), serde_json::json!(value));
             }
         }
+        // The logo is a data URL far past the 256 above, and `null` removes it (gx-protocol
+        // `is_space_logo`); gx-core and gxserver drop anything that is not a logo.
+        match command.get("logo") {
+            Some(serde_json::Value::String(logo)) if ghostex_gx_protocol::is_space_logo(logo) => {
+                message.insert("logo".to_string(), serde_json::json!(logo));
+            }
+            Some(serde_json::Value::Null) => {
+                message.insert("logo".to_string(), serde_json::Value::Null);
+            }
+            _ => {}
+        }
         // Deleting the Space a section is filtered by leaves that section naming a Space that is
         // gone, and the sidebar's own state is the store's since M5 piece 7c
         // (gx_store/sidebar_ui_paths.rs).

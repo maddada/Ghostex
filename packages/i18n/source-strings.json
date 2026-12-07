@@ -439,7 +439,7 @@
  "Also at a limit",
  "Also install its skill for your agents",
  "Also list the enabled hover buttons in the session right-click menu, in their usual place in the menu. Close is never listed while it is on the card. Turn off to leave every button out of the menu once it is on the card.",
- "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers and in Thread models, where the agent has them. Coordinators work best on High or XHigh.",
+ "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.",
  "Also open the Ghostex app",
  "Also rename the git branch",
  "Also send the crash report to Ghostex",

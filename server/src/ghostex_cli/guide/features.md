@@ -1047,8 +1047,8 @@ included, and a Space with no sessions says so. Spaces are shared by all your
 connected computers, so every computer's sessions follow the active Space; with
 Computers set to A tab each, sessions on your other computers stay in the list in
 every Space under their computer's name. Switch Space by clicking it, swiping sideways over
-the list, dragging sideways on an empty part of the list, or with
-Cmd+Option+Shift+1 to 9, with the same slide as the Project sidebar. The filter
+the list, dragging sideways on an empty part of the list, or with the Go to
+Space hotkeys (Ctrl+1 to 9 on a Mac), with the same slide as the Project sidebar. The filter
 narrows inside the active Space: its Projects list holds that Space's projects,
 and, with Separate by machine on, its Spaces list offers only other computers'
 Spaces. A session you start, or a draft you move, in a project of another Space
@@ -1410,9 +1410,10 @@ button or a Space icon and choosing New Space, or from the More menu when
 Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
-To jump straight to a Space, press Cmd+Option+Shift+1 to 9 (Ctrl+Alt+Shift+1 to 9
-on Windows and Linux) for the first to ninth Space in the order the Space row
-shows them; rebind them under Go to Space 1-9 in Settings > Hotkeys.
+To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
+still works there too) or Ctrl+Alt+Shift+1 to 9 on Windows and Linux, for the
+first to ninth Space in the order the Space row shows them; rebind them under
+Go to Space 1-9 in Settings > Hotkeys.
 **Active projects** is the star at the start of the Space row, before your
 Spaces. Click it to see, in one list, the projects you are working on from
 every Space and every connected computer: any project with a session working,
@@ -3307,7 +3308,10 @@ mark and each question under its options already right; `ghostex visual build
 writes a status page: a title that says the outcome, a one-line summary, a row
 of chips, a few short points, what is left, and the full report folded under
 Details. When a coordinator or its thread ends a long reply with no page,
-Ghostex builds the same kind of page from the reply itself. The reader switches a page between Dark
+Ghostex builds the same kind of page from the reply itself, and shows it only
+when it passes the same checks as `ghostex show` (its text shows, nothing
+overflows, and its title says what happened rather than the session's name).
+The reader switches a page between Dark
 and Light in the ⋯ menu of the floating page window, of the Files view's page
 header, and of the phone's page sheet (in a browser, the switch stays beside
 the page's title).
@@ -5598,9 +5602,11 @@ version of the Projects features in Cursor and Claude Code.
   **Being built** with its count lists the Live pages you asked for that are not
   ready yet: click it (tap it on the phone) for each page's title, what you asked
   in your own words, which thread (or the coordinator itself) is making it, when
-  you asked and how far along it is (Being built, Almost ready once its thread
-  handed it in, or Stopped when its thread ended first, with **Restart**, which
-  asks the coordinator to start it again on the same brief, and **Drop**). A page
+  you asked and how far along it is (Almost ready once its thread handed it in,
+  or Stopped when its thread ended first, with **Restart**, which asks the
+  coordinator to start it again on the same brief, and **Drop**). On the computer
+  and the web, **Read message** shows the whole message you asked for the page in,
+  with the pictures you sent, as the chat shows it. A page
   leaves the list when it is shown and then waits in the Inbox like any Live page
   (under Statuses when it asks nothing).
   A coordinator adds a thread's page with `ghostex coordinator start-thread
@@ -5927,7 +5933,8 @@ version of the Projects features in Cursor and Claude Code.
   --use-ghostex` moves off an old copy.
 - **Settings > Coordinators**: one setup every coordinator shares. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
-  for large and complex, hard and focused, and simple work. **When usage runs
+  for large and complex, hard and focused, and simple work; each effort list
+  holds every level that model has (Max included). **When usage runs
   low** picks what new threads do once every account of their agent has little
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or

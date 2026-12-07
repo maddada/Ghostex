@@ -18,6 +18,12 @@ use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+
+// Included by path so the native-modal demo, which compiles this file on its own, builds it too.
+#[path = "space_editor_logo.rs"]
+mod space_editor_logo;
+use space_editor_logo::*;
 
 /// `APP_MODAL_HOST_SIDEBAR_SPACE_EDITOR_WINDOW_WIDTH`.
 pub(crate) const SPACE_EDITOR_MODAL_WIDTH: f32 = 480.0;
@@ -35,6 +41,11 @@ const DESCRIPTION: &str = "A Space is a saved sidebar filter. Add groups and ung
 const NAME_LABEL: &str = "Name";
 const ICON_LABEL: &str = "Icon";
 const COLOR_LABEL: &str = "Color";
+const LOGO_LABEL: &str = "Logo";
+const LOGO_HINT: &str = "Shown in the Space's tile in place of the icon.";
+const UPLOAD_LOGO: &str = "Upload logo";
+const REPLACE_LOGO: &str = "Replace logo";
+const REMOVE_LOGO: &str = "Remove logo";
 const SEARCH_ICONS: &str = "Search icons";
 const NO_MATCHING_ICONS: &str = "No matching icons";
 const CANCEL: &str = "Cancel";
@@ -187,6 +198,8 @@ pub(crate) struct SpaceEditorModalConfig {
     pub(crate) initial_name: Option<String>,
     pub(crate) initial_icon: Option<String>,
     pub(crate) initial_color: Option<String>,
+    /// The Space's uploaded logo (gx-protocol `is_space_logo`).
+    pub(crate) initial_logo: Option<String>,
     pub(crate) palette: ModalPalette,
 }
 
@@ -196,6 +209,8 @@ pub(crate) enum SpaceEditorModalCommand {
         name: String,
         icon: String,
         color: String,
+        /// The logo the Space keeps; `None` removes it.
+        logo: Option<String>,
     },
     Delete,
     Cancel,
@@ -210,6 +225,12 @@ pub(crate) struct GpuiSpaceEditorModalWindow {
     name: gpui::Entity<InputState>,
     icon: usize,
     color: String,
+    /// The uploaded logo (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs `is_space_logo`)
+    /// and its decoded preview.
+    logo: Option<String>,
+    logo_image: Option<Arc<gpui::Image>>,
+    /// Why the last picked file could not become a logo.
+    logo_error: Option<&'static str>,
     picker_open: bool,
     picker_search: gpui::Entity<InputState>,
     /// cmdk's `data-selected` row, as an index into the filtered results.
@@ -261,7 +282,7 @@ impl GpuiSpaceEditorModalWindow {
             let len = input.value().len();
             input.set_selected_range(0..len, cx);
         });
-        Self {
+        let mut this = Self {
             host,
             palette: config.palette,
             mode: config.mode,
@@ -270,6 +291,9 @@ impl GpuiSpaceEditorModalWindow {
             color: config
                 .initial_color
                 .unwrap_or_else(|| SPACE_EDITOR_COLORS[0].0.to_string()),
+            logo: None,
+            logo_image: None,
+            logo_error: None,
             picker_open: false,
             picker_search,
             picker_highlight: None,
@@ -278,7 +302,59 @@ impl GpuiSpaceEditorModalWindow {
             fit: ModalFit::new(),
             focus_handle,
             _subscriptions: subscriptions,
-        }
+        };
+        this.set_logo(
+            config
+                .initial_logo
+                .filter(|logo| ghostex_gx_protocol::is_space_logo(logo)),
+        );
+        this
+    }
+
+    fn set_logo(&mut self, logo: Option<String>) {
+        self.logo_image = logo
+            .as_deref()
+            .and_then(space_logo_png)
+            .map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
+        self.logo = logo;
+    }
+
+    /// Upload logo: a file panel, then the picture shrunk off the UI thread.
+    fn pick_logo(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(UPLOAD_LOGO.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let logo = cx
+                .background_spawn(async move { space_logo_from_path(&path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match logo {
+                    Ok(logo) => {
+                        this.logo_error = None;
+                        this.set_logo(Some(logo));
+                    }
+                    Err(message) => this.logo_error = Some(message),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn remove_logo(&mut self, cx: &mut Context<Self>) {
+        self.logo_error = None;
+        self.set_logo(None);
+        cx.notify();
     }
 
     fn trimmed_name(&self, cx: &App) -> String {
@@ -294,6 +370,7 @@ impl GpuiSpaceEditorModalWindow {
             name,
             icon: SPACE_EDITOR_ICONS[self.icon].id.to_string(),
             color: self.color.clone(),
+            logo: self.logo.clone(),
         };
         self.close_window_and_send(command, window, cx);
     }
@@ -919,7 +996,77 @@ impl GpuiSpaceEditorModalWindow {
                     .child(self.render_field_label(COLOR_LABEL, 17.14))
                     .child(self.render_color_strip(cx))
                     .into_any_element(),
+                self.render_logo_field(cx),
             ])
+            .into_any_element()
+    }
+
+    /// Logo: the uploaded picture in a tile like the sidebar's, Upload (or Replace) and Remove, and
+    /// a line saying what it does or why the last file was refused.
+    fn render_logo_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let preview = self.logo_image.clone().map(|image| {
+            div()
+                .flex_shrink_0()
+                .size(px(MODAL_CONTROL_HEIGHT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .child(gpui::img(image).size(px(22.0)).rounded(px(4.0)))
+                .into_any_element()
+        });
+        let mut buttons = vec![modal_action_button(
+            &p,
+            "space-editor-upload-logo",
+            if self.logo.is_some() {
+                REPLACE_LOGO
+            } else {
+                UPLOAD_LOGO
+            },
+            None,
+            ModalButtonTone::Neutral,
+            false,
+            |this, _window, cx| this.pick_logo(cx),
+            cx,
+        )];
+        if self.logo.is_some() {
+            buttons.push(modal_action_button(
+                &p,
+                "space-editor-remove-logo",
+                REMOVE_LOGO,
+                None,
+                ModalButtonTone::Neutral,
+                false,
+                |this, _window, cx| this.remove_logo(cx),
+                cx,
+            ));
+        }
+        v_flex()
+            .w_full()
+            .gap(px(8.0))
+            .child(self.render_field_label(LOGO_LABEL, 17.14))
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(px(8.0))
+                    .items_center()
+                    .children(preview)
+                    .children(buttons),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(if self.logo_error.is_some() {
+                        p.destructive
+                    } else {
+                        p.muted
+                    }))
+                    .child(self.logo_error.unwrap_or(LOGO_HINT)),
+            )
             .into_any_element()
     }
 

@@ -1,7 +1,7 @@
 //! The status page Ghostex builds itself when a coordinator or thread ends a turn with a long reply
 //! and no Live page (the fallback in stop_guard.rs). It takes everything from what is already
-//! written: the title from the thread's task (a coordinator's from a heading in its reply, else its
-//! name), the lede from the reply's opening paragraph, the chips from the reply's handover sections,
+//! written: the title from the thread's task or a heading in the reply (no title, and no page, when
+//! neither gives one that names more than the session), the lede from the reply's opening paragraph, the chips from the reply's handover sections,
 //! the bullets from its Done section (else its own top-level bullets, else its headings), "What's
 //! left" from its Untested, Read this and Blocked sections, and the whole reply under a closed
 //! Details fold. It writes no summary text of its own.
@@ -22,7 +22,9 @@ const POINT_MAX_CHARS: usize = 200;
 /// Bullets and "What's left" items shown before the rest is left to the Details fold.
 const LIST_MAX_ITEMS: usize = 4;
 
-/// The page's title and HTML for a long `reply`.
+/// The page's title and HTML for a long `reply`, or `None` when the reply and the task give no
+/// title that says what happened (stop_guard.rs then publishes nothing and the reply stays in the
+/// chat).
 ///
 /// CDXC:SessionChat 2026-12-06 DECISION:
 /// User picked "B. Headline and chips" (Q686) for status pages, replacing the fallback that wrapped the raw reply in one card under a title cut from its first sentence: the title comes from the thread's task, the chips from the handover sections (Done, the number of PR links, "Nothing needs you" when the reply asks nothing), "What's left" from the Untested and Read this sections, the whole reply under a closed Details fold, and no invented summary text.
@@ -31,9 +33,9 @@ pub(super) fn fallback_status_page(
     task: Option<&str>,
     session_title: &str,
     reply: &str,
-) -> (String, String) {
+) -> Option<(String, String)> {
     let parsed = parse_handover(reply);
-    let title = page_title(task, session_title, reply);
+    let title = page_title(task, session_title, reply)?;
     // No eyebrow when the title already names the session ("Login coordinator: Findings").
     let eyebrow = (!title
         .to_ascii_lowercase()
@@ -72,25 +74,34 @@ pub(super) fn fallback_status_page(
         details: Some(reply.trim().to_string()),
         generator: None,
     };
-    (title, render_status_page(&page))
+    Some((title, render_status_page(&page)))
 }
 
-/// The thread's task heading (or its first line, when short); a coordinator's first heading in
-/// the reply; otherwise the session's name.
-fn page_title(task: Option<&str>, session_title: &str, reply: &str) -> String {
+/// The thread's task heading (or its first line, when short), else the reply's first heading:
+/// the first of them that passes the generic-title check and is not just the session's name.
+///
+/// CDXC:Coordinators 2026-12-07 WHY:
+/// A coordinator's reply with no heading got its session's name as the title ("Arch PM"), which says nothing about what happened, and "<name> report" or "<name>: Findings" were no better. With no title that names the outcome there is no page: the reply stays in the chat (stop_guard.rs).
+fn page_title(task: Option<&str>, session_title: &str, reply: &str) -> Option<String> {
     let from_task = task.and_then(|task| first_heading(task).or_else(|| first_line(task)));
-    let candidate = from_task
-        .or_else(|| first_heading(reply))
-        .unwrap_or_else(|| session_title.trim().to_string());
-    if generic_title_refusal(&candidate).is_none() {
-        return candidate;
-    }
-    let named = format!("{}: {candidate}", session_title.trim());
-    if generic_title_refusal(&named).is_none() {
-        named
-    } else {
-        format!("{} report", session_title.trim())
-    }
+    [from_task, first_heading(reply)]
+        .into_iter()
+        .flatten()
+        .find(|candidate| {
+            generic_title_refusal(candidate).is_none() && !names_only(candidate, session_title)
+        })
+}
+
+/// Whether `title` is only the session's name (case, spaces and punctuation aside).
+fn names_only(title: &str, session_title: &str) -> bool {
+    let words = |text: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let name = words(session_title);
+    !name.is_empty() && words(title) == name
 }
 
 fn first_heading(text: &str) -> Option<String> {
