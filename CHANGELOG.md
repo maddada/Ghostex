@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Live pages say they're opening instead of looking blank:** the floating Live page window now shows "Opening the page…" until the page has loaded, and after a few seconds adds that Ghostex is busy. On Linux the window used to show an empty page in the page's own colour for as long as a slow load took.
 - **Being built opens in place:** clicking Being built in the Inbox now folds it open under its row, like Statuses, Snoozed and Recent, instead of opening a list over the chat; Read message opens inside it with a line back to the pages. On the computer and the web.
 - **The compact card picks for you after 10 seconds:** when Ghostex offers to compact a long chat before sending, the card now counts down on one of its buttons ("Compacting in 7s") and then does what you picked last time, or Compact, then send if you never picked. Your pick is remembered for every project and chat; typing, pressing the card or switching chats stops the countdown. On the computer, the web and the phone.
 - **Status pages without the Details dump:** the status page Ghostex makes from a long reply or a thread's report no longer folds the whole raw report under Details (file names, API fields, commit ids); the full report stays in the chat for when you ask. Its points stand on their own, in plain words: at most four, at most three under What's left, no line ending in a colon with nothing under it and no "2 more in Details". Status pages built from `ghostex visual build --example status` leave Details out too.
