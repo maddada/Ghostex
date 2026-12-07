@@ -181,10 +181,17 @@ async fn run_and_wait(
                 let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
                 let failed = format!("The {operation} failed.");
                 let reason = job["error"].as_str().unwrap_or(&failed);
-                return Err(if tail.is_empty() {
-                    reason.to_string()
-                } else {
-                    format!("{reason}\n{tail}")
+                let mise_summary = mise::error_summary(output).filter(|summary| {
+                    summary
+                        .lines()
+                        .next()
+                        .is_some_and(|first| !tail.contains(first))
+                });
+                return Err(match (mise_summary, tail.is_empty()) {
+                    (Some(summary), true) => format!("{reason}\n{summary}"),
+                    (Some(summary), false) => format!("{reason}\n{summary}\n{tail}"),
+                    (None, true) => reason.to_string(),
+                    (None, false) => format!("{reason}\n{tail}"),
                 });
             }
             _ if std::time::Instant::now() > deadline => {
