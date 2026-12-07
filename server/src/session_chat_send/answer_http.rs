@@ -554,6 +554,65 @@ async fn answer_session_chat_prompt(
             ),
         };
     }
+    // The Inbox's Mark all read on its Pings is the chat's own bookkeeping too: the pings keep their
+    // rows and count, nothing reaches the agent (session_chat_open_questions.rs `set_pings_read`).
+    if kind == "pingsRead" {
+        let keys: Vec<String> = params
+            .get("keys")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|key| !key.is_empty() && key.len() <= 4096)
+            .take(500)
+            .map(str::to_string)
+            .collect();
+        if keys.is_empty() {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "invalidParams",
+                    message: "Name the pings to mark read.".to_string(),
+                },
+            );
+        }
+        let worker_state = state.clone();
+        let (project_id, session_id) = (target.project_id.clone(), target.session_id.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            crate::session_chat_open_questions::set_pings_read(
+                &worker_state,
+                &project_id,
+                &session_id,
+                &keys,
+            )
+        })
+        .await;
+        return match result {
+            Ok(Ok(())) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({ "read": true })),
+            ),
+            Ok(Err(error)) => domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "internalError",
+                    message: error.to_string(),
+                },
+            ),
+            Err(_) => domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "internalError",
+                    message: "Could not mark the pings read.".to_string(),
+                },
+            ),
+        };
+    }
     // Opening a page that waits only to be seen is the chat's own bookkeeping too: it leaves the
     // count, nothing reaches the agent (session_chat_open_questions.rs `set_opened`).
     if kind == "pageOpened" {

@@ -1785,6 +1785,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let unread = row["needs"] == true && row["opened"] != true && row["settled"] != true;
         row["unread"] = json!(unread);
     }
+    // Pings marked read keep their row and lose only their unread look (`inbox_pings`).
+    super::inbox_pings::mark_read(state, &mut rows);
     // Soonest back first.
     snoozed_rows.sort_by_key(|(back, _)| *back);
     let snoozed_rows: Vec<Value> = snoozed_rows.into_iter().map(|(_, row)| row).collect();
@@ -1918,8 +1920,12 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         })
         .cloned()
         .collect();
+    // The Pings header over the rows: its fold, Snooze all and Mark all read (`inbox_pings`); a
+    // renderer from before it draws the rows with no header.
+    let pings = super::inbox_pings::section(state, &rows);
     json!({
         "rows": rows,
+        "pings": pings,
         "blocked": {
             "count": blocked_rows.len(),
             "rows": blocked_rows,

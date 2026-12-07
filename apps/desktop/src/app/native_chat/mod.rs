@@ -74,6 +74,7 @@ pub(crate) mod image_viewer;
 mod images;
 mod inbox_blocked;
 mod inbox_catch_up;
+mod inbox_pings;
 mod inbox_statuses;
 pub(crate) mod indicator_overlay;
 mod inline_answers;

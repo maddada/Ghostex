@@ -5611,7 +5611,15 @@ version of the Projects features in Cursor and Claude Code.
   only reminds you of something you were already asked shows a clock instead of
   its page or question icon: an ask back from a snooze, a question its
   coordinator has waited on for over 24 hours, or an older coordinator's open
-  ask moved to its successor. Right under
+  ask moved to its successor. The asks sit under a **Pings** header: click it
+  (tap it on the phone) to fold them away. While they show, the header has
+  **Snooze all**, which offers the same times as a single Snooze (1 hour, 6
+  hours, 24 hours, 1 week) and moves every ping that can be snoozed to Snoozed,
+  each coming back with its own Unsnooze, and **Mark all read**, which dims
+  every ping's title so new ones stand out: nothing is answered or dismissed,
+  the pings stay in the list and in the pink count, and the computer and the
+  phone agree on what is read. Approvals and other waits that can't be snoozed
+  stay put. Right under
   the questions, **Statuses** lists the reports that ask nothing (what was
   done, answers to something you asked) apart from your asks, newest first, each
   with a gray icon, the thread that sent it and when ("2:14 PM", "Yesterday"). A
