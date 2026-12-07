@@ -359,7 +359,7 @@ pub(super) async fn deliver(
     .await
 }
 
-pub(super) async fn deliver_message(
+pub(crate) async fn deliver_message(
     state: &Arc<AppState>,
     project_id: String,
     session_id: String,

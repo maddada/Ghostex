@@ -24,7 +24,7 @@ fn text(params: &Map<String, Value>, key: &str) -> String {
         .to_string()
 }
 
-fn bad(message: impl Into<String>) -> DomainStateError {
+pub(super) fn bad(message: impl Into<String>) -> DomainStateError {
     DomainStateError::bad_request(message)
 }
 
@@ -282,7 +282,7 @@ fn require_writer(
     }
 }
 
-fn session_of(
+pub(super) fn session_of(
     repository: &DomainRepository<'_>,
     project_id: &str,
     session_id: &str,
@@ -916,7 +916,7 @@ pub(crate) fn drop_ghostex_item(
 }
 
 /// After a write: the frames' copy, the chat on every client, and the sidebar row's count.
-fn changed(
+pub(super) fn changed(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
@@ -1068,6 +1068,10 @@ fn status_seen(
     let restore = match text(params, "op").as_str() {
         "seen" => false,
         "restore" => true,
+        // A suggestion's Do it and Reply (suggestion_answers.rs); its Not now is Seen.
+        "do" | "reply" => {
+            return super::suggestion_answers::answer(state, db, repository, params);
+        }
         other => return Err(bad(format!("A status takes no {other}."))),
     };
     let _lock = store::write_lock();

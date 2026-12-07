@@ -19,6 +19,7 @@
 mod api;
 mod runner;
 mod store;
+mod suggestion_answers;
 mod thread;
 
 /// User-visible name of the group for items awaiting user action (one constant per codebase).
@@ -38,4 +39,5 @@ pub(crate) use store::{
     had_open_since as had_open_todo_since, open_count, open_or_recent_todo_tags, paste_refusal,
     snooze_ended, NeedsYouRecord,
 };
+pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
 pub(crate) use thread::{forward_answer, thread_ask_of};

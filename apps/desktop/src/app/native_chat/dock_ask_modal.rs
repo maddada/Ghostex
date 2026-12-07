@@ -703,6 +703,7 @@ impl NativeChatView {
     pub(super) fn close_dock_ask_modal(&mut self, cx: &mut Context<Self>) {
         let shown = self.board.dock_modal.take().is_some();
         self.board.recent_search = None;
+        self.board.suggestion_reply = None;
         self.board.recent_back = false;
         self.board.dock_modal_closed = None;
         let Some(handle) = self.board.dock_modal_window.take() else {
@@ -751,7 +752,7 @@ impl NativeChatView {
 
     /// `element`, closing the panel once a click on it has done what it does (an answer, Open, a
     /// link to the work): the press is seen on its way in and the close runs after it.
-    fn closes_panel(&self, element: AnyElement, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn closes_panel(&self, element: AnyElement, cx: &Context<Self>) -> AnyElement {
         let pressed = self.board.dock_modal_press.clone();
         let released = pressed.clone();
         div()
@@ -1174,6 +1175,11 @@ impl NativeChatView {
             let logo = self.work_thread_logo(chip, &format!("dock-ask:{key}:t{index}"), p, cx);
             self.closes_panel(logo, cx)
         }));
+        // A coordinator's suggestion: Not now at the left, Reply and Do it at the right, or the
+        // Reply box with its Send (suggestion_card.rs).
+        if row["suggestion"].is_object() {
+            (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
+        }
         let has_foot = !buttons.is_empty() || !lead.is_empty();
         let foot = has_foot.then(|| {
             div()

@@ -149,6 +149,42 @@ pub(crate) struct StatusNote {
     /// Optional status category (`"done"`, `"suggestion"`, or empty). Additive for older clients.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) kind: String,
+    /// A suggestion's answer from its card ("Do it", or "Replied: <words>"), set with `seen_at`.
+    /// Additive: an older gxserver drops it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) answer: String,
+    /// That answer's message while it is still on its way to the agent (suggestion_answers.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) answer_delivery: Option<AnswerDelivery>,
+}
+
+impl StatusNote {
+    /// Whether it is a coordinator's suggestion, which its card answers with Do it, Reply or Not now.
+    pub(crate) fn is_suggestion(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("suggestion")
+            || (self.kind.is_empty()
+                && self
+                    .title
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("suggestion:"))
+    }
+}
+
+/// A suggestion answer's message on its way to the agent: retried on its own after a failure,
+/// across gxserver restarts, until it lands or the retries run out (`failure`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct AnswerDelivery {
+    pub(crate) message: String,
+    /// The same id on every attempt, so a slow send that did land is never typed twice.
+    pub(crate) request_id: String,
+    pub(crate) attempts: usize,
+    /// Epoch ms of the next attempt.
+    pub(crate) next_at: i64,
+    /// Why the last attempt failed once no retry is left; the user got a ping saying so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) failure: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +281,7 @@ impl NeedsYouRecord {
             thread: thread.trim().to_string(),
             seen_at: String::new(),
             kind: kind.trim().to_string(),
+            ..StatusNote::default()
         };
         self.statuses.push(note.clone());
         Ok(note)
@@ -713,10 +750,16 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 ("thread", &note.thread),
                 ("seenAt", &note.seen_at),
                 ("kind", &note.kind),
+                ("answer", &note.answer),
             ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
                 }
+            }
+            // This gxserver takes a suggestion's Do it and Reply (`op: "do" | "reply"`), so its
+            // card offers them; an older one never says so and its card keeps Seen.
+            if note.is_suggestion() && note.seen_at.is_empty() {
+                value["answerable"] = json!(true);
             }
             value
         }).collect::<Vec<_>>(),

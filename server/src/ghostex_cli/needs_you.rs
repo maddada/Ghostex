@@ -133,12 +133,22 @@ fn print_answer(subcommand: &str, answer: &Value) {
             text("tag"),
             text("tag"),
         ),
-        "status" | "suggest" if answer["coordinator"] == true => println!(
+        "suggest" if answer["coordinator"] == true => println!(
+            "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches your coordinator as a message.",
+            text("id"),
+            text("title"),
+        ),
+        "suggest" => println!(
+            "{} added under Statuses in the Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
+            text("id"),
+            text("title"),
+        ),
+        "status" if answer["coordinator"] == true => println!(
             "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user marks it Seen.",
             text("id"),
             text("title"),
         ),
-        "status" | "suggest" => println!(
+        "status" => println!(
             "{} added under Statuses in the Inbox (\"{}\"). Silent; the user marks it Seen.",
             text("id"),
             text("title"),
