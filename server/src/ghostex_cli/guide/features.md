@@ -5403,7 +5403,10 @@ version of the Projects features in Cursor and Claude Code.
   threads are working. When neither, the crew icon is hidden. Point at the
   crown or the crew icon for a tooltip that says what they mean. The crown shows
   even with **Card details: agent icon** (`hideSessionAgentIconUntilHover`) on. Its
-  threads sit indented right under it, without status dots of their own: the ones
+  threads sit indented right under it, each showing only the yellow working dot
+  while it works (no other status dots of their own) and, while the sidebar has
+  more than one computer, always the icon of the computer it runs on, even with
+  computer icons set to show only on hover: the ones
   working, waiting, or active in the last 2 hours. Older threads wait behind an
   "N older threads" row at the end, which lists them all (and "Hide older
   threads" tucks them away again; both remembered across restarts). A thread
