@@ -4,10 +4,11 @@
 //! landed, and turns the row into a failed one with Retry and Dismiss when it really failed.
 //!
 //! CDXC:PendingActions 2026-12-07 DECISION:
-//! User: "PLEASE AGAIN MAKE SURE WHEN I CLICK ON THE SEND BUTTON END OF A LIVE PAGE IT CLOSES THE LIVE PAGE INSTANTLY!! we can have a new "in progress" thing that appears in the sidebar when something is pending ex and it shows failed status when fails to happen so we can have real optimistic updates for this (like linear has for example. We can use this for many things in the future but for now i need this for the send to agent button/ archive button at the end of live pages PLEASE". One queue and one row type for every such action; for now only a Live page's Send to agent (and Send answers, Skip all) and Archive use it, on the desktop.
+//! User: "PLEASE AGAIN MAKE SURE WHEN I CLICK ON THE SEND BUTTON END OF A LIVE PAGE IT CLOSES THE LIVE PAGE INSTANTLY!! we can have a new "in progress" thing that appears in the sidebar when something is pending ex and it shows failed status when fails to happen so we can have real optimistic updates for this (like linear has for example. We can use this for many things in the future but for now i need this for the send to agent button/ archive button at the end of live pages PLEASE". One queue and one row type for every such action; on the desktop a Live page's Send to agent (and Send answers, Skip all) and Archive use it, and Create on the Share link popover (CDXC:Sharing 2026-12-07 in apps/desktop/src/app/window/share_link_popover.rs).
 //!
 //! This file holds the rules every client shares: what an action is (a POST to a route of the
-//! gxserver it belongs to), when it is tried again, which answers end it, and what its row says.
+//! gxserver it belongs to, or one of its `/api` calls), when it is tried again, which answers end
+//! it, and what its row says.
 //! The desktop's queue (apps/desktop/src/app/pending_actions.rs) stores, sends and redraws.
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,17 @@ pub enum PendingActionKind {
     PageSend,
     /// A Live page that asks nothing, archived from its end (Archive).
     PageArchive,
+    /// A share link for a Live page or a port (the Share link popover's Create): `url` is the
+    /// `/api/sharing` route and `body` its params, sent as an authenticated gxserver call.
+    ShareLink,
+}
+
+impl PendingActionKind {
+    /// Sent as an authenticated gxserver call (`url` is the route) rather than a plain POST to a
+    /// page's address.
+    pub fn is_gxserver_call(self) -> bool {
+        matches!(self, Self::ShareLink)
+    }
 }
 
 /// One queued action. Kept as JSON on this computer until it landed or was dismissed.
@@ -95,6 +107,7 @@ pub fn pending_action_outcome(
             PendingActionKind::PageSend | PendingActionKind::PageArchive => {
                 "The page is no longer on its computer.".to_string()
             }
+            PendingActionKind::ShareLink => failed_default(kind),
         }),
         408 | 429 => PendingActionOutcome::TryAgain(
             said.map_or_else(|| "Ghostex was busy.".to_string(), str::to_string),
@@ -102,13 +115,42 @@ pub fn pending_action_outcome(
         500..=599 => PendingActionOutcome::TryAgain(
             said.map_or_else(|| "Ghostex was busy.".to_string(), str::to_string),
         ),
-        _ => PendingActionOutcome::Failed(said.map_or_else(
-            || match kind {
-                PendingActionKind::PageSend => "Ghostex did not take the answers.".to_string(),
-                PendingActionKind::PageArchive => "Ghostex did not archive the page.".to_string(),
-            },
-            str::to_string,
-        )),
+        _ => {
+            PendingActionOutcome::Failed(said.map_or_else(|| failed_default(kind), str::to_string))
+        }
+    }
+}
+
+fn failed_default(kind: PendingActionKind) -> String {
+    match kind {
+        PendingActionKind::PageSend => "Ghostex did not take the answers.",
+        PendingActionKind::PageArchive => "Ghostex did not archive the page.",
+        PendingActionKind::ShareLink => "Ghostex could not create the link.",
+    }
+    .to_string()
+}
+
+/// What a gxserver call's result means: no answer at all (gxserver down, the tunnel to it down) is
+/// tried again; an answer that refused it (sharing turned off, the tunnel provider unreachable)
+/// fails at once with gxserver's words, since trying the same call again would only wait as long
+/// again for the same answer.
+pub fn pending_action_call_outcome(
+    kind: PendingActionKind,
+    result: Result<(), (bool, &str)>,
+) -> PendingActionOutcome {
+    match result {
+        Ok(()) => PendingActionOutcome::Done,
+        Err((true, _)) => {
+            PendingActionOutcome::TryAgain("Ghostex could not be reached.".to_string())
+        }
+        Err((false, message)) => {
+            let message = message.trim();
+            PendingActionOutcome::Failed(if message.is_empty() {
+                failed_default(kind)
+            } else {
+                message.to_string()
+            })
+        }
     }
 }
 
@@ -155,13 +197,19 @@ pub fn pending_action_row(action: &PendingAction) -> PendingActionRow {
         (PendingActionKind::PageSend, true) => "Answers not sent",
         (PendingActionKind::PageArchive, false) => "Archiving page",
         (PendingActionKind::PageArchive, true) => "Page not archived",
+        (PendingActionKind::ShareLink, false) => "Creating share link",
+        (PendingActionKind::ShareLink, true) => "Share link not created",
     };
     let subject = action.subject.trim();
     PendingActionRow {
         id: action.id.clone(),
         title,
         subject: if subject.is_empty() {
-            "Live page".to_string()
+            match action.kind {
+                PendingActionKind::ShareLink => "Share link",
+                PendingActionKind::PageSend | PendingActionKind::PageArchive => "Live page",
+            }
+            .to_string()
         } else {
             subject.to_string()
         },
