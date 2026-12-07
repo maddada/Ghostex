@@ -1188,6 +1188,19 @@
       "agentWritable": true
     },
     {
+      "key": "allowSubprojectSessionGroups",
+      "title": "Allow subproject session groups",
+      "subtitle": "Let a session's menu put it in a group of sessions inside its project (Move to New Group, Move to Group). Off: those rows are gone; sessions already in a group stay there, and their menu offers Remove from Group.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "sidebarVisibilityMemory",
       "title": "Remember sidebar per view",
       "subtitle": "Off: hiding the sidebar hides it everywhere. On: Agents and the wide views (Browser, VS Code, Files and other side views) each keep their own open or hidden sidebar; the Commands pane follows the same split.",

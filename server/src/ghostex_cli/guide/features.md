@@ -1158,7 +1158,11 @@ also skips unanswered question cards, approvals and background shells.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
-own, with a folder icon. To make one, right-click a session and choose
+own, with a folder icon. They are off by default: turn on Allow subproject
+session groups (Settings > Sidebar > Power User Flags) to get the menu rows below
+(`allowSubprojectSessionGroups`). While it is off, a session already in a group
+stays there, can still be dragged out, and its menu offers Remove from Group.
+To make one, right-click a session and choose
 More > Move to New Group (or New Sessions Group on the Move to Group
 page): the new group's name opens for renaming with the default name
 selected, so type a name and press Enter, or press Escape to keep it. Once

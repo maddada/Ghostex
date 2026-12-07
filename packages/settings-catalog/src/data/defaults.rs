@@ -593,6 +593,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarHideDisconnectedMachines", J::Bool(false)),
     // CDXC:RemoteMachines 2026-11-22 DECISION in apps/desktop native_sidebar/computer_mark.rs: on by default.
     ("hideComputerIconUntilHover", J::Bool(true)),
+    // CDXC:Sidebar 2026-12-07 DECISION in gx-core sidebar_view/inputs.rs: off by default.
+    ("allowSubprojectSessionGroups", J::Bool(false)),
     // CDXC:RemoteMachines 2026-11-20 DECISION in apps/desktop native_sidebar/computer_mark.rs: on by default.
     ("markComputerYouAreOn", J::Bool(false)),
     // CDXC:Worktrees 2026-11-06 DECISION in gx-core sidebar_view/worktree_fold.rs.
