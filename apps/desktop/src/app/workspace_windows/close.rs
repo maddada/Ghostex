@@ -127,6 +127,7 @@ impl GhostexGpuiApp {
         }
         self.workspace_window_closing = true;
         let handle = gpui::Window::window_handle(window);
+        crate::app::gx_store::client_presence::clear_window_viewed_sessions(handle.window_id(), cx);
         note_workspace_window_closing(handle.window_id());
         self.close_gpui_titlebar_popup(None, window, cx);
         self.close_floating_reveal(cx);

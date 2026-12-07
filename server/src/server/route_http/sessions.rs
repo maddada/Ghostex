@@ -376,7 +376,25 @@ pub(super) async fn route_sessions_http(
                 } else {
                     sessions
                 };
-                Ok(moved_result("sessions", Value::Array(sessions)))
+                let mut result = moved_result("sessions", Value::Array(sessions));
+                // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
+                // When a request authenticates with a session's own `gxs_` token, report the
+                // token-proven `(projectId, sessionId)` alongside `sessions` so the `ghostex` CLI
+                // resolves its own sender identity from proof rather than trusting an inherited
+                // `ZMX_SESSION` or `GHOSTEX_*` environment variable. Omitted for non-session
+                // callers (phones, desktop, token file) so their response shape is unchanged.
+                if let Some((caller_project_id, caller_session_id)) = caller_session(&caller) {
+                    if let Some(map) = result.as_object_mut() {
+                        map.insert(
+                            "callerSession".to_string(),
+                            json!({
+                                "projectId": caller_project_id,
+                                "sessionId": caller_session_id,
+                            }),
+                        );
+                    }
+                }
+                Ok(result)
             },
         ),
         // The sessions a CLI selector can name by an id (domain/repository/session_find.rs).

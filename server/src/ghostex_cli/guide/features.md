@@ -1047,8 +1047,8 @@ included, and a Space with no sessions says so. Spaces are shared by all your
 connected computers, so every computer's sessions follow the active Space; with
 Computers set to A tab each, sessions on your other computers stay in the list in
 every Space under their computer's name. Switch Space by clicking it, swiping sideways over
-the list, dragging sideways on an empty part of the list, or with
-Cmd+Option+Shift+1 to 9, with the same slide as the Project sidebar. The filter
+the list, dragging sideways on an empty part of the list, or with the Go to
+Space hotkeys (Ctrl+1 to 9 on a Mac), with the same slide as the Project sidebar. The filter
 narrows inside the active Space: its Projects list holds that Space's projects,
 and, with Separate by machine on, its Spaces list offers only other computers'
 Spaces. A session you start, or a draft you move, in a project of another Space
@@ -1410,9 +1410,10 @@ button or a Space icon and choosing New Space, or from the More menu when
 Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
-To jump straight to a Space, press Cmd+Option+Shift+1 to 9 (Ctrl+Alt+Shift+1 to 9
-on Windows and Linux) for the first to ninth Space in the order the Space row
-shows them; rebind them under Go to Space 1-9 in Settings > Hotkeys.
+To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
+still works there too) or Ctrl+Alt+Shift+1 to 9 on Windows and Linux, for the
+first to ninth Space in the order the Space row shows them; rebind them under
+Go to Space 1-9 in Settings > Hotkeys.
 **Active projects** is the star at the start of the Space row, before your
 Spaces. Click it to see, in one list, the projects you are working on from
 every Space and every connected computer: any project with a session working,
@@ -1811,15 +1812,14 @@ where they are while you open, change and close views.
 - Every computer goes by its icon and its own name, the one you're on too:
   Ghostex never calls it "This computer" (the where pill's card, Session
   details, Run on, menus, usage cards and Settings all name it).
-- While another computer in the sidebar is connected, the computer you're on
-  has a small faint dot under its icon, like the macOS Dock's, wherever that
-  icon shows: its computer tile (and the folded computers button), its session
-  rows and Unified cards, a project's header, the chat's where pill and its
+- Turn on Mark the computer you're on (Settings > Sidebar > Power User Flags,
+  `markComputerYouAreOn`, off by default) to give the computer you're on a small
+  faint dot under its icon, like the macOS Dock's, while another computer in the
+  sidebar is connected. The dot shows wherever that icon shows: its computer
+  tile (and the folded computers button), its session rows and Unified cards, a project's header, the chat's where pill and its
   card, Session details and its row in Settings > Remote. A computer that is
   offline or can't be reached doesn't count, and with one computer nothing is
-  marked; the phone marks nothing. Turn the dot off with Mark the computer
-  you're on in Settings > Sidebar > Power User Flags (`markComputerYouAreOn`, on by
-  default).
+  marked; the phone marks nothing.
 - Every computer has an icon. While more than one computer is in the
   sidebar, every session row ends with its computer's icon, this computer's
   sessions included (a Unified card shows it after the branch), and a
@@ -5192,12 +5192,14 @@ session with `--chrome` so its Claude in Chrome browser tools are connected; `--
 short standing role line, up to 600 characters, handed back after `/clear` or
 compaction). `agents role set "<line>" [--session <ref>]`, `agents role show
 [--session <ref>]`, and `agents role clear [--session <ref>]` (also `--role` on
-`agents link`) manage a session's standing role line directly: Claude Code and
-Codex receive it via their `SessionStart` hook on `clear`, `compact`, and
-`startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder receive it on
-`SessionStart` (`agentSpawn` on Kiro, skipped on resume and fork), and agents
-emitting `Context compacted` in their transcripts (OpenCode, Copilot, Hermes)
-receive it once with the next delivered message after compaction. An agent turned off in
+`agents link`) manage a session's standing role line directly: Claude Code
+(both Terminal and Native mode, where Ghostex wires its `SessionStart` hook
+automatically) and Codex receive it via their `SessionStart` hook on `clear`,
+`compact`, and `startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder
+receive it on `SessionStart` (`agentSpawn` on Kiro, skipped on resume and
+fork), and agents emitting `Context compacted` in their transcripts (OpenCode,
+Copilot, Hermes) receive it once with the next delivered message after
+compaction. An agent turned off in
 Settings > Agents is not listed, and `agents create`, `create-agent`,
 `run-agent`, `coordinator create`/`start-thread --agent` and `board start-work
 --agent` refuse it, naming the agents to use instead, unless `--allow-hidden` is
@@ -5927,7 +5929,8 @@ version of the Projects features in Cursor and Claude Code.
   --use-ghostex` moves off an old copy.
 - **Settings > Coordinators**: one setup every coordinator shares. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
-  for large and complex, hard and focused, and simple work. **When usage runs
+  for large and complex, hard and focused, and simple work; each effort list
+  holds every level that model has (Max included). **When usage runs
   low** picks what new threads do once every account of their agent has little
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or

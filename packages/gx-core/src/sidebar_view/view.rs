@@ -1257,6 +1257,8 @@ pub struct SpaceView {
     /// Work's Spaces): that workspace's id and name. Its hover card names the workspace; `None`
     /// for the window's own Spaces.
     pub joined_workspace: Option<(String, String)>,
+    /// The uploaded logo the tile draws in place of `icon` (gx-protocol `is_space_logo`).
+    pub logo: Option<String>,
 }
 
 /// A collection (a colored folder of projects).

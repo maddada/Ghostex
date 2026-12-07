@@ -318,7 +318,6 @@ impl GhostexGpuiApp {
         };
         let scale = appearance.scale;
         let tooltip_span = self.native_sidebar_tooltip_span(scale);
-        let path = gpui_sidebar_command_icon_asset_path(Some(&space.icon));
         let display_color = crate::app::window::space_editor_modal::space_display_color(
             &space.color,
             appearance.light,
@@ -333,6 +332,11 @@ impl GhostexGpuiApp {
                 .unwrap_or(appearance.foreground)
         };
         let (selected_background, selected_outline) = space_tile_selected_colors(appearance);
+        // The selected Space's tile takes its colour with the rest of the app (helpers/space_tint.rs).
+        let selected_background = crate::app::helpers::space_tinted(
+            selected_background,
+            crate::app::helpers::SpaceTintPart::Accent,
+        );
         // The tile's own fill behind its status dots, for their rings (a selected tile is `selected_background`, the one holding the active session `appearance.selected`).
         let dot_group = format!("native-space-dots-{id}");
         let dot_backdrop = super::status::DotBackdrop::new(
@@ -358,6 +362,7 @@ impl GhostexGpuiApp {
                 pitch,
                 leading,
                 icon: space.icon.clone(),
+                logo: space.logo.clone(),
                 color,
                 background: if space.selected {
                     selected_background
@@ -379,11 +384,13 @@ impl GhostexGpuiApp {
         let drop_position = self.native_sidebar_drop_position("targetSpaceId", &id);
         let tile_counts = space.tile_counts();
         let has_status = tile_counts.has_status();
-        let icon = gpui::svg()
-            .path(path)
-            .size(px(16.0 * scale))
-            .text_color(color)
-            .opacity(if has_status { 0.8 } else { 1.0 });
+        let icon = super::space_drag::space_tile_mark(
+            &space.icon,
+            space.logo.as_deref(),
+            color,
+            if has_status { 0.8 } else { 1.0 },
+            scale,
+        );
         /*
         CDXC:Spaces 2026-09-21 DECISION:
         User: every Space's icon has a very light outline. A selected Space, or one holding the

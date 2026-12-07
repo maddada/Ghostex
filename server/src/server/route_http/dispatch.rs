@@ -377,7 +377,9 @@ async fn route_http_unboxed(
             let this = crate::connected_computers::this_computer_name();
             return crate::connected_computers::peer_refusal(
                 "agentAccessOff",
-                format!("{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Remote > Remote machines."),
+                format!(
+                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Remote > Remote machines."
+                ),
                 request_id,
             );
         }
@@ -482,8 +484,12 @@ async fn route_http_unboxed(
                     rpc_error(
                         "payloadTooLarge",
                         match size_bytes {
-                            Some(size) => format!("Request body is {size} bytes; the limit is {body_limit_bytes} bytes."),
-                            None => format!("Request body exceeds the {body_limit_bytes} byte limit."),
+                            Some(size) => format!(
+                                "Request body is {size} bytes; the limit is {body_limit_bytes} bytes."
+                            ),
+                            None => {
+                                format!("Request body exceeds the {body_limit_bytes} byte limit.")
+                            }
                         },
                         Some(request_id),
                     ),
@@ -700,6 +706,7 @@ async fn route_http_unboxed(
             &caller,
             endpoint.path,
             request_id,
+            &body_json,
         );
     }
     if let Some(response) = super::super::security_http::route_security_http(

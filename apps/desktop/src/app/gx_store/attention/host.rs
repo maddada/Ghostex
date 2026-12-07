@@ -14,8 +14,10 @@
 //!
 //! SEE-ALSO: packages/gx-core/src/attention.rs.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
+use ghostex_gx_core::protocol::AttentionKind;
 use ghostex_gx_core::{AttentionAlerts, Effect, Event, Intent, SessionKey};
 
 use super::report::{acknowledge_coordinator_threads, report_agent_activity};
@@ -124,7 +126,7 @@ impl GhostexGpuiApp {
             Effect::SessionAttentionRaised { session, needs_you } => {
                 // Every window's store raises it; one sound plays, from the lead window
                 // (app/workspace_windows/).
-                if !self.is_lead_window() || !self.gx_store_attention_alerts(&session) {
+                if !self.is_lead_window() || !self.gx_store_attention_alerts(&session, cx) {
                     return;
                 }
                 let Some(sound) = attention_sound(needs_you) else {
@@ -188,10 +190,52 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
+    /// Reports whether this workspace (or detached side-panel) window is focused and which
+    /// sessions are currently visible inside it, so gxserver and the desktop notification gate
+    /// stay quiet for finished replies in a chat the user is actively viewing (GitHub #1312).
+    pub(crate) fn sync_client_viewed_sessions(&self, window: &gpui::Window, cx: &gpui::App) {
+        let window_id = gpui::Window::window_handle(window).window_id();
+        if !window.is_window_active() {
+            crate::app::gx_store::client_presence::clear_window_viewed_sessions(window_id, cx);
+            return;
+        }
+        let mut visible = BTreeSet::new();
+        if self.side_panel_instance.is_none() && self.agents_workspace_visible() {
+            for pane_id in self.agents_workspace.rendered_leaf_order() {
+                let Some(shell_session_id) = self.agents_workspace.active_session_in_pane(pane_id)
+                else {
+                    continue;
+                };
+                // A popped-out session draws only a placeholder card here; its popup window
+                // reports it when the popup itself is focused.
+                if self.session_popup_shows(shell_session_id) {
+                    continue;
+                }
+                if let Some(key) = self.workspace_terminal_session_key(shell_session_id) {
+                    visible.insert(key);
+                }
+            }
+        }
+        if let Some(side_key) = self.side_panel_chat_shown_key() {
+            let key = match side_key {
+                crate::app::helpers::GpuiWorkspaceTerminalSessionKey::Local(key) => {
+                    SessionKey::local(key.project_id, key.session_id)
+                }
+                crate::app::helpers::GpuiWorkspaceTerminalSessionKey::Remote(key) => {
+                    SessionKey::remote(key.remote_machine_id, key.project_id, key.session_id)
+                }
+            };
+            visible.insert(key);
+        }
+        crate::app::gx_store::client_presence::update_window_viewed_sessions(
+            window_id, true, visible, cx,
+        );
+    }
+
     /// Whether the session's attention plays the finished sound and shows a system notification
     /// under Alert me for (`attentionAlertsFor`, gx-core `AttentionAlerts`). A session the store no
     /// longer holds alerts as before.
-    pub(crate) fn gx_store_attention_alerts(&self, session: &SessionKey) -> bool {
+    pub(crate) fn gx_store_attention_alerts(&self, session: &SessionKey, cx: &gpui::App) -> bool {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let alerts = AttentionAlerts::from_setting(
             settings
@@ -203,7 +247,25 @@ impl GhostexGpuiApp {
             .core
             .presentation()
             .session(session)
-            .is_none_or(|row| alerts.alerts(&row))
+            .is_none_or(|row| {
+                if !alerts.alerts(&row) {
+                    return false;
+                }
+                // CDXC:Notifications 2026-12-07 (GitHub #1312): gxserver already stamps
+                // `attention.alerts = false` when a finished reply lands in a chat visible in a
+                // focused local window; checking the live focused window here too covers remote
+                // sessions and any sub-millisecond race right after switching into a chat.
+                let is_plain_finished = row
+                    .attention
+                    .as_ref()
+                    .is_some_and(|attention| attention.kind == Some(AttentionKind::Finished))
+                    && !row.awaiting_approval
+                    && !row.has_question();
+                !(is_plain_finished
+                    && crate::app::gx_store::client_presence::is_session_viewed_in_focused_window(
+                        session, cx,
+                    ))
+            })
     }
 }
 
