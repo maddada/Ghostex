@@ -92,7 +92,7 @@ impl NativeChatView {
             .child(
                 super::disclosure_motion::turned_chevron(turn, false)
                     .flex_shrink_0()
-                    .size(px(12.0 * s))
+                    .size(px(super::work_cards::DOCK_CHEVRON * s))
                     .text_color(p.card_muted),
             )
             .when(line_above, |header| header.child(dock_group_line(p)))
