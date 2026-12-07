@@ -49,12 +49,6 @@ const ROWS: &[RowAvailability] = &[
         only_on: &[Platform::MacOs],
         hidden_while: None,
     },
-    // CDXC:Settings 2026-11-08 WHY: Windows and Linux have no window buttons on the left to keep or hide, so the row exists on macOS only.
-    RowAvailability {
-        key: "showWindowButtonsWhenSidebarCollapsed",
-        only_on: &[Platform::MacOs],
-        hidden_while: None,
-    },
     // CDXC:AppModal 2026-11-10 DECISION in apps/desktop/src/app/window/round_close_button.rs: User: "show this setting only on mac". Windows and Linux keep their close buttons on the right, so there is nothing to switch there.
     RowAvailability {
         key: "closeButtonsOnRight",

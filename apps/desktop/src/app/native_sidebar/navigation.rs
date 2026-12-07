@@ -168,6 +168,15 @@ const MAC_LIGHTS_ROW_EXTRA_BOTTOM: f32 = if cfg!(all(target_os = "macos", not(gh
     0.0
 };
 
+/// The height of the sidebar's top row in the window's corner (Toggle sidebar's line, the traffic
+/// lights' on macOS): its top padding, a titlebar button and its bottom padding.
+pub(crate) fn corner_row_height(scale: f32) -> f32 {
+    corner_row_top_padding(scale)
+        + TITLEBAR_CONTROL_HEIGHT * scale
+        + 3.0 * scale
+        + MAC_LIGHTS_ROW_EXTRA_BOTTOM
+}
+
 /// The floating sidebar's top row's top padding while the panel carries the traffic lights: the
 /// docked row's, which centres its buttons on the lights, `gutter` lower (the work area frame's,
 /// which moves the lights down too; `floating_sidebar_lights_row`).
@@ -308,25 +317,19 @@ impl GhostexGpuiApp {
         // the same day's Q4318 B (the bell in the corner, Toggle sidebar at the rail's foot). The
         // bell keeps that place; Toggle sidebar went to the rail's top on 2026-11-21 (below).
         //
-        // CDXC:Sidebar 2026-11-21 DECISION:
-        // User (rail): "please shift the traffic lights to the right so they're top left of the
-        // actual sidebar not the rail. also please move the toggle sidebar button to the top of the
-        // rail". With the rail on, the macOS lights sit the rail's width further right
-        // (`window_lights_rail_shift`), at the sidebar's top left, and Toggle sidebar
-        // is the rail's (app/sidebar_rail/render.rs). So this row, docked or floating, draws no
-        // toggle: it starts past the lights, and right-aligns its
-        // buttons after the spacer; with no lights to clear (full screen, Windows, Linux) it starts
-        // at the row's own padding.
+        // CDXC:Sidebar 2026-12-07 DECISION:
+        // User (window buttons page, Q772 B, Q773 "rail top"): on macOS "the window buttons take the
+        // rail's top slot, and Toggle sidebar and the rail icons move one slot down. In full screen
+        // it's as today." The lights are back at AppKit's place in the window's corner, over the
+        // rail's top slot and reaching into the sidebar, and Toggle sidebar stays the rail's
+        // (app/sidebar_rail/render.rs). So this row, docked or floating, draws no toggle: it starts
+        // past the lights and right-aligns its buttons after the spacer; with no lights to clear
+        // (full screen, Windows, Linux) it starts at the row's own padding. Supersedes the
+        // 2026-11-21 decision that moved the lights the rail's width right.
         let reserved = self.window_controls_reserved();
         let corner_toggle_x = owns_window_corner.then(|| {
-            (crate::app::helpers::sidebar_toggle_leading_x(reserved)
-                + if reserved {
-                    self.window_lights_rail_shift()
-                } else {
-                    0.0
-                }
-                - self.sidebar_rail_width())
-            .max(5.0 * scale)
+            (crate::app::helpers::sidebar_toggle_leading_x(reserved) - self.sidebar_rail_width())
+                .max(5.0 * scale)
         });
         // The floating sidebar's top row while the panel carries the traffic lights at its start
         // (`floating_sidebar_lights_row`). It holds the lights' centre line
@@ -350,15 +353,11 @@ impl GhostexGpuiApp {
         // (`floating_reveal_left_inset`, the rail's width included). A panel under the header leaves
         // the header's toggle in view and keeps none. Supersedes the 2026-11-06 row that only kept
         // the lights clear.
-        // With the rail on, the lights the panel carries sit the rail's width further right too
-        // (`window_lights_rail_shift`), and the row keeps no toggle (the decision above).
+        // The row keeps no toggle (the decision above), and the panel, which
+        // starts at the rail's edge, shows the window's own lights through it at their place in
+        // the corner (`floating_reveal_carries_window_controls`).
         let floating_toggle_x = floating_row.then(|| {
             (crate::app::helpers::sidebar_toggle_leading_x(lights_row.is_some())
-                + if lights_row.is_some() {
-                    self.window_lights_rail_shift()
-                } else {
-                    0.0
-                }
                 - self.floating_reveal_left_inset())
             .max(5.0 * scale)
         });
@@ -370,7 +369,11 @@ impl GhostexGpuiApp {
                     Some((_, gutter)) => lights_row_top_padding(scale, gutter),
                     None => corner_row_top_padding(scale),
                 };
-                let bottom_padding = if floating_row {
+                // A panel that joins the rail from the window's top (a frame gutter above its row,
+                // `floating_panel_joins_rail`) keeps the docked row's bottom padding, so its rows
+                // sit where the docked sidebar's do.
+                let joins_rail = lights_row.is_some_and(|(_, gutter)| gutter > 0.0);
+                let bottom_padding = if floating_row && !joins_rail {
                     top_padding
                 } else {
                     3.0 * scale + MAC_LIGHTS_ROW_EXTRA_BOTTOM

@@ -86,6 +86,11 @@ const RAIL_DIVIDER_TOP: f32 = -crate::app::helpers::WORK_AREA_FRAME_MARGIN;
 #[cfg(ghostex_web)]
 const RAIL_DIVIDER_TOP: f32 = 0.0;
 
+/// How far the card's step around the macOS lights (`work_area_card_notch`) ends before the header's
+/// first button, so the bell keeps its place and a little air from the tab's edge.
+#[cfg(not(ghostex_web))]
+const WORK_AREA_CARD_NOTCH_BUTTON_GAP: f32 = 4.0;
+
 /// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drag.rs::drop_line`).
 const RAIL_DROP_LINE_HEIGHT: f32 = 2.0;
 const RAIL_DROP_LINE_COLOR: u32 = 0x60a5fa;
@@ -143,32 +148,48 @@ impl GhostexGpuiApp {
         RAIL_WIDTH
     }
 
-    /// How far right of their usual place the window's traffic lights sit: the rail's width on
-    /// macOS, so they are at the sidebar's top left, not over the rail; 0
-    /// elsewhere (Windows and Linux draw no lights on the left).
+    /// macOS, the sidebar hidden, outside full screen: the step the work area card's top-left corner
+    /// takes around the traffic lights in the rail's top slot, the rail's glass reaching into it as a
+    /// tab (CDXC:Titlebar 2026-12-07 DECISION in app/element/work_area_frame.rs). It runs from the
+    /// rail's edge to just short of the header's first button (`sidebar_toggle_leading_x`) and down
+    /// the header's height, so the lights sit in its middle. None in the Floating sidebar layout,
+    /// where the work area is flat and the rail takes its colour, so nothing sets the lights apart.
     ///
-    /// CDXC:Sidebar 2026-11-21 DECISION:
-    /// User (rail): "please shift the traffic lights to the right so they're top left of the actual sidebar not the rail". The lights keep Classic's inset from the sidebar's left edge, so every row that clears them (the docked and floating sidebar's top row, the hidden sidebar's header) adds this to its reserve while they show (native_sidebar/navigation.rs, render/workarea_header/breadcrumb.rs), and the rail's top slot, which they leave, holds Toggle sidebar. In full screen GPUI puts the lights back at AppKit's place in the title bar that slides down. The floating sidebar's holes follow the buttons' real frames (native/macos/GpuiSidebarReveal.m).
-    pub(crate) fn window_lights_rail_shift(&self) -> f32 {
-        if cfg!(target_os = "macos") {
-            self.sidebar_rail_width()
-        } else {
-            0.0
+    /// While the sidebar slides open the card moves right from the rail's edge, and the step stays,
+    /// narrowed by as much, so its edge keeps its window x and the green light never sits on the
+    /// card; it is gone once the card's edge passes it. Closing, the card draws no step until the
+    /// sidebar is fully hidden (root.rs), as before.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn work_area_card_notch(&self) -> Option<crate::app::element::WorkAreaCardNotch> {
+        if !self.window_lights_in_rail() || crate::app::helpers::floating_sidebar_layout() {
+            return None;
         }
+        let full = self.work_area_card_notch_full_width();
+        let width = if self.sidebar_collapsed {
+            full
+        } else {
+            let frame = self.panel_motion.sidebar.frame();
+            if !(frame.animating && frame.opening) {
+                return None;
+            }
+            // The card's edge this frame: past the sliding sidebar and its divider, and the
+            // frame's gutter beside it (`work_area_frame_left_gutter`).
+            full - frame.extent - self.work_area_frame_left_gutter(true)
+        };
+        // Narrower than the card's border it has nothing to step around (the header's band
+        // spacer takes the border off it, render/workarea_header/band.rs).
+        (width > WORK_AREA_FRAME_BORDER).then(|| crate::app::element::WorkAreaCardNotch {
+            width,
+            height: crate::app::consts::WORKAREA_HEADER_HEIGHT,
+        })
     }
 
-    /// Moves the window's traffic lights by `window_lights_rail_shift` when it changes (the rail
-    /// shown or hidden; `workspace_traffic_light_position` is their usual place).
-    #[cfg(all(target_os = "macos", not(ghostex_web)))]
-    pub(crate) fn sync_window_lights_rail_shift(&mut self, window: &Window) {
-        let shift = self.window_lights_rail_shift();
-        if self.sidebar_rail.lights_shift == Some(shift) {
-            return;
-        }
-        self.sidebar_rail.lights_shift = Some(shift);
-        let mut position = crate::app::helpers::workspace_traffic_light_position();
-        position.x += px(shift);
-        window.set_traffic_light_position(position);
+    /// The step's width with the sidebar hidden, from the rail's edge.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn work_area_card_notch_full_width(&self) -> f32 {
+        crate::app::helpers::sidebar_toggle_leading_x(true)
+            - WORK_AREA_CARD_NOTCH_BUTTON_GAP
+            - self.sidebar_rail_width()
     }
 
     /// The work area frame's gutter left of the card: none beside the rail while the sidebar is
@@ -339,9 +360,25 @@ impl GhostexGpuiApp {
         // the window lights' line, and the icon column starts one rail pitch (`RAIL_BUTTON` +
         // `RAIL_GAP`, 44pt) below its centre, so Search is as far from it as every icon from the
         // next.
+        //
+        // On macOS the window's lights take the top slot (`window_lights_in_rail`; the decision is
+        // on the top slot below), so Toggle sidebar and the icons under it move one pitch down.
+        let lights_slot = if self.window_lights_in_rail() {
+            RAIL_BUTTON + RAIL_GAP
+        } else {
+            0.0
+        };
         let toggle_center =
             crate::app::native_sidebar::navigation::corner_row_top_padding(appearance.scale)
-                + crate::app::consts::TITLEBAR_CONTROL_HEIGHT * appearance.scale / 2.0;
+                + crate::app::consts::TITLEBAR_CONTROL_HEIGHT * appearance.scale / 2.0
+                + lights_slot;
+        // The line beside the docked sidebar starts at the window's top, or under the lights' row
+        // while they sit in the rail's top slot, so it never runs between them.
+        let divider_top = if lights_slot > 0.0 {
+            crate::app::native_sidebar::navigation::corner_row_height(appearance.scale)
+        } else {
+            RAIL_DIVIDER_TOP
+        };
         let icons_top = toggle_center + RAIL_BUTTON / 2.0 + RAIL_GAP
             - (RAIL_SLOT_PAD_Y + RAIL_DROP_LINE_HEIGHT);
         let layout = sidebar_rail_layout();
@@ -593,11 +630,16 @@ impl GhostexGpuiApp {
             // CDXC:Sidebar 2026-11-21 DECISION:
             // User (rail, after the traffic lights moved over the sidebar): the divider between
             // the rail and the docked sidebar reaches the very top of the window. The lights sit
-            // at the sidebar's top left now (`window_lights_rail_shift`), so the line no longer
+            // at the sidebar's top left then (moved the rail's width right), so the line no longer
             // stops under the top row: it starts at the window's top edge, above the rail's own
             // top, across the body row's top gutter (`RAIL_DIVIDER_TOP`), beside Toggle sidebar in
             // the rail's top slot. Supersedes the start "below the traffic lights / top bar row"
             // above; hidden or floating, there is still no line.
+            //
+            // Since 2026-12-07 the macOS lights are back in the window's corner, over the rail's top
+            // slot and reaching into the sidebar (the decision on the top slot below), so there the
+            // line starts under their row again (`divider_top`), as the first decision above asked;
+            // in full screen, on Windows and on Linux it still reaches the window's top.
             .relative()
             // Above the rail the body row's top gutter shows the sidebar's tint (the work area
             // frame's glass ring); the sidebar's colour at the rail's extra cover laid over it
@@ -625,7 +667,7 @@ impl GhostexGpuiApp {
                         div()
                             .id("ghostex-gpui-sidebar-rail-divider")
                             .absolute()
-                            .top(px(RAIL_DIVIDER_TOP))
+                            .top(px(divider_top))
                             .bottom_0()
                             .right_0()
                             .w(px(1.0))
@@ -636,6 +678,9 @@ impl GhostexGpuiApp {
             // The top slot, the sidebar's top row's height: Toggle sidebar on that row's line, in
             // a drag band (`render_sidebar_rail_sidebar_toggle`). The divider runs past it to the
             // window's top.
+            //
+            // CDXC:Sidebar 2026-12-07 DECISION:
+            // User (window buttons page, Q772 B, Q773 "rail top", Q774 "always in corner"): macOS only, "Layout B: the window buttons take the rail's top slot, and Toggle sidebar and the rail icons move one slot down. In full screen it's as today." and "With the rail on, the window buttons always show in the corner." So on macOS outside full screen the traffic lights sit at AppKit's place in the window's corner (`workspace_traffic_light_position`) on the rail's top row, reaching into the sidebar, and the band under them holds Toggle sidebar one rail pitch lower (`lights_slot`), with the icons hanging from it as before. Full screen, Windows and Linux keep Toggle sidebar in the top slot. Supersedes the 2026-11-21 decision that moved the lights the rail's width right, onto the sidebar.
             .child(crate::app::render::window_drag_region::window_drag_region(
                 v_flex()
                     .id("ghostex-gpui-sidebar-rail-top")
@@ -646,7 +691,7 @@ impl GhostexGpuiApp {
                     .pt(px(
                         crate::app::native_sidebar::navigation::corner_row_top_padding(
                             appearance.scale,
-                        ),
+                        ) + lights_slot,
                     ))
                     .child(self.render_sidebar_rail_sidebar_toggle(&appearance, cx)),
             ))
@@ -1099,7 +1144,7 @@ impl GhostexGpuiApp {
     /// Toggle sidebar, in the rail's top slot, above Search.
     ///
     /// CDXC:Sidebar 2026-11-21 DECISION:
-    /// User (rail): "please move the toggle sidebar button to the top of the rail. on windows we need to move the toggle sidebar buttons to the rail in this case." With the rail on, Toggle sidebar is the rail's first button on every OS and in every state (sidebar docked, hidden or floating), in the slot the sidebar's top row's height leaves at the rail's top, centred on that row's line (the macOS lights' line); the lights moved to the sidebar's top left (`window_lights_rail_shift`), so the slot is free. The sidebar's top row, docked or floating, Claude's copy of it and the hidden sidebar's header draw no toggle then (native_sidebar/navigation.rs, render/workarea_header/breadcrumb.rs; the web page's header neither). The button is a rail button (the rail's width, the top row's height, the rail's icon size, ink and hover) with the same action, Toggle Sidebar hotkey and tooltip as the header's (`render_sidebar_collapse_button`). This supersedes the 2026-11-20 decision that put it back in the sidebar's top bar (native_sidebar/navigation.rs); Classic is unchanged.
+    /// User (rail): "please move the toggle sidebar button to the top of the rail. on windows we need to move the toggle sidebar buttons to the rail in this case." With the rail on, Toggle sidebar is the rail's first button on every OS and in every state (sidebar docked, hidden or floating), in the slot the sidebar's top row's height leaves at the rail's top, centred on that row's line (the macOS lights' line); since 2026-12-07 the macOS lights take that slot outside full screen and Toggle sidebar sits one rail pitch under it (the CDXC:Sidebar 2026-12-07 decision on the top slot in `render_sidebar_rail`). The sidebar's top row, docked or floating, Claude's copy of it and the hidden sidebar's header draw no toggle then (native_sidebar/navigation.rs, render/workarea_header/breadcrumb.rs; the web page's header neither). The button is a rail button (the rail's width, the top row's height, the rail's icon size, ink and hover) with the same action, Toggle Sidebar hotkey and tooltip as the header's (`render_sidebar_collapse_button`). This supersedes the 2026-11-20 decision that put it back in the sidebar's top bar (native_sidebar/navigation.rs); Classic is unchanged.
     fn render_sidebar_rail_sidebar_toggle(
         &self,
         appearance: &SidebarAppearance,

@@ -1,6 +1,7 @@
 //! The band across the top of the workspace column, and how it is divided when a view panel is
 //! open: the header row over the Agents column, the view panel's tab strip over the view panel.
 
+use gpui::InteractiveElement as _;
 use gpui::IntoElement;
 use gpui::ParentElement as _;
 use gpui::Styled as _;
@@ -80,6 +81,22 @@ impl GhostexGpuiApp {
                 .child(controls)
                 .into_any_element()
         });
+        // With the card stepping around the macOS lights (`work_area_card_notch`), the band starts
+        // at the step's edge: before it a drag band paints the header's colour on what of it lies
+        // in the card and leaves the tab under the lights to the rail's glass.
+        let notch_spacer = self.work_area_card_notch().map(|notch| {
+            crate::app::render::window_drag_region::window_drag_region(
+                div()
+                    .id("ghostex-gpui-workarea-header-notch")
+                    .flex_shrink_0()
+                    .w(px(notch.width - WORK_AREA_FRAME_BORDER))
+                    .h_full()
+                    .child(crate::app::element::work_area_card_notch_band_spacer(
+                        notch,
+                        self.workarea_header_surface_color(),
+                    )),
+            )
+        });
         h_flex()
             .absolute()
             .top_0()
@@ -87,6 +104,7 @@ impl GhostexGpuiApp {
             .right_0()
             .h(px(band_height))
             .items_start()
+            .children(notch_spacer)
             .child(
                 div()
                     .flex()

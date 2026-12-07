@@ -141,6 +141,17 @@ pub(crate) fn workspace_column_glass_tint() -> impl IntoElement {
     .size_full()
 }
 
+/// Leaves `parts` out of this frame's column tint in `window` while terminals are cut out (the work
+/// area card's tab under the macOS lights, which the gutter ring tints instead). Called in prepaint,
+/// after the tint's.
+pub(crate) fn terminal_glass_leave_out(window: &Window, parts: &[Bounds<Pixels>]) {
+    TERMINAL_GLASS_HOLES.with(|holes| {
+        if let Some(list) = holes.borrow_mut().get_mut(&window_key(window)) {
+            list.extend_from_slice(parts);
+        }
+    });
+}
+
 /// A terminal pane's own share of the glass tint while terminals are cut out: it records the
 /// pane's rectangle for the column's tint to leave out and paints `terminal_glass_fill` there.
 /// Must be the first child of the pane (Agents) or body (command pane), so everything in it paints

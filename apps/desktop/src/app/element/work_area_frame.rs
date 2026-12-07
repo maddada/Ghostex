@@ -224,6 +224,209 @@ fn add_rounded_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>, radius: Pixe
     path.close();
 }
 
+/// The step the card's top-left corner takes around the macOS traffic lights in the rail's top slot
+/// while the sidebar is hidden (`work_area_card_notch` in sidebar_rail/render.rs): the rail's glass
+/// reaches into it as a tab under the lights. `width` and `height` run from the card's outer left
+/// and top edges.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct WorkAreaCardNotch {
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+/// The tab's rounded bottom-right corner, which the card's edge follows on the inside.
+const WORK_AREA_CARD_NOTCH_RADIUS: f32 = 10.0;
+
+impl WorkAreaCardNotch {
+    /// The tab's corner radius: `WORK_AREA_CARD_NOTCH_RADIUS`, or the tab's width while it is
+    /// narrower, as it gets while the sidebar slides open (`work_area_card_notch`).
+    fn radius(self) -> f32 {
+        WORK_AREA_CARD_NOTCH_RADIUS.min(self.width.max(0.0))
+    }
+}
+
+/// Adds the card's outline with `notch` cut from its top-left corner as one closed subpath, `inset`
+/// in from the card's outer edge (half the border for its centre line): the card's radius on its
+/// other corners and on the step's top corner, the tab's rounded corner followed on the inside, and
+/// a square corner where the card's left edge meets the tab's bottom, beside the rail.
+fn add_notched_card(
+    path: &mut PathBuilder,
+    card: Bounds<Pixels>,
+    notch: WorkAreaCardNotch,
+    inset: f32,
+) {
+    let d = px(inset);
+    let (left, top, right, bottom) = (
+        card.left() + d,
+        card.top() + d,
+        card.right() - d,
+        card.bottom() - d,
+    );
+    let step_x = card.left() + px(notch.width) + d;
+    let step_y = card.top() + px(notch.height) + d;
+    let outer = px(WORK_AREA_FRAME_RADIUS - inset);
+    let inner = px(notch.radius() + inset);
+    let convex = |path: &mut PathBuilder, radius: Pixels, to: gpui::Point<Pixels>| {
+        path.arc_to(point(radius, radius), px(0.0), false, true, to);
+    };
+    path.move_to(point(step_x + outer, top));
+    path.line_to(point(right - outer, top));
+    convex(path, outer, point(right, top + outer));
+    path.line_to(point(right, bottom - outer));
+    convex(path, outer, point(right - outer, bottom));
+    path.line_to(point(left + outer, bottom));
+    convex(path, outer, point(left, bottom - outer));
+    path.line_to(point(left, step_y));
+    path.line_to(point(step_x - inner, step_y));
+    path.arc_to(
+        point(inner, inner),
+        px(0.0),
+        false,
+        false,
+        point(step_x, step_y - inner),
+    );
+    path.line_to(point(step_x, top + outer));
+    convex(path, outer, point(step_x + outer, top));
+    path.close();
+}
+
+/// Adds the tab, the part of the card's rectangle the step leaves out, as one closed subpath.
+fn add_card_notch_tab(path: &mut PathBuilder, card: Bounds<Pixels>, notch: WorkAreaCardNotch) {
+    let (left, top) = (card.left(), card.top());
+    let right = left + px(notch.width);
+    let bottom = top + px(notch.height);
+    let radius = px(notch.radius());
+    path.move_to(point(left, top));
+    path.line_to(point(right, top));
+    path.line_to(point(right, bottom - radius));
+    path.arc_to(
+        point(radius, radius),
+        px(0.0),
+        false,
+        true,
+        point(right - radius, bottom),
+    );
+    path.line_to(point(left, bottom));
+    path.close();
+}
+
+/// CDXC:Titlebar 2026-12-07 DECISION:
+/// User (window buttons page, Q775 A "glass tab"): "Sidebar closed: the rail's glass reaches under the buttons as a tab (Q775 A), and the work area's corner steps around it." The card keeps its layout and its 1pt border's room; with the step it paints its fill (`work_area_card_notched_fill`, under glass), its tab (the rail's colour, `work_area_card_notch_overlay`) and its border as paths, and the header's band starts past the step (render/workarea_header/band.rs). Opaque themes paint the tab over the card, so nothing passing under the header shows in it; under glass the card leaves the tab out of its tint and the gutter ring tints it, so it reads as the rail's glass.
+///
+/// The card's fill under glass while it steps around the lights: the column's tint on the card's
+/// shape, the tab left out. First child of the card, so everything in it paints over it.
+pub(crate) fn work_area_card_notched_fill(notch: WorkAreaCardNotch) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            let mut fill = PathBuilder::fill();
+            add_notched_card(&mut fill, bounds, notch, 0.0);
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, workspace_column_background());
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The card's tab, left out of the column's tint while terminals are cut out of it
+/// (`workspace_column_glass_tint`), as the two rectangles that cover it short of its rounded corner.
+/// Child of the card after the tint.
+pub(crate) fn work_area_card_notch_tint_holes(notch: WorkAreaCardNotch) -> impl IntoElement {
+    canvas(
+        move |_, window, _cx| {
+            let Some(card) = work_area_frame_card_bounds(window) else {
+                return;
+            };
+            let radius = px(notch.radius());
+            let corner = |width: Pixels, height: Pixels| {
+                Bounds::from_corners(card.origin, point(card.left() + width, card.top() + height))
+            };
+            crate::app::helpers::terminal_glass_leave_out(
+                window,
+                &[
+                    corner(px(notch.width) - radius, px(notch.height)),
+                    corner(px(notch.width), px(notch.height) - radius),
+                ],
+            );
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The tab under the lights and the card's border around the step, painted after the card (and
+/// over what passes under its header). `tab` is the rail's colour there: its extra cover over the
+/// gutter ring under glass, its fill's top colour on an opaque theme.
+pub(crate) fn work_area_card_notch_overlay(
+    notch: WorkAreaCardNotch,
+    tab: gpui::Hsla,
+    border: gpui::Hsla,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _cx| {
+            let Some(card) = work_area_frame_card_bounds(window) else {
+                return;
+            };
+            let mut fill = PathBuilder::fill();
+            add_card_notch_tab(&mut fill, card, notch);
+            // The rail's cover runs up through the body row's top gutter to the window's top, so
+            // the tab does too: under glass the gutter ring alone left a lighter strip above it.
+            add_rect(
+                &mut fill,
+                Bounds::from_corners(
+                    point(card.left(), card.top() - px(WORK_AREA_FRAME_MARGIN)),
+                    point(card.left() + px(notch.width), card.top()),
+                ),
+            );
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, tab);
+            }
+            let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
+            add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_BORDER / 2.0);
+            if let Ok(path) = line.build() {
+                window.paint_path(path, border);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The start of the header's band while the card steps around the lights: it paints the header's
+/// colour on what of it lies inside the card (under the tab's rounded corner and the step's bottom
+/// line), so the band reads as one piece, and nothing in the tab.
+pub(crate) fn work_area_card_notch_band_spacer(
+    notch: WorkAreaCardNotch,
+    header: gpui::Hsla,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            let Some(card) = work_area_frame_card_bounds(window) else {
+                return;
+            };
+            let mut fill = PathBuilder::fill()
+                .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
+            add_rect(&mut fill, bounds);
+            add_card_notch_tab(&mut fill, card, notch);
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, header);
+            }
+        },
+    )
+    .size_full()
+}
+
 /// CDXC:Workarea 2026-11-05 WHY:
 /// Under window glass the sidebar and the work area each tint the blurred desktop themselves and nothing tints the window beneath them (CDXC:Theming 2026-09-23 on `SIDEBAR_GLASS_PERCENT_DARK`), so the gutter cannot be a fill under the card: the card's own tint would stack on it. The gutter is the sidebar's tint painted as a ring around the card, from the sidebar's edge to the window's, with the card's rounded shape left out. Must come before the card in the body row.
 /// `card_beside_rail`: the card starts at the rail's right edge (`work_area_frame_left_gutter`), so
@@ -231,7 +434,13 @@ fn add_rounded_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>, radius: Pixe
 ///
 /// CDXC:Workarea 2026-11-24 WHY:
 /// The user on Windows: "i see a 2nd line between the native ... please remove this line here no need for it. on linux and mac i dont see this extra line". The ring's left edge was worked out as the card's left less the 6pt gutter, but layout snaps the divider (1pt) and the card's padding (5pt) to device pixels one by one. At 175% that is 2 + 9 = 11 device pixels, not the 10.5 the 6pt gutter comes to, so the ring started half a device pixel right of the sidebar and left a column that was barely tinted, where the blurred desktop showed through as a second line beside the card's border. At 200% every one of those is a whole pixel, which is why macOS never showed it. The ring now starts at the divider's own snapped edge, where the sidebar's tint ends (`work_area_frame_sidebar_edge_marker`).
-pub(crate) fn work_area_frame_glass_gutter(card_beside_rail: bool) -> impl IntoElement {
+///
+/// With the card stepping around the lights (`notch`), the ring leaves the stepped shape out, so it
+/// tints the tab too.
+pub(crate) fn work_area_frame_glass_gutter(
+    card_beside_rail: bool,
+    notch: Option<WorkAreaCardNotch>,
+) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _cx| {
@@ -290,7 +499,10 @@ pub(crate) fn work_area_frame_glass_gutter(card_beside_rail: bool) -> impl IntoE
             ring.line_to(point(side, strip));
             ring.line_to(point(bounds.left(), strip));
             ring.close();
-            add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS));
+            match notch {
+                Some(notch) => add_notched_card(&mut ring, card, notch, 0.0),
+                None => add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS)),
+            }
             if let Ok(path) = ring.build() {
                 window.paint_path(path, sidebar_glass_tint());
             }

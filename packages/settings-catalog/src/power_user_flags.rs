@@ -71,7 +71,6 @@ pub const PAGES: &[PageFlags] = &[
     PageFlags {
         page: "windowLayout",
         keys: &[
-            "showWindowButtonsWhenSidebarCollapsed",
             "workspacePaneGap",
             "sidebarCollapseAnimationDurationMs",
             "closeSidePanelWithLastTab",

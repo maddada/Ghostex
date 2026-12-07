@@ -92,6 +92,12 @@ impl GhostexGpuiApp {
                 self.render_native_sidebar_row(&appearance, true, cx)
             });
         let sidebar_width = self.sidebar_width;
+        // With the card stepping around the macOS lights the band starts past the step
+        // (`work_area_card_notch`), so the row's box starts back where the sidebar would, under the
+        // tab, and its buttons keep their x.
+        let notch_shift = self.work_area_card_notch().map_or(0.0, |notch| {
+            notch.width - crate::app::helpers::WORK_AREA_FRAME_BORDER
+        });
         let view = cx.entity();
         h_flex()
             .h_full()
@@ -102,6 +108,7 @@ impl GhostexGpuiApp {
                 this.child(
                     div()
                         .flex_shrink_0()
+                        .ml(px(-notch_shift))
                         .w(px(sidebar_width))
                         .child(row)
                         // The sidebar's menu opens from this row too; it measures against the
