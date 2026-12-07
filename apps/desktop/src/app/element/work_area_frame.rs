@@ -369,6 +369,15 @@ pub(crate) fn work_area_card_notch_overlay(
             };
             let mut fill = PathBuilder::fill();
             add_card_notch_tab(&mut fill, card, notch);
+            // The rail's cover runs up through the body row's top gutter to the window's top, so
+            // the tab does too: under glass the gutter ring alone left a lighter strip above it.
+            add_rect(
+                &mut fill,
+                Bounds::from_corners(
+                    point(card.left(), card.top() - px(WORK_AREA_FRAME_MARGIN)),
+                    point(card.left() + px(notch.width), card.top()),
+                ),
+            );
             if let Ok(path) = fill.build() {
                 window.paint_path(path, tab);
             }
