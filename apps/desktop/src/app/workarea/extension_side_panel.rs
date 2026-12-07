@@ -65,6 +65,14 @@ impl GhostexGpuiApp {
             &self.native_sidebar.extension_panel_ui,
             width,
         );
+        if let Some(view) = &view {
+            self.note_extension_panel_rendered(
+                &view.extension_id,
+                "sidePanel",
+                view.revision,
+                window,
+            );
+        }
         let measure = cx.entity().clone();
         v_flex()
             .on_children_prepainted(move |bounds, _, cx| {

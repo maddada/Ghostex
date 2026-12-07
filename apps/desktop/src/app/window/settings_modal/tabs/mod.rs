@@ -53,6 +53,7 @@ pub(crate) fn settings_tab_view(
     match tab {
         SettingsTabId::Experience
         | SettingsTabId::Chat
+        | SettingsTabId::SidebarLook
         | SettingsTabId::Sidebar
         | SettingsTabId::Terminal
         | SettingsTabId::Notifications

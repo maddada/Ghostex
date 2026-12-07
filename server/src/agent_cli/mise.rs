@@ -363,6 +363,53 @@ pub(crate) fn held_back_message(output: &str, installable: Option<&str>) -> Opti
     })
 }
 
+/// Whether a `mise ERROR` line is mise's standard footer rather than the failure reason.
+fn is_mise_error_footer(message: &str) -> bool {
+    message.starts_with("Version:")
+        || message.starts_with("Run with --verbose")
+        || message.contains("MISE_VERBOSE=1")
+        || message.starts_with("Backtrace omitted")
+        || message.starts_with("Run with RUST_BACKTRACE=")
+}
+
+/// The real failure line(s) mise printed (`mise ERROR …`, plus its deepest `caused by:` line
+/// when present), skipping mise's trailing `Version:` and `Run with --verbose` footer lines.
+///
+/// CDXC:Updates 2026-12-07 FIX:
+/// A failed mise update always ends with `mise ERROR Version: …` and `mise ERROR Run with
+/// --verbose or MISE_VERBOSE=1 for more information`, so taking the output's last line hid the
+/// real failure (such as aube's supply-chain trust downgrade) behind mise's generic hint.
+pub(crate) fn error_summary(output: &str) -> Option<String> {
+    let lines: Vec<&str> = output
+        .lines()
+        .map(|line| line.rsplit('\r').next().unwrap_or(line).trim())
+        .collect();
+    let (index, headline) = lines.iter().enumerate().rev().find_map(|(index, line)| {
+        let message = line.strip_prefix("mise ERROR")?.trim();
+        (!message.is_empty() && !is_mise_error_footer(message)).then_some((index, *line))
+    })?;
+    let cause = lines[index + 1..]
+        .iter()
+        .take_while(|line| {
+            !line.is_empty()
+                && (!line.starts_with("mise ")
+                    || line
+                        .strip_prefix("mise ERROR")
+                        .is_some_and(|rest| rest.trim().starts_with("caused by:")))
+        })
+        .filter_map(|line| {
+            let trimmed = line.strip_prefix("mise ERROR").unwrap_or(line).trim();
+            trimmed
+                .strip_prefix("caused by:")
+                .map(|rest| format!("caused by: {}", rest.trim()))
+        })
+        .last();
+    Some(match cause {
+        Some(cause) => format!("{headline}\n{cause}"),
+        None => headline.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod release_age_tests {
     use super::hidden_by_release_age;

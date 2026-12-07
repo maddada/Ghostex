@@ -16,6 +16,7 @@ Environment:
         GHOSTEX_NATIVE_MODAL_DEMO_HOVER=<x>,<y> points at that spot first, for a tooltip;
         GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y> clicks each spot in turn, for a click-through
             (`hover:<x>,<y>` in the list only points there, for a tooltip after the clicks);
+            (GHOSTEX_NATIVE_MODAL_DEMO_CLICK_WAIT_MS=<ms> waits less than a second after each click);
         GHOSTEX_NATIVE_MODAL_DEMO_KEYS=<key>,<key> then presses each key, for a typing check;
         on Linux GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1 draws it with no window at all)
     GHOSTEX_EXPORT_MODAL_DEMO_MODE=handoff|export             (Handoff / Export only)
@@ -555,8 +556,14 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 );
                 window.refresh();
             });
+            // GHOSTEX_NATIVE_MODAL_DEMO_CLICK_WAIT_MS=<ms> (default 1000): a shorter wait catches
+            // a transition mid-way (Settings > Sidebar's preview folding a part away).
+            let wait = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_CLICK_WAIT_MS")
+                .ok()
+                .and_then(|ms| ms.trim().parse().ok())
+                .unwrap_or(1000);
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(1000))
+                .timer(std::time::Duration::from_millis(wait))
                 .await;
         }
         // GHOSTEX_NATIVE_MODAL_DEMO_KEYS=<key>,<key>…: press each key in turn after the clicks (a

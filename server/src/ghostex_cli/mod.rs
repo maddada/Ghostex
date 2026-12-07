@@ -1,4 +1,4 @@
-mod account_login;
+pub(crate) mod account_login;
 mod account_login_codex;
 mod accounts;
 mod accounts_hub;

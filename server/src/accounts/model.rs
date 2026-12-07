@@ -204,6 +204,11 @@ pub(crate) struct Registry {
     /// The account of the most recent session launched or switched per provider, kept for the Same as last session rule.
     #[serde(default)]
     pub last_used_accounts: BTreeMap<Provider, String>,
+    /// Accounts explicitly removed in Settings > Accounts (or via Settings Sync) while leaving
+    /// their `cswap`/`xswap` slot on disk, so discovery does not register them again on its own.
+    /// Cleared if the user registers or signs in to that account again (`register`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_accounts: Vec<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "rule")]
