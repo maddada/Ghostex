@@ -1,5 +1,5 @@
 //! The pages the General page split into (CDXC:Settings 2026-10-29 in model.rs), one `GeneralTab`
-//! per page: Chat; Sidebar & Sessions (Sidebar, Session Cards, Sidebar Tags, Sleeping Sessions);
+//! per page: Chat; Sidebar (sidebar_look/: the sidebar's look beside a preview); Sidebar & Sessions (Sidebar, Session Cards, Sidebar Tags, Sleeping Sessions);
 //! Terminal (Terminal, Terminal Behavior, Terminal Scrolling); Notifications (Sounds); Files &
 //! Links (File opening, Grok Bot, Editor, Dev Servers); Browser (Agents, Links, Pages, Web runtime,
 //! Sign-ins: browser.rs); Power & Sleep (When your computer starts, Memory, Auto Sleep, Power). They
@@ -16,6 +16,7 @@ mod marked_sections_preview;
 mod memory_guard;
 mod powershell;
 mod sidebar;
+mod sidebar_look;
 mod system;
 mod terminal;
 pub(super) mod terminal_font;
@@ -50,6 +51,8 @@ pub(crate) struct GeneralTab {
     /// The playbook overrides and their editor.
     /// What the Experience page is trying before Apply.
     experience: experience::ExperienceDraft,
+    /// How the Sidebar page's preview is moving (sidebar_look/motion.rs).
+    sidebar_look: sidebar_look::SidebarLookMotion,
 }
 
 impl GeneralTab {
@@ -72,6 +75,7 @@ impl GeneralTab {
             marked_preview: (chat && preview_state.as_deref() == Some("marked-preview"))
                 .then(|| cx.focus_handle()),
             experience: Default::default(),
+            sidebar_look: Default::default(),
         };
         if tab == SettingsTabId::Terminal
             && settings_catalog().flag(module::SEARCH_CATALOG, "IS_WINDOWS_HOST")
@@ -413,6 +417,7 @@ impl Render for GeneralTab {
             {
                 SettingsTabId::Experience => experience::sections(page, g, window, cx),
                 SettingsTabId::Chat => chat_tools::chat_sections(page, g, window, cx),
+                SettingsTabId::SidebarLook => sidebar_look::sections(page, g, window, cx),
                 SettingsTabId::Sidebar => sidebar::sections(page, g, window, cx),
                 SettingsTabId::Terminal => terminal::sections(page, g, window, cx),
                 SettingsTabId::Notifications => system::notifications_sections(page, g, window, cx),

@@ -269,13 +269,17 @@ pub(super) fn normalize_agent_activity_state(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    let activity = record
+        .get("activity")
+        .and_then(Value::as_str)
+        .filter(|value| matches!(*value, "idle" | "working" | "attention"))
+        .unwrap_or(fallback)
+        .to_string();
+    let quiet_while_viewing = (activity == "attention"
+        && record.get("quietWhileViewing").and_then(Value::as_bool) == Some(true))
+    .then_some(true);
     ActivityState {
-        activity: record
-            .get("activity")
-            .and_then(Value::as_str)
-            .filter(|value| matches!(*value, "idle" | "working" | "attention"))
-            .unwrap_or(fallback)
-            .to_string(),
+        activity,
         agent_name: normalize_status_agent_name(
             read_text_from_map(&record, "agentName").as_deref(),
         ),
@@ -302,6 +306,7 @@ pub(super) fn normalize_agent_activity_state(
             .get("userInterrupted")
             .and_then(Value::as_bool)
             .filter(|value| *value),
+        quiet_while_viewing,
     }
 }
 

@@ -453,6 +453,28 @@ impl GhostexGpuiApp {
     }
 }
 
+impl GhostexGpuiApp {
+    /// Reports whether this GPUI web window is focused and which sessions it currently shows so
+    /// gxserver stays quiet for finished replies in the open chat (GitHub #1312).
+    pub(crate) fn web_sync_client_viewed_sessions(&self, window: &Window, cx: &gpui::App) {
+        let window_id = gpui::Window::window_handle(window).window_id();
+        if !window.is_window_active() {
+            crate::app::gx_store::client_presence::clear_window_viewed_sessions(window_id, cx);
+            return;
+        }
+        let mut visible = std::collections::BTreeSet::new();
+        if let Some(session) = self.open_session.clone() {
+            visible.insert(session);
+        }
+        if let Some(session) = self.web_side_chat_shown() {
+            visible.insert(session.clone());
+        }
+        crate::app::gx_store::client_presence::update_window_viewed_sessions(
+            window_id, true, visible, cx,
+        );
+    }
+}
+
 impl Render for GhostexGpuiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if crate::app::collab_guest::guest().is_some() {
@@ -465,6 +487,7 @@ impl Render for GhostexGpuiApp {
         if window.focused(cx).is_none() {
             window.focus(&self.root_action_focus_handle, cx);
         }
+        self.web_sync_client_viewed_sessions(window, cx);
         self.web_sync_terminal_zmx_visibility(cx);
         self.web_report_chat_grid_claims(cx);
         // An entry waiting in a sidebar that was just hidden ends at once (native_sidebar/keyboard.rs).

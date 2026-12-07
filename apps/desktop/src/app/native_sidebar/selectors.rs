@@ -79,7 +79,12 @@ impl GhostexGpuiApp {
         v_flex()
             .w_full()
             .flex_shrink_0()
-            .child(self.render_native_sidebar_new_session_row(appearance, window, cx))
+            .when(
+                super::new_session_row::new_session_button_shown(&snapshot.hud),
+                |column| {
+                    column.child(self.render_native_sidebar_new_session_row(appearance, window, cx))
+                },
+            )
             .children(
                 switch_row
                     .into_iter()

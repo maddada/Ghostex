@@ -98,18 +98,23 @@ pub const PAGES: &[PageFlags] = &[
         ],
     },
     PageFlags {
+        page: "sidebarLook",
+        keys: &[
+            "highlightPendingQuestions",
+            "showUntrackedProjectDiffWhenNoTrackedChanges",
+            "hideComputerIconUntilHover",
+            "markComputerYouAreOn",
+        ],
+    },
+    PageFlags {
         page: "sidebar",
         keys: &[
             "sidebarMergeRepositoryCopies",
             "sidebarVisibilityMemory",
-            "highlightPendingQuestions",
-            "showUntrackedProjectDiffWhenNoTrackedChanges",
             "showSidebarSessionTooltips",
             "sidebarTooltipDelayMs",
             "worktreeSessionsInProject",
             "sidebarHideDisconnectedMachines",
-            "hideComputerIconUntilHover",
-            "markComputerYouAreOn",
             "pinnedSessionOrder",
             "createSessionOnSidebarDoubleClick",
             "closeEmptySessionsOnNew",

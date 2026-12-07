@@ -233,8 +233,13 @@ impl CefBrowser {
         let download_handler = page_metadata_handler
             .as_ref()
             .map(|_| GhostexGpuiDownloadHandler::new());
+        let app_initiated_close = StdRc::new(Cell::new(false));
         let display_handler = page_metadata_handler.as_ref().map(|handler| {
-            GhostexGpuiDisplayHandler::new(handler.clone(), Cell::new(uses_system_page_appearance))
+            GhostexGpuiDisplayHandler::new(
+                handler.clone(),
+                Cell::new(uses_system_page_appearance),
+                app_initiated_close.clone(),
+            )
         });
         let find_handler = page_metadata_handler
             .as_ref()
@@ -265,7 +270,6 @@ impl CefBrowser {
         let keyboard_handler =
             surface_keyboard_handler(keyboard_zoom_enabled, page_metadata_handler.clone());
         let browser_lifecycle_handler = page_metadata_handler.clone();
-        let app_initiated_close = StdRc::new(Cell::new(false));
         let load_handler = if let Some(surface) = extension_bridge_surface
             .clone()
             .filter(|_| extension_bridge_installed)
@@ -273,18 +277,21 @@ impl CefBrowser {
             Some(GhostexGpuiExtensionBridgeLoadHandler::new(
                 surface,
                 page_load_end_handler,
+                app_initiated_close.clone(),
             ))
         } else if project_workarea_bridge_event_handler.is_some() {
             Some(GhostexGpuiProjectWorkareaBridgeLoadHandler::new(
                 manage_docs_resource_base_url,
                 project_workarea_bridge_page.clone(),
                 page_load_end_handler,
+                app_initiated_close.clone(),
             ))
         } else if page_metadata_handler.is_some() || trusted_clipboard_origin.is_some() {
             Some(GhostexGpuiBrowserPageLoadHandler::new(
                 page_metadata_handler,
                 trusted_clipboard_origin.clone(),
                 page_load_end_handler,
+                app_initiated_close.clone(),
             ))
         } else {
             /*
@@ -294,8 +301,17 @@ impl CefBrowser {
             from inside its own handler, because the client has one LoadHandler
             slot and a second handler would displace the bridge install.
             */
-            page_load_end_handler.map(GhostexGpuiPageLoadEndHandler::new)
+            page_load_end_handler
+                .map(|handler| {
+                    GhostexGpuiPageLoadEndHandler::new(handler, app_initiated_close.clone())
+                })
+                .or_else(|| {
+                    cfg!(target_os = "macos")
+                        .then(|| GhostexGpuiClosingLoadHandler::new(app_initiated_close.clone()))
+                })
         };
+        let jsdialog_handler = cfg!(target_os = "macos")
+            .then(|| GhostexGpuiClosingJSDialogHandler::new(app_initiated_close.clone()));
         // Every GPUI CEF browser needs the client's life-span handler so
         // DoClose is always handled and CEF can never close the host GPUI
         // window when a browser is dropped.
@@ -320,6 +336,8 @@ impl CefBrowser {
             Some(GhostexGpuiCefFocusHandler::new()),
             keyboard_handler,
             download_handler,
+            jsdialog_handler,
+            app_initiated_close.clone(),
         ));
         let mut request_context = cef_request_context_for_profile(profile)
             .map_err(|error| format!("failed to create GPUI CEF request context: {error}"))?;
@@ -887,12 +905,21 @@ impl Drop for CefBrowser {
         }
         // The view this browser holds (macOS), never one read back from CEF now: CEF's handle is
         // a plain pointer that outlived its view before the browser held one.
+        // On macOS, defer releasing the view and calling close_browser(1) until a cross-host blank
+        // navigation closes any Chromium web-modal dialog while AlloyWebContentsDialogHelper is
+        // still alive (GitHub #1357, `macos_deferred_close.rs`).
         #[cfg(target_os = "macos")]
         {
             let retained = self.retained_native_view.replace(std::ptr::null_mut());
             if !retained.is_null() {
                 unregister_native_view_browser(retained);
-                platform::release_native_view(retained);
+                begin_macos_deferred_close(
+                    self.browser.borrow().clone(),
+                    self._client.take(),
+                    self._request_context.clone(),
+                    retained,
+                );
+                return;
             }
         }
         if let Some(host) = self.browser.borrow().host() {

@@ -89,6 +89,10 @@ pub(super) struct ActivityState {
     /// bells, and title stops from the interrupted turn settle to idle instead of entering
     /// `attention` (`finished`).
     pub(super) user_interrupted: Option<bool>,
+    /// The finished turn entered attention while the user was already viewing that chat in a
+    /// focused Ghostex window (GitHub #1312). Kept only while `activity == "attention"`; cleared
+    /// automatically when leaving attention or on a fresh attention entry.
+    pub(super) quiet_while_viewing: Option<bool>,
 }
 
 impl ActivityState {
@@ -350,8 +354,13 @@ fn activity_update_from(
     }
     let previous_activity = previous.activity;
     let stays_in_attention = previous_activity == "attention" && next.activity == "attention";
-    if stays_in_attention && previous.attention_event_id.is_some() {
-        next.attention_event_id = previous.attention_event_id;
+    if stays_in_attention {
+        if previous.attention_event_id.is_some() {
+            next.attention_event_id = previous.attention_event_id;
+        }
+        next.quiet_while_viewing = previous.quiet_while_viewing;
+    } else {
+        next.quiet_while_viewing = None;
     }
     let manual_unread = next.attention_source.as_deref() == Some(MANUAL_UNREAD_ATTENTION_SOURCE);
     let next_activity = next.activity.as_str();
@@ -407,8 +416,21 @@ pub fn settle_entered_turn_end_as_seen(update: &mut ActivityUpdate) {
     state.attention_source = None;
     state.is_acknowledged = Some(true);
     state.working_started_at = None;
+    state.quiet_while_viewing = None;
     update.activity = state.to_value();
     update.entered_attention = false;
+}
+
+/// Marks a finished turn that entered attention while the user was already viewing that chat in a
+/// focused Ghostex window (GitHub #1312), so presentation stamps `attention.alerts = false` (no
+/// sound, system notification or unread bell badge) while keeping the turn's attention state and
+/// phone-push path (`quietPhoneWhileActive`) intact.
+pub fn mark_entered_turn_end_quiet_while_viewing(update: &mut ActivityUpdate) {
+    if let Some(object) = update.activity.as_object_mut() {
+        if object.get("activity").and_then(Value::as_str) == Some("attention") {
+            object.insert("quietWhileViewing".to_string(), Value::Bool(true));
+        }
+    }
 }
 
 /*
@@ -548,6 +570,9 @@ impl ActivityState {
         );
         if self.user_interrupted == Some(true) {
             output.insert("userInterrupted".to_string(), Value::Bool(true));
+        }
+        if self.activity == "attention" && self.quiet_while_viewing == Some(true) {
+            output.insert("quietWhileViewing".to_string(), Value::Bool(true));
         }
         Value::Object(output)
     }
