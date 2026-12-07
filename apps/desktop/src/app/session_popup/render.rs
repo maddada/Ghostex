@@ -155,9 +155,25 @@ impl SessionPopupRoot {
         // The popup the user was in last is the one the next popped-out session joins.
         let active_app = app.downgrade();
         let activation = cx.observe_window_activation(window, move |_, window, cx| {
+            let window_id = window.window_handle().window_id();
             if window.is_window_active() {
+                crate::app::gx_store::client_presence::note_user_interaction(cx);
+                let visible = active_app
+                    .upgrade()
+                    .and_then(|app| {
+                        app.read(cx)
+                            .session_popups
+                            .get(id)
+                            .map(|p| p.visible_keys())
+                    })
+                    .unwrap_or_default();
+                crate::app::gx_store::client_presence::update_window_viewed_sessions(
+                    window_id, true, visible, cx,
+                );
                 let _ = active_app.update(cx, |app, _| app.session_popup_note_active(id));
                 crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+            } else {
+                crate::app::gx_store::client_presence::clear_window_viewed_sessions(window_id, cx);
             }
         });
         Self {
@@ -234,6 +250,22 @@ impl Render for SessionPopupRoot {
         };
         sync_own_window_glass(window);
         let id = self.id;
+        let window_id = window.window_handle().window_id();
+        let visible = if window.is_window_active() {
+            app.read(cx)
+                .session_popups
+                .get(id)
+                .map(|popup| popup.visible_keys())
+                .unwrap_or_default()
+        } else {
+            std::collections::BTreeSet::new()
+        };
+        crate::app::gx_store::client_presence::update_window_viewed_sessions(
+            window_id,
+            window.is_window_active(),
+            visible,
+            cx,
+        );
         let body = app.update(cx, |app, cx| {
             app.render_session_popup_window(id, window, cx)
         });

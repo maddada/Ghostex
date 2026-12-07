@@ -70,6 +70,8 @@ pub(crate) fn prepare_sign_in_popup(
         Some(GhostexGpuiCefFocusHandler::new()),
         None,
         None,
+        None,
+        StdRc::new(Cell::new(false)),
     ));
 }
 

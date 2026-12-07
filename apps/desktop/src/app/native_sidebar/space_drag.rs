@@ -14,10 +14,40 @@ pub(crate) struct SpaceDragPreview {
     /// What the computers and their hairline take before the first Space tile, before the zoom.
     pub(crate) leading: f32,
     pub(crate) icon: String,
+    /// The Space's uploaded logo, drawn in place of `icon`.
+    pub(crate) logo: Option<String>,
     pub(crate) color: Hsla,
     pub(crate) background: Hsla,
     pub(crate) outline: Hsla,
     pub(crate) pointer_y: Pixels,
+}
+
+/// The logo's side in a Space tile, before the zoom: the tile is 28 high, so the logo nearly fills
+/// it and still clears the status dot in its corner.
+const SPACE_LOGO_SIZE: f32 = 20.0;
+
+/// What a Space tile shows: its uploaded logo in its own colours (CDXC:Spaces 2026-12-07 in
+/// gx-protocol side_state.rs `is_space_logo`), or its icon in the Space's colour.
+pub(crate) fn space_tile_mark(
+    icon: &str,
+    logo: Option<&str>,
+    color: Hsla,
+    opacity: f32,
+    scale: f32,
+) -> AnyElement {
+    if let Some(image) = logo.and_then(super::images::sidebar_image) {
+        return gpui::img(image)
+            .size(px(SPACE_LOGO_SIZE * scale))
+            .rounded(px(4.0 * scale))
+            .opacity(opacity)
+            .into_any_element();
+    }
+    gpui::svg()
+        .path(gpui_sidebar_command_icon_asset_path(Some(icon)))
+        .size(px(16.0 * scale))
+        .text_color(color)
+        .opacity(opacity)
+        .into_any_element()
 }
 
 impl SpaceDragPreview {
@@ -33,12 +63,13 @@ impl SpaceDragPreview {
             .border_1()
             .border_color(self.outline)
             .bg(self.background)
-            .child(
-                gpui::svg()
-                    .path(gpui_sidebar_command_icon_asset_path(Some(&self.icon)))
-                    .size(px(16.0 * scale))
-                    .text_color(self.color),
-            )
+            .child(space_tile_mark(
+                &self.icon,
+                self.logo.as_deref(),
+                self.color,
+                1.0,
+                scale,
+            ))
             .into_any_element()
     }
 

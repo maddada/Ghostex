@@ -75,6 +75,15 @@ pub(crate) fn update_agent_activity_endpoint(
     lifecycle: &LifecycleParams,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
+    update_agent_activity_endpoint_with_presence(repository, lifecycle, params, None)
+}
+
+pub(crate) fn update_agent_activity_endpoint_with_presence(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    params: &Map<String, Value>,
+    client_presence: Option<&crate::client_presence::ClientPresence>,
+) -> Result<Value, DomainStateError> {
     let current = require_session(repository, lifecycle)?;
     if launch_agent_mismatch(&current, read_text(params, "agentName").as_deref()) {
         let previous = normalize_agent_activity_value(
@@ -107,6 +116,9 @@ pub(crate) fn update_agent_activity_endpoint(
     let quiet_turn_end = !compaction_turn_end
         && !no_model_turn_end
         && crate::coordinators::quiet_turn_end(repository, &current, &mut update);
+    if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
+        quiet_viewed_turn_end(&current, &mut update, client_presence);
+    }
     let mut runtime_settings = object_field(&current, "runtimeSettings");
     if compaction_turn_end {
         super::idle_compaction::forget_compaction_turn(&mut runtime_settings);
@@ -141,6 +153,37 @@ pub(crate) fn update_agent_activity_endpoint(
     Ok(result)
 }
 
+/// Marks a finished turn as quiet on this computer when it lands while the user already has that
+/// chat open and visible in a focused Ghostex window (GitHub #1312). Waits that need the user
+/// (pending approvals, question cards, terminal bells) are left alone so they still alert.
+pub(crate) fn quiet_viewed_turn_end(
+    session: &Value,
+    update: &mut crate::session_status::ActivityUpdate,
+    client_presence: Option<&crate::client_presence::ClientPresence>,
+) -> bool {
+    let Some(presence) = client_presence else {
+        return false;
+    };
+    if !crate::session_status::update_enters_turn_complete_attention(update)
+        || update.activity.get("sessionChatPrompt").is_some()
+        || session_chat_prompt_setting(session).is_some()
+        || crate::session_approval::session_has_question(session)
+    {
+        return false;
+    }
+    let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(session_id) = session.get("sessionId").and_then(Value::as_str) else {
+        return false;
+    };
+    if !presence.is_session_viewed(project_id, session_id) {
+        return false;
+    }
+    crate::session_status::mark_entered_turn_end_quiet_while_viewing(update);
+    true
+}
+
 /// CDXC:SessionStatus 2026-10-27 WHY:
 /// An approval answered with Escape in the terminal (every agent's permission prompt cancels on it: Claude's "Esc to cancel") ends through no hook, as the chat's own Deny does (CDXC:SessionChat 2026-09-25 in session_chat_interactive.rs), so the stored card, and with it the red waiting-for-approval dot, stayed until the next finished turn (seen live 2026-10-27, throwaway G0lnj). The Escape the terminal reports retires a stored approval card; a question card stays, since Escape in a question form can mean something else.
 fn escape_denies_stored_approval(session: &Value, params: &Map<String, Value>) -> bool {
@@ -160,6 +203,16 @@ pub(crate) fn ingest_agent_hook_event(
     lifecycle: &LifecycleParams,
     params: &Map<String, Value>,
     home_dir: &Path,
+) -> Result<Value, DomainStateError> {
+    ingest_agent_hook_event_with_presence(repository, lifecycle, params, home_dir, None)
+}
+
+pub(crate) fn ingest_agent_hook_event_with_presence(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    params: &Map<String, Value>,
+    home_dir: &Path,
+    client_presence: Option<&crate::client_presence::ClientPresence>,
 ) -> Result<Value, DomainStateError> {
     let current = require_session(repository, lifecycle)?;
     if crate::agent_hooks::resolution::is_codex_subagent_transcript(
@@ -395,6 +448,9 @@ pub(crate) fn ingest_agent_hook_event(
             quiet_turn_end = !compaction_turn_end
                 && !no_model_turn_end
                 && crate::coordinators::quiet_turn_end(repository, &session, &mut update);
+            if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
+                quiet_viewed_turn_end(&session, &mut update, client_presence);
+            }
             let next_activity_name = update
                 .activity
                 .get("activity")

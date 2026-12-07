@@ -141,6 +141,18 @@ pub(crate) fn gpui_migrated_hotkey_for_action<'a>(
     if retired_key.is_some_and(|retired| key.trim().eq_ignore_ascii_case(retired)) {
         return default_key;
     }
+    // Go to Space's old Cmd+Option+Shift+N default moves to Ctrl+N (CDXC:Spaces 2026-12-07 in
+    // packages/settings-catalog/src/hotkey_definitions.rs, read from its retiredDefaultKeys).
+    if ghostex_settings_catalog::spaces::HOTKEYS.contains(&action_id)
+        && ghostex_settings_catalog::hotkey_definition(action_id).is_some_and(|definition| {
+            definition
+                .retired_default_keys
+                .iter()
+                .any(|retired| key.trim().eq_ignore_ascii_case(retired))
+        })
+    {
+        return default_key;
+    }
     key
 }
 
@@ -414,15 +426,15 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("jumpToProject7", "cmd+ctrl+7"),
     ("jumpToProject8", "cmd+ctrl+8"),
     ("jumpToProject9", "cmd+ctrl+9"),
-    ("goToSpace1", "cmd+alt+shift+1"),
-    ("goToSpace2", "cmd+alt+shift+2"),
-    ("goToSpace3", "cmd+alt+shift+3"),
-    ("goToSpace4", "cmd+alt+shift+4"),
-    ("goToSpace5", "cmd+alt+shift+5"),
-    ("goToSpace6", "cmd+alt+shift+6"),
-    ("goToSpace7", "cmd+alt+shift+7"),
-    ("goToSpace8", "cmd+alt+shift+8"),
-    ("goToSpace9", "cmd+alt+shift+9"),
+    ("goToSpace1", "ctrl+1"),
+    ("goToSpace2", "ctrl+2"),
+    ("goToSpace3", "ctrl+3"),
+    ("goToSpace4", "ctrl+4"),
+    ("goToSpace5", "ctrl+5"),
+    ("goToSpace6", "ctrl+6"),
+    ("goToSpace7", "ctrl+7"),
+    ("goToSpace8", "ctrl+8"),
+    ("goToSpace9", "ctrl+9"),
     ("goToWorkspace1", "ctrl+alt+1"),
     ("goToWorkspace2", "ctrl+alt+2"),
     ("goToWorkspace3", "ctrl+alt+3"),
@@ -1090,6 +1102,37 @@ pub(crate) fn gpui_configured_hotkey_key_bindings_from_settings(cx: &gpui::App) 
             cx,
         ),
     ];
+    // Go to Space's second key on macOS, its old Cmd+Option+Shift+N default, while the user has
+    // not cleared the binding (CDXC:Spaces 2026-12-07 in packages/settings-catalog/src/hotkey_definitions.rs).
+    // On Windows and Linux that chord is the default itself, so changing the binding frees it.
+    if cfg!(all(target_os = "macos", not(ghostex_web))) {
+        for action_id in ghostex_settings_catalog::spaces::HOTKEYS {
+            let cleared = matches!(
+                gpui_persisted_hotkey_value(&persisted_hotkeys, action_id),
+                Some(serde_json::Value::String(key)) if key.trim().is_empty()
+            );
+            let Some(definition) = ghostex_settings_catalog::hotkey_definition(action_id) else {
+                continue;
+            };
+            if cleared {
+                continue;
+            }
+            for alias in definition.alternate_default_keys {
+                if let Some(keystroke) = gpui_keystroke_from_shared_hotkey(alias)
+                    && gpui_runtime_keystroke_parses(&keystroke, cx)
+                {
+                    bindings.push(gpui_runtime_key_binding(
+                        keystroke.as_str(),
+                        RunConfiguredGhostexHotkey {
+                            action_id: action_id.to_string(),
+                        },
+                        None,
+                        cx,
+                    ));
+                }
+            }
+        }
+    }
     let mut push_binding = |action_id: &str, key: &str, context: Option<&str>| {
         if gpui_chat_owned_hotkey_action_id(action_id)
             || gpui_shell_owned_hotkey_action_id(action_id)

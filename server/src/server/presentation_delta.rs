@@ -589,13 +589,14 @@ pub(crate) fn ingest_zmx_title_observation(
     params.insert("rawTitle".to_string(), json!(title));
     params.insert("sessionId".to_string(), json!(session_id));
     params.insert("sessionPersistenceProvider".to_string(), json!("zmx"));
-    let Ok(output) = dispatch_agent_endpoint(
+    let Ok(output) = dispatch_agent_endpoint_with_presence(
         &repository,
         &db,
         &state.paths.home_dir,
         "/api/ingestTerminalTitleEvent",
         &params,
         None,
+        Some(&state.client_presence),
     ) else {
         return false;
     };

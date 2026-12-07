@@ -112,7 +112,9 @@ fn carry_space_workspace_ids(state: &Value, previous: &Value) -> Value {
         let before = previous
             .get("spaces")
             .and_then(|spaces| spaces.get(space_id.trim()));
-        for field in ["workspaceId", "hidden"] {
+        // `logo` likewise (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs `is_space_logo`): a
+        // client older than it must not erase a logo; newer clients always write it (`null` clears).
+        for field in ["workspaceId", "hidden", "logo"] {
             if space.contains_key(field) {
                 continue;
             }
@@ -452,6 +454,14 @@ pub fn normalize_sidebar_spaces_state(state: &Value, collections_state: &Value) 
         // Stored only when set, like `workspaceId`, so a document nobody hid from is unchanged.
         if space_state.get("hidden").and_then(Value::as_bool) == Some(true) {
             space["hidden"] = Value::Bool(true);
+        }
+        // An uploaded logo, only in the one shape every client draws; anything else is dropped.
+        if let Some(logo) = space_state
+            .get("logo")
+            .and_then(Value::as_str)
+            .filter(|logo| ghostex_gx_protocol::is_space_logo(logo))
+        {
+            space["logo"] = Value::String(logo.to_string());
         }
         spaces.insert(space_id.clone(), space);
         order.push(space_id);
