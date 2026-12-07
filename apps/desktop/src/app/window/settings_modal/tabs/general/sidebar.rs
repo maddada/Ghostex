@@ -263,6 +263,20 @@ fn sidebar_section(
     if some_agent_opens_in_chat {
         rows.extend(page.toggle(g, s, "closeEmptySessionsOnNew", "Close empty sessions when starting a new one", "When you start a new session, close this project's other sessions that have nothing typed, drafted or queued. Only applies when Chat is the default view for that agent; with Terminal it never runs.", false, cx));
     }
+    // CDXC:Sessions 2026-12-07 DECISION in gx-core sidebar_actions/close_confirm.rs (#1352): a Power
+    // User Flag, Smart by default; gx_store/sidebar_close_confirm.rs reads it.
+    rows.extend(page.select(
+        g,
+        s,
+        "confirmSessionClose",
+        "Confirm before closing a session",
+        "Smart asks only when a session is busy or is a coordinator. Always asks for every session, idle ones too, so a stray click on Close never closes one. Never closes at once, and a menu's Close then skips its \"Are you sure?\" too.",
+        g.options("CONFIRM_SESSION_CLOSE_OPTIONS"),
+        Some(256.0),
+        false,
+        window,
+        cx,
+    ));
     let parking_on = g.values.bool("enableSessionParking");
     rows.extend(page.toggle(g, s, "enableSessionParking", "Enable session parking", "Add Park to session menus and move parked sessions into a collapsible section at the bottom of the sidebar.", false, cx));
     if g.values.bool("enableSessionParking") {

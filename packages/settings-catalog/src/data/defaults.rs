@@ -543,6 +543,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("newSessionAgentScope", J::Str("project")),
     // CDXC:Sessions 2026-10-09 DECISION: User: "setting to enable this just for preferred chat view user (advanced). let's set disabled by default". Off until the user turns it on.
     ("closeEmptySessionsOnNew", J::Bool(false)),
+    // CDXC:Sessions 2026-12-07 DECISION in gx-core sidebar_actions/close_confirm.rs: Smart by default.
+    ("confirmSessionClose", J::Str("smart")),
     ("sidebarCollapseAnimationDurationMs", J::Num(400.0)),
     ("panelAnimationSpeed", J::Str("normal")),
     // CDXC:DesignSystem 2026-12-05 DECISION in the desktop's native_modal_kit/app_scrollbar.rs: starts on System.
@@ -682,6 +684,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("grokIdleCompactAbove", J::Str("inherit")),
     // CDXC:SessionChat 2026-11-22 DECISION: User (Q4396, ask on enter): when pressing Enter on a long chat (>= Compact chats above) whose prompt cache has expired, offer to compact first to save usage, with Don't ask again for This chat or Always (which turns this off). On by default.
     ("offerCompactBeforeSending", J::Bool(true)),
+    // CDXC:SessionChat 2026-12-07 SEE-ALSO: the compact card's last pick ("compact" or "send"), which its 10-second countdown runs (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
+    ("compactBeforeSendingChoice", J::Str("compact")),
     ("compactWorkersBeforeReturn", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: a message sent to a busy OMP or Pi steers it, as Enter does in its own terminal (server/src/session_chat_queue_runtime/pi_channel_send.rs, where the user's decision is).
     ("piMessagesWhileWorking", J::Str("steer")),

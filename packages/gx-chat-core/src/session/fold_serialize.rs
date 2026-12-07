@@ -409,6 +409,7 @@ pub(crate) mod tests {
             ),
             offer_compact_before_sending: Some(flag),
             compact_chats_above: Some(200_000),
+            compact_before_sending_choice: None,
             native_mode_switch_capable: Some(true),
             native_default_for_agent: Some(flag),
             native_switch_dismissed: Some(!flag),

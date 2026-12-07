@@ -747,6 +747,14 @@ pub const AUTO_PARK_IDLE_OPTIONS: &[Opt] = &[
     opt("30 days", "30"),
 ];
 
+/// Confirm before closing a session (gx-core `CloseConfirmMode`). CDXC:Sessions 2026-12-07
+/// DECISION in packages/gx-core/src/sidebar_actions/close_confirm.rs.
+pub const CONFIRM_SESSION_CLOSE_OPTIONS: &[Opt] = &[
+    opt("Smart (only when busy)", "smart"),
+    opt("Always", "always"),
+    opt("Never", "never"),
+];
+
 pub const PINNED_SESSION_ORDER_OPTIONS: &[Opt] = &[
     opt("Manual (drag to rearrange)", "manual"),
     opt("Most recently updated", "recent"),
