@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Stay quiet while you're looking at a chat:** with Settings > Notifications > Alert me for set to All, a finished reply in a chat you already have open and visible in a focused Ghostex window (desktop or web) no longer plays the completion sound, shows a system notification or lights up the bell's unread badge; replies in other chats, replies while Ghostex is unfocused, and waits that need you (approvals, questions, red dots) still alert ([#1312](https://github.com/maddada/Ghostex/issues/1312)).
 - **Touchscreen taps and drags work on Linux:** tapping acts as a click and a one-finger drag scrolls across Ghostex on Linux (both X11/XWayland and Wayland), leaving trackpad and mouse input unchanged ([#1301](https://github.com/maddada/Ghostex/issues/1301)).
 - **Help names the right default for the computer dot:** asking Ghostex about the small dot under the computer you're on now says it is off until you turn on Mark the computer you're on in Settings > Sidebar, instead of saying it is on.
 - **A Sidebar page in Settings with a live preview:** Settings > Sidebar gathers every setting that changes how the sidebar looks (Preset, layout, card details, session links and more) beside a made-up sidebar that shows each change as you make it, growing a part in or outlining it before it folds away. Two new switches: hide the wide New session button (Cmd+N still starts one), and always show the new-session button on project and group headers instead of only on hover.

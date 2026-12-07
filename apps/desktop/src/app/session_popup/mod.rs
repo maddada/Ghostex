@@ -136,6 +136,19 @@ impl SessionPopupWindow {
             .collect()
     }
 
+    /// The sessions currently visible in this popup (one active tab per split pane).
+    pub(crate) fn visible_keys(&self) -> std::collections::BTreeSet<SessionKey> {
+        let mut visible = std::collections::BTreeSet::new();
+        for pane_id in self.layout.rendered_leaf_order() {
+            if let Some(tab) = self.layout.active_session_in_pane(pane_id)
+                && let Some(key) = self.keys.get(&tab)
+            {
+                visible.insert(key.clone());
+            }
+        }
+        visible
+    }
+
     /// The session of the focused pane's selected tab: the one the window is titled after.
     pub(crate) fn active_key(&self) -> Option<SessionKey> {
         self.layout
@@ -608,6 +621,9 @@ impl GhostexGpuiApp {
                 // The window's own close button puts its sessions back in their panes.
                 let window_id = window.window_handle().window_id();
                 window.on_window_should_close(cx, move |_, cx| {
+                    crate::app::gx_store::client_presence::clear_window_viewed_sessions(
+                        window_id, cx,
+                    );
                     crate::app::helpers::set_own_glass_window(window_id, false);
                     let on_close = on_close.clone();
                     // Deferred so the app is never updated from inside the platform's close.
@@ -728,6 +744,7 @@ impl GhostexGpuiApp {
         };
         let popup = self.session_popups.windows.remove(index);
         let handle = popup.window;
+        crate::app::gx_store::client_presence::clear_window_viewed_sessions(handle.window_id(), cx);
         crate::app::helpers::set_own_glass_window(handle.window_id(), false);
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
