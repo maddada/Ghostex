@@ -41,11 +41,36 @@ pub(crate) fn is_current_layout(html: &str) -> bool {
     false
 }
 
+/// `html` with any injected `<!--gx-builtin-->...<!--/gx-builtin-->` block removed so layout
+/// detection reads only the author's own HTML, never Ghostex's kit CSS or script.
+fn without_builtin_block(html: &str) -> std::borrow::Cow<'_, str> {
+    let Some(first) = html.find(super::builtin::BUILTIN_START) else {
+        return std::borrow::Cow::Borrowed(html);
+    };
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    let mut offset = first;
+    loop {
+        out.push_str(&rest[..offset]);
+        let after_start = &rest[offset + super::builtin::BUILTIN_START.len()..];
+        let Some(end_rel) = after_start.find(super::builtin::BUILTIN_END) else {
+            out.push_str(&rest[offset..]);
+            return std::borrow::Cow::Owned(out);
+        };
+        rest = &after_start[end_rel + super::builtin::BUILTIN_END.len()..];
+        let Some(next) = rest.find(super::builtin::BUILTIN_START) else {
+            out.push_str(rest);
+            return std::borrow::Cow::Owned(out);
+        };
+        offset = next;
+    }
+}
+
 /// Whether the page is laid out with the template's own containers: a `<gx-page>` or
-/// `<gx-questions>` start tag (any letter case). Escaped markup in the text (`&lt;gx-page&gt;`) is
-/// not one.
+/// `<gx-questions>` start tag (any letter case) in the author's own HTML. Escaped markup in the
+/// text (`&lt;gx-page&gt;`) and Ghostex's injected built-in block are ignored.
 pub(crate) fn uses_standard_layout(html: &str) -> bool {
-    let lower = html.to_ascii_lowercase();
+    let lower = without_builtin_block(html).to_ascii_lowercase();
     ["<gx-page", "<gx-questions"].iter().any(|tag| {
         lower.match_indices(tag).any(|(at, _)| {
             lower[at + tag.len()..]
