@@ -803,18 +803,6 @@
       "agentWritable": true
     },
     {
-      "key": "sidebarSeparateByMachine",
-      "title": "Computers",
-      "subtitle": "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
-      "tab": "sidebarLook",
-      "tabTitle": "Sidebar",
-      "section": "sidebarLook",
-      "sectionTitle": "Sidebar look",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
       "key": "groupSessionsByTags",
       "title": "Group sessions by tags",
       "subtitle": "Group the Unified sidebar by the Session Tags order: Needs you, Question, Error, Finished (not yet read), Working and Idle, across every project, with Drafts and Pinned above the groups and Snoozed and Parked below. Change the order in Session Tags, on a computer or on the phone. Also in the sidebar's Sort & Filter menu. Shown while the Unified sidebar is selected.",
@@ -874,6 +862,18 @@
           "value": "created"
         }
       ],
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarSeparateByMachine",
+      "title": "Computers",
+      "subtitle": "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
       "agentWritable": true
     },
     {

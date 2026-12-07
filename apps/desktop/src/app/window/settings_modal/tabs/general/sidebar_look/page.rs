@@ -330,20 +330,6 @@ fn layout_rows(
             rows.push(("sidebarView", row));
         }
     }
-    // One list for every computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
-    // sidebar_view/merged.rs).
-    if let Some(row) = page.bool_choice(
-        g,
-        s,
-        "sidebarSeparateByMachine",
-        "Computers",
-        "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
-        [("One list", false), ("A tab each", true)],
-        false,
-        cx,
-    ) {
-        rows.push(("sidebarSeparateByMachine", row));
-    }
     // The Unified sidebar's own rows, under the switch that selects it (CDXC:Sidebar 2026-10-30 in
     // gx-core unified_sidebar/build.rs `unified_shelf`).
     if unified {
@@ -429,6 +415,21 @@ fn layout_rows(
         ) {
             rows.push(("unifiedSessionOrder", row));
         }
+    }
+    // After the Unified sidebar's own rows, so their ↳ sits under Sidebar. One list for every
+    // computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
+    // sidebar_view/merged.rs).
+    if let Some(row) = page.bool_choice(
+        g,
+        s,
+        "sidebarSeparateByMachine",
+        "Computers",
+        "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
+        [("One list", false), ("A tab each", true)],
+        false,
+        cx,
+    ) {
+        rows.push(("sidebarSeparateByMachine", row));
     }
     // The sidebar's Sort & Filter menu writes the same setting (CDXC:Sidebar 2026-10-05 in gx-core
     // sidebar_view/ordering.rs `is_grouped_working`).
