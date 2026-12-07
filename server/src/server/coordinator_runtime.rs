@@ -442,6 +442,7 @@ struct Delivery {
 struct TickOutput {
     deliveries: Vec<Delivery>,
     compactions: Vec<CompactionStart>,
+    version_notes: Vec<coordinators::VersionNote>,
 }
 
 pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
@@ -476,6 +477,9 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
             }
             for delivery in output.deliveries {
                 tokio::spawn(deliver(state.clone(), memory.clone(), delivery));
+            }
+            for note in output.version_notes {
+                tokio::spawn(coordinators::send_version_note(state.clone(), note));
             }
         }
     });
@@ -724,11 +728,13 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     let Ok(mut memory) = memory.lock() else {
         return TickOutput::default();
     };
-    let output = supervise(state, &db, &repository, &mut memory, threads);
+    let mut output = supervise(state, &db, &repository, &mut memory, threads);
     drop(memory);
     // Execute any queued v1 -> v2 coordinator upgrades whose coordinator and active awake
     // helper threads have all gone idle.
     let _ = crate::coordinators::run_ready_queued_conversions(state, &db, &repository);
+    // Coordinators on an older minor get its "What changed" note once idle (version_upgrades.rs).
+    output.version_notes = crate::coordinators::due_version_notes(&db, &repository);
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.
@@ -847,6 +853,7 @@ fn supervise(
             return TickOutput {
                 deliveries: Vec::new(),
                 compactions,
+                ..Default::default()
             };
         }
         for coordinator in memory.back_lines.keys() {
@@ -859,6 +866,7 @@ fn supervise(
         return TickOutput {
             deliveries,
             compactions,
+            ..Default::default()
         };
     }
     let mut coordinator_alive: HashMap<SessionKey, bool> = HashMap::new();
@@ -1257,6 +1265,7 @@ fn supervise(
         return TickOutput {
             deliveries: Vec::new(),
             compactions,
+            ..Default::default()
         };
     }
     for coordinator in memory.back_lines.keys() {
@@ -1269,6 +1278,7 @@ fn supervise(
     TickOutput {
         deliveries,
         compactions,
+        ..Default::default()
     }
 }
 

@@ -317,6 +317,73 @@ pub fn feature_used(feature: &'static str, action: &'static str, client: Option<
     }
 }
 
+/// `coordinator.started`: a coordinator was created or promoted on `version` (coordinators/versions.rs).
+pub fn coordinator_started(version: String, agent: &'static str, model: &'static str) {
+    note_active_usage();
+    capture(
+        taxonomy::EVENT_COORDINATOR_STARTED,
+        &[
+            ("version", PropertyValue::Version(version)),
+            ("agent", PropertyValue::Enum(agent)),
+            ("model", PropertyValue::Enum(model)),
+        ],
+    );
+}
+
+/// `coordinator.upgraded`: a coordinator moved from one version to another, `kind` `minor` (the
+/// "What changed" note) or `major` (Upgrade to v2).
+pub fn coordinator_upgraded(
+    from: String,
+    to: String,
+    kind: &'static str,
+    agent: &'static str,
+    model: &'static str,
+) {
+    capture(
+        taxonomy::EVENT_COORDINATOR_UPGRADED,
+        &[
+            ("from_version", PropertyValue::Version(from)),
+            ("to_version", PropertyValue::Version(to)),
+            ("kind", PropertyValue::Enum(kind)),
+            ("agent", PropertyValue::Enum(agent)),
+            ("model", PropertyValue::Enum(model)),
+        ],
+    );
+}
+
+/// One open coordinator as the daily `coordinator.daily` reports it.
+#[derive(Clone, Debug)]
+pub struct CoordinatorDaily {
+    pub version: String,
+    pub agent: &'static str,
+    pub model: &'static str,
+    pub thread_count: usize,
+    pub open_thread_count: usize,
+}
+
+/// `coordinator.daily`: one event per open coordinator, sent in the daily heartbeat pass.
+pub fn coordinator_daily(coordinator: &CoordinatorDaily) {
+    capture(
+        taxonomy::EVENT_COORDINATOR_DAILY,
+        &[
+            (
+                "version",
+                PropertyValue::Version(coordinator.version.clone()),
+            ),
+            ("agent", PropertyValue::Enum(coordinator.agent)),
+            ("model", PropertyValue::Enum(coordinator.model)),
+            (
+                "thread_count",
+                PropertyValue::Number(coordinator.thread_count as f64),
+            ),
+            (
+                "open_thread_count",
+                PropertyValue::Number(coordinator.open_thread_count as f64),
+            ),
+        ],
+    );
+}
+
 /// The `feature.used` client a request came from: the desktop (owner), a paired
 /// phone (device), or the `ghostex` CLI and agents (session token).
 pub fn feature_client_for(caller: &crate::security::Principal) -> Option<&'static str> {

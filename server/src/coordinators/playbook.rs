@@ -1427,6 +1427,42 @@ pub fn playbook_status_notice(
     })
 }
 
+/// Whether coordinator `key` last read the guide it has now.
+pub fn guide_read_is_current(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> Result<bool, DomainStateError> {
+    Ok(playbook_status_notice(db, repository, key)?.is_none())
+}
+
+/// Records coordinator `key` as having read the guide it has now, when that guide is Ghostex's
+/// own playbook with no section override and no overrides: then everything that changed since its
+/// last read came with an update, which the version note it is about to get lists
+/// (version_upgrades.rs), so the "playbook changed" note and turn-end line would only repeat it.
+/// Answers whether it recorded the read.
+///
+/// CDXC:Coordinators 2026-12-07 WHY:
+/// The guide's version is a digest of the whole text, overrides and the reply format included, so a shipped change and a change of the user's own overrides look the same to it. The version note covers only shipped changes; when the user has overrides or section overrides, the read is left alone and the coordinator still gets the "playbook changed" note, whose `--changes` shows both. The same test picks the update wording in `playbook_update_note`.
+pub fn record_shipped_guide_read(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> Result<bool, DomainStateError> {
+    let paths = crate::paths::get_gxserver_paths(None);
+    let coord_version = super::v2_rollout::coordinator_version(db, key);
+    let (guide, version, source, has_section_override) =
+        guide_for_detailed_version(db, repository, &paths, Some(&key.0), coord_version)?;
+    if source != PlaybookSource::Shipped
+        || has_section_override
+        || !playbook_overrides(db)?.is_empty()
+    {
+        return Ok(false);
+    }
+    in_write_transaction(db, |db| record_guide_read(db, key, &version, &guide))?;
+    Ok(true)
+}
+
 /// `{ version: firstSeenAt }`: when each guide version in use was first seen, so Settings >
 /// Coordinators can say since when a coordinator is behind.
 const GUIDE_SINCE_METADATA_KEY: &str = "coordinatorGuideSince";
@@ -1728,10 +1764,17 @@ pub fn handle_coordinator_playbook_endpoint(
             let changes_only = changes.is_some();
             // CDXC:Coordinators 2026-11-18 DECISION: GitHub #665, user: "no need to mention that model isn't best to the AI itself". The guide never mentions the model a coordinator runs on; a low-end pick is noted to the user in the model picker (gx-protocol `coordinator_model_may_degrade`).
             let guide = changes.unwrap_or(guide);
+            let release = match &reader {
+                Some(key) if explicit_version.is_none() => {
+                    super::v2_rollout::coordinator_release(db, key)
+                }
+                _ => super::versions::latest_release(coord_version),
+            };
             Ok(json!({
                 "guide": guide,
                 "version": version,
                 "coordinatorVersion": coord_version.as_str(),
+                "coordinatorRelease": release.to_string(),
                 "source": source.as_str(),
                 "changesOnly": changes_only,
             }))

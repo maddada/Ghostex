@@ -269,10 +269,17 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
     let coordinator = &view["coordinator"];
     let goal = agents::text(coordinator, "goal");
     let instructions = agents::text(coordinator, "instructions");
+    // The version is answered by gxserver from 2026-12-07 on (coordinators/versions.rs).
+    let version = agents::text(coordinator, "version");
     println!(
-        "Coordinator: {} ({}) · {} · {}",
+        "Coordinator: {} ({}){} · {} · {}",
         agents::text(coordinator, "title"),
         agents::text(coordinator, "sessionId"),
+        if version.is_empty() {
+            String::new()
+        } else {
+            format!(" · Coordinator {version}")
+        },
         if goal.is_empty() {
             "goal not set".to_string()
         } else {

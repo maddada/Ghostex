@@ -107,8 +107,13 @@ pub fn promote_session_to_coordinator(
     insert_coordinator(&transaction, &project_id, &session_id, &goal, "")?;
     let promoted_key = (project_id.clone(), session_id.clone());
     super::playbook::mark_new_coordinator(&transaction, &promoted_key)?;
-    super::v2_rollout::mark_coordinator_v2(&transaction, &promoted_key)?;
+    let release = super::v2_rollout::stamp_coordinator(
+        &transaction,
+        &promoted_key,
+        super::versions::new_coordinator_generation(),
+    )?;
     transaction.commit().map_err(sql_error)?;
+    super::versions::report_started(&session, release);
 
     let playbook_message = if for_draft {
         String::new()

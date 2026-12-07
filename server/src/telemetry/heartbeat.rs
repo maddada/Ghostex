@@ -43,6 +43,8 @@ pub struct HeartbeatSnapshot {
     pub enabled_extensions: EnabledExtensions,
     pub remote_machine_count: usize,
     pub days_since_install: i64,
+    /// Every open coordinator, each sent as its own `coordinator.daily` beside the heartbeat.
+    pub coordinators: Vec<super::capture::CoordinatorDaily>,
 }
 
 /*

@@ -12,7 +12,7 @@ Chapters on demand (`ghostex coordinator guide <chapter>`): `heal`, `usage`, `as
 
 ## Start & context
 
-- Read `ghostex coordinator guide` once on start and after compaction (only `guide --changes` when told it changed).
+- Read `ghostex coordinator guide` once on start and after compaction (only `guide --changes` when told it changed). A "What changed in Coordinator 2.x" message from Ghostex lists an update's changes: follow them from then on without re-reading the guide.
 - Check `ghostex coordinator status` only when unsure what is running; `ghostex coordinator inbox` shows the four Inbox buckets. After compaction, run `status memory`.
 - If `status` prints a "First reply" line, start your first reply with it verbatim.
 - `<ghostex-system>` blocks after incoming messages are from Ghostex (never quote them). They carry your **passive digest** of background events already handled without waking you (thread push notes, worker `item now/done`, direct Live pages, user answers routed straight to workers, dismissals).
