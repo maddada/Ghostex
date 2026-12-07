@@ -259,8 +259,8 @@ pub struct ModelMenuRow {
     /// level is missing or unoffered (no level is marked as current). Other rows use the session
     /// level, else the model's default, else the middle of its list.
     pub effort: String,
-    /// In a coordinator's chat, this model at `effort` may give a degraded experience
-    /// (gx-protocol `coordinator_model_may_degrade`); a renderer stepping to another level reads
+    /// In a coordinator's chat, `effort` is Low or below, which may give a degraded experience
+    /// (gx-protocol `coordinator_effort_may_degrade`); a renderer stepping to another level reads
     /// that level's own flag in `efforts`. Filled by the projection.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub degraded: bool,

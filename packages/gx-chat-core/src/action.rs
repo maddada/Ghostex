@@ -108,7 +108,7 @@ action_kinds! {
     SaveAsBoost => "saveAsBoost",
     DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
-    DismissCoordinatorQuality => "dismissCoordinatorQuality",
+    SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
     SetCollabGuest => "setCollabGuest",
     ResolveCollabMessage => "resolveCollabMessage",
     ToggleBackgroundTasks => "toggleBackgroundTasks",

@@ -241,7 +241,7 @@ fn settle_with_ids(
         Event::StorageLoaded { key, value }
             if crate::extras::coordinator_quality::is_hidden_key(key) =>
         {
-            crate::extras::coordinator_quality::hidden_loaded(state, key, value.as_deref());
+            crate::extras::coordinator_quality::collapsed_loaded(state, key, value.as_deref());
         }
         Event::StorageLoaded { key, value } if *key == panels::tasks_collapsed_key() => {
             state.extras.panels.tasks_collapsed = panels::read_tasks_collapsed(value.as_deref());

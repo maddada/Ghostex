@@ -1756,6 +1756,7 @@ pub fn pill(board: &Value) -> Option<ChatPill> {
     let label = words.join(" \u{b7} ");
     Some(ChatPill {
         supervisor_row: None,
+        collapsed: None,
         switch: None,
         menu: Vec::new(),
         id: BOARD_PILL.to_string(),
@@ -1818,6 +1819,7 @@ pub fn blocked_pill(board: &Value) -> Option<ChatPill> {
         .filter(|count| *count > 0)?;
     Some(ChatPill {
         supervisor_row: None,
+        collapsed: None,
         switch: None,
         menu: Vec::new(),
         id: BLOCKED_PILL.to_string(),

@@ -250,7 +250,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SaveAsBoost
         | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
-        | ActionKind::DismissCoordinatorQuality
+        | ActionKind::SetCoordinatorQualityCollapsed
         | ActionKind::SetCollabGuest
         | ActionKind::ResolveCollabMessage
         | ActionKind::ToggleBackgroundTasks
@@ -472,7 +472,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::SaveAsBoost
         | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
-        | ActionKind::DismissCoordinatorQuality
+        | ActionKind::SetCoordinatorQualityCollapsed
         | ActionKind::SetCollabGuest
         | ActionKind::ResolveCollabMessage
             | ActionKind::ToggleBackgroundTasks
@@ -561,7 +561,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::SaveAsBoost
             | ActionKind::DismissBoostHint
             | ActionKind::DismissNativeSwitchOffer
-            | ActionKind::DismissCoordinatorQuality
+            | ActionKind::SetCoordinatorQualityCollapsed
             | ActionKind::SetCollabGuest
             | ActionKind::ResolveCollabMessage
             | ActionKind::ToggleBackgroundTasks

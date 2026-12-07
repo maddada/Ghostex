@@ -41,12 +41,14 @@ pub const COLLAPSED_LINES: u64 = 2;
 ///
 /// CDXC:Coordinators 2026-11-18 DECISION:
 /// User (follow-up to GitHub #658): the first-message card shows "This model might give a degraded experience." with a confirm control while the chosen model is one the model picker flags as low-end (gx-protocol `coordinator_model_may_degrade`). Start stays disabled until the user confirms, and Enter with a request typed must not start it either; a model that is not flagged hides the line and enables Start. A confirm holds for the model and effort it was given on only, so switching to another flagged pick asks again.
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User: the coordinator warning "must show only when Low effort is actually selected" (gx-protocol `coordinator_effort_may_degrade`), so the line names Low effort rather than the model.
 /// SEE-ALSO: apps/desktop/src/app/native_chat/first_message_card.rs and apps/mobile/app/src/chat/native/composer/FirstMessageCard.tsx (the line and its Confirm), packages/gx-chat-core/src/extras/coordinator_quality.rs (`degraded_choice`, the rule's reading of the chat's model and effort).
-pub const DEGRADED_TEXT: &str = "This model might give a degraded experience.";
+pub const DEGRADED_TEXT: &str = "Low effort might give a degraded experience.";
 pub const CONFIRM_LABEL: &str = "Confirm";
 pub const CONFIRMED_LABEL: &str = "Confirmed";
 /// Why Start and Enter wait (the send gate's reason, shown when Enter is pressed).
-pub const CONFIRM_FIRST: &str = "Confirm the model on the First message card before you start.";
+pub const CONFIRM_FIRST: &str = "Confirm the effort on the First message card before you start.";
 
 /// The card's own state in the chat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

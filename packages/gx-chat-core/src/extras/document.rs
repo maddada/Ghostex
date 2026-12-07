@@ -105,14 +105,15 @@ pub fn document_with_board(
     if let Some(pill) = side_chats::pill(&side_chats_panel) {
         into.chat_pills.insert(0, pill);
     }
-    // The model warning goes first, after the Needs you pill (coordinator_quality.rs).
-    into.chat_pills
-        .splice(0..0, crate::extras::coordinator_quality::pill(state));
-    // The Needs you pill leads the strip while a thread's relayed card waits on the user.
+    // The Needs you pill leads the panel pills while a thread's relayed card waits on the user.
     let approvals = relayed_approvals::project(state, context);
     if let Some(pill) = relayed_approvals::pill(&approvals) {
         into.chat_pills.insert(0, pill);
     }
+    // The Low effort warning comes first of all, right after the renderers' History pill
+    // (coordinator_quality.rs has the user's words).
+    into.chat_pills
+        .splice(0..0, crate::extras::coordinator_quality::pill(state));
     into.relayed_approvals = Tri::Value(approvals);
     into.chat_pills.extend(chat_pills::stashed_pill(
         state.composer.chrome.stashed_prompt_count(),

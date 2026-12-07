@@ -4,7 +4,7 @@
 //! e1's `computeNativeChatOptions` output; what it can be built from here is
 //! [`ModelMenuContext`], which carries the same fields.
 
-use ghostex_gx_protocol::{coordinator_model_may_degrade, COORDINATOR_DEGRADED_TEXT};
+use ghostex_gx_protocol::{coordinator_effort_may_degrade, COORDINATOR_DEGRADED_TEXT};
 use serde_json::{json, Value};
 
 use crate::menus::catalog::AgentModelCatalog;
@@ -262,17 +262,15 @@ fn model_menu_row_efforts(
 }
 
 /// Marks, in a coordinator's chat, the row and each of its levels that may give a degraded
-/// experience (CDXC:Coordinators 2026-11-18 in gx-protocol `coordinator_model_may_degrade`). A
-/// row without levels is judged on its model alone.
+/// experience: Low effort or below (CDXC:Coordinators 2026-12-07 in gx-protocol
+/// `coordinator_effort_may_degrade`). A row without levels is never marked.
 fn mark_degraded(row: &mut ModelMenuRow) {
-    let value = row.entry.value.clone();
-    let label = row.entry.label.clone();
-    let degrades =
-        |effort: Option<&str>| coordinator_model_may_degrade(Some(&value), Some(&label), effort);
     for effort in &mut row.efforts {
-        effort.degraded = degrades(Some(&effort.value));
+        effort.degraded = coordinator_effort_may_degrade(Some(&effort.value));
     }
-    row.degraded = degrades(Some(row.effort.as_str()).filter(|effort| !effort.is_empty()));
+    row.degraded = coordinator_effort_may_degrade(
+        Some(row.effort.as_str()).filter(|effort| !effort.is_empty()),
+    );
 }
 
 /// The search text the open tab filters by: none on a tab too short to show the search field, so

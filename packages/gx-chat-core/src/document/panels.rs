@@ -99,6 +99,12 @@ pub struct ChatPill {
     /// phone, until it can) leaves it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supervisor_row: Option<Value>,
+    /// A pill the user can fold to its icon (the coordinator's Low effort warning,
+    /// `extras::coordinator_quality`): `true` while folded to a small icon, `false` while open with
+    /// its X. The X sends `setCoordinatorQualityCollapsed {collapsed: true}`, a click on the icon
+    /// the same with `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
 }
 
 /// One status dot inside a pill: its tone and the count after it.

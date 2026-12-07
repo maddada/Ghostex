@@ -132,12 +132,14 @@ pub(super) fn inline_dots(dots: &[(gpui::Hsla, String)], p: &ChatAppearance) -> 
     row
 }
 
-/// The coordinator model warning (gx-chat-core extras/coordinator_quality.rs), drawn in the
-/// attention amber; its click opens its own rows, like a switch pill's.
-const QUALITY_PILL: &str = ghostex_gx_chat_core::extras::coordinator_quality::QUALITY_PILL;
+/// The coordinator's Low effort warning (gx-chat-core extras/coordinator_quality.rs has the user's
+/// words), drawn in the attention amber right after the History pill, never among the panel pills
+/// (`coordinator_quality_pill`).
+pub(super) const QUALITY_PILL: &str =
+    ghostex_gx_chat_core::extras::coordinator_quality::QUALITY_PILL;
+const QUALITY_COMMAND: &str = ghostex_gx_chat_core::extras::coordinator_quality::COLLAPSE_COMMAND;
 
-/// Whether a click on `pill` opens its own `menu` rows: a switch pill (Autopilot) or the model
-/// warning.
+/// Whether a click on `pill` opens its own `menu` rows: a switch pill (Autopilot).
 pub(super) fn opens_row_menu(pill: &Value) -> bool {
     pill["switch"].as_bool().is_some()
         || pill["menu"].as_array().is_some_and(|rows| !rows.is_empty())
@@ -198,7 +200,6 @@ pub(super) fn pill_icon(id: &str) -> &'static str {
         SIDE_CHATS_PILL => "titlebar/messages.svg",
         super::relayed_approval::APPROVALS_MENU => "titlebar/shield-check.svg",
         ghostex_gx_chat_core::extras::autopilot::AUTOPILOT_PILL => "titlebar/plane.svg",
-        QUALITY_PILL => "titlebar/alert-triangle.svg",
         _ => "titlebar/users.svg",
     }
 }
@@ -513,7 +514,6 @@ impl NativeChatView {
         // A switch pill (Autopilot) opens its small menu; its tooltip says where it stands.
         let switch = pill["switch"].as_bool();
         let row_menu = opens_row_menu(pill);
-        let warning = id == QUALITY_PILL;
         // CDXC:Coordinators 2026-11-13 WHY:
         // GitHub #597: "While a real relayed card was waiting, the card showed under the thread's
         // report in the coordinator's chat, but the red Needs you pill above the chat box never
@@ -522,9 +522,7 @@ impl NativeChatView {
         // (gx-chat-core `relayed_approvals::pill`). While it shows (a card waits on the user) its
         // border, icon and label take that red, as the model warning's pill takes amber. The
         // phone does the same in ChatPills.tsx.
-        let alert = if warning {
-            Some(gpui::Hsla::from(rgb(ATTENTION_COLOR)))
-        } else if id == super::relayed_approval::APPROVALS_MENU {
+        let alert = if id == super::relayed_approval::APPROVALS_MENU {
             waiting_color(&text(pill, "waiting"))
         } else {
             None
@@ -618,6 +616,111 @@ impl NativeChatView {
                     .inset(px(-s)),
             )
             .into_any_element()
+    }
+
+    /// The coordinator's Low effort warning, right after the History pill (pills_strip.rs): open,
+    /// the amber pill with its words and an X; folded (its `collapsed`), a small amber "i" icon
+    /// pill. The X folds it and a click on the icon opens it again, kept per chat by the core
+    /// (gx-chat-core extras/coordinator_quality.rs has the user's words). The phone does the same
+    /// in ChatPills.tsx.
+    pub(super) fn coordinator_quality_pill(
+        &self,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let pill = self.snapshot["chatPills"]
+            .as_array()?
+            .iter()
+            .find(|pill| pill["id"] == QUALITY_PILL)?;
+        let s = p.scale;
+        let amber = gpui::Hsla::from(rgb(ATTENTION_COLOR));
+        let aria = text(pill, "ariaLabel");
+        if pill["collapsed"] == true {
+            return Some(
+                icon_pill(
+                    "chat-pill-coordinator-quality-icon",
+                    pill_glyph("titlebar/info-circle.svg", amber, s),
+                    p,
+                )
+                .aria_label(format!("Show warning. {aria}"))
+                .border_color(amber.opacity(0.45))
+                .hover(|style| style.bg(p.foreground.opacity(0.06)))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(aria.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(|chat, _, _, cx| {
+                    cx.stop_propagation();
+                    chat.invoke(json!({"type": QUALITY_COMMAND, "collapsed": false}), cx);
+                }))
+                .into_any_element(),
+            );
+        }
+        let meta = text(pill, "meta");
+        Some(
+            div()
+                .id("chat-pill-coordinator-quality")
+                .role(gpui::Role::Status)
+                .aria_label(aria)
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap(px(5.0 * s))
+                .h(px(PILL_HEIGHT * s))
+                .pl(px(8.0 * s))
+                .pr(px(4.0 * s))
+                .py(px(2.0 * s))
+                .rounded_full()
+                .border(px(s))
+                .border_color(amber.opacity(0.45))
+                .text_size(px(13.0 * s))
+                .line_height(px(19.0 * s))
+                .whitespace_nowrap()
+                .text_color(amber)
+                .when(!meta.is_empty(), |pill| {
+                    pill.tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(meta.clone()).build(window, cx)
+                    })
+                })
+                .child(
+                    svg()
+                        .path("titlebar/alert-triangle.svg")
+                        .size(px(14.0 * s))
+                        .flex_shrink_0()
+                        .text_color(amber),
+                )
+                .child(text(pill, "label"))
+                .child(
+                    div()
+                        .id("chat-pill-coordinator-quality-x")
+                        .tab_index(0)
+                        .role(gpui::Role::Button)
+                        .aria_label("Fold the warning")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .size(px(17.0 * s))
+                        .rounded_full()
+                        .chat_cursor_pointer()
+                        .focus_visible(|style| style.bg(p.foreground.opacity(0.1)))
+                        .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new("Fold the warning")
+                                .build(window, cx)
+                        })
+                        .child(
+                            svg()
+                                .path("titlebar/x.svg")
+                                .size(px(12.0 * s))
+                                .text_color(amber),
+                        )
+                        .on_click(cx.listener(|chat, _, _, cx| {
+                            cx.stop_propagation();
+                            chat.invoke(json!({"type": QUALITY_COMMAND, "collapsed": true}), cx);
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The Autopilot pill's menu: the toggle that fits this chat and "Autopilot settings...", the

@@ -113,7 +113,9 @@ pub fn handle_with_ids(
         ActionKind::LeaveAutopilotCard => {
             crate::extras::autopilot_card::leave(state, next_request_id())
         }
-        ActionKind::DismissCoordinatorQuality => crate::extras::coordinator_quality::dismiss(state),
+        ActionKind::SetCoordinatorQualityCollapsed => {
+            crate::extras::coordinator_quality::set_collapsed(state, flag(action, "collapsed"))
+        }
         ActionKind::SetCollabGuest => crate::extras::collab::set_guest(state, action),
         ActionKind::ResolveCollabMessage => {
             crate::extras::collab::resolve(state, action, next_request_id())

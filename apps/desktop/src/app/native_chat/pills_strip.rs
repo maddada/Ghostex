@@ -358,7 +358,12 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<(StripItem, AnyElement)> {
-        let ids = self.strip_pill_ids();
+        // The Low effort warning sits right after History instead (`coordinator_quality_pill`).
+        let ids: Vec<&str> = self
+            .strip_pill_ids()
+            .into_iter()
+            .filter(|id| *id != super::chat_pills::QUALITY_PILL)
+            .collect();
         // A hidden page's pill comes first among them, so it is the last to shrink or go into
         // the "+N" pill (minimized_pages.rs).
         let mut presets = HashMap::new();
@@ -771,13 +776,18 @@ impl NativeChatView {
         } else {
             (Vec::new(), None, Vec::new(), Vec::new())
         };
-        // History (sent_history.rs) first, the leftmost pill that always shows. The ↓ is never in
+        // History (sent_history.rs) first, the leftmost pill that always shows, then a coordinator's
+        // Low effort warning (chat_pills.rs `coordinator_quality_pill`). The ↓ is never in
         // the strip: it floats over the transcript right above the dock or the box (scroll_bottom.rs
         // `render_jump_down`), so it coming and going moves no pill.
         let scrolling: Vec<(StripItem, AnyElement)> = shown
-            .then(|| self.sent_history_pill(p, cx))
-            .flatten()
+            .then(|| {
+                self.sent_history_pill(p, cx)
+                    .into_iter()
+                    .chain(self.coordinator_quality_pill(p, cx))
+            })
             .into_iter()
+            .flatten()
             .map(|pill| (StripItem::Fixed, pill))
             .chain(pills)
             .collect();

@@ -23,7 +23,7 @@ use crate::app::window::{
     DEFAULT_CLAUDE_COORDINATOR_MODEL, NewCoordinatorAgent, NewCoordinatorRefusal,
 };
 use ghostex_gx_chat_core::protocol::{
-    COORDINATOR_DEGRADED_TEXT, coordinator_launch_takes_effort, coordinator_model_may_degrade,
+    COORDINATOR_DEGRADED_TEXT, coordinator_effort_may_degrade, coordinator_launch_takes_effort,
 };
 
 /// The agent family a launcher row runs as: the coordinator family it is one of
@@ -59,9 +59,9 @@ fn coordinator_start_options(
     (model, effort)
 }
 
-/// The agent picker's warning for a coordinator on `family`: by the model it starts on (Claude's
-/// coordinator model, else the agent's default in `catalog`) and its effort: only a low-end pick
-/// (gx-protocol `coordinator_model_may_degrade`) says anything.
+/// The agent picker's warning for a coordinator on `family`: by the effort it starts on (the
+/// launch's own effort, else the starting model's default in `catalog`, else the agent's); only
+/// Low effort or below (gx-protocol `coordinator_effort_may_degrade`) says anything.
 fn coordinator_start_warning(family: &str, catalog: Option<&AgentModelCatalog>) -> Option<String> {
     let (start_model, effort) = coordinator_start_options(family, catalog);
     let lineup = catalog.and_then(|catalog| catalog.agents.get(family));
@@ -69,17 +69,12 @@ fn coordinator_start_warning(family: &str, catalog: Option<&AgentModelCatalog>) 
         Some(value) => agent.models.iter().find(|model| model.value == value),
         None => agent.models.iter().find(|model| model.default),
     });
-    let value = start_model
-        .as_deref()
-        .or(model.map(|model| model.value.as_str()));
-    let label = model.map(|model| model.label.as_str());
     let effort = effort.or_else(|| {
         model
             .and_then(|model| model.default_effort.as_deref())
             .or_else(|| lineup.and_then(|agent| agent.default_effort.as_deref()))
     });
-    coordinator_model_may_degrade(value, label, effort)
-        .then(|| COORDINATOR_DEGRADED_TEXT.to_string())
+    coordinator_effort_may_degrade(effort).then(|| COORDINATOR_DEGRADED_TEXT.to_string())
 }
 
 /// The title a coordinator is created with, and its source: an unnamed coordinator is a placeholder

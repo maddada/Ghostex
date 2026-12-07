@@ -5371,11 +5371,11 @@ version of the Projects features in Cursor and Claude Code.
   the top of the chat box (Show all, **Edit**, **Start**): change the model or
   effort with the model pill under the box (Ghostex takes the message out of the
   agent's box while the agent's own picker runs, then types it back) or in its
-  terminal, then press **Start**. When the model and effort it would start on
-  are low-end (see Model note below), the card says "This model might give a
-  degraded experience." with a **Confirm** button: Start, and Enter with a
-  request typed, wait until you press Confirm, and picking a model that isn't
-  low-end hides the line. **Edit** moves the message into the chat box.
+  terminal, then press **Start**. When it would start on Low effort or below
+  (see Model note below), the card says "Low effort might give a degraded
+  experience." with a **Confirm** button: Start, and Enter with a request
+  typed, wait until you press Confirm, and picking a higher effort hides the
+  line. **Edit** moves the message into the chat box.
   Pressing Enter in its terminal starts it too, and so does any message you send
   it (typing your first request and pressing Enter starts the coordinator with
   the first message, then your request right behind it). From a terminal or
@@ -5400,15 +5400,16 @@ version of the Projects features in Cursor and Claude Code.
   [--model <model>] [--effort <effort>]` (without `--model` or `--effort` it
   starts on the remembered model and effort).
 - **Model note**: Ghostex never tells a coordinator anything about the model
-  it runs on. In a coordinator's model picker, a low-end pick (Haiku, Sonnet,
-  or a Flash, Mini, Lite or Nano tier such as DeepSeek Flash) or Opus, Fable,
-  Astra or Sol at medium effort or below shows a quiet "You might get a
-  degraded experience." line along the picker's bottom edge, and the chat shows
-  the same as an amber pill (on the computer, in Ghostex in a browser and on
-  the phone). Opus, Fable, Astra and Sol at High, XHigh or above, and every
-  other model (Antigravity's Orchestrator (Argon) included), show nothing.
-  The pill follows the model and effort as you change them; click it and choose
-  **Hide for this chat** to stop seeing it in that chat.
+  it runs on. In a coordinator's model picker, picking Low effort (or Minimal
+  or None, where the agent has them) shows a quiet "You might get a degraded
+  experience." line along the picker's bottom edge, and while the coordinator
+  runs on such an effort its chat shows the same as an amber pill right after
+  the History pill above the chat box (on the computer, in Ghostex in a
+  browser and on the phone). Medium effort or higher, and an effort Ghostex
+  has not read yet, show nothing, whatever the model. The pill follows the
+  effort as you change it; its **X** folds it to a small amber **i** icon in
+  the same place, and clicking the icon shows the whole warning again. Each
+  chat remembers whether you folded it.
 - **Staying on track**: when a coordinator's reply asks you something in plain
   text instead of a form or an item ask, does the work itself (editing code or
   running builds) instead of starting a thread, or leaves out the marked

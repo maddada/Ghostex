@@ -94,6 +94,7 @@ pub fn chat_pills(
     if resources.total > 0 {
         pills.push(ChatPill {
             supervisor_row: None,
+            collapsed: None,
             switch: None,
             menu: Vec::new(),
             id: "resources".to_string(),
@@ -117,6 +118,7 @@ pub fn chat_pills(
         let meta = text(threads, "meta");
         pills.push(ChatPill {
             supervisor_row: None,
+            collapsed: None,
             switch: None,
             menu: Vec::new(),
             id: "threads".to_string(),
@@ -165,6 +167,7 @@ pub fn chat_pills(
         let meta = text(tasks, "meta");
         pills.push(ChatPill {
             supervisor_row: None,
+            collapsed: None,
             switch: None,
             menu: Vec::new(),
             id: "tasks".to_string(),
@@ -189,6 +192,7 @@ pub fn chat_pills(
         let meta = text(fleet, "countLabel");
         pills.push(ChatPill {
             supervisor_row: None,
+            collapsed: None,
             switch: None,
             menu: Vec::new(),
             id: "subagents".to_string(),
@@ -206,6 +210,7 @@ pub fn chat_pills(
         let meta = text(background, "meta");
         pills.push(ChatPill {
             supervisor_row: None,
+            collapsed: None,
             switch: None,
             menu: Vec::new(),
             id: "background".to_string(),
@@ -229,6 +234,7 @@ pub fn chat_pills(
 pub fn stashed_pill(stashed: usize) -> Option<ChatPill> {
     (stashed > 0).then(|| ChatPill {
         supervisor_row: None,
+        collapsed: None,
         switch: None,
         menu: Vec::new(),
         id: STASHED_PILL.to_string(),
