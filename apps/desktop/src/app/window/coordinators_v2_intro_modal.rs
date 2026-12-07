@@ -2,7 +2,7 @@
 //!
 //! Shown once on startup only to users who already have at least one open coordinator
 //! (`app/coordinators_v2_intro.rs`). Uses pure neutral monochrome tokens, a two-line subtitle,
-//! real measured numbers from before-and-after trials, and two buttons: "Look at the numbers"
+//! four headline numbers, and two buttons: "Look at the numbers"
 //! (opens the shipped plain-language report Live page) and "Done". Closes via Done, Escape, or
 //! the window's corner close button. Bare Enter is never bound so it cannot steal a chat submit.
 
@@ -22,26 +22,28 @@ const TITLE: &str = "Meet Coordinators v2";
 const SUBTITLE: &str = "Coordinators are lighter, quieter, and keep your Inbox up to date without waking up for every small step.";
 const FOOTER_NOTE: &str = "Existing coordinators stay on v1 until you convert them. Click Upgrade to v2 inside any coordinator's chat toolbar whenever you are ready.";
 
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User: "i don't like the subtitles here, please make them not talk about the tests we ran, should be about the performance improvement in general show numbers but don't explain in depth". Each title keeps its headline number; each subtitle is one short sentence about the general improvement with at most one number and no trials or before/after detail, which stays on the "Look at the numbers" page (server/src/coordinators/v2_numbers_page.rs).
 const BENEFITS: [(&str, &str, &str); 4] = [
     (
         "titlebar/bolt.svg",
         "68% fewer coordinator tokens",
-        "Used 1.48M tokens instead of 4.64M in our 11-task trial, with 41% lighter peak memory (71k vs 121k) and 57% fewer wake-ups (6 vs 14).",
+        "Coordinators use about a third of the tokens and wake up far less often.",
     ),
     (
         "titlebar/checkbox.svg",
         "100% of active tasks tracked",
-        "Every running task appeared in Being built automatically (up from 15% in v1), and clean finishes land quietly with zero wake-ups.",
+        "Everything being worked on shows up in Being built by itself, and finished work lands quietly.",
     ),
     (
         "titlebar/file.svg",
         "0 broken Live pages slipped through",
-        "5 rough helper page drafts were caught and fixed before delivery. Passing pages reach your Inbox immediately (0 sec vs up to 5 min).",
+        "Pages are checked before they reach you and arrive in your Inbox right away.",
     ),
     (
         "titlebar/book.svg",
         "76% shorter rulebook",
-        "Trimmed from 8,205 to 1,989 words with 69% less upkeep. Edit one section at a time without blocking future updates.",
+        "A much shorter rulebook keeps coordinators focused, and your own changes never block updates.",
     ),
 ];
 

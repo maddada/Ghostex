@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::action::UserAction;
-use crate::effect::{Effect, OpenTarget};
+use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
 use crate::wire::ChatRpcMethod;
 
@@ -37,7 +37,6 @@ pub const FORCE_STOP_TIMER: &str = "extras.forceStop";
 
 pub const FORCE_STOP_CARD: &str = "forceStop";
 pub const BRANCH_CHANGED_CARD: &str = "branchChanged";
-pub const COORDINATOR_V2_IMPORT_CARD: &str = "coordinatorV2Import";
 pub const COORDINATOR_V1_BACKUP_CARD: &str = "coordinatorV1Backup";
 
 /// What the cards remember in one chat.
@@ -246,38 +245,6 @@ fn coordinator_v2_upgrade(state: &ChatState) -> Option<&Value> {
         .filter(|value| value.is_object())
 }
 
-fn coordinator_v2_import_card(state: &ChatState) -> Option<Value> {
-    let banner = coordinator_v2_upgrade(state)?
-        .get("importBanner")
-        .filter(|value| value.is_object())?;
-    let page_url = text(banner, "pageUrl");
-    if page_url.is_empty() {
-        return None;
-    }
-    let title = match text(banner, "greeting") {
-        "" => "What would you like me to import from the v1 coordinator?",
-        custom => custom,
-    };
-    let reminder = match text(banner, "reminder") {
-        "" => "Open items left on your v1 backup stay silenced there. Send all new work to this v2 coordinator once those are done.",
-        custom => custom,
-    };
-    Some(json!({
-        "id": COORDINATOR_V2_IMPORT_CARD,
-        "tone": "info",
-        "icon": "coordinator-crown-points",
-        "title": title,
-        "body": format!("Your standing instructions are already kept. Pick any goal, memory notes, or open items to carry over. {reminder}"),
-        "busy": false,
-        "actions": [{
-            "id": "openImport",
-            "label": "Review import list",
-            "primary": true,
-            "command": command(COORDINATOR_V2_IMPORT_CARD, "openImport"),
-        }],
-    }))
-}
-
 fn coordinator_v1_backup_card(state: &ChatState) -> Option<Value> {
     let upgrade = coordinator_v2_upgrade(state)?;
     if upgrade.get("silenced") != Some(&Value::Bool(true)) {
@@ -311,7 +278,6 @@ pub fn project(state: &ChatState, context: &ChatContext) -> Value {
     Value::Array(
         [
             force_stop_card(state, context),
-            coordinator_v2_import_card(state),
             coordinator_v1_backup_card(state),
             branch_changed_card(state),
             crate::extras::branch_picker::card(state),
@@ -359,17 +325,6 @@ pub fn act(state: &mut ChatState, action: &UserAction, request_id: u64) -> Optio
         }
         (BRANCH_CHANGED_CARD, "switchBack") => {
             Some(answer(state, &card, "switchBackBranch", request_id))
-        }
-        (COORDINATOR_V2_IMPORT_CARD, "openImport") => {
-            let banner = coordinator_v2_upgrade(state)?.get("importBanner")?;
-            let url = text(banner, "pageUrl");
-            if url.is_empty() {
-                return None;
-            }
-            Some(Effect::Open(OpenTarget::Url {
-                url: url.to_string(),
-                external: false,
-            }))
         }
         (COORDINATOR_V1_BACKUP_CARD, "openV2") => {
             let target = coordinator_v2_upgrade(state)?.get("convertedTo")?;

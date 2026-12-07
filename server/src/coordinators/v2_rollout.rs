@@ -1,6 +1,9 @@
 //! Coordinators v2 rollout state, v1/v2 version pinning, one-time notice tracking, queued
 //! idle conversion, and blank v1 -> v2 coordinator creation.
 //!
+//! CDXC:Coordinators 2026-12-07 DECISION:
+//! User: "no need for this: 'What would you like me to import from the v1 coordinator?' we just say a line in the short intro ... that tells the user he can ask for any aspect of the old session to be brought back", and "i don't know about importing the standing instructions, that seems excessive and might bring workarounds implemented for v1 to the v2 thread". A converted v2 coordinator starts fully blank (no goal, memory or standing instructions), there is no import page or import card, and its first reply line (`bring_back_line`, added by settings.rs `take_first_reply_line`) says it can bring back anything from the old one on request. Supersedes the import Live page and copied standing instructions of the 2026-12 v2 rollout. An `importPageId` saved by an older gxserver still loads and is ignored.
+//!
 //! All rollout state lives in SQLite `metadata` under `coordinatorV2Rollout` so existing v1
 //! coordinators stay on v1 without schema downgrade hazards. A new or promoted coordinator is
 //! stamped with the generation "Use Coordinator v2" picks (versions.rs), a converted one `"v2"`,
@@ -20,7 +23,6 @@ use super::records::{
     list_coordinators, list_threads_for, now_iso, read_coordinator, sql_error, SessionKey,
 };
 use super::state::{classify_thread_session, ThreadProgress, ThreadState};
-use super::v2_import_page::{publish_import_page, IMPORT_PAGE_TITLE};
 use super::versions::{first_release, latest_release, Release};
 use crate::agents::launch_plan::create_agent_session_params_for_project;
 use crate::domain::{DomainRepository, DomainStateError};
@@ -30,10 +32,6 @@ use crate::presentation::{
 use crate::server::AppState;
 
 const ROLLOUT_METADATA_KEY: &str = "coordinatorV2Rollout";
-
-pub const GREETING_TEXT: &str = "What would you like me to import from the v1 coordinator?";
-pub const SILENCED_V1_REMINDER: &str =
-    "Open items left on your v1 backup stay silenced there. Send all new work to this v2 coordinator once those are done.";
 
 pub const COORDINATOR_V2_ROLLOUT_ENDPOINTS: &[&str] = &[
     "/api/readCoordinatorsV2Notice",
@@ -82,6 +80,8 @@ pub struct ConvertedOrigin {
     pub session_id: String,
     pub global_ref: String,
     pub title: String,
+    /// Written by gxserver builds that published an import page (2026-12 v2 rollout); kept so
+    /// their saved state round-trips for an older gxserver after going back. Unused now.
     pub import_page_id: String,
     pub import_page_url: String,
     pub import_completed: bool,
@@ -227,28 +227,6 @@ pub fn is_converted_backup(db: &Connection, key: &SessionKey) -> bool {
 /// Whether `key` is a converted v1 backup whose open items and pings stay silenced.
 pub fn is_v1_silenced(db: &Connection, key: &SessionKey) -> bool {
     read_store(db).silenced.contains_key(&map_key(key))
-}
-
-/// Marks a new v2 coordinator's import page completed. Returns `true` the first time only.
-pub fn mark_import_completed(
-    db: &Connection,
-    new_key: &SessionKey,
-    page_id: &str,
-) -> Result<bool, DomainStateError> {
-    let mut store = read_store(db);
-    let key_str = map_key(new_key);
-    let Some(origin) = store.converted_from.get_mut(&key_str) else {
-        return Ok(false);
-    };
-    if origin.import_completed {
-        return Ok(false);
-    }
-    if !origin.import_page_id.is_empty() && origin.import_page_id != page_id {
-        return Ok(false);
-    }
-    origin.import_completed = true;
-    write_store(db, &store)?;
-    Ok(true)
 }
 
 pub(crate) fn is_regular_open_coordinator(
@@ -457,16 +435,6 @@ pub fn v2_upgrade_panel_value(
             "globalRef": origin.global_ref,
             "title": origin.title,
         });
-        if !origin.import_completed && !origin.import_page_id.is_empty() {
-            out["importBanner"] = json!({
-                "greeting": GREETING_TEXT,
-                "reminder": SILENCED_V1_REMINDER,
-                "pageId": origin.import_page_id,
-                "pageUrl": origin.import_page_url,
-                "pageTitle": IMPORT_PAGE_TITLE,
-                "fromTitle": origin.title,
-            });
-        }
     }
     out
 }
@@ -504,16 +472,39 @@ fn clean_coordinator_title(raw: &str) -> String {
     }
 }
 
-fn build_blank_v2_first_request(old_title: &str, import_page_id: &str) -> String {
+/// The one line a converted v2 coordinator's first reply adds after the hello line: it can bring
+/// back anything from the old coordinator when asked, which is still open as a backup while it is.
+/// `None` for a coordinator that was not converted from v1.
+pub fn bring_back_line(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> Option<String> {
+    let store = read_store(db);
+    let origin = store.converted_from.get(&map_key(key))?;
+    let backup_open = repository
+        .get_session(&origin.project_id, &origin.session_id)
+        .ok()
+        .flatten()
+        .is_some_and(|session| effective_lifecycle_state(&session) != "stopped");
+    Some(if backup_open {
+        format!(
+            "Ask me any time to bring back anything from your old coordinator (its goal, memory, standing instructions, open work or chat); it is still open as \"{}\".",
+            origin.title
+        )
+    } else {
+        "Ask me any time to bring back anything from your old coordinator (its goal, memory, standing instructions, open work or chat).".to_string()
+    })
+}
+
+fn build_blank_v2_first_request(old_title: &str, old_ref: &str) -> String {
     format!(
-        "This is a brand-new blank Coordinators v2 chat created from \"{old_title}\" with zero chat handover. \
-         The user's standing instructions have already been kept automatically, and their old v1 coordinator stays open as a silenced backup. \
-         First, read your v2 guide (`ghostex coordinator guide`). \
-         Then open your very first reply with this exact sentence: \"{GREETING_TEXT}\" \
-         Point the user to the interactive import Live page already waiting in their Inbox (/visual/{import_page_id}), \
-         note that standing instructions are already kept and old chat history is not imported, \
-         and remind them: \"{SILENCED_V1_REMINDER}\" \
-         When the user submits that page, Ghostex applies their checked selections automatically."
+        "You replace the v1 coordinator \"{old_title}\" ({old_ref}), which stays open as a silenced backup. \
+         You start blank: nothing was copied from it, standing instructions included. \
+         Read your guide, run `ghostex coordinator status` and start your first reply with its First reply lines, then wait for the user. \
+         Bring something back from the old coordinator only when the user asks, and only what they name: \
+         its goal, memory and standing instructions are in `ghostex coordinator status memory --coordinator {old_ref}`, \
+         its open work in `ghostex work list --session {old_ref}`, and its chat in `ghostex read-session-chat {old_ref} --all --format text`."
     )
 }
 
@@ -631,17 +622,17 @@ pub(crate) fn run_ready_queued_conversions(
 
 /// Executes an idle v1 -> v2 conversion:
 /// 1. Keeps the old v1 coordinator open as a backup, renames it with ` (v1 backup)`, silences it.
-/// 2. Creates a brand-new blank v2 coordinator (no chat handover, empty goal/memory, standing
-///    instructions copied verbatim), transferring the project's main coordinator label if needed.
-/// 3. Publishes the interactive Import Live page directly onto the new v2 coordinator's Inbox.
-/// 4. Stages the new v2 coordinator's opening prompt with `GREETING_TEXT`.
+/// 2. Creates a brand-new blank v2 coordinator (no chat handover, empty goal, memory and standing
+///    instructions), transferring the project's main coordinator label if needed.
+/// 3. Stages the new v2 coordinator's opening prompt, whose first reply offers to bring back
+///    anything from the old one (`bring_back_line`).
 pub(crate) fn execute_v1_to_v2_conversion(
     state: &Arc<AppState>,
     db: &Connection,
     repository: &DomainRepository<'_>,
     old_key: &SessionKey,
 ) -> Result<Value, DomainStateError> {
-    let old_record = read_coordinator(db, &old_key.0, &old_key.1)?
+    read_coordinator(db, &old_key.0, &old_key.1)?
         .ok_or_else(|| DomainStateError::not_found("That session is not a coordinator."))?;
     let old_session = repository
         .get_session(&old_key.0, &old_key.1)?
@@ -656,8 +647,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
     let was_main = main_coordinator_of(db, repository, &old_key.0).as_ref() == Some(old_key);
 
     // Build create parameters matching the old coordinator's agent, model, effort, and runtime
-    // provider, but totally blank (empty goal, empty memory, no transcript, standing instructions
-    // copied verbatim).
+    // provider, but totally blank (empty goal, memory and standing instructions, no transcript).
     let mut req = Map::new();
     req.insert("projectId".to_string(), json!(old_key.0));
     req.insert("title".to_string(), json!(clean_title));
@@ -695,7 +685,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
         "coordinator".to_string(),
         json!({
             "goal": "",
-            "instructions": old_record.instructions,
+            "instructions": "",
             "firstRequest": "",
         }),
     );
@@ -729,8 +719,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
     new_update.insert("title".to_string(), json!(clean_title));
     let _ = repository.update_session(&new_update);
 
-    // Register coordinator row (copies standing instructions verbatim, empty goal & memory,
-    // stamps version = "v2" via `register_created_coordinator`).
+    // Register the blank coordinator row (empty goal, memory and standing instructions).
     super::create::register_created_coordinator(db, &prepared_req, &created_session)?;
 
     // Keep old v1 coordinator OPEN as backup (never close, archive, or put to sleep).
@@ -753,20 +742,6 @@ pub(crate) fn execute_v1_to_v2_conversion(
     let server_id = state.metadata.server_id.as_str();
     let old_global_ref = crate::ids::create_global_session_ref(server_id, &old_key.0, &old_key.1);
     let new_global_ref = crate::ids::create_global_session_ref(server_id, &new_key.0, &new_key.1);
-
-    // Publish interactive Import Live page directly onto the new v2 coordinator.
-    let (import_page_id, suggested_count, skipped_count) = publish_import_page(
-        state,
-        db,
-        old_key,
-        &backup_title,
-        &old_session,
-        &old_record,
-        &new_key,
-        &new_global_ref,
-    )?;
-    let port = state.config.listeners.local.port;
-    let import_page_url = format!("http://127.0.0.1:{port}/visual/{import_page_id}");
 
     // Persist rollout links, silence old v1, clear queue.
     let converted_at = now_iso();
@@ -800,23 +775,21 @@ pub(crate) fn execute_v1_to_v2_conversion(
             session_id: old_key.1.clone(),
             global_ref: old_global_ref.clone(),
             title: backup_title.clone(),
-            import_page_id: import_page_id.clone(),
-            import_page_url: import_page_url.clone(),
-            import_completed: false,
             converted_at: converted_at.clone(),
+            ..ConvertedOrigin::default()
         },
     );
     write_store(db, &store)?;
     super::versions::report_upgraded(&created_session, old_release, new_release);
 
-    // Stage the new v2 coordinator's first role prompt (zero chat handover; asks greeting).
+    // Stage the new v2 coordinator's first role prompt (zero chat handover).
     let mut role_params = prepared_req.clone();
     role_params.insert(
         "coordinator".to_string(),
         json!({
             "goal": "",
-            "instructions": old_record.instructions,
-            "firstRequest": build_blank_v2_first_request(&backup_title, &import_page_id),
+            "instructions": "",
+            "firstRequest": build_blank_v2_first_request(&backup_title, &old_global_ref),
         }),
     );
     let family =
@@ -829,8 +802,6 @@ pub(crate) fn execute_v1_to_v2_conversion(
         &role_params,
     );
 
-    // Refresh open questions on new v2 so Import Live page shows immediately at 0 ms.
-    crate::session_chat_open_questions::refresh(state, &new_key.0, &new_key.1, None);
     // Refresh panels and notify connected clients for both old backup and new v2.
     for (pid, sid) in super::panel::refresh_coordinator_panels(db, repository) {
         crate::server::republish_session_chat(state, &pid, &sid);
@@ -861,12 +832,5 @@ pub(crate) fn execute_v1_to_v2_conversion(
         "newTitle": clean_title,
         "version": "v2",
         "wasMainTransferred": was_main,
-        "standingInstructionsKept": !old_record.instructions.trim().is_empty(),
-        "greeting": GREETING_TEXT,
-        "reminder": SILENCED_V1_REMINDER,
-        "importPageId": import_page_id,
-        "importPageUrl": import_page_url,
-        "suggestedCount": suggested_count,
-        "skippedCount": skipped_count,
     }))
 }
