@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Design a theme names every way to draw the artwork:** the line beside the button on Settings > Themes now says the artwork is drawn with what you already have (a Codex account, Gemini through Antigravity, or code) instead of naming only Codex.
+
 ## 12.12.0 - 2026-12-07
 
 **Ghostex 12.12.0 is out.** Spaces get their own logo and tint the app in their colour, Live pages close the moment you press Send, share links are ready in a blink, one Permissions page decides how agents ask before acting, a Ghostex icon sits in the menu bar or tray even with the app closed, and the Inbox gathers reports under Statuses.
