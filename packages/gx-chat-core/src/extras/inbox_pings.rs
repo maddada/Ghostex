@@ -7,13 +7,21 @@
 //! waits on, a sign-in or other wait of a thread, a line of work's Done, a blocked line of work)
 //! stays where it is.
 //!
-//! Mark all read marks every ping read: it stays in Pings with its answers, its count and its
-//! reminders, and only loses its unread look (the bright title), so a ping that arrives later
-//! stands out. Nothing is answered, dismissed or snoozed and the agent hears nothing, so no
-//! question can be lost to it. gxserver keeps the read pings per session (`pingsRead`,
-//! server/src/session_chat_open_questions.rs `set_pings_read`) and sends them in the chat's frames
-//! (`readPingKeys`), so the computer, the web build and the phone agree; against an older gxserver
-//! the mark holds on this client for as long as the app runs.
+//! Mark all read marks every ping read: it stays in Pings with its answers and reminders, loses
+//! its unread look (the bright title) and leaves the count, so the Inbox's pink number
+//! (`pingCount`, and the Board pill's on a coordinator) and the sidebar's pink dot
+//! (gxserver's `pendingQuestionCount`) go to zero; a ping that arrives later counts and stands
+//! out. Nothing is answered, dismissed or snoozed and the agent hears nothing, so no question can
+//! be lost to it. gxserver keeps the read pings per session (`pingsRead`,
+//! server/src/session_chat_open_questions.rs `set_pings_read`, which also counts the dot again)
+//! and sends them in the chat's frames (`readPingKeys`), so the computer, the web build and the
+//! phone agree; against an older gxserver the mark holds on this client for as long as the app
+//! runs, and that gxserver's dot keeps counting.
+//!
+//! CDXC:Coordinators 2026-12-07 DECISION:
+//! User (Q779, "Clear the count"): Mark all read in the Pings header also clears the pink ping
+//! number and the sidebar dot, like email. Read pings stay listed, dimmed; opening or answering one
+//! works as before. Supersedes the same day's rule that read pings kept counting.
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
 //! User, on the Inbox: Snooze all options page: Snooze all goes "beside" Mark all read in the Pings
@@ -47,7 +55,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// The pings marked read: gxserver's list with this client's marks on top.
-fn read_keys(state: &ChatState) -> BTreeSet<String> {
+pub(crate) fn read_keys(state: &ChatState) -> BTreeSet<String> {
     state
         .session
         .read_ping_keys
@@ -76,6 +84,16 @@ pub fn mark_read(state: &ChatState, rows: &mut [Value]) {
             row["unread"] = json!(false);
         }
     }
+}
+
+/// The Inbox's pink number on a chat with no board: the pings that need the user, not opened and
+/// not marked read (a read ping's key, or every key of a grouped row, is in [`read_keys`]).
+pub fn unread_count(state: &ChatState, rows: &[Value]) -> usize {
+    let read = read_keys(state);
+    rows.iter()
+        .filter(|row| row["needs"] == true && row["opened"] != true)
+        .filter(|row| !read.contains(text(row, "key")))
+        .count()
 }
 
 /// The Pings header: `{label, folded, toggle, snoozeAll, markAllRead}`, `null` with no ping.
