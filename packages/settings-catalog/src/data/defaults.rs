@@ -399,6 +399,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("showSidebarSessionTooltips", J::Bool(true)),
     // CDXC:Coordinators 2026-11-15 DECISION (issue #618, Q3275): "no bold" (the user dislikes bold text). A coordinator and its threads stand apart by the crown, colour and dimmer thread text; Bold coordinator title (off by default) bolds the coordinator's title for people who want it. Same key as the phone's own setting (apps/mobile/app/src/settings/store.ts).
     ("sessionsBoldCoordinatorTitle", J::Bool(false)),
+    // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/new_session_row.rs (#1353): the wide New session button shows by default; Cmd+N works either way.
+    ("sidebarShowNewSessionButton", J::Bool(true)),
+    // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/project_header.rs (#1353): off by default, a header's new-session buttons show on hover as before.
+    ("sidebarHeaderNewSessionAlwaysShown", J::Bool(false)),
     // CDXC:Sessions 2026-06-13-15:42
     // Recommended is the default sidebar style and hides session-card Last Active
     // timestamps by default. Settings still owns an explicit toggle for users who

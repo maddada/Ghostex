@@ -953,6 +953,22 @@ a message is sent the setup bar is gone and the chat stays in its project. To
 open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
 (☰) or a project header's chat menu.
 
+**Settings > Sidebar** is where you choose how the sidebar looks. On the left a
+made-up sidebar (projects, a group and sessions) shows every setting on the page:
+turn one on and its part grows in with a short highlight, turn one off and it is
+outlined before it folds away, and the line under the preview names what just
+changed. Point at a setting to outline the part it changes. The page holds the
+Preset, Sidebar layout (Rail or Classic), Card details, Session links, bold
+coordinator titles and, under Power User Flags, the unanswered question highlight
+and the computer icon rows. **New session button** (on by default) shows the wide
+New session button; turn it off to start sessions from each project's header
+instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
+new session on headers** (off by default) keeps the new-session button on every
+project and group header instead of only while you point at it. Settings:
+`sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
+`sidebarSettingsPreset`, `sidebarLayout`, `sidebarSessionLinks`,
+`sessionsBoldCoordinatorTitle`.
+
 The Unified sidebar has its own hover strip (`unifiedSessionCardHoverButtons`):
 by default Snooze, Park and Close always show on a hovered card and the chevron
 brings out Tag and Sleep, and opening the chevron opens it on every card. Settings
@@ -1201,7 +1217,7 @@ Settings > Projects or, from the command line, `ghostex remove-project` with
 them. Removing a project deletes its session records, so close its sessions first
 (`ghostex close-session`) if they are still running.
 Session rows show the agent icon, title, status, tags, and last-active time.
-In Settings > Sidebar & Sessions, open Power User Flags at the bottom of the page to find **Highlight unanswered
+In Settings > Sidebar, open Power User Flags at the bottom of the page to find **Highlight unanswered
 questions**. It adds a soft pink background to sessions with a detected unanswered
 question, even while the agent keeps working. It is off by default and currently
 supports Codex asynchronous questions (`highlightPendingQuestions`).
@@ -1569,7 +1585,7 @@ where they are while you open, change and close views.
 - Pane width: agent panes have a minimum resize width of 388px, and so does the
   Agents Panel when a view is open beside it. In the desktop app, an open Code,
   Browser, Beads, Automate, or Files view has a minimum width of 455px.
-- Presets: Settings > Sidebar & Sessions > Sidebar > Preset switches groups of card
+- Presets: Settings > Sidebar > Preset switches groups of card
   details at once; the Card details row below it shows the individual parts.
 - Delayed Send and Close After Done are Staff pick extensions, both off by
   default for everyone (Settings > Extensions > Staff picks,
@@ -1597,7 +1613,7 @@ where they are while you open, change and close views.
   Projects without artwork show a square with the first letter of their name.
   Your home folder always shows a house and a drive (C:\, /, a mounted disk)
   always shows a drive, never an icon from an app inside it; an icon you set
-  yourself still wins. Toggle them in Settings > Sidebar & Sessions > Sidebar (`showProjectIcons`).
+  yourself still wins. Toggle them in Settings > Sidebar (`showProjectIcons`).
 - Session cards: agent icon, favicon, last-active time, git stats, colored
   icons, and rename-on-double-click are all toggles.
 - Session hover buttons (click to toggle, drag to reorder), under Sidebar & Sessions >
@@ -1795,15 +1811,14 @@ where they are while you open, change and close views.
 - Every computer goes by its icon and its own name, the one you're on too:
   Ghostex never calls it "This computer" (the where pill's card, Session
   details, Run on, menus, usage cards and Settings all name it).
-- While another computer in the sidebar is connected, the computer you're on
-  has a small faint dot under its icon, like the macOS Dock's, wherever that
-  icon shows: its computer tile (and the folded computers button), its session
-  rows and Unified cards, a project's header, the chat's where pill and its
+- Turn on Mark the computer you're on (Settings > Sidebar > Power User Flags,
+  `markComputerYouAreOn`, off by default) to give the computer you're on a small
+  faint dot under its icon, like the macOS Dock's, while another computer in the
+  sidebar is connected. The dot shows wherever that icon shows: its computer
+  tile (and the folded computers button), its session rows and Unified cards, a project's header, the chat's where pill and its
   card, Session details and its row in Settings > Remote. A computer that is
   offline or can't be reached doesn't count, and with one computer nothing is
-  marked; the phone marks nothing. Turn the dot off with Mark the computer
-  you're on in Settings > Sidebar & Sessions > Power User Flags (`markComputerYouAreOn`, on by
-  default).
+  marked; the phone marks nothing.
 - Every computer has an icon. While more than one computer is in the
   sidebar, every session row ends with its computer's icon, this computer's
   sessions included (a Unified card shows it after the branch), and a
@@ -1818,7 +1833,7 @@ where they are while you open, change and close views.
   computers a desktop (a computer whose kind Ghostex can't tell shows its
   Windows, Apple or Ubuntu mark).
 
-Related settings: everything under Sidebar & Sessions > Sidebar, `interfaceScalePercent`
+Related settings: everything under Settings > Sidebar and Sidebar & Sessions > Sidebar, `interfaceScalePercent`
 and `agentManagerZoomPercent` (the sidebar's size, Settings > Size & Zoom), `sidebarSpacesEnabled`,
 `sidebarSpaceSwitchBehavior`, `sidebarSpaceFollowActiveSession`.
 
@@ -5176,12 +5191,14 @@ session with `--chrome` so its Claude in Chrome browser tools are connected; `--
 short standing role line, up to 600 characters, handed back after `/clear` or
 compaction). `agents role set "<line>" [--session <ref>]`, `agents role show
 [--session <ref>]`, and `agents role clear [--session <ref>]` (also `--role` on
-`agents link`) manage a session's standing role line directly: Claude Code and
-Codex receive it via their `SessionStart` hook on `clear`, `compact`, and
-`startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder receive it on
-`SessionStart` (`agentSpawn` on Kiro, skipped on resume and fork), and agents
-emitting `Context compacted` in their transcripts (OpenCode, Copilot, Hermes)
-receive it once with the next delivered message after compaction. An agent turned off in
+`agents link`) manage a session's standing role line directly: Claude Code
+(both Terminal and Native mode, where Ghostex wires its `SessionStart` hook
+automatically) and Codex receive it via their `SessionStart` hook on `clear`,
+`compact`, and `startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder
+receive it on `SessionStart` (`agentSpawn` on Kiro, skipped on resume and
+fork), and agents emitting `Context compacted` in their transcripts (OpenCode,
+Copilot, Hermes) receive it once with the next delivered message after
+compaction. An agent turned off in
 Settings > Agents is not listed, and `agents create`, `create-agent`,
 `run-agent`, `coordinator create`/`start-thread --agent` and `board start-work
 --agent` refuse it, naming the agents to use instead, unless `--allow-hidden` is
@@ -5909,7 +5926,8 @@ version of the Projects features in Cursor and Claude Code.
   --use-ghostex` moves off an old copy.
 - **Settings > Coordinators**: one setup every coordinator shares. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
-  for large and complex, hard and focused, and simple work. **When usage runs
+  for large and complex, hard and focused, and simple work; each effort list
+  holds every level that model has (Max included). **When usage runs
   low** picks what new threads do once every account of their agent has little
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or

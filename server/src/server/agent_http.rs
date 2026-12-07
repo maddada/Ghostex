@@ -119,13 +119,14 @@ pub(crate) fn dispatch_agent_http_blocking(
             state.config.listeners.local.host, state.config.listeners.local.port
         ),
     };
-    match dispatch_agent_endpoint(
+    match dispatch_agent_endpoint_with_presence(
         &repository,
         &db,
         &state.paths.home_dir,
         &endpoint_path,
         &params,
         Some(&context),
+        Some(&state.client_presence),
     ) {
         Ok(output) => {
             let presentation_session = output.presentation_session.clone();
@@ -655,7 +656,7 @@ pub(crate) fn handle_agent_hook_http(
                 Some(endpoint_path),
                 StatusCode::INTERNAL_SERVER_ERROR,
                 rpc_error("internalError", error.message, Some(request_id)),
-            )
+            );
         }
     };
     /*

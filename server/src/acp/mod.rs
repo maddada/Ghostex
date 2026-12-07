@@ -32,6 +32,7 @@ mod claude_ask_rules;
 pub(crate) mod claude_chrome;
 mod claude_flagged;
 mod claude_removal;
+pub mod claude_session_start_hook;
 mod cli_default;
 pub(crate) mod command_check;
 pub(crate) mod custom_command;

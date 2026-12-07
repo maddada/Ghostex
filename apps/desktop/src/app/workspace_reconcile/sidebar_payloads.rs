@@ -65,7 +65,7 @@ impl GhostexGpuiApp {
         // user (gx_store/attention/host.rs); the not-moving banner is not filtered.
         attention_notifications.retain(|candidate| {
             crate::app::gx_store::system_notification_session(&candidate.session_id)
-                .is_none_or(|session| self.gx_store_attention_alerts(&session))
+                .is_none_or(|session| self.gx_store_attention_alerts(&session, cx))
         });
         self.sidebar_session_status_indicators_snapshot_seen = true;
         self.sidebar_session_status_indicators = next_state;

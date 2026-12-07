@@ -116,8 +116,10 @@ pub(super) fn open_instance_window(
                 crate::app_icon_badge::refresh_for_display_scale();
             })
             .detach();
-            cx.observe_window_activation(window, |_, window, cx| {
+            cx.observe_window_activation(window, |app, window, cx| {
+                app.sync_client_viewed_sessions(window, cx);
                 if window.is_window_active() {
+                    crate::app::gx_store::client_presence::note_user_interaction(cx);
                     crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
                 }
             })
@@ -126,7 +128,9 @@ pub(super) fn open_instance_window(
         let closing = app.downgrade();
         let close_owner = owner.clone();
         let close_project = instance_project.clone();
+        let window_id = window.window_handle().window_id();
         window.on_window_should_close(cx, move |_, cx| {
+            crate::app::gx_store::client_presence::clear_window_viewed_sessions(window_id, cx);
             // The instance goes with its window, so its tabs are taken now, before it does.
             let seed = closing.upgrade().map(|app| app.read(cx).side_panel_seed());
             let owner = close_owner.clone();

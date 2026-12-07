@@ -1360,8 +1360,10 @@ pub(super) fn windows_batch_program(name: &str) -> Option<String> {
 
 /// Build Ghostex's own server-side Claude `--settings` JSON strictly from Ghostex's structured
 /// profile and Ghostex settings (never from any caller-supplied `--settings`, never containing
-/// `hooks`, command helpers, `permissions.allow`, `permissions.defaultMode`, or
-/// `permissions.additionalDirectories`).
+/// caller hooks, command helpers, `permissions.allow`, `permissions.defaultMode`, or
+/// `permissions.additionalDirectories`). In `native_stream` mode, adds Ghostex's own built-in
+/// `SessionStart` hook (`acp-claude-session-start`) so standing roles and post-clear/compaction
+/// reminders reach Native Claude without installing global hooks in `~/.claude/settings.json`.
 pub(crate) fn build_ghostex_claude_settings_json(
     profile: &AcpLaunchProfile,
     cwd: Option<&str>,
@@ -1378,6 +1380,9 @@ pub(crate) fn build_ghostex_claude_settings_json(
             "showThinkingSummaries".to_string(),
             serde_json::Value::Bool(true),
         );
+        if let Some(hooks) = super::claude_session_start_hook::hook_settings_value() {
+            settings.insert("hooks".to_string(), hooks);
+        }
     }
     let mut env_map = serde_json::Map::new();
     for (k, v) in &profile.connector_envs {
