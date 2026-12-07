@@ -202,7 +202,6 @@ pub(crate) fn refresh_gpui_visual_settings(
     refresh_window_glass(object);
     refresh_show_window_buttons_when_sidebar_collapsed(object);
     refresh_window_layout(object);
-    crate::app::sidebar_rail::note_sidebar_layout(object);
     crate::app::window::round_close_button::refresh_close_button_side(object);
     crate::app::window::native_modal_kit::refresh_scrollbars_setting(object);
     crate::app::panel_motion::refresh_panel_motion_speed(object);

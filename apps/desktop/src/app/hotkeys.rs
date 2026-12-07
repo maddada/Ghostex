@@ -141,9 +141,11 @@ pub(crate) fn gpui_migrated_hotkey_for_action<'a>(
     if retired_key.is_some_and(|retired| key.trim().eq_ignore_ascii_case(retired)) {
         return default_key;
     }
-    // Go to Space's old Cmd+Option+Shift+N default moves to Ctrl+N (CDXC:Spaces 2026-12-07 in
-    // packages/settings-catalog/src/hotkey_definitions.rs, read from its retiredDefaultKeys).
-    if ghostex_settings_catalog::spaces::HOTKEYS.contains(&action_id)
+    // Go to Space's old Cmd+Option+Shift+N / Ctrl+Alt+Shift+N default and Jump to Project's old
+    // Windows and Linux Ctrl+Alt+N default move to their current defaults (CDXC:Spaces 2026-12-07
+    // in packages/settings-catalog/src/hotkey_definitions.rs, read from retired_default_keys).
+    if (ghostex_settings_catalog::spaces::HOTKEYS.contains(&action_id)
+        || action_id.starts_with("jumpToProject"))
         && ghostex_settings_catalog::hotkey_definition(action_id).is_some_and(|definition| {
             definition
                 .retired_default_keys
@@ -1104,7 +1106,7 @@ pub(crate) fn gpui_configured_hotkey_key_bindings_from_settings(cx: &gpui::App) 
     ];
     // Go to Space's second key on macOS, its old Cmd+Option+Shift+N default, while the user has
     // not cleared the binding (CDXC:Spaces 2026-12-07 in packages/settings-catalog/src/hotkey_definitions.rs).
-    // On Windows and Linux that chord is the default itself, so changing the binding frees it.
+    // On Windows and Linux Ctrl+Alt+Shift+N belongs to Jump to Project N, so this alias is macOS-only.
     if cfg!(all(target_os = "macos", not(ghostex_web))) {
         for action_id in ghostex_settings_catalog::spaces::HOTKEYS {
             let cleared = matches!(

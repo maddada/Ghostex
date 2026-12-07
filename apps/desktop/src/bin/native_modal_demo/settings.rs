@@ -1167,7 +1167,6 @@ fn telemetry_preview_demo(state: &str, settings: &serde_json::Map<String, Value>
             "distinct_id": distinct_id,
             "properties": {
                 "appearance": "system",
-                "sidebar_layout": "rail",
                 "claude_mode": "native",
                 "codex_mode": "native",
             }

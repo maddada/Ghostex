@@ -234,7 +234,7 @@ pub(crate) fn computer_use_state(
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OnboardingSettings {
     pub(crate) view_hidden: [bool; 5],
-    /// Spaces (`sidebarSpacesEnabled`, off by default): Settings > Sidebar & Sessions > Spaces writes the same key.
+    /// Spaces (`sidebarSpacesEnabled`, off by default): Settings > Sidebar writes the same key.
     pub(crate) spaces_on: bool,
     /// The Unified sidebar (`sidebarView` = `unified`); Settings > Sidebar writes the same key.
     pub(crate) unified_sidebar: bool,

@@ -88,22 +88,7 @@ impl GhostexGpuiApp {
             ))
             .border_b_1()
             .border_color(titlebar_popup_menu_border_color())
-            // With the rail on, Toggle sidebar is the rail's top button (app/sidebar_rail/render.rs).
-            .when(!self.sidebar_rail_shown(), |header| {
-                header.child(
-                    div()
-                        .id("web-sidebar-toggle")
-                        .p(px(4.0))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .hover(|button| button.bg(titlebar_popup_menu_hover_color()))
-                        .child(titlebar_svg_icon(TITLEBAR_ICON_LAYOUT_SIDEBAR, 16.0, text))
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.sidebar_collapsed = !app.sidebar_collapsed;
-                            cx.notify();
-                        })),
-                )
-            })
+            // Toggle sidebar is the rail's top button (app/sidebar_rail/render.rs).
             .when_some(titles, |header, (project, session)| {
                 header.child(
                     h_flex()
@@ -494,9 +479,7 @@ impl Render for GhostexGpuiApp {
         self.check_native_sidebar_keyboard_entry(cx);
         let sidebar = (!self.sidebar_collapsed).then(|| self.render_native_sidebar(window, cx));
         // The rail, left of the sidebar; it stays when the sidebar hides (app/sidebar_rail/).
-        let rail = self
-            .sidebar_rail_shown()
-            .then(|| self.render_sidebar_rail(window, cx));
+        let rail = self.render_sidebar_rail(window, cx);
         let status = self.gx_store.status.clone();
         let open = self.open_session.clone();
         let shows_terminal = open
@@ -635,7 +618,7 @@ impl Render for GhostexGpuiApp {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                 }
             }))
-            .children(rail)
+            .child(rail)
             .when_some(sidebar, |shell, sidebar| {
                 shell
                     .child(
