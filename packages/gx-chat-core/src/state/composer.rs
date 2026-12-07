@@ -153,6 +153,14 @@ pub struct ComposerState {
     /// The user chose "Don't ask again -> This chat" for compact-before-sending in this session
     /// (`composer/compact_prompt.rs`).
     pub compact_prompt_dismissed_session: bool,
+    /// When the open card runs the saved choice on its own (epoch ms), while its countdown runs;
+    /// `None` once the user typed, pressed the card, or the chat was hidden
+    /// (`composer/compact_prompt.rs`).
+    pub compact_prompt_countdown_until: Option<f64>,
+    /// How many times the card has opened in this chat, so each opening's auto pick runs once.
+    pub compact_prompt_opens: u64,
+    /// The opening whose countdown ran out: the renderer runs the saved choice once for it.
+    pub compact_prompt_auto_run: Option<u64>,
     /// A typed `/clear` waits for the next message (`composer/clear_arm.rs`).
     pub clear_armed: bool,
     /// The message that goes once the waiting `/clear` it set off is taken.

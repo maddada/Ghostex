@@ -702,7 +702,7 @@ impl NativeChatView {
         if let Some(card) = self.render_catch_up(p, window, cx) {
             waiting.push(card.into_any_element());
         }
-        if let Some(card) = self.render_compact_prompt(p, cx) {
+        if let Some(card) = self.render_compact_prompt(p, window, cx) {
             waiting.push(card);
         }
         // Error banners sit at the top of the stack, above the coordinator's dock (work_cards.rs),

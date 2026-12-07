@@ -3916,7 +3916,10 @@ prompt cache (off by default). When Offer to compact long chats before sending i
 Enter on a chat at or above Compact chats above whose prompt cache has expired (for any agent with a
 compact command), Ghostex shows a card above the chat box explaining that compacting first saves
 usage, with Compact, then send (Option + Enter), Send now (Enter again) and Don't ask again for This
-chat or Always. Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
+chat or Always. If you pick nothing for 10 seconds, the card does what you picked on it last time
+(Compact, then send until you have picked once), counting down on that button ("Compacting in 7s");
+typing, pressing anywhere on the card or switching chats stops the countdown. Your last pick is
+kept for every project and chat on that computer (`compactBeforeSendingChoice`). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
 API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one

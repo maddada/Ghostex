@@ -94,6 +94,12 @@ pub struct CoreState {
     /// True once the host has supplied `offerCompactBeforeSending` via `ChatSettings` or the user
     /// picked "Don't ask again: Always", so a remote or stale `readSessionChat` cannot overwrite it.
     pub offer_compact_before_sending_from_host: bool,
+    /// The user's last pick on the compact-before-sending card (`compactBeforeSendingChoice`:
+    /// `"compact"` or `"send"`), app-wide; `None` has never picked, which runs Compact, then send.
+    pub compact_before_sending_choice: Option<String>,
+    /// True once the host supplied `compactBeforeSendingChoice` or the user picked on this chat's
+    /// card, so a remote or stale `readSessionChat` cannot overwrite it.
+    pub compact_before_sending_choice_from_host: bool,
     /// The "Compact chats above" threshold (`claudeIdleCompactAbove`), from the chat settings or
     /// the latest read; `None` is the default, 200K.
     pub compact_chats_above: Option<u64>,

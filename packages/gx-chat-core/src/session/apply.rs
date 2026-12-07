@@ -550,6 +550,11 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
             state.core.compact_chats_above = Some(above);
         }
     }
+    if !state.core.compact_before_sending_choice_from_host {
+        if let Some(choice) = &result.compact_before_sending_choice {
+            state.core.compact_before_sending_choice = Some(choice.clone());
+        }
+    }
     if let Some(capable) = result.native_mode_switch_capable {
         state.session.native_mode_switch_capable = capable;
     }
