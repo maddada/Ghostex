@@ -170,6 +170,7 @@
  "A list: the Open Files list in the files sidebar. Tabs: a row of tabs above the document in Files.",
  "A list: the files open in the Files view are the Open Files list in the files sidebar. Tabs: they are a row of tabs above the document; every file you open, from the files list, Quick Access or a chat link, gets a tab, and each keeps its own unsaved changes and notes.",
  "A lost connection or server error retries once the network is back, after 5s, 15s, 1m, 2m and 5m, then after 5, 10, 20, 40, then every 60 minutes. Other temporary errors use the slower schedule. Login and permission requests need your attention. Stop cancels recovery for the current task.",
+ "A new Ghostex is ready.",
  "A new department's name",
  "A new thread never starts on an account that has used this much of its weekly limit.",
  "A notification on this computer and your phone whenever Ghostex stops or restarts something to free memory.",
