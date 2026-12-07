@@ -760,3 +760,27 @@ pub fn open_ask_repeat<'a>(
         OpenAskRepeat::OtherAnswers(&ask.tag)
     })
 }
+
+/// What `ghostex needs-you add` and `needs-you status` print when their text names a picture by
+/// its path.
+pub const IMAGE_PATH_WARNING: &str = "Show pictures on a Live page (ghostex show), not as a path.";
+
+const IMAGE_EXTENSIONS: &[&str] = &[".png", ".jpg", ".jpeg", ".gif", ".webp"];
+
+/// The warning when `text` names a picture by its file path as plain text, `None` otherwise.
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User: "live page with the pngs please never paste pngs as text here", then "Do it" to a warning on needs-you details that hold an image path: `needs-you add` and `needs-you status` warn (never refuse) when their title or detail holds a png, jpg, gif or webp path, because the user can't see a picture from a path. A Markdown image link (`![shot](path)`) and a web address are left alone: both show the picture.
+/// SEE-ALSO: the "Pictures" thread rule in brief.rs and "Pictures go on a Live page" in playbook.md.
+pub fn image_path_warning(text: &str) -> Option<&'static str> {
+    let names_a_path = text.split_whitespace().any(|token| {
+        if token.contains("![") || token.contains("://") {
+            return false;
+        }
+        let path = token.trim_matches(|c: char| "`\"'()[]<>,;:.!?".contains(c));
+        let lower = path.to_ascii_lowercase();
+        (path.contains('/') || path.contains('\\'))
+            && IMAGE_EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
+    });
+    names_a_path.then_some(IMAGE_PATH_WARNING)
+}
