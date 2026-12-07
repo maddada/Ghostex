@@ -1275,6 +1275,33 @@
       "agentWritable": true
     },
     {
+      "key": "confirmSessionClose",
+      "title": "Confirm before closing a session",
+      "subtitle": "Smart asks only when a session is busy (working, waiting for your answer, running background work) or is a coordinator. Always asks for every session, idle ones too, so a stray click on Close never closes one. Never closes at once, and a menu's Close then skips its \"Are you sure?\" too. Covers a row's Close button, a menu's Close rows, Close Inactive, a tab's close button and the close shortcut.",
+      "tab": "sidebar",
+      "tabTitle": "Sidebar & Sessions",
+      "section": "sidebar",
+      "sectionTitle": "Sidebar",
+      "type": "enum",
+      "default": "smart",
+      "options": [
+        {
+          "label": "Smart (only when busy)",
+          "value": "smart"
+        },
+        {
+          "label": "Always",
+          "value": "always"
+        },
+        {
+          "label": "Never",
+          "value": "never"
+        }
+      ],
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "enableSessionParking",
       "title": "Enable session parking",
       "subtitle": "Move deferred sessions into a collapsible Parked section at the bottom of the sidebar.",

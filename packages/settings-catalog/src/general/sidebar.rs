@@ -110,6 +110,8 @@ pub(crate) fn sidebar() -> Section {
             row("createSessionOnSidebarDoubleClick", "Double-click empty sidebar space to create a session", "Create a session from empty sidebar space."),
             // CDXC:Settings 2026-11-11 DECISION in apps/desktop settings_modal/model.rs (`RailTier`, Q2511): moved here from Chat; it closes sessions in the sidebar's list.
             row("closeEmptySessionsOnNew", "Close empty sessions when starting a new one", "When you start a new session, close this project's other sessions that have nothing typed, drafted or queued. Only applies when Chat is the default view for that agent; with Terminal it never runs."),
+            // CDXC:Sessions 2026-12-07 DECISION in packages/gx-core/src/sidebar_actions/close_confirm.rs: a Power User Flag, Smart by default.
+            row("confirmSessionClose", "Confirm before closing a session", "Smart asks only when a session is busy (working, waiting for your answer, running background work) or is a coordinator. Always asks for every session, idle ones too, so a stray click on Close never closes one. Never closes at once, and a menu's Close then skips its \"Are you sure?\" too. Covers a row's Close button, a menu's Close rows, Close Inactive, a tab's close button and the close shortcut.").options(CONFIRM_SESSION_CLOSE_OPTIONS),
             row("enableSessionParking", "Enable session parking", "Move deferred sessions into a collapsible Parked section at the bottom of the sidebar."),
             row("sleepSessionWhenParking", "Sleep session when parking", "Sleep a session automatically when it is moved into the Parked section."),
             // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs.
