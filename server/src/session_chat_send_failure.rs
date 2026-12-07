@@ -564,11 +564,13 @@ fn store_failure(state: &AppState, project_id: &str, session_id: &str, failure: 
             .cards
             .insert(card_key(project_id, session_id), failure.clone());
     }
-    SessionChatCompactingPublisher::new(state).publish_marker(
+    // A newer failure replaces the stored card (`publish_marker` keeps a set key's first value).
+    SessionChatCompactingPublisher::new(state).replace_marker(
         project_id,
         session_id,
         SEND_FAILURE_KEY,
-        Some(&raw),
+        &raw,
+        false,
     );
 }
 

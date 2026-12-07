@@ -179,7 +179,8 @@ impl SessionChatCompactingPublisher {
     /// session_chat_mode_restart.rs) kept their state through `publish_marker`, which writes a
     /// non-compacting key only while it is absent. Their failure write over `{"pending":true}` was
     /// dropped, so a coordinator's refused Chrome restart left "Chrome on when idle" on the pill for
-    /// good (S90:P5umy:G21ms). A state that changes in place is written here.
+    /// good (S90:P5umy:G21ms). Every state that changes in place is written here: those switches,
+    /// the send-failure card, the model-selection failure and the refused modes.
     pub(crate) fn replace_marker(
         &self,
         project_id: &str,

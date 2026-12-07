@@ -55,6 +55,7 @@ pub fn rows(switch: &ClaudeChromeSwitch) -> Vec<NativeChatMenuItem> {
         rows.push(crate::menus::mode_restart::restart_now_row(
             "mode:chrome",
             "chrome",
+            Some(crate::menus::mode_restart::RESTART_NOW_ICON),
         ));
     }
     rows

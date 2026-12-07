@@ -24,6 +24,9 @@ pub const PILL_SUFFIX: &str = "Full permissions when idle";
 pub const RESTART_NOW_LABEL: &str = "Restart now";
 /// Its line.
 pub const RESTART_NOW_LINE: &str = "Ends the background tasks and restarts Claude.";
+/// Its icon under a switch that has one (the Chrome switch's globe), the desktop's and the
+/// browser build's; the phone's Mode page draws no row icons.
+pub const RESTART_NOW_ICON: &str = "titlebar/reload.svg";
 
 /// What holds a waiting restart, for the pill and the row: "2 background tasks running".
 pub fn background_words(count: u32) -> String {
@@ -53,8 +56,9 @@ pub fn pill_note(suffix: &str, background_tasks: Option<u32>) -> String {
 }
 
 /// Restart now, under a waiting switch that background tasks hold (`which`: the mode's value,
-/// or `chrome`).
-pub fn restart_now_row(id: &str, which: &str) -> NativeChatMenuItem {
+/// or `chrome`). `icon` is the switch row's own icon slot: a switch drawn with an icon gets
+/// [`RESTART_NOW_ICON`] so the two labels line up, one without gets none.
+pub fn restart_now_row(id: &str, which: &str, icon: Option<&str>) -> NativeChatMenuItem {
     let mut command = Map::new();
     command.insert("type".to_string(), json!("restartWaitingNow"));
     command.insert("which".to_string(), json!(which));
@@ -62,6 +66,7 @@ pub fn restart_now_row(id: &str, which: &str) -> NativeChatMenuItem {
         id: format!("{id}:now"),
         label: Some(RESTART_NOW_LABEL.to_string()),
         description: Some(RESTART_NOW_LINE.to_string()),
+        icon_path: icon.map(str::to_string),
         disabled: Some(false),
         command: Some(command),
         ..NativeChatMenuItem::default()
@@ -83,6 +88,7 @@ pub fn restart_rows(mode: &UnavailableMode) -> Vec<NativeChatMenuItem> {
         rows.push(restart_now_row(
             &format!("mode:{}:restart", mode.value),
             &mode.value,
+            None,
         ));
     }
     rows
