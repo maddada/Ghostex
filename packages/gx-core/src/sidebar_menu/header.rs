@@ -79,7 +79,8 @@ pub fn project_header_actions(
             "Create a Terminal",
             "plus",
             MenuCommand::command(message::create_session_in_group(group_id)),
-        )];
+        )
+        .starting_session()];
     };
     let mut pinned = pinned_actions(group_id, project, settings, host);
     if project.bot_profile.is_some() {
@@ -103,11 +104,14 @@ pub fn project_header_actions(
                 )),
             ));
         }
-        pinned.push(MenuItem::row(
-            &format!("New {} session", group.title),
-            "plus",
-            MenuCommand::project_action(group_id, "bot", None),
-        ));
+        pinned.push(
+            MenuItem::row(
+                &format!("New {} session", group.title),
+                "plus",
+                MenuCommand::project_action(group_id, "bot", None),
+            )
+            .starting_session(),
+        );
         return pinned;
     }
     // CDXC:Projects 2026-11-27 DECISION:
@@ -125,7 +129,8 @@ pub fn project_header_actions(
                     .map(|agent| agent.agent_id.as_str()),
             ),
         )
-        .with_hotkey("createAgentSession")];
+        .with_hotkey("createAgentSession")
+        .starting_session()];
     }
     // CDXC:Chief 2026-11-27 DECISION:
     // User (Q5299): the Ghostex AI header (the home project's) keeps only what belongs to Ghostex AI
@@ -150,6 +155,7 @@ pub fn project_header_actions(
             )),
             split: Some(MenuSplit::Start),
             hotkey: Some("createAgentSession".to_string()),
+            starts_session: true,
             ..MenuItem::default()
         },
         MenuItem {
@@ -157,6 +163,7 @@ pub fn project_header_actions(
             icon: Some("chevron-down".to_string()),
             children: Some(agent_launcher_items(group_id, &group.agent_place, host)),
             split: Some(MenuSplit::End),
+            starts_session: true,
             ..MenuItem::default()
         },
     ]

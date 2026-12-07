@@ -97,6 +97,7 @@ impl GhostexGpuiApp {
         let extension_view = self.native_extension_sidebar_view();
         // The rows keep the Project sidebar's even spacing (selectors.rs): the filter has its own row.
         let gap = |height: f32| div().h(px(height * appearance.scale)).flex_shrink_0();
+        let new_session_button = super::new_session_row::new_session_button_shown(&snapshot.hud);
         let unified_header = unified.as_ref().map(|unified| {
             let space_row =
                 self.render_native_sidebar_space_row(&snapshot, &appearance, false, false, cx);
@@ -104,8 +105,11 @@ impl GhostexGpuiApp {
             v_flex()
                 .w_full()
                 .flex_shrink_0()
-                .child(self.render_native_sidebar_new_session_row(&appearance, window, cx))
-                .child(gap(super::selectors::SIDEBAR_TOP_ROW_GAP))
+                .when(new_session_button, |header| {
+                    header
+                        .child(self.render_native_sidebar_new_session_row(&appearance, window, cx))
+                        .child(gap(super::selectors::SIDEBAR_TOP_ROW_GAP))
+                })
                 .child(self.render_native_unified_header(unified, &appearance, window, cx))
                 .children(
                     space_row
