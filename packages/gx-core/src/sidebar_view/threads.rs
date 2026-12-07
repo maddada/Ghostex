@@ -421,7 +421,8 @@ pub(crate) fn nest_threads(
 
     // The stack a row with threads draws, folded or not: a lead's linked sessions with its own
     // status, and the red dot while a worker under it waits on the user alone; a worker's own dot
-    // never (CDXC:Coordinators 2026-12-04 in view.rs `SessionRow::is_worker`). No red dot while a
+    // never here: its own row draws only its yellow working dot (CDXC:Coordinators 2026-12-07 in
+    // view.rs `SessionRow::is_worker`). No red dot while a
     // worker waits for approval: the crew badge is red then and says it already (`tally_threads`).
     // A coordinator draws the yellow dot while a worker under it works and none waits on the user
     // (`SessionRow::crew_working_dot`).
@@ -606,7 +607,7 @@ mod tests {
     }
 
     /// A coordinator never carries its workers' dots, folded or open, only the red dot while one
-    /// of them (at any depth) waits on the user alone (CDXC:Coordinators 2026-12-04 in view.rs
+    /// of them (at any depth) waits on the user alone (CDXC:Coordinators 2026-12-07 in view.rs
     /// `SessionRow::is_worker`).
     #[test]
     fn coordinator_carries_only_the_red_dot_its_workers_need_you_for() {

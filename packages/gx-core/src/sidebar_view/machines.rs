@@ -144,7 +144,7 @@ pub(crate) fn machine_tab_summary(
                 .copied()
                 .unwrap_or_default();
             // A worker counts only its red dot while it waits on the user alone
-            // (`SessionRow::counted_tile_status`, CDXC:Coordinators 2026-12-04 in view.rs).
+            // (`SessionRow::counted_tile_status`, CDXC:Coordinators 2026-12-07 in view.rs).
             if super::rows::session_is_worker(&session) {
                 if super::rows::needs_user_only(&session, side_chats.approval) {
                     summary.count(Some(if session.awaiting_approval || side_chats.approval {
