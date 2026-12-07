@@ -609,17 +609,27 @@ fn without_code_spans(text: &str) -> String {
 /// trailing colon.
 fn clean_line(raw: &str) -> String {
     plain_words(raw)
-        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .trim_start_matches(|c: char| !c.is_alphanumeric() && !opens_a_quote(c))
         .trim_end_matches([':', '.', ';'])
         .trim()
         .to_string()
+}
+
+/// A mark that opens a quote or an aside, which a line keeps at its start.
+///
+/// CDXC:Coordinators 2026-12-07 WHY:
+/// A thread whose brief began `# "Chrome on when idle" never finishes` got the status title `Chrome on when idle" never finishes`: the leading trim took the opening quote with the heading's `#` and left the closing one.
+fn opens_a_quote(c: char) -> bool {
+    matches!(c, '"' | '\'' | '\u{201c}' | '\u{2018}' | '\u{ab}' | '(')
 }
 
 /// Text without Markdown links, bold or code marks or leading emoji, its spaces collapsed.
 fn plain_words(raw: &str) -> String {
     let mut text = raw
         .trim()
-        .trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`' && c != '[' && c != '*')
+        .trim_start_matches(|c: char| {
+            !c.is_alphanumeric() && c != '`' && c != '[' && c != '*' && !opens_a_quote(c)
+        })
         .trim()
         .to_string();
     while let Some(open) = text.find('[') {
