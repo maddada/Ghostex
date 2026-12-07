@@ -11128,15 +11128,15 @@
         "jumpToProject7": "cmd+ctrl+7",
         "jumpToProject8": "cmd+ctrl+8",
         "jumpToProject9": "cmd+ctrl+9",
-        "goToSpace1": "cmd+alt+shift+1",
-        "goToSpace2": "cmd+alt+shift+2",
-        "goToSpace3": "cmd+alt+shift+3",
-        "goToSpace4": "cmd+alt+shift+4",
-        "goToSpace5": "cmd+alt+shift+5",
-        "goToSpace6": "cmd+alt+shift+6",
-        "goToSpace7": "cmd+alt+shift+7",
-        "goToSpace8": "cmd+alt+shift+8",
-        "goToSpace9": "cmd+alt+shift+9",
+        "goToSpace1": "ctrl+1",
+        "goToSpace2": "ctrl+2",
+        "goToSpace3": "ctrl+3",
+        "goToSpace4": "ctrl+4",
+        "goToSpace5": "ctrl+5",
+        "goToSpace6": "ctrl+6",
+        "goToSpace7": "ctrl+7",
+        "goToSpace8": "ctrl+8",
+        "goToSpace9": "ctrl+9",
         "goToWorkspace1": "ctrl+alt+1",
         "goToWorkspace2": "ctrl+alt+2",
         "goToWorkspace3": "ctrl+alt+3",
@@ -17832,189 +17832,216 @@
       "title": "Jump to Project 1",
       "description": "Jump to project 1 as shown in the sidebar.",
       "defaultKey": "cmd+ctrl+1",
-      "windowsLinuxDefaultKey": "cmd+alt+1",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+1",
+      "retiredDefaultKeys": [
+        "cmd+alt+1"
+      ],
       "terminalDefaultKey": "cmd+ctrl+1",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+1"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+1"
     },
     {
       "id": "jumpToProject2",
       "title": "Jump to Project 2",
       "description": "Jump to project 2 as shown in the sidebar.",
       "defaultKey": "cmd+ctrl+2",
-      "windowsLinuxDefaultKey": "cmd+alt+2",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+2",
+      "retiredDefaultKeys": [
+        "cmd+alt+2"
+      ],
       "terminalDefaultKey": "cmd+ctrl+2",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+2"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+2"
     },
     {
       "id": "jumpToProject3",
       "title": "Jump to Project 3",
       "description": "Jump to project 3 as shown in the sidebar.",
       "defaultKey": "cmd+ctrl+3",
-      "windowsLinuxDefaultKey": "cmd+alt+3",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+3",
+      "retiredDefaultKeys": [
+        "cmd+alt+3"
+      ],
       "terminalDefaultKey": "cmd+ctrl+3",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+3"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+3"
     },
     {
       "id": "jumpToProject4",
       "title": "Jump to Project 4",
       "description": "Jump to project 4 as shown in the sidebar.",
       "defaultKey": "cmd+ctrl+4",
-      "windowsLinuxDefaultKey": "cmd+alt+4",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+4",
+      "retiredDefaultKeys": [
+        "cmd+alt+4"
+      ],
       "terminalDefaultKey": "cmd+ctrl+4",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+4"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+4"
     },
     {
       "id": "jumpToProject5",
       "title": "Jump to Project 5",
       "description": "Jump to project 5 as shown in the sidebar.",
       "defaultKey": "cmd+ctrl+5",
-      "windowsLinuxDefaultKey": "cmd+alt+5",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+5",
+      "retiredDefaultKeys": [
+        "cmd+alt+5"
+      ],
       "terminalDefaultKey": "cmd+ctrl+5",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+5"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+5"
     },
     {
       "id": "jumpToProject6",
       "title": "Jump to Project 6",
       "description": "Jump to project 6 as shown in the sidebar.",
       "defaultKey": "cmd+ctrl+6",
-      "windowsLinuxDefaultKey": "cmd+alt+6",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+6",
+      "retiredDefaultKeys": [
+        "cmd+alt+6"
+      ],
       "terminalDefaultKey": "cmd+ctrl+6",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+6"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+6"
     },
     {
       "id": "jumpToProject7",
       "title": "Jump to Project 7",
       "description": "Jump to project 7 as shown in the sidebar.",
       "defaultKey": "cmd+ctrl+7",
-      "windowsLinuxDefaultKey": "cmd+alt+7",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+7",
+      "retiredDefaultKeys": [
+        "cmd+alt+7"
+      ],
       "terminalDefaultKey": "cmd+ctrl+7",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+7"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+7"
     },
     {
       "id": "jumpToProject8",
       "title": "Jump to Project 8",
       "description": "Jump to project 8 as shown in the sidebar.",
       "defaultKey": "cmd+ctrl+8",
-      "windowsLinuxDefaultKey": "cmd+alt+8",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+8",
+      "retiredDefaultKeys": [
+        "cmd+alt+8"
+      ],
       "terminalDefaultKey": "cmd+ctrl+8",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+8"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+8"
     },
     {
       "id": "jumpToProject9",
       "title": "Jump to Project 9",
       "description": "Jump to project 9 as shown in the sidebar.",
       "defaultKey": "cmd+ctrl+9",
-      "windowsLinuxDefaultKey": "cmd+alt+9",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+9",
+      "retiredDefaultKeys": [
+        "cmd+alt+9"
+      ],
       "terminalDefaultKey": "cmd+ctrl+9",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+9"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+9"
     },
     {
       "id": "goToSpace1",
       "title": "Go to Space 1",
       "description": "Switch to Space 1 as shown in the sidebar.",
       "defaultKey": "ctrl+1",
-      "windowsLinuxDefaultKey": "cmd+alt+shift+1",
+      "windowsLinuxDefaultKey": "cmd+alt+1",
       "retiredDefaultKeys": [
         "cmd+alt+shift+1"
       ],
       "terminalDefaultKey": "ctrl+1",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+1"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+1"
     },
     {
       "id": "goToSpace2",
       "title": "Go to Space 2",
       "description": "Switch to Space 2 as shown in the sidebar.",
       "defaultKey": "ctrl+2",
-      "windowsLinuxDefaultKey": "cmd+alt+shift+2",
+      "windowsLinuxDefaultKey": "cmd+alt+2",
       "retiredDefaultKeys": [
         "cmd+alt+shift+2"
       ],
       "terminalDefaultKey": "ctrl+2",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+2"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+2"
     },
     {
       "id": "goToSpace3",
       "title": "Go to Space 3",
       "description": "Switch to Space 3 as shown in the sidebar.",
       "defaultKey": "ctrl+3",
-      "windowsLinuxDefaultKey": "cmd+alt+shift+3",
+      "windowsLinuxDefaultKey": "cmd+alt+3",
       "retiredDefaultKeys": [
         "cmd+alt+shift+3"
       ],
       "terminalDefaultKey": "ctrl+3",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+3"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+3"
     },
     {
       "id": "goToSpace4",
       "title": "Go to Space 4",
       "description": "Switch to Space 4 as shown in the sidebar.",
       "defaultKey": "ctrl+4",
-      "windowsLinuxDefaultKey": "cmd+alt+shift+4",
+      "windowsLinuxDefaultKey": "cmd+alt+4",
       "retiredDefaultKeys": [
         "cmd+alt+shift+4"
       ],
       "terminalDefaultKey": "ctrl+4",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+4"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+4"
     },
     {
       "id": "goToSpace5",
       "title": "Go to Space 5",
       "description": "Switch to Space 5 as shown in the sidebar.",
       "defaultKey": "ctrl+5",
-      "windowsLinuxDefaultKey": "cmd+alt+shift+5",
+      "windowsLinuxDefaultKey": "cmd+alt+5",
       "retiredDefaultKeys": [
         "cmd+alt+shift+5"
       ],
       "terminalDefaultKey": "ctrl+5",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+5"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+5"
     },
     {
       "id": "goToSpace6",
       "title": "Go to Space 6",
       "description": "Switch to Space 6 as shown in the sidebar.",
       "defaultKey": "ctrl+6",
-      "windowsLinuxDefaultKey": "cmd+alt+shift+6",
+      "windowsLinuxDefaultKey": "cmd+alt+6",
       "retiredDefaultKeys": [
         "cmd+alt+shift+6"
       ],
       "terminalDefaultKey": "ctrl+6",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+6"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+6"
     },
     {
       "id": "goToSpace7",
       "title": "Go to Space 7",
       "description": "Switch to Space 7 as shown in the sidebar.",
       "defaultKey": "ctrl+7",
-      "windowsLinuxDefaultKey": "cmd+alt+shift+7",
+      "windowsLinuxDefaultKey": "cmd+alt+7",
       "retiredDefaultKeys": [
         "cmd+alt+shift+7"
       ],
       "terminalDefaultKey": "ctrl+7",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+7"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+7"
     },
     {
       "id": "goToSpace8",
       "title": "Go to Space 8",
       "description": "Switch to Space 8 as shown in the sidebar.",
       "defaultKey": "ctrl+8",
-      "windowsLinuxDefaultKey": "cmd+alt+shift+8",
+      "windowsLinuxDefaultKey": "cmd+alt+8",
       "retiredDefaultKeys": [
         "cmd+alt+shift+8"
       ],
       "terminalDefaultKey": "ctrl+8",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+8"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+8"
     },
     {
       "id": "goToSpace9",
       "title": "Go to Space 9",
       "description": "Switch to Space 9 as shown in the sidebar.",
       "defaultKey": "ctrl+9",
-      "windowsLinuxDefaultKey": "cmd+alt+shift+9",
+      "windowsLinuxDefaultKey": "cmd+alt+9",
       "retiredDefaultKeys": [
         "cmd+alt+shift+9"
       ],
       "terminalDefaultKey": "ctrl+9",
-      "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+9"
+      "windowsLinuxTerminalDefaultKey": "cmd+alt+9"
     },
     {
       "id": "goToWorkspace1",
