@@ -8001,16 +8001,18 @@ agents, a connection from either side is enough.
   list row, or hold for the same menu. The choice is remembered, but the outer
   display and other phones use the list.
 
-  On the iPhone Duo's outer display, **Waiting for you** above the Sessions list
-  brings waiting sessions to the top, longest wait first, within the list's
-  filter and search. Tap a card's heading to open its session, or answer an
-  approval or a single-choice question on the card. **Open Question** takes
-  questions needing several choices, several answers or written text into the
-  session; an approval without an answer card says to answer in the session.
-  Other waiting cards show the last screen lines and **Short replies**: a tap
-  sends the reply to that session immediately. Edit their text and order in
-  **Settings > Short Replies**. When nothing waits, the list says so; turning the
-  folded phone across with its camera at the bottom hides this section.
+  **Waiting for you** above the Sessions list on the phone brings waiting
+  sessions to the top, longest wait first, within the list's filter and search,
+  on every phone except an iPhone Duo half folded. Its cards stand in one row:
+  two side by side on the Duo laid flat open, one with the edge of the next on
+  the folded Duo and other phones; swipe sideways for more. Tap a card's heading
+  to open its session, or answer an approval or a single-choice question on the
+  card. **Open Question** takes questions needing several choices, several
+  answers or written text into the session; an approval without an answer card
+  says to answer in the session. Other waiting cards show the last screen lines
+  and **Short replies**: a tap sends the reply to that session immediately. Edit
+  their text and order in **Settings > Short Replies**. When nothing waits,
+  "Nothing is waiting for you" stays on top.
 
   The project's **Actions…** menu on the phone lists **Project Actions**, then
   that computer's **Global Actions**, when available; a project with only
