@@ -1,6 +1,7 @@
 //! "Being built" in a coordinator's Inbox: the Live pages the user asked for that are not shown
 //! yet, from gxserver's `work.beingBuilt` (server/src/coordinators/coming_pages.rs). The dock gets
-//! one row with its count beside Snoozed and Recent (`dock_value`); a click opens the list with
+//! one row with its count beside Snoozed and Recent (`dock_value`); a click opens (`open`: the
+//! group folds open in place on the desktop, a sheet on the phone) the list with
 //! each page's title, the user's words, who is making it, when it was asked and where it stands,
 //! and Restart and Drop on a stopped one. "Read message" opens the user's whole message the page
 //! was asked in (gxserver's `request`), drawn as the chat draws a sent message.
@@ -17,7 +18,7 @@ use crate::state::{ChatContext, ChatState};
 /// What this chat did to the list before gxserver's next frame says so.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BeingBuiltState {
-    /// The list is open over the chat (a sheet on the phone).
+    /// The list is open: folded open under its row (a sheet on the phone).
     pub open: bool,
     /// The page whose request the list shows in place of its rows ("Read message").
     pub reading: Option<String>,
