@@ -157,6 +157,15 @@ fn reply_text(message: &crate::session_chat::SessionChatMessage, separator: &str
 }
 
 fn tail_messages(session: &Value) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
+    tail_messages_within(session, NOTIFICATION_BODY_SCAN_LIMIT)
+}
+
+/// The newest `limit` messages of the session's transcript, oldest first (a Being built page's
+/// request in `coordinators/coming_pages.rs` looks further back than a notification does).
+pub(crate) fn tail_messages_within(
+    session: &Value,
+    limit: usize,
+) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
     let transcript_agent = crate::session_chat::resolve_session_chat_transcript_agent(
         session_chat_agent_for_session(session).as_deref(),
     )?;
@@ -166,13 +175,8 @@ fn tail_messages(session: &Value) -> Option<Vec<crate::session_chat::SessionChat
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
     let SessionChatTailPage::Page { messages, .. } =
-        crate::session_chat::read_session_chat_tail_page(
-            transcript_agent,
-            &path,
-            NOTIFICATION_BODY_SCAN_LIMIT,
-            None,
-        )
-        .ok()?
+        crate::session_chat::read_session_chat_tail_page(transcript_agent, &path, limit, None)
+            .ok()?
     else {
         return None;
     };
