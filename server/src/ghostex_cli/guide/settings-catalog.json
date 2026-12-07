@@ -11676,6 +11676,17 @@
       "agentWritable": false
     },
     {
+      "key": "autopilotAllowedFolders",
+      "title": "Allowed folders",
+      "subtitle": "Folders outside the project where Autopilot may still change and delete files, such as the temporary folders a build tool leaves behind. Shown while Delete outside the project or Change files outside the project is off; Edit folders opens the list to add or remove them. Keys, logins and settings files stay protected inside them, and / or your home folder can't be added. Also ghostex autopilot allowed-folders list|add|remove.",
+      "tab": "permissions",
+      "tabTitle": "Permissions",
+      "section": "guardrails",
+      "sectionTitle": "Protected folders and extra guardrails",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "autopilotGhCommands",
       "title": "GitHub commands",
       "subtitle": "What Autopilot does with GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor, or Hold the risky ones. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.",
