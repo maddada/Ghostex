@@ -136,11 +136,12 @@ pub(crate) fn dispatch(
                 helpers::tool_label(provider.helper())
             )));
         }
-        let binary = helpers::executable(&state.paths.home_dir, "ghostex").ok_or_else(|| {
+        let binary = helpers::ghostex_cli(&state.paths.home_dir).ok_or_else(|| {
             DomainStateError::bad_request(
                 "Ghostex's ghostex command wasn't found. Reinstall Ghostex, then try again.",
             )
         })?;
+        let binary_label = binary.to_string_lossy().into_owned();
         // CDXC:AgentProviders 2026-11-05 DECISION:
         // User picked "No email, like Claude" for adding a Codex account: Codex Swap 0.3.6 saves whichever account the browser signs in to (`--any-account`) and still refuses one that is already saved. Settings updates an older Codex Swap first (`codexSwapNeedsUpdate` on the helper row). Supersedes the 2026-10-14 rule that Add account asked for a new Codex account's email.
         if provider == Provider::Codex
@@ -176,6 +177,10 @@ pub(crate) fn dispatch(
         }
         command.cwd(&state.paths.home_dir);
         command.env("TERM", "dumb");
+        command.env("HOME", &state.paths.home_dir);
+        #[cfg(windows)]
+        command.env("USERPROFILE", &state.paths.home_dir);
+        command.env(crate::ghostex_cli::account_login::MANAGED_ENV, "1");
         // CDXC:AgentProviders 2026-11-13 DECISION:
         // User (Q2779 B, Q2782): Settings › Accounts on one device signs in another computer's accounts, and the phone does the same. The login still runs here, on the computer that keeps the account, but the person is at the device that asked (`fromAnotherDevice`), so its browser does the signing in. Claude's CLI opens the sign-in page with `$BROWSER` (else `open`) and also prints it with "Paste code here if prompted"; `BROWSER=true` makes that opener a no-op, so no tab appears on this unattended computer, and the device shows the printed link and the code box. Codex's own login waits for a browser on this computer, so it runs as a device-code login (`xswap … --device-auth`), whose page and one-time code the device shows (`userCode`).
         let from_another_device =
@@ -329,6 +334,7 @@ pub(crate) fn dispatch(
                             &state,
                             provider,
                             selector.as_deref(),
+                            &binary_label,
                             exit_code,
                             job.view["error"].as_str().unwrap_or_default(),
                             &detail,
@@ -458,6 +464,7 @@ fn log_failure(
     state: &AppState,
     provider: Provider,
     selector: Option<&str>,
+    binary: &str,
     exit_code: Option<u32>,
     error: &str,
     detail: &str,
@@ -480,6 +487,7 @@ fn log_failure(
         details: Some(json!({
             "provider": provider,
             "selector": selector,
+            "binary": binary,
             "exitCode": exit_code,
             "helperError": detail,
             "terminalTail": tail,

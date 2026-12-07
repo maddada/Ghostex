@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Codex sign-in and CLI-saved accounts work on Windows:** Settings > Accounts > Sign in with browser now runs Ghostex's own bundled CLI instead of a Scoop or PATH shim to the desktop app, so signing in saves and registers the account instead of failing silently, and accounts saved from the command line (`ghostex account-login`, `xswap`, `cswap`) are registered automatically and appear in Settings ([#1311](https://github.com/maddada/Ghostex/issues/1311)).
 - **Failed mise agent updates show the real error:** when a mise-managed agent update fails, the Updates popover tooltip and CLI output now show mise's actual `mise ERROR` and `caused by:` lines instead of only its trailing `Run with --verbose or MISE_VERBOSE=1` hint.
 - **Remote screen helper dependencies updated:** updated `pin-project-lite` in the remote screen helper off the yanked 0.2.18 release to 0.2.19 so the dependency checks pass.
 - **Full limit names on the phone's Limits tab:** long names such as "Claude/GPT 5 hours" on an Antigravity card are no longer cut off, and the bars, numbers and reset times still line up within each card. On a narrow phone, a card whose names don't fit beside the bars shows each name on its own line with its bar underneath.

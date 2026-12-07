@@ -310,11 +310,7 @@ fn first_json_account(text: &str) -> Option<Value> {
 /// The shim's environment: xswap starts this `ghostex` as its Codex, which runs the real one.
 /// Empty (xswap runs Codex itself, and a refusal cannot be repaired) when either is not found.
 fn shim_environment(home: &Path, keep: &Path) -> Vec<(&'static str, OsString)> {
-    let ghostex = std::env::args_os()
-        .next()
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_file())
-        .or_else(|| helpers::executable(home, "ghostex"));
+    let ghostex = helpers::ghostex_cli(home);
     // xswap's own choice of Codex: XSWAP_CODEX_BIN, else its `codex-bin` setting, else `codex`.
     let configured = std::env::var_os("XSWAP_CODEX_BIN")
         .or_else(|| {
