@@ -345,6 +345,11 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
             ("titlebar/shield-check.svg", gpui::rgb(0x2fa865).into())
         };
     }
+    // Only a reminder of something already asked (gx-chat-core `work_cards::reminder_of`, where
+    // the user's decision is): a clock in the same pink, in place of its page or question mark.
+    if row["reminder"] == true && status == "needs" {
+        return ("titlebar/clock.svg", color);
+    }
     if row["page"] == true && status == "needs" {
         return ("titlebar/file.svg", color);
     }

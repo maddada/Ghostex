@@ -5595,7 +5595,11 @@ version of the Projects features in Cursor and Claude Code.
   recommended one has a small star) or **Done**, and how long ago it was asked;
   below them, blocked work, plus collapsible **Snoozed** and **Recent**
   (recently handled questions, asks, approvals, to-dos, and work finished in the
-  latest turn, newest first; it clears itself) drawers at the bottom. Right under
+  latest turn, newest first; it clears itself) drawers at the bottom. A row that
+  only reminds you of something you were already asked shows a clock instead of
+  its page or question icon: an ask back from a snooze, a question its
+  coordinator has waited on for over 24 hours, or an older coordinator's open
+  ask moved to its successor. Right under
   the questions, **Statuses** lists the reports that ask nothing (what was
   done, answers to something you asked) apart from your asks, newest first, each
   with a gray icon, the thread that sent it and when ("2:14 PM", "Yesterday"). A

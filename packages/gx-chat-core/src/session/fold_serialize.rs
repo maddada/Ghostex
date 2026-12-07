@@ -348,6 +348,7 @@ pub(crate) mod tests {
             retired_page_ids: Some(vec![format!("retired page {tag}")]),
             starred_page_ids: Some(vec![format!("starred page {tag}")]),
             opened_page_ids: Some(vec![format!("opened page {tag}")]),
+            reminded_question_ids: Some(vec![format!("reminded {tag}")]),
             later_question_until: Some([(format!("snoozed {tag}"), 1)].into_iter().collect()),
             resource_index: Some(vec![json!(tag)].into()),
         };
