@@ -575,6 +575,14 @@ export const storageCatalog = Object.freeze({
     objectCodec,
     { ...protectedDisk, maxEntryBytes: 4 * MiB, maxBytes: 32 * MiB, maxEntries: 500, maxAgeMs: 30 * day }
   ),
+  pendingActions: define(
+    'pendingActions',
+    'Actions on their way to Ghostex (Live page Send and Archive)',
+    desktop + 'src/app/pending_actions.rs',
+    'ghostex.pendingActions.',
+    objectCodec,
+    { ...protectedDisk, maxEntryBytes: 4 * MiB, maxBytes: 32 * MiB, maxEntries: 200, maxAgeMs: 30 * day }
+  ),
   commitAgent: define(
     'commitAgent',
     'Commit prompt agent',

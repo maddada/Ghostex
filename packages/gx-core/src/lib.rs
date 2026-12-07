@@ -45,6 +45,7 @@ pub mod navigation_history;
 mod notification_feed;
 mod notification_feeds;
 mod overlay;
+pub mod pending_actions;
 mod presentation_store;
 mod project_activation;
 mod project_docs;

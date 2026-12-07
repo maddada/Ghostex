@@ -1,0 +1,170 @@
+//! Pending actions: something the user did that the app shows as done at once while it still has
+//! to reach gxserver. The app queues it on this computer (kept across a restart), shows one small
+//! row for it in the sidebar while it is on its way, retries it on its own, clears the row once it
+//! landed, and turns the row into a failed one with Retry and Dismiss when it really failed.
+//!
+//! CDXC:PendingActions 2026-12-07 DECISION:
+//! User: "PLEASE AGAIN MAKE SURE WHEN I CLICK ON THE SEND BUTTON END OF A LIVE PAGE IT CLOSES THE LIVE PAGE INSTANTLY!! we can have a new "in progress" thing that appears in the sidebar when something is pending ex and it shows failed status when fails to happen so we can have real optimistic updates for this (like linear has for example. We can use this for many things in the future but for now i need this for the send to agent button/ archive button at the end of live pages PLEASE". One queue and one row type for every such action; for now only a Live page's Send to agent (and Send answers, Skip all) and Archive use it, on the desktop.
+//!
+//! This file holds the rules every client shares: what an action is (a POST to a route of the
+//! gxserver it belongs to), when it is tried again, which answers end it, and what its row says.
+//! The desktop's queue (apps/desktop/src/app/pending_actions.rs) stores, sends and redraws.
+
+use serde::{Deserialize, Serialize};
+
+/// What the action does, which decides its row's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PendingActionKind {
+    /// A Live page's answers (Send answers, Send to agent, Skip all).
+    PageSend,
+    /// A Live page that asks nothing, archived from its end (Archive).
+    PageArchive,
+}
+
+/// One queued action. Kept as JSON on this computer until it landed or was dismissed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingAction {
+    /// One action per id: a newer action with the same id replaces the queued one (a page sent
+    /// again replaces its earlier answers).
+    pub id: String,
+    pub kind: PendingActionKind,
+    /// What the row names: the page's title.
+    pub subject: String,
+    /// The app's id of the remote computer whose gxserver takes it; `None` for this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
+    /// The full address it is posted to, as it was when it was queued. A remote computer's tunnel
+    /// port changes with every connection, so its port is looked up again before each try.
+    pub url: String,
+    /// The JSON body posted.
+    pub body: String,
+    pub created_at_ms: i64,
+    /// Tries since it was queued or last retried by hand.
+    #[serde(default)]
+    pub attempts: u32,
+    /// Why it failed for good, shown in the failed row's tooltip; `None` while it is on its way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+
+/// Tries that fail for a reason that may pass (gxserver unreachable or busy) before the row says
+/// it failed: about half a minute when gxserver is down, a few minutes when it answers too slowly.
+pub const PENDING_ACTION_AUTO_ATTEMPTS: u32 = 6;
+
+/// How long one try waits for gxserver's answer: a busy gxserver has taken over 15 seconds.
+pub const PENDING_ACTION_TRY_TIMEOUT_MS: u64 = 30_000;
+
+/// Wait before try number `attempt + 1` after `attempt` failed tries: 1, 2, 4, 8, 16 seconds, then
+/// 30.
+pub fn pending_action_retry_delay_ms(attempts: u32) -> u64 {
+    let step = attempts.saturating_sub(1).min(5);
+    (1_000u64 << step).min(30_000)
+}
+
+/// How a try ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingActionOutcome {
+    /// It landed (or had landed before: the page was already answered).
+    Done,
+    /// It may land on a later try; the reason is shown if the tries run out.
+    TryAgain(String),
+    /// It never will as it is; the reason is shown at once.
+    Failed(String),
+}
+
+/// What gxserver's answer means. `status` is `None` when gxserver was not reached (refused, timed
+/// out, the tunnel down); `error` is the answer's `error` text, if any.
+pub fn pending_action_outcome(
+    kind: PendingActionKind,
+    status: Option<u16>,
+    error: Option<&str>,
+) -> PendingActionOutcome {
+    let unreachable = || "Ghostex could not be reached.".to_string();
+    let Some(status) = status else {
+        return PendingActionOutcome::TryAgain(unreachable());
+    };
+    let said = error.map(str::trim).filter(|text| !text.is_empty());
+    match status {
+        200..=299 => PendingActionOutcome::Done,
+        // The page took answers before (an earlier try that landed after its answer was lost, or
+        // another device): nothing is left to send.
+        409 => PendingActionOutcome::Done,
+        404 => PendingActionOutcome::Failed(match kind {
+            PendingActionKind::PageSend | PendingActionKind::PageArchive => {
+                "The page is no longer on its computer.".to_string()
+            }
+        }),
+        408 | 429 => PendingActionOutcome::TryAgain(
+            said.map_or_else(|| "Ghostex was busy.".to_string(), str::to_string),
+        ),
+        500..=599 => PendingActionOutcome::TryAgain(
+            said.map_or_else(|| "Ghostex was busy.".to_string(), str::to_string),
+        ),
+        _ => PendingActionOutcome::Failed(said.map_or_else(
+            || match kind {
+                PendingActionKind::PageSend => "Ghostex did not take the answers.".to_string(),
+                PendingActionKind::PageArchive => "Ghostex did not archive the page.".to_string(),
+            },
+            str::to_string,
+        )),
+    }
+}
+
+/// Which kind a Live page's posted body (`{"answers": …}`) is: Archive when it only says the page
+/// was seen (`{"seen": true}` and nothing typed), as gxserver reads it (server/src/visual_pages/
+/// answers.rs `is_seen_only_answers`); answers otherwise.
+pub fn page_action_kind(body: &str) -> PendingActionKind {
+    let seen_only = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|body| body.get("answers")?.as_object().cloned())
+        .is_some_and(|answers| {
+            answers.get("seen") == Some(&serde_json::Value::Bool(true))
+                && answers.iter().all(|(key, value)| {
+                    key == "seen"
+                        || match value {
+                            serde_json::Value::Null => true,
+                            serde_json::Value::String(text) => text.trim().is_empty(),
+                            _ => false,
+                        }
+                })
+        });
+    if seen_only {
+        PendingActionKind::PageArchive
+    } else {
+        PendingActionKind::PageSend
+    }
+}
+
+/// What a row shows: a title of a few words, the subject under it, and whether it failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingActionRow {
+    pub id: String,
+    pub title: &'static str,
+    pub subject: String,
+    /// The reason, for the failed row's tooltip; `None` while it is on its way.
+    pub failure: Option<String>,
+}
+
+/// The row for `action`.
+pub fn pending_action_row(action: &PendingAction) -> PendingActionRow {
+    let failed = action.failure.is_some();
+    let title = match (action.kind, failed) {
+        (PendingActionKind::PageSend, false) => "Sending your answers",
+        (PendingActionKind::PageSend, true) => "Answers not sent",
+        (PendingActionKind::PageArchive, false) => "Archiving page",
+        (PendingActionKind::PageArchive, true) => "Page not archived",
+    };
+    let subject = action.subject.trim();
+    PendingActionRow {
+        id: action.id.clone(),
+        title,
+        subject: if subject.is_empty() {
+            "Live page".to_string()
+        } else {
+            subject.to_string()
+        },
+        failure: action.failure.clone(),
+    }
+}

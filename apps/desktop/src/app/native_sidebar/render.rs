@@ -555,7 +555,10 @@ impl GhostexGpuiApp {
                                 cx,
                             ))
                         },
-                    ),
+                    )
+                    // Actions on their way to gxserver, over the bottom of the list
+                    // (pending_actions.rs).
+                    .children(self.render_native_sidebar_pending_actions(&appearance, cx)),
             )
             /*
             The bottom (the workspace button's line, the usage strip or its handle) is one footer

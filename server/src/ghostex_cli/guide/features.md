@@ -3141,6 +3141,10 @@ buttons: clicks in Ghostex then leave it where it is, and Hide, the x and Escape
 still put it away. Ghostex remembers the pin for every page you open after, in
 any project and on your other computers. Your answers reach the agent the same way
 from all three, and the picture viewer and the remembered scroll position below work in all three.
+In the popup, Send and Archive close the page at once: Ghostex sends your answers in the
+background and shows a small row at the bottom of the sidebar until they arrive, even after a
+restart. If they can't be sent, the row says so (point at it for the reason) with Retry and
+Dismiss. On the phone the page closes at once too and sends in the background.
 A page that links to other pages the agent wrote beside it (a cover page and its decks) opens
 each one in place when you click it, also for an agent on another computer. A page opened
 that way answers to the agent that sent the cover: your answers and replies reach it,

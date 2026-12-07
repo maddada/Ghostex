@@ -675,6 +675,8 @@ impl GhostexGpuiApp {
             this.refresh_extensions_in_background(cx);
             this.start_titlebar_account_polling(cx);
             this.start_computer_load_polling(cx);
+            // Actions still on their way to gxserver, and their sidebar rows (app/pending_actions.rs).
+            crate::app::pending_actions::attach(cx.weak_entity(), cx);
             this.refresh_gpui_command_close_after_done_timers(cx);
             let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);

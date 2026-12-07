@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Live pages close the moment you press Send or Archive:** the popup no longer waits for Ghostex to answer, which could take over 15 seconds on a busy computer or never while it was unreachable. Your answers go in the background, a small row at the bottom of the sidebar shows them on their way (kept through a restart), and if they can't be sent it says so, with the reason on hover, Retry and Dismiss. The phone's page closes at once too.
 - **Remote screen helper dependencies updated:** updated `pin-project-lite` in the remote screen helper off the yanked 0.2.18 release to 0.2.19 so the dependency checks pass.
 - **Full limit names on the phone's Limits tab:** long names such as "Claude/GPT 5 hours" on an Antigravity card are no longer cut off, and the bars, numbers and reset times still line up within each card. On a narrow phone, a card whose names don't fit beside the bars shows each name on its own line with its bar underneath.
 - **Usage's Limits cards pack without gaps:** account cards now stack in columns, each going under the shortest one, so a short card no longer leaves an empty hole and the last card no longer sits far down on its own. Long limit names such as "Claude/GPT 5 hours" show in full, the bars, numbers and reset times still line up across cards, and a narrow window shows two or one column instead of squeezing the bars.
