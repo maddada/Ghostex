@@ -263,6 +263,20 @@ fn sidebar_section(
     if some_agent_opens_in_chat {
         rows.extend(page.toggle(g, s, "closeEmptySessionsOnNew", "Close empty sessions when starting a new one", "When you start a new session, close this project's other sessions that have nothing typed, drafted or queued. Only applies when Chat is the default view for that agent; with Terminal it never runs.", false, cx));
     }
+    // CDXC:Sessions 2026-12-07 DECISION in gx-core sidebar_actions/close_confirm.rs (#1352): a Power
+    // User Flag, Smart by default; gx_store/sidebar_close_confirm.rs reads it.
+    rows.extend(page.select(
+        g,
+        s,
+        "confirmSessionClose",
+        "Confirm before closing a session",
+        "Smart asks only when a session is busy or is a coordinator. Always asks for every session, idle ones too, so a stray click on Close never closes one. Never closes at once, and a menu's Close then skips its \"Are you sure?\" too.",
+        g.options("CONFIRM_SESSION_CLOSE_OPTIONS"),
+        Some(256.0),
+        false,
+        window,
+        cx,
+    ));
     let parking_on = g.values.bool("enableSessionParking");
     rows.extend(page.toggle(g, s, "enableSessionParking", "Enable session parking", "Add Park to session menus and move parked sessions into a collapsible section at the bottom of the sidebar.", false, cx));
     if g.values.bool("enableSessionParking") {
@@ -392,6 +406,15 @@ fn spaces_section(
             ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY,
             "Show the Active projects star in the Spaces bar",
             "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
+            true,
+            cx,
+        ));
+        rows.extend(page.toggle(
+            g,
+            s,
+            ghostex_settings_catalog::spaces::TINT_KEY,
+            "Tint the app with the Space's colour",
+            "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.",
             true,
             cx,
         ));

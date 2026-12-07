@@ -56,6 +56,7 @@ unsafe extern "C" {
     fn GhostexGpuiCEFOrderNativeViewFront(native_view: *mut c_void);
     fn GhostexGpuiCEFNativeViewContentIdentity(native_view: *mut c_void) -> u64;
     fn GhostexGpuiCEFRetainNativeView(native_view: *mut c_void) -> *mut c_void;
+    fn GhostexGpuiCEFDetachNativeViewWithoutRelease(retained_view: *mut c_void);
     fn GhostexGpuiCEFReleaseNativeView(retained_view: *mut c_void);
     fn GhostexGpuiCEFPrepareNativeViewForFocus(native_view: *mut c_void);
     fn GhostexGpuiCEFSetNativeViewPinchZoomDisabled(native_view: *mut c_void, disabled: bool);
@@ -390,6 +391,15 @@ pub(super) fn native_view_content_identity(native_view: *mut c_void) -> u64 {
 /// GpuiCefAppKitHooks.m); null when there is no view. `release_native_view` gives it back.
 pub(super) fn retain_native_view(native_view: *mut c_void) -> *mut c_void {
     unsafe { GhostexGpuiCEFRetainNativeView(native_view) }
+}
+
+/// Hides and removes CEF's child view from its window while keeping the retained reference alive
+/// so `-[CefBrowserHostView dealloc]` does not tear down `AlloyBrowserHostImpl` until
+/// `release_native_view` runs later (GitHub #1357, `macos_deferred_close.rs`).
+pub(super) fn detach_native_view_without_release(retained_view: *mut c_void) {
+    unsafe {
+        GhostexGpuiCEFDetachNativeViewWithoutRelease(retained_view);
+    }
 }
 
 /// Takes the view out of its window and gives back the reference `retain_native_view` took, which

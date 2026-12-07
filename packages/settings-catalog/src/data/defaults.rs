@@ -543,6 +543,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("newSessionAgentScope", J::Str("project")),
     // CDXC:Sessions 2026-10-09 DECISION: User: "setting to enable this just for preferred chat view user (advanced). let's set disabled by default". Off until the user turns it on.
     ("closeEmptySessionsOnNew", J::Bool(false)),
+    // CDXC:Sessions 2026-12-07 DECISION in gx-core sidebar_actions/close_confirm.rs: Smart by default.
+    ("confirmSessionClose", J::Str("smart")),
     ("sidebarCollapseAnimationDurationMs", J::Num(400.0)),
     ("panelAnimationSpeed", J::Str("normal")),
     // CDXC:DesignSystem 2026-12-05 DECISION in the desktop's native_modal_kit/app_scrollbar.rs: starts on System.
@@ -617,6 +619,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarSpaceFollowActiveSession", J::Bool(true)),
     // CDXC:Spaces 2026-11-12 DECISION in packages/settings-catalog/src/spaces.rs: Active projects is on by default.
     ("sidebarActiveProjects", J::Bool(true)),
+    // CDXC:Spaces 2026-12-07 DECISION in apps/desktop/src/app/helpers/space_tint.rs: the Space tint is on by default.
+    ("sidebarSpaceTint", J::Bool(true)),
     ("sidebarVisibilityMemory", J::Str("shared")),
     ("expandCollapsedProjectsOnJump", J::Bool(true)),
     // CDXC:Theming 2026-09-14 DECISION: User: default App theme to System, with Chat and Terminal on Follow app. Existing saved theme selections remain unchanged.

@@ -17,12 +17,19 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         initial_name: edit.then(|| "Client work".to_string()),
         initial_icon: edit.then(|| "rocket".to_string()),
         initial_color: edit.then(|| "#3f8fc7".to_string()),
+        initial_logo: None,
         palette: demo.palette,
     };
     let host: SpaceEditorModalHost = Rc::new(|command, cx: &mut App| {
         match command {
-            SpaceEditorModalCommand::Submit { name, icon, color } => {
-                eprintln!("submit name={name:?} icon={icon} color={color}");
+            SpaceEditorModalCommand::Submit {
+                name,
+                icon,
+                color,
+                logo,
+            } => {
+                let logo = logo.map_or(0, |logo| logo.len());
+                eprintln!("submit name={name:?} icon={icon} color={color} logo={logo} chars");
             }
             SpaceEditorModalCommand::Delete => eprintln!("delete"),
             SpaceEditorModalCommand::Cancel => eprintln!("cancel"),
