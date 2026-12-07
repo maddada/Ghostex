@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **One suggestion card per idea, not per bullet:** a coordinator idea with several steps now shows as one Suggestion card in the Inbox with the steps listed inside, and Do it, Reply and Not now answer the whole card; coordinators also answer your own questions in their reply instead of as suggestions.
 - **A warning for pictures pasted as paths:** `ghostex needs-you add` and `needs-you status` now warn "Show pictures on a Live page (ghostex show), not as a path." when their text names a png, jpg, gif or webp file by its path, which you could not open from a ping.
 - **Coordinators show pictures on a Live page:** coordinators and their threads no longer paste screenshot file paths into replies or pings, which you could not open; pictures go on a Live page you can see, including screenshots taken on another computer.
 - **Answer a coordinator's suggestion from its card:** a suggestion in the Inbox now opens with **Not now**, **Reply** and **Do it** instead of only Seen. Do it tells the coordinator to go ahead, Reply opens the same reply box as every other card (with Reply in chat box) to send your own words, and Not now just clears it; the card goes at once and the message is retried in the background, with a ping only if it can't be delivered. On the computer, the web and the phone.

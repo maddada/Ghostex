@@ -314,8 +314,8 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     if read_converted_identity(&db, project_id, session_id).as_deref() == Some(identity.as_str()) {
         return;
     }
-    // Coordinators v2: auto-route any `💡 Suggestions` bullets in a coordinator's reply into
-    // Statuses as silent `Suggestion: <xyz>` items (deduplicated against existing statuses).
+    // Coordinators: each `💡` section of a coordinator's reply becomes one silent `Suggestion:` card
+    // under Statuses (`suggestion_cards`).
     if role == StopRole::Coordinator {
         extract_and_post_suggestions(state, &db, &repository, project_id, session_id, &reply);
     }
@@ -673,8 +673,8 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Extracts top-level bullets under a `💡 Suggestions` heading from a coordinator's final reply
-/// and posts each as a silent `Suggestion: <xyz>` note under Statuses (deduplicated).
+/// Posts each `💡` section of a coordinator's final reply as one silent `Suggestion: <xyz>` note
+/// under Statuses (deduplicated by title), at most five per reply.
 fn extract_and_post_suggestions(
     state: &AppState,
     db: &Connection,
@@ -683,9 +683,38 @@ fn extract_and_post_suggestions(
     session_id: &str,
     reply: &str,
 ) {
-    let mut in_suggestions = false;
+    for (title, detail) in suggestion_cards(reply).into_iter().take(5) {
+        let _ = crate::session_needs_you::add_auto_status_note(
+            state,
+            db,
+            repository,
+            project_id,
+            session_id,
+            &title,
+            &detail,
+            "",
+            "suggestion",
+        );
+    }
+}
+
+/// One top-level bullet of a `💡` section: its bold-free lead (before `: `), the rest, and the
+/// bullet as written.
+struct SuggestionBullet {
+    lead: String,
+    rest: String,
+    written: String,
+}
+
+/// The cards a reply's `💡` sections make, as `(title, detail)`: one card per section.
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User, of a coordinator's four-step answer under a `💡 Best way to try Coordinator v2 here` heading that became four Inbox cards: "wtf is this why answering like this in 4 suggestion pieces are u serious? why not 1 with 4 steps maybe?". A section with one bullet keeps its own card (`Suggestion: <lead>`, the rest as its detail). A section with several makes one card titled from the heading's own words (`Suggestion: Best way to try Coordinator v2 here`), or, when the heading only says "Suggestion(s)", from the first bullet's lead plus "and N more"; its detail lists every bullet in order, so Do it, Reply and Not now act on the whole card. Supersedes one card per bullet.
+/// SEE-ALSO: the `💡` lines in playbook.md and playbook_v1.md (an answer to the user's own question never goes under `💡`).
+fn suggestion_cards(reply: &str) -> Vec<(String, String)> {
+    let mut sections: Vec<(String, Vec<SuggestionBullet>)> = Vec::new();
+    let mut in_section = false;
     let mut fenced = false;
-    let mut count = 0usize;
     for raw in reply.lines() {
         let trimmed = raw.trim();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
@@ -695,57 +724,98 @@ fn extract_and_post_suggestions(
         if fenced {
             continue;
         }
-        if trimmed.starts_with('💡') {
-            in_suggestions = true;
+        let unheaded = trimmed.trim_start_matches('#').trim_start();
+        if let Some(heading) = unheaded.strip_prefix('💡') {
+            in_section = true;
+            sections.push((suggestion_heading(heading), Vec::new()));
             continue;
         }
-        if in_suggestions {
-            let starts_other_section = trimmed.starts_with('#')
-                || trimmed.starts_with(['✅', '🚀', '📣', '🛫', '🔄', '📦', '🧪', '⚠', '🛑', '❓']);
-            if starts_other_section {
-                in_suggestions = false;
-                continue;
-            }
-            let bullet = trimmed
-                .strip_prefix("- ")
-                .or_else(|| trimmed.strip_prefix("* "))
-                .map(str::trim);
-            let Some(bullet) =
-                bullet.filter(|b| !b.is_empty() && raw.len() - raw.trim_start().len() < 2)
-            else {
-                continue;
-            };
-            let clean = bullet.replace("**", "");
-            let (title_part, detail_part) = match clean.split_once(": ") {
-                Some((head, rest)) if !head.is_empty() && head.chars().count() <= 96 => {
-                    (head.trim(), rest.trim())
-                }
-                _ => (clean.as_str(), ""),
-            };
-            let title = if title_part.to_ascii_lowercase().starts_with("suggestion:") {
-                title_part.to_string()
-            } else {
-                format!("Suggestion: {title_part}")
-            };
-            let _ = crate::session_needs_you::add_auto_status_note(
-                state,
-                db,
-                repository,
-                project_id,
-                session_id,
-                &title,
-                if detail_part.is_empty() {
-                    bullet
-                } else {
-                    detail_part
-                },
-                "",
-                "suggestion",
-            );
-            count += 1;
-            if count >= 5 {
-                break;
-            }
+        if !in_section {
+            continue;
         }
+        if trimmed.starts_with('#')
+            || trimmed.starts_with(['✅', '🚀', '📣', '🛫', '🔄', '📦', '🧪', '⚠', '🛑', '❓'])
+        {
+            in_section = false;
+            continue;
+        }
+        let bullet = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+            .map(str::trim);
+        let Some(bullet) =
+            bullet.filter(|b| !b.is_empty() && raw.len() - raw.trim_start().len() < 2)
+        else {
+            continue;
+        };
+        let clean = bullet.replace("**", "");
+        let (lead, rest) = match clean.split_once(": ") {
+            Some((head, rest)) if !head.is_empty() && head.chars().count() <= 96 => {
+                (head.trim(), rest.trim())
+            }
+            _ => (clean.as_str(), ""),
+        };
+        let lead = lead
+            .strip_prefix("Suggestion:")
+            .or_else(|| lead.strip_prefix("suggestion:"))
+            .map(str::trim)
+            .unwrap_or(lead);
+        if let Some((_, bullets)) = sections.last_mut() {
+            bullets.push(SuggestionBullet {
+                lead: lead.to_string(),
+                rest: rest.to_string(),
+                written: bullet.to_string(),
+            });
+        }
+    }
+    sections
+        .into_iter()
+        .filter_map(|(heading, bullets)| match bullets.as_slice() {
+            [] => None,
+            [one] => Some((
+                format!("Suggestion: {}", one.lead),
+                if one.rest.is_empty() {
+                    one.written.clone()
+                } else {
+                    one.rest.clone()
+                },
+            )),
+            [first, others @ ..] => {
+                let title = if heading.is_empty() {
+                    format!("Suggestion: {} and {} more", first.lead, others.len())
+                } else {
+                    format!("Suggestion: {heading}")
+                };
+                let detail = bullets
+                    .iter()
+                    .map(|bullet| {
+                        if bullet.rest.is_empty() {
+                            format!("- {}", bullet.lead)
+                        } else {
+                            format!("- **{}:** {}", bullet.lead, bullet.rest)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Some((title, detail))
+            }
+        })
+        .collect()
+}
+
+/// A `💡` heading's own words (`Best way to try Coordinator v2 here`), or empty when it only says
+/// "Suggestion(s)".
+fn suggestion_heading(heading: &str) -> String {
+    let words = heading
+        .replace("**", "")
+        .trim()
+        .trim_start_matches('\u{fe0f}')
+        .trim()
+        .trim_end_matches(':')
+        .trim()
+        .to_string();
+    match words.to_ascii_lowercase().as_str() {
+        "" | "suggestion" | "suggestions" => String::new(),
+        _ => words,
     }
 }
