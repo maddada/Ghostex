@@ -231,7 +231,8 @@ pub fn run() -> Result<(), JsValue> {
                     if window.is_window_active() {
                         crate::app::gx_store::client_presence::note_user_interaction(cx);
                     }
-                    cx.observe_window_activation(window, |_, window, cx| {
+                    cx.observe_window_activation(window, |app, window, cx| {
+                        app.web_sync_client_viewed_sessions(window, cx);
                         if window.is_window_active() {
                             crate::app::gx_store::client_presence::note_user_interaction(cx);
                         }

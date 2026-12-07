@@ -353,6 +353,7 @@ pub(crate) fn open_workspace_window(
             #[cfg(target_os = "linux")]
             crate::app::helpers::follow_window_minimize_place(window, cx);
             cx.observe_window_activation(window, |app, window, cx| {
+                app.sync_client_viewed_sessions(window, cx);
                 if window.is_window_active() {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                     // Scrollbars' System choice follows a system setting changed while away.
