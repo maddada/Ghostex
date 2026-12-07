@@ -8,6 +8,12 @@
 use crate::effect::Effect;
 use crate::state::ChatState;
 
+/// A guess shorter than this many words ("ok", "go ahead") is not shown.
+///
+/// CDXC:SessionChat 2026-12-07 DECISION:
+/// User, on a faint "ok" in the chat box: "don't show such very short replies here". A guess of one or two words saves no typing, so the chat box keeps its usual hint instead, on every client.
+const MIN_WORDS: usize = 3;
+
 /// The guess the empty chat box shows now, if any.
 pub fn suggestion(state: &ChatState) -> Option<String> {
     let text = state
@@ -17,7 +23,7 @@ pub fn suggestion(state: &ChatState) -> Option<String> {
         .get("promptSuggestion")?
         .as_str()?
         .trim();
-    if text.is_empty()
+    if text.split_whitespace().count() < MIN_WORDS
         || !state.composer.text.trim().is_empty()
         || state.composer.next_message_dismissed.as_deref() == Some(text)
         || state.composer.history.is_active()
