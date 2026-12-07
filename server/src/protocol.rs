@@ -452,6 +452,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/readAgentSettings"
         | "/api/updateAgentSettings"
         | "/api/ingestAgentHookEvent"
+        | crate::acp::claude_session_start_hook::READ_SESSION_START_CONTEXT_ENDPOINT
         | "/api/createSession"
         /*
         CDXC:RemoteMachines 2026-08-16:
