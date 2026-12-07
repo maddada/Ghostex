@@ -877,9 +877,26 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .p(px(4.0 * s));
-            for (idx, row) in rows.iter().take(limit).enumerate() {
+            // The Pings header over the asks (inbox_pings.rs), `null` from a core before it or
+            // with no ping: then the rows sit straight under the Inbox bar, as before.
+            let pings = dock["pings"].clone();
+            let pings_open = pings["folded"] != true;
+            let (pings_motion, pings_turn) = if pings.is_object() {
+                self.dock_fold(super::inbox_pings::PINGS_MOTION, pings_open, cx)
+            } else {
+                (None, 0.0)
+            };
+            if pings.is_object() {
+                list =
+                    list.child(self.work_dock_pings_header(&pings, pings_open, pings_turn, p, cx));
+            }
+            let pings_shown = !pings.is_object() || pings_open || pings_motion.is_some();
+            let mut pings_body = div().w_full().min_w_0().flex().flex_col();
+            // Folded and still, the rows are not built at all.
+            let drawn = if pings_shown { limit } else { 0 };
+            for (idx, row) in rows.iter().take(drawn).enumerate() {
                 let focused = self.board.inbox_focus == Some(idx);
-                list = list.child(self.dock_row_at(row, focused, p, cx));
+                pings_body = pings_body.child(self.dock_row_at(row, focused, p, cx));
             }
             // The rows past the first `limit` open and shut under "Show N more" (`dock_fold`).
             let (all_motion, _) = if hidden > 0 {
@@ -887,13 +904,13 @@ impl NativeChatView {
             } else {
                 (None, 0.0)
             };
-            if hidden > 0 && (all || all_motion.is_some()) {
+            if pings_shown && hidden > 0 && (all || all_motion.is_some()) {
                 let mut more = div().w_full().min_w_0().flex().flex_col();
                 for (idx, row) in rows.iter().enumerate().skip(limit) {
                     let focused = self.board.inbox_focus == Some(idx);
                     more = more.child(self.dock_row_at(row, focused, p, cx));
                 }
-                list = list.child(self.disclosure_body_motion(
+                pings_body = pings_body.child(self.disclosure_body_motion(
                     DOCK_ALL_MOTION,
                     all_motion,
                     0.0,
@@ -902,8 +919,8 @@ impl NativeChatView {
             }
             // Clear Inbox lives in the header's ⋯ menu (`work_dock_header_menu`), and its Undo, like
             // a row's Seen or Not needed, is a toast (`sync_inbox_undo_toast`).
-            if hidden > 0 {
-                list = list.child(
+            if pings_shown && hidden > 0 {
+                pings_body = pings_body.child(
                     div()
                         .w_full()
                         .flex()
@@ -955,7 +972,21 @@ impl NativeChatView {
             // edge, `dock_group_line`), and a header is as tall as a row, so the headers and rows
             // sit as close as the pings do and opening a group still never moves a header.
             // A group's line stays while its fold is still closing (`dock_fold`).
-            let rows_above = rows.len().min(if all { rows.len() } else { limit }) > 0;
+            if pings_shown {
+                list = list.child(if pings.is_object() {
+                    self.disclosure_body_motion(
+                        super::inbox_pings::PINGS_MOTION,
+                        pings_motion,
+                        0.0,
+                        pings_body.into_any_element(),
+                    )
+                } else {
+                    pings_body.into_any_element()
+                });
+            }
+            // The Pings header sits above the sections under it even while folded.
+            let rows_above =
+                pings.is_object() || rows.len().min(if all { rows.len() } else { limit }) > 0;
             // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
             if statuses.is_object() {
                 list = list.children(self.work_dock_statuses(&statuses, rows_above, p, cx));

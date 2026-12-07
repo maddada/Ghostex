@@ -132,25 +132,17 @@ pub fn handle_with_ids(
         // A work ask snoozed from its card: out of the dock and the counts until its end
         // (server/src/coordinators/work.rs `snooze`).
         ActionKind::SnoozeWorkAsk => {
-            let request_id = next_request_id();
-            state.extras.panels.board_change_requests.insert(request_id);
-            let key = text(action, "key").to_string();
             let hours = action.param("hours").and_then(Value::as_u64).unwrap_or(1);
-            let until = context.now_millis() + hours as i64 * 3_600_000;
-            state.extras.panels.work_snoozed.insert(key, until);
-            state.core.request_publish();
-            vec![crate::effect::Effect::SendRpc {
+            let request_id = next_request_id();
+            vec![snooze_work_ask(
+                state,
+                context,
+                text(action, "key"),
+                text(action, "item"),
+                text(action, "ask"),
+                hours,
                 request_id,
-                method: crate::wire::ChatRpcMethod::CoordinatorBoard,
-                params: Box::new(serde_json::json!({
-                    "projectId": state.identity.project_id,
-                    "sessionId": state.identity.session_id,
-                    "op": "snooze",
-                    "item": text(action, "item"),
-                    "ask": text(action, "ask"),
-                    "hours": hours,
-                })),
-            }]
+            )]
         }
         // The line at the top of the Work panel, rewritten by the user with a click
         // (server/src/coordinators/session_work.rs `write_topic`).
@@ -198,6 +190,10 @@ pub fn handle_with_ids(
         ActionKind::InboxStatuses => {
             crate::extras::inbox_statuses::handle(state, &action.params);
             Vec::new()
+        }
+        // The Inbox's Pings header: fold it, Snooze all, Mark all read (inbox_pings.rs).
+        ActionKind::InboxPings => {
+            crate::extras::inbox_pings::handle(state, context, &action.params, &mut next_request_id)
         }
         // Catch up: one status at a time, then each ask (inbox_catch_up.rs).
         ActionKind::InboxCatchUp => {
@@ -549,6 +545,40 @@ pub(crate) fn read_terminal_tail(request_id: u64) -> Effect {
         request_id,
         method: ChatRpcMethod::ReadSessionTerminalTail,
         params: Box::new(json!({})),
+    }
+}
+
+/// Snoozes work ask or to-do `key` (`item`, `ask`) for `hours`: out of the dock and the counts
+/// at once, until gxserver's `snoozedUntil` agrees (server/src/coordinators/work.rs `snooze`).
+/// A card's Snooze and the Pings header's Snooze all both send it (extras/inbox_pings.rs).
+pub(crate) fn snooze_work_ask(
+    state: &mut ChatState,
+    context: &ChatContext,
+    key: &str,
+    item: &str,
+    ask: &str,
+    hours: u64,
+    request_id: u64,
+) -> Effect {
+    state.extras.panels.board_change_requests.insert(request_id);
+    let until = context.now_millis() + hours as i64 * 3_600_000;
+    state
+        .extras
+        .panels
+        .work_snoozed
+        .insert(key.to_string(), until);
+    state.core.request_publish();
+    Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::CoordinatorBoard,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "op": "snooze",
+            "item": item,
+            "ask": ask,
+            "hours": hours,
+        })),
     }
 }
 

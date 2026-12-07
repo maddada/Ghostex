@@ -551,6 +551,11 @@ pub struct ChatSideState {
     /// longer count as unseen. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_page_ids: Option<Vec<String>>,
+    /// The Inbox's pings the reader marked read (dock row keys,
+    /// server/src/session_chat_open_questions.rs `set_pings_read`): they keep their row and lose
+    /// only their unread look. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_ping_keys: Option<Vec<String>>,
     /// When each snoozed form or page comes back (epoch ms, by id; one put off For later with no
     /// end is not in it), server/src/session_chat_open_questions.rs `LATER_UNTIL_KEY`: the dock's
     /// Snoozed row. Absent means unchanged.

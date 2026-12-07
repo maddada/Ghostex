@@ -106,6 +106,9 @@ pub fn apply_state_frame(
     if let Some(ids) = frame.state.opened_page_ids.clone() {
         state.session.opened_page_ids = ids;
     }
+    if let Some(keys) = frame.state.read_ping_keys.clone() {
+        state.session.read_ping_keys = keys;
+    }
     if let Some(ids) = frame.state.reminded_question_ids.clone() {
         state.session.reminded_question_ids = ids;
     }
@@ -240,6 +243,7 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
         session.retired_page_ids = Vec::new();
         session.starred_page_ids = Vec::new();
         session.opened_page_ids = Vec::new();
+        session.read_ping_keys = Vec::new();
         session.reminded_question_ids = Vec::new();
         session.later_question_until = Default::default();
         *session.resource_index = Default::default();
@@ -751,6 +755,9 @@ pub fn apply_authoritative(
     }
     if let Some(ids) = result.state.opened_page_ids.clone() {
         state.session.opened_page_ids = ids;
+    }
+    if let Some(keys) = result.state.read_ping_keys.clone() {
+        state.session.read_ping_keys = keys;
     }
     if let Some(ids) = result.state.reminded_question_ids.clone() {
         state.session.reminded_question_ids = ids;

@@ -26,6 +26,7 @@ pub mod dock_approvals;
 pub mod dock_stack;
 pub mod document;
 pub mod inbox_catch_up;
+pub mod inbox_pings;
 pub mod inbox_statuses;
 pub mod minimap;
 pub mod minimap_rail;

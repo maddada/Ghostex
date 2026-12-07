@@ -118,6 +118,8 @@ pub struct PanelsState {
     pub being_built: crate::extras::being_built::BeingBuiltState,
     /// What this chat did to the Inbox's Statuses section (`extras::inbox_statuses`).
     pub inbox_statuses: crate::extras::inbox_statuses::StatusesState,
+    /// What this chat did to the Inbox's Pings header (`extras::inbox_pings`).
+    pub inbox_pings: crate::extras::inbox_pings::PingsState,
     /// The Inbox's Catch up run, while open (`extras::inbox_catch_up`).
     pub inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     /// Work asks snoozed here, by card key, until when (epoch ms): shown at once, before gxserver's
@@ -205,6 +207,7 @@ impl Default for PanelsState {
             board_toggled: Default::default(),
             being_built: Default::default(),
             inbox_statuses: Default::default(),
+            inbox_pings: Default::default(),
             inbox_catch_up: Default::default(),
             work_snoozed: Default::default(),
             work_dock_hidden: None,

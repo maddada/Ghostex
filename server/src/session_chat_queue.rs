@@ -192,6 +192,8 @@ pub struct SessionChatQueueSnapshot {
     pub reminded_question_ids: Vec<String>,
     /// The pages opened that wait only to be seen (`session_chat_open_questions::read_opened_page_ids`).
     pub opened_page_ids: Vec<String>,
+    /// The Inbox's pings marked read (`session_chat_open_questions::read_read_ping_keys`).
+    pub read_ping_keys: Vec<String>,
     /// The session's resource index (`session_chat_resources::frame_index`), set only where a
     /// frame or read result is built (`with_resource_index`): the list is large and the snapshot
     /// is read in many places that never send it.
@@ -262,6 +264,7 @@ impl SessionChatQueueSnapshot {
             json!(self.reminded_question_ids),
         );
         target.insert("openedPageIds".to_string(), json!(self.opened_page_ids));
+        target.insert("readPingKeys".to_string(), json!(self.read_ping_keys));
         if !self.resource_index.is_empty() {
             target.insert("resourceIndex".to_string(), json!(*self.resource_index));
         }
@@ -346,6 +349,7 @@ impl SessionChatQueueSnapshot {
         revision.push_str(&serde_json::to_string(&self.starred_page_ids).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.reminded_question_ids).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.opened_page_ids).unwrap_or_default());
+        revision.push_str(&serde_json::to_string(&self.read_ping_keys).unwrap_or_default());
         revision.push_str(&self.resource_digest.to_string());
         if let Some(queue_version) = self.queue_version {
             revision.push(':');
@@ -1448,6 +1452,9 @@ fn read_snapshot(
                 db, project_id, session_id,
             ),
             opened_page_ids: crate::session_chat_open_questions::read_opened_page_ids(
+                db, project_id, session_id,
+            ),
+            read_ping_keys: crate::session_chat_open_questions::read_read_ping_keys(
                 db, project_id, session_id,
             ),
             resource_index: Default::default(),

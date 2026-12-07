@@ -153,6 +153,7 @@ pub fn side_state_moves(
         || side.retired_page_ids.is_some()
         || side.starred_page_ids.is_some()
         || side.opened_page_ids.is_some()
+        || side.read_ping_keys.is_some()
         || side.reminded_question_ids.is_some()
         || side.later_question_until.is_some()
         || side
