@@ -304,6 +304,12 @@ impl NativeChatView {
                 return;
             }
         }
+        // A character typed with transcript text selected opens its Reply card (selection_bar.rs).
+        if this.type_to_reply(event, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if key.key == "enter" && !key.modifiers.shift {
             let focused = |input: &gpui::Entity<gpui_component::input::TextareaState>| {
                 input.read(cx).focus_handle(cx).is_focused(window)
