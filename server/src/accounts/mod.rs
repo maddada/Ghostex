@@ -29,6 +29,7 @@ mod history_copilot;
 mod history_cursor;
 mod history_dsh;
 mod history_empryo;
+mod history_goose;
 mod history_grok;
 mod history_hermes;
 mod history_kimi;

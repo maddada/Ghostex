@@ -27,11 +27,12 @@ pub(super) enum Source {
     Amp,
     Cursor,
     Copilot,
+    Goose,
 }
 
 impl Source {
     /// Every agent the Usage window reads, in its order (usage_summary.rs).
-    pub const ALL: [Source; 18] = [
+    pub const ALL: [Source; 19] = [
         Source::Claude,
         Source::Codex,
         Source::Antigravity,
@@ -50,6 +51,7 @@ impl Source {
         Source::Amp,
         Source::Cursor,
         Source::Copilot,
+        Source::Goose,
     ];
 
     /// The provider id clients see; for the newer agents, the agent id Ghostex launches them by.
@@ -73,6 +75,7 @@ impl Source {
             Self::Amp => "amp",
             Self::Cursor => "cursor",
             Self::Copilot => "copilot",
+            Self::Goose => "goose",
         }
     }
 
@@ -97,6 +100,7 @@ impl Source {
             Self::Amp => "Amp",
             Self::Cursor => "Cursor",
             Self::Copilot => "Copilot",
+            Self::Goose => "Goose",
         }
     }
 
@@ -124,6 +128,7 @@ impl Source {
                 | Self::Amp
                 | Self::Cursor
                 | Self::Copilot
+                | Self::Goose
         )
     }
 
@@ -132,7 +137,7 @@ impl Source {
     pub fn shared_store(self) -> bool {
         matches!(
             self,
-            Self::OpenCode | Self::ZCode | Self::Hermes | Self::Cursor
+            Self::OpenCode | Self::ZCode | Self::Hermes | Self::Cursor | Self::Goose
         )
     }
 
@@ -172,6 +177,7 @@ impl Source {
             Self::Amp => ("#f26d5b", "#c0392b"),
             Self::Cursor => ("#4a90e2", "#2563eb"),
             Self::Copilot => ("#8957e5", "#6e40c9"),
+            Self::Goose => ("#38bdf8", "#0284c7"),
         }
     }
 
@@ -196,6 +202,7 @@ impl Source {
             Self::Amp => "amp-cli",
             Self::Cursor => "cursor-cli",
             Self::Copilot => "copilot",
+            Self::Goose => "goose",
         }
     }
 }
@@ -310,7 +317,8 @@ impl Parser {
             | Source::Hermes
             | Source::Amp
             | Source::Cursor
-            | Source::Copilot => false,
+            | Source::Copilot
+            | Source::Goose => false,
             Source::Codex => [
                 b"session_meta".as_slice(),
                 b"turn_context",

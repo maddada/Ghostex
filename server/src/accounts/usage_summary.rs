@@ -44,8 +44,8 @@ use ghostex_find::scan::SessionScope;
 use super::{
     history::{jsonl_files, merge, transcript_files, update_file, CachedFile},
     history_amp, history_antigravity, history_codebuddy, history_commandcode, history_copilot,
-    history_cursor, history_dsh, history_empryo, history_grok, history_hermes, history_kimi,
-    history_opencode,
+    history_cursor, history_dsh, history_empryo, history_goose, history_grok, history_hermes,
+    history_kimi, history_opencode,
     history_parser::{Entry, Source},
     history_pi, history_zcode,
     model::Provider,
@@ -99,6 +99,7 @@ fn agent_files(
         Source::Amp => history_amp::ledger_files(scope, first),
         Source::Cursor => history_cursor::database_files(),
         Source::Copilot => history_copilot::session_files(scope, first),
+        Source::Goose => history_goose::database_files(),
     }
 }
 
@@ -124,6 +125,7 @@ fn read_whole(
         Source::Amp => plain(history_amp::read(path, oldest)),
         Source::Cursor => plain(history_cursor::read(path, oldest)),
         Source::Copilot => plain(history_copilot::read(path, oldest)),
+        Source::Goose => plain(history_goose::read(path, oldest)),
         _ => Ok((Vec::new(), None)),
     }
 }
