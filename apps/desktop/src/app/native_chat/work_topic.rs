@@ -11,53 +11,131 @@
 //! items for any session), apps/desktop/src/app/render/workarea_header/work_button.rs (the button),
 //! apps/desktop/src/app/session_chat/session_details.rs (one panel at a time).
 
-use super::{appearance::ChatAppearance, state::NativeChatView};
+use super::{
+    appearance::{ChatAppearance, ChatFilledButton as _},
+    state::NativeChatView,
+};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::AppContext as _;
 use gpui::Focusable as _;
 use gpui::{
-    AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use serde_json::{Value, json};
 
-/// The Topic line's height (unscaled), for the floating card's size (`board_height`).
-const TOPIC_HEIGHT: f32 = 28.0;
+/// The panel's top row (unscaled): "Add a topic" or the "Topic" heading, and the buttons at its
+/// right end.
+const TOPIC_TOP_HEIGHT: f32 = 30.0;
+/// The Topic's words under its heading (unscaled).
+const TOPIC_TEXT_HEIGHT: f32 = 24.0;
+/// The room under the panel's top, before the bar or the first group (unscaled).
+const TOPIC_BOTTOM_GAP: f32 = 6.0;
 
-/// How much the Topic adds to the panel: only the Work panel has one.
+/// How much the panel's top adds to the floating card's size (`board_height`): the Work panel's
+/// top row, and the Topic's words when it has some. An older gxserver's Board has its own title
+/// row, so only a Topic it keeps adds anything.
 pub(super) fn topic_height(board: &Value) -> f32 {
-    if board["topicEditable"] == true {
-        TOPIC_HEIGHT
-    } else {
-        0.0
+    let editable = board["topicEditable"] == true;
+    if !editable && board["title"] != "Work" {
+        return 0.0;
     }
+    let words = editable
+        && !board["topic"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .is_empty();
+    TOPIC_TOP_HEIGHT + TOPIC_BOTTOM_GAP + if words { TOPIC_TEXT_HEIGHT } else { 0.0 }
 }
 
 impl NativeChatView {
-    /// The Topic under the Work panel's title: its words (or "Add a topic"), a click rewrites it;
-    /// while it is being rewritten, the field. `None` on a panel that is not the Work panel.
+    /// The Work panel's top: "Add a topic" (a button) at the left, or the "Topic" heading with its
+    /// words (or the field rewriting them) under it, and `trailing` (the ×, and List View in the
+    /// columns) at the right end. `None` when there is neither a Topic nor anything at the right.
+    ///
+    /// CDXC:Coordinators 2026-12-07 DECISION:
+    /// User: "make the add a topic thingy a button left aligned there when he clicks on it turns into a \"Topic\" heading and below it there's text area to type the topic in", and a close button at the panel's top right. Enter or a click elsewhere saves, Escape cancels, as before; a set Topic shows under its heading and a click rewrites it.
     pub(super) fn work_topic_row(
         &self,
         board: &Value,
+        trailing: Vec<AnyElement>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         // Only where gxserver keeps a Topic (the core's `topicEditable`).
-        if board["topicEditable"] != true {
+        let editable = board["topicEditable"] == true;
+        if !editable && trailing.is_empty() {
             return None;
         }
         let s = p.scale;
-        let row = div()
+        let words = board["topic"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let editing = editable
+            .then(|| {
+                self.board
+                    .topic_edit
+                    .as_ref()
+                    .map(|(input, _)| input.clone())
+            })
+            .flatten();
+        let heading = editable && (editing.is_some() || !words.is_empty());
+        let lead = if !editable {
+            None
+        } else if heading {
+            Some(
+                div()
+                    .flex_shrink_0()
+                    .pl(px(1.0 * s))
+                    .text_size(px(13.0 * s))
+                    .font_weight(FontWeight::LIGHT)
+                    .text_color(p.foreground.opacity(0.42))
+                    .child("Topic")
+                    .into_any_element(),
+            )
+        } else {
+            Some(
+                div()
+                    .id("chat-work-topic-add")
+                    .role(gpui::Role::Button)
+                    .aria_label("Add a topic")
+                    .flex_shrink_0()
+                    .h(px(24.0 * s))
+                    .px(px(8.0 * s))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.0 * s))
+                    .border_1()
+                    .chat_filled(p.neutral_button_fills(), true)
+                    .text_size(px(12.5 * s))
+                    .text_color(p.foreground)
+                    .chat_cursor_pointer()
+                    .child("Add a topic")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.start_work_topic_edit(window, cx);
+                    }))
+                    .into_any_element(),
+            )
+        };
+        let top = div()
             .flex_shrink_0()
-            .h(px(TOPIC_HEIGHT * s))
+            .h(px(TOPIC_TOP_HEIGHT * s))
             .flex()
             .items_center()
+            .gap(px(6.0 * s))
             .px(px(4.0 * s))
-            .text_size(px(13.0 * s));
-        if let Some((input, _)) = &self.board.topic_edit {
-            return Some(
-                row.id("chat-work-topic-field")
+            .children(lead)
+            .child(div().flex_1())
+            .children(trailing);
+        let body = if let Some(input) = editing {
+            Some(
+                div()
+                    .id("chat-work-topic-field")
                     // Its Escape is the chat's key handler's (`work_topic_key_down`), before the
                     // chat box sees it.
                     .capture_key_down(cx.listener(
@@ -68,57 +146,106 @@ impl NativeChatView {
                             }
                         },
                     ))
+                    .flex_shrink_0()
+                    .px(px(8.0 * s))
+                    .py(px(6.0 * s))
+                    .rounded(px(8.0 * s))
+                    .border(px(s))
+                    .border_color(p.foreground.opacity(0.14))
+                    .bg(p.foreground.opacity(0.04))
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(input)
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .w_full()
-                                .p_0()
-                                .text_size(px(13.0 * s))
-                                .text_color(p.foreground)
-                                .placeholder_color(p.muted.opacity(0.6))
-                                .caret_color(p.foreground),
-                        ),
+                        Textarea::new(&input)
+                            .aria_label("Topic")
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false)
+                            .w_full()
+                            .min_w_0()
+                            .p_0()
+                            .text_size(px(13.0 * s))
+                            .text_color(p.foreground)
+                            .placeholder_color(p.muted.opacity(0.6))
+                            .caret_color(p.foreground),
                     )
                     .into_any_element(),
-            );
-        }
-        let words = board["topic"]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let empty = words.is_empty();
+            )
+        } else if heading {
+            Some(
+                div()
+                    .id("chat-work-topic")
+                    .role(gpui::Role::Button)
+                    .aria_label("Topic: click to rewrite it")
+                    .flex_shrink_0()
+                    .h(px(TOPIC_TEXT_HEIGHT * s))
+                    .flex()
+                    .items_center()
+                    .px(px(5.0 * s))
+                    .rounded(px(5.0 * s))
+                    .text_size(px(13.0 * s))
+                    .text_color(p.foreground)
+                    .chat_cursor_pointer()
+                    .hover(|style| style.bg(p.foreground.opacity(0.06)))
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new("Click to rewrite the topic")
+                            .build(window, cx)
+                    })
+                    .child(div().flex_1().min_w_0().truncate().child(words))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.start_work_topic_edit(window, cx);
+                    }))
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         Some(
-            row.id("chat-work-topic")
-                .role(gpui::Role::Button)
-                .aria_label("Topic: click to rewrite it")
-                .rounded(px(5.0 * s))
-                .chat_cursor_pointer()
-                .hover(|style| style.bg(p.foreground.opacity(0.06)))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Click to rewrite the topic")
-                        .build(window, cx)
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(if empty { p.card_muted } else { p.foreground })
-                        .child(if empty {
-                            "Add a topic".to_string()
-                        } else {
-                            words
-                        }),
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.start_work_topic_edit(window, cx);
-                }))
+            div()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .pb(px(TOPIC_BOTTOM_GAP * s))
+                .child(top)
+                .children(body)
                 .into_any_element(),
         )
+    }
+
+    /// The × at a side panel's top right (the Work panel, the columns, Session details): a ghost
+    /// icon button that runs `close`.
+    pub(super) fn panel_close_button(
+        &self,
+        id: &'static str,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+        close: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let s = p.scale;
+        div()
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label("Close")
+            .flex_shrink_0()
+            .size(px(22.0 * s))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0 * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.06)))
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Close").build(window, cx))
+            .child(
+                svg()
+                    .path("titlebar/x.svg")
+                    .size(px(14.0 * s))
+                    .text_color(p.muted),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                close(this, window, cx);
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// Escape in the Topic field cancels the rewrite; true when it took the key.
@@ -147,9 +274,11 @@ impl NativeChatView {
             .unwrap_or_default()
             .to_string();
         let input = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
+                .submit_on_enter(true)
+                .auto_grow(2, 5)
                 .default_value(words)
-                .placeholder("What this session is about, in one line")
+                .placeholder("What this session is about")
         });
         // The caret after the words, ready to go on typing.
         input.update(cx, |input, cx| {
@@ -164,7 +293,7 @@ impl NativeChatView {
             &input,
             window,
             |this: &mut Self, _, event: &InputEvent, _, cx| match event {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                InputEvent::PressEnter { shift: false, .. } | InputEvent::Blur => {
                     this.finish_work_topic_edit(true, cx)
                 }
                 _ => {}
@@ -180,7 +309,13 @@ impl NativeChatView {
         let Some((input, _)) = self.board.topic_edit.take() else {
             return;
         };
-        let words = input.read(cx).value().trim().to_string();
+        // One line: a Shift+Enter line break reads as a space.
+        let words = input
+            .read(cx)
+            .value()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let before = self.snapshot["coordinatorBoard"]["topic"]["text"]
             .as_str()
             .unwrap_or_default();

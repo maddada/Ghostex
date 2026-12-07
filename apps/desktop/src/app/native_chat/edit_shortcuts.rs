@@ -339,6 +339,7 @@ impl NativeChatView {
             .chain(self.answer_input.iter().map(|(_, input)| input))
             .chain(self.async_answer_input.iter().map(|(_, input)| input))
             .chain(self.form_inputs.values().map(|entry| &entry.input))
+            .chain(self.board.topic_edit.iter().map(|(input, _)| input))
             .find_map(lines)
             .or_else(|| {
                 self.search_input
@@ -347,7 +348,6 @@ impl NativeChatView {
                     .chain(self.boost_filter.iter())
                     .chain(self.sign_in_code.field.iter().map(|(_, input, _)| input))
                     .chain(self.secret_fields())
-                    .chain(self.board.topic_edit.iter().map(|(input, _)| input))
                     .chain(
                         self.terminal_picker_input
                             .iter()

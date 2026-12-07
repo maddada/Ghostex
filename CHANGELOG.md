@@ -37,6 +37,7 @@
 - **One page and one ping for quietly finished work:** `ghostex coordinator item page` builds a Live page with one card per item showing your words, what changed, links and questions; when items finish quietly while other threads work, Ghostex asks the coordinator once threads settle to turn the "Finished since you looked" pile into one page and one ping.
 - **One "what can move now" list:** `ghostex coordinator item ready` lists open items with nothing to wait on, no open asks and no running thread.
 - **Crashed threads drop their work item to Not being worked on right away:** when a thread's agent exits, its session closes, or self-heal gives up while its item is In progress, the item drops at once instead of staying In progress, and the crash report tells the coordinator which items dropped.
+- **Close buttons on the Work panel and Session details, and a clearer Topic:** both side panels have an × at their top right, and the Work panel's columns have List View beside it. "Add a topic" is now a button that opens a Topic heading with a box to type in; a set topic shows under its heading and a click rewrites it. The phone gets the same Topic button and box.
 - **Coordinators replace old rules instead of piling them up:** `ghostex coordinator remember --replaces <n>` replaces an older conflicting note in place (and shows related notes when adding), coordinators are steered away from writing side rules files, and after a smoke or test run Ghostex lists any sessions or test servers left open.
 
 ### 🔐 Permissions and Autopilot
