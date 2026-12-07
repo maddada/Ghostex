@@ -459,12 +459,17 @@ impl NativeChatView {
         }
         // The Overview area's cards, then the Limits area's (the decision at `TABS` in
         // gx-chat-core `session_details/document.rs`), each under a header that folds it.
-        for area in details["areas"].as_array().into_iter().flatten() {
+        for (index, area) in details["areas"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             let id = str_of(area, "id");
             let open = area["collapsed"] != true;
             let key = area_key(&id);
             let motion = self.disclosure_frame(&key, open, cx);
-            let header = self.session_details_area_header(area, open, motion, p, cx);
+            let header = self.session_details_area_header(area, open, motion, index == 0, p, cx);
             let body = (open || motion.is_some()).then(|| {
                 let body = if id == "usage" {
                     self.session_details_usage(&details["usage"], p, cx)
@@ -510,12 +515,18 @@ impl NativeChatView {
     /// An area's header (Overview, Limits), drawn like the sidebar's section headings
     /// (`native_sidebar/sections.rs`): the title in sentence case, light and dim, a rounded hover
     /// wash, and the chevron while hovered (or while the area is folded, so a folded area says it
-    /// opens). The whole row folds the area.
+    /// opens). The whole row folds the area. The first area's header (Overview) ends with the
+    /// panel's × (`close`).
+    ///
+    /// CDXC:SessionDetails 2026-12-07 DECISION:
+    /// User: "please add a close button top right here", on Overview as on the Work panel. The ×
+    /// turns the panel off as the header's Session details button does.
     fn session_details_area_header(
         &mut self,
         area: &Value,
         open: bool,
         motion: Option<FoldFrame>,
+        close: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -527,16 +538,16 @@ impl NativeChatView {
         let dim = p.foreground.opacity(0.42);
         let lit = p.foreground.opacity(0.66);
         div()
-            .id(group.clone())
-            .group(group.clone())
-            .role(gpui::Role::Button)
-            .aria_label(format!("{} {title}", if open { "Hide" } else { "Show" }))
-            .aria_expanded(open)
             .h(px(AREA_HEADER_HEIGHT * s))
             .pb(px(CARD_GAP * s))
             .flex()
             .child(
                 div()
+                    .id(group.clone())
+                    .group(group.clone())
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("{} {title}", if open { "Hide" } else { "Show" }))
+                    .aria_expanded(open)
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -549,9 +560,7 @@ impl NativeChatView {
                     .font_weight(FontWeight::LIGHT)
                     .text_color(dim)
                     .chat_cursor_pointer()
-                    .group_hover(group.clone(), |row| {
-                        row.bg(p.foreground.opacity(0.06)).text_color(lit)
-                    })
+                    .hover(|row| row.bg(p.foreground.opacity(0.06)).text_color(lit))
                     .child(div().truncate().child(title))
                     .child(
                         div()
@@ -564,12 +573,27 @@ impl NativeChatView {
                                     .group_hover(group.clone(), |chevron| chevron.opacity(1.0))
                             })
                             .child(fold_chevron(open, motion, 14.0 * s, p.muted)),
-                    ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.session_details_action(&toggle, cx);
+                    })),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.session_details_action(&toggle, cx);
-            }))
+            .when(close, |row| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .pl(px(6.0 * s))
+                        .flex()
+                        .items_center()
+                        .child(self.panel_close_button(
+                            "chat-session-details-close",
+                            p,
+                            cx,
+                            |this, _, cx| this.close_session_details_from_x(cx),
+                        )),
+                )
+            })
             .into_any_element()
     }
 
