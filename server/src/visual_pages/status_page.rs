@@ -1,13 +1,15 @@
 //! The status page ("B. Headline and chips"): a report that asks nothing, laid out as a title that
-//! says the outcome, a one-line lede, a row of state chips, two to four short bullets, a "What's
-//! left" line only when something is, and the full report under a closed Details fold.
+//! says the outcome, a one-line lede, a row of state chips, two to four short bullets, and a
+//! "What's left" line only when something is. A Details fold with more is optional and off by
+//! default (CDXC:SessionChat 2026-12-07 DECISION in server/src/coordinators/report_page.rs): the
+//! full report stays in the chat.
 //!
 //! CDXC:SessionChat 2026-12-06 DECISION:
 //! User picked "B. Headline and chips" (Q686, "Which status page should Ghostex use?") after calling the old fallback page (the raw reply in one card under a title cut from its first sentence) "very ugly and bad". `ghostex visual build` writes this layout from a status spec and Ghostex's own long-reply fallback (coordinators/report_page.rs) builds the same one, so both look alike.
 //! SEE-ALSO: server/src/ghostex_cli/visual_page_build.rs (the spec), server/src/coordinators/report_page.rs (the fallback), server/src/ghostex_cli/visual_guide.md ("A status page is short").
 
-/// What a status page holds. Bullets, "What's left" items and the details are Markdown; the
-/// title, eyebrow, lede and chips are plain text.
+/// What a status page holds. Bullets, "What's left" items and the optional details are Markdown;
+/// the title, eyebrow, lede and chips are plain text.
 #[derive(Debug, Default)]
 pub(crate) struct StatusPage {
     pub(crate) eyebrow: Option<String>,
@@ -61,7 +63,10 @@ pub(crate) fn render_status_page(page: &StatusPage) -> String {
     if !page.bullets.is_empty() {
         body.push_str("  <ul class=\"gx-status-points\">\n");
         for bullet in &page.bullets {
-            body.push_str(&format!("    <li>{}</li>\n", inline_markdown(bullet)));
+            body.push_str(&format!(
+                "    <li>{}</li>\n",
+                inline_markdown(standalone(bullet))
+            ));
         }
         body.push_str("  </ul>\n");
     }
@@ -69,12 +74,15 @@ pub(crate) fn render_status_page(page: &StatusPage) -> String {
         [] => {}
         [one] => body.push_str(&format!(
             "  <p class=\"gx-left\"><b>What's left:</b> {}</p>\n",
-            inline_markdown(one)
+            inline_markdown(standalone(one))
         )),
         many => {
             body.push_str("  <div class=\"gx-left\"><b>What's left:</b>\n    <ul>\n");
             for item in many {
-                body.push_str(&format!("      <li>{}</li>\n", inline_markdown(item)));
+                body.push_str(&format!(
+                    "      <li>{}</li>\n",
+                    inline_markdown(standalone(item))
+                ));
             }
             body.push_str("    </ul>\n  </div>\n");
         }
@@ -109,6 +117,12 @@ pub(crate) fn render_status_page(page: &StatusPage) -> String {
 ",
         title = esc(page.title.trim()),
     )
+}
+
+/// A bullet without the colon of a lead-in whose sub-points are not on the page: a page never
+/// shows a line that ends in a colon with nothing under it.
+fn standalone(line: &str) -> &str {
+    line.trim().trim_end_matches(':').trim_end()
 }
 
 /// Markdown for one line (a bullet, a lede): links, bold and the like, without the `<p>` around

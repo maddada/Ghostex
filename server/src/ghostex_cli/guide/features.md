@@ -3309,8 +3309,8 @@ numbers and which one is recommended), with the Pick buttons, the Recommended
 mark and each question under its options already right; `ghostex visual build
 --example` prints a spec to start from. A status spec (`--example status`)
 writes a status page: a title that says the outcome, a one-line summary, a row
-of chips, a few short points, what is left, and the full report folded under
-Details. When a coordinator or its thread ends a long reply with no page,
+of chips, a few short points and what is left, without the full report (it
+stays in the chat, for when you ask). When a coordinator or its thread ends a long reply with no page,
 Ghostex builds the same kind of page from the reply itself, and shows it only
 when it passes the same checks as `ghostex show` (its text shows, nothing
 overflows, and its title says what happened rather than the session's name).
