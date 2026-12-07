@@ -1811,15 +1811,14 @@ where they are while you open, change and close views.
 - Every computer goes by its icon and its own name, the one you're on too:
   Ghostex never calls it "This computer" (the where pill's card, Session
   details, Run on, menus, usage cards and Settings all name it).
-- While another computer in the sidebar is connected, the computer you're on
-  has a small faint dot under its icon, like the macOS Dock's, wherever that
-  icon shows: its computer tile (and the folded computers button), its session
-  rows and Unified cards, a project's header, the chat's where pill and its
+- Turn on Mark the computer you're on (Settings > Sidebar > Power User Flags,
+  `markComputerYouAreOn`, off by default) to give the computer you're on a small
+  faint dot under its icon, like the macOS Dock's, while another computer in the
+  sidebar is connected. The dot shows wherever that icon shows: its computer
+  tile (and the folded computers button), its session rows and Unified cards, a project's header, the chat's where pill and its
   card, Session details and its row in Settings > Remote. A computer that is
   offline or can't be reached doesn't count, and with one computer nothing is
-  marked; the phone marks nothing. Turn the dot off with Mark the computer
-  you're on in Settings > Sidebar > Power User Flags (`markComputerYouAreOn`, on by
-  default).
+  marked; the phone marks nothing.
 - Every computer has an icon. While more than one computer is in the
   sidebar, every session row ends with its computer's icon, this computer's
   sessions included (a Unified card shows it after the branch), and a
