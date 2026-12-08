@@ -941,13 +941,23 @@ pub fn change(
 
 /// Takes the answer to [`change`]: nothing to do when it worked, a toast when gxserver refused.
 /// `None` when `request_id` is not a board change.
+///
+/// CDXC:SessionChat 2026-12-08 WHY: a refused board change (a status's Seen, a row's Done) showed twice, as this toast and as the chat box's Failed card, because the action awaited the call and its refusal also landed on the chat box's error. The toast owns it, so the refusal is claimed (AGENTS.md "Show each thing once").
 pub fn settle_change(
-    panels: &mut crate::state::PanelsState,
+    state: &mut ChatState,
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<crate::effect::Effect>> {
-    if !panels.board_change_requests.remove(&request_id) {
+    if !state
+        .extras
+        .panels
+        .board_change_requests
+        .remove(&request_id)
+    {
         return None;
+    }
+    if answer.is_err() {
+        state.core.claim_refusal();
     }
     Some(match answer {
         Ok(_) => Vec::new(),

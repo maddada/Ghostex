@@ -783,6 +783,9 @@ impl Render for GhostexGpuiApp {
             // Hides the sidebar extensions' web pages whose block this frame did not paint whole
             // (extensions/web_blocks.rs); after everything that can draw one.
             .child(self.extension_web_blocks_frame_end(cx))
+            // The app's toasts where they are drawn in the window (Linux; window/toast.rs
+            // `app_toasts_draw_in_window`), bottom centre above everything.
+            .children(self.render_in_window_app_toasts())
             // Last child, so a resize drag in progress sees each mouse move
             // before the panes it is dragged across do.
             .child(self.render_resize_drag_pointer_tracker(cx))

@@ -94,14 +94,16 @@ pub(super) fn answer(
         .iter_mut()
         .find(|note| note.id.eq_ignore_ascii_case(&id))
     else {
-        return Err(bad(format!("{id} is not a status of this session.")));
+        return Err(bad(
+            "This suggestion is gone. The agent may have taken it back.",
+        ));
     };
     let suggestion = note.is_suggestion();
     if op != "reply" && !suggestion {
-        return Err(bad(format!("{id} is not a suggestion.")));
+        return Err(bad("Only a suggestion can be done from here."));
     }
     if !note.seen_at.is_empty() {
-        return Err(bad(format!("{id} was already answered.")));
+        return Err(bad("This suggestion was already answered."));
     }
     let title = subject(&note.title).to_string();
     let (label, message) = if !suggestion {

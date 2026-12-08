@@ -80,6 +80,10 @@ impl GhostexGpuiApp {
                 self.app_notice_insert(notice, cx);
             }
         }
+        if crate::app::window::toast::app_toasts_draw_in_window() {
+            self.sync_in_window_app_toasts(cx);
+            return;
+        }
         if self.app_toasts.is_empty() {
             self.app_toast_window_height = px(0.0);
             if let Some(handle) = self.app_toast_window.take() {
@@ -170,6 +174,61 @@ impl GhostexGpuiApp {
             })
             .ok();
         self.app_toast_window_height = stack_height;
+    }
+
+    /// The toast stack drawn inside the main window (`app_toasts_draw_in_window`): the same view the
+    /// pop-up window holds, kept as an entity the root draws.
+    fn sync_in_window_app_toasts(&mut self, cx: &mut gpui::Context<Self>) {
+        let toasts = self.app_toasts.clone();
+        match &self.app_toast_view {
+            Some(view) => view.update(cx, |view, cx| view.set_toasts(toasts, cx)),
+            None if !toasts.is_empty() => {
+                let app = cx.weak_entity();
+                self.app_toast_view = Some(cx.new(|_| GpuiAppToastWindow {
+                    app,
+                    toasts,
+                    hovered_toast_id: None,
+                    hovered_switch_button: None,
+                    blur_region: Vec::new(),
+                }));
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// The in-window toast stack, bottom centre over everything in the window; nothing while there
+    /// is no toast. Its frame covers any web page under it (`page_cover`), which shows its picture
+    /// meanwhile, and takes the pointer so a click on a toast never reaches the pane below.
+    pub(crate) fn render_in_window_app_toasts(&self) -> Option<gpui::AnyElement> {
+        use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _};
+        if self.app_toasts.is_empty() {
+            return None;
+        }
+        let view = self.app_toast_view.clone()?;
+        Some(
+            gpui::deferred(
+                gpui::div()
+                    .absolute()
+                    .bottom(px(GPUI_APP_TOAST_BOTTOM_MARGIN))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        gpui::div()
+                            .id("ghostex-gpui-app-toasts-in-window")
+                            .relative()
+                            .occlude()
+                            .w(px(GPUI_APP_TOAST_WINDOW_WIDTH))
+                            .h(px(gpui_app_toast_stack_height(&self.app_toasts)))
+                            .child(crate::app::element::page_cover())
+                            .child(view),
+                    ),
+            )
+            .with_priority(30)
+            .into_any_element(),
+        )
     }
 
     pub(crate) fn dispatch_gpui_remote_machine_status(

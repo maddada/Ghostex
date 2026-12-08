@@ -990,8 +990,12 @@ pub(crate) fn route_board_answer(
                 .clamp(1, 24 * 14);
             let until = (chrono::Utc::now() + chrono::Duration::hours(hours as i64))
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            // A to-do closed meanwhile (answered elsewhere, taken back) has nothing to snooze and
+            // is already off the list: done, quietly (CDXC:Coordinators 2026-12-08 in `status_seen`).
             if !record.set_snoozed(&tag, Some(until.clone())) {
-                return Err(bad(format!("{tag} is not an open to-do.")));
+                return Ok(Some(
+                    json!({ "item": tag, "snoozedUntil": Value::Null, "gone": true }),
+                ));
             }
             store::write(db, &project_id, &session_id, &record)?;
             changed(state, db, repository, &project_id, &session_id, &record);
@@ -999,7 +1003,9 @@ pub(crate) fn route_board_answer(
         }
         "unsnooze" => {
             if !record.set_snoozed(&tag, None) {
-                return Err(bad(format!("{tag} is not an open to-do.")));
+                return Ok(Some(
+                    json!({ "item": tag, "snoozedUntil": Value::Null, "gone": true }),
+                ));
             }
             store::write(db, &project_id, &session_id, &record)?;
             changed(state, db, repository, &project_id, &session_id, &record);
@@ -1039,17 +1045,20 @@ pub(crate) fn route_board_answer(
         .settle(&tag, outcome, &words, &crate::coordinators::now_iso())
         .is_none()
     {
+        // Mark as read on a to-do already closed is already true. An answer that came too late
+        // says what the to-do holds, in the user's words, without its tag.
+        if outcome == "dismissed" {
+            return Ok(Some(json!({ "item": tag, "settled": true, "gone": true })));
+        }
         let given = record
             .settled_of(&tag)
-            .map(|settled| {
-                if settled.answer.is_empty() {
-                    settled.outcome.clone()
-                } else {
-                    settled.answer.clone()
-                }
-            })
-            .unwrap_or_else(|| "cleared".to_string());
-        return Err(bad(format!("{tag} was already answered: {given}.")));
+            .map(|settled| settled.answer.trim().to_string())
+            .unwrap_or_default();
+        return Err(bad(if given.is_empty() {
+            "This was already answered or cleared, so your answer was not sent.".to_string()
+        } else {
+            format!("This was already answered ({given}), so your answer was not sent.")
+        }));
     }
     store::write(db, &project_id, &session_id, &record)?;
     changed(state, db, repository, &project_id, &session_id, &record);
@@ -1090,7 +1099,8 @@ fn status_seen(
     let _lock = store::write_lock();
     let session = session_of(repository, &project_id, &session_id)?;
     let mut record = NeedsYouRecord::of(&session);
-    let title = record
+    // CDXC:Coordinators 2026-12-08 WHY: a status can be gone by the time its Seen arrives (taken back by the agent, pruned past what Recent keeps, or cleared from another device), and the user saw "S3 is not a status of this session." in red after a restart. Seen on a gone status is already true, so it answers as done and the client's list follows the next frame; an Undo of it has nothing to bring back.
+    let Some(title) = record
         .statuses
         .iter()
         .find(|note| note.id.eq_ignore_ascii_case(&id))
@@ -1101,7 +1111,9 @@ fn status_seen(
                 .take(80)
                 .collect::<String>()
         })
-        .ok_or_else(|| bad(format!("{id} is not a status of this session.")))?;
+    else {
+        return Ok(json!({ "item": id, "seen": !restore, "gone": true }));
+    };
     let name = format!("{id} \"{}\" (status seen)", title.trim());
     let now = crate::coordinators::now_iso();
     if record.set_status_seen(&id, (!restore).then_some(now.as_str())) {

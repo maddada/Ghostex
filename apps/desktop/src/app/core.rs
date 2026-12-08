@@ -935,6 +935,9 @@ pub struct GhostexGpuiApp {
     pub(crate) main_window_bounds: Bounds<Pixels>,
     pub(crate) main_window_display_id: Option<gpui::DisplayId>,
     pub(crate) app_toast_window: Option<WindowHandle<GpuiAppToastWindow>>,
+    /// The toast stack drawn inside the main window where toasts do not get a window of their own
+    /// (`app_toasts_draw_in_window`).
+    pub(crate) app_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
     pub(crate) app_toast_window_height: Pixels,
     pub(crate) app_toast_anchor: Option<Point<Pixels>>,
     pub(crate) app_toasts: Vec<GpuiAppToast>,

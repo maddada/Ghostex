@@ -140,11 +140,9 @@ fn settle_with_ids(
                 crate::extras::work_source::settle_topic(state, *request_id, answer.clone())
             {
                 effects.extend(more);
-            } else if let Some(more) = crate::extras::coordinator_board::settle_change(
-                &mut state.extras.panels,
-                *request_id,
-                answer.clone(),
-            ) {
+            } else if let Some(more) =
+                crate::extras::coordinator_board::settle_change(state, *request_id, answer.clone())
+            {
                 effects.extend(more);
             } else if let Some(more) =
                 crate::extras::needs_you_command::settle_rpc(state, *request_id, answer.clone())
