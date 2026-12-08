@@ -44,12 +44,21 @@ unsafe extern "C" {
 /// What the native panel needs for its corners: whether it shows the main window's own traffic
 /// lights in its top-left (native/macos/GpuiSidebarReveal.m finds them on the window), its
 /// corner radii (`floating_panel_corner_radii`), and the step its top-left corner takes around the
-/// lights (`floating_reveal_lights_tab`) as width, height and inner radius, all 0 for none.
+/// lights (`floating_reveal_lights_tab`) as width, height and inner radius, then how much of its
+/// top edge right of the step it leaves out for the window's own edge line
+/// (`FLOATING_PANEL_WINDOW_EDGE_LINE`), all 0 for none.
 struct NativeWindowControls {
     shown: bool,
     radii: [f64; 4],
-    lights_tab: [f64; 3],
+    lights_tab: [f64; 4],
 }
+
+/// The window's top edge line that macOS draws on the main window, which a panel joined to the
+/// rail would cover from the step to its right edge: the panel leaves this much of its top out
+/// there, so the line runs on across the top (CDXC:Titlebar 2026-12-08 DECISION in
+/// `layoutCornerMask`, native/macos/GpuiSidebarReveal.m). One point holds the whole line at 1x
+/// and 2x; what shows under it is the frame's top gutter, as it does over the work area.
+const FLOATING_PANEL_WINDOW_EDGE_LINE: f32 = 1.0;
 
 /// The floating panel's corner radii: top-left, top-right, bottom-right, bottom-left. The
 /// full-height panel is a card inside the work area frame, rounded like the work area's card,
@@ -113,11 +122,18 @@ impl GhostexGpuiApp {
             )
         };
         // Joined to the rail, the panel steps around the main window's tab under the lights, which
-        // keeps the rail's colour (CDXC:Titlebar 2026-12-08 DECISION on `floating_reveal_lights_tab`).
+        // keeps the rail's colour (CDXC:Titlebar 2026-12-08 DECISION on `floating_reveal_lights_tab`),
+        // and right of it leaves the window's top edge line showing.
         let lights_tab = self
             .floating_reveal_lights_tab(content)
-            .map_or([0.0; 3], |tab| {
-                [tab.width, tab.height, tab.radius()].map(f64::from)
+            .map_or([0.0; 4], |tab| {
+                [
+                    tab.width,
+                    tab.height,
+                    tab.radius(),
+                    FLOATING_PANEL_WINDOW_EDGE_LINE,
+                ]
+                .map(f64::from)
             });
         NativeWindowControls {
             shown: self.floating_reveal_carries_window_controls(content),
