@@ -111,9 +111,9 @@ impl GhostexGpuiApp {
                 - self.work_area_card_notch_full_width())
             .max(WORKAREA_HEADER_EDGE_PADDING + WORK_AREA_FRAME_BORDER - notch.width)
             .max(0.0),
-            // The Floating sidebar layout draws no step, but the floating panel steps around the
-            // lights there too (`floating_reveal_lights_tab`), so the bell keeps the same x past
-            // the tab, clear of the panel's step while it is open.
+            // The Floating sidebar layout draws no step, but the floating panel's buttons start
+            // past the lights' tab there too (`mac_lights_tab_button_x`), so the bell keeps the
+            // same x past the tab, clear of the lights while the panel is open.
             None if self.sidebar_collapsed && self.window_lights_in_rail() => {
                 (mac_lights_tab_button_x()
                     - self.sidebar_rail_width()

@@ -350,7 +350,7 @@ impl GhostexGpuiApp {
     ///
     /// A panel that joins the rail (`floating_panel_joins_rail`) starts at the window's top, a
     /// frame gutter above the lights' row, so its row starts that much lower, and its buttons start
-    /// past the step it takes around the lights (`floating_reveal_lights_tab`), as the header's do.
+    /// past the lights' tab (`mac_lights_tab_button_x`), as the header's do.
     pub(crate) fn floating_sidebar_lights_row(&self) -> Option<(f32, f32)> {
         let content = self.floating_reveal_content();
         self.floating_reveal_carries_window_controls(content)
@@ -366,19 +366,25 @@ impl GhostexGpuiApp {
             })
     }
 
-    /// The step the floating panel carrying `content` takes from its top-left corner around the
-    /// window's lights, in the panel's own coordinates: the tab under the lights that the work area
-    /// card steps around with the sidebar hidden, the same shape at the same place in the window
-    /// (`window_lights_tab`), here from the window's top. Only a panel that joins the rail has one.
+    /// The colour of the floating panel joined to the rail at its top-left, while one is open: the
+    /// main window paints it on the whole corner under its lights (the rail's top slot, the card's
+    /// tab and the gutter above them; `work_area_card_notch_overlay` in app/element/work_area_frame.rs),
+    /// so the lights sit on the panel's colour. The floating sidebar's own fill there, or the
+    /// floating chat's band under the lights (`render_agents_workspace`'s Floating layout).
     ///
     /// CDXC:Titlebar 2026-12-08 DECISION:
-    /// User, on the floating sidebar the rail's hover opens from the window's top (Q776): "floating but expanded on hover sidebar showing the traffic lights looking wrongly plced". The panel started at the rail's edge, under the green light, so the lights sat half on the rail and half on the panel, through holes in it. The panel now leaves out the same tab the work area card steps around, so the lights sit wholly on the rail's colour as they do with the panel closed, and the panel's hairline follows the step (floating_reveal/window.rs). The floating chat that joins the rail takes the same step. Full screen, Windows and Linux are unchanged.
-    pub(crate) fn floating_reveal_lights_tab(
-        &self,
-        content: FloatingRevealContent,
-    ) -> Option<crate::app::element::WorkAreaCardNotch> {
-        self.floating_panel_joins_rail(content).then(|| {
-            crate::app::sidebar_rail::window_lights_tab(self.floating_reveal_left_inset(), 0.0)
+    /// User, on the window top page (Q797 and Q798, "Looks right, build it"), of the floating sidebar and the floating chat the rail's hover opens: the window buttons sat in "a darker box" with its own outline beside the panel. The panel left out the tab the work area card steps around (the Q776 step of the same day), so the window's tab showed there in the rail's darker colour, with the panel's hairline around it. The panel now runs from the rail's edge across the top with no step, showing the lights through its holes (`wantWindowLights:` in native/macos/GpuiSidebarReveal.m), and the main window paints the panel's colour on what the holes and the rail's top slot show, so all three buttons sit on the panel's colour with no box and no outline. Supersedes the step of the Q776 decision; the panel still starts from the window's top beside the rail, and its buttons still start past where the step was (`mac_lights_tab_button_x`). Full screen, Windows and Linux are unchanged.
+    pub(crate) fn floating_panel_lights_corner_fill(&self) -> Option<gpui::Hsla> {
+        let content = self.floating_reveal.panel.as_ref()?.content;
+        if !self.floating_panel_joins_rail(content) {
+            return None;
+        }
+        let glass = crate::app::helpers::window_glass_active();
+        Some(match (content.sidebar, glass) {
+            (true, true) => crate::app::helpers::sidebar_glass_tint(),
+            (true, false) => crate::app::helpers::sidebar_chrome_gradient_top_color(),
+            (false, true) => crate::app::helpers::workspace_column_background(),
+            (false, false) => self.workarea_header_surface_color(),
         })
     }
 

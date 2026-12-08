@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Cleaner lines at the window's top (Mac):** with the sidebar hidden and a view open, the divider beside the view panel now runs in one straight line from the top of the work area down. When you hover the rail, the floating sidebar or chat that slides out now puts the red, yellow and green buttons on its own colour, with no darker box or outline around them. The floating sidebar's edge line no longer runs up into the window's top edge, and the floating chat has no line under the space above its messages.
 - **Arrange your Limits cards:** in Usage > Limits, drag a card onto another to move it (on the phone, hold a card, then drag). The order is kept on the computer, so its app, the phone and other connected computers show the cards in the same order; a new account goes at the end.
 - **Limits opens without a jump:** Usage > Limits now draws its cards with the right column widths and number of columns from the first frame, instead of briefly showing them narrower or in three columns and then snapping into place.
 - **The `ghostex` command waits out a busy computer:** when Ghostex is slow to answer (a big build running) or restarting, `ghostex` commands print "gxserver is busy, retrying" and keep trying for up to five minutes instead of failing after 15 seconds, so coordinator updates and pings are no longer lost; a change is still applied only once.

@@ -91,11 +91,17 @@ impl GhostexGpuiApp {
         } else {
             self.workarea_header_column_top_inset(flows_under_header)
         };
+        /*
+        CDXC:Titlebar 2026-12-08 DECISION:
+        User, on the window top page (Q798, "Looks right, build it"), of the floating chat the rail's hover opens beside the hidden sidebar: a hard line ran under the empty band that keeps the window's buttons clear, across the whole panel, so the band read as a separate bar. That line was the pane's own top border: in the panel only its left edge counted as a rail. Below that band the pane draws no top border, as a docked chat draws none under the header, and the band takes the chat's colour (`workarea_header_surface_color`), so the band and the chat are one surface.
+        */
+        let lights_band = floating && top_inset > 0.0;
         let rail_edges = if floating {
             // The panel's own rail is the only line on the column's left; nothing else in that
             // window touches it.
             RailFacingEdges {
                 left: true,
+                top: lights_band,
                 ..RailFacingEdges::default()
             }
         } else {
@@ -119,7 +125,11 @@ impl GhostexGpuiApp {
             .pt(px(top_inset))
             .min_h_0()
             .overflow_hidden()
-            .bg(workspace_nested_background());
+            .bg(if lights_band {
+                self.workarea_header_surface_color()
+            } else {
+                workspace_nested_background()
+            });
         let root = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
                 root.flex_1().min_w_0()
